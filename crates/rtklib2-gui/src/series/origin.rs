@@ -2,15 +2,13 @@
 //! mean, the mean, an end or the straight line of a reference file, the base station, or a
 //! typed place. It changes no reference frame and has no drawing code.
 
-use std::sync::Arc;
-
 use rtklib2_core::coord::{EcefPosition, Geodetic, ecef_to_geodetic, geodetic_to_ecef};
 use rtklib2_core::time::Time;
 
 use crate::compare;
 use crate::job::Progress;
-use crate::solution_file::{Heights, LocalPoint};
-use crate::track::{Points, TrackPoint};
+use crate::solution_file::{Heights, Places, SolutionFile};
+use crate::track::TrackPoint;
 
 #[cfg(test)]
 mod tests;
@@ -18,22 +16,23 @@ mod tests;
 /// The points after which the work looks whether it shall stop.
 const CANCEL_STEP: usize = 4_096;
 
-/// Where the points of a file are, shared with the thread that reads them.
-#[derive(Clone)]
-pub(crate) enum Source {
-    Earth {
-        points: Arc<Points>,
-        heights: Heights,
-    },
-    FromBase(Arc<Vec<LocalPoint>>),
-}
-
-/// What an origin needs from one file.
+/// What an origin needs from one file. The points are shared with the thread that reads
+/// them.
 #[derive(Clone)]
 pub(crate) struct Input {
-    pub(crate) source: Source,
+    pub(crate) places: Places,
     /// The base station, when the file names it.
     pub(crate) base: Option<EcefPosition>,
+}
+
+impl Input {
+    /// The input of `file`.
+    pub(crate) fn of(file: &SolutionFile) -> Input {
+        Input {
+            places: file.places.clone(),
+            base: file.base,
+        }
+    }
 }
 
 /// A place that the user typed: latitude and longitude in degrees and the height above
@@ -185,32 +184,32 @@ impl Frame {
     }
 }
 
-/// The times and positions of a source, in its order.
-fn positions(source: &Source) -> Box<dyn Iterator<Item = (Time, [f64; 3])> + '_> {
-    match source {
+/// The times and positions of the points of a file, in their order.
+pub(super) fn positions(places: &Places) -> Box<dyn Iterator<Item = (Time, [f64; 3])> + '_> {
+    match places {
         // Every point of a file has a time.
-        Source::Earth { points, .. } => Box::new(
+        Places::Earth { points, .. } => Box::new(
             points
                 .points()
                 .filter_map(|p| Some((TrackPoint::time(p)?, p.ecef()))),
         ),
-        Source::FromBase(points) => Box::new(points.iter().map(|p| (p.time, p.vector))),
+        Places::FromBase(points) => Box::new(points.iter().map(|p| (p.time, p.vector))),
     }
 }
 
-/// The mean position of a source; `None` for no point.
-fn mean_of(source: &Source) -> Option<[f64; 3]> {
-    let all: Vec<[f64; 3]> = positions(source).map(|(_, at)| at).collect();
+/// The mean position of the points; `None` for no point.
+fn mean_of(places: &Places) -> Option<[f64; 3]> {
+    let all: Vec<[f64; 3]> = positions(places).map(|(_, at)| at).collect();
     compare::statistics(&all).map(|statistics| statistics.mean)
 }
 
 /// The mean place of a file on Earth: latitude, longitude and height, and what the
 /// height is above.
 pub(crate) fn mean_place(input: &Input) -> Option<(Geodetic, Heights)> {
-    match input.source {
-        Source::Earth { heights, .. } => mean_of(&input.source)
+    match input.places {
+        Places::Earth { heights, .. } => mean_of(&input.places)
             .map(|mean| (ecef_to_geodetic(&EcefPosition::from_raw(mean)), heights)),
-        Source::FromBase(_) => None,
+        Places::FromBase(_) => None,
     }
 }
 
@@ -222,15 +221,15 @@ fn frame_of(
     reference: &Input,
     same: bool,
 ) -> Result<(Frame, Option<NoUp>), Missing> {
-    let reference_local = matches!(reference.source, Source::FromBase(_));
-    let file_local = matches!(file.source, Source::FromBase(_));
+    let reference_local = matches!(reference.places, Places::FromBase(_));
+    let file_local = matches!(file.places, Places::FromBase(_));
     let lost = |reference| Missing::Unplaced {
         file: file_local,
         reference,
     };
-    let heights = |input: &Input| match input.source {
-        Source::Earth { heights, .. } => heights,
-        Source::FromBase(_) => Heights::Ellipsoid,
+    let heights = |input: &Input| match input.places {
+        Places::Earth { heights, .. } => heights,
+        Places::FromBase(_) => Heights::Ellipsoid,
     };
     // An origin from the header or from the user is a height above the ellipsoid.
     let no_up_from_ellipsoid = (heights(file) == Heights::Geoid).then_some(NoUp::File);
@@ -240,10 +239,10 @@ fn frame_of(
         _ => Some(NoUp::Reference),
     };
     let own = |input: &Input| {
-        let mean = mean_of(&input.source).unwrap_or([f64::NAN; 3]);
-        match input.source {
-            Source::Earth { .. } => Frame::place(mean),
-            Source::FromBase(_) => Frame::Vector(mean),
+        let mean = mean_of(&input.places).unwrap_or([f64::NAN; 3]);
+        match input.places {
+            Places::Earth { .. } => Frame::place(mean),
+            Places::FromBase(_) => Frame::Vector(mean),
         }
     };
     match origin {
@@ -265,21 +264,20 @@ fn frame_of(
         _ if reference_local && !same => Err(lost(true)),
         _ if !reference_local && file_local => Err(lost(false)),
         _ => {
-            let source = &reference.source;
             let at = |point: Option<(Time, [f64; 3])>| {
                 point.map_or([f64::NAN; 3], |(_, position)| position)
             };
             let frame = match origin {
-                Origin::Line => match Line::fit(|| positions(source)) {
+                Origin::Line => match Line::fit(|| positions(&reference.places)) {
                     Some(line) if reference_local => Frame::VectorLine(line),
                     Some(line) => Frame::Line(line),
                     None => own(reference),
                 },
                 Origin::FirstPoint | Origin::LastPoint => {
                     let point = if origin == Origin::FirstPoint {
-                        positions(source).next()
+                        positions(&reference.places).next()
                     } else {
-                        positions(source).last()
+                        positions(&reference.places).last()
                     };
                     if reference_local {
                         Frame::Vector(at(point))
@@ -309,7 +307,7 @@ pub(crate) fn about(
         Err(missing) => return About::Nothing(missing),
     };
     let mut values: [Vec<f64>; 3] = Default::default();
-    for (i, (time, at)) in positions(&file.source).enumerate() {
+    for (i, (time, at)) in positions(&file.places).enumerate() {
         if i % CANCEL_STEP == 0 && progress.is_cancelled() {
             break;
         }

@@ -242,3 +242,15 @@ fn a_result_takes_the_text_of_a_failed_run_away() {
     settled(&mut position, &files);
     assert!(position.failed.is_none());
 }
+
+#[test]
+fn a_return_to_a_held_result_takes_the_text_of_a_failed_run_away() {
+    let files = opened(&["pos_form_llh"]);
+    let mut position = Position::default();
+    settled(&mut position, &files);
+    let mut other = position.outcome().expect("a result").0.clone();
+    other.origin = Origin::FirstPoint;
+    position.failed = Some(other);
+    position.update(&egui::Context::default(), &plotted(&files));
+    assert!(position.failed.is_none() && !position.computing());
+}

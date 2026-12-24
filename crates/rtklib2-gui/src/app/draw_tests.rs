@@ -42,6 +42,7 @@ use rtklib2_formats::ubx::cfg::{KeyId, RawValue, keys};
 
 pub(super) mod names;
 mod positions;
+mod several;
 
 /// A port that no test opens.
 pub(super) const MADE_UP_PORT: &str = "/dev/ttyACM0";
@@ -455,7 +456,7 @@ fn window_with_data() -> App {
     // `begin_connect` resets the model: the configuration comes after it.
     app.entry_mut().model.config = ram_model();
     app.entry_mut().model.apply(Event::Opened);
-    let now = Instant::now();
+    let now = test_now();
     let messages = [
         Decoded::NavPvt(Box::new(pvt(1000, 0.0))),
         Decoded::NavHpPosLlh(hp(1000, 0.0)),
@@ -561,7 +562,7 @@ pub(super) fn window_with_two_tracks() -> App {
     ];
     app.entry_mut()
         .model
-        .apply(Event::Spp(update(1, events, Instant::now())));
+        .apply(Event::Spp(update(1, events, test_now())));
     app
 }
 
@@ -581,11 +582,14 @@ fn every_view_lists_the_two_tracks_in_both_themes_and_after_the_end() {
     for theme in [egui::Theme::Dark, egui::Theme::Light] {
         let mut app = window_with_two_tracks();
         app.ctx.set_theme(theme);
-        assert_two_tracks(&draw_every_view(&mut app), "\nReceiver\nlive\n");
+        assert_two_tracks(&draw_every_view(&mut app), "\nReceiver 1\n...\nlive\n");
         app.entry_mut()
             .model
             .apply(Event::Disconnected("Disconnected: gone".to_owned()));
-        assert_two_tracks(&draw_every_view(&mut app), "\nReceiver\nnot connected\n");
+        assert_two_tracks(
+            &draw_every_view(&mut app),
+            "\nReceiver 1\n...\nnot connected\n",
+        );
     }
 }
 
@@ -663,11 +667,12 @@ fn the_pointer_on_a_row_shows_the_points_of_its_track() {
     assert!(drawn.has("GPST\nsingle 2"), "{}", drawn.text);
 }
 
-// A low window scrolls its left panel down to the list. At 600 points the whole panel
-// fits; at 300 points the list is below the edge until the wheel moves.
+// A low window scrolls its left panel down to the list of the files. At 900 points the
+// whole panel fits; at 600 and at 300 points the list is below the edge until the wheel
+// moves. The block of the ground map stays at the bottom.
 #[test]
-fn a_low_window_scrolls_to_the_list_of_tracks() {
-    for (height, hidden_before) in [(600.0, false), (300.0, true)] {
+fn a_low_window_scrolls_to_the_list_of_files() {
+    for (height, hidden_before) in [(900.0, false), (600.0, true), (300.0, true)] {
         let size = egui::vec2(800.0, height);
         let mut app = window_with_two_tracks();
         let ctx = app.ctx.clone();
@@ -680,14 +685,19 @@ fn a_low_window_scrolls_to_the_list_of_tracks() {
             modifiers: egui::Modifiers::NONE,
         };
         let first = frame_of(&ctx, size, vec![pointer.clone()], |ui| app.draw(ui));
-        assert_eq!(first.has("horizontal distance"), !hidden_before, "{height}");
+        assert_eq!(first.has("\nLayers\n"), !hidden_before, "{height}");
         let mut last = frame_of(&ctx, size, vec![pointer, wheel], |ui| app.draw(ui));
         // The scroll is smoothed over several frames.
         for _ in 0..60 {
             last = frame_of(&ctx, size, Vec::new(), |ui| app.draw(ui));
         }
         assert!(last.has("\nLayers\n"), "{}", last.text);
-        assert!(last.has("horizontal distance"), "{}", last.text);
+        assert!(last.has("\nGround map\n"), "{}", last.text);
+        assert!(
+            last.has("Open a solution file to see it here."),
+            "{}",
+            last.text
+        );
     }
 }
 
@@ -723,7 +733,7 @@ fn every_view_draws_after_the_connection_ended() {
             .model
             .apply(Event::Disconnected("x".to_owned()))
     );
-    app.entry_mut().model.mark_ended(Instant::now());
+    app.entry_mut().model.mark_ended(test_now());
     assert!(app.entry().model.has_ended());
     let drawn = draw_every_view(&mut app);
     assert_eq!(app.entry().model.status, "x");
@@ -910,7 +920,7 @@ fn the_rtklib2_view_draws_with_the_switch_on_and_no_port() {
     app.entry_mut().model.spp.start(SppRun::test(1));
     app.entry_mut()
         .model
-        .apply(spp_solution(Instant::now(), gps_store()));
+        .apply(spp_solution(test_now(), gps_store()));
     let drawn = draw_spp(&mut app);
     assert!(drawn.has("rtklib2 SPP is on. It starts when a port is open."));
     assert!(!drawn.has("Solution"), "no state text of a live run");
@@ -929,7 +939,7 @@ fn the_rtklib2_view_draws_while_it_waits_for_rawx() {
 #[test]
 fn the_rtklib2_view_draws_while_it_waits_for_ephemerides() {
     let mut app = spp_app(true, true);
-    let at = Instant::now();
+    let at = test_now();
     app.entry_mut().model.apply(Event::Spp(update(
         1,
         vec![failed(1.0, rtklib2_core::Error::NoObservations)],
@@ -949,7 +959,7 @@ fn the_rtklib2_view_draws_the_reason_of_an_error() {
             1.0,
             rtklib2_core::Error::TooFewSatellites { used: 3 },
         )],
-        Instant::now(),
+        test_now(),
     );
     event.store = gps_store();
     app.entry_mut().model.apply(Event::Spp(event));
@@ -961,7 +971,7 @@ fn the_rtklib2_view_draws_the_reason_of_an_error() {
 #[test]
 fn the_rtklib2_view_draws_a_solution_with_a_pair() {
     let mut app = spp_app(true, true);
-    let at = Instant::now();
+    let at = test_now();
     app.entry_mut().model.apply(spp_fix(at));
     app.entry_mut().model.apply(spp_solution(at, gps_store()));
     let drawn = draw_spp(&mut app);
@@ -979,13 +989,13 @@ fn the_rtklib2_view_draws_a_solution_with_a_pair() {
 #[test]
 fn the_rtklib2_view_draws_a_mark_at_a_change_of_the_weight() {
     let mut app = spp_app(true, true);
-    let at = Instant::now();
+    let at = test_now();
     app.entry_mut().model.apply(spp_fix(at));
     app.entry_mut().model.apply(spp_solution(at, gps_store()));
     let steps = app.entry_mut().spp_switch.set_weight(false, true);
-    app.entry_mut().do_spp_steps(steps);
+    app.entry_mut().do_spp_steps_at(steps, test_now());
     let run = app.entry().model.spp.run().expect("a run");
-    let later = Instant::now() + Duration::from_millis(1);
+    let later = test_now() + Duration::from_millis(1);
     app.entry_mut().model.apply(spp_fix(later));
     let mut new = update(1, vec![solved(1.0, ecef(1e-5, 0.0, 10.0))], later);
     new.run = run;
@@ -1001,7 +1011,7 @@ fn the_rtklib2_view_draws_a_mark_at_a_change_of_the_weight() {
 // have a row, the oldest has none.
 #[test]
 fn close_marks_of_the_rtklib2_view_get_three_labels_in_both_themes() {
-    let base = Instant::now()
+    let base = test_now()
         .checked_sub(Duration::from_secs(10))
         .expect("the clock is older than 10 s");
     let difference = crate::compare::Difference {
@@ -1057,7 +1067,7 @@ fn the_rtklib2_view_draws_terminal_causes_and_the_off_on_restart() {
         ),
     ] {
         let mut app = spp_app(true, true);
-        let at = Instant::now();
+        let at = test_now();
         app.entry_mut().model.apply(spp_fix(at));
         app.entry_mut().model.apply(spp_solution(at, gps_store()));
         assert_eq!(app.entry().model.history.differences(at).count(), 1);
@@ -1074,10 +1084,10 @@ fn the_rtklib2_view_draws_terminal_causes_and_the_off_on_restart() {
         assert!(!drawn.has("rtklib2 minus receiver"));
         assert!(!drawn.has("Solution"));
         let steps = app.entry_mut().spp_switch.set(false, true);
-        app.entry_mut().do_spp_steps(steps);
+        app.entry_mut().do_spp_steps_at(steps, test_now());
         assert!(draw_spp(&mut app).has("rtklib2 SPP is off."));
         let steps = app.entry_mut().spp_switch.set(true, true);
-        app.entry_mut().do_spp_steps(steps);
+        app.entry_mut().do_spp_steps_at(steps, test_now());
         assert!(draw_spp(&mut app).has("Waiting for RXM-RAWX"));
         assert_eq!(app.entry().model.spp.stopped(), None);
         assert!(app.entry().model.spp.newest().is_none());
@@ -1089,7 +1099,7 @@ fn the_rtklib2_view_draws_a_solution_without_a_pair() {
     let mut app = spp_app(true, true);
     app.entry_mut()
         .model
-        .apply(spp_solution(Instant::now(), gps_store()));
+        .apply(spp_solution(test_now(), gps_store()));
     let drawn = draw_spp(&mut app);
     assert!(drawn.has("Solution"));
     assert!(drawn.has("No NAV-PVT with gnssFixOK within 12.5 ms of this epoch"));
@@ -1104,7 +1114,7 @@ fn the_rtklib2_view_draws_a_solution_without_a_pair() {
 #[test]
 fn the_rtklib2_view_draws_stale_values() {
     let mut app = spp_app(true, true);
-    let old = Instant::now()
+    let old = test_now()
         .checked_sub(Duration::from_secs(4))
         .expect("the clock is older than 4 s");
     app.entry_mut().model.apply(spp_fix(old));
@@ -1113,13 +1123,13 @@ fn the_rtklib2_view_draws_stale_values() {
         &app.entry().model.spp,
         &app.entry().spp_switch,
         true,
-        Instant::now(),
+        test_now(),
     );
     assert!(
         view.grey,
         "premise: the values are older than the stale limit"
     );
-    assert!(!app.entry().model.spp.any_fresh(Instant::now()));
+    assert!(!app.entry().model.spp.any_fresh(test_now()));
     let drawn = draw_spp(&mut app);
     assert!(drawn.has("N 1.106 m"));
     assert!(drawn.has("rtklib2 minus receiver"));
@@ -1136,7 +1146,7 @@ fn the_rtklib2_view_draws_the_longest_texts() {
             1.0,
             rtklib2_core::Error::TooFewSatellites { used: 3 },
         )],
-        Instant::now(),
+        test_now(),
     );
     event.store = five_system_store();
     app.entry_mut().model.apply(Event::Spp(event));
@@ -1161,7 +1171,7 @@ fn the_rtklib2_view_draws_the_other_systems_of_a_solution() {
     let mut event = update(
         1,
         vec![solved_with_offsets(1.0, ecef(1e-5, 0.0, 10.0), &order)],
-        Instant::now(),
+        test_now(),
     );
     event.store = five_system_store();
     app.entry_mut().model.apply(Event::Spp(event));
@@ -1177,7 +1187,7 @@ fn the_rtklib2_view_draws_a_solution_with_no_other_system() {
     let mut app = spp_app(true, true);
     app.entry_mut()
         .model
-        .apply(spp_solution(Instant::now(), gps_store()));
+        .apply(spp_solution(test_now(), gps_store()));
     let drawn = draw_spp(&mut app);
     assert!(drawn.has("\nother systems\n"));
     assert!(drawn.has("\nnone\n"));
@@ -1326,7 +1336,7 @@ fn assert_in_view(
 /// the weight, the newest 100 s old.
 fn long_difference_view() -> App {
     let mut app = spp_app(true, true);
-    let now = Instant::now();
+    let now = test_now();
     let ago = |s| {
         now.checked_sub(Duration::from_secs(s))
             .expect("the clock is older than 600 s")
@@ -1432,7 +1442,7 @@ fn a_wide_window_shows_each_value_of_the_difference_view_on_one_line() {
         &app.entry().model.spp,
         &app.entry().spp_switch,
         true,
-        Instant::now(),
+        test_now(),
     );
     assert!(!view.rows.is_empty());
     for (name, value) in &view.rows {
@@ -1739,7 +1749,7 @@ fn the_map_goes_to_the_tracks_once() {
     app.entry_mut().model.apply(Event::Spp(update(
         2,
         vec![solved(3.0, ecef(1.0, 1.0, 10.0))],
-        Instant::now(),
+        test_now(),
     )));
     map_frame(&mut app, Vec::new());
     assert_eq!(app.map.camera, Some(there));
@@ -1818,7 +1828,7 @@ fn map_with_two_tracks(width_m: f64) -> App {
 }
 
 /// The text of the ring around the receiver while no port is open.
-const RING_NAMES: &str = "Receiver, not connected";
+const RING_NAMES: &str = "Receiver 1, not connected";
 
 /// The shapes of one frame of `app`.
 fn map_shapes(app: &mut App) -> Vec<egui::Shape> {
@@ -1919,7 +1929,7 @@ fn the_newest_point_turns_grey_when_no_new_point_comes() {
         .points()
         .last()
         .expect("a point");
-    let long_ago = Instant::now() - Duration::from_secs(10);
+    let long_ago = test_now() - Duration::from_secs(10);
     app.entry_mut().model.tracks.clear(TrackOrigin::RAW);
     app.entry_mut()
         .model
@@ -2022,7 +2032,7 @@ fn push_receiver(app: &mut App, lat: f64, lon: f64) {
     app.entry_mut()
         .model
         .tracks
-        .push(TrackOrigin::RAW, point, Instant::now());
+        .push(TrackOrigin::RAW, point, test_now());
 }
 
 /// Where the newest point of the receiver is seen on the map.
@@ -2110,7 +2120,7 @@ fn a_zoom_goes_around_the_followed_receiver() {
     let now = receiver_on_screen(&app);
     assert!(now.distance(pos) < 0.5, "wheel: {now:?} {pos:?}");
     app.entry_mut().model.connected = false;
-    app.entry_mut().model.mark_ended(Instant::now());
+    app.entry_mut().model.mark_ended(test_now());
     map_frame(&mut app, Vec::new());
     assert!(app.map.follows());
 }
@@ -2365,7 +2375,7 @@ fn processed_is_not_drawn_while_its_calculation_is_off() {
     let ctx = app.ctx.clone();
     let drawn = frame(&ctx, Vec::new(), |ui| app.draw(ui));
     assert!(drawn.has("\noff\n"), "{}", drawn.text);
-    assert!(!drawn.has("Receiver, processed"), "{}", drawn.text);
+    assert!(!drawn.has("Receiver 1, processed"), "{}", drawn.text);
     app.entry_mut().spp_switch.set(true, false);
     assert!(!diamonds(&mut app).is_empty());
 }
@@ -2381,29 +2391,16 @@ fn a_double_click_on_a_row_opens_the_map_on_it() {
     assert!(camera_of(&app).width_m < 100.0);
 }
 
-// A low window: the wheel over the left panel reaches the line under the rows, the block
-// of the ground map stays, and a box of a row can be clicked.
+// A low window: the line under the rows is in view, the block of the ground map stays,
+// and a box of a row can be clicked.
 #[test]
-fn a_low_window_scrolls_to_the_words_of_the_rows() {
+fn a_low_window_shows_the_words_of_the_rows() {
     let size = egui::vec2(800.0, 500.0);
     for theme in [egui::Theme::Light, egui::Theme::Dark] {
         let mut app = window_with_two_tracks();
         app.ctx.set_theme(theme);
         clipped_of(&mut app, size, Vec::new());
-        let pointer = egui::Event::PointerMoved(egui::pos2(100.0, 150.0));
-        let wheel = egui::Event::MouseWheel {
-            unit: egui::MouseWheelUnit::Point,
-            delta: egui::vec2(0.0, -2000.0),
-            phase: egui::TouchPhase::Move,
-            source: egui::MouseWheelSource::Wheel,
-            modifiers: egui::Modifiers::NONE,
-        };
-        clipped_of(&mut app, size, vec![pointer, wheel]);
-        // The scroll is smoothed over several frames.
-        for _ in 0..60 {
-            clipped_of(&mut app, size, Vec::new());
-        }
-        let shapes = clipped_of(&mut app, size, vec![egui::Event::PointerGone]);
+        let shapes = clipped_of(&mut app, size, Vec::new());
         let texts = placed_texts(&shapes);
         let words = |text: &str| text.starts_with("Raw: position");
         assert_in_view(&texts, size, words, "words");
@@ -2426,7 +2423,7 @@ fn base_window() -> App {
         .model
         .begin_connect("/dev/x", TagIssuer::default(), &[]);
     app.entry_mut().model.apply(Event::Opened);
-    let now = Instant::now();
+    let now = test_now();
     for itow in [1000, 2000] {
         let mut base = pvt(itow, 0.0);
         base.fix_type = rtklib2_formats::ubx::nav::FixType::TimeOnly;
@@ -2468,10 +2465,10 @@ fn a_base_point_and_a_waiting_solution_are_told_apart() {
             for width in [1_000_000.0, 20.0] {
                 let texts = map_texts_at(&mut app, size, width);
                 assert!(
-                    texts.iter().any(|t| t.0 == "Receiver, base point"),
+                    texts.iter().any(|t| t.0 == "Receiver 1, base point"),
                     "{width}"
                 );
-                assert!(!texts.iter().any(|t| t.0.contains("Receiver, processed")));
+                assert!(!texts.iter().any(|t| t.0.contains("Receiver 1, processed")));
                 // In the low window the row Processed lies below the block Ground map
                 // until the panel is scrolled.
                 let below: &[&str] = if size == SCREEN {
@@ -2489,18 +2486,18 @@ fn a_base_point_and_a_waiting_solution_are_told_apart() {
             let events = vec![solved(2.0, ecef(4.5e-5, 0.0, 0.0))];
             app.entry_mut()
                 .model
-                .apply(Event::Spp(update(1, events, Instant::now())));
+                .apply(Event::Spp(update(1, events, test_now())));
             let says = |texts: &[(String, egui::Rect)], word: &str| {
                 texts.iter().filter(|t| t.0 == word).count()
             };
             // Far: one ring for both, which says what the receiver does.
             let far = map_texts_at(&mut app, size, 1_000_000.0);
-            assert_eq!(says(&far, "Receiver, base point"), 1);
-            assert_eq!(says(&far, "Receiver, processed"), 0);
+            assert_eq!(says(&far, "Receiver 1, base point"), 1);
+            assert_eq!(says(&far, "Receiver 1, processed"), 0);
             // Near: a name at each of the two marks.
             let near = map_texts_at(&mut app, size, 20.0);
-            assert_eq!(says(&near, "Receiver, base point"), 1);
-            assert_eq!(says(&near, "Receiver, processed"), 1);
+            assert_eq!(says(&near, "Receiver 1, base point"), 1);
+            assert_eq!(says(&near, "Receiver 1, processed"), 1);
             assert!(!diamonds(&mut app).is_empty());
         }
     }
@@ -2583,6 +2580,7 @@ fn copy_puts_the_place_on_the_clipboard_and_nowhere_else() {
         .begin_connect("/dev/x", TagIssuer::default(), &[]);
     app.entry_mut().model.apply(Event::Opened);
     push_receiver(&mut app, -10.0, -20.0);
+    let status = app.entry().model.status.clone();
     let at = spoken(&mut app, "Menu of Raw");
     click(&mut app, at);
     let at = place_of(&mut app, "Copy latitude, longitude");
@@ -2598,10 +2596,10 @@ fn copy_puts_the_place_on_the_clipboard_and_nowhere_else() {
         copied(&mut app, vec![button(false)]),
         ["-10.000000000, -20.000000000"]
     );
-    assert_eq!(app.entry().model.status, "Latitude and longitude copied.");
+    assert_eq!(app.entry().model.status, status);
     let ctx = app.ctx.clone();
     let drawn = frame(&ctx, Vec::new(), |ui| app.draw(ui));
-    assert!(drawn.has("Latitude and longitude copied."));
+    assert!(drawn.has("Latitude and longitude of Receiver 1 copied."));
     assert!(!drawn.has("10.0000"), "{}", drawn.text);
 }
 
@@ -2623,7 +2621,7 @@ fn a_move_to_another_position_ends_the_follow() {
         app.entry_mut()
             .model
             .tracks
-            .push(TrackOrigin::PROCESSED, point, Instant::now());
+            .push(TrackOrigin::PROCESSED, point, test_now());
         map_frame(&mut app, Vec::new());
         let at = if other {
             map_projection(&app).to_screen(place).expect("seen")
@@ -2682,7 +2680,7 @@ fn the_box_and_the_menu_of_a_row_work() {
         .iter()
         .map(|s| s.name)
         .collect();
-    assert_eq!(names, ["Receiver, raw"]);
+    assert_eq!(names, ["Receiver 1, raw"]);
 
     let at = spoken(&mut app, "Menu of Raw");
     click(&mut app, at);
@@ -2785,7 +2783,7 @@ fn push_many(app: &mut App, count: u32, way: bool) {
     app.entry_mut().spp_switch.set(true, false);
     let place = Geodetic::from_raw([-10f64.to_radians(), -20f64.to_radians(), 0.0]);
     let start = geodetic_to_ecef(&place).into_array();
-    let now = Instant::now();
+    let now = test_now();
     for (lane, origin) in [(0.0, TrackOrigin::RAW), (2.0, TrackOrigin::PROCESSED)] {
         app.entry_mut().model.tracks.clear(origin);
         for i in 0..count {
@@ -2870,7 +2868,7 @@ fn the_map_shows_the_new_run_only() {
         let events = vec![solved(1.0, ecef(north, 0.0, 10.0))];
         app.entry_mut()
             .model
-            .apply(Event::Spp(update(number, events, Instant::now())));
+            .apply(Event::Spp(update(number, events, test_now())));
     };
     run(&mut app, 1, 0.0);
     app.view = View::Map;
@@ -2912,10 +2910,7 @@ fn a_city_under_the_ring_of_the_tracks_is_not_drawn() {
     let ecef = geodetic_to_ecef(&place).into_array();
     for origin in [TrackOrigin::RAW, TrackOrigin::PROCESSED] {
         let point = TrackPoint::new(None, ecef, SolutionKind::Single);
-        app.entry_mut()
-            .model
-            .tracks
-            .push(origin, point, Instant::now());
+        app.entry_mut().model.tracks.push(origin, point, test_now());
     }
     let ctx = app.ctx.clone();
     let drawn = frame(&ctx, Vec::new(), |ui| app.draw(ui));
@@ -3200,7 +3195,7 @@ impl Bench {
             ctx,
             map,
             ground: Ground::default(),
-            now: Instant::now(),
+            now: test_now(),
             size: SCREEN,
         }
     }
@@ -3226,7 +3221,7 @@ impl Bench {
                     pictures: &mut self.pictures,
                     dark: self.ground.dark(ui.visuals().dark_mode),
                 };
-                self.map.show(ui, tracks, map);
+                self.map.show(ui, tracks, map, None);
             });
         });
         output.textures_delta.clear();
@@ -4171,7 +4166,7 @@ fn the_painted_lines_of_the_difference_plot_end_at_the_mark() {
         (None, [grey; 2], 1),
     ] {
         let mut app = spp_app(true, true);
-        let now = Instant::now();
+        let now = test_now();
         let ago = |s| {
             now.checked_sub(Duration::from_secs(s))
                 .expect("the clock is older than 300 s")
@@ -4227,10 +4222,7 @@ fn tracks_behind_the_earth_have_no_newest_point_and_no_ring() {
         let ecef = geodetic_to_ecef(&place).into_array();
         for origin in [TrackOrigin::RAW, TrackOrigin::PROCESSED] {
             let point = TrackPoint::new(None, ecef, SolutionKind::Single);
-            app.entry_mut()
-                .model
-                .tracks
-                .push(origin, point, Instant::now());
+            app.entry_mut().model.tracks.push(origin, point, test_now());
         }
         map_frame(&mut app, Vec::new());
         // The rows of the left panel have the same names, so only one text of both counts.

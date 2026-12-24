@@ -13,12 +13,37 @@ const MINUTES_FROM: Duration = Duration::from_secs(120);
 /// The seconds of a minute.
 const SECONDS_PER_MINUTE: u64 = 60;
 
-/// The name of the receiver: at the head of its rows, and on the map for its two
-/// positions together.
+/// The name of a new receiver, before its number.
 pub(crate) const RECEIVER_NAME: &str = "Receiver";
 
 /// What the word of a position that the receiver holds as a base says.
 pub(crate) const BASE_TEXT: &str = "base point";
+
+/// The names of one receiver and of its positions, as the list and the map say them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Names {
+    /// The name of the receiver: at the head of its rows, and on the map for its two
+    /// positions together.
+    pub(crate) head: String,
+    /// The position that it reports.
+    pub(crate) raw: String,
+    /// The position that rtklib2 computes.
+    pub(crate) processed: String,
+    /// The position that it reports while it holds it as a base.
+    pub(crate) base: String,
+}
+
+impl Names {
+    /// The names of the receiver `head`.
+    pub(crate) fn new(head: String) -> Names {
+        Names {
+            raw: format!("{head}, raw"),
+            processed: format!("{head}, processed"),
+            base: format!("{head}, {BASE_TEXT}"),
+            head,
+        }
+    }
+}
 
 /// Where a position stands. The first line that fits wins, in this order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -31,7 +56,8 @@ pub(crate) enum PositionState {
     NotConnected,
     /// The receiver sends that it has no fix.
     NoFix,
-    /// The run had a solution, but the newest epoch of rtklib2 has none.
+    /// The run had a solution, but the newest epoch of rtklib2 has none and is not
+    /// stale.
     NoSolution,
     /// No point since the connect, or since the calculation started again.
     Waiting,

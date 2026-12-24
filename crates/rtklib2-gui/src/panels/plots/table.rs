@@ -5,6 +5,7 @@ use eframe::egui;
 use super::PlotFile;
 use super::position::{Numbers, Position};
 use crate::layers::paint_mark;
+use crate::panels::number_text;
 
 const NONE_TEXT: &str = "none";
 
@@ -58,12 +59,7 @@ fn meters(value: Option<f64>) -> String {
     let Some(value) = value.filter(|v| v.is_finite()) else {
         return NONE_TEXT.to_owned();
     };
-    let text = format!("{value:.4}");
-    // A value that rounds to zero has no sign.
-    match text.strip_prefix('-') {
-        Some(rest) if rest.chars().all(|c| c == '0' || c == '.') => rest.to_owned(),
-        _ => text,
-    }
+    number_text(value, 4)
 }
 
 /// The texts of a column, in the order of [`ROWS`].
@@ -87,6 +83,28 @@ pub(super) fn column(numbers: &Numbers) -> [String; ROWS.len()] {
         of(2, rms),
         meters(summary.map(|s| s.horizontal_95)),
     ]
+}
+
+/// The rows of [`ROWS`] that a difference has, after its number of pairs.
+const DIFFERENCE_FROM: usize = 2;
+
+/// Draws the table of a difference: one column.
+pub(super) fn show_difference(ui: &mut egui::Ui, numbers: &Numbers) {
+    let column = column(numbers);
+    egui::Grid::new("plots_difference_numbers").show(ui, |ui| {
+        ui.weak("metres");
+        ui.label("difference");
+        ui.end_row();
+        ui.weak("Pairs")
+            .on_hover_text("Moments that both files have.");
+        ui.label(&column[0]);
+        ui.end_row();
+        for (row, (name, rule)) in ROWS.iter().enumerate().skip(DIFFERENCE_FROM) {
+            ui.weak(*name).on_hover_text(*rule);
+            ui.label(&column[row]);
+            ui.end_row();
+        }
+    });
 }
 
 /// Draws the table; it scrolls sideways when the files do not fit.

@@ -1,10 +1,13 @@
-//! The connection panel: port, baud rate, connect and recording.
+//! The connection panel: port, baud rate, connect and recording. Each receiver has
+//! its own fields; the panel shows those of one of them.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use eframe::egui;
 use rtklib2_stream::serial::{SerialSettings, available_ports};
 
+use crate::receivers::{PortSystem, ReceiverId};
 use crate::recorder::default_file_name_now;
 
 /// Part of a port path that marks a u-blox USB port on macOS.
@@ -44,6 +47,8 @@ pub(crate) struct ConnectionView {
     pub(crate) recording: Option<PathBuf>,
     /// Bytes written to the recording file.
     pub(crate) recorded_bytes: u64,
+    /// The name of the receiver.
+    pub(crate) name: String,
 }
 
 /// The index of the port that is pre-selected: the first path that contains
@@ -73,6 +78,32 @@ pub(crate) fn refreshed_record_path(current: &str, auto: &str, fresh: &str) -> S
     }
 }
 
+/// The first port without a connection that is preferred.
+fn free_port(ports: &[String], in_use: &[(String, String)]) -> Option<String> {
+    let free: Vec<String> = ports
+        .iter()
+        .filter(|port| used_by(in_use, port).is_none())
+        .cloned()
+        .collect();
+    preferred_port(&free).map(|index| free[index].clone())
+}
+
+/// The name of the receiver whose connection has the port at `path`.
+fn used_by<'a>(in_use: &'a [(String, String)], path: &str) -> Option<&'a str> {
+    let user = in_use
+        .iter()
+        .find(|(port, _)| PortSystem::HERE.same_port(port, path));
+    user.map(|(_, name)| name.as_str())
+}
+
+/// The fields of one receiver while the panel shows another one.
+struct Fields {
+    path: String,
+    baud_text: String,
+    record_path: String,
+    auto_record_path: String,
+}
+
 /// The state of the connection panel.
 pub(crate) struct ConnectionPanel {
     ports: Vec<String>,
@@ -83,6 +114,12 @@ pub(crate) struct ConnectionPanel {
     auto_record_path: String,
     /// Text of the last failure of the port list.
     pub(crate) list_error: Option<String>,
+    /// The receiver whose fields are in the panel.
+    of: ReceiverId,
+    /// The fields of the other receivers.
+    stored: BTreeMap<ReceiverId, Fields>,
+    /// The ports that have a connection, with the name of their receiver.
+    in_use: Vec<(String, String)>,
 }
 
 impl ConnectionPanel {
@@ -96,6 +133,9 @@ impl ConnectionPanel {
             record_path: auto_record_path.clone(),
             auto_record_path,
             list_error: None,
+            of: ReceiverId::FIRST,
+            stored: BTreeMap::new(),
+            in_use: Vec::new(),
         };
         panel.refresh();
         panel
@@ -114,10 +154,44 @@ impl ConnectionPanel {
             }
         }
         if self.path.is_empty()
-            && let Some(index) = preferred_port(&self.ports)
+            && let Some(port) = free_port(&self.ports, &self.in_use)
         {
-            self.path = self.ports[index].clone();
+            self.path = port;
         }
+    }
+
+    /// Notes which ports have a connection.
+    pub(crate) fn set_in_use(&mut self, in_use: Vec<(String, String)>) {
+        self.in_use = in_use;
+    }
+
+    /// Puts the fields of the receiver `id` in the panel and keeps those that it had.
+    /// A receiver that the panel has not seen gets the first free u-blox port.
+    /// `all`: the receivers of the list; the fields of others go.
+    pub(crate) fn look_at(&mut self, id: ReceiverId, all: &[ReceiverId]) {
+        if id != self.of {
+            let fields = self.stored.remove(&id).unwrap_or_else(|| {
+                let record_path = default_file_name_now();
+                Fields {
+                    path: free_port(&self.ports, &self.in_use).unwrap_or_default(),
+                    baud_text: SerialSettings::default().baud_rate.to_string(),
+                    auto_record_path: record_path.clone(),
+                    record_path,
+                }
+            });
+            let old = Fields {
+                path: std::mem::replace(&mut self.path, fields.path),
+                baud_text: std::mem::replace(&mut self.baud_text, fields.baud_text),
+                record_path: std::mem::replace(&mut self.record_path, fields.record_path),
+                auto_record_path: std::mem::replace(
+                    &mut self.auto_record_path,
+                    fields.auto_record_path,
+                ),
+            };
+            self.stored.insert(self.of, old);
+            self.of = id;
+        }
+        self.stored.retain(|id, _| all.contains(id));
     }
 
     /// Makes a new default name for the next recording, unless the user edited the
@@ -140,7 +214,9 @@ impl ConnectionPanel {
             .width(width)
             .show_ui(ui, |ui| {
                 for port in &self.ports {
-                    ui.selectable_value(&mut self.path, port.clone(), port);
+                    let text = used_by(&self.in_use, port)
+                        .map_or_else(|| port.clone(), |name| format!("{port} ({name})"));
+                    ui.selectable_value(&mut self.path, port.clone(), text);
                 }
             });
     }
@@ -160,7 +236,7 @@ impl ConnectionPanel {
     /// Draws the panel and returns what the user asked for.
     pub(crate) fn show(&mut self, ui: &mut egui::Ui, view: &ConnectionView) -> Option<Action> {
         let mut action = None;
-        ui.heading("Connection");
+        ui.label(format!("Connection of {}", view.name));
         ui.add_enabled_ui(!view.connected, |ui| {
             ui.label("Port");
             self.port_list(ui, FIELD_WIDTH);
@@ -236,6 +312,9 @@ impl ConnectionPanel {
             record_path: record_file.to_owned(),
             auto_record_path: record_file.to_owned(),
             list_error: None,
+            of: ReceiverId::FIRST,
+            stored: BTreeMap::new(),
+            in_use: Vec::new(),
         }
     }
 }
@@ -294,5 +373,43 @@ mod tests {
         assert!(parse_baud_rate("-1").is_err());
         assert!(parse_baud_rate("fast").is_err());
         assert!(parse_baud_rate("").is_err());
+    }
+
+    #[test]
+    fn each_receiver_keeps_its_own_fields_until_it_is_removed() {
+        let both = [ReceiverId::FIRST, ReceiverId::SECOND];
+        let mut panel = ConnectionPanel::offline(&[]);
+        let typed = |panel: &ConnectionPanel| {
+            let texts = [&panel.path, &panel.baud_text, &panel.record_path];
+            texts.map(String::clone)
+        };
+        let of_first = ["/dev/a", "9600", "a.ubx"].map(str::to_owned);
+        [panel.path, panel.baud_text, panel.record_path] = of_first.clone();
+        panel.look_at(ReceiverId::SECOND, &both);
+        let [path, baud, record] = typed(&panel);
+        let default = SerialSettings::default().baud_rate.to_string();
+        assert_eq!((path, baud), (String::new(), default));
+        assert!(record != "a.ubx", "{record}");
+        panel.path = "/dev/b".to_owned();
+        panel.look_at(ReceiverId::FIRST, &both);
+        assert_eq!(typed(&panel), of_first);
+        panel.look_at(ReceiverId::SECOND, &both);
+        assert_eq!(panel.path, "/dev/b");
+        panel.look_at(ReceiverId::FIRST, &[ReceiverId::FIRST]);
+        assert!(panel.stored.is_empty());
+    }
+
+    #[test]
+    fn a_new_receiver_takes_the_first_port_that_is_free() {
+        let both = [ReceiverId::FIRST, ReceiverId::SECOND];
+        for (listed, wanted) in [
+            (&["/dev/ttyACM0", "/dev/ttyACM1"][..], "/dev/ttyACM1"),
+            (&["/dev/ttyACM0"][..], ""),
+        ] {
+            let mut panel = ConnectionPanel::offline(listed);
+            panel.set_in_use(vec![("/dev/ttyACM0".to_owned(), "Rover".to_owned())]);
+            panel.look_at(ReceiverId::SECOND, &both);
+            assert_eq!(panel.path, wanted, "{listed:?}");
+        }
     }
 }

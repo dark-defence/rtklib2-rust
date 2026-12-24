@@ -5,29 +5,19 @@
 use super::*;
 use crate::compare::{Summary, summary};
 use crate::open::tests::opened;
-use crate::solution_file::{Places, SolutionFile};
+use crate::solution_file::Places;
 use crate::track::SolutionKind;
 
 /// Metres. Half of the last printed digit, and the steps of `f64` near 6.4e6 m.
 const TOLERANCE_M: f64 = 1e-6;
 
-fn input(file: &SolutionFile) -> Input {
-    Input {
-        source: match &file.places {
-            Places::Earth { points, heights } => Source::Earth {
-                points: Arc::clone(points),
-                heights: *heights,
-            },
-            Places::FromBase(points) => Source::FromBase(Arc::new(points.clone())),
-        },
-        base: file.base,
-    }
-}
-
 /// The stored files of `names` as inputs.
 fn inputs<const N: usize>(names: [&str; N]) -> [Input; N] {
     let files = opened(&names);
-    let all: Vec<Input> = files.open_files().map(|open| input(open.file())).collect();
+    let all: Vec<Input> = files
+        .open_files()
+        .map(|open| Input::of(open.file()))
+        .collect();
     all.try_into().unwrap_or_else(|_| panic!("{N} files"))
 }
 

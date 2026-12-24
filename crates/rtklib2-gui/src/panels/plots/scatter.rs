@@ -14,6 +14,9 @@ const MARKS_MAX: usize = 20_000;
 /// The finest cell of one mark, in points.
 const CELL: f32 = 2.0;
 
+/// The factor of the radius of the mark of the cursor.
+const POINTED_FACTOR: f32 = 2.0;
+
 /// The room around the farthest point that the plot shows.
 const ROOM: f64 = 1.05;
 
@@ -145,20 +148,27 @@ fn step_text(step_m: f64) -> String {
     format!("{} {unit}", (value * 1_000.0).round() / 1_000.0)
 }
 
+/// The line below a ground plot that says how many points it does not show.
+pub(super) fn outside_text(count: usize) -> String {
+    let points = if count == 1 { "point" } else { "points" };
+    format!("{count} {points} outside")
+}
+
 /// Half of the width of the plot (m) for the farthest distance that it shall show.
 pub(super) fn half_of(distance: f64) -> f64 {
     (distance * ROOM).max(HALF_MIN_M)
 }
 
 /// Draws the grid, the letters and the marks into a square of `side` points; true when
-/// the user clicked it twice.
+/// the user clicked it twice. `pointed` holds the file, east and north of each point of
+/// the cursor, which gets a large mark with a rim.
 pub(super) fn paint(
     ui: &mut egui::Ui,
     files: &[PlotFile<'_>],
     drawn: &Marks,
     half: f64,
-    side: f32,
-    by_kind: bool,
+    (side, by_kind): (f32, bool),
+    pointed: &[(usize, [f64; 2])],
 ) -> bool {
     let (rect, response) = ui.allocate_exact_size(egui::Vec2::splat(side), egui::Sense::click());
     let painter = ui.painter_at(rect);
@@ -186,6 +196,17 @@ pub(super) fn paint(
         } else {
             let square = egui::Rect::from_center_size(at, egui::Vec2::splat(CELL));
             painter.rect_filled(square, 0.0, plotted.color);
+        }
+    }
+    for &(file, [east, north]) in pointed.iter().rev() {
+        let offset = egui::vec2((east * scale) as f32, (-north * scale) as f32);
+        let at = rect.center() + offset;
+        if at.is_finite() {
+            let plotted = &files[file];
+            let radius = marker_radius() * POINTED_FACTOR;
+            let rim = egui::Stroke::new(1.5, visuals.strong_text_color());
+            painter.circle_stroke(at, radius + 2.0, rim);
+            paint_mark(&painter, at, radius, plotted.mark, plotted.color);
         }
     }
     let font = egui::TextStyle::Body.resolve(ui.style());
