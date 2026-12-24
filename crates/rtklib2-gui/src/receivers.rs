@@ -1,6 +1,7 @@
 //! The receivers of the program. Data, connection and calculation of one receiver are
 //! one value; the program holds a list of them, and one of them is selected.
 
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::TryRecvError;
 use std::time::Instant;
 
@@ -114,6 +115,29 @@ impl PortSystem {
     }
 }
 
+/// A recording that has ended.
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct Recorded {
+    /// The absolute path of the file.
+    pub(crate) path: PathBuf,
+    pub(crate) bytes: u64,
+}
+
+impl Recorded {
+    /// The recording at `path`; `None` for a file with no bytes. The path is made
+    /// absolute now, so that a later change of the working folder does not matter.
+    fn of(path: &Path, bytes: u64) -> Option<Recorded> {
+        let path = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
+        (bytes > 0).then_some(Recorded { path, bytes })
+    }
+
+    /// The recording at `path` that ended with no count of its bytes: the file
+    /// system says how large it is.
+    fn on_disk(path: &Path) -> Option<Recorded> {
+        Recorded::of(path, std::fs::metadata(path).ok()?.len())
+    }
+}
+
 /// One receiver: what the program knows of it and the connection to it.
 pub(crate) struct Receiver {
     id: ReceiverId,
@@ -129,6 +153,8 @@ pub(crate) struct Receiver {
     session: Option<SessionHandle>,
     /// The switch "rtklib2 SPP". It stays across connections.
     pub(crate) spp_switch: SppSwitch,
+    /// The newest recording that has ended with bytes. It stays across connections.
+    last_recording: Option<Recorded>,
 }
 
 impl Receiver {
@@ -141,6 +167,7 @@ impl Receiver {
             model: Model::of(id),
             session: None,
             spp_switch: SppSwitch::new(),
+            last_recording: None,
         }
     }
 
@@ -159,6 +186,29 @@ impl Receiver {
 
     pub(crate) fn error(&self) -> Option<&str> {
         self.error.as_deref()
+    }
+
+    /// The newest recording of the receiver that has ended with bytes.
+    pub(crate) fn last_recording(&self) -> Option<&Recorded> {
+        self.last_recording.as_ref()
+    }
+
+    /// Takes the recording that `event` ends, when the file holds bytes. Call it before
+    /// the model takes the event: a failure names no file, and the model forgets it.
+    fn note_recording(&mut self, event: &Event) {
+        let ended = match event {
+            Event::RecordingStopped { path, bytes } => Recorded::of(path, *bytes),
+            Event::RecordingFailed(_) => self.cut_recording(),
+            _ => None,
+        };
+        if ended.is_some() {
+            self.last_recording = ended;
+        }
+    }
+
+    /// The recording that is written now, as far as it got.
+    fn cut_recording(&self) -> Option<Recorded> {
+        Recorded::on_disk(self.model.recording.as_deref()?)
     }
 
     /// True while a connection thread is kept.
@@ -290,6 +340,7 @@ impl Receiver {
             {
                 self.error = Some(reason.clone());
             }
+            self.note_recording(&event);
             ended |= self.model.apply(event);
             if let Some(request) = automatic {
                 self.queue_automatic(request);
@@ -298,6 +349,9 @@ impl Receiver {
             self.queue_all(follow_up);
         }
         if thread_gone {
+            if let Some(cut) = self.cut_recording() {
+                self.last_recording = Some(cut);
+            }
             if self.model.connected {
                 self.model.thread_ended();
                 self.error = Some(self.model.status.clone());
@@ -378,6 +432,7 @@ impl Receivers {
         }
         let old = &self.selected().spp_switch;
         let (on, weighted) = (old.is_on(), old.is_weighted());
+        self.selected_mut().model.config.forget_keep();
         self.selected = self.add();
         // Without a connection a box makes no step.
         let switch = &mut self.selected_mut().spp_switch;
@@ -388,6 +443,9 @@ impl Receivers {
 
     pub(crate) fn select(&mut self, id: ReceiverId) {
         if self.get(id).is_some() {
+            if id != self.selected {
+                self.selected_mut().model.config.forget_keep();
+            }
             self.selected = id;
         }
     }
@@ -1193,5 +1251,77 @@ mod tests {
         let second = link(&mut receivers, b, "/dev/b", usize::MAX, slow);
         run_until(&mut receivers, &[&first, &second], |_| done(&first));
         assert_eq!(messages(&receivers, a), alone);
+    }
+
+    /// Gives `receiver` the events and looks at its connection once.
+    fn take(receiver: &mut Receiver, events: Vec<Event>) {
+        receiver.take(events, false, DeviceOptions::default(), Instant::now());
+    }
+
+    /// The name and the size of the last recording of `receiver`.
+    fn last(receiver: &Receiver) -> Option<(String, u64)> {
+        let last = receiver.last_recording()?;
+        assert!(last.path.is_absolute(), "the path is absolute");
+        let name = last.path.file_name()?.to_string_lossy().into_owned();
+        Some((name, last.bytes))
+    }
+
+    fn stopped(path: &str, bytes: u64) -> Event {
+        let path = PathBuf::from(path);
+        Event::RecordingStopped { path, bytes }
+    }
+
+    fn named(name: &str, bytes: u64) -> Option<(String, u64)> {
+        Some((name.to_owned(), bytes))
+    }
+
+    #[test]
+    fn the_last_recording_stays_until_the_next_one_ends_with_bytes() {
+        let (mut receivers, a, b) = two();
+        let ends = connect(entry(&mut receivers, a));
+        let one = entry(&mut receivers, a);
+        take(one, vec![stopped("first.ubx", 10)]);
+        assert_eq!(last(one), named("first.ubx", 10), "stopped");
+        let started = Event::RecordingStarted(PathBuf::from("second.ubx"));
+        take(one, vec![started.clone()]);
+        assert_eq!(last(one), named("first.ubx", 10), "a new one runs");
+        take(one, vec![stopped("second.ubx", 0)]);
+        assert_eq!(last(one), named("first.ubx", 10), "no bytes");
+        let gone = Event::Disconnected("Disconnected: gone".to_owned());
+        // The handle of a connection that ended waits for the end of its events.
+        drop(ends);
+        take(one, vec![gone]);
+        let (_of_a, _events) = connect(one);
+        assert_eq!(last(one), named("first.ubx", 10), "a new connection");
+        // A failure before a recording has begun changes nothing.
+        take(one, vec![Event::RecordingFailed("no".to_owned())]);
+        assert_eq!(last(one), named("first.ubx", 10), "never began");
+        assert_eq!(last(entry(&mut receivers, b)), None, "the other one");
+    }
+
+    #[test]
+    fn a_recording_that_fails_or_loses_its_thread_counts_what_the_disk_holds() {
+        let folder = format!("rtklib2-gui-cut-{}", std::process::id());
+        let folder = std::env::temp_dir().join(folder);
+        std::fs::create_dir_all(&folder).expect("a folder");
+        let start = |name: &str, bytes: usize| {
+            let path = folder.join(name);
+            std::fs::write(&path, vec![0; bytes]).expect("a file");
+            Event::RecordingStarted(path)
+        };
+        let (mut receivers, a, _) = two();
+        let ends = connect(entry(&mut receivers, a));
+        let one = entry(&mut receivers, a);
+        let failed = Event::RecordingFailed("full".to_owned());
+        take(one, vec![start("cut.ubx", 7), failed.clone()]);
+        assert_eq!(last(one), named("cut.ubx", 7), "failed");
+        take(one, vec![start("empty.ubx", 0), failed]);
+        assert_eq!(last(one), named("cut.ubx", 7), "failed with no bytes");
+        take(one, vec![start("lost.ubx", 3)]);
+        // The handle of a thread that is gone waits for the end of its events.
+        drop(ends);
+        one.take(Vec::new(), true, DeviceOptions::default(), Instant::now());
+        assert_eq!(last(one), named("lost.ubx", 3), "thread gone");
+        std::fs::remove_dir_all(&folder).expect("removed");
     }
 }

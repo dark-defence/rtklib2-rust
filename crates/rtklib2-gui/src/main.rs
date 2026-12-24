@@ -5,6 +5,7 @@
 mod app;
 mod compare;
 mod config_model;
+mod config_text;
 mod cursor;
 #[cfg_attr(not(test), expect(dead_code, reason = "no view draws an estimate"))]
 mod estimate;
@@ -27,6 +28,7 @@ mod receivers;
 mod recorder;
 #[cfg_attr(not(test), expect(dead_code, reason = "no view opens a recording"))]
 mod recording_clock;
+mod rinex;
 mod satellites;
 mod series;
 mod session;
@@ -34,6 +36,13 @@ mod solution_file;
 mod time_scale;
 mod track;
 mod xml_limits;
+
+#[cfg(test)]
+#[path = "../../rtklib2-formats/tests/common/mod.rs"]
+mod common;
+#[cfg(test)]
+#[path = "../../rtklib2-formats/tests/convbin/mod.rs"]
+mod convbin;
 
 /// Title of the main window.
 const WINDOW_TITLE: &str = "rtklib2 GUI";

@@ -1,6 +1,7 @@
 use super::*;
+use crate::config_text;
 use crate::session::request_frame;
-use rtklib2_formats::ubx::cfg::ValGet;
+use rtklib2_formats::ubx::cfg::{ValGet, ValueKind};
 
 /// The clause of an answer that is not certain (written by hand).
 const CLAUSE: &str = " (not certain: an earlier message of the same kind had no answer)";
@@ -189,6 +190,11 @@ pub(crate) fn loaded() -> (ConfigModel, TagIssuer) {
     })
 }
 
+/// A model whose four layers hold the fixture, so that BBR and Flash hold every key.
+fn stored_all() -> (ConfigModel, TagIssuer) {
+    loaded_with(|_| ram_fixture())
+}
+
 /// A model that has read all four layers; `items` gives the values of each layer.
 pub(crate) fn loaded_with(
     items: impl Fn(Layer) -> Vec<(KeyId, RawValue)>,
@@ -214,31 +220,35 @@ pub(crate) fn loaded_with(
 #[test]
 fn every_key_of_the_screen_is_in_exactly_one_row() {
     let mut seen = Vec::new();
-    for group in Group::ALL {
+    for group in all_groups() {
         for row in group_rows(group) {
-            seen.push(row.info.id);
+            seen.push(row.key.id);
         }
     }
     assert_eq!(seen.len(), 41);
     for id in screen_ids() {
         assert_eq!(seen.iter().filter(|seen| **seen == id).count(), 1, "{id:?}");
     }
-    // Group sizes (a screen choice): 2, 18, 4, 1, 1, 1, 6, 8.
-    let sizes: Vec<usize> = Group::ALL.iter().map(|g| group_rows(*g).len()).collect();
-    assert_eq!(sizes, [2, 18, 4, 1, 1, 1, 6, 8]);
+    // Group sizes of the screen design: card 1, then 9, 4, 12, 8, 6, 1.
+    let sizes: Vec<usize> = all_groups().map(|g| group_rows(g).len()).collect();
+    assert_eq!(sizes, [1, 9, 4, 12, 8, 6, 1]);
+}
+
+/// The card and the groups below it.
+fn all_groups() -> impl Iterator<Item = Group> {
+    std::iter::once(Group::Receiver).chain(Group::LISTED)
 }
 
 // A stored base point must stay in the receiver: no row shows it, no poll asks for it
 // and "Back to defaults" does not delete it.
 #[test]
 fn the_screen_leaves_out_keys_of_the_base_point_and_the_corrections() {
-    let rows: Vec<u32> = Group::ALL
-        .iter()
-        .flat_map(|group| group_rows(*group))
-        .map(|row| row.info.id.value())
+    let rows: Vec<u32> = all_groups()
+        .flat_map(group_rows)
+        .map(|row| row.key.id.value())
         .collect();
     assert_eq!(rows.len(), 41);
-    let (mut model, mut tags) = loaded();
+    let (mut model, mut tags) = stored_all();
     model.ask_defaults();
     model.set_defaults_layers(true, true);
     let deleted: Vec<Vec<KeyId>> = model
@@ -286,15 +296,14 @@ fn the_screen_leaves_out_keys_of_the_base_point_and_the_corrections() {
 }
 
 #[test]
-fn signals_stand_under_their_constellation() {
-    let rows = group_rows(Group::Systems);
-    let names: Vec<(&str, bool)> = rows.iter().map(|r| (r.info.name, r.indented)).collect();
-    assert_eq!(names[0], ("CFG-SIGNAL-GPS_ENA", false));
-    assert_eq!(names[1], ("CFG-SIGNAL-GPS_L1CA_ENA", true));
-    assert_eq!(names[2], ("CFG-SIGNAL-GPS_L2C_ENA", true));
-    assert_eq!(names[3], ("CFG-SIGNAL-SBAS_ENA", false));
-    assert_eq!(names[4], ("CFG-SIGNAL-SBAS_L1CA_ENA", true));
-    assert_eq!(rows.iter().filter(|r| !r.indented).count(), 6);
+fn signals_have_their_own_group_in_the_order_of_their_constellations() {
+    let names: Vec<&str> = group_rows(Group::Signals)
+        .iter()
+        .map(|row| row.key.name)
+        .collect();
+    assert_eq!(names[0], "CFG-SIGNAL-GPS_L1CA_ENA");
+    assert_eq!(names[1], "CFG-SIGNAL-GPS_L2C_ENA");
+    assert_eq!(names[11], "CFG-SIGNAL-SBAS_L1CA_ENA");
 }
 
 // ---- read ------------------------------------------------------------------------
@@ -349,9 +358,9 @@ fn a_key_that_is_not_in_the_answer_is_not_set() {
     let (model, _) = loaded();
     // The fixture has every key in RAM, the other layers have none.
     let dynmodel = keys::NAVSPG_DYNMODEL;
-    assert_eq!(model.cell_text(Layer::Ram, &dynmodel), "AUTOMOT");
-    assert_eq!(model.cell_text(Layer::Bbr, &dynmodel), "not set");
-    assert_eq!(model.cell_text(Layer::Default, &dynmodel), "not set");
+    assert_eq!(model.cell_text(Layer::Ram, &dynmodel), "Car");
+    assert_eq!(model.cell_text(Layer::Bbr, &dynmodel), "nothing stored");
+    assert_eq!(model.cell_text(Layer::Default, &dynmodel), "nothing stored");
 }
 
 fn column_after(outcome: RequestOutcome, uncertain: bool) -> ConfigModel {
@@ -367,7 +376,7 @@ fn a_rejected_or_unanswered_poll_shows_its_text() {
     let rejected = column_after(read_end(AckOutcome::Rejected), false);
     assert_eq!(
         rejected.cell_text(Layer::Bbr, &keys::RATE_MEAS),
-        "poll rejected"
+        "cannot be read"
     );
     let silent = column_after(read_end(AckOutcome::NoAnswer), false);
     assert_eq!(silent.cell_text(Layer::Bbr, &keys::RATE_MEAS), "no answer");
@@ -487,7 +496,10 @@ fn the_measurement_period_has_a_lower_limit_of_25_ms() {
     let (mut model, _) = loaded();
     let id = keys::RATE_MEAS.id;
     assert!(model.set_number(id, 0.024).is_err());
-    assert!(model.refused(id).unwrap().contains("25 ms"));
+    assert_eq!(
+        model.refused(id),
+        Some("At least 0.025 s: 40 measurements per second.")
+    );
     assert_eq!(model.current_value(id), Some(raw(&keys::RATE_MEAS, 1000)));
     model.set_number(id, 0.025).unwrap();
     assert_eq!(model.current_value(id), Some(raw(&keys::RATE_MEAS, 25)));
@@ -515,7 +527,7 @@ fn the_navigation_ratio_is_from_1_to_127() {
 // Typing 200 into the navigation ratio takes 2, 20 and then refuses 200. The
 // refusal must not leave the 20 for the next write.
 #[test]
-fn a_refused_text_leaves_no_older_accepted_value_for_the_next_write() {
+fn a_wrong_text_stays_and_blocks_the_write() {
     let (mut model, mut tags) = loaded();
     let id = keys::RATE_NAV.id;
     model.set_number_text(id, "2").unwrap();
@@ -523,12 +535,19 @@ fn a_refused_text_leaves_no_older_accepted_value_for_the_next_write() {
     assert_eq!(model.changes(), vec![(id, raw(&keys::RATE_NAV, 20))]);
     assert!(model.set_number_text(id, "200").is_err());
     assert!(model.refused(id).is_some());
+    assert_eq!(model.edit_text(&keys::RATE_NAV), "200", "the text stays");
     assert!(!model.edited.contains_key(&id), "the item has no edit");
     assert!(model.changes().is_empty());
     assert!(
         model.press_write(&mut tags).is_empty(),
         "Write builds no request"
     );
+    // Another right edit does not let the write through.
+    model.set_named(keys::NAVSPG_DYNMODEL.id, 2).unwrap();
+    assert!(model.press_write(&mut tags).is_empty());
+    assert!(model.confirm().is_none());
+    assert_eq!(model.note(), "Correct the wrong value first.");
+    model.undo(keys::NAVSPG_DYNMODEL.id);
     // A text that is not a number does the same.
     model.set_number_text(id, "3").unwrap();
     assert!(model.set_number_text(id, "3x").is_err());
@@ -542,10 +561,10 @@ fn a_refused_text_leaves_no_older_accepted_value_for_the_next_write() {
 #[test]
 fn a_value_that_the_type_cannot_hold_is_refused() {
     let (mut model, _) = loaded();
-    // CFG-NAVSPG-INFIL_MINCNO is U1: 256 does not fit, 255 does.
+    // CFG-NAVSPG-INFIL_MINCNO: the field takes 0 to 60 dBHz.
     let id = keys::NAVSPG_INFIL_MINCNO.id;
-    assert!(model.set_number(id, 256.0).is_err());
-    assert!(model.set_number(id, 255.0).is_ok());
+    assert!(model.set_number(id, 61.0).is_err());
+    assert!(model.set_number(id, 60.0).is_ok());
     assert!(model.set_number_text(id, "abc").is_err());
     assert!(model.set_number_text(id, " 20 ").is_ok());
     assert_eq!(
@@ -555,53 +574,39 @@ fn a_value_that_the_type_cannot_hold_is_refused() {
 }
 
 #[test]
-fn rates_are_shown_in_hz() {
+fn the_rates_show_the_positions_that_come() {
     let (mut model, _) = loaded();
-    // 1000 ms and ratio 1 in the fixture.
-    assert_eq!(model.rate_text(keys::RATE_MEAS.id).as_deref(), Some("1 Hz"));
+    // 1000 ms and ratio 1 in the fixture: rate = 1 / (period * ratio), by hand.
+    let text = |model: &ConfigModel| model.positions_text().unwrap();
+    assert_eq!(text(&model), "= 1 position per second");
     model.set_number(keys::RATE_MEAS.id, 0.1).unwrap();
-    assert_eq!(
-        model.rate_text(keys::RATE_MEAS.id).as_deref(),
-        Some("10 Hz")
-    );
+    assert_eq!(text(&model), "= 10 positions per second");
     model.set_number(keys::RATE_MEAS.id, 0.2).unwrap();
     model.set_number(keys::RATE_NAV.id, 2.0).unwrap();
-    assert_eq!(model.rate_text(keys::RATE_MEAS.id).as_deref(), Some("5 Hz"));
-    assert_eq!(
-        model.rate_text(keys::RATE_NAV.id).as_deref(),
-        Some("2.5 Hz")
-    );
-    assert_eq!(model.rate_text(keys::NAVSPG_DYNMODEL.id), None);
+    assert_eq!(text(&model), "= 2.5 positions per second");
+    model.set_number(keys::RATE_MEAS.id, 1.0).unwrap();
+    model.set_number(keys::RATE_NAV.id, 5.0).unwrap();
+    assert_eq!(text(&model), "= 1 position every 5 s");
 }
 
 #[test]
-fn listed_values_show_their_names_and_other_values_are_not_listed() {
+fn listed_values_show_their_words_and_other_values_are_not_listed() {
+    let shown = |info: &KeyInfo, bits| config_text::plain(info, raw(info, bits));
     let dynmodel = keys::NAVSPG_DYNMODEL;
-    assert_eq!(value_text(&dynmodel, raw(&dynmodel, 4)), "AUTOMOT");
-    assert_eq!(value_text(&dynmodel, raw(&dynmodel, 1)), "not listed (1)");
-    assert_eq!(confirm_value_text(&dynmodel, raw(&dynmodel, 2)), "STAT (2)");
+    assert_eq!(shown(&dynmodel, 4), "Car");
+    assert_eq!(shown(&dynmodel, 2), "Not moving");
+    assert_eq!(shown(&dynmodel, 1), "unknown value (1)");
     assert_eq!(
-        confirm_value_text(&dynmodel, raw(&dynmodel, 1)),
-        "not listed (1)"
-    );
-    assert_eq!(
-        value_text(
+        config_text::plain(
             &keys::SIGNAL_GPS_ENA,
             keys::SIGNAL_GPS_ENA.raw_from_bool(true).unwrap()
         ),
-        "true"
+        "On"
     );
-    assert_eq!(
-        value_text(&keys::RATE_MEAS, raw(&keys::RATE_MEAS, 200)),
-        "0.2 s"
-    );
-    assert_eq!(
-        value_text(
-            &keys::NAVSPG_INFIL_MINCNO,
-            raw(&keys::NAVSPG_INFIL_MINCNO, 6)
-        ),
-        "6 dBHz"
-    );
+    assert_eq!(shown(&keys::RATE_MEAS, 200), "5 per second");
+    assert_eq!(shown(&keys::RATE_MEAS, 300), "0.3 s");
+    assert_eq!(shown(&keys::NAVSPG_INFIL_MINCNO, 6), "6 dBHz");
+    assert_eq!(shown(&keys::MSGOUT_UBX_NAV_PVT_USB, 7), "Every 7 positions");
     let (mut model, _) = loaded();
     assert!(model.set_named(keys::NAVSPG_DYNMODEL.id, 1).is_err());
     assert!(model.set_named(keys::NAVSPG_DYNMODEL.id, 2).is_ok());
@@ -665,11 +670,10 @@ fn a_flash_choice_builds_nothing_until_the_confirm() {
     let (mut model, mut tags, requests) = write_dynmodel(false, true);
     assert!(requests.is_empty());
     assert_eq!(model.chosen_layers(), (false, false));
-    let confirm = model.confirm().cloned().unwrap();
-    assert_eq!(
-        confirm_text(&confirm),
-        "Write 1 item to RAM and Flash: CFG-NAVSPG-DYNMODEL = STAT (2)."
-    );
+    let dialog = model.dialog().unwrap();
+    assert_eq!(dialog.title, "Write to the receiver?");
+    assert_eq!(dialog.rows, [["Kind of movement", "Not moving", "was Car"]]);
+    assert_eq!(dialog.ok, "Write");
     // Cancel: still nothing.
     model.confirm_cancel();
     assert!(model.confirm().is_none());
@@ -744,7 +748,7 @@ fn two_items_of_different_sizes_go_out_in_one_frame_in_the_order_of_the_keys() {
 
 #[test]
 fn back_to_defaults_with_flash_builds_exactly_the_flash_delete_and_its_read() {
-    let (mut model, mut tags) = loaded();
+    let (mut model, mut tags) = stored_all();
     let all = screen_ids();
     model.ask_defaults();
     model.set_defaults_layers(false, true);
@@ -781,28 +785,26 @@ fn back_to_defaults_with_flash_builds_exactly_the_flash_delete_and_its_read() {
 }
 
 #[test]
-fn the_confirm_text_names_layers_items_and_values() {
-    let items = vec![
-        (keys::NAVSPG_DYNMODEL.id, raw(&keys::NAVSPG_DYNMODEL, 2)),
-        (keys::RATE_MEAS.id, raw(&keys::RATE_MEAS, 200)),
-    ];
-    let both = Confirm::Write {
-        also_bbr: true,
-        also_flash: true,
-        items: items.clone(),
+fn the_write_dialog_names_values_and_how_long_they_are_kept() {
+    let kept = |keep| {
+        let (mut model, mut tags) = loaded();
+        model.set_named(keys::NAVSPG_DYNMODEL.id, 2).unwrap();
+        model.set_number(keys::RATE_MEAS.id, 0.2).unwrap();
+        model.set_keep(keep);
+        assert!(model.press_write(&mut tags).is_empty(), "{keep:?}");
+        model.dialog().unwrap()
     };
+    let for_good = kept(Keep::ForGood);
     assert_eq!(
-        confirm_text(&both),
-        "Write 2 items to RAM, BBR and Flash: CFG-NAVSPG-DYNMODEL = STAT (2), CFG-RATE-MEAS = 0.2 s."
+        for_good.rows,
+        [
+            ["Measurement rate", "5 per second", "was 1 per second"],
+            ["Kind of movement", "Not moving", "was Car"],
+        ]
     );
-    let bbr = Confirm::Write {
-        also_bbr: true,
-        also_flash: false,
-        items: items[..1].to_vec(),
-    };
     assert_eq!(
-        confirm_text(&bbr),
-        "Write 1 item to RAM and BBR: CFG-NAVSPG-DYNMODEL = STAT (2)."
+        for_good.lines,
+        ["Kept: for good. After a restart the receiver starts with these values."]
     );
 }
 
@@ -823,11 +825,16 @@ fn status_of(model: &ConfigModel) -> ItemStatus {
     model.item_status(keys::NAVSPG_DYNMODEL.id).unwrap()
 }
 
+/// What the row of DYNMODEL says about its write.
+fn state_text(model: &ConfigModel) -> String {
+    status_of(model).text(&keys::NAVSPG_DYNMODEL)
+}
+
 #[test]
 fn state_pending_at_the_queue() {
     let (model, _tags, _requests) = write_dynmodel(false, false);
     assert_eq!(status_of(&model).state, ItemState::Pending);
-    assert_eq!(status_of(&model).text(), "pending");
+    assert_eq!(state_text(&model), "writing ...");
 }
 
 #[test]
@@ -882,9 +889,12 @@ fn state_confirmed_when_every_read_back_holds_the_value() {
         &report(reads[1].0, answer(Layer::Bbr, written), false),
     );
     assert_eq!(status_of(&model).state, ItemState::Confirmed);
-    assert_eq!(status_of(&model).text(), "confirmed");
+    assert_eq!(state_text(&model), "");
     // The RAM column follows the read-back.
-    assert_eq!(model.cell_text(Layer::Ram, &keys::NAVSPG_DYNMODEL), "STAT");
+    assert_eq!(
+        model.cell_text(Layer::Ram, &keys::NAVSPG_DYNMODEL),
+        "Not moving"
+    );
     assert!(!model.busy());
 }
 
@@ -912,10 +922,13 @@ fn state_differs_names_the_layer_and_the_value_that_it_holds() {
         status_of(&model).state,
         ItemState::Differs {
             layer: Layer::Bbr,
-            read: "AIR1".to_owned()
+            read: Some(raw(&keys::NAVSPG_DYNMODEL, 6))
         }
     );
-    assert_eq!(status_of(&model).text(), "differs: BBR holds AIR1");
+    assert_eq!(
+        state_text(&model),
+        "The receiver kept Aircraft, gentle flight for after power off."
+    );
 }
 
 #[test]
@@ -936,7 +949,7 @@ fn state_differs_with_not_set_when_the_key_is_missing_in_the_answer() {
         status_of(&model).state,
         ItemState::Differs {
             layer: Layer::Ram,
-            read: "not set".to_owned()
+            read: None
         }
     );
 }
@@ -953,7 +966,10 @@ fn state_rejected_is_final_and_starts_no_read_back() {
     );
     assert!(reads.is_empty());
     assert_eq!(status_of(&model).state, ItemState::Rejected);
-    assert_eq!(status_of(&model).text(), "rejected");
+    assert_eq!(
+        state_text(&model),
+        "The receiver refused this. Nothing was written."
+    );
     assert!(!model.busy());
 }
 
@@ -990,7 +1006,7 @@ fn no_answer_runs_the_read_back_and_it_decides() {
     );
     assert_eq!(reads.len(), 1);
     assert_eq!(status_of(&model).state, ItemState::NoAnswer);
-    assert_eq!(status_of(&model).text(), "no answer");
+    assert_eq!(state_text(&model), "writing ...");
     let written = vec![(keys::NAVSPG_DYNMODEL.id, raw(&keys::NAVSPG_DYNMODEL, 2))];
     model.on_report(
         &mut tags,
@@ -998,7 +1014,7 @@ fn no_answer_runs_the_read_back_and_it_decides() {
     );
     let status = status_of(&model);
     assert_eq!(status.state, ItemState::Confirmed);
-    assert_eq!(status.text(), "confirmed; no answer");
+    assert_eq!(status.text(&keys::NAVSPG_DYNMODEL), "");
 }
 
 #[test]
@@ -1014,8 +1030,8 @@ fn an_uncertain_rejection_runs_the_read_back_and_adds_the_clause() {
     assert_eq!(reads.len(), 1, "an uncertain rejection is not final");
     assert_eq!(status_of(&model).state, ItemState::Rejected);
     assert_eq!(
-        status_of(&model).text(),
-        format!("rejected, not certain{CLAUSE}")
+        state_text(&model),
+        format!("The receiver refused this.{CLAUSE}")
     );
     let written = vec![(keys::NAVSPG_DYNMODEL.id, raw(&keys::NAVSPG_DYNMODEL, 2))];
     model.on_report(
@@ -1023,10 +1039,7 @@ fn an_uncertain_rejection_runs_the_read_back_and_adds_the_clause() {
         &report(reads[0].0, answer(Layer::Ram, written), false),
     );
     assert_eq!(status_of(&model).state, ItemState::Confirmed);
-    assert_eq!(
-        status_of(&model).text(),
-        format!("confirmed; rejected, not certain{CLAUSE}")
-    );
+    assert_eq!(state_text(&model), CLAUSE);
 }
 
 #[test]
@@ -1039,7 +1052,7 @@ fn an_uncertain_ack_adds_the_clause() {
         AckOutcome::Acked,
         true,
     );
-    assert_eq!(status_of(&model).text(), format!("acknowledged{CLAUSE}"));
+    assert_eq!(state_text(&model), format!("writing ...{CLAUSE}"));
 }
 
 #[test]
@@ -1060,12 +1073,15 @@ fn a_failed_read_back_keeps_the_answer_state_and_says_so() {
         model.on_report(&mut tags, &report(reads[0].0, failure.clone(), false));
         let status = status_of(&model);
         assert_eq!(status.state, ItemState::Acknowledged, "{failure:?}");
-        assert_eq!(status.text(), "acknowledged; read-back failed");
+        assert_eq!(
+            status.text(&keys::NAVSPG_DYNMODEL),
+            "Written, but not read back. Read again to see the value."
+        );
     }
 }
 
 /// The text of a write or a delete that has no answer at the disconnect, by hand.
-const INTERRUPTED: &str = "disconnected before the answer: the receiver may hold the change; read all layers after the next connect";
+const INTERRUPTED: &str = "Connection ended. Read again to see the value.";
 
 // A write or a delete may have been written already, so it never says "not
 // sent" at a disconnect; a read, which changes nothing, does.
@@ -1076,7 +1092,7 @@ fn a_disconnect_gives_not_sent_to_a_read_and_the_interrupted_text_to_a_write() {
     model.on_disconnect(&mut tags);
     let status = status_of(&model);
     assert_eq!(status.state, ItemState::Interrupted);
-    assert_eq!(status.text(), INTERRUPTED);
+    assert_eq!(status.text(&keys::NAVSPG_DYNMODEL), INTERRUPTED);
     assert!(!model.busy());
     // A column that was being read says so too.
     let mut model = ConfigModel::new();
@@ -1097,7 +1113,7 @@ fn a_write_that_was_written_and_has_no_answer_at_the_disconnect_says_so() {
     let built = model.confirm_ok(&mut tags);
     assert_eq!(built.len(), 1);
     model.on_disconnect(&mut tags);
-    let text = status_of(&model).text();
+    let text = state_text(&model);
     assert_eq!(text, INTERRUPTED);
     assert!(!text.contains("not sent"));
     // A write that was acknowledged keeps "acknowledged": its read-backs end as
@@ -1111,15 +1127,18 @@ fn a_write_that_was_written_and_has_no_answer_at_the_disconnect_says_so() {
         false,
     );
     model.on_disconnect(&mut tags);
-    let text = status_of(&model).text();
-    assert_eq!(text, "acknowledged; read-back failed");
+    let text = state_text(&model);
+    assert_eq!(
+        text,
+        "Written, but not read back. Read again to see the value."
+    );
     // A delete that has no answer: the note says the same.
-    let (mut model, mut tags) = loaded();
+    let (mut model, mut tags) = stored_all();
     model.ask_defaults();
     model.set_defaults_layers(false, true);
     model.confirm_ok(&mut tags);
     model.on_disconnect(&mut tags);
-    assert_eq!(model.note(), format!("Delete from Flash: {INTERRUPTED}"));
+    assert_eq!(model.note(), INTERRUPTED_TEXT);
     assert!(!model.note().contains("not sent"));
     assert!(!model.busy());
 }
@@ -1150,7 +1169,7 @@ fn an_uncertain_read_back_shows_the_clause_on_the_item_and_on_the_ram_column() {
     );
     let status = status_of(&model);
     assert_eq!(status.state, ItemState::Confirmed);
-    assert_eq!(status.text(), format!("confirmed{CLAUSE}"));
+    assert_eq!(status.text(&keys::NAVSPG_DYNMODEL), CLAUSE);
     // A certain read-back stays without the clause.
     let (mut model, mut tags, requests) = write_dynmodel(false, false);
     let reads = answer_write(
@@ -1165,7 +1184,7 @@ fn an_uncertain_read_back_shows_the_clause_on_the_item_and_on_the_ram_column() {
         &mut tags,
         &report(reads[0].0, answer(Layer::Ram, written), false),
     );
-    assert_eq!(status_of(&model).text(), "confirmed");
+    assert_eq!(state_text(&model), "");
     assert_eq!(model.column_note(Layer::Ram), None);
 }
 
@@ -1199,7 +1218,10 @@ fn a_write_that_could_not_be_made_is_not_sent() {
         .on_report(&mut tags, &report(requests[0].0, outcome, false))
         .unwrap();
     assert!(effect.follow_up.is_empty());
-    assert_eq!(status_of(&model).text(), "not sent: more than 64 items");
+    assert_eq!(
+        state_text(&model),
+        "Not sent: more than 64 items. Nothing was written."
+    );
 }
 
 #[test]
@@ -1214,24 +1236,18 @@ fn a_new_write_waits_while_a_request_has_no_report() {
 
 #[test]
 fn back_to_defaults_with_no_layer_builds_nothing() {
-    let (mut model, mut tags) = loaded();
+    let (mut model, mut tags) = stored_all();
     model.ask_defaults();
-    assert_eq!(
-        model.confirm(),
-        Some(&Confirm::Defaults {
-            bbr: false,
-            flash: false
-        })
-    );
+    model.set_defaults_layers(false, false);
     assert!(!model.confirm_ready());
     assert!(model.confirm_ok(&mut tags).is_empty());
     assert!(model.confirm().is_some(), "the dialog stays open");
-    assert!(confirm_text(model.confirm().unwrap()).starts_with("Choose BBR, Flash or both."));
+    assert!(model.dialog().unwrap().lines[0].starts_with("Choose what to delete."));
 }
 
 #[test]
 fn back_to_defaults_builds_one_delete_per_layer_with_the_keys_of_the_screen_and_then_reads_it() {
-    let (mut model, mut tags) = loaded();
+    let (mut model, mut tags) = stored_all();
     let all = screen_ids();
     assert_eq!(all.len(), 41);
     model.ask_defaults();
@@ -1268,12 +1284,15 @@ fn back_to_defaults_builds_one_delete_per_layer_with_the_keys_of_the_screen_and_
         &mut tags,
         &report(effect.follow_up[0].0, answer(Layer::Bbr, vec![]), false),
     );
-    assert_eq!(model.cell_text(Layer::Bbr, &keys::RATE_MEAS), "not set");
+    assert_eq!(
+        model.cell_text(Layer::Bbr, &keys::RATE_MEAS),
+        "nothing stored"
+    );
 }
 
 #[test]
 fn back_to_defaults_for_bbr_and_flash_builds_two_deletes() {
-    let (mut model, mut tags) = loaded();
+    let (mut model, mut tags) = stored_all();
     model.ask_defaults();
     model.set_defaults_layers(true, true);
     let requests = model.confirm_ok(&mut tags);
@@ -1292,7 +1311,7 @@ fn back_to_defaults_for_bbr_and_flash_builds_two_deletes() {
 
 #[test]
 fn a_rejected_delete_starts_no_read_and_says_so() {
-    let (mut model, mut tags) = loaded();
+    let (mut model, mut tags) = stored_all();
     model.ask_defaults();
     model.set_defaults_layers(false, true);
     let requests = model.confirm_ok(&mut tags);
@@ -1307,7 +1326,10 @@ fn a_rejected_delete_starts_no_read_and_says_so() {
         )
         .unwrap();
     assert!(effect.follow_up.is_empty());
-    assert_eq!(model.note(), "Delete from Flash rejected by the receiver");
+    assert_eq!(
+        model.note(),
+        "The receiver refused to delete the settings kept for good."
+    );
     assert!(!model.restart_hint());
 }
 
@@ -1321,36 +1343,41 @@ fn the_delete_notes_and_follow_ups_after_every_end() {
         (
             ack(AckOutcome::NoAnswer),
             false,
-            "Delete from BBR: no answer from the receiver".to_owned(),
+            "Deleting the settings kept by the backup battery: no answer from the receiver"
+                .to_owned(),
             true,
         ),
         (
             RequestOutcome::NotSent("gone".to_owned()),
             false,
-            "Delete from BBR was not sent: gone".to_owned(),
+            "Deleting the settings kept by the backup battery was not sent: gone".to_owned(),
             false,
         ),
         (
             ack(AckOutcome::Rejected),
             true,
-            format!("Delete from BBR: rejected, not certain{CLAUSE}"),
+            format!(
+                "The receiver refused to delete the settings kept by the backup battery.{CLAUSE}"
+            ),
             true,
         ),
         (
             ack(AckOutcome::Rejected),
             false,
-            "Delete from BBR rejected by the receiver".to_owned(),
+            "The receiver refused to delete the settings kept by the backup battery.".to_owned(),
             false,
         ),
         (
             ack(AckOutcome::Acked),
             true,
-            format!("Delete from BBR acknowledged. The defaults act after a restart.{CLAUSE}"),
+            format!(
+                "Deleted the settings kept by the backup battery. The change acts after a restart.{CLAUSE}"
+            ),
             true,
         ),
     ];
     for (outcome, uncertain, note, reads) in cases {
-        let (mut model, mut tags) = loaded();
+        let (mut model, mut tags) = stored_all();
         model.ask_defaults();
         model.set_defaults_layers(true, false);
         let requests = model.confirm_ok(&mut tags);
@@ -1381,26 +1408,24 @@ fn the_delete_notes_and_follow_ups_after_every_end() {
 }
 
 #[test]
-fn the_confirm_text_of_a_delete_names_the_layers_and_the_keys() {
-    let text = confirm_text(&Confirm::Defaults {
-        bbr: true,
-        flash: false,
-    });
-    assert!(
-        text.starts_with("Delete 41 items from BBR: CFG-RATE-MEAS, CFG-RATE-NAV, "),
-        "{text}"
+fn the_delete_dialog_names_the_settings() {
+    let (mut model, _) = stored_all();
+    model.ask_defaults();
+    model.set_defaults_layers(true, false);
+    let dialog = model.dialog().unwrap();
+    assert_eq!(dialog.title, "Back to factory settings?");
+    assert_eq!(dialog.ok, "Delete 41 settings");
+    assert_eq!(
+        dialog.intro.as_deref(),
+        Some("Values after the next restart:")
     );
-    assert!(
-        text.ends_with("CFG-TMODE-MODE, CFG-ITFM-ENABLE. The defaults act after a restart."),
-        "{text}"
-    );
-    let text = confirm_text(&Confirm::Defaults {
-        bbr: true,
-        flash: true,
-    });
-    assert!(
-        text.starts_with("Delete 41 items from BBR and Flash: "),
-        "{text}"
+    assert_eq!(dialog.rows.len(), 41);
+    // The memory kept for good holds the key too and is not ticked.
+    let stays = "stays 1 per second: the memory kept for good holds it";
+    assert_eq!(dialog.rows[0], ["Measurement rate", stays, ""]);
+    assert_eq!(
+        dialog.lines,
+        ["The base point stays in the receiver. This cannot be undone."]
     );
 }
 
@@ -1437,23 +1462,33 @@ fn a_cancelled_reset_builds_nothing() {
 }
 
 #[test]
-fn the_reset_confirm_texts_name_the_mask_and_the_mode() {
-    assert_eq!(
-        confirm_text(&Confirm::Reset(ResetKind::Restart)),
-        "Restart the receiver: navBbrMask 0x0000, resetMode 0x01. The port closes. Values only in RAM are lost. Connect again after the restart."
-    );
-    assert_eq!(
-        confirm_text(&Confirm::Reset(ResetKind::Hot)),
-        "Hot start of the GNSS part: navBbrMask 0x0000, resetMode 0x02. The port may close; this is not checked yet."
-    );
-    assert_eq!(
-        confirm_text(&Confirm::Reset(ResetKind::Warm)),
-        "Warm start of the GNSS part: navBbrMask 0x0001, resetMode 0x02. The port may close; this is not checked yet."
-    );
-    assert_eq!(
-        confirm_text(&Confirm::Reset(ResetKind::Cold)),
-        "Cold start of the GNSS part: navBbrMask 0xffff, resetMode 0x02. The port may close; this is not checked yet."
-    );
+fn the_reset_dialogs_say_what_happens() {
+    let dialog = |kind| {
+        let (mut model, _) = loaded();
+        model.ask_reset(kind);
+        let dialog = model.dialog().unwrap();
+        (dialog.title, dialog.ok)
+    };
+    for (kind, title, ok) in [
+        (ResetKind::Restart, "Restart the receiver?", "Restart"),
+        (
+            ResetKind::Hot,
+            "Start again and keep all data?",
+            "Start again",
+        ),
+        (
+            ResetKind::Warm,
+            "Start again and forget the orbits?",
+            "Start again",
+        ),
+        (
+            ResetKind::Cold,
+            "Start again and forget all?",
+            "Start again",
+        ),
+    ] {
+        assert_eq!(dialog(kind), (title.to_owned(), ok.to_owned()), "{kind:?}");
+    }
 }
 
 // ---- presets ---------------------------------------------------------------------
@@ -1476,7 +1511,7 @@ fn a_preset_is_not_active_before_a_ram_read() {
         assert!(!model.preset_active(preset));
         assert_eq!(
             model.inactive_reason(preset),
-            Some("Press Read all layers first: a preset needs the RAM values.")
+            Some("Press Read again first: a preset needs the values of the receiver.")
         );
         assert_eq!(model.apply_preset(preset), 0);
     }
@@ -1610,7 +1645,9 @@ fn a_preset_sets_only_editable_items() {
         let items = if read.layer == Layer::Ram {
             ram_fixture()
                 .into_iter()
-                .filter(|(id, _)| Group::of(*id) != Some(Group::MessageOutput))
+                .filter(|(id, _)| {
+                    config_text::entry_of(*id).is_none_or(|row| row.group != Group::Messages)
+                })
                 .collect()
         } else {
             Vec::new()
@@ -1626,7 +1663,11 @@ fn a_preset_sets_only_editable_items() {
 fn a_preset_then_write_sends_the_time_mode_bytes_of_the_record() {
     let (mut model, mut tags) = loaded();
     model.apply_preset(Preset::TimeModeOff);
-    let requests = model.press_write(&mut tags);
+    assert!(
+        model.press_write(&mut tags).is_empty(),
+        "a change of the receiver type asks first"
+    );
+    let requests = model.confirm_ok(&mut tags);
     assert_eq!(requests.len(), 1);
     assert_eq!(
         request_frame(&requests[0].1).unwrap().to_bytes(),
@@ -1678,7 +1719,11 @@ fn all_outcomes() -> [RequestOutcome; 9] {
 /// A model with a job of the kind `kind` open, every request built to open it, and
 /// the tags that have no report yet.
 fn open_job(kind: usize) -> (ConfigModel, TagIssuer, Vec<(Tag, Request)>, Vec<Tag>) {
-    let (mut model, mut tags) = loaded();
+    let (mut model, mut tags) = if matches!(kind, 3 | 4) {
+        stored_all()
+    } else {
+        loaded()
+    };
     let mut built: Vec<(Tag, Request)>;
     let mut open: Vec<Tag>;
     match kind {
@@ -1825,7 +1870,7 @@ fn s4_a_disconnect_with_jobs_of_every_kind_open_builds_nothing() {
     assert!(!model.busy());
     assert_eq!(status_of(&model).state, ItemState::Interrupted);
 
-    let (mut model, mut tags) = loaded();
+    let (mut model, mut tags) = stored_all();
     model.ask_defaults();
     model.set_defaults_layers(true, true);
     let deletes = model.confirm_ok(&mut tags);
@@ -1833,7 +1878,10 @@ fn s4_a_disconnect_with_jobs_of_every_kind_open_builds_nothing() {
     let _ = model.press_read(&mut tags);
     model.on_disconnect(&mut tags);
     assert!(!model.busy());
-    assert!(model.note().contains("may hold the change"));
+    assert_eq!(
+        model.note(),
+        "Connection ended. Read again to see the values."
+    );
 
     // Read-backs and a reset open at the same time.
     let (mut model, mut tags) = loaded();
@@ -1846,7 +1894,7 @@ fn s4_a_disconnect_with_jobs_of_every_kind_open_builds_nothing() {
     assert!(!model.busy());
     let status = status_of(&model);
     assert_eq!(status.state, ItemState::Acknowledged);
-    assert!(!status.text().contains("not sent"));
+    assert!(!status.text(&keys::NAVSPG_DYNMODEL).contains("not sent"));
 }
 
 // Edits and presets return counts and results, never a request. The dialogs open
@@ -1883,9 +1931,12 @@ fn the_reading_note_ends_with_the_last_layer() {
         let mut tags = TagIssuer::default();
         let requests = model.press_read(&mut tags);
         assert_eq!(requests.len(), 4);
-        for (tag, _) in &requests {
-            assert_eq!(model.note(), "Reading all layers");
-            model.on_report(&mut tags, &report(*tag, end.clone(), false));
+        // A refused poll of RAM is followed by more polls.
+        let mut queue = std::collections::VecDeque::from(requests);
+        while let Some((tag, _)) = queue.pop_front() {
+            assert_eq!(model.note(), "Reading the settings");
+            let effect = model.on_report(&mut tags, &report(tag, end.clone(), false));
+            queue.extend(effect.expect("the tag is open").follow_up);
         }
         assert_eq!(model.note(), "", "{end:?}");
     }
@@ -1910,10 +1961,837 @@ fn the_end_of_a_read_keeps_a_newer_note() {
     model.on_report(&mut tags, &report(ram.0, outcome, false));
     model.apply_preset(Preset::RawForRecording);
     let note = model.note().to_owned();
-    assert!(note.starts_with("Preset"), "{note}");
+    assert!(note.starts_with("Raw data for recording: "), "{note}");
     for (tag, _) in others {
         let outcome = read_end(AckOutcome::Rejected);
         model.on_report(&mut tags, &report(*tag, outcome, false));
     }
     assert_eq!(model.note(), note);
+}
+
+#[test]
+fn a_comma_is_refused_with_its_own_text() {
+    let (mut model, _) = loaded();
+    let id = keys::RATE_MEAS.id;
+    let refused = model.set_number_text(id, "1,000");
+    assert_eq!(refused, Err("Use a point, not a comma.".to_owned()));
+    assert!(model.changes().is_empty());
+    assert_eq!(model.edit_text(&keys::RATE_MEAS), "1,000");
+}
+
+#[test]
+fn undo_brings_back_the_read_value_and_the_text() {
+    let (mut model, _) = loaded();
+    let id = keys::RATE_MEAS.id;
+    model.set_number_text(id, "0.2").unwrap();
+    assert!(model.set_number_text(id, "0.2x").is_err());
+    model.undo(id);
+    assert_eq!(model.current_value(id), Some(raw(&keys::RATE_MEAS, 1000)));
+    assert_eq!(model.edit_text(&keys::RATE_MEAS), "1");
+    assert_eq!(model.refused(id), None);
+    model.set_named(keys::NAVSPG_DYNMODEL.id, 2).unwrap();
+    model.set_number_text(id, "x").unwrap_err();
+    model.undo_all();
+    assert!(model.changes().is_empty());
+    assert_eq!(model.wrong_count(), 0);
+}
+
+// What the receiver has after power off: the backup battery, else Flash, else the
+// factory value (UBX-18010802 R12, 3.1.1, the order of the layers).
+#[test]
+fn the_value_after_power_off_follows_bbr_then_flash_then_factory() {
+    let dynmodel = keys::NAVSPG_DYNMODEL;
+    for case in 0_u8..8 {
+        let [bbr, flash, factory] = [case & 4 != 0, case & 2 != 0, case & 1 != 0];
+        let (model, _) = loaded_with(|layer| {
+            let (there, bits) = match layer {
+                Layer::Bbr => (bbr, 2),
+                Layer::Flash => (flash, 3),
+                Layer::Default => (factory, 5),
+                _ => (true, 4),
+            };
+            if there {
+                vec![(dynmodel.id, raw(&dynmodel, bits))]
+            } else {
+                Vec::new()
+            }
+        });
+        let expected = match (bbr, flash, factory) {
+            (true, _, _) => Some(2),
+            (false, true, _) => Some(3),
+            (false, false, true) => Some(5),
+            (false, false, false) => None,
+        };
+        assert_eq!(
+            model.after_power_off(dynmodel.id),
+            expected.map(|bits| raw(&dynmodel, bits)),
+            "bbr {bbr}, flash {flash}, factory {factory}"
+        );
+    }
+}
+
+/// A model whose poll of BBR was rejected.
+fn without_bbr() -> (ConfigModel, TagIssuer) {
+    let mut model = ConfigModel::new();
+    let mut tags = TagIssuer::default();
+    for (tag, request) in model.press_read(&mut tags) {
+        let Request::Read(read) = request else {
+            panic!("a read is a poll");
+        };
+        let outcome = match read.layer {
+            Layer::Bbr => read_end(AckOutcome::Rejected),
+            Layer::Ram => answer(read.layer, ram_fixture()),
+            _ => answer(read.layer, Vec::new()),
+        };
+        model.on_report(&mut tags, &report(tag, outcome, false));
+    }
+    (model, tags)
+}
+
+#[test]
+fn a_refused_bbr_column_is_left_out_and_named() {
+    let (model, _) = without_bbr();
+    let dynmodel = keys::NAVSPG_DYNMODEL;
+    assert_eq!(model.after_power_off(dynmodel.id), None);
+    assert_eq!(model.cell_text(Layer::Bbr, &dynmodel), "cannot be read");
+    assert!(!model.bbr_readable());
+}
+
+#[test]
+fn for_good_writes_ram_bbr_and_flash() {
+    let (mut model, mut tags) = loaded();
+    model.set_named(keys::NAVSPG_DYNMODEL.id, 2).unwrap();
+    model.set_keep(Keep::ForGood);
+    assert!(model.press_write(&mut tags).is_empty());
+    let requests = model.confirm_ok(&mut tags);
+    let bytes = request_frame(&requests[0].1).unwrap().to_bytes();
+    assert_eq!(bytes, WRITE_RAM_BBR_FLASH_DYNMODEL_BYTES);
+}
+
+#[test]
+fn for_good_without_a_readable_bbr_writes_ram_and_flash_and_says_so() {
+    let (mut model, mut tags) = without_bbr();
+    model.set_named(keys::NAVSPG_DYNMODEL.id, 2).unwrap();
+    model.set_keep(Keep::Battery);
+    assert_eq!(model.keep(), Keep::PowerOff, "the choice is off");
+    model.set_keep(Keep::ForGood);
+    assert!(model.press_write(&mut tags).is_empty());
+    let lines = model.dialog().unwrap().lines;
+    assert_eq!(
+        lines[1],
+        "The receiver does not show the values of its backup battery. An older value there would win after a restart."
+    );
+    let requests = model.confirm_ok(&mut tags);
+    let bytes = request_frame(&requests[0].1).unwrap().to_bytes();
+    assert_eq!(bytes, WRITE_RAM_FLASH_DYNMODEL_BYTES);
+}
+
+#[test]
+fn the_keep_choice_is_back_to_until_power_off_when_a_write_goes_out() {
+    for keep in [Keep::PowerOff, Keep::Battery, Keep::ForGood] {
+        let (mut model, mut tags) = loaded();
+        model.set_named(keys::NAVSPG_DYNMODEL.id, 2).unwrap();
+        model.set_keep(keep);
+        let mut sent = model.press_write(&mut tags);
+        if keep == Keep::ForGood {
+            assert!(sent.is_empty());
+            assert_eq!(model.keep(), keep, "the dialog is open");
+            sent = model.confirm_ok(&mut tags);
+        }
+        assert!(!sent.is_empty(), "{keep:?}");
+        assert_eq!(model.keep(), Keep::PowerOff, "{keep:?}");
+        assert_eq!(model.chosen_layers(), (false, false), "{keep:?}");
+    }
+}
+
+#[test]
+fn cancel_keeps_the_keep_choice() {
+    let (mut model, mut tags) = loaded();
+    model.set_named(keys::NAVSPG_DYNMODEL.id, 2).unwrap();
+    model.set_keep(Keep::ForGood);
+    assert!(model.press_write(&mut tags).is_empty());
+    model.confirm_cancel();
+    assert_eq!(model.keep(), Keep::ForGood);
+    assert!(model.press_write(&mut tags).is_empty());
+    let requests = model.confirm_ok(&mut tags);
+    let bytes = request_frame(&requests[0].1).unwrap().to_bytes();
+    assert_eq!(bytes, WRITE_RAM_BBR_FLASH_DYNMODEL_BYTES);
+}
+
+#[test]
+fn a_press_that_writes_nothing_keeps_the_keep_choice() {
+    let (mut model, mut tags) = loaded();
+    model.set_keep(Keep::Battery);
+    assert!(model.press_write(&mut tags).is_empty());
+    assert_eq!(model.keep(), Keep::Battery);
+}
+
+#[test]
+fn a_change_of_the_receiver_type_asks_first_also_until_power_off() {
+    let (mut model, mut tags) = loaded();
+    model.apply_preset(Preset::TimeModeOff);
+    assert!(model.press_write(&mut tags).is_empty());
+    let dialog = model.dialog().unwrap();
+    assert_eq!(dialog.title, "Change from base to rover?");
+    assert_eq!(dialog.ok, "Change to rover");
+    assert_eq!(
+        dialog.rows,
+        [["Receiver type", "Rover", "was Base that measures its point"]]
+    );
+}
+
+#[test]
+fn with_backup_battery_writes_ram_and_bbr() {
+    let (mut model, mut tags) = loaded();
+    model.set_named(keys::NAVSPG_DYNMODEL.id, 2).unwrap();
+    model.set_keep(Keep::Battery);
+    let requests = model.press_write(&mut tags);
+    let bytes = request_frame(&requests[0].1).unwrap().to_bytes();
+    assert_eq!(bytes, WRITE_RAM_BBR_DYNMODEL_BYTES);
+    assert_eq!(model.note(), "Writing 1 setting (with backup battery)");
+}
+
+// The words of a read-back that has no value.
+#[test]
+fn a_value_that_is_in_no_stored_layer_says_so() {
+    let status = |layer| ItemStatus {
+        state: ItemState::Differs { layer, read: None },
+        uncertain: false,
+        readback_failed: false,
+        answer_note: None,
+    };
+    assert_eq!(
+        status(Layer::Ram).text(&keys::RATE_MEAS),
+        "The receiver kept nothing stored."
+    );
+    for layer in [Layer::Bbr, Layer::Flash] {
+        assert_eq!(
+            status(layer).text(&keys::RATE_MEAS),
+            "The receiver stored nothing for after power off."
+        );
+    }
+}
+
+// The words of a read-back that differs, for RAM and for a stored layer.
+#[test]
+fn a_value_that_was_kept_says_where() {
+    let status = |layer| ItemStatus {
+        state: ItemState::Differs {
+            layer,
+            read: Some(raw(&keys::RATE_MEAS, 200)),
+        },
+        uncertain: false,
+        readback_failed: false,
+        answer_note: None,
+    };
+    assert_eq!(
+        status(Layer::Ram).text(&keys::RATE_MEAS),
+        "The receiver kept 5 per second."
+    );
+    for layer in [Layer::Bbr, Layer::Flash] {
+        assert_eq!(
+            status(layer).text(&keys::RATE_MEAS),
+            "The receiver kept 5 per second for after power off."
+        );
+    }
+}
+
+// ---- search and "Show" -------------------------------------------------------------
+
+fn entry(info: KeyInfo) -> &'static config_text::Entry {
+    config_text::entry_of(info.id).expect("a setting of the view")
+}
+
+fn shown_names(model: &ConfigModel) -> Vec<&'static str> {
+    all_groups()
+        .flat_map(group_rows)
+        .filter(|row| model.shows(row))
+        .map(|row| row.name)
+        .collect()
+}
+
+#[test]
+fn the_search_finds_name_help_and_key_name() {
+    let (mut model, _) = loaded();
+    let mut found = |query: &str| {
+        model.set_search(query.to_owned());
+        shown_names(&model)
+    };
+    assert_eq!(found("sbas"), ["SBAS", "SBAS L1 C/A"]);
+    // The name, the help line and the u-blox name, without regard to case.
+    assert_eq!(found("MEASUREMENT RATE"), ["Measurement rate"]);
+    assert_eq!(found("above the horizon"), ["Lowest satellite angle"]);
+    assert_eq!(found("itfm-enable"), ["Watch for interference"]);
+    assert!(found("no such words").is_empty());
+    assert_eq!(found("  ").len(), 41);
+    // The long text is not searched.
+    assert!(found("reflections").is_empty());
+}
+
+#[test]
+fn show_lists_only_changed_or_only_lost_settings() {
+    let (mut model, _) = loaded_with(|layer| match layer {
+        Layer::Ram => ram_fixture(),
+        Layer::Flash => vec![(keys::NAVSPG_DYNMODEL.id, raw(&keys::NAVSPG_DYNMODEL, 0))],
+        _ => Vec::new(),
+    });
+    assert!(model.bar().lost);
+    model.set_only(true);
+    assert_eq!(shown_names(&model), ["Kind of movement"]);
+    // With an edit, the changed and the wrong ones.
+    model.set_number(keys::RATE_MEAS.id, 0.2).unwrap();
+    assert!(
+        model
+            .set_number_text(keys::NAVSPG_INFIL_MINCNO.id, "x")
+            .is_err()
+    );
+    assert_eq!(
+        shown_names(&model),
+        ["Measurement rate", "Weakest signal to use"]
+    );
+    assert!(!model.bar().lost);
+    // With nothing to show, "Show" ends.
+    let (mut clean, _) = loaded();
+    clean.set_only(true);
+    clean.end_empty_show();
+    assert!(!clean.only());
+}
+
+#[test]
+fn a_change_outside_the_search_still_counts_in_the_bar() {
+    let (mut model, _) = loaded();
+    model.set_number(keys::RATE_MEAS.id, 0.2).unwrap();
+    model.set_search("sbas".to_owned());
+    assert!(!model.shows(entry(keys::RATE_MEAS)));
+    assert_eq!(model.bar().text, "1 change not written");
+    assert_eq!(model.changes().len(), 1);
+}
+
+// ---- keep for good -----------------------------------------------------------------
+
+/// RAM with a rate of 200 ms, a movement of 2 and no message NAV-PVT; Flash and
+/// Default hold 1000 ms, 0 and 1, so all three differ after power off.
+fn lost_values(layer: Layer, bbr: bool) -> Vec<(KeyId, RawValue)> {
+    let pvt = keys::MSGOUT_UBX_NAV_PVT_USB;
+    let (rate, movement, message) = match layer {
+        Layer::Ram => (200, 2, 0),
+        _ => (1000, 0, 1),
+    };
+    let values = vec![
+        (keys::RATE_MEAS.id, raw(&keys::RATE_MEAS, rate)),
+        (
+            keys::NAVSPG_DYNMODEL.id,
+            raw(&keys::NAVSPG_DYNMODEL, movement),
+        ),
+        (pvt.id, raw(&pvt, message)),
+    ];
+    match layer {
+        Layer::Bbr if !bbr => Vec::new(),
+        _ => values,
+    }
+}
+
+/// [`lost_values`] in every layer; BBR is refused when `bbr` is false.
+fn lost_model(bbr: bool) -> (ConfigModel, TagIssuer) {
+    let mut model = ConfigModel::new();
+    let mut tags = TagIssuer::default();
+    for (tag, request) in model.press_read(&mut tags) {
+        let Request::Read(read) = request else {
+            panic!("a poll");
+        };
+        let outcome = if read.layer == Layer::Bbr && !bbr {
+            read_end(AckOutcome::Rejected)
+        } else {
+            answer(read.layer, lost_values(read.layer, true))
+        };
+        model.on_report(&mut tags, &report(tag, outcome, false));
+    }
+    (model, tags)
+}
+
+/// RATE_MEAS = 200 and NAVSPG_DYNMODEL = 2 to RAM, BBR and Flash (layers 0x07), and
+/// to RAM and Flash (0x05); the sums were worked out with a separate script.
+const KEEP_ALL_LAYERS_BYTES: [u8; 23] = [
+    0xb5, 0x62, 0x06, 0x8a, 0x0f, 0x00, 0x00, 0x07, 0x00, 0x00, 0x01, 0x00, 0x21, 0x30, 0xc8, 0x00,
+    0x21, 0x00, 0x11, 0x20, 0x02, 0x14, 0xcd,
+];
+const KEEP_WITHOUT_BBR_BYTES: [u8; 23] = [
+    0xb5, 0x62, 0x06, 0x8a, 0x0f, 0x00, 0x00, 0x05, 0x00, 0x00, 0x01, 0x00, 0x21, 0x30, 0xc8, 0x00,
+    0x21, 0x00, 0x11, 0x20, 0x02, 0x12, 0xb1,
+];
+
+/// The keys of the one write request.
+fn written_keys(requests: &[(Tag, Request)]) -> Vec<u32> {
+    match requests {
+        [(_, Request::User(UserRequest::Write { items, .. }))] => {
+            items.iter().map(|(id, _)| id.value()).collect()
+        }
+        other => panic!("not one write: {other:?}"),
+    }
+}
+
+#[test]
+fn keep_for_good_writes_the_values_of_now_and_asks_first() {
+    let (mut model, mut tags) = lost_model(true);
+    // An edit is no value of now.
+    model.set_number(keys::RATE_MEAS.id, 0.5).unwrap();
+    model.ask_keep(None);
+    let dialog = model.dialog().unwrap();
+    assert_eq!(dialog.title, "Keep these settings for good?");
+    assert_eq!(dialog.ok, "Keep 2 settings");
+    // The message of the program is not in the list.
+    assert_eq!(
+        dialog.rows,
+        [
+            [
+                "Measurement rate",
+                "5 per second",
+                "else 1 per second after power off"
+            ],
+            [
+                "Kind of movement",
+                "Not moving",
+                "else General use after power off"
+            ],
+        ]
+    );
+    assert_eq!(
+        dialog.lines,
+        ["The receiver keeps the values that it has now and starts with them after a restart."]
+    );
+    let requests = model.confirm_ok(&mut tags);
+    // CFG-RATE-MEAS and CFG-NAVSPG-DYNMODEL.
+    assert_eq!(written_keys(&requests), [0x3021_0001, 0x2011_0021]);
+    assert_eq!(
+        request_frame(&requests[0].1).unwrap().to_bytes(),
+        KEEP_ALL_LAYERS_BYTES
+    );
+}
+
+#[test]
+fn keep_for_good_without_bbr_leaves_it_out_and_says_so() {
+    let (mut model, mut tags) = lost_model(false);
+    model.ask_keep(None);
+    let dialog = model.dialog().unwrap();
+    assert_eq!(
+        dialog.lines[1],
+        "The receiver does not show the values of its backup battery. An older value there would win after a restart."
+    );
+    let requests = model.confirm_ok(&mut tags);
+    assert_eq!(
+        request_frame(&requests[0].1).unwrap().to_bytes(),
+        KEEP_WITHOUT_BBR_BYTES
+    );
+}
+
+#[test]
+fn keep_for_good_of_one_setting_writes_only_it() {
+    let (mut model, mut tags) = lost_model(true);
+    model.ask_keep(Some(keys::NAVSPG_DYNMODEL.id));
+    assert_eq!(model.dialog().unwrap().ok, "Keep 1 setting");
+    let requests = model.confirm_ok(&mut tags);
+    assert_eq!(written_keys(&requests), [0x2011_0021]);
+}
+
+#[test]
+fn keep_for_good_asks_nothing_when_nothing_is_lost_or_busy() {
+    let (mut model, _) = loaded();
+    model.ask_keep(None);
+    assert!(model.confirm().is_none());
+    let (mut model, mut tags) = lost_model(true);
+    model.ask_keep(Some(keys::MSGOUT_UBX_NAV_PVT_USB.id));
+    assert!(model.confirm().is_none(), "a message of the program");
+    model.press_read(&mut tags);
+    model.ask_keep(None);
+    assert!(model.confirm().is_none(), "busy");
+}
+
+#[test]
+fn cancel_of_keep_for_good_writes_nothing() {
+    let (mut model, mut tags) = lost_model(true);
+    model.ask_keep(None);
+    model.confirm_cancel();
+    assert!(model.confirm_ok(&mut tags).is_empty());
+    assert!(!model.busy());
+}
+
+// ---- back to factory settings ------------------------------------------------------
+
+fn stored(items: &[KeyInfo]) -> std::collections::HashMap<KeyId, RawValue> {
+    items.iter().map(|info| (info.id, raw(info, 0))).collect()
+}
+
+#[test]
+fn the_factory_list_holds_only_stored_known_keys() {
+    let known = screen_ids();
+    let held = stored(&[keys::NAVSPG_DYNMODEL, keys::RATE_MEAS]);
+    assert_eq!(
+        factory::factory_keys(Some(&held), &known, false),
+        [keys::RATE_MEAS.id, keys::NAVSPG_DYNMODEL.id]
+    );
+    assert!(factory::factory_keys(Some(&stored(&[])), &known, false).is_empty());
+    // A memory that cannot be read: all known keys.
+    assert_eq!(factory::factory_keys(None, &known, false), known);
+}
+
+#[test]
+fn the_factory_reset_keeps_the_base_point_unless_the_box_is_on() {
+    // The 14 keys of the base point of 6.9.28, typed by hand.
+    let point: [u32; 14] = [
+        0x2003_0002,
+        0x4003_0003,
+        0x4003_0004,
+        0x4003_0005,
+        0x2003_0006,
+        0x2003_0007,
+        0x2003_0008,
+        0x4003_0009,
+        0x4003_000a,
+        0x4003_000b,
+        0x2003_000c,
+        0x2003_000d,
+        0x2003_000e,
+        0x4003_000f,
+    ];
+    let all: std::collections::HashMap<KeyId, RawValue> = keys::ALL
+        .iter()
+        .map(|info| (info.id, raw(info, 0)))
+        .collect();
+    let values = |list: Vec<KeyId>| list.into_iter().map(KeyId::value).collect::<Vec<_>>();
+    let known: Vec<KeyId> = keys::ALL.iter().map(|info| info.id).collect();
+    let kept = values(factory::factory_keys(Some(&all), &known, false));
+    let deleted = values(factory::factory_keys(Some(&all), &known, true));
+    assert!(deleted.contains(&keys::TMODE_LAT.id.value()));
+    assert_eq!(deleted.len(), keys::ALL.len());
+    assert_eq!(kept.len(), keys::ALL.len() - point.len());
+    assert!(point.iter().all(|key| !kept.contains(key)));
+    let lat = stored(&[keys::TMODE_LAT, keys::TMODE_MODE]);
+    assert_eq!(
+        factory::factory_keys(Some(&lat), &known, false),
+        [keys::TMODE_MODE.id]
+    );
+}
+
+#[test]
+fn a_memory_that_holds_keys_is_ticked_and_one_that_cannot_be_read_is_not() {
+    let (mut model, mut tags) = lost_model(false);
+    model.ask_defaults();
+    let boxes = model.factory_boxes().unwrap();
+    assert_eq!(boxes[0].label, "Delete the settings kept for good: 3");
+    assert!(boxes[0].checked && boxes[0].enabled);
+    assert_eq!(
+        boxes[1].label,
+        "Delete the settings kept by the backup battery: cannot be read"
+    );
+    assert!(!boxes[1].checked && boxes[1].enabled);
+    assert_eq!(model.dialog().unwrap().ok, "Delete 3 settings");
+    // Ticked, the unread memory gets every key of the view.
+    model.set_defaults_layers(true, true);
+    assert_eq!(model.dialog().unwrap().ok, "Delete 41 settings");
+    let sent: Vec<(bool, Vec<KeyId>)> = model
+        .confirm_ok(&mut tags)
+        .into_iter()
+        .map(|(_, request)| match request {
+            Request::User(UserRequest::Delete { bbr, keys, .. }) => (bbr, keys),
+            other => panic!("not a delete: {other:?}"),
+        })
+        .collect();
+    let held = vec![
+        keys::RATE_MEAS.id,
+        keys::NAVSPG_DYNMODEL.id,
+        keys::MSGOUT_UBX_NAV_PVT_USB.id,
+    ];
+    assert_eq!(sent, [(true, screen_ids()), (false, held)]);
+}
+
+#[test]
+fn an_empty_memory_cannot_be_ticked() {
+    let (mut model, mut tags) = loaded();
+    model.ask_defaults();
+    let boxes = model.factory_boxes().unwrap();
+    assert_eq!(
+        boxes[0].label,
+        "Delete the settings kept for good: nothing stored"
+    );
+    assert!(boxes.iter().all(|part| !part.checked && !part.enabled));
+    model.set_defaults_layers(true, true);
+    assert!(model.confirm_ok(&mut tags).is_empty());
+    assert_eq!(
+        model.dialog().unwrap().lines,
+        ["The receiver holds no kept settings."]
+    );
+}
+
+#[test]
+fn a_key_that_another_memory_holds_keeps_that_value() {
+    let moving = |value| vec![(keys::NAVSPG_DYNMODEL.id, raw(&keys::NAVSPG_DYNMODEL, value))];
+    let (mut model, _) = loaded_with(|layer| match layer {
+        Layer::Ram => ram_fixture(),
+        Layer::Bbr => moving(3),
+        Layer::Flash => moving(4),
+        _ => moving(0),
+    });
+    model.ask_defaults();
+    let row = |model: &ConfigModel| model.dialog().unwrap().rows[0].clone();
+    assert_eq!(row(&model), ["Kind of movement", "General use", "now Car"]);
+    model.set_defaults_layers(false, true);
+    let battery = "stays Walking: the backup battery holds it";
+    assert_eq!(row(&model), ["Kind of movement", battery, ""]);
+    model.set_defaults_layers(true, false);
+    let kept = "stays Car: the memory kept for good holds it";
+    assert_eq!(row(&model), ["Kind of movement", kept, ""]);
+}
+
+#[test]
+fn a_memory_that_cannot_be_read_and_stays_has_its_line() {
+    let battery = "The receiver does not show the values of its backup battery. An older value there would win after a restart.";
+    let good = "The receiver does not show the settings kept for good. A value there would act after a restart.";
+    for (unread, line) in [(Layer::Bbr, battery), (Layer::Flash, good)] {
+        let mut model = ConfigModel::new();
+        let mut tags = TagIssuer::default();
+        for (tag, request) in model.press_read(&mut tags) {
+            let Request::Read(read) = request else {
+                panic!("a poll");
+            };
+            let outcome = if read.layer == unread {
+                read_end(AckOutcome::Rejected)
+            } else {
+                answer(read.layer, lost_values(read.layer, true))
+            };
+            model.on_report(&mut tags, &report(tag, outcome, false));
+        }
+        model.ask_defaults();
+        let said = |model: &ConfigModel| model.dialog().unwrap().lines.iter().any(|l| l == line);
+        // The unread memory has its box off, the other one is ticked.
+        assert!(said(&model), "{line}");
+        model.set_defaults_layers(true, true);
+        assert!(!said(&model), "{line}");
+    }
+}
+
+// ---- keys that the receiver does not have ------------------------------------------
+
+/// A made-up receiver that refuses each poll with a key of `missing` (3.10.25) and
+/// answers the others from the fixture. Returns the model and the polls per layer.
+fn poll_receiver(missing: &[KeyId]) -> (ConfigModel, TagIssuer, Vec<Layer>) {
+    let mut model = ConfigModel::new();
+    let mut tags = TagIssuer::default();
+    let mut queue: std::collections::VecDeque<_> = model.press_read(&mut tags).into();
+    let mut polls = Vec::new();
+    while let Some((tag, request)) = queue.pop_front() {
+        let Request::Read(read) = request else {
+            panic!("only polls go out: {request:?}");
+        };
+        polls.push(read.layer);
+        let outcome = if read.keys.iter().any(|id| missing.contains(id)) {
+            read_end(AckOutcome::Rejected)
+        } else {
+            let mut items = ram_fixture();
+            items.retain(|(id, _)| read.keys.contains(id));
+            answer(read.layer, items)
+        };
+        let effect = model.on_report(&mut tags, &report(tag, outcome, false));
+        queue.extend(effect.expect("the tag is open").follow_up);
+    }
+    (model, tags, polls)
+}
+
+#[test]
+fn a_refused_read_is_split_until_the_unknown_key_is_found() {
+    let all = screen_ids();
+    let one = vec![keys::NAVSPG_DYNMODEL.id];
+    let two = vec![keys::RATE_MEAS.id, keys::ITFM_ENABLE.id];
+    for missing in [Vec::new(), one, two, all.clone()] {
+        let (model, _, polls) = poll_receiver(&missing);
+        assert!(!model.busy());
+        let count = |layer| polls.iter().filter(|poll| **poll == layer).count();
+        assert!(count(Layer::Ram) <= 2 * all.len(), "{}", missing.len());
+        let known: Vec<KeyId> = all
+            .iter()
+            .copied()
+            .filter(|id| !missing.contains(id))
+            .collect();
+        assert_eq!(model.known_keys(), known);
+        for layer in LAYERS {
+            // With no known key there is nothing to read again.
+            if known.is_empty() && layer != Layer::Ram {
+                continue;
+            }
+            let Column::Values { values, .. } = model.column(layer) else {
+                panic!("{layer:?} of {}: {:?}", missing.len(), model.column(layer));
+            };
+            let mut read: Vec<KeyId> = values.keys().copied().collect();
+            read.sort();
+            let mut wanted = known.clone();
+            wanted.sort();
+            assert_eq!(read, wanted, "{layer:?}");
+        }
+        // Each other layer is read once, and once more after a refusal.
+        let again = usize::from(!missing.is_empty() && !known.is_empty());
+        for layer in [Layer::Bbr, Layer::Flash, Layer::Default] {
+            if !known.is_empty() {
+                assert_eq!(count(layer), 1 + again, "{layer:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn no_answer_ends_the_split() {
+    let mut model = ConfigModel::new();
+    let mut tags = TagIssuer::default();
+    let requests = model.press_read(&mut tags);
+    let ram = requests[0].0;
+    let halves = model
+        .on_report(
+            &mut tags,
+            &report(ram, read_end(AckOutcome::Rejected), false),
+        )
+        .unwrap()
+        .follow_up;
+    assert_eq!(halves.len(), 2);
+    let silent = report(halves[0].0, read_end(AckOutcome::NoAnswer), false);
+    assert!(
+        model
+            .on_report(&mut tags, &silent)
+            .unwrap()
+            .follow_up
+            .is_empty()
+    );
+    let refused = report(halves[1].0, read_end(AckOutcome::Rejected), false);
+    assert!(
+        model
+            .on_report(&mut tags, &refused)
+            .unwrap()
+            .follow_up
+            .is_empty()
+    );
+    assert_eq!(model.cell_text(Layer::Ram, &keys::RATE_MEAS), "no answer");
+}
+
+#[test]
+fn an_unknown_key_is_in_no_write_and_no_delete() {
+    let unknown = keys::NAVSPG_DYNMODEL.id;
+    let (mut model, mut tags, _) = poll_receiver(&[unknown]);
+    assert!(model.set_named(unknown, 2).is_err());
+    model.undo_all();
+    model.set_number(keys::RATE_MEAS.id, 0.2).unwrap();
+    let requests = model.press_write(&mut tags);
+    assert_eq!(written_keys(&requests), [keys::RATE_MEAS.id.value()]);
+    let (mut model, mut tags, _) = poll_receiver(&[unknown]);
+    model.ask_defaults();
+    let requests = model.confirm_ok(&mut tags);
+    assert_eq!(requests.len(), 2);
+    for (tag, request) in requests {
+        let Request::User(UserRequest::Delete { keys: deleted, .. }) = request else {
+            panic!("a delete");
+        };
+        assert_eq!(deleted.len(), 40);
+        assert!(!deleted.contains(&unknown));
+        // The read that follows does not ask for it either.
+        let ack = report(tag, RequestOutcome::Ack(AckOutcome::Acked), false);
+        let after = model.on_report(&mut tags, &ack).unwrap().follow_up;
+        let Request::Read(read) = &after[0].1 else {
+            panic!("a poll");
+        };
+        assert_eq!(read.keys.len(), 40);
+    }
+}
+
+#[test]
+fn a_new_read_ends_the_words_of_an_earlier_write() {
+    let dynmodel = keys::NAVSPG_DYNMODEL;
+    for (held, state) in [
+        (2, RowState::Nothing),
+        (4, RowState::Changed("Car".to_owned())),
+    ] {
+        let (mut model, mut tags, requests) = write_dynmodel(false, false);
+        let none = AckOutcome::NoAnswer;
+        let reads = answer_write(&mut model, &mut tags, requests[0].0, none, false);
+        let silent = report(reads[0].0, read_end(none), false);
+        model.on_report(&mut tags, &silent);
+        assert_eq!(
+            state_text(&model),
+            "No answer. Read again to see the value."
+        );
+        for (tag, request) in model.press_read(&mut tags) {
+            let Request::Read(read) = request else {
+                panic!("a poll");
+            };
+            let mut items = Vec::new();
+            if read.layer == Layer::Ram {
+                items = ram_fixture();
+                items.retain(|(id, _)| *id != dynmodel.id);
+                items.push((dynmodel.id, raw(&dynmodel, held)));
+            }
+            model.on_report(&mut tags, &report(tag, answer(read.layer, items), false));
+        }
+        assert_eq!(model.row_state(&dynmodel), state, "{held}");
+    }
+}
+
+#[test]
+fn the_type_of_a_base_is_not_offered_to_keep_without_its_point() {
+    let mode = keys::TMODE_MODE;
+    let model = |now: u64, stored: u64| {
+        loaded_with(|layer| match layer {
+            Layer::Ram => {
+                let mut items = ram_fixture();
+                items.retain(|(id, _)| *id != mode.id);
+                items.push((mode.id, raw(&mode, now)));
+                items
+            }
+            Layer::Flash => vec![
+                (mode.id, raw(&mode, stored)),
+                (keys::RATE_MEAS.id, raw(&keys::RATE_MEAS, 200)),
+            ],
+            _ => Vec::new(),
+        })
+        .0
+    };
+    let mut base = model(2, 0);
+    assert_eq!(base.lost_keys(), [keys::RATE_MEAS.id]);
+    base.ask_keep(Some(mode.id));
+    assert!(base.confirm().is_none());
+    base.ask_keep(None);
+    let rows = base.dialog().expect("a dialog").rows;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0][0], "Measurement rate");
+    assert!(model(0, 2).lost_keys().contains(&mode.id));
+}
+
+#[test]
+fn a_field_that_is_typed_in_stays_beside_another_change() {
+    let (mut model, _) = loaded();
+    let rate = keys::RATE_MEAS.id;
+    model.set_number(rate, 0.2).unwrap();
+    model.set_only(true);
+    let angle = keys::NAVSPG_INFIL_MINELEV;
+    // The text of the value of now, as on the way to a longer number.
+    model.set_number_text(angle.id, "10").unwrap();
+    assert!(!model.is_changed(angle.id));
+    assert!(model.shows(entry(angle)));
+    // "Show" stays on while the field holds its text, also with no change left.
+    model.undo(rate);
+    model.end_empty_show();
+    assert!(model.only() && model.shows(entry(angle)));
+    model.leave_field(angle.id);
+    model.end_empty_show();
+    assert!(!model.only());
+}
+
+#[test]
+fn a_field_that_is_typed_in_stays_beside_the_lost_settings() {
+    let (mut model, _) = loaded_with(|layer| match layer {
+        Layer::Ram => ram_fixture(),
+        Layer::Flash => vec![(keys::RATE_MEAS.id, raw(&keys::RATE_MEAS, 200))],
+        _ => Vec::new(),
+    });
+    model.set_only(true);
+    let angle = keys::NAVSPG_INFIL_MINELEV;
+    model.set_number_text(angle.id, "10").unwrap();
+    assert!(model.bar().lost);
+    assert!(model.shows(entry(angle)));
+    model.leave_field(angle.id);
+    assert!(!model.shows(entry(angle)));
 }

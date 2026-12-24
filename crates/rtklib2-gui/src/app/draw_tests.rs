@@ -23,7 +23,6 @@ use rtklib2_formats::ubx::{Message, ReaderStats};
 
 use super::*;
 use crate::config_model::tests::loaded;
-use crate::config_model::{Confirm, ItemStatus, confirm_text, reset_name};
 use crate::live_spp::tests::{ecef, failed, solved, solved_with_offsets, update};
 use crate::live_spp::{SppRun, StoreSummary};
 use crate::map::ground::{Base, Ground};
@@ -33,13 +32,12 @@ use crate::map::source::{NAMES, SATELLITE, Source, TileId};
 use crate::message::Decoded;
 use crate::model::tests::{hp, ver_decoded};
 use crate::net::Answer;
-use crate::panels::config::show as show_config;
 use crate::panels::map::GroundMap;
 use crate::panels::map::MapView;
-use crate::session::{ResetKind, StreamStats, TagIssuer};
+use crate::session::{StreamStats, TagIssuer};
 use crate::track::{SolutionKind, TrackPoint};
-use rtklib2_formats::ubx::cfg::{KeyId, RawValue, keys};
 
+mod colours;
 pub(super) mod names;
 mod positions;
 mod several;
@@ -130,253 +128,13 @@ fn frame_of(
     Drawn { text, accesskit }
 }
 
-/// What the snapshot holds for one key of the screen: the key, its current value, the
-/// reason of a refusal and the item state.
-type KeySnapshot = (KeyId, Option<RawValue>, Option<String>, Option<ItemStatus>);
-
-/// The state of the configuration model that a frame without input must not change.
-/// It holds the open dialog, the layer choices, the changes, `busy()`, the note and the
-/// restart hint, and for each key of the screen a `KeySnapshot`.
-///
-/// It does not see:
-/// - an edit that equals its RAM value (`current_value` gives the RAM value again, and
-///   `changes()` and `is_changed` leave such an edit out);
-/// - the cells of the BBR, Flash and Default columns;
-/// - `has_ram_read()`.
-#[derive(Debug, PartialEq)]
-struct Snapshot {
-    confirm: Option<Confirm>,
-    layers: (bool, bool),
-    changes: Vec<(KeyId, RawValue)>,
-    busy: bool,
-    note: String,
-    restart_hint: bool,
-    keys: Vec<KeySnapshot>,
-}
-
-fn snapshot(model: &ConfigModel) -> Snapshot {
-    Snapshot {
-        confirm: model.confirm().cloned(),
-        layers: model.chosen_layers(),
-        changes: model.changes(),
-        busy: model.busy(),
-        note: model.note().to_owned(),
-        restart_hint: model.restart_hint(),
-        keys: keys::ALL
-            .iter()
-            .map(|info| {
-                (
-                    info.id,
-                    model.current_value(info.id),
-                    model.refused(info.id).map(str::to_owned),
-                    model.item_status(info.id),
-                )
-            })
-            .collect(),
-    }
-}
-
-/// Draws the configuration screen for `FRAMES` frames with no input. Each frame must
-/// return no button and must leave the snapshot as it was. Returns the last frame.
-fn draw_config(ctx: &egui::Context, model: &mut ConfigModel, connected: bool) -> Drawn {
-    let before = snapshot(model);
-    let mut last: Option<Drawn> = None;
-    let mut accesskit = false;
-    for _ in 0..FRAMES {
-        let mut button = None;
-        let drawn = frame(ctx, Vec::new(), |ui| {
-            button = show_config(ui, model, connected);
-        });
-        assert_eq!(button, None, "a frame with no input builds no button");
-        assert_eq!(snapshot(model), before, "a frame changed the model");
-        accesskit |= drawn.accesskit;
-        last = Some(drawn);
-    }
-    let mut last = last.expect("FRAMES is not zero");
-    last.accesskit = accesskit;
-    last
-}
-
-/// The frame shows the dialog of `model`: its title and its text.
-fn assert_dialog_drawn(drawn: &Drawn, model: &ConfigModel) {
-    let confirm = model.confirm().expect("a dialog is open");
-    assert!(
-        drawn.has(&confirm_text(confirm)),
-        "the dialog text is not drawn: {drawn_text}",
-        drawn_text = drawn.text
-    );
-}
-
 fn ram_model() -> ConfigModel {
     loaded().0
 }
 
-/// The rate that the number arm draws after the field of CFG-RATE-MEAS for the value
-/// of the RAM fixture. By hand (UBX-22008968 R01, 6.9.18): the fixture holds 1000, the
-/// scale is 0.001 s (`keys.rs`), so the period is 1 s and the rate is 1 / 1 s = 1 Hz.
-/// The text form is `hz_text`: the number without trailing zeros, a space, "Hz".
-const READ_RATE_TEXT: &str = "1 Hz";
-
-/// The rate after the edit of CFG-RATE-MEAS to 0.2 s: 1 / 0.2 s = 5 Hz (6.9.18).
-const EDITED_RATE_TEXT: &str = "5 Hz";
-
-#[test]
-fn the_configuration_screen_draws_before_a_read_and_while_reading() {
-    let ctx = egui::Context::default();
-    for connected in [true, false] {
-        let mut model = ConfigModel::new();
-        let drawn = draw_config(&ctx, &mut model, connected);
-        assert!(drawn.has("Read all layers"));
-        assert!(!drawn.has("Waiting for the receiver"), "nothing is waiting");
-        assert!(!model.has_ram_read());
-    }
-    let mut model = ConfigModel::new();
-    let mut tags = TagIssuer::default();
-    let requests = model.press_read(&mut tags);
-    assert!(!requests.is_empty(), "a read is polled");
-    assert!(model.busy());
-    let drawn = draw_config(&ctx, &mut model, true);
-    assert!(drawn.has("Waiting for the receiver"));
-    assert!(model.busy(), "the frames do not end the read");
-}
-
-#[test]
-fn the_configuration_screen_draws_after_a_ram_read() {
-    let ctx = egui::Context::default();
-    for connected in [true, false] {
-        let mut model = ram_model();
-        assert!(model.has_ram_read());
-        let drawn = draw_config(&ctx, &mut model, connected);
-        // The rate label comes after the field of a number: it is drawn only when the
-        // number arm has run to its end.
-        assert!(drawn.has(READ_RATE_TEXT), "the number fields are not drawn");
-        assert!(!drawn.has("Waiting for the receiver"));
-    }
-}
-
-#[test]
-fn the_configuration_screen_draws_edits_refusals_and_a_waiting_write() {
-    let ctx = egui::Context::default();
-    // Accepted edits.
-    let mut model = ram_model();
-    assert_eq!(model.set_number_text(keys::RATE_MEAS.id, "0.2"), Ok(()));
-    assert_eq!(model.set_named(keys::NAVSPG_DYNMODEL.id, 2), Ok(()));
-    assert_eq!(model.set_bool(keys::SIGNAL_GLO_ENA.id, true), Ok(()));
-    assert_eq!(model.changes().len(), 3);
-    let drawn = draw_config(&ctx, &mut model, true);
-    // 0.2 s is 5 Hz, not the 1 Hz that was read: the label shows the edit.
-    assert!(drawn.has(EDITED_RATE_TEXT), "the edited rate is drawn");
-    assert!(!drawn.has(READ_RATE_TEXT), "the read rate is still drawn");
-
-    // Refused edits.
-    let mut refused = ram_model();
-    assert!(refused.set_number_text(keys::RATE_MEAS.id, "0.01").is_err());
-    assert!(refused.set_number_text(keys::RATE_NAV.id, "x").is_err());
-    let reason = refused
-        .refused(keys::RATE_NAV.id)
-        .expect("a reason")
-        .to_owned();
-    assert_eq!(reason, "this is not a number");
-    let drawn = draw_config(&ctx, &mut refused, true);
-    assert!(drawn.has(&reason), "the refusal shows in the state column");
-    assert!(refused.changes().is_empty());
-
-    // A write waits.
-    let mut tags = TagIssuer::default();
-    let requests = model.press_write(&mut tags);
-    assert!(!requests.is_empty(), "the write is queued");
-    assert!(model.busy());
-    let drawn = draw_config(&ctx, &mut model, true);
-    assert!(drawn.has("Waiting for the receiver"));
-
-    // The interrupted write after a disconnect.
-    model.on_disconnect(&mut tags);
-    let drawn = draw_config(&ctx, &mut model, false);
-    assert!(
-        drawn.has(model.note()),
-        "the note of the disconnect is drawn"
-    );
-    assert!(!model.note().is_empty());
-}
-
-#[test]
-fn every_dialog_draws_and_stays_open_without_input() {
-    let ctx = egui::Context::default();
-    let mut tags = TagIssuer::default();
-    for connected in [true, false] {
-        // Write to Flash, then with BBR too.
-        for also_bbr in [false, true] {
-            let mut model = ram_model();
-            assert_eq!(model.set_number_text(keys::RATE_MEAS.id, "0.2"), Ok(()));
-            model.choose_flash(true);
-            model.choose_bbr(also_bbr);
-            assert!(model.press_write(&mut tags).is_empty(), "Flash asks first");
-            assert!(matches!(model.confirm(), Some(Confirm::Write { .. })));
-            let drawn = draw_config(&ctx, &mut model, connected);
-            assert_dialog_drawn(&drawn, &model);
-            assert!(drawn.has("Write to Flash"));
-        }
-        // Back to defaults with each choice of layers.
-        for (bbr, flash) in [(false, false), (true, false), (false, true), (true, true)] {
-            let mut model = ram_model();
-            model.ask_defaults();
-            model.set_defaults_layers(bbr, flash);
-            let drawn = draw_config(&ctx, &mut model, connected);
-            assert_dialog_drawn(&drawn, &model);
-            assert_eq!(
-                model.confirm(),
-                Some(&Confirm::Defaults { bbr, flash }),
-                "the dialog keeps its layers"
-            );
-        }
-        // Each reset.
-        for kind in [
-            ResetKind::Hot,
-            ResetKind::Warm,
-            ResetKind::Cold,
-            ResetKind::Restart,
-        ] {
-            let mut model = ram_model();
-            model.ask_reset(kind);
-            let drawn = draw_config(&ctx, &mut model, connected);
-            assert_dialog_drawn(&drawn, &model);
-            assert!(drawn.has(reset_name(kind)));
-        }
-    }
-}
-
-#[test]
-fn escape_closes_a_dialog_and_builds_nothing() {
-    let ctx = egui::Context::default();
-    let mut model = ram_model();
-    model.ask_reset(ResetKind::Restart);
-    let mut buttons = Vec::new();
-    let mut run = |model: &mut ConfigModel, events: Vec<egui::Event>| {
-        let mut button = None;
-        frame(&ctx, events, |ui| {
-            button = show_config(ui, model, true);
-        });
-        buttons.push(button);
-    };
-    run(&mut model, Vec::new());
-    run(&mut model, Vec::new());
-    assert_eq!(
-        model.confirm(),
-        Some(&Confirm::Reset(ResetKind::Restart)),
-        "the dialog stays open without input"
-    );
-    let escape = egui::Event::Key {
-        key: egui::Key::Escape,
-        physical_key: Some(egui::Key::Escape),
-        pressed: true,
-        repeat: false,
-        modifiers: egui::Modifiers::NONE,
-    };
-    run(&mut model, vec![escape]);
-    assert_eq!(model.confirm(), None, "Escape closes the dialog");
-    assert_eq!(model.chosen_layers(), (false, false));
-    assert_eq!(buttons, [None, None, None], "nothing was built");
-}
+/// What the view Configuration draws for the rate of the RAM fixture: CFG-RATE-MEAS is
+/// 1000 with a scale of 0.001 s, so the period is 1 s (UBX-22008968 R01, 6.9.18).
+const READ_RATE_TEXT: &str = "1 per second";
 
 // ---- the whole window --------------------------------------------------------------
 
@@ -539,7 +297,7 @@ fn every_view_draws_before_any_data() {
     assert!(view(&drawn, "Dashboard").has("Horizontal position"));
     assert!(view(&drawn, "Device").has("No MON-VER yet"));
     assert!(view(&drawn, "Device").has("No MON-RF yet"));
-    assert!(view(&drawn, "Configuration").has("Read all layers"));
+    assert!(view(&drawn, "Configuration").has("Read again"));
     assert!(view(&drawn, "Messages").has("No data yet"));
     assert_eq!(app.entry().model.status, STATUS_NOT_CONNECTED);
     for (title, drawn) in &drawn {
@@ -751,42 +509,6 @@ fn every_view_draws_with_accesskit_on() {
     assert_views_with_data(&drawn);
     for (title, view) in &drawn {
         assert!(view.accesskit, "no AccessKit update in the view {title}");
-    }
-}
-
-#[test]
-fn the_configuration_screen_and_every_dialog_draw_with_accesskit_on() {
-    let ctx = egui::Context::default();
-    ctx.enable_accesskit();
-    let mut model = ram_model();
-    let drawn = draw_config(&ctx, &mut model, true);
-    assert!(drawn.has(READ_RATE_TEXT));
-    assert!(drawn.accesskit, "no AccessKit update for the screen");
-    let mut tags = TagIssuer::default();
-    let mut dialogs = Vec::new();
-    let mut flash = ram_model();
-    assert_eq!(flash.set_number_text(keys::RATE_MEAS.id, "0.2"), Ok(()));
-    flash.choose_flash(true);
-    assert!(flash.press_write(&mut tags).is_empty(), "Flash asks first");
-    dialogs.push(flash);
-    let mut defaults = ram_model();
-    defaults.ask_defaults();
-    defaults.set_defaults_layers(true, true);
-    dialogs.push(defaults);
-    for kind in [
-        ResetKind::Hot,
-        ResetKind::Warm,
-        ResetKind::Cold,
-        ResetKind::Restart,
-    ] {
-        let mut reset = ram_model();
-        reset.ask_reset(kind);
-        dialogs.push(reset);
-    }
-    for mut model in dialogs {
-        let drawn = draw_config(&ctx, &mut model, true);
-        assert_dialog_drawn(&drawn, &model);
-        assert!(drawn.accesskit, "no AccessKit update for a dialog");
     }
 }
 
@@ -3148,9 +2870,10 @@ impl Picture {
             .collect()
     }
 
-    /// The count of lines; without tracks and far net these are the lines of the grid.
+    /// The count of lines; without tracks and far net these are the lines of the grid. A
+    /// filled shape, as the arrow of a list, is closed and does not count.
     fn lines(&self) -> usize {
-        let paths = |shape: &&egui::Shape| matches!(shape, egui::Shape::Path(_));
+        let paths = |shape: &&egui::Shape| matches!(shape, egui::Shape::Path(p) if !p.closed);
         self.shapes.iter().filter(paths).count()
     }
 

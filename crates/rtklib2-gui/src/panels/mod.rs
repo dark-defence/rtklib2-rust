@@ -18,6 +18,7 @@ pub(crate) mod map;
 pub(crate) mod messages;
 pub(crate) mod plots;
 pub(crate) mod receivers;
+pub(crate) mod rinex;
 pub(crate) mod rtklib2;
 
 pub(crate) mod satellites;

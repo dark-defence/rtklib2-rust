@@ -18,8 +18,10 @@ use crate::map::shapes::Shapes;
 use crate::open::{Files, OpenFile, OpenKml, Row};
 use crate::panels::distance_text;
 use crate::panels::plots::PlotFile;
+use crate::panels::rinex::make_rinex_button;
 use crate::position::{Names, PositionState, States};
 use crate::receivers::ReceiverId;
+use crate::rinex;
 use crate::solution_file::{Heights, Places};
 use crate::track::{BLOCK_POINTS, SolutionKind, Track, TrackOrigin, TrackPoint, TrackStore};
 
@@ -38,6 +40,7 @@ pub(crate) const OPEN_TEXT: &str = "Open files...";
 /// The words of the rows of files that are not open.
 const WAITING_FILE: &str = "waiting";
 const COMPUTING_FILE: &str = "computing";
+const RECORDING_WORD: &str = "Recording";
 const CANCEL_TEXT: &str = "Cancel";
 const REMOVE_TEXT: &str = "Remove";
 
@@ -535,6 +538,8 @@ pub(crate) enum LayerAction {
     StartCalculation,
     /// Put [`place_to_copy`] of the track on the clipboard.
     Copy(TrackOrigin),
+    /// Open the window that makes RINEX files at the recording with this number.
+    MakeRinex(u64),
     /// Take the file with this number out: stop one that waits or is read, or remove it.
     Remove(u64),
     /// Open the dialog of the system.
@@ -1142,12 +1147,14 @@ impl LayerList {
     }
 
     /// Draws the heading "Layers" with its button and the rows of the files.
-    /// `receivers`: a receiver has rows. Returns what the user asks the program to do.
+    /// `receivers`: a receiver has rows. `busy`: why no RINEX files can be made now.
+    /// Returns what the user asks the program to do.
     pub(crate) fn show_files(
         &mut self,
         ui: &mut egui::Ui,
         files: &Files,
         receivers: bool,
+        busy: Option<&'static str>,
     ) -> Option<LayerAction> {
         let mut asked = heading(ui, files);
         if files.rows().next().is_none() {
@@ -1176,7 +1183,7 @@ impl LayerList {
                     asked = action.or(asked);
                     chosen
                 }
-                None => file_row(ui, files, number, &mut look),
+                None => file_row(ui, files, number, &mut look, busy, &mut asked),
             });
             if let Some(chosen) = chosen.inner {
                 change = Some((origin, chosen));
@@ -1347,6 +1354,8 @@ fn file_row(
     files: &Files,
     number: u64,
     look: &mut RowLook,
+    busy: Option<&'static str>,
+    asked: &mut Option<LayerAction>,
 ) -> Option<RowChange> {
     let found = files.rows().find(|row| row.number() == number)?;
     match found {
@@ -1382,6 +1391,19 @@ fn file_row(
         }
         // The list draws these rows itself.
         Row::Kml(_) => None,
+        Row::Recording { name, bytes, .. } => {
+            name_line(ui, name, false);
+            ui.label(format!("{RECORDING_WORD}, {}", rinex::text::size(bytes)));
+            ui.horizontal_wrapped(|ui| {
+                if make_rinex_button(ui, busy) {
+                    *asked = Some(LayerAction::MakeRinex(number));
+                }
+                ui.button(REMOVE_TEXT)
+                    .clicked()
+                    .then_some(RowChange::Remove)
+            })
+            .inner
+        }
         Row::Failed { name, text, .. } => {
             name_line(ui, name, false);
             ui.add(egui::Label::new(egui::RichText::new(text).small()).selectable(false));
