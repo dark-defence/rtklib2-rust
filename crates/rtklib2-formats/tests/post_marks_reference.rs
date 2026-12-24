@@ -23,6 +23,7 @@ use rtklib2_core::coord::{EcefPosition, EcefVector, ecef_to_enu, ecef_to_geodeti
 use rtklib2_core::ephemeris::Navigation;
 use rtklib2_core::obs::ObsEpoch;
 use rtklib2_core::post::{Direction, PostInput, PostMethod, PostSolution, process};
+use rtklib2_core::time::Time;
 use rtklib2_formats::options::{OptionSet, read_options_file};
 use rtklib2_formats::pos::{PosOptions, PosWriter};
 use rtklib2_formats::rinex::{
@@ -356,6 +357,48 @@ fn a_run_without_a_solution_of_the_base_gives_no_position() {
     let result = solve(&run, None);
     assert!(result.solutions.is_empty());
     assert_eq!((result.marks.len(), positions(&result)), (6, 0));
+}
+
+/// Two epochs are left out, and RTKLIB-EX would drop the epoch behind the mark there (known
+/// difference K8 of `rtklib2_formats::rinex::read_obs`). Every kept epoch keeps its line.
+#[test]
+fn the_epoch_behind_a_mark_at_a_gap_stays() {
+    let mut run = read_run("mark_single");
+    let time = |tow| Time::from_gps_week(1481, tow).expect("a time");
+    run.rover.epochs.drain(13..15);
+    let mark = run.rover.marks[0];
+    run.rover.marks = [(107_964.5, 0), (107_978.5, 13)]
+        .map(|(tow, epoch)| {
+            let mut moved = mark;
+            (moved.time, moved.epoch) = (time(tow), epoch);
+            moved
+        })
+        .to_vec();
+    let result = solve(&run, None);
+    let c = c_lines("post_mark_single.pos");
+    let kept: Vec<String> = c
+        .iter()
+        .filter(|line| !line.contains("107978.000") && !line.contains("107979.000"))
+        .cloned()
+        .collect();
+    assert_eq!(kept.len(), 22);
+    let solved = solution_lines(&run.pos, &result);
+    assert_lines("gap", &solved, &kept);
+    // RTKLIB-EX writes 20 of these lines: it loses the epoch behind each mark at a gap.
+    for tow in ["107965.000", "107980.000"] {
+        assert_lines(tow, &[line_at(&solved, tow)], &[line_at(&c, tow)]);
+    }
+    let lines = mark_lines(&run.pos, &result);
+    assert_eq!(
+        lines[0],
+        "1481   107964.500   Q=0, Time mark is not valid\n"
+    );
+    assert_on_line(
+        &lines[1],
+        &line_at(&c, "107977.000"),
+        &line_at(&c, "107980.000"),
+    );
+    assert!((printed(&lines[1]).1[2] - 992.6859).abs() <= LINE_TOLERANCE);
 }
 
 /// A mark in the second file that is earlier than its first epoch, behind its first or its

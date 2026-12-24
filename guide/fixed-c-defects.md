@@ -928,7 +928,10 @@ Programs (8).
   of one code in the extra slot of RINEX 2.11 are not kept: only the first value is
   read, as the positioning of C uses it. The last printed digit of a velocity from the
   Doppler can differ. In each status file of three stored runs, 12 of 120 velocity lines
-  differ by 0.0001 m/s (measured on macOS on ARM64).
+  differ by 0.0001 m/s (measured on macOS on ARM64). C drops the epoch after a time mark
+  where the step in time changes there, as at a gap of the file, so one computed position
+  after such a mark is missing; rtklib2 keeps it. This case was seen only in a made-up test
+  file (2 of 22 positions are missing there), in no real recording.
 
 ### D4
 
