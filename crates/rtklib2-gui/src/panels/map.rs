@@ -519,7 +519,7 @@ impl MapView {
     }
 
     /// How often the lists of the tiles were made.
-    #[cfg(test)]
+    #[cfg(all(test, debug_assertions))]
     pub(crate) fn listings(&self) -> usize {
         self.sheets.listings
     }
@@ -535,6 +535,9 @@ impl MapView {
         };
         let mut buttons = buttons(ui, &offer);
         keys(ui, &mut buttons);
+        // A key does nothing while its button is off.
+        buttons.show_all &= offer.any;
+        buttons.back &= offer.back;
         if buttons.follow {
             self.moves.follow = !self.moves.follow;
             buttons.go_to_receiver |= self.moves.follow;
