@@ -629,12 +629,19 @@ For a base you choose where its point comes from:
   ends when the shortest time has passed and the accuracy is reached. After each start
   the receiver measures again and gets a slightly different point.
 - **Known point**: you enter the coordinates of the antenna and their accuracy, as
-  latitude, longitude and height or as X, Y, Z. Use this for a base that stays.
+  latitude, longitude and height or as X, Y, Z. Use this for a base that stays. When the
+  receiver holds no point, these fields are empty and each of them needs its number.
 
 **Send corrections on USB** turns on the six messages that a rover needs. A change to
 Base turns them on when all six are off, and the dialog lists them. The corrections go
 out on the USB port only; this program or another one must bring them to the rover.
-**Corrections for rovers** lists the six messages one by one.
+**Corrections for rovers** lists the six messages one by one. A choice between **Measure
+the point** and **Known point** changes only the type of the base: what you set by hand
+stays.
+
+**Write** on a base with **With backup battery** or **For good** also writes the point, or
+the settings of the survey, into a chosen memory that is not known to hold them. The
+dialog says so.
 
 A change to Rover sets the time mode off. It also sets **Kind of movement** to general
 use if it was "Not moving". The stored base point stays in the receiver, and a change back
