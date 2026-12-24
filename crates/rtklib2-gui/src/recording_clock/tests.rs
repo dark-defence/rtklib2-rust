@@ -19,7 +19,7 @@ fn after(ticks: &[Tick]) -> RecordingClock {
 
 // Week 2400 begins 604800 s after week 2399.
 #[test]
-fn c1_a_time_of_week_after_saturday_night_is_in_the_next_week() {
+fn a_time_of_week_after_saturday_night_is_in_the_next_week() {
     let clock = after(&[Tick::Position(week(604_799.0)), Tick::OfWeek(0)]);
     let next = Time::from_gps_week(2400, 0.0).unwrap();
     assert_eq!(clock.time(), Some(next));
@@ -28,7 +28,7 @@ fn c1_a_time_of_week_after_saturday_night_is_in_the_next_week() {
 }
 
 #[test]
-fn c1_a_small_step_back_keeps_the_time() {
+fn a_small_step_back_keeps_the_time() {
     for back in [
         [Tick::Raw(week(100.003)), Tick::OfWeek(100_000)],
         [Tick::Raw(week(100.003)), Tick::Position(week(100.0))],
@@ -42,7 +42,7 @@ fn c1_a_small_step_back_keeps_the_time() {
 }
 
 #[test]
-fn c1_a_jump_begins_a_new_stretch_and_keeps_the_old_one() {
+fn a_jump_begins_a_new_stretch_and_keeps_the_old_one() {
     for (tick, step) in [
         (Tick::OfWeek(998_900), Step::NewStretch),
         (Tick::Position(week(998.9)), Step::NewStretch),
@@ -88,7 +88,7 @@ fn any_frame() -> Frame {
 }
 
 #[test]
-fn c1_without_a_valid_date_there_is_no_time_yet() {
+fn without_a_valid_date_there_is_no_time_yet() {
     let frame = any_frame();
     let mut clock = RecordingClock::default();
     let base = Instant::now();
@@ -123,7 +123,7 @@ fn rxm_raw(week: u16, itow_ms: u32) -> Frame {
 }
 
 #[test]
-fn c1_raw_measurements_give_a_time_when_it_is_in_range() {
+fn raw_measurements_give_a_time_when_it_is_in_range() {
     for (frame, tick) in [
         (rawx(2399, 100.5), Tick::Raw(week(100.5))),
         (rxm_raw(2399, 100_500), Tick::Raw(week(100.5))),
@@ -139,7 +139,7 @@ fn c1_raw_measurements_give_a_time_when_it_is_in_range() {
 }
 
 #[test]
-fn c4_the_epochs_are_those_of_nav_pvt_and_without_one_those_of_the_raw_data() {
+fn the_epochs_are_those_of_nav_pvt_and_without_one_those_of_the_raw_data() {
     let raw_only = after(&[
         Tick::Raw(week(1.0)),
         Tick::Raw(week(1.0)),

@@ -735,7 +735,7 @@ mod tests {
     }
 
     #[test]
-    fn h1_a_window_of_a_recording_ends_at_the_view_time() {
+    fn a_window_of_a_recording_ends_at_the_view_time() {
         let base = Instant::now();
         let mut history = History::whole();
         samples(&mut history, base, &[99, 100, 700]);
@@ -754,7 +754,7 @@ mod tests {
     }
 
     #[test]
-    fn h2_a_series_of_a_recording_keeps_the_newest_samples_up_to_its_limit() {
+    fn a_series_of_a_recording_keeps_the_newest_samples_up_to_its_limit() {
         let base = Instant::now();
         let mut history = History::with_limit(1000);
         let seconds: Vec<u64> = (0..3000).collect();
@@ -770,7 +770,7 @@ mod tests {
     }
 
     #[test]
-    fn h3_a_recording_keeps_old_samples_after_clear_differences() {
+    fn a_recording_keeps_old_samples_after_clear_differences() {
         let base = Instant::now();
         let mut history = History::whole();
         samples(&mut history, base, &[0]);
@@ -784,7 +784,7 @@ mod tests {
     }
 
     #[test]
-    fn h4_a_live_window_shows_a_sample_after_the_view_time() {
+    fn a_live_window_shows_a_sample_after_the_view_time() {
         let base = Instant::now();
         let mut history = History::default();
         samples(&mut history, base, &[0]);

@@ -164,7 +164,7 @@ fn epochs(events: &[SessionEvent]) -> usize {
 }
 
 #[test]
-fn l1_a_connection_and_the_intake_alone_give_the_same() {
+fn a_connection_and_the_intake_alone_give_the_same() {
     let (bytes, frames) = mixed();
     let decoded: Vec<Decoded> = frames.iter().map(Decoded::from_frame).collect();
     // Each made-up message decodes as its kind, so none of them is `Other`.
@@ -207,7 +207,7 @@ fn l1_a_connection_and_the_intake_alone_give_the_same() {
 }
 
 #[test]
-fn l1_the_public_log_alone_has_its_epochs() {
+fn the_public_log_alone_has_its_epochs() {
     let alone = through_intake(LOG);
     assert_eq!(epochs(&alone.events), LOG_EPOCHS);
     assert_eq!(alone.events, library_events(LOG));
