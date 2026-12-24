@@ -162,6 +162,22 @@ fn names_stay_with_the_numbers_while_a_swap_or_a_removal_is_computed() {
 }
 
 #[test]
+fn no_value_of_a_removed_file_is_kept() {
+    let files = opened(&["rtk_gps_age", "rtk_gps_ar_cont"]);
+    let all = plotted(&files);
+    // Another tab, and the tab of the difference with one file left.
+    for (tab, left) in [(Tab::Position, &all[1..]), (Tab::Difference, &all[..1])] {
+        let ctx = egui::Context::default();
+        let mut view = PlotsView::default();
+        differ(&ctx, &mut view, &all, SCREEN);
+        assert!(view.difference.holds_result());
+        view.tab = tab;
+        frame(&ctx, &mut view, left, true, SCREEN, Vec::new());
+        assert!(!view.difference.holds_result(), "{tab:?}");
+    }
+}
+
+#[test]
 fn the_satellites_age_and_ratio_of_the_files() {
     let files = opened(&["pos_form_geoid", "rtk_gps_ar_cont"]);
     let all = plotted(&files);

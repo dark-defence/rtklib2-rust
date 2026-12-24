@@ -126,6 +126,25 @@ impl DifferenceTab {
         self.ground = None;
     }
 
+    /// Forgets the result and the work of a file that `files` no more has, so that no
+    /// value of a removed file stays in memory.
+    pub(super) fn forget_gone(&mut self, files: &[PlotFile<'_>]) {
+        let gone = |of: &Key| {
+            let shown = |number: u64| files.iter().any(|f| f.file.number() == number);
+            !of.0.into_iter().all(shown)
+        };
+        let outcome = self.outcome.as_ref().is_some_and(|(of, _)| gone(of));
+        if outcome || self.job.as_ref().is_some_and(|(of, _)| gone(of)) {
+            self.clear();
+        }
+    }
+
+    /// Whether a result is kept.
+    #[cfg(all(test, debug_assertions))]
+    pub(super) fn holds_result(&self) -> bool {
+        self.outcome.is_some()
+    }
+
     #[cfg(all(test, debug_assertions))]
     pub(super) fn computing(&self) -> bool {
         self.job.is_some()

@@ -506,14 +506,17 @@ impl PlotsView {
         files: &[PlotFile<'_>],
         any_open: bool,
     ) -> bool {
+        // The tab Difference keeps the old result until the next one is there; else the
+        // result of a file that is shown no more goes at once.
+        if self.tab != Tab::Difference || files.len() < 2 {
+            self.difference.forget_gone(files);
+        }
         let Some(origin) = origin_of(files) else {
             self.range = None;
             self.origin = None;
             self.kept = None;
             self.scatter = None;
             self.position.clear();
-            // The difference keeps its result, which carries the names of its files,
-            // until the next one is there.
             if !any_open {
                 self.difference.clear();
             }
