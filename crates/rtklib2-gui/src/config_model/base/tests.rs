@@ -709,9 +709,14 @@ const POINT_ITEMS: [&[u8]; 8] = [
     &[0x0f, 0x00, 0x03, 0x40, 0xc8, 0x00, 0x00, 0x00],
 ];
 
-/// The write of a switch from rover to the base at the stored point of `receiver`,
-/// for good, with the memory `layer` of `held` and the backup battery as it is read.
-fn base_for_good(receiver: &Ram, held: impl Fn(Layer) -> Option<Ram>) -> Vec<Request> {
+/// A write for good after `edit`, on `receiver`, with memories that hold what
+/// `held` gives and cannot be read where it gives nothing. Returns the rows of the
+/// dialog and the requests.
+fn for_good(
+    receiver: &Ram,
+    held: impl Fn(Layer) -> Option<Ram>,
+    edit: impl Fn(&mut ConfigModel),
+) -> (Vec<[String; 3]>, Vec<Request>) {
     let mut model = ConfigModel::new();
     let mut tags = TagIssuer::default();
     for (tag, request) in model.press_read(&mut tags) {
@@ -736,9 +741,87 @@ fn base_for_good(receiver: &Ram, held: impl Fn(Layer) -> Option<Ram>) -> Vec<Req
         };
         model.on_report(&mut tags, &report);
     }
-    model.set_mode(KNOWN);
+    edit(&mut model);
     model.set_keep(Keep::ForGood);
-    press(&mut model, &mut tags)
+    model.press_write(&mut tags);
+    let rows = model.dialog().map_or_else(Vec::new, |dialog| dialog.rows);
+    let requests = model.confirm_ok(&mut tags);
+    (rows, requests.into_iter().map(|one| one.1).collect())
+}
+
+/// The switch from rover to the base at the stored point, written for good.
+fn base_for_good(receiver: &Ram, held: impl Fn(Layer) -> Option<Ram>) -> Vec<Request> {
+    for_good(receiver, held, |model| model.set_mode(KNOWN)).1
+}
+
+/// The write of the measurement rate 200 ms to RAM, the backup battery and the
+/// memory kept for good, by hand (CFG-RATE-MEAS, 6.9.21).
+const RATE_FOR_GOOD: [u8; 18] = [
+    0xb5, 0x62, 0x06, 0x8a, 0x0a, 0x00, 0x00, 0x07, 0x00, 0x00, 0x01, 0x00, 0x21, 0x30, 0xc8, 0x00,
+    0xbb, 0xb7,
+];
+
+fn faster(model: &mut ConfigModel) {
+    model.set_number(keys::RATE_MEAS.id, 0.2).unwrap();
+}
+
+fn names_the_point(rows: &[[String; 3]]) -> bool {
+    rows.iter().any(|row| row[0] == "Base point")
+}
+
+/// The byte of a VALSET that names its memories.
+fn memories(request: &Request) -> u8 {
+    request_frame(request).unwrap().to_bytes()[7]
+}
+
+#[test]
+fn a_memory_that_stays_a_rover_gets_no_point() {
+    let receiver = ram(2, 2, true);
+    let rover = |layer| match layer {
+        Layer::Bbr => Some(Ram::new()),
+        _ => Some(ram(0, 0, false)),
+    };
+    let (rows, requests) = for_good(&receiver, rover, faster);
+    assert!(!names_the_point(&rows));
+    assert_eq!(requests.len(), 1);
+    let bytes = request_frame(&requests[0]).unwrap().to_bytes();
+    assert_eq!(bytes, RATE_FOR_GOOD);
+}
+
+#[test]
+fn a_memory_that_is_a_base_or_is_not_known_gets_the_point() {
+    let receiver = ram(2, 2, true);
+    // A base at another point.
+    let mut other = ram(2, 2, true);
+    other.extend([value(&keys::TMODE_LAT, 0), value(&keys::TMODE_LAT_HP, 0)]);
+    for flash in [Some(other), None] {
+        let held = |layer| match layer {
+            Layer::Flash => flash.clone(),
+            _ => Some(Ram::new()),
+        };
+        let (rows, requests) = for_good(&receiver, held, faster);
+        assert!(names_the_point(&rows));
+        assert!(holds(&requests, POINT_ITEMS[1]), "the latitude");
+        assert_eq!(requests.len(), 1);
+        assert_eq!(memories(&requests[0]), 0x07);
+    }
+}
+
+#[test]
+fn the_point_of_one_base_memory_does_not_go_into_a_rover_memory() {
+    let receiver = ram(2, 2, true);
+    let held = |layer| match layer {
+        Layer::Bbr => Some(ram(2, 2, false)),
+        _ => Some(ram(0, 0, false)),
+    };
+    let (rows, requests) = for_good(&receiver, held, faster);
+    assert!(names_the_point(&rows));
+    assert_eq!(requests.len(), 2);
+    // The rate goes to all three; the point to RAM and the backup battery only.
+    let bytes = request_frame(&requests[0]).unwrap().to_bytes();
+    assert_eq!(bytes, RATE_FOR_GOOD);
+    assert_eq!(memories(&requests[1]), 0x03);
+    assert!(holds(&requests[1..], POINT_ITEMS[1]));
 }
 
 fn holds(requests: &[Request], item: &[u8]) -> bool {
