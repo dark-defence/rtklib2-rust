@@ -1135,3 +1135,21 @@ fn standard_output_gets_no_events_file_and_the_count_of_marks() {
     assert!(!stdout.contains("Time mark"), "{stdout}");
     assert_eq!(contents(&folder.file("")), []);
 }
+
+/// An output that is a device gets no events file beside it, and the run is not
+/// refused for it.
+#[cfg(unix)]
+#[test]
+fn an_output_that_is_a_device_gets_no_events_file() {
+    let folder = TempDir::new("marks-device");
+    let link = folder.file("link.pos");
+    std::os::unix::fs::symlink("/dev/null", &link).expect("link");
+    let before = contents(&folder.file(""));
+    for output in ["/dev/null".to_owned(), utf8(&link)] {
+        let args = join(&[&["-o", output.as_str()], &MARKED]);
+        let (code, _, stderr) = run_in(&workspace(), &args);
+        assert_eq!(code, Some(0), "{output}: {stderr}");
+        assert_eq!(stderr.lines().last(), Some("time marks: 6"), "{output}");
+    }
+    assert_eq!(contents(&folder.file("")), before);
+}

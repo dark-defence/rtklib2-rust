@@ -38,7 +38,8 @@
 //! positions are found). After a stopped run it has the marks whose next epoch was
 //! solved; after a stopped combined run it has the header only. A run without a mark
 //! leaves an events file of an earlier run as it is and names it in
-//! [`PostReport::earlier_events_file`].
+//! [`PostReport::earlier_events_file`]. An output that is there and is no regular file,
+//! for example a device or a named pipe, gets no events file.
 //!
 //! # Memory
 //!
@@ -802,8 +803,10 @@ pub fn run_to_files(
         .map(String::as_str)
         .collect();
     let events = events_name(name);
+    // A device or a pipe has no folder of its own for a second file.
+    let special = std::fs::metadata(name).is_ok_and(|metadata| !metadata.is_file());
     // An empty name is no output.
-    let marked = match run.data.marks.is_empty() {
+    let marked = match special || run.data.marks.is_empty() {
         true => "",
         false => events.as_str(),
     };
@@ -838,7 +841,7 @@ pub fn run_to_files(
     }
     if events_file.is_some() {
         report.files.push(events);
-    } else if Path::new(&events).exists() {
+    } else if !special && Path::new(&events).exists() {
         report.earlier_events_file = Some(events);
     }
     Ok(report)

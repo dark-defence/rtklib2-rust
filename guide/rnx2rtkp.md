@@ -137,10 +137,11 @@ type with no entry in the file is named on standard error, and the delta alone i
   the mark, or `Q=0, Time mark is not valid`. Its name is that of `-o` with the last
   extension cut and `_events.pos` added: `-o out.pos` gives `out_events.pos`. It has the
   header and the form of the solution file and follows the same rules for inputs. The last
-  line on standard error is then `time marks: <n>`. Without `-o` no events file is made. A
-  run without time marks leaves an events file of an earlier run as it is and says so.
-  After a stop the file has the marks whose next epoch was solved; after a stop of a
-  combined run it has the header only.
+  line on standard error is then `time marks: <n>`. Without `-o` no events file is made,
+  and none when the output is there and is no regular file, for example `/dev/null` or a
+  named pipe. A run without time marks leaves an events file of an earlier run as it is
+  and says so. After a stop the file has the marks whose next epoch was solved; after a
+  stop of a combined run it has the header only.
 
 ## Exit codes and stop
 

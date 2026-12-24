@@ -1734,3 +1734,17 @@ fn a_write_error_names_the_events_file() {
     let named = matches!(&error, PostError::Write { name: Some(name), .. } if *name == events);
     assert!(named, "{error}");
 }
+
+#[cfg(unix)]
+#[test]
+fn an_output_that_is_a_device_gets_no_events_file() {
+    let temp = Temp::new("events-device");
+    let link = temp.name("link.pos");
+    std::os::unix::fs::symlink("/dev/null", &link).expect("link");
+    for name in ["/dev/null", link.as_str()] {
+        let report = marked_run(name, None).expect("run");
+        assert_eq!(report.files, [name], "{name}");
+        assert_eq!((report.marks, report.earlier_events_file), (MARKS, None));
+    }
+    assert_eq!(std::fs::read_dir(&temp.0).expect("folder").count(), 1);
+}
