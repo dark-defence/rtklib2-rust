@@ -378,3 +378,8 @@ fn draw_failed(ui: &mut egui::Ui, name: &str, message: &str) -> Option<Click> {
     });
     click
 }
+
+// The drawing tests take the lock of the context of egui; see the module of the drawing
+// tests of the application for why they need debug assertions.
+#[cfg(all(test, debug_assertions))]
+mod tests;
