@@ -2692,3 +2692,39 @@ fn the_type_of_a_base_is_not_offered_to_keep_without_its_point() {
     assert_eq!(rows[0][0], "Measurement rate");
     assert!(model(0, 2).lost_keys().contains(&mode.id));
 }
+
+#[test]
+fn a_field_that_is_typed_in_stays_beside_another_change() {
+    let (mut model, _) = loaded();
+    let rate = keys::RATE_MEAS.id;
+    model.set_number(rate, 0.2).unwrap();
+    model.set_only(true);
+    let angle = keys::NAVSPG_INFIL_MINELEV;
+    // The text of the value of now, as on the way to a longer number.
+    model.set_number_text(angle.id, "10").unwrap();
+    assert!(!model.is_changed(angle.id));
+    assert!(model.shows(entry(angle)));
+    // "Show" stays on while the field holds its text, also with no change left.
+    model.undo(rate);
+    model.end_empty_show();
+    assert!(model.only() && model.shows(entry(angle)));
+    model.leave_field(angle.id);
+    model.end_empty_show();
+    assert!(!model.only());
+}
+
+#[test]
+fn a_field_that_is_typed_in_stays_beside_the_lost_settings() {
+    let (mut model, _) = loaded_with(|layer| match layer {
+        Layer::Ram => ram_fixture(),
+        Layer::Flash => vec![(keys::RATE_MEAS.id, raw(&keys::RATE_MEAS, 200))],
+        _ => Vec::new(),
+    });
+    model.set_only(true);
+    let angle = keys::NAVSPG_INFIL_MINELEV;
+    model.set_number_text(angle.id, "10").unwrap();
+    assert!(model.bar().lost);
+    assert!(model.shows(entry(angle)));
+    model.leave_field(angle.id);
+    assert!(!model.shows(entry(angle)));
+}

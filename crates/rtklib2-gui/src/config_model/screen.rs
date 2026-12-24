@@ -369,10 +369,11 @@ impl ConfigModel {
         self.only || !self.search.trim().is_empty()
     }
 
-    /// "Show" ends when the bar has nothing that it could show.
+    /// "Show" ends when the bar has nothing that it could show and no field holds a
+    /// text.
     pub(crate) fn end_empty_show(&mut self) {
         let bar = self.bar();
-        self.only &= bar.edits || bar.lost;
+        self.only &= bar.edits || bar.lost || !self.drafts.is_empty();
     }
 
     /// True when the view shows the setting: the search is in its name, its help
@@ -384,7 +385,9 @@ impl ConfigModel {
                 .iter()
                 .any(|text| hit(text, query).is_some());
         let id = entry.key.id;
+        // A field with a text stays while the user types, also at the value of now.
         let listed = !self.only
+            || self.drafts.contains_key(&id)
             || if self.bar().edits {
                 self.is_changed(id) || self.refused(id).is_some() && self.is_editable(id)
             } else {
