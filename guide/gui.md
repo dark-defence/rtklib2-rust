@@ -249,9 +249,9 @@ its value at the top right of each plot and a mark on its line and in the ground
 where the tab has one. A file without such an epoch has neither: beside a file of 10
 epochs a second, a file of one epoch a second has a value at one of ten places. In the tab
 **Difference** the value is the difference, at the moments that both files have, and the
-pointer goes to the epochs of its two files only. The time and the type of solution of
-these files stand below the plots. The cursor stays when the pointer leaves, also when you
-change the tab.
+pointer goes to the epochs of its two files only. The time, and the type of solution of
+each shown file that has an epoch of that moment, stand below the plots. The cursor stays
+when the pointer leaves, also when you change the tab.
 
 ## Layers
 
