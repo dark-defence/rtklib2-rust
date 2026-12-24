@@ -523,7 +523,8 @@ impl App {
                 View::Receiver => {
                     ui.columns(2, |columns| {
                         fix::show(&mut columns[0], live, now);
-                        sky::show(&mut columns[1], live.sat.as_ref(), now);
+                        let chosen = &mut self.satellites.chosen;
+                        sky::show(&mut columns[1], live.sat.as_ref(), now, chosen);
                     });
                 }
                 View::Signals => signals::show(ui, live.sig.as_ref(), now),
