@@ -300,7 +300,7 @@ fn parse_lcov(text: &str) -> Vec<Record> {
 fn measured(records: &[Record], path: &str) -> Option<f64> {
     let tail = format!("/{path}");
     let record = records.iter().find(|r| r.file.ends_with(&tail))?;
-    (record.lines > 0).then(|| 100.0 * record.hit as f64 / record.lines as f64)
+    (record.lines > 0).then_some(100.0 * record.hit as f64 / record.lines as f64)
 }
 
 /// Rules C5 and C6 for every row with a number, over the lcov files `runs`.
