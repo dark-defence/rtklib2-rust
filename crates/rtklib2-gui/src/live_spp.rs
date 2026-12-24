@@ -922,7 +922,8 @@ pub(crate) mod tests {
         model
     }
 
-    // The feed gets made-up events; the content of the copy is that of the session.
+    // The feed gets made-up events; the content of the copy is that of the session. Each
+    // assert message of this test starts with C1.
     #[test]
     fn c1_the_records_come_at_first_after_a_new_one_and_once_in_a_minute() {
         let mut feed = SppFeed::new(SppRun::test(1));

@@ -164,6 +164,9 @@ pub(crate) fn camera(
 
 #[cfg(test)]
 mod tests {
+    //! Each assert message starts with the id of its check; search the id in this file
+    //! to find the check.
+
     use rtklib2_core::coord::{Geodetic, geodetic_to_ecef};
 
     use super::*;
@@ -296,7 +299,7 @@ mod tests {
                 assert!(east.min(360.0 - east) < 1e-6, "{case}: {east}");
                 let width = found.width_m;
                 assert!(
-                    (97_000_000.0..152_600_000.0).contains(&width),
+                    (0.99 * 98_000_000.0..1.01 * 151_000_000.0).contains(&width),
                     "{case} {width}"
                 );
             }

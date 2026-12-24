@@ -170,15 +170,12 @@ fn a2_the_exact_angles_of_the_stored_run_give_its_places() {
     let places = traced("00:07:30");
     let angles = c_angles();
     assert_eq!(angles.len(), 33, "A2 count");
-    let mut worst: f64 = 0.0;
     for (key, (az, el)) in angles {
         let rs = places[&key].rs;
         let radius = distance(rs, [0.0; 3]);
         let off = distance(ray_point(receiver, az, el, radius), rs);
-        worst = worst.max(off);
         assert!(off < 50_000.0, "A2 {off}");
     }
-    println!("A2 worst {worst:.0} m");
 }
 
 // The receiver reports whole degrees. The bounds are far above what this gives and far
@@ -187,7 +184,6 @@ fn a2_the_exact_angles_of_the_stored_run_give_its_places() {
 fn a3_whole_degrees_and_mean_radii_give_places_near_the_stored_ones() {
     let receiver = receiver();
     let places = traced("00:07:30");
-    let mut worst = BTreeMap::new();
     for (key, (az, el)) in c_angles() {
         let angles = Some((az.round() as i16, el.round() as i8));
         let place = place_by_angles(&entry(key, angles), receiver).expect("A3 place");
@@ -199,10 +195,7 @@ fn a3_whole_degrees_and_mean_radii_give_places_near_the_stored_ones() {
             700_000.0
         };
         assert!(off < bound, "A3 system {} {off}", key.gnss_id);
-        let held = worst.entry(key.gnss_id).or_insert(0.0_f64);
-        *held = held.max(off);
     }
-    println!("A3 worst by gnssId (m) {worst:?}");
 }
 
 // The radius of the first record of each satellite: `a` of a Kepler record, the length
@@ -286,7 +279,6 @@ fn a1_broadcast_records_give_the_stored_places() {
     let epoch = at_clock(0, 7, 30.0);
     let places = traced("00:07:30");
     assert_eq!(places.len(), 46, "A1 count");
-    let mut worst: f64 = 0.0;
     for (&key, stored) in &places {
         let time = Some(sent_at(epoch, stored));
         let place = satellites
@@ -294,10 +286,8 @@ fn a1_broadcast_records_give_the_stored_places() {
             .expect("A1 place");
         assert_eq!(place.from, PlaceFrom::Orbit, "A1");
         let off = distance(place.ecef, stored.rs);
-        worst = worst.max(off);
         assert!(off < 1.0, "A1 {} {off}", satellite_of(key));
     }
-    println!("A1 worst {worst:.4} m");
 }
 
 // G13 has a record with the time of ephemeris 02:00:00; a GPS record holds for 7,201 s.
@@ -360,17 +350,14 @@ fn paths_that_reach(from_s: f64, pick: fn(&Path) -> Option<[f64; 3]>, id: &str) 
     let places = traced("00:57:30");
     assert_eq!(places.len(), 55, "{id} count");
     let mut reached = 0;
-    let mut worst: f64 = 0.0;
     for (&key, stored) in &places {
         let time = sent_at(epoch, stored) + from_s;
         if let Some(place) = pick(satellites.path(&entry(key, None), time)) {
             let off = distance(place, stored.rs);
-            worst = worst.max(off);
             assert!(off < 1.0, "{id} {} {off}", satellite_of(key));
             reached += 1;
         }
     }
-    println!("{id} worst {worst:.4} m");
     reached
 }
 
