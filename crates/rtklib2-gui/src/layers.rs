@@ -29,7 +29,7 @@ const HEADING: &str = "Layers";
 const EMPTY_TEXT: &str = "Open a file, or connect a receiver.";
 
 /// Said while there is no file, but a receiver with rows.
-const NO_FILE_TEXT: &str = "Open a solution file to see it here.";
+const NO_FILE_TEXT: &str = "Open a file to see it here.";
 
 /// The button that opens the dialog of the system.
 pub(crate) const OPEN_TEXT: &str = "Open files...";

@@ -1058,7 +1058,7 @@ fn further_files_of_an_archive_are_named_after_the_letters() {
     }
     assert_eq!(
         said(read_with("<NetworkLink/>", 2)),
-        "The KML file holds nothing that the map can show. Not shown: 1 network link \
+        "The KML file holds nothing that the map can show. Not shown: 1 network link. \
          2 more KML files in the archive are not opened."
     );
 }
