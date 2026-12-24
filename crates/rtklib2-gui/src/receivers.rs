@@ -240,9 +240,9 @@ impl Receiver {
         }
     }
 
-    /// The time of the values that the views show, and the time at which they are seen,
-    /// at `now` of the program. A recording is seen at its end, so that nothing of it is
-    /// old only because it was recorded long ago.
+    /// The time of the values that the views show, and the time at which they
+    /// are seen, at `now` of the program. A recording is seen at its end, so
+    /// that nothing of it is old only because it was recorded long ago.
     pub(crate) fn times(&self, now: Instant) -> (Instant, Instant) {
         let view_time = self.model.view_time(now);
         match self.link {
@@ -510,9 +510,9 @@ impl Receivers {
         id
     }
 
-    /// Adds an entry for the recording at `path`, selects it and gives its id; `base`
-    /// stands for the first time of its messages. It is read in [`Receivers::poll`], one
-    /// recording at a time. `None` when the list is full. An entry of a receiver is
+    /// Adds an entry for the recording at `path`, selects it and gives its id;
+    /// `base` stands for the first time of its messages. It is read in
+    /// [`Receivers::poll`], one recording at a time. `None` when the list is full. An entry of a receiver is
     /// never used, also not an empty one.
     pub(crate) fn open_recording(&mut self, path: PathBuf, base: Instant) -> Option<ReceiverId> {
         if self.list.len() >= RECEIVERS_MAX {

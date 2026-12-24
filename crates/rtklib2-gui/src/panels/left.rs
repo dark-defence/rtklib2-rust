@@ -1,8 +1,8 @@
 //! The left panel: the receivers, the connection and the recording of the
 //! selected one, the two switches of the message outputs and the list of the
-//! files. A selected recording has its own block in the place of the connection and
-//! the switches. It scrolls, so that a low window reaches all of it. The choice of the
-//! ground map stands below it and stays in view.
+//! files. A selected recording has its own block in the place of the
+//! connection and the switches. It scrolls, so that a low window reaches all of
+//! it. The choice of the ground map stands below it and stays in view.
 
 use std::time::Instant;
 
@@ -117,7 +117,8 @@ pub(crate) fn show(ui: &mut egui::Ui, input: LeftPanel<'_>) -> Asked {
                 if selected.recording().is_some() {
                     entry.extend(recording_block(ui, selected, view.busy));
                 } else {
-                    // Ids per receiver: a field keeps its undo history by its id.
+                    // Ids per receiver: a field keeps its undo history by its
+                    // id.
                     let own = ui.push_id(selected.id(), |ui| connection.show(ui, view));
                     action = own.inner;
                     ui.separator();

@@ -430,8 +430,7 @@ fn difference_plot(history: &History, view_time: Instant) -> DifferencePlot {
 }
 
 /// Draws the view. Returns the check box that the user changed. The program does the
-/// steps; nothing here makes a request.
-/// `connected` is `None` for a recording.
+/// steps; nothing here makes a request. `connected` is `None` for a recording.
 pub(crate) fn show(
     ui: &mut egui::Ui,
     spp: &SppModel,

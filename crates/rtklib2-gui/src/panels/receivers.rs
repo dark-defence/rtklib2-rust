@@ -528,8 +528,9 @@ fn fact_lines(facts: &Facts) -> Vec<String> {
     lines
 }
 
-/// The block of a recording, in the place of the connection of a receiver: what it holds,
-/// **Make RINEX...** and **Close**. `busy`: why no RINEX files can be made now.
+/// The block of a recording, in the place of the connection of a receiver: what
+/// it holds, **Make RINEX...** and **Close**. `busy`: why no RINEX files can be
+/// made now.
 pub(crate) fn recording_block(
     ui: &mut egui::Ui,
     one: &Receiver,

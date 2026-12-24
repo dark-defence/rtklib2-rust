@@ -1181,8 +1181,7 @@ impl LayerList {
     }
 
     /// Draws the heading "Layers" with its button and the rows of the files.
-    /// `receivers`: a receiver has rows.
-    /// Returns what the user asks the program to do.
+    /// `receivers`: a receiver has rows. Returns what the user asks the program to do.
     pub(crate) fn show_files(
         &mut self,
         ui: &mut egui::Ui,
