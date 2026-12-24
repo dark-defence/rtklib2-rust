@@ -43,7 +43,10 @@ fn everything(prepared: &Prepared) -> Vec<Wanted<'_>> {
     groups
         .flat_map(|g| [&g.areas, &g.lines, &g.places])
         .chain(tracks)
-        .map(|shapes| Wanted { shapes })
+        .map(|shapes| Wanted {
+            shapes,
+            named: true,
+        })
         .collect()
 }
 
@@ -266,6 +269,9 @@ fn each_kind_of_shape_is_apart_with_its_corners() {
     assert_eq!(lengths, [1, 1, 1]);
     let corners = group.places.corners().expect("one place");
     assert_eq!(corners, [[RE_WGS84, 0.0, 0.0]; 2]);
+    // One place, two of the line and four of the square.
+    assert_eq!(prepared.coordinates, 7);
+    assert!(!group.hidden);
     let short = format!("{}...", "n".repeat(40));
     assert_eq!(group.places.items[0].name.as_deref(), Some(short.as_str()));
 }
@@ -396,6 +402,7 @@ fn what_a_file_switches_off_is_not_drawn() {
     let group = &prepared.groups[0];
     let wanted = [Wanted {
         shapes: &group.lines,
+        named: true,
     }];
     let drawing = draw(&near(), &wanted, COLOURS);
     assert_eq!((drawing.areas.len(), drawing.lines.len()), (0, 2));
@@ -688,4 +695,105 @@ fn a_tangled_area_keeps_its_outline_and_the_next_one_is_filled() {
     let outlines = paths(&drawing.areas);
     assert_eq!(outlines.len(), 2);
     assert!(outlines[0].0.len() > 2_000, "{}", outlines[0].0.len());
+}
+
+/// `count` places, each with its number as name, in rows of 30.
+fn named_places(count: u32) -> Prepared {
+    let body: String = (0..count)
+        .map(|i| {
+            let [x, y] = [i % 30, i / 30].map(f64::from);
+            let at = [(x - 15.0) * 0.002, (y - 5.0) * 0.002];
+            placemark(&format!("<name>{i}</name>{}", point(at)))
+        })
+        .collect();
+    prepared(&body)
+}
+
+#[test]
+fn the_first_200_places_of_the_file_have_names() {
+    let projection = near();
+    let prepared = named_places(300);
+    let drawing = drawn(&projection, &prepared);
+    let names: Vec<_> = drawing.names.iter().map(|n| n.text.to_string()).collect();
+    let expected: Vec<_> = (0..200).map(|i| i.to_string()).collect();
+    assert_eq!(names, expected);
+    let dots = circles(&drawing.dots);
+    assert_eq!(drawing.names[0].at, dots[300].0);
+    let wanted = [Wanted {
+        shapes: &prepared.groups[0].places,
+        named: false,
+    }];
+    assert!(draw(&projection, &wanted, COLOURS).names.is_empty());
+}
+
+#[test]
+fn the_colours_of_the_program_follow_the_map() {
+    let yellow = Color32::from_rgb(0xe3, 0xcb, 0x6e);
+    let dark = Colours::of(true);
+    assert_eq!(
+        (dark.own, dark.edge),
+        (yellow, Color32::from_black_alpha(217))
+    );
+    let light = Colours::of(false);
+    let gold = Color32::from_rgb(0x8a, 0x6a, 0x00);
+    assert_eq!(
+        (light.own, light.edge),
+        (gold, Color32::from_white_alpha(230))
+    );
+    for colours in [dark, light] {
+        let [r, g, b, _] = colours.own.to_array();
+        assert_eq!(
+            colours.own_area,
+            Color32::from_rgba_unmultiplied(r, g, b, 18)
+        );
+    }
+}
+
+// Colours of a file are alpha, blue, green, red: `80ff0000` is blue at half opacity.
+#[test]
+fn a_shape_has_the_colour_of_the_file_or_of_the_program() {
+    let style = "<Style><LineStyle><color>80ff0000</color></LineStyle>\
+                 <PolyStyle><color>800000ff</color></PolyStyle>\
+                 <IconStyle><color>ff00ff00</color></IconStyle></Style>";
+    let square = polygon(&rectangle(100.0, 100.0), &[]);
+    let shapes = [
+        line_string(&[[0.0, 0.0], [EAST_2_KM, 0.0]]),
+        square,
+        point([0.0, 0.0]),
+    ];
+    let blue = Color32::from_rgba_unmultiplied(0, 0, 255, 128);
+    let red = Color32::from_rgba_unmultiplied(255, 0, 0, 128);
+    let green = Color32::from_rgb(0, 255, 0);
+    for (style, [line, area, dot]) in [
+        (style, [blue, red, green]),
+        ("", [COLOURS.own, COLOURS.own_area, COLOURS.own]),
+    ] {
+        let body: String = shapes
+            .iter()
+            .map(|shape| placemark(&format!("{style}{shape}")))
+            .collect();
+        let drawing = drawn(&near(), &prepared(&body));
+        assert_eq!(paths(&drawing.lines)[1].2, line);
+        assert_eq!(paths(&drawing.areas)[0].2, line);
+        assert_eq!(meshes(&drawing.areas)[0].vertices[0].color, area);
+        assert_eq!(circles(&drawing.dots)[1].2, dot);
+    }
+}
+
+// Two lines, two places and a track of one place: edges first, then what is in them.
+#[test]
+fn edges_lie_under_lines_and_under_dots() {
+    let line = |y: f64| placemark(&line_string(&[[0.0, y], [EAST_2_KM, y]]));
+    let body = format!(
+        "{}{}{}{}",
+        line(0.0),
+        line(0.01),
+        placemark(&point([0.02, 0.0])),
+        placemark(&track(&[[0.03, 0.0]])),
+    );
+    let drawing = drawn(&near(), &prepared(&body));
+    let widths: Vec<_> = paths(&drawing.lines).iter().map(|p| p.1).collect();
+    assert_eq!(widths, [3.5, 3.5, 1.5, 1.5]);
+    let radii: Vec<_> = circles(&drawing.dots).iter().map(|c| c.1).collect();
+    assert_eq!(radii, [5.0, 5.0, 3.6, 3.6]);
 }
