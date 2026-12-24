@@ -6,6 +6,8 @@ use std::path::PathBuf;
 use eframe::egui::epaint::{ColorMode, Shape};
 use eframe::egui::{Color32, Pos2};
 
+mod states;
+
 use super::draw_tests::{SCREEN, click, frame, map_window, place_of, spoken};
 use super::*;
 use crate::map::ground::Base;
