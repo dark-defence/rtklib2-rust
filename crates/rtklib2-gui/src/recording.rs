@@ -72,8 +72,19 @@ pub(crate) struct Pass {
 }
 
 /// The first number of the files that stand for tracks in the plots: no open file ever
-/// gets so large a number.
+/// gets so large a number. The low [`u32::BITS`] bits of such a number say which track
+/// it stands for; the bits between count how often its file was made again. The plots
+/// keep their results by number, so a file with other points has another number.
 const PLOT_NUMBER_FIRST: u64 = 1 << 63;
+/// What is added to the number of a file that is made again.
+const PLOT_NUMBER_AGAIN: u64 = 1 << u32::BITS;
+
+/// True when the files with the numbers `a` and `b` stand for the same thing: one open
+/// file, or one track of a recording, made again or not.
+pub(crate) fn same_file(a: u64, b: u64) -> bool {
+    let track = a >= PLOT_NUMBER_FIRST && b >= PLOT_NUMBER_FIRST;
+    a == b || track && (a ^ b).is_multiple_of(PLOT_NUMBER_AGAIN)
+}
 
 /// One track of a recording as the view Plots takes it: as a file.
 pub(crate) struct Plot {
@@ -112,17 +123,20 @@ pub(crate) fn follow_plots(plots: &mut Vec<Plot>, tracks: &TrackStore, id: Recei
         let kept = old.iter().position(|plot| plot.origin == origin);
         let kept = kept.map(|at| old.swap_remove(at));
         let title = plot_name(name, origin);
-        match kept.filter(|plot| plot.revision == track.revision()) {
-            Some(mut plot) => {
+        let number = match kept {
+            Some(mut plot) if plot.revision == track.revision() => {
                 plot.file.rename(title);
                 plots.push(plot);
+                continue;
             }
-            None => plots.extend(OpenFile::of_track(number, title, track).map(|file| Plot {
-                origin,
-                revision: track.revision(),
-                file,
-            })),
-        }
+            Some(plot) => plot.file.number() + PLOT_NUMBER_AGAIN,
+            None => number,
+        };
+        plots.extend(OpenFile::of_track(number, title, track).map(|file| Plot {
+            origin,
+            revision: track.revision(),
+            file,
+        }));
     }
 }
 
