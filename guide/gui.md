@@ -334,6 +334,13 @@ its signal. Without orbit data, and while it waits for them, it uses the directi
 receiver reports and a mean distance. The direction is then right to about one degree, and the
 distance can be wrong by some hundred kilometres, for some satellites by some thousand.
 
+**paths, 1 hour** shows where each satellite was during the past hour as a line, and where it
+will be during the next hour as dots. A path is there only for the time for which the program
+has valid orbit data, so some are short or missing.
+
+Point at a satellite to read its signal and direction. Click it for more, and to mark it in
+the views **Fix and sky** and **Signals** too. Click it again to end that.
+
 The box **Satellites** in the left panel shows or hides them.
 
 ## The live single point solution
