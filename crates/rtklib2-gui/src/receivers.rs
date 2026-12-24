@@ -1261,7 +1261,7 @@ mod tests {
     /// The name and the size of the last recording of `receiver`.
     fn last(receiver: &Receiver) -> Option<(String, u64)> {
         let last = receiver.last_recording()?;
-        assert!(last.path.is_absolute(), "w1 the path is absolute");
+        assert!(last.path.is_absolute(), "the path is absolute");
         let name = last.path.file_name()?.to_string_lossy().into_owned();
         Some((name, last.bytes))
     }
@@ -1276,31 +1276,31 @@ mod tests {
     }
 
     #[test]
-    fn w1_the_last_recording_stays_until_the_next_one_ends_with_bytes() {
+    fn the_last_recording_stays_until_the_next_one_ends_with_bytes() {
         let (mut receivers, a, b) = two();
         let ends = connect(entry(&mut receivers, a));
         let one = entry(&mut receivers, a);
         take(one, vec![stopped("first.ubx", 10)]);
-        assert_eq!(last(one), named("first.ubx", 10), "w1 stopped");
+        assert_eq!(last(one), named("first.ubx", 10), "stopped");
         let started = Event::RecordingStarted(PathBuf::from("second.ubx"));
         take(one, vec![started.clone()]);
-        assert_eq!(last(one), named("first.ubx", 10), "w1 a new one runs");
+        assert_eq!(last(one), named("first.ubx", 10), "a new one runs");
         take(one, vec![stopped("second.ubx", 0)]);
-        assert_eq!(last(one), named("first.ubx", 10), "w1 no bytes");
+        assert_eq!(last(one), named("first.ubx", 10), "no bytes");
         let gone = Event::Disconnected("Disconnected: gone".to_owned());
         // The handle of a connection that ended waits for the end of its events.
         drop(ends);
         take(one, vec![gone]);
         let (_of_a, _events) = connect(one);
-        assert_eq!(last(one), named("first.ubx", 10), "w1 a new connection");
+        assert_eq!(last(one), named("first.ubx", 10), "a new connection");
         // A failure before a recording has begun changes nothing.
         take(one, vec![Event::RecordingFailed("no".to_owned())]);
-        assert_eq!(last(one), named("first.ubx", 10), "w1 never began");
-        assert_eq!(last(entry(&mut receivers, b)), None, "w1 the other one");
+        assert_eq!(last(one), named("first.ubx", 10), "never began");
+        assert_eq!(last(entry(&mut receivers, b)), None, "the other one");
     }
 
     #[test]
-    fn w1_a_recording_that_fails_or_loses_its_thread_counts_what_the_disk_holds() {
+    fn a_recording_that_fails_or_loses_its_thread_counts_what_the_disk_holds() {
         let folder = format!("rtklib2-gui-cut-{}", std::process::id());
         let folder = std::env::temp_dir().join(folder);
         std::fs::create_dir_all(&folder).expect("a folder");
@@ -1314,14 +1314,14 @@ mod tests {
         let one = entry(&mut receivers, a);
         let failed = Event::RecordingFailed("full".to_owned());
         take(one, vec![start("cut.ubx", 7), failed.clone()]);
-        assert_eq!(last(one), named("cut.ubx", 7), "w1 failed");
+        assert_eq!(last(one), named("cut.ubx", 7), "failed");
         take(one, vec![start("empty.ubx", 0), failed]);
-        assert_eq!(last(one), named("cut.ubx", 7), "w1 failed with no bytes");
+        assert_eq!(last(one), named("cut.ubx", 7), "failed with no bytes");
         take(one, vec![start("lost.ubx", 3)]);
         // The handle of a thread that is gone waits for the end of its events.
         drop(ends);
         one.take(Vec::new(), true, DeviceOptions::default(), Instant::now());
-        assert_eq!(last(one), named("lost.ubx", 3), "w1 thread gone");
+        assert_eq!(last(one), named("lost.ubx", 3), "thread gone");
         std::fs::remove_dir_all(&folder).expect("removed");
     }
 }
