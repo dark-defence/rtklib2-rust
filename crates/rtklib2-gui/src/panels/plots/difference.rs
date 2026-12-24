@@ -36,6 +36,9 @@ const MEAN_TEXT: &str =
 /// The choices of the list `Relative to`: nothing, or the mean of each file.
 const RELATIVE_TO: [(bool, &str); 2] = [(false, "none"), (true, "mean of each file")];
 
+#[cfg(test)]
+mod tests;
+
 /// The numbers of the two files that the difference is of, first and second, and whether
 /// each is taken about its own mean.
 type Key = ([u64; 2], bool);
