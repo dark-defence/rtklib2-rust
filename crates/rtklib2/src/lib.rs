@@ -77,8 +77,8 @@
 //! - Compute a relative (RTK) position of each rover epoch against a base receiver
 //!   from the carrier phases and the pseudoranges ([`rtk::Rtk`]): static, kinematic
 //!   or static start, with GPS, GLONASS, Galileo, BeiDou and QZSS on 1 to 3
-//!   frequencies. The solution is float; the integer ambiguity search (off by
-//!   default; continuous, instantaneous or fix-and-hold) can fix it, with BeiDou
+//!   frequencies. An integer ambiguity search (on by default, as in RTKLIB-EX;
+//!   continuous, instantaneous or fix-and-hold) gives fixed solutions, with BeiDou
 //!   satellites left float unless switched on. Options: the ionosphere (off,
 //!   estimated, or the ionosphere-free combination), the troposphere (model,
 //!   estimated, with gradients), the slip checks, a known baseline length and the
@@ -137,18 +137,19 @@
 //! receivers of different types it estimates one bias between the channels for each
 //! of the first two frequencies (auto calibration), or learns a channel bias of each
 //! GLONASS and SBAS satellite at a hold of fixed integers (GLONASS mode
-//! fix-and-hold). Fifteen stored runs with the integer search are compared too: on
-//! macOS ARM64 in release all their 1666 solution lines must equal the C text, and on
-//! every target each search of thirteen runs has the satellite pairs, integers and
-//! verdict of the C trace. Results can differ in the last bits between targets and,
-//! on macOS and iOS, between a debug and a release build. With default `std` math on
-//! macOS ARM64, release tests require every solution line of all stored RTK float
-//! runs but two to equal the whole stored C `.pos` text. This check excludes the
-//! headers. Two runs use separate checks. In `multi_dop`, the changed choice of
-//! reference satellite can alter deviation digits. In `gps_iflc`, the changed
-//! ionosphere-free variance and bias units move positions and deviations. The
-//! position check for this run allows 0.15 m per axis from C. Its deviations are only
-//! printed as information. See [`rtk`] for the known differences and
+//! fix-and-hold). Seventeen stored runs with the integer search, one of them of a
+//! moving receiver, are compared too: on macOS ARM64 in release all their 2086
+//! solution lines must equal the C text, and on every target each search of thirteen
+//! runs has the satellite pairs, integers and verdict of the C trace. Results can
+//! differ in the last bits between targets and, on macOS and iOS, between a debug
+//! and a release build. With default `std` math on macOS ARM64, release tests
+//! require every solution line of all stored RTK float runs but two to equal the
+//! whole stored C `.pos` text. This check excludes the headers. Two runs use
+//! separate checks. In `multi_dop`, the changed choice of reference satellite can
+//! alter deviation digits. In `gps_iflc`, the changed ionosphere-free variance and
+//! bias units move positions and deviations. The position check for this run allows
+//! 0.15 m per axis from C. Its deviations are only printed as information. See
+//! [`rtk`] for the known differences and
 //! `crates/rtklib2-formats/tests/rtk_reference.rs` for current checks and bounds.
 //! These tests check how closely the port agrees with C. They do not measure position
 //! accuracy. Matching-line counts in debug and on other targets are printed as
@@ -208,13 +209,13 @@
 //!
 //! # RTK example
 //!
-//! Solve each rover epoch against the base epoch of the same time, with the integer search
-//! on:
+//! Solve each rover epoch against the base epoch of the same time, with the default
+//! options: the integers are searched and held.
 //!
 //! ```no_run
 //! use rtklib2::coord::EcefPosition;
 //! use rtklib2::rinex::{read_nav_file, read_obs_file};
-//! use rtklib2::rtk::{AmbiguityMode, Rtk, RtkOptions};
+//! use rtklib2::rtk::{Rtk, RtkOptions};
 //! use rtklib2::spp::SolutionStatus;
 //!
 //! fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -225,10 +226,9 @@
 //!     let base_position = EcefPosition::from_raw([-3_978_242.4348, 3_382_841.1715, 3_649_902.7667]);
 //!
 //!     // One engine for the whole run: it keeps its states from epoch to epoch.
-//!     let mut options = RtkOptions::default();
-//!     // The integer search is off by default.
-//!     options.ambiguity.mode = AmbiguityMode::Continuous;
-//!     let mut rtk = Rtk::new(options)?;
+//!     // A fixed epoch is `Fix`, not `Float`: take both. To keep every solution float, set
+//!     // `options.ambiguity.mode` to `AmbiguityMode::Off`.
+//!     let mut rtk = Rtk::new(RtkOptions::default())?;
 //!     for epoch in &rover.epochs {
 //!         // The caller pairs the epochs: here the base epoch of the same time.
 //!         // With these options C takes the closest base epoch (see `Rtk::solve`).

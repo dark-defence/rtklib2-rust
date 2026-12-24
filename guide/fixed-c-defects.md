@@ -163,7 +163,14 @@ Programs (8).
 - rtklib2 does: The reference is the highest valid satellite without a slip. Only when
   every valid satellite has a slip, it is the highest valid one.
 - Effect: Residuals, the outlier test and the last digits of a deviation can change. A
-  stored run (`multi_dop`) reaches this case.
+  stored run (`multi_dop`) reaches this case. The effect can be far larger: a reference
+  with a slip has a bias that just started again, and RTKLIB-EX then takes a ten times
+  wider outlier limit for every row of its group, so it keeps rows that rtklib2 rejects.
+  After a loss of signal the two solutions can then differ by metres. Measured with the
+  default options on a public recording of a receiver that drives in a city (50 minutes,
+  one epoch each second): of 2999 lines, 932 differ by more than 1 cm and 278 by more
+  than 1 m, at most 75 m; the status differs in 81 lines; 739 lines are fixed in rtklib2
+  and 702 in RTKLIB-EX. No true track is known, so this does not say which one is nearer.
 
 ### KD-RK9
 
@@ -254,7 +261,8 @@ Programs (8).
   adds two terms that, apart from rounding, cannot be negative on the diagonal,
   `(I - K H') P (I - K H')' + K R K'`. A matrix that is not positive definite gives an
   error.
-- Effect: Runs with dynamics on and 15 s or more between the epochs. In the stored run
+- Effect: Runs with dynamics on: the positions from 15 s between the epochs on, the
+  deviations from 10 s on. In the stored run
   `multi_ar_dyn` (30 s) RTKLIB-EX writes 26 of 120 lines, with an error of up to 40 km;
   rtklib2 writes 120 lines, at most 0.46 m from the surveyed position. In `gps_kin` (30 s)
   one line of RTKLIB-EX is 253 m from the line of rtklib2, the others are within 0.7 m. In

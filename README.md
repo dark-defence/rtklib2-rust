@@ -38,7 +38,7 @@ effort.
 
 - **Checked against C.** Tests compare results epoch by epoch with stored output of
   RTKLIB-EX. In release builds on macOS ARM64, every solution line of all stored RTK
-  float runs but two, and of fifteen stored runs with integer ambiguity search, must equal
+  float runs but two, and of seventeen stored runs with integer ambiguity search, must equal
   the stored text. Where fix KD-RK18 changes a run, that text comes from RTKLIB-EX with
   one function changed, for auto calibration also with one line changed. See [the
   checks](#checks-against-the-c-program).
@@ -98,7 +98,7 @@ The desktop program `rtklib2-gui` shows and records the data of a u-blox receive
 
 | Area | Highlights |
 | --- | --- |
-| Positions | Single point from code, velocity from Doppler. RTK with a fixed base, forward, backward or combined over stored epochs, static, kinematic or static start, one to three frequencies. Integer ambiguity search in each epoch, continuous, instantaneous or fix-and-hold (off by default; BeiDou left float unless switched on). GLONASS: on, off, auto calibration or fix-and-hold. |
+| Positions | Single point from code, velocity from Doppler. RTK with a fixed base, forward, backward or combined over stored epochs, static, kinematic or static start, one to three frequencies. Integer ambiguity search in each epoch, continuous, instantaneous or fix-and-hold (the default, as in RTKLIB; BeiDou left float unless switched on). GLONASS: on, off, auto calibration or fix-and-hold (the default). |
 | Satellites | Single point checks against C cover GPS, GLONASS, Galileo, BeiDou and QZSS. SBAS type 9 orbits. NavIC follows the C rules, no stored data checks it. |
 | RINEX | Reads 2.00 to 2.99 and 3.00 to 3.05. Writes 2.10 to 2.12 and 3.00 to 3.05, also from UBX and RTCM 3 logs (`rtklib2 convbin`). |
 | Receiver data | Decodes UBX and RTCM 3. Encodes RTCM 3. |
@@ -356,16 +356,17 @@ and 1717 lines of 15 runs the text of the changed one. Two runs have separate ch
   and deviations. The position check allows 0.15 m per axis from C. The deviations
   are only printed as information.
 
-Fifteen stored runs with integer ambiguity search (continuous, instantaneous,
-fix-and-hold, also for GLONASS, GLONASS auto calibration, static start, and one with
-dynamics and 30 s between the epochs) are compared too. In release builds on macOS ARM64
-all their 1666 solution lines must equal the C text; 115 of them are text of the
-unchanged program. On every target the tests require the time, status and satellite
-count of C, ratio, position and deviations within stated bounds, and for each search of
-thirteen runs the satellite pairs, integers and verdict of the C trace. These checks
-compare with C only; no test measures the rate of wrong fixes. The run with dynamics is
-also checked against surveyed marks, as a guard against jumps, not as a claim of
-accuracy. See the [tests of fixed
+Seventeen stored runs with integer ambiguity search (continuous, instantaneous,
+fix-and-hold, also for GLONASS, GLONASS auto calibration, static start, one with
+dynamics and 30 s between the epochs, one with the default options and one of a moving
+receiver) are compared too.
+In release builds on macOS ARM64 all their 2086 solution lines must equal the C text;
+115 of them are text of the unchanged program. On every target the tests require the
+time, status and satellite count of C, ratio, position and deviations within stated
+bounds, and for each search of thirteen runs the satellite pairs, integers and verdict
+of the C trace. These checks compare with C only; no test measures the rate of wrong
+fixes. The run with dynamics is also checked against surveyed marks, as a guard against
+jumps, not as a claim of accuracy. See the [tests of fixed
 solutions](https://github.com/dark-defence/rtklib2-rust/blob/main/crates/rtklib2-formats/tests/rtk_fix_reference.rs).
 
 See the [RTK reference tests](https://github.com/dark-defence/rtklib2-rust/blob/main/crates/rtklib2-formats/tests/rtk_reference.rs) for current

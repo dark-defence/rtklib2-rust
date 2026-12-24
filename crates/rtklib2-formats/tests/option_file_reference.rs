@@ -23,9 +23,9 @@ mod common;
 mod rtk_harness;
 
 use common::{
-    DEVIATION_BOUND, Largest, POSITION_BOUND, RTK_DYNAMICS_RUN, RTK_FIX_RUNS, RTK_OPTION_RUNS,
-    RTK_RUNS, assert_pos_values, header_of, option_lines_of, parse_pos_lines, read_bytes,
-    read_reference_text, str1_epochs, str1_nav, testdata,
+    DEVIATION_BOUND, Largest, POSITION_BOUND, RTK_DEFAULT_RUN, RTK_DYNAMICS_RUN, RTK_FIX_RUNS,
+    RTK_MOVE_RUN, RTK_OPTION_RUNS, RTK_RUNS, assert_pos_values, header_of, option_lines_of,
+    parse_pos_lines, read_bytes, read_reference_text, str1_epochs, str1_nav, testdata,
 };
 use rtk_harness::{
     WHOLE_C_TEXT_RULE, pair_options, pos_solution_lines, pos_solution_text_lines, read_rtk_run,
@@ -290,7 +290,7 @@ fn rtk_options_and_base_of_each_stored_rtk_run_are_those_of_the_harness() {
         .iter()
         .chain(&RTK_OPTION_RUNS)
         .chain(&RTK_FIX_RUNS)
-        .chain([&RTK_DYNAMICS_RUN])
+        .chain([&RTK_DYNAMICS_RUN, &RTK_DEFAULT_RUN, &RTK_MOVE_RUN])
         .copied()
         .collect();
     for name in &runs {
@@ -320,7 +320,7 @@ fn rtk_options_of_each_stored_run_come_back_from_a_written_set() {
         .iter()
         .chain(&RTK_OPTION_RUNS)
         .chain(&RTK_FIX_RUNS)
-        .chain([&RTK_DYNAMICS_RUN]);
+        .chain([&RTK_DYNAMICS_RUN, &RTK_DEFAULT_RUN, &RTK_MOVE_RUN]);
     for name in runs {
         let options = pair_options(&read_rtk_run(name));
         let mut set = OptionSet::default();
