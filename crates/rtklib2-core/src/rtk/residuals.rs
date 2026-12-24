@@ -128,10 +128,12 @@ pub(super) fn nonzero(value: f64) -> Option<f64> {
 /// With [`RtkIonosphere::IonoFree`] a record gets one combined phase residual and one combined
 /// code residual in slot 0, from slot 0 and the second slot of the combination: see
 /// [`IonoFreeCombination`]. A record with no carrier frequency in one of the two slots gets
-/// no residual and no `frequency`; a phase or a pseudorange of one of the two slots
-/// that is missing or 0.0 leaves that residual out, and `frequency[0]` is 1.0. The antenna
-/// term `dant` of a slot is that of [`ReceiverAntenna::range_corrections`](crate::antenna::ReceiverAntenna::range_corrections) for the antenna
-/// of `receiver`; the combined residuals take the combination of the two slot values.
+/// no residual and no `frequency`; a phase or a pseudorange of one of the two slots that is
+/// missing or 0.0 leaves that residual out, and `frequency[0]` is 1.0. The antenna term
+/// `dant` of a slot is that of
+/// [`ReceiverAntenna::range_corrections`](crate::antenna::ReceiverAntenna::range_corrections)
+/// for the antenna of `receiver`; the combined residuals take the combination of the two
+/// slot values.
 ///
 /// `states[i]` is the satellite state of `records[i]` (`None` when the satellite has none);
 /// `position` is the receiver position (ECEF, m); `receiver` names the receiver in the

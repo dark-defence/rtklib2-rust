@@ -641,8 +641,8 @@ fn a_value_that_cannot_be_printed_is_escaped() {
     }
 }
 
-/// Without an antenna file the options take the deltas and the variation switch; the types
-/// are listed.
+/// Without an antenna file the options take the deltas and the variation switch; the
+/// types are listed.
 #[test]
 fn deltas_and_the_variation_switch_go_into_the_options() {
     let set = set_of(&[

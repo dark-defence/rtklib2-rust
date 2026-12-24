@@ -4,11 +4,12 @@
 //! the antenna delta and the phase center variation.
 //!
 //! The vectors are in the local east, north, up frame of the station (m). The offset
-//! and the variation belong to one antenna type and one frequency slot; the delta goes
-//! from the station mark to the antenna reference point. The variation depends on the
-//! zenith angle only: there are no values that depend on the azimuth. The RTK engine applies this model
-//! to each range ([`RtkOptions::antenna_rover`](crate::rtk::RtkOptions::antenna_rover)). The
-//! single point solution of [`crate::spp`] does not use it: the caller applies the
+//! and the variation belong to one antenna type and one frequency slot; the delta
+//! goes from the station mark to the antenna reference point. The variation depends
+//! on the zenith angle only: there are no values that depend on the azimuth. The RTK
+//! engine applies this model to each range
+//! ([`RtkOptions::antenna_rover`](crate::rtk::RtkOptions::antenna_rover)). The single
+//! point solution of [`crate::spp`] does not use it: the caller applies the
 //! correction.
 //!
 //! The definitions of the offset and the variation are those of the ANTEX format

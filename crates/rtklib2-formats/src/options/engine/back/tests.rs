@@ -207,8 +207,8 @@ fn base_position_is_written_as_xyz() {
     assert_eq!(set.base_position(), Some(position));
 }
 
-/// The deltas and the variation switch come back; a type key stays empty, because a file
-/// cannot hold phase centers.
+/// The deltas and the variation switch come back; a type key stays empty, because a
+/// file cannot hold phase centers.
 #[test]
 fn the_antennas_come_back_as_deltas_and_a_switch() {
     let mut options = RtkOptions::default();

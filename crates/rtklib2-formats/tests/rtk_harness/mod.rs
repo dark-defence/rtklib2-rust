@@ -1333,12 +1333,12 @@ pub fn run_antennas(run: &RtkRun) -> [AntennaSetup; 2] {
 /// (`receiver_error`), `pos2-arthres1` (`position_variance_limit`), `pos2-arlockcnt`
 /// (`min_lock`), the keys of [`ambiguity_options`], `pos1-snrmask_r` and `_b`
 /// (`snr_mask_rover`, `snr_mask_base`), `pos1-posopt2` (`antenna_variation`), the keys of
-/// [`run_antennas`] (`antenna_rover`, `antenna_base`), `pos1-snrmask_L1` to `_L6` (`snr_mask`; a key that a
-/// file does not have stands for levels of 0), `pos1-exclsats` (`excluded_satellites`,
-/// `included_satellites`), `pos1-tropopt` (`troposphere`: `saas` is `Model`, `est-ztd` is
-/// `Estimate`, `est-ztdgrad` is `EstimateGradient`), `pos1-ionoopt` (`ionosphere`: `brdc` is
-/// `Off`, `est-stec` is `Estimate`, `dual-freq` is `IonoFree`) and `out-outsingle`
-/// (`output_single`), `misc-timeinterp` (`interpolate_base`: `on` or `off`) and
+/// [`run_antennas`] (`antenna_rover`, `antenna_base`), `pos1-snrmask_L1` to `_L6`
+/// (`snr_mask`; a key that a file does not have stands for levels of 0), `pos1-exclsats`
+/// (`excluded_satellites`, `included_satellites`), `pos1-tropopt` (`troposphere`: `saas` is
+/// `Model`, `est-ztd` is `Estimate`, `est-ztdgrad` is `EstimateGradient`), `pos1-ionoopt`
+/// (`ionosphere`: `brdc` is `Off`, `est-stec` is `Estimate`, `dual-freq` is `IonoFree`) and
+/// `out-outsingle` (`output_single`), `misc-timeinterp` (`interpolate_base`: `on` or `off`) and
 /// `pos2-baselen` with `pos2-basesig` (`baseline`: a `pos2-baselen` of `0` is `None`, any
 /// other text is `Some` of the length and the sigma as numbers; C reads both, and makes a row
 /// only for a length above 0). Any other text of the keys with a fixed set of words panics.

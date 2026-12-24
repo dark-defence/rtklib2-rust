@@ -1195,8 +1195,8 @@ impl RtkOptions {
     /// not check them.
     ///
     /// Gives [`Error::InvalidOptions`] when `frequencies` is not 1 to 4, `iterations` is 0,
-    /// a number is not finite, a phase center has a slot above 3, or a standard deviation, noise, ratio, factor, limit or
-    /// threshold is below 0.
+    /// a number is not finite, a phase center has a slot above 3, or a standard deviation,
+    /// noise, ratio, factor, limit or threshold is below 0.
     ///
     /// Six fields may be negative: `elevation_mask` and the two masks of [`AmbiguityOptions`]
     /// (rad, a mask below the horizon is valid), `snr_max` (dB-Hz, only its difference to the SNR

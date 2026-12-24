@@ -86,9 +86,9 @@ pub(super) fn protected(config: &Config, set: &OptionSet) -> Vec<String> {
     config.option_files.iter().cloned().chain(named).collect()
 }
 
-/// The antennas of `file-rcvantfile` for a run that names an antenna type. `None`: the run
-/// names none, and the file is not read. With no file name the list is empty. The notes of
-/// the reader go to `messages`.
+/// The antennas of `file-rcvantfile` for a run that names an antenna type. `None`:
+/// the run names none, and the file is not read. With no file name the list is
+/// empty. The notes of the reader go to `messages`.
 ///
 /// # Errors
 ///
@@ -115,8 +115,9 @@ pub(super) fn antenna_file(
     Ok(Some(file))
 }
 
-/// Puts the antennas of the types into the options of a relative run, with the headers of
-/// the observation files for the type `*`, and says which type has no calibration.
+/// Puts the antennas of the types into the options of a relative run, with the
+/// headers of the observation files for the type `*`, and says which type has no
+/// calibration.
 pub(super) fn set_antennas(
     set: &OptionSet,
     data: &PostData,

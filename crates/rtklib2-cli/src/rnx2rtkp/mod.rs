@@ -32,12 +32,13 @@
 //!   keeps its action.
 //! - KD-RX6: all input files are used. RTKLIB-EX drops the files after the 16th
 //!   with no message.
-//! - KD-RX7: an antenna type of `ant1-anttype` or `ant2-anttype` with no entry in the
-//!   antenna file is named on standard error; the run goes on with the antenna delta
-//!   only. RTKLIB-EX goes on with no message. Entries of the file that the reader leaves
-//!   out are named as `<file>: <note>`. The file of `file-rcvantfile` is read only by a
-//!   relative run that names a type; RTKLIB-EX ends with an error when it cannot open
-//!   the file, also when no type is named.
+//! - KD-RX7: an antenna type of `ant1-anttype` or `ant2-anttype` with no entry in
+//!   the antenna file is named on standard error; the run goes on with the
+//!   antenna delta only. RTKLIB-EX goes on with no message. Entries of the file
+//!   that the reader leaves out are named as `<file>: <note>`. The file of
+//!   `file-rcvantfile` is read only by a relative run that names a type;
+//!   RTKLIB-EX ends with an error when it cannot open the file, also when no type
+//!   is named.
 //!
 //! An output that names an input, and the other inputs that the run refuses, have
 //! their labels in `rtklib2_stream::post_files`.

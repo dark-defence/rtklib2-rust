@@ -911,8 +911,9 @@ fn runs_with_antennas_give_the_files_of_c() {
     }
 }
 
-/// A type with no entry in the antenna file is named for each receiver (known difference
-/// KD-RX7), the run goes on with the delta, and a file that cannot be read ends it.
+/// A type with no entry in the antenna file is named for each receiver (known
+/// difference KD-RX7), the run goes on with the delta, and a file that cannot be
+/// read ends it.
 #[test]
 fn an_antenna_that_is_not_in_the_file_is_named() {
     let folder = TempDir::new("no-antenna");
