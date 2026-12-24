@@ -155,7 +155,7 @@ fn attempt(
     stop: Stop<'_>,
 ) -> Result<(usize, PostReport), String> {
     let set = option_set(config, messages).map_err(|error| error.to_string())?;
-    // The antenna types are not in the options alone: `setup::set_antennas` takes them.
+    // The antenna types are not refused here: `setup::set_antennas` takes them.
     let mut refused: Vec<String> = set
         .unsupported()
         .iter()
