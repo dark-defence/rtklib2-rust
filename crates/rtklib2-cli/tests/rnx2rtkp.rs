@@ -455,15 +455,19 @@ fn an_output_that_names_an_input_is_refused() {
         std::fs::copy(workspace().join(source), folder.file(name)).unwrap();
     }
     std::fs::write(folder.file("o.conf"), "pos1-posmode=single\n").unwrap();
-    let mut outputs = vec!["rover.obs", "o.conf", "./nav.nav"];
+    let names = ["rover.obs", "o.conf", "./nav.nav"];
     #[cfg(unix)]
-    {
+    let links = {
         std::os::unix::fs::symlink("rover.obs", folder.file("soft")).unwrap();
         std::fs::hard_link(folder.file("o.conf"), folder.file("hard")).unwrap();
-        outputs.extend(["soft", "hard"]);
-    }
+        ["soft", "hard"]
+    };
+    // A link needs no special right on Unix only, and a hard link is not seen as the
+    // same file on Windows.
+    #[cfg(not(unix))]
+    let links: [&str; 0] = [];
     let before = contents(&folder.0);
-    for output in outputs {
+    for output in names.into_iter().chain(links) {
         let args = ["-k", "o.conf", "-o", output, "rover.obs", "nav.nav"];
         let (code, _, stderr) = run_in(&folder.0, &args);
         assert_eq!(code, Some(1), "{output}");
