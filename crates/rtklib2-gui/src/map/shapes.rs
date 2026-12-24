@@ -26,6 +26,9 @@ const NAME_CHARS_MAX: usize = 40;
 /// the globe (m).
 const MIDDLE_NEAR_M: f64 = 1_000.0;
 
+#[cfg(test)]
+mod tests;
+
 /// A KML file, ready to draw.
 pub(crate) struct Prepared {
     /// The groups of the file, in its order.
