@@ -104,7 +104,7 @@ type GroundKey = (u64, [f64; 2], f32, f64);
 #[derive(Default)]
 pub(super) struct DifferenceTab {
     /// The files that the user picked.
-    picked: [Option<u64>; 2],
+    pub(super) picked: [Option<u64>; 2],
     /// The choice of the list `Relative to`.
     about_mean: bool,
     job: Option<(Key, Job<Outcome>)>,
@@ -386,11 +386,12 @@ impl PlotsView {
             .collect();
         let shift = result.midnight - axis.origin;
         let pointed = self.pointed(files);
-        // The pair of the epoch that the first file has at the moment of the cursor.
-        let pair = pointed.as_ref().and_then(|pointed| {
-            let place = files.iter().position(|f| f.file.number() == of[0])?;
-            let series = files[place].file.series();
-            let at = series.midnight - result.midnight + series.times[pointed.epochs[place]?];
+        // The pair of the epoch that the first file has at the cursor. Only the two files
+        // are asked: the moment of the list may be that of a third, faster one.
+        let pair = self.pointed(&strips).and_then(|of_two| {
+            let place = strips.iter().position(|f| f.file.number() == of[0])?;
+            let series = strips[place].file.series();
+            let at = series.midnight - result.midnight + series.times[of_two.epochs[place]?];
             let i = cursor::nearest(&result.times, at)?;
             let same = compare::longest_apart(None, None, 0.0);
             ((result.times[i] - at).abs() <= same).then_some(i)

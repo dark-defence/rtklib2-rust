@@ -3,15 +3,34 @@
 //! count of days and leap seconds by hand.
 
 use super::*;
+use crate::kmz::Unpacked;
 use crate::kmz::tests::Numbers;
+
+mod real;
 
 /// A KML text with `body` inside the root; the root stands on the first line of the body.
 fn kml(body: &str) -> String {
     format!("<kml xmlns=\"http://www.opengis.net/kml/2.2\">{body}</kml>")
 }
 
-fn outcome(text: &str) -> Result<KmlFile, Failure> {
+/// Reads `bytes` as a plain file, with room for `most` points.
+fn read_text(bytes: Vec<u8>, most: usize, progress: &Progress) -> Result<KmlFile, Failure> {
+    let limits = Limits {
+        points: most,
+        open: 0,
+    };
     read(
+        Unpacked {
+            text: bytes,
+            more: 0,
+        },
+        limits,
+        progress,
+    )
+}
+
+fn outcome(text: &str) -> Result<KmlFile, Failure> {
+    read_text(
         text.as_bytes().to_vec(),
         COORDINATES_MAX,
         &Progress::default(),
@@ -701,9 +720,9 @@ fn a_hidden_group_is_off_and_hidden_shapes_of_others_are_counted() {
     }
     let mixed = file(&format!("{off_place}{}", place("3,4")));
     assert!(!mixed.groups[0].hidden);
-    assert_eq!(mixed.notes, ["1 shape is hidden by the file."]);
+    assert_eq!(mixed.notes, ["1 shape that the file hides is shown."]);
     let both = file(&format!("{off_place}{off_place}{}", place("3,4")));
-    assert_eq!(both.notes, ["2 shapes are hidden by the file."]);
+    assert_eq!(both.notes, ["2 shapes that the file hides are shown."]);
     let shown = file(&placemark(&format!(
         "<visibility>1</visibility>{}",
         point("1,2")
@@ -760,7 +779,7 @@ fn the_notes_stand_in_their_order() {
     let mut text = kml(&body).into_bytes();
     let at = text.len() - "</kml>".len();
     text.splice(at..at, *b"<name>\xe9</name>");
-    let Ok(file) = read(text, COORDINATES_MAX, &Progress::default()) else {
+    let Ok(file) = read_text(text, COORDINATES_MAX, &Progress::default()) else {
         panic!("not read");
     };
     assert_eq!(
@@ -769,7 +788,7 @@ fn the_notes_stand_in_their_order() {
             "Not shown: 1 network link",
             HEIGHTS_TEXT,
             LETTERS_TEXT,
-            "1 shape is hidden by the file.",
+            "1 shape that the file hides is shown.",
         ]
     );
 }
@@ -825,12 +844,19 @@ fn a_file_with_nothing_to_show_says_why() {
 fn more_coordinates_than_may_come_refuse_the_file() {
     let places = |count: usize| kml(&place("1,2").repeat(count)).into_bytes();
     let progress = Progress::default();
-    let Ok(file) = read(places(1_000), 1_000, &progress) else {
+    let Ok(file) = read_text(places(1_000), 1_000, &progress) else {
         panic!("not read");
     };
     assert_eq!(file.coordinates, 1_000);
     assert_eq!(
-        said(read(places(1_001), 1_000, &progress)),
+        said(read_text(places(1_001), 1_000, &progress)),
+        "Too many points: the limit for all open files is 1,000."
+    );
+    // The limit of one file holds also when there is more room.
+    let tuples = "1,2 ".repeat(COORDINATES_MAX + 1);
+    let text = kml(&placemark(&line_string(&tuples))).into_bytes();
+    assert_eq!(
+        said(read_text(text, 4 * COORDINATES_MAX, &progress)),
         TOO_MANY_COORDINATES_TEXT
     );
     // A shape that is left out counts, and so does a place of a track.
@@ -839,7 +865,8 @@ fn more_coordinates_than_may_come_refuse_the_file() {
         placemark("<Track><coord>1 2</coord><coord>3 4</coord><coord>5 6</coord></Track>"),
     ] {
         let text = kml(&body).into_bytes();
-        assert_eq!(said(read(text, 1, &progress)), TOO_MANY_COORDINATES_TEXT);
+        let limit = "Too many points: the limit for all open files is 1.";
+        assert_eq!(said(read_text(text, 1, &progress)), limit);
     }
 }
 
@@ -868,7 +895,7 @@ fn text_that_cannot_be_read_names_the_line() {
 fn utf16_and_another_root_are_refused() {
     for mark in [[0xff, 0xfe], [0xfe, 0xff]] {
         let text = [&mark[..], b"<\0"].concat();
-        let result = read(text, COORDINATES_MAX, &Progress::default());
+        let result = read_text(text, COORDINATES_MAX, &Progress::default());
         assert_eq!(said(result), "The KML text is in UTF-16; save it as UTF-8.");
     }
     assert_eq!(said(outcome("<gpx/>")), "The file is not a KML file.");
@@ -880,7 +907,7 @@ fn bytes_that_are_not_utf8_keep_the_places() {
         b"<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?><kml><Placemark><name>".to_vec();
     text.push(0xe9);
     text.extend(b"</name><Point><coordinates>8.5,47.4</coordinates></Point></Placemark></kml>");
-    let Ok(file) = read(text, COORDINATES_MAX, &Progress::default()) else {
+    let Ok(file) = read_text(text, COORDINATES_MAX, &Progress::default()) else {
         panic!("not read");
     };
     assert!(geometries(&file) == [&Geometry::Place([8.5, 47.4])]);
@@ -910,17 +937,18 @@ fn work_that_is_told_to_stop_is_cancelled() {
     let progress = Progress::default();
     progress.cancel();
     let text = kml(&place("1,2")).into_bytes();
-    let result = read(text, COORDINATES_MAX, &progress);
+    let result = read_text(text, COORDINATES_MAX, &progress);
     assert!(matches!(result, Err(Failure::Cancelled)));
     // The walk looks at the flag by itself, at the first element and then every so many.
     let document = Document::parse("<kml/>").unwrap();
     let mut reader = Reader {
         document: &document,
         progress: &progress,
-        most: COORDINATES_MAX,
+        limits: Limits::of_program(0),
         coordinates: 0,
         elements: 0,
         styles: Styles::default(),
+        placemarks: HashSet::new(),
         tracks: Vec::new(),
         tally: Tally::default(),
     };
@@ -986,7 +1014,7 @@ fn changed_bytes_give_a_refusal_or_numbers_in_range() {
             let at = numbers.below(bytes.len());
             bytes[at] ^= 1 + numbers.below(255) as u8;
         }
-        let Ok(file) = read(bytes, COORDINATES_MAX, &Progress::default()) else {
+        let Ok(file) = read_text(bytes, COORDINATES_MAX, &Progress::default()) else {
             continue;
         };
         read_count += 1;
@@ -1010,4 +1038,130 @@ fn changed_bytes_give_a_refusal_or_numbers_in_range() {
     }
     // The test says nothing when every copy is refused.
     assert!(read_count > 0, "no copy was read");
+}
+
+#[test]
+fn further_files_of_an_archive_are_named_after_the_letters() {
+    let read_with = |body: &str, more| {
+        let unpacked = Unpacked {
+            text: kml(body).into_bytes(),
+            more,
+        };
+        read(unpacked, Limits::of_program(0), &Progress::default())
+    };
+    let body = format!("<NetworkLink/>{}", place("1,2"));
+    for (more, line) in [
+        (1, "1 more KML file in the archive is not opened."),
+        (2, "2 more KML files in the archive are not opened."),
+    ] {
+        let Ok(file) = read_with(&body, more) else {
+            panic!("not read");
+        };
+        assert_eq!(file.notes, ["Not shown: 1 network link", line]);
+    }
+    assert_eq!(
+        said(read_with("<NetworkLink/>", 2)),
+        "The KML file holds nothing that the map can show. Not shown: 1 network link. \
+         2 more KML files in the archive are not opened."
+    );
+}
+
+const COMMAS: &str = "Some coordinates have no blanks between the places: every three numbers are read as one place.";
+
+#[test]
+fn places_that_only_commas_part_are_read_by_threes() {
+    for (coordinates, places) in [
+        ("1,2,0,3,4,0", 2),
+        ("1,2,0, 3,4,0", 2),
+        ("1,2,0,3,4,0 5,6", 3),
+        ("1,2,0,3,4,0,5,6,0", 3),
+    ] {
+        let file = file(&placemark(&line_string(coordinates)));
+        let expected = [[1.0, 2.0], [3.0, 4.0], [5.0, 6.0]][..places].to_vec();
+        assert!(
+            geometries(&file) == [&Geometry::Line(expected)],
+            "{coordinates}"
+        );
+        assert_eq!(file.coordinates, places, "{coordinates}");
+        assert_eq!(file.notes, [COMMAS], "{coordinates}");
+    }
+}
+
+#[test]
+fn other_runs_of_commas_leave_out_their_shape() {
+    for bad in [
+        line_string("1,2,0,3"),
+        line_string("1,2,0,3,4"),
+        line_string("1,2,0,3,4,0,5"),
+        line_string("1,2,0,3,4,0,5,6"),
+        line_string("1,2,0,3,91,0"),
+        point("1,2,0,3,4,0"),
+    ] {
+        let file = file(&format!("{}{}", place("1,2"), placemark(&bad)));
+        assert_eq!(shapes(&file).len(), 1, "{bad}");
+        assert!(
+            file.notes[0].starts_with("Not shown: 1 shape with bad coordinates"),
+            "{bad}"
+        );
+    }
+}
+
+#[test]
+fn each_place_of_a_run_counts_for_the_limit() {
+    let text = kml(&placemark(&line_string("1,2,0,3,4,0"))).into_bytes();
+    let progress = Progress::default();
+    assert!(read_text(text.clone(), 2, &progress).is_ok());
+    let limit = "Too many points: the limit for all open files is 1.";
+    assert_eq!(said(read_text(text, 1, &progress)), limit);
+}
+
+/// An element of the name `S` with a place, hidden and in a style.
+const NAMED: &str = "<S><name>a</name><visibility>0</visibility><styleUrl>#c</styleUrl>\
+                     <Point><coordinates>1,2</coordinates></Point></S>";
+
+#[test]
+fn an_element_that_a_schema_names_is_a_placemark() {
+    let schema = r#"<Schema parent="Placemark" name="S"/>"#;
+    let style = shared_style("c", "ff0000ff");
+    for body in [
+        format!("{style}{schema}{NAMED}"),
+        format!("{style}<Folder>{NAMED}</Folder>{schema}"),
+    ] {
+        let file = file(&body);
+        assert!(
+            geometries(&file) == [&Geometry::Place([1.0, 2.0])],
+            "{body}"
+        );
+        assert_eq!(shapes(&file)[0].name.as_deref(), Some("a"));
+        assert_eq!(shapes(&file)[0].look.line, Some([255, 0, 0, 255]));
+        assert!(file.groups[0].hidden);
+        assert!(file.notes.is_empty());
+    }
+}
+
+#[test]
+fn a_schema_of_another_parent_or_with_a_name_of_kml_changes_nothing() {
+    for schema in [
+        r#"<Schema parent="Folder" name="S"/>"#,
+        r#"<Schema name="S"/>"#,
+        r#"<Schema parent="Placemark"/>"#,
+    ] {
+        let file = file(&format!("{}{schema}{NAMED}", place("3,4")));
+        assert_eq!(shapes(&file).len(), 1, "{schema}");
+    }
+    // A folder stays a folder, and a picture stays a picture that is left out.
+    let body = format!(
+        "<Schema parent=\"Placemark\" name=\"Folder\"/>\
+         <Schema parent=\"Placemark\" name=\"GroundOverlay\"/>{}{}<GroundOverlay>{}</GroundOverlay>",
+        folder("f", &place("1,2")),
+        folder("g", &place("3,4")),
+        point("5,6"),
+    );
+    let read = file(&body);
+    assert_eq!(group_names(&read), [Some("f"), Some("g")]);
+    assert_eq!(read.notes, ["Not shown: 1 picture over the ground"]);
+    let schema = r#"<Schema parent="Placemark" name="S"/>"#;
+    let inside = format!("<description>{NAMED}</description>");
+    let read = file(&format!("{schema}{}{inside}", place("3,4")));
+    assert_eq!(shapes(&read).len(), 1);
 }

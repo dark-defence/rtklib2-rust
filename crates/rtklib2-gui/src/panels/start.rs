@@ -29,7 +29,10 @@ const DASH_WIDTH: f32 = 1.0;
 
 const FILES_HEADING: &str = "Look at files";
 const DROP_HINT: &str = "Drop files here";
-const FILE_KINDS: [(&str, &str); 1] = [(".pos", "Solution of rtklib2 or RTKLIB: map and plots")];
+const FILE_KINDS: [(&str, &str); 2] = [
+    (".pos", "Solution of rtklib2 or RTKLIB: map and plots"),
+    (".kml .kmz", "Places, routes and areas: map"),
+];
 const FILES_FOOT: &str = "Several files open side by side. The program changes no file.";
 
 const RECEIVER_HEADING: &str = "Use a receiver";

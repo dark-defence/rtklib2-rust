@@ -57,7 +57,7 @@ const CAPE_TOWN: (&str, f64, f64) = ("cape.pos", -33.9, 18.4);
 #[test]
 fn files_in_two_cities_have_two_rings_and_two_names() {
     let mut app = map_over(4.0, 2.0, 19_500_000.0);
-    open_places(&mut app, "g1", &[LISBON, CAPE_TOWN]);
+    open_places(&mut app, "two-cities", &[LISBON, CAPE_TOWN]);
     assert_eq!(rings(&mut app), 2);
     assert_eq!(words_with(&mut app, ".pos"), ["lisbon.pos", "cape.pos"]);
 }
@@ -66,7 +66,11 @@ fn files_in_two_cities_have_two_rings_and_two_names() {
 fn six_things_at_one_place_share_a_ring() {
     let mut app = map_over(38.7, -9.1, 2_000_000.0);
     let names = ["a.pos", "b.pos", "c.pos", "d.pos", "e.pos", "f.pos"];
-    open_places(&mut app, "g2", &names.map(|name| (name, 38.7, -9.1)));
+    open_places(
+        &mut app,
+        "shared-ring",
+        &names.map(|name| (name, 38.7, -9.1)),
+    );
     assert_eq!(rings(&mut app), 1);
     let said = words_with(&mut app, ".pos");
     assert_eq!(said, ["a.pos\nb.pos\nc.pos\n+ 3 more"]);
@@ -76,7 +80,7 @@ fn six_things_at_one_place_share_a_ring() {
 fn a_thing_behind_the_earth_or_out_of_view_has_no_ring() {
     for (lat, lon, width_m) in [(-38.7, 170.9, 19_500_000.0), (0.0, 0.0, 20_000.0)] {
         let mut app = map_over(lat, lon, width_m);
-        open_places(&mut app, "g5", &[LISBON]);
+        open_places(&mut app, "no-ring", &[LISBON]);
         assert_eq!(rings(&mut app), 0, "{width_m}");
         assert!(words_with(&mut app, ".pos").is_empty(), "{width_m}");
     }
@@ -290,7 +294,7 @@ fn names_and_rings_stay_within_their_vertices() {
             (names[usize::from(i)], 8.0 * row, 12.0 * column)
         })
         .collect();
-    open_places(&mut app, "m5", &places);
+    open_places(&mut app, "nine-names", &places);
     let plate = egui::Color32::from_black_alpha(150);
     let light = egui::Color32::from_white_alpha(180);
     let mut ours = clipped_of(&mut app, SCREEN, Vec::new());

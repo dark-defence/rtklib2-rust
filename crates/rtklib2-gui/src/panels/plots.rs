@@ -46,6 +46,7 @@ const AXES: [&str; 3] = ["East (m)", "North (m)", "Up (m)"];
 
 const EMPTY_TEXT: &str = "Open a solution file to see its plots.";
 const HIDDEN_TEXT: &str = "Show a file to see its plots.";
+const ONLY_KML_TEXT: &str = "A KML file has no plots; view Map shows it.";
 
 /// The least height of the area of one plot, in points; a lower view scrolls.
 const PLOT_HEIGHT_MIN: f32 = 90.0;
@@ -431,6 +432,8 @@ fn layout(
 /// The state of the view Plots.
 #[derive(Default)]
 pub(crate) struct PlotsView {
+    /// No solution file is open but a KML file is.
+    pub(crate) only_kml: bool,
     /// The times that the user looks at, in s from `origin`; `None` for all.
     range: Option<[f64; 2]>,
     origin: Option<Time>,
@@ -528,7 +531,12 @@ impl PlotsView {
                 ui.label(HIDDEN_TEXT);
                 return false;
             }
-            ui.label(EMPTY_TEXT);
+            let text = if self.only_kml {
+                ONLY_KML_TEXT
+            } else {
+                EMPTY_TEXT
+            };
+            ui.label(text);
             return ui.button(OPEN_TEXT).clicked();
         };
         // The range stays on the same moments when another file starts the axis.

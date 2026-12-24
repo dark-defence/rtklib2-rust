@@ -64,7 +64,7 @@ pub(crate) trait Epochs {
     /// The epoch nearest to `at`, the earlier one of two at one distance.
     fn nearest(&self, at: Time) -> Option<Near>;
 
-    /// The first and the last time.
+    /// The earliest and the latest time.
     fn span(&self) -> Option<[Time; 2]>;
 
     /// The usual time between two epochs, in s; `None` for one epoch.
@@ -126,7 +126,7 @@ impl Epochs for FileEpochs<'_> {
 }
 
 /// Two times that are at most this far apart are one time, in s.
-fn same_time_s() -> f64 {
+pub(crate) fn same_time_s() -> f64 {
     compare::longest_apart(None, None, 0.0)
 }
 

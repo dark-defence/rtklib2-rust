@@ -6,6 +6,7 @@ use std::io::{self, BufRead, Read};
 use std::path::PathBuf;
 
 use super::*;
+use crate::cursor::Epochs;
 use rtklib2_core::coord::ecef_to_geodetic;
 
 /// The folder of the stored solution files.
@@ -537,6 +538,113 @@ fn a_quality_outside_1_to_6_keeps_its_point() {
     assert_eq!(kinds(&file), [1, 1, 3, 1, 0]);
 }
 
+/// East, north and the signed root of their covariance of the point `index` (m).
+fn deviations_of(file: &SolutionFile, index: usize) -> [f64; 3] {
+    let Places::Earth { points, .. } = &file.places else {
+        panic!("not on Earth");
+    };
+    let estimate = points.points().nth(index).expect("a point").estimate();
+    let Estimate::Ellipse { east, north, cross } = estimate else {
+        panic!("no ellipse: {estimate:?}");
+    };
+    [east, north, cross].map(f64::from)
+}
+
+// One run in three forms. The degree form prints east, north and up at the point. The
+// Earth-fixed columns are turned to the point, and the columns of a vector from the base
+// station are turned at the station and then at the point: the expected numbers are
+// these turns of the printed columns, worked out apart from this code. The first and the
+// tenth line.
+#[test]
+fn every_form_gives_east_and_north_at_the_point() {
+    for (name, first, tenth) in [
+        (
+            "pos_form_llh",
+            [1.2230, 1.5867, 0.6000],
+            [0.3578, 0.1519, -0.1720],
+        ),
+        (
+            "pos_form_xyz",
+            [1.223101, 1.586786, 0.6000053],
+            [0.3578173, 0.1518490, -0.1720067],
+        ),
+        (
+            "pos_form_enu",
+            [1.222964, 1.586663, 0.6000629],
+            [0.3578258, 0.1518806, -0.1720411],
+        ),
+    ] {
+        let file = file(name);
+        for (index, expected) in [(0, first), (9, tenth)] {
+            let got = deviations_of(&file, index);
+            let off: f64 = (0..3)
+                .map(|i| (got[i] - expected[i]).abs())
+                .fold(0.0, f64::max);
+            assert!(off < 2e-6, "{name} {index}: {got:?}");
+        }
+    }
+}
+
+// The half axes and the angle of the first printed line of two stored files.
+#[test]
+fn a_stored_line_has_the_ellipse_of_its_columns() {
+    for (name, major, minor, angle_deg) in [
+        ("spp_multi_str1", 4.201537799, 3.858606039, 92.166042),
+        ("pos_form_llh", 3.970863976, 2.877161605, 72.416154),
+    ] {
+        let Places::Earth { points, .. } = file(name).places else {
+            panic!("not on Earth");
+        };
+        let estimate = points.points().next().expect("a point").estimate();
+        let got = estimate.axes().expect("an ellipse");
+        assert!((got.major_m / major - 1.0).abs() < 1e-6, "{name} {got:?}");
+        assert!((got.minor_m / minor - 1.0).abs() < 1e-6, "{name} {got:?}");
+        let turn = (got.angle_rad.to_degrees() - angle_deg).rem_euclid(180.0);
+        assert!(turn.min(180.0 - turn) < 1e-3, "{name} {got:?}");
+    }
+}
+
+// Heights above the geoid change neither east nor north.
+#[test]
+fn a_geoid_file_has_the_columns_of_its_lines() {
+    assert_eq!(
+        deviations_of(&file("pos_form_geoid"), 0),
+        deviations_of(&file("pos_form_llh"), 0)
+    );
+}
+
+#[test]
+fn a_file_without_deviations_has_no_estimate() {
+    let header = "%  GPST latitude(deg) longitude(deg) height(m) Q ns";
+    let bare = format!("{header}\n100 1 35 139 70 1 8\n");
+    let zero = format!(
+        "{header} sdn(m) sde(m) sdu(m) sdne(m) sdeu(m) sdun(m)\n\
+         100 1 35 139 70 1 8 0 0 0 0 0 0\n"
+    );
+    for text in [bare, zero] {
+        let file = read_bytes(text.as_bytes()).expect("a solution file");
+        let Places::Earth { points, .. } = &file.places else {
+            panic!("not on Earth");
+        };
+        let estimates: Vec<Estimate> = points.points().map(TrackPoint::estimate).collect();
+        assert_eq!(estimates, [Estimate::None]);
+    }
+}
+
+// The points of a file have the step of all their times, also when the newest steps are
+// others: 2,000 steps of 1 s and then 1,100 of 2 s.
+#[test]
+fn the_points_of_a_file_have_the_step_of_the_file() {
+    let header = "%  GPST latitude(deg) longitude(deg) height(m) Q\n";
+    let times = (0..=2_000).chain((1..=1_100).map(|i| 2_000 + 2 * i));
+    let lines: String = times.map(|t| format!("100 {t} 35 139 70 1\n")).collect();
+    let file = read_bytes(format!("{header}{lines}").as_bytes()).expect("a solution file");
+    let Places::Earth { points, .. } = &file.places else {
+        panic!("not on Earth");
+    };
+    assert_eq!((file.step_s, points.step_s()), (Some(1.0), Some(1.0)));
+}
+
 // A size test with made-up lines: the position of one stored line with new times.
 #[test]
 fn a_day_of_one_point_a_second_takes_338_blocks() {
@@ -551,7 +659,7 @@ fn a_day_of_one_point_a_second_takes_338_blocks() {
     };
     assert_eq!((points.len(), points.blocks().len()), (86_400, 338));
     assert_eq!(file.step_s, Some(1.0));
-    assert!(size_of::<TrackPoint>() <= 80, "{}", size_of::<TrackPoint>());
+    assert!(size_of::<TrackPoint>() <= 96, "{}", size_of::<TrackPoint>());
     assert_eq!(size_of::<Values>(), 12);
 }
 

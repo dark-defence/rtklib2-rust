@@ -209,7 +209,7 @@ pub(crate) struct App {
     reference: Reference,
     /// The list of the tracks in the left panel. It stays across connections.
     layers: LayerList,
-    /// The open solution files. They stay across connections.
+    /// The open files. They stay across connections.
     files: Files,
     /// The view Plots.
     plots: PlotsView,
@@ -282,9 +282,13 @@ impl App {
         }
     }
 
-    /// A view that shows files stays; any other one gives way to the plots.
+    /// After files were added: the view Map when one is named like a KML file, which
+    /// has no plots. Else a view that shows files stays, and any other one gives way to
+    /// the plots.
     fn show_files(&mut self) {
-        if !matches!(self.view, View::Map | View::Plots) {
+        if self.files.added_kml() {
+            self.view = View::Map;
+        } else if !matches!(self.view, View::Map | View::Plots) {
             self.view = View::Plots;
         }
     }
@@ -384,7 +388,10 @@ impl App {
 impl eframe::App for App {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         let now = self.now();
-        if self.receivers.poll(self.options, now) {
+        let polled = self.receivers.poll(self.options, now);
+        if polled.more {
+            ctx.request_repaint();
+        } else if polled.idle {
             ctx.request_repaint_after(IDLE_REPAINT);
         }
         self.poll_files(ctx);
@@ -419,6 +426,7 @@ impl App {
         self.open(dropped);
         let now = self.now();
         self.follow_receivers(now);
+        self.update_spreads(ui, now);
         let receiver = self.receivers.selected();
         // From two receivers on, texts say which one they are about.
         let name = (self.receivers.len() > 1).then(|| receiver.name().to_owned());
@@ -428,7 +436,7 @@ impl App {
             ui.ctx().request_repaint_after(*until - now);
         }
         egui::Panel::bottom("status_bar").show(ui, |ui| {
-            let files = self.files.open_files().count();
+            let files = self.files.open_count();
             let status = status_bar::Status {
                 notice: self.notice.as_ref().map(|(notice, _)| notice.as_str()),
                 name: name.as_deref(),
@@ -447,6 +455,7 @@ impl App {
             name: receiver.name().to_owned(),
         };
         egui::Panel::left("connection")
+            .frame(left::frame(ui.style()))
             .resizable(false)
             .show(ui, |ui| {
                 asked = left::show(
@@ -469,6 +478,12 @@ impl App {
             Some(LayerAction::GoTo(origin)) => {
                 self.view = View::Map;
                 self.map.go_to(origin);
+            }
+            Some(LayerAction::GoToKml(number, row)) => {
+                self.view = View::Map;
+                if let Some(corners) = self.layers.kml_corners(&self.files, number, row) {
+                    self.map.go_to_corners(corners);
+                }
             }
             Some(LayerAction::Remove(number)) => self.files.stop(number),
             Some(LayerAction::OpenFiles) => self.dialog_wish = true,
@@ -517,6 +532,7 @@ impl App {
                     let dark = ui.visuals().dark_mode;
                     let plotted = self.layers.plot_files(&self.files, dark);
                     let any_open = self.files.open_files().next().is_some();
+                    self.plots.only_kml = !any_open && self.files.open_count() > 0;
                     // Without a file the view holds the button, off while the dialog
                     // is open.
                     let enabled = any_open || !self.files.asking();
@@ -575,8 +591,27 @@ impl App {
         }
         let ids: Vec<ReceiverId> = listed.iter().map(|&(id, _)| id).collect();
         self.connection.set_in_use(self.receivers.ports_in_use());
-        self.connection
-            .look_at(self.receivers.selected().id(), &ids);
+        let selected = self.receivers.selected();
+        let id = selected.id();
+        // One receiver alone keeps the plain file name.
+        let receiver = (ids.len() > 1).then(|| (selected.name(), id.number() + 1));
+        self.connection.look_at(id, &ids, receiver);
+    }
+
+    /// Calculates the next spread of the rows of the receivers. While a row waits for
+    /// its turn, the window is painted again.
+    fn update_spreads(&mut self, ui: &egui::Ui, now: Instant) {
+        let busy = ui.input(|i| {
+            i.pointer.any_down()
+                || i.smooth_scroll_delta() != egui::Vec2::ZERO
+                || i.zoom_delta() != 1.0
+        });
+        let frame = ui.ctx().cumulative_frame_nr();
+        let entries = self.receivers.iter();
+        let stores = entries.map(|one| (&one.model.tracks, one.model.connected));
+        if self.layers.update_spreads(stores, busy, now, frame) {
+            ui.ctx().request_repaint();
+        }
     }
 
     /// Draws the view Map: every receiver and every file.
@@ -584,10 +619,14 @@ impl App {
         let dark = self.ground.dark(ui.visuals().dark_mode);
         let (sources, selected) = self.receivers.for_map();
         let shown = self.layers.shown_all(&sources, &self.files, dark);
+        let kml = self.layers.kml_shown(&self.files);
+        let all = self.layers.all_boxes(&sources);
         let tracks = Tracks {
             shown: &shown,
+            kml: &kml,
             known: sources.iter().any(|one| !one.tracks.tracks().is_empty()),
             now,
+            all,
         };
         let map = GroundMap {
             ground: self.ground,
@@ -602,7 +641,13 @@ impl App {
             receiver: receiver.and_then(|one| receiver_position(one.tracks)),
             now,
         };
-        self.map.show(ui, tracks, map, Some(sky));
+        if let Some((position, on)) = self.map.show(ui, tracks, map, Some(sky)) {
+            for id in self.layers.set_all(position, on) {
+                self.receivers.start_calculation(id);
+            }
+            // The left panel is drawn before this view.
+            ui.ctx().request_repaint();
+        }
     }
 
     /// Draws `view`, one of the views of the selected receiver. Returns the button of
@@ -698,7 +743,7 @@ impl App {
             }
             LayerAction::StartCalculation => self.receivers.start_calculation(id),
             LayerAction::Copy(origin) => self.copy_place(ctx, origin),
-            LayerAction::Remove(_) | LayerAction::OpenFiles => {}
+            LayerAction::GoToKml(..) | LayerAction::Remove(_) | LayerAction::OpenFiles => {}
         }
     }
 
@@ -732,6 +777,9 @@ mod draw_tests;
 
 #[cfg(all(test, debug_assertions))]
 mod file_tests;
+
+#[cfg(all(test, debug_assertions))]
+mod kml_tests;
 
 #[cfg(all(test, debug_assertions))]
 mod guide_images;

@@ -6,6 +6,8 @@ use std::sync::{Mutex, Weak};
 use std::time::Instant;
 
 use super::*;
+use crate::kmz::TEXT_BYTES_MAX;
+use crate::kmz::tests::{Part, archive, stored as stored_entry};
 use crate::track::Points;
 
 /// The path of a stored solution file.
@@ -58,7 +60,7 @@ mod large {
     /// waves, on the equator.
     pub(crate) fn made(count: usize, points: usize) -> Files {
         let mut files = Files {
-            reader: Arc::new(move |path, _, _| Ok(made_file(path, points))),
+            reader: Arc::new(move |path, _, _| solution(made_file(path, points))),
             ..Files::default()
         };
         files.add(
@@ -108,6 +110,11 @@ fn rows(files: &Files) -> Vec<(&'static str, String, String)> {
                 open.file().places.len().to_string(),
             ),
             Row::Failed { name, text, .. } => ("failed", name.to_owned(), text.to_owned()),
+            Row::Kml(open) => {
+                let prepared = open.prepared();
+                let coordinates = prepared.coordinates.to_string();
+                ("kml", open.name().to_owned(), coordinates)
+            }
         })
         .collect()
 }
@@ -184,7 +191,7 @@ pub(crate) fn waiting_reader() -> (Files, Receiver<()>, Sender<()>, Receiver<boo
                 saw.send(progress.is_cancelled()).expect("the test waits");
                 return Err(Failure::Cancelled);
             }
-            solution_file::open(path, limits, progress)
+            read_file(path, limits, progress)
         }),
         ..Files::default()
     };
@@ -372,7 +379,7 @@ fn the_rows_keep_the_order_of_the_added_files_while_they_end() {
         let mut files = Files {
             reader: Arc::new(move |path, limits, progress| {
                 wait.lock().expect("one reader").recv().expect("a word");
-                solution_file::open(path, limits, progress)
+                read_file(path, limits, progress)
             }),
             ..Files::default()
         };
@@ -410,4 +417,290 @@ fn the_rows_keep_the_order_of_the_added_files_while_they_end() {
             [first, second, row("open", "rtk_gps_kin.pos", "120")]
         );
     }
+}
+
+/// A new folder of this run for the made-up files of the test `case`.
+fn folder(case: &str) -> PathBuf {
+    let name = format!("rtklib2-kinds-{case}-{}", std::process::id());
+    let folder = std::env::temp_dir().join(name);
+    std::fs::create_dir_all(&folder).expect("make the folder");
+    folder
+}
+
+fn file_of(folder: &Path, name: &str, bytes: &[u8]) -> PathBuf {
+    let path = folder.join(name);
+    std::fs::write(&path, bytes).expect("write the file");
+    path
+}
+
+/// A made-up KML file of `count` places.
+fn places_kml(count: usize) -> Vec<u8> {
+    let point = "<Placemark><Point><coordinates>8.5,47.4</coordinates></Point></Placemark>";
+    format!("<kml><Document>{}</Document></kml>", point.repeat(count)).into_bytes()
+}
+
+/// An archive with `text` stored as its only entry `name`.
+fn packed(name: &'static str, text: &[u8]) -> Vec<u8> {
+    archive(&[stored_entry(name, text)], b"")
+}
+
+// The content says the kind: an archive, XML, or neither, whatever the name says.
+#[test]
+fn what_a_file_holds_says_its_kind() {
+    let folder = folder("content");
+    let kml = places_kml(1);
+    let pos = std::fs::read(stored("rtk_gps_age")).expect("the stored file");
+    let mut marked = b"\xEF\xBB\xBF \r\n".to_vec();
+    marked.extend(&kml);
+    let mut files = Files::default();
+    files.add(vec![
+        file_of(&folder, "a.kml", &kml),
+        file_of(&folder, "a.kmz", &packed("doc.kml", &kml)),
+        file_of(&folder, "a.txt", &kml),
+        file_of(&folder, "b.kml", &pos),
+        file_of(&folder, "c.pos", &marked),
+    ]);
+    settle(&mut files, &egui::Context::default());
+    assert_eq!(
+        rows(&files),
+        [
+            row("kml", "a.kml", "1"),
+            row("kml", "a.kmz", "1"),
+            row("kml", "a.txt", "1"),
+            row("open", "b.kml", "115"),
+            row("kml", "c.pos", "1"),
+        ]
+    );
+    assert_eq!((files.open_count(), files.points()), (5, 119));
+    assert_eq!(files.open_files().count(), 1);
+    std::fs::remove_dir_all(&folder).expect("remove the folder");
+}
+
+/// The text of the only failed row of a list that reads `bytes`.
+fn refusal(folder: &Path, bytes: &[u8]) -> String {
+    let mut files = Files::default();
+    files.add(vec![
+        file_of(folder, "bad.kml", bytes),
+        stored("rtk_gps_age"),
+    ]);
+    settle(&mut files, &egui::Context::default());
+    let all = rows(&files);
+    assert_eq!(all[1], row("open", "rtk_gps_age.pos", "115"));
+    assert_eq!(all[0].0, "failed", "{}", all[0].0);
+    files.stop(0);
+    assert_eq!(rows(&files).len(), 1);
+    all[0].2.clone()
+}
+
+#[test]
+fn each_refusal_of_a_kmz_or_kml_file_is_a_failed_row() {
+    let folder = folder("refusals");
+    let kml = places_kml(1);
+    let entry = || stored_entry("doc.kml", &kml);
+    let password = archive(
+        &[Part {
+            flags: 1,
+            ..entry()
+        }],
+        b"",
+    );
+    let method = archive(
+        &[Part {
+            method: 99,
+            ..entry()
+        }],
+        b"",
+    );
+    let size = TEXT_BYTES_MAX as u32 + 1;
+    let large = archive(&[Part { size, ..entry() }], b"");
+    let deep = format!("<kml>{}", "<a>".repeat(64));
+    let marks = format!("<kml>{}", "<".repeat(4_000_000));
+    let address = format!("<kml xmlns:a=\"{}\"/>", "a".repeat(201));
+    // A ring that goes to and fro: more than a million points even with pieces of
+    // 128 km.
+    let ring: String = (0..5_556)
+        .map(|i| {
+            let longitude = if i % 2 == 0 { -90 } else { 90 };
+            format!("{longitude},{} ", f64::from(i) / 2_000.0)
+        })
+        .collect();
+    let long = format!(
+        "<kml><Placemark><Polygon><outerBoundaryIs><LinearRing><coordinates>{ring}\
+         </coordinates></LinearRing></outerBoundaryIs></Polygon></Placemark></kml>"
+    );
+    for (bytes, text) in [
+        (
+            b"PK\x03\x04 not an archive".to_vec(),
+            "The KMZ file is damaged.",
+        ),
+        (packed("a.txt", &kml), "The KMZ file holds no KML file."),
+        (password, "The KMZ file is protected with a password."),
+        (
+            method,
+            "The KMZ file is packed in a way that the program cannot read.",
+        ),
+        (large, "The KML text is larger than 64 MB."),
+        (
+            deep.into_bytes(),
+            "The KML file is nested deeper than 64 levels.",
+        ),
+        (marks.into_bytes(), "The KML file has too many elements."),
+        (
+            address.into_bytes(),
+            "The KML file has a namespace address that is too long.",
+        ),
+        (
+            b"<!DOCTYPE kml><kml/>".to_vec(),
+            "The KML file has a document type (DTD), which the program does not read.",
+        ),
+        (
+            b"\xFF\xFE<\0".to_vec(),
+            "The KML text is in UTF-16; save it as UTF-8.",
+        ),
+        (b"<gpx/>".to_vec(), "The file is not a KML file."),
+        (
+            b"<kml/>".to_vec(),
+            "The KML file holds nothing that the map can show.",
+        ),
+        (
+            b"<kml>\n<Document>\n".to_vec(),
+            "The KML file is damaged at line 2.",
+        ),
+        (
+            long.into_bytes(),
+            "The lines and borders of the file are too long to draw.",
+        ),
+    ] {
+        assert_eq!(refusal(&folder, &bytes), text);
+    }
+    std::fs::remove_dir_all(&folder).expect("remove the folder");
+}
+
+#[test]
+fn a_cancelled_read_of_each_kind_says_nothing() {
+    let folder = folder("cancel");
+    let kml = places_kml(1);
+    let progress = Progress::default();
+    progress.cancel();
+    for path in [
+        file_of(&folder, "a.kml", &kml),
+        file_of(&folder, "a.kmz", &packed("doc.kml", &kml)),
+        stored("rtk_gps_age"),
+    ] {
+        let result = read_file(&path, Limits::of_program(0), &progress);
+        assert!(matches!(result, Err(Failure::Cancelled)), "{path:?}");
+    }
+    let mut files = Files::default();
+    files.add(vec![stored("rtk_gps_age"), folder.join("a.kml")]);
+    files.poll(&egui::Context::default());
+    files.stop(1);
+    settle(&mut files, &egui::Context::default());
+    assert_eq!(rows(&files), [row("open", "rtk_gps_age.pos", "115")]);
+    std::fs::remove_dir_all(&folder).expect("remove the folder");
+}
+
+#[test]
+fn coordinates_of_kml_files_count_as_open_points() {
+    let folder = folder("open-points");
+    let three = "%  GPST  latitude(deg) longitude(deg)  height(m)   Q  ns\n\
+                 2026/01/01 12:00:00.000 47.4 8.5 10.0 5 8\n\
+                 2026/01/01 12:00:01.000 47.4 8.5 10.0 5 8\n\
+                 2026/01/01 12:00:02.000 47.4 8.5 10.0 5 8\n";
+    let three = file_of(&folder, "three.pos", three.as_bytes());
+    let refused = "Too many points: the limit for all open files is 5.";
+    for (count, expected) in [
+        (2, row("kml", "a.kml", "2")),
+        (3, row("failed", "a.kml", refused)),
+    ] {
+        let mut files = Files {
+            points_max: 5,
+            ..Files::default()
+        };
+        let kml = file_of(&folder, "a.kml", &places_kml(count));
+        files.add(vec![three.clone(), kml]);
+        settle(&mut files, &egui::Context::default());
+        assert_eq!(rows(&files)[1], expected);
+        // The KML file takes room from the next solution file.
+        files.add(vec![three.clone()]);
+        settle(&mut files, &egui::Context::default());
+        assert_eq!(rows(&files)[2], row("failed", "three.pos (2)", refused));
+    }
+    std::fs::remove_dir_all(&folder).expect("remove the folder");
+}
+
+#[test]
+fn a_file_with_over_a_million_coordinates_is_refused() {
+    let folder = folder("coordinates");
+    let tuples = "8.5,47.4 ".repeat(1_000_001);
+    let text = format!(
+        "<kml><Placemark><LineString><coordinates>{tuples}</coordinates></LineString>\
+         </Placemark></kml>"
+    );
+    let mut files = Files::default();
+    files.add(vec![file_of(&folder, "a.kml", text.as_bytes())]);
+    settle(&mut files, &egui::Context::default());
+    let text = "The file has more than 1,000,000 coordinates.";
+    assert_eq!(rows(&files), [row("failed", "a.kml", text)]);
+    std::fs::remove_dir_all(&folder).expect("remove the folder");
+}
+
+#[test]
+fn a_kml_file_that_is_too_large_is_refused_before_it_is_read() {
+    let folder = folder("large");
+    let path = file_of(&folder, "large.kml", b"<kml>");
+    let file = std::fs::File::options().write(true).open(&path);
+    let file = file.expect("open the file");
+    file.set_len(TEXT_BYTES_MAX as u64 + 1)
+        .expect("grow the file");
+    let progress = Progress::default();
+    let result = read_file(&path, Limits::of_program(0), &progress);
+    assert!(matches!(result, Err(Failure::Message(text)) if text.ends_with("64 MB.")));
+    assert_eq!(progress.done(), 0, "bytes were read");
+    std::fs::remove_dir_all(&folder).expect("remove the folder");
+}
+
+/// Each file of other programs under `testdata/kml/` in the order of the names,
+/// with its coordinates or the reason for its refusal.
+#[test]
+fn the_files_of_other_programs_are_rows_with_places_or_a_reason() {
+    let folder = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata/kml");
+    let cases = [
+        (
+            "libkml/100_nested_folders.kml",
+            "failed",
+            "The KML file is nested deeper than 64 levels.",
+        ),
+        ("libkml/bad-pk-data.kmz", "kml", "1"),
+        ("libkml/badcoords.kml", "kml", "4"),
+        (
+            "libkml/billion.kml",
+            "failed",
+            "The KML file has a document type (DTD), which the program does not read.",
+        ),
+        ("libkml/ge-point.kml", "kml", "1"),
+        ("libkml/gnis-ak-first-101.kml", "kml", "101"),
+        ("libkml/kmlsamples.kml", "kml", "182"),
+        (
+            "libkml/multikml-nodoc.kmz",
+            "failed",
+            "The file is not a KML file.",
+        ),
+        (
+            "libkml/nokml.kmz",
+            "failed",
+            "The KMZ file holds no KML file.",
+        ),
+        ("libkml/old_schema_example.kml", "kml", "1"),
+        ("pos_form_llh.kml", "kml", "21"),
+    ];
+    let mut files = Files::default();
+    files.add(cases.iter().map(|case| folder.join(case.0)).collect());
+    settle(&mut files, &egui::Context::default());
+    let expected: Vec<_> = cases
+        .iter()
+        .map(|&(path, kind, text)| row(kind, path.rsplit('/').next().unwrap_or(path), text))
+        .collect();
+    assert_eq!(rows(&files), expected);
+    let coordinates: usize = files.kml_files().map(|f| f.prepared().coordinates).sum();
+    assert_eq!(coordinates, 311);
 }

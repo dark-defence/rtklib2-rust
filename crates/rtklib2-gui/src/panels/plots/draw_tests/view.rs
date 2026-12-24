@@ -47,26 +47,41 @@ fn table(frame: &Frame) -> Vec<Vec<String>> {
 /// solution quality, opened together; they stay after their folder is removed. Each line
 /// lies north of the one before.
 pub(super) fn files_at(made: &[(&str, &[(usize, u8)])]) -> Files {
+    let tenths: Vec<(&str, Vec<(usize, u8)>)> = made
+        .iter()
+        .map(|&(name, epochs)| {
+            (
+                name,
+                epochs
+                    .iter()
+                    .map(|&(s, quality)| (s * 10, quality))
+                    .collect(),
+            )
+        })
+        .collect();
+    files_in_tenths(&tenths)
+}
+
+/// [`files_at`] with the times in tenths of a second.
+pub(super) fn files_in_tenths(made: &[(&str, Vec<(usize, u8)>)]) -> Files {
     static MADE: AtomicUsize = AtomicUsize::new(0);
     let count = MADE.fetch_add(1, Ordering::Relaxed);
     let folder = std::env::temp_dir().join(format!("plots-{}-{count}", std::process::id()));
     std::fs::create_dir_all(&folder).expect("a folder");
     let paths = made
         .iter()
-        .map(|&(name, epochs)| {
+        .map(|(name, epochs)| {
             let mut text = String::from(
                 "% (lat/lon/height=WGS84/ellipsoidal,Q=1:fix,2:float,3:sbas,4:dgps,5:single,\
                  6:ppp,ns=# of satellites)\n\
                  %  GPST          latitude(deg) longitude(deg)  height(m)   Q  ns\n",
             );
-            for (i, &(second, quality)) in epochs.iter().enumerate() {
-                let second = 518_400 + second;
+            for (i, &(tenth, quality)) in epochs.iter().enumerate() {
+                let tenth = 5_184_000 + tenth;
+                let second = format!("{}.{}", tenth / 10, tenth % 10);
                 let latitude = 35.0 + i as f64 * 1e-6;
-                writeln!(
-                    text,
-                    "1316 {second}.000 {latitude:.9} 139.0 60.0 {quality} 9"
-                )
-                .expect("a line");
+                writeln!(text, "1316 {second}00 {latitude:.9} 139.0 60.0 {quality} 9")
+                    .expect("a line");
             }
             let path = folder.join(format!("{name}.pos"));
             std::fs::write(&path, text).expect("a file");

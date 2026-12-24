@@ -11681,3 +11681,77 @@ Size and SHA-256:
 ad4c18fb567aad64214e61b01593766265b4c009499f29c368be6b4599f578ce   16730 stable/rtk_multi_ar_slip.pos
 
 Tests: crates/rtklib2-formats/tests/rtk_fix_reference.rs and rtk_fix_reference_data.rs.
+
+56. KML and KMZ files: ten files of libkml and one of pos2kml
+
+Files of libkml, in testdata/kml/libkml/
+  Source:   https://github.com/libkml/libkml, folder testdata, commit
+            916a801ed3143ab82c07ec108bad271aa441da16, read 2026-12-24. The KML files come from
+            testdata/kml, the KMZ files from testdata/kmz of that commit, for example
+            https://raw.githubusercontent.com/libkml/libkml/916a801ed3143ab82c07ec108bad271aa441da16/testdata/kml/ge-point.kml
+  License:  BSD 3-Clause, Copyright 2010, Google Inc. All rights reserved. The whole text is
+            testdata/kml/libkml/LICENSE, a byte copy of the file LICENSE of that commit. It
+            holds for the files of this folder only. No file here has a notice of its own.
+  Changed:  kmlsamples.kml only. Ten lines are removed from one description: two quotes from
+            poems, which are not the work of the libkml authors. The file of the source has
+            37094 bytes and the SHA-256
+            7f480b95bd458a99c0016a189396a70153ab3888e0a79bfb1630cbc643ccbf0b. Cut with
+
+    sed '305,309d;315,319d' kmlsamples.kml > testdata/kml/libkml/kmlsamples.kml
+
+  All other files are byte copies.
+
+Size and SHA-256:
+
+6bb02d8672221bf39d677972fb7fd92fe14d8eef0aa990bf0c2038a2ef8caa4c    2187 100_nested_folders.kml
+c69749beccec063c28ec19d36f63b6242e1a47793d3ad45c6eb476fc35b73050     485 bad-pk-data.kmz
+b21f3ff7fd9f4466b82bd675e56591f4513d5d1a7f2239e6ffff50b0e0be32a1     662 badcoords.kml
+8b7fc8e8613770579d1402284943a27583a8c26b0e1be6504e98f86bf4a55607    1464 billion.kml
+31a522f9b4fb30bea5ad34a914740c47a9c6beac5c6a95b66c790b87c5e3ecdc    1214 ge-point.kml
+ce300ddab3a89e58f753d14d79ac8780b1fdfb3f6ea798436188ab9efaedc76a  160310 gnis-ak-first-101.kml
+a675d3deb9653f1f3616105ecc023f8b56e7e040c3b4ee750570da8709e8eb1a   36727 kmlsamples.kml
+d0c9cd73bea2880551388bf91b24062f6139313858923b49522aa024ee5ffaba     486 multikml-nodoc.kmz
+1d95451f8b4ae0a9cfd850a5855e3e8d82bb247643c20c8b4815e1caaebe86c0     677 nokml.kmz
+6734d3935c4a7ff64914b2b18e4884f3859d07fc0b423ade34dc951242ff189c     726 old_schema_example.kml
+b7f75dd666d3831eb1143c8b86900db93a2e786d90ae8ac08671b16b66840ebd    1439 LICENSE
+
+What the files hold, counted in their text and not by the program under test:
+
+  ge-point.kml            a place saved by Google Earth: 1 place, its colour not given
+  gnis-ak-first-101.kml   101 places with names and 23 shared styles, one colour each
+  kmlsamples.kml          4 places, 6 lines and 9 areas (one with a hole) in folders, most of
+                          them hidden; 182 coordinates; 8 pictures that lie over the map
+  badcoords.kml           a line of 4 places with commas and no blank between the places; its
+                          comment says that such files are found and that Google Earth reads
+                          them three numbers at a time
+  old_schema_example.kml  a place in an element that a Schema with the parent Placemark names,
+                          as Google Earth Pro 5.1 wrote it by the comment of the file
+  billion.kml             entities in a document type that grow to a text of a billion parts
+  100_nested_folders.kml  100 folders, one in the other
+  bad-pk-data.kmz         a whole archive: its one entry has its sizes in the ZIP64 extra field
+                          (PKWARE APPNOTE 6.3.11, 4.5.3); unpacked 511 bytes, CRC-32 e6252ad8;
+                          1 place
+  multikml-nodoc.kmz      three KML files, none named doc.kml, the first one z/c.kml with 42
+                          bytes; each is a Placemark with no kml element around it
+  nokml.kmz               five entries, none a KML file
+
+File of pos2kml: testdata/kml/pos_form_llh.kml, 3217 bytes, SHA-256
+5e70315e9aeb45d25b892ffafb8e76d191b7dac64e9cb38fe441dedf99f16531
+
+Date of the run: 2026-12-24. Source, <ref>, <bin> and platform: as in sections 1 to 3. Build
+command:
+
+  cc -O2 -ffp-contract=off -w -std=c99 -I<ref>/src -DTRACE -DENAGLO -DENAQZS -DENAGAL -DENACMP -DENAIRN -DNFREQ=4 -DNEXOBS=3 -o <bin>/pos2kml <ref>/app/consapp/pos2kml/pos2kml.c <ref>/src/convkml.c <ref>/src/convgpx.c <ref>/src/solution.c <ref>/src/geoid.c <ref>/src/rtkcmn.c <ref>/src/trace.c <ref>/src/preceph.c <ref>/src/sofa.c -lm
+
+The source list is that of the makefile of the fork (app/consapp/pos2kml/gcc/makefile). Run
+once, in a folder with a copy of testdata/reference/pos_form_llh.pos (section 39); exit code 0:
+
+    <bin>/pos2kml -o pos_form_llh.kml pos_form_llh.pos
+
+The file has one line of 10 places, a folder with the 10 places of the solution and one place
+for the base. The longitudes and latitudes of the 21 places are those of the .pos file, digit
+by digit: its ten solution lines and the line "ref pos". Every height is 0.000. All longitudes
+are above 100 degrees and all latitudes above 10 degrees, so no number is padded with a blank.
+
+Test: crates/rtklib2-gui/src/kml/tests/real.rs and the test of the open files in
+crates/rtklib2-gui/src/open/tests.rs.

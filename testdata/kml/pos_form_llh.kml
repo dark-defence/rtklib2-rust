@@ -1,0 +1,139 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<kml xmlns="http://earth.google.com/kml/2.1">
+<Document>
+<Style id="P0">
+  <IconStyle>
+    <color>ffffffff</color>
+    <scale>0.3</scale>
+    <Icon><href>http://maps.google.com/mapfiles/kml/pal2/icon18.png</href></Icon>
+  </IconStyle>
+</Style>
+<Style id="P1">
+  <IconStyle>
+    <color>ff008800</color>
+    <scale>0.2</scale>
+    <Icon><href>http://maps.google.com/mapfiles/kml/pal2/icon18.png</href></Icon>
+  </IconStyle>
+</Style>
+<Style id="P2">
+  <IconStyle>
+    <color>ff00aaff</color>
+    <scale>0.2</scale>
+    <Icon><href>http://maps.google.com/mapfiles/kml/pal2/icon18.png</href></Icon>
+  </IconStyle>
+</Style>
+<Style id="P3">
+  <IconStyle>
+    <color>ff0000ff</color>
+    <scale>0.2</scale>
+    <Icon><href>http://maps.google.com/mapfiles/kml/pal2/icon18.png</href></Icon>
+  </IconStyle>
+</Style>
+<Style id="P4">
+  <IconStyle>
+    <color>ff00ffff</color>
+    <scale>0.2</scale>
+    <Icon><href>http://maps.google.com/mapfiles/kml/pal2/icon18.png</href></Icon>
+  </IconStyle>
+</Style>
+<Style id="P5">
+  <IconStyle>
+    <color>ffff00ff</color>
+    <scale>0.2</scale>
+    <Icon><href>http://maps.google.com/mapfiles/kml/pal2/icon18.png</href></Icon>
+  </IconStyle>
+</Style>
+<Placemark>
+<name>Rover Track</name>
+<Style>
+<LineStyle>
+<color>ff00ffff</color>
+</LineStyle>
+</Style>
+<LineString>
+<coordinates>
+139.613835436,35.160874407,0.000
+139.613837520,35.160876897,0.000
+139.613838577,35.160875000,0.000
+139.613838027,35.160876094,0.000
+139.613837991,35.160875769,0.000
+139.613837542,35.160875641,0.000
+139.613837908,35.160875608,0.000
+139.613837507,35.160875632,0.000
+139.613838177,35.160875723,0.000
+139.613838112,35.160875609,0.000
+</coordinates>
+</LineString>
+</Placemark>
+<Folder>
+  <name>Rover Position</name>
+<Placemark>
+<styleUrl>#P2</styleUrl>
+<Point>
+<coordinates>139.613835436,35.160874407,0.000</coordinates>
+</Point>
+</Placemark>
+<Placemark>
+<styleUrl>#P2</styleUrl>
+<Point>
+<coordinates>139.613837520,35.160876897,0.000</coordinates>
+</Point>
+</Placemark>
+<Placemark>
+<styleUrl>#P1</styleUrl>
+<Point>
+<coordinates>139.613838577,35.160875000,0.000</coordinates>
+</Point>
+</Placemark>
+<Placemark>
+<styleUrl>#P2</styleUrl>
+<Point>
+<coordinates>139.613838027,35.160876094,0.000</coordinates>
+</Point>
+</Placemark>
+<Placemark>
+<styleUrl>#P2</styleUrl>
+<Point>
+<coordinates>139.613837991,35.160875769,0.000</coordinates>
+</Point>
+</Placemark>
+<Placemark>
+<styleUrl>#P2</styleUrl>
+<Point>
+<coordinates>139.613837542,35.160875641,0.000</coordinates>
+</Point>
+</Placemark>
+<Placemark>
+<styleUrl>#P2</styleUrl>
+<Point>
+<coordinates>139.613837908,35.160875608,0.000</coordinates>
+</Point>
+</Placemark>
+<Placemark>
+<styleUrl>#P2</styleUrl>
+<Point>
+<coordinates>139.613837507,35.160875632,0.000</coordinates>
+</Point>
+</Placemark>
+<Placemark>
+<styleUrl>#P2</styleUrl>
+<Point>
+<coordinates>139.613838177,35.160875723,0.000</coordinates>
+</Point>
+</Placemark>
+<Placemark>
+<styleUrl>#P2</styleUrl>
+<Point>
+<coordinates>139.613838112,35.160875609,0.000</coordinates>
+</Point>
+</Placemark>
+</Folder>
+<Placemark>
+<name>Reference Position</name>
+<styleUrl>#P0</styleUrl>
+<Point>
+<coordinates>139.624302130,35.132066140,0.000</coordinates>
+</Point>
+</Placemark>
+</Document>
+</kml>

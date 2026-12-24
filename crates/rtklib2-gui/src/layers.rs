@@ -1,6 +1,9 @@
 //! The rows of the left panel: the two positions of each receiver, each with its mark,
-//! its name and how much its points spread, and under "Layers" the open solution files,
-//! each with its name, its mark and the shares of its solution types.
+//! its name and how much its points spread, and under "Layers" the open files: a
+//! solution file with its name, its mark and the shares of its solution types, a KML
+//! file with a row for each of its boxes.
+
+mod kml_rows;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
@@ -8,24 +11,26 @@ use std::time::{Duration, Instant};
 use eframe::egui;
 use rtklib2_core::coord::{EcefPosition, ecef_to_geodetic};
 
+use self::kml_rows::Chosen;
 use crate::compare::horizontal_95;
 use crate::live_spp::{SppModel, SppState};
-use crate::open::{Files, OpenFile, Row};
+use crate::map::shapes::Shapes;
+use crate::open::{Files, OpenFile, OpenKml, Row};
 use crate::panels::distance_text;
 use crate::panels::plots::PlotFile;
 use crate::position::{Names, PositionState, States};
 use crate::receivers::ReceiverId;
 use crate::solution_file::{Heights, Places};
-use crate::track::{LIVE_POINTS_MAX, SolutionKind, Track, TrackOrigin, TrackPoint, TrackStore};
+use crate::track::{BLOCK_POINTS, SolutionKind, Track, TrackOrigin, TrackPoint, TrackStore};
 
 /// The heading of the list.
 const HEADING: &str = "Layers";
 
 /// Said while there is no track and no file.
-const EMPTY_TEXT: &str = "Open a solution file, or connect a receiver.";
+const EMPTY_TEXT: &str = "Open a file, or connect a receiver.";
 
 /// Said while there is no file, but a receiver with rows.
-const NO_FILE_TEXT: &str = "Open a solution file to see it here.";
+const NO_FILE_TEXT: &str = "Open a file to see it here.";
 
 /// The button that opens the dialog of the system.
 pub(crate) const OPEN_TEXT: &str = "Open files...";
@@ -266,7 +271,7 @@ fn polygon(
 pub(crate) struct RowTexts {
     /// The name of the row.
     pub(crate) name: &'static str,
-    /// The spread; `None` for fewer than two points.
+    /// The spread; `None` for fewer than two points and before it is calculated.
     pub(crate) number: Option<String>,
     /// The second line.
     pub(crate) note: Option<String>,
@@ -302,10 +307,13 @@ pub(crate) fn row_texts(track: &Track, spread: Option<f64>) -> RowTexts {
         .collect();
     lines.push(kinds.join(", "));
     if track.dropped() > 0 {
-        lines.push(format!(
-            "{} oldest points removed, limit {LIVE_POINTS_MAX} points",
-            track.dropped()
-        ));
+        let mut removed = format!("{} {DROPPED_NOTE}", track.dropped());
+        // Points leave in whole blocks. After its share has grown, a track holds
+        // fewer points than the limit, and the limit is not named.
+        if track.len() + BLOCK_POINTS > track.limit() {
+            removed += &format!(", limit {} points", track.limit());
+        }
+        lines.push(removed);
     }
     RowTexts {
         name,
@@ -368,7 +376,47 @@ pub(crate) struct Source<'a> {
     pub(crate) tracks: &'a TrackStore,
     /// The calculation of rtklib2 is on.
     pub(crate) calculating: bool,
+    /// A port of the receiver is open.
+    pub(crate) connected: bool,
     pub(crate) selected: bool,
+}
+
+/// One of the two positions of a receiver.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Position {
+    Raw,
+    Processed,
+}
+
+impl Position {
+    fn origin(self, id: ReceiverId) -> TrackOrigin {
+        match self {
+            Position::Raw => TrackOrigin::Raw(id),
+            Position::Processed => TrackOrigin::Processed(id),
+        }
+    }
+}
+
+/// How the box of a position of all receivers stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum AllBox {
+    Off,
+    /// Some rows are on and some are not.
+    Mixed,
+    On,
+}
+
+/// The two boxes of all receivers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct AllBoxes {
+    pub(crate) raw: AllBox,
+    pub(crate) processed: AllBox,
+    /// A receiver has its rows on the screen, so the boxes can do something.
+    pub(crate) rows: bool,
+    /// The connected receivers whose calculation a click on `processed` would start.
+    pub(crate) starts: usize,
+    /// A receiver that is not connected would get the calculation switched on.
+    pub(crate) later: bool,
 }
 
 /// The texts of the row of `origin`: of its `track` when there is one, and of what the
@@ -480,6 +528,9 @@ struct RowState {
 pub(crate) enum LayerAction {
     /// Show the track on the view Map.
     GoTo(TrackOrigin),
+    /// Show shapes of the KML file with this number on the view Map: those of the row at
+    /// this place below its name, or all that are on.
+    GoToKml(u64, Option<usize>),
     /// Start the calculation of rtklib2, as its box in the view of rtklib2 does.
     StartCalculation,
     /// Put [`place_to_copy`] of the track on the clipboard.
@@ -516,8 +567,17 @@ fn receiver_index(origin: TrackOrigin) -> Option<usize> {
 pub(crate) struct LayerList {
     /// One place for each origin of each receiver, see [`receiver_index`].
     spreads: Vec<Option<Spread>>,
+    /// The rows whose spread is due, each with the first frame that found it so.
+    waiting: BTreeMap<TrackOrigin, u64>,
+    /// The last frame that calculated a spread.
+    spread_frame: Option<u64>,
+    /// The row of each calculation, in order.
+    #[cfg(test)]
+    calculated: Vec<TrackOrigin>,
     /// Two rows for each receiver, and one for each file of the list.
     rows: Vec<(TrackOrigin, RowState)>,
+    /// The boxes of each open KML file, as [`kml_rows::start_boxes`] lays them out.
+    kml: BTreeMap<u64, Vec<bool>>,
     /// The receivers whose rows are on the screen, so their looks are taken.
     listed: BTreeSet<ReceiverId>,
     /// The states of the two positions of each receiver in this frame.
@@ -528,7 +588,12 @@ impl Default for LayerList {
     fn default() -> LayerList {
         let mut list = LayerList {
             spreads: vec![None; 2],
+            waiting: BTreeMap::new(),
+            spread_frame: None,
+            #[cfg(test)]
+            calculated: Vec::new(),
             rows: Vec::new(),
+            kml: BTreeMap::new(),
             listed: BTreeSet::new(),
             states: BTreeMap::new(),
         };
@@ -615,6 +680,11 @@ impl LayerList {
             TrackOrigin::File(number) => numbers.contains(&number),
             _ => true,
         });
+        self.kml.retain(|number, _| numbers.contains(number));
+        for open in files.kml_files() {
+            let boxes = || kml_rows::start_boxes(open.prepared());
+            self.kml.entry(open.number()).or_insert_with(boxes);
+        }
         for number in numbers {
             let origin = TrackOrigin::File(number);
             if self.state(origin).is_none() {
@@ -692,42 +762,149 @@ impl LayerList {
         found.map(|(_, state)| state)
     }
 
-    /// The spread of `track`. A sort of all points costs time, so a track that grows
-    /// while `connected` gets a new value only after [`SPREAD_PERIOD`] for each started
-    /// [`SPREAD_STEP_POINTS`] points, and a track with more than that many points gets
-    /// none while the user is `busy` with the pointer or the wheel. The first value
-    /// comes at once.
+    /// The spread that was calculated last for `track`; `None` for a base point.
+    fn spread_of(&self, track: &Track) -> Option<f64> {
+        let index = receiver_index(track.origin())?;
+        let spread = self.spreads.get(index).copied().flatten()?;
+        let kept = spread.id == track.id() && !is_base(track);
+        spread.value.filter(|_| kept)
+    }
+
+    /// True when the spread of `track` is to be calculated again. A sort of all points
+    /// costs time, so a track that grows while `connected` gets a new value only after
+    /// [`SPREAD_PERIOD`] for each started [`SPREAD_STEP_POINTS`] points, and a track
+    /// with more than that many points gets none while the user is `busy` with the
+    /// pointer or the wheel. The first value is due at once. A base point has no spread.
+    fn spread_is_due(&self, track: &Track, connected: bool, busy: bool, now: Instant) -> bool {
+        let Some(index) = receiver_index(track.origin()) else {
+            return false;
+        };
+        let old = self.spreads.get(index).copied().flatten();
+        !is_base(track)
+            && old.is_none_or(|old| {
+                let steps = track.len().div_ceil(SPREAD_STEP_POINTS) as u32;
+                old.id != track.id()
+                    || old.revision != track.revision()
+                        && !(busy && track.len() > SPREAD_STEP_POINTS)
+                        && (!connected
+                            || old.value.is_none()
+                            || now.saturating_duration_since(old.at) >= SPREAD_PERIOD * steps)
+            })
+    }
+
+    /// Calculates the spread of `track` when it is due, and gives it.
     fn spread(&mut self, track: &Track, connected: bool, busy: bool, now: Instant) -> Option<f64> {
         let index = receiver_index(track.origin())?;
         if index >= self.spreads.len() {
             self.spreads.resize(index + 1, None);
         }
-        let slot = &mut self.spreads[index];
         // A row of a base point has no spread, and base points never count in one.
         if is_base(track) {
-            *slot = None;
-            return None;
+            self.spreads[index] = None;
         }
-        let due = slot.is_none_or(|old| {
-            let steps = track.len().div_ceil(SPREAD_STEP_POINTS) as u32;
-            old.id != track.id()
-                || old.revision != track.revision()
-                    && !(busy && track.len() > SPREAD_STEP_POINTS)
-                    && (!connected
-                        || old.value.is_none()
-                        || now.saturating_duration_since(old.at) >= SPREAD_PERIOD * steps)
-        });
-        if due {
+        if self.spread_is_due(track, connected, busy, now) {
             let measured = track.points().filter(|point| !point.is_base());
             let points: Vec<[f64; 3]> = measured.map(TrackPoint::ecef).collect();
-            *slot = Some(Spread {
+            self.spreads[index] = Some(Spread {
                 value: horizontal_95(&points),
                 id: track.id(),
                 revision: track.revision(),
                 at: now,
             });
+            #[cfg(test)]
+            self.calculated.push(track.origin());
         }
-        slot.and_then(|spread| spread.value)
+        self.spread_of(track)
+    }
+
+    /// The boxes of all receivers; `None` with one receiver. A box stands for the rows
+    /// that are on the screen.
+    pub(crate) fn all_boxes(&self, sources: &[Source<'_>]) -> Option<AllBoxes> {
+        if sources.len() < 2 {
+            return None;
+        }
+        let listed: Vec<&Source<'_>> = sources
+            .iter()
+            .filter(|source| self.listed.contains(&source.id))
+            .collect();
+        let of = |position: Position| {
+            let on = listed.iter().filter(|source| {
+                let state = self.state(position.origin(source.id));
+                let off = position == Position::Processed && !source.calculating;
+                state.is_some_and(|state| state.shown) && !off
+            });
+            match on.count() {
+                0 => AllBox::Off,
+                all if all == listed.len() => AllBox::On,
+                _ => AllBox::Mixed,
+            }
+        };
+        let starts = listed
+            .iter()
+            .filter(|source| source.connected && !source.calculating);
+        Some(AllBoxes {
+            raw: of(Position::Raw),
+            processed: of(Position::Processed),
+            rows: !listed.is_empty(),
+            starts: starts.count(),
+            later: listed
+                .iter()
+                .any(|source| !source.connected && !source.calculating),
+        })
+    }
+
+    /// Shows or hides the rows of `position` of every receiver on the screen. Returns
+    /// the receivers whose calculation is to start.
+    pub(crate) fn set_all(&mut self, position: Position, on: bool) -> Vec<ReceiverId> {
+        let listed: Vec<ReceiverId> = self.listed.iter().copied().collect();
+        for &id in &listed {
+            if let Some(state) = self.state_mut(position.origin(id)) {
+                state.shown = on;
+            }
+        }
+        if on && position == Position::Processed {
+            listed
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// Calculates at most one spread in the frame `frame`: of the rows that are due, the
+    /// one that waits longest. `stores`: the tracks of each receiver, each with whether
+    /// it is connected. True when another row still waits for its turn.
+    pub(crate) fn update_spreads<'a>(
+        &mut self,
+        stores: impl Iterator<Item = (&'a TrackStore, bool)>,
+        busy: bool,
+        now: Instant,
+        frame: u64,
+    ) -> bool {
+        let mut due = Vec::new();
+        for (store, connected) in stores {
+            for track in store.tracks() {
+                let origin = track.origin();
+                if is_base(track) {
+                    // Calculates nothing and takes the old number away.
+                    self.spread(track, connected, busy, now);
+                }
+                if self.spread_is_due(track, connected, busy, now) {
+                    let since = *self.waiting.entry(origin).or_insert(frame);
+                    due.push((since, origin, track, connected));
+                }
+            }
+        }
+        self.waiting
+            .retain(|origin, _| due.iter().any(|one| one.1 == *origin));
+        // A frame that is drawn twice calculates once.
+        if self.spread_frame != Some(frame)
+            && let Some(&(_, origin, track, connected)) =
+                due.iter().min_by_key(|one| (one.0, one.1))
+        {
+            self.spread_frame = Some(frame);
+            self.spread(track, connected, busy, now);
+            self.waiting.remove(&origin);
+        }
+        !self.waiting.is_empty()
     }
 
     /// [`LayerList::shown_all`] with the first receiver alone, which is selected.
@@ -746,6 +923,7 @@ impl LayerList {
             names: &NAMES,
             tracks,
             calculating,
+            connected: true,
             selected: true,
         };
         self.shown_all(&[first], files, dark)
@@ -838,7 +1016,14 @@ impl LayerList {
                 // only hides: the calculation goes on.
                 return (on && off).then_some(LayerAction::StartCalculation);
             }
-            RowChange::GoTo => return Some(LayerAction::GoTo(origin)),
+            RowChange::GoTo => {
+                return Some(match origin {
+                    TrackOrigin::File(number) if self.kml.contains_key(&number) => {
+                        LayerAction::GoToKml(number, None)
+                    }
+                    _ => LayerAction::GoTo(origin),
+                });
+            }
             RowChange::Copy => return Some(LayerAction::Copy(origin)),
             RowChange::Colour(slot) => {
                 // A look that is in use changes places with the first row that has it.
@@ -906,6 +1091,7 @@ impl LayerList {
             off,
             has_point: false,
             file: false,
+            kml: false,
             first: place == Some(0),
             last: place.is_some_and(|place| place + 1 == group.len()),
         })
@@ -919,16 +1105,10 @@ impl LayerList {
         id: ReceiverId,
         tracks: &TrackStore,
         state: ListState<'_>,
-        now: Instant,
     ) -> Option<LayerAction> {
         if !(state.listed || state.connected || !tracks.tracks().is_empty()) {
             return None;
         }
-        let busy = ui.input(|i| {
-            i.pointer.any_down()
-                || i.smooth_scroll_delta() != egui::Vec2::ZERO
-                || i.zoom_delta() != 1.0
-        });
         let dark = ui.visuals().dark_mode;
         let group = self.group(TrackOrigin::Raw(id));
         let order: Vec<TrackOrigin> = group.iter().map(|&i| self.rows[i].0).collect();
@@ -936,12 +1116,7 @@ impl LayerList {
         let mut change = None;
         for origin in order {
             let track = tracks.tracks().iter().find(|t| t.origin() == origin);
-            if track.is_none()
-                && let Some(slot) = receiver_index(origin).and_then(|i| self.spreads.get_mut(i))
-            {
-                *slot = None;
-            }
-            let spread = track.and_then(|t| self.spread(t, state.connected, busy, now));
+            let spread = track.and_then(|t| self.spread_of(t));
             let Some(mut look) = self.row_look(origin, state.off(origin), dark) else {
                 continue;
             };
@@ -995,7 +1170,14 @@ impl LayerList {
                 continue;
             };
             look.file = true;
-            let chosen = ui.push_id(origin, |ui| file_row(ui, files, number, &mut look));
+            let chosen = ui.push_id(origin, |ui| match files.kml_file(number) {
+                Some(open) => {
+                    let (chosen, action) = self.kml_rows(ui, open, &mut look);
+                    asked = action.or(asked);
+                    chosen
+                }
+                None => file_row(ui, files, number, &mut look),
+            });
             if let Some(chosen) = chosen.inner {
                 change = Some((origin, chosen));
             }
@@ -1005,6 +1187,99 @@ impl LayerList {
         }
         asked
     }
+}
+
+impl LayerList {
+    /// Draws the rows of a KML file and does what its boxes ask. Returns what is left
+    /// for the list: a change of the file, and a place to show.
+    fn kml_rows(
+        &mut self,
+        ui: &mut egui::Ui,
+        open: &OpenKml,
+        look: &mut RowLook,
+    ) -> (Option<RowChange>, Option<LayerAction>) {
+        let number = open.number();
+        let Some(boxes) = self.kml.get_mut(&number) else {
+            return (None, None);
+        };
+        look.kml = true;
+        // A box of a kind that the file does not hold has no shape to go to.
+        look.has_point = (0..boxes.len())
+            .filter(|&at| boxes[at])
+            .flat_map(|at| kml_rows::shapes_of(open.prepared(), at))
+            .any(|shapes| shapes.corners().is_some());
+        match kml_rows::show(ui, open, boxes, look) {
+            Some(Chosen::File(change)) => (Some(change), None),
+            Some(Chosen::Boxes(which, on)) => {
+                which.into_iter().for_each(|at| boxes[at] = on);
+                (None, None)
+            }
+            Some(Chosen::GoTo(row)) => (None, Some(LayerAction::GoToKml(number, Some(row)))),
+            None => (None, None),
+        }
+    }
+
+    /// The open KML files whose box is on, in the order of the list, each with the
+    /// shapes of its boxes that are on.
+    pub(crate) fn kml_shown<'a>(&self, files: &'a Files) -> Vec<KmlShown<'a>> {
+        self.rows
+            .iter()
+            .filter_map(|&(origin, state)| {
+                let TrackOrigin::File(number) = origin else {
+                    return None;
+                };
+                let open = files.kml_file(number).filter(|_| state.shown)?;
+                let boxes = self.kml.get(&number)?;
+                let on = (0..boxes.len()).filter(|&at| boxes[at]);
+                let parts = on.flat_map(|at| kml_rows::shapes_of(open.prepared(), at));
+                Some(KmlShown {
+                    number,
+                    name: open.name(),
+                    boxes: boxes.clone(),
+                    parts: parts.collect(),
+                })
+            })
+            .collect()
+    }
+
+    /// The corners around what [`LayerAction::GoToKml`] shows; `None` when no box of
+    /// it is on.
+    pub(crate) fn kml_corners(
+        &self,
+        files: &Files,
+        number: u64,
+        row: Option<usize>,
+    ) -> Option<[[f64; 3]; 2]> {
+        let prepared = files.kml_file(number)?.prepared();
+        let boxes = self.kml.get(&number)?;
+        let which = match row {
+            Some(row) => kml_rows::rows(prepared, boxes).into_iter().nth(row)?.boxes,
+            None => (0..boxes.len()).collect(),
+        };
+        let on = which.into_iter().filter(|&at| boxes[at]);
+        let shapes = on.flat_map(|at| kml_rows::shapes_of(prepared, at));
+        around(shapes.filter_map(Shapes::corners))
+    }
+}
+
+/// The corners around all of `corners`.
+pub(crate) fn around(corners: impl Iterator<Item = [[f64; 3]; 2]>) -> Option<[[f64; 3]; 2]> {
+    corners.reduce(|[low, high], [a, b]| {
+        [
+            std::array::from_fn(|i| low[i].min(a[i])),
+            std::array::from_fn(|i| high[i].max(b[i])),
+        ]
+    })
+}
+
+/// What the map shows of one KML file.
+pub(crate) struct KmlShown<'a> {
+    pub(crate) number: u64,
+    pub(crate) name: &'a str,
+    /// The state of each box of the file.
+    pub(crate) boxes: Vec<bool>,
+    /// The shapes of the boxes that are on: groups in their order, then tracks.
+    pub(crate) parts: Vec<&'a Shapes>,
 }
 
 /// The heading of the list with the button that opens files, and below it what is said
@@ -1105,6 +1380,8 @@ fn file_row(
             })
             .inner
         }
+        // The list draws these rows itself.
+        Row::Kml(_) => None,
         Row::Failed { name, text, .. } => {
             name_line(ui, name, false);
             ui.add(egui::Label::new(egui::RichText::new(text).small()).selectable(false));
@@ -1180,6 +1457,8 @@ struct RowLook {
     off: bool,
     /// The row of a file.
     file: bool,
+    /// The row of a KML file: it has no mark and no colour of its own.
+    kml: bool,
     first: bool,
     last: bool,
 }
@@ -1205,6 +1484,9 @@ fn box_and_mark(ui: &mut egui::Ui, name: &str, look: &RowLook, change: &mut Opti
     };
     let spoken = format!("Show {name}");
     tick.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, on, &spoken));
+    if look.kml {
+        return;
+    }
     let size = egui::Vec2::splat(2.0 * MARK_RADIUS);
     let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
     paint_mark(
@@ -1261,7 +1543,7 @@ fn row_menu(ui: &mut egui::Ui, name: &str, look: &RowLook) -> Option<RowChange> 
             clicked
         };
         let go_to = ui.add_enabled(look.on && look.has_point, egui::Button::new("Go to"));
-        let go_to = if look.file && !look.has_point {
+        let go_to = if look.file && !look.kml && !look.has_point {
             go_to.on_disabled_hover_text(NO_PLACE_HOVER)
         } else {
             go_to
@@ -1273,14 +1555,16 @@ fn row_menu(ui: &mut egui::Ui, name: &str, look: &RowLook) -> Option<RowChange> 
         if !look.file && item(ui, look.has_point && !look.off, "Copy latitude, longitude") {
             change = Some(RowChange::Copy);
         }
-        ui.menu_button("Colour", |ui| {
-            for (slot, choice) in SLOTS.iter().enumerate() {
-                if ui.radio(Some(slot) == look.slot, choice.name).clicked() {
-                    change = Some(RowChange::Colour(slot));
-                    ui.close();
+        if !look.kml {
+            ui.menu_button("Colour", |ui| {
+                for (slot, choice) in SLOTS.iter().enumerate() {
+                    if ui.radio(Some(slot) == look.slot, choice.name).clicked() {
+                        change = Some(RowChange::Colour(slot));
+                        ui.close();
+                    }
                 }
-            }
-        });
+            });
+        }
         if item(ui, !look.first, "Move up") {
             change = Some(RowChange::Up);
         }
@@ -1300,6 +1584,7 @@ fn row_menu(ui: &mut egui::Ui, name: &str, look: &RowLook) -> Option<RowChange> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::track::LIVE_POINTS_MAX;
     use rtklib2_core::consts::RE_WGS84;
     use rtklib2_core::time::Time;
 
@@ -1357,6 +1642,27 @@ mod tests {
             texts.hover,
             "999745 points\nfloat 999745\n256 oldest points removed, limit 1000000 points"
         );
+    }
+
+    // 3,000 points and then room for 1,000: eight blocks of 256 leave. When the room
+    // grows again, the track holds far fewer points than its limit.
+    #[test]
+    fn the_hover_text_names_the_limit_only_while_it_holds_the_track_back() {
+        let mut store = TrackStore::default();
+        for _ in 0..3_000 {
+            push(&mut store, 0.0, SolutionKind::Float, None);
+        }
+        store.limit_to(1_000);
+        let removed = |store: &TrackStore| {
+            let hover = texts_of(store).hover;
+            hover.lines().last().expect("lines").to_owned()
+        };
+        assert_eq!(
+            removed(&store),
+            "2048 oldest points removed, limit 1000 points"
+        );
+        store.limit_to(1_000_000);
+        assert_eq!(removed(&store), "2048 oldest points removed");
     }
 
     /// A state with a port open and the calculation on.
@@ -1497,6 +1803,50 @@ mod tests {
             Some("reason in view rtklib2".to_owned()),
         );
         assert_eq!(row(&spp, None, None), stopped);
+    }
+
+    // Sixteen rows are due at once: each frame calculates one, and each row once. Then
+    // the row that became due first goes first.
+    #[test]
+    fn one_frame_calculates_one_spread_and_the_longest_wait_goes_first() {
+        let now = Instant::now();
+        let mut list = LayerList::default();
+        let mut stores: Vec<TrackStore> = (0..8).map(|_| TrackStore::default()).collect();
+        let mut receivers = crate::receivers::Receivers::new();
+        while receivers.len() < 8 {
+            receivers.add_selected();
+        }
+        let ids: Vec<ReceiverId> = receivers.iter().map(|one| one.id()).collect();
+        let add = |store: &mut TrackStore, origin| {
+            let made = TrackPoint::new(None, [RE_WGS84, 1.0, 0.0], SolutionKind::Single);
+            store.push(origin, made, now);
+        };
+        for (store, &id) in stores.iter_mut().zip(&ids) {
+            add(store, TrackOrigin::Raw(id));
+            add(store, TrackOrigin::Processed(id));
+        }
+        let frame = |list: &mut LayerList, stores: &[TrackStore], number| {
+            let all = stores.iter().map(|store| (store, false));
+            list.update_spreads(all, false, now, number)
+        };
+        for number in 1..=16 {
+            let more = frame(&mut list, &stores, number);
+            assert_eq!(list.calculated.len(), number as usize);
+            assert_eq!(more, number < 16, "{number}");
+            // The same frame again calculates nothing.
+            frame(&mut list, &stores, number);
+            assert_eq!(list.calculated.len(), number as usize);
+        }
+        let done: BTreeSet<TrackOrigin> = list.calculated.iter().copied().collect();
+        assert_eq!(done.len(), 16);
+        // The last raw row grows first, then the first one.
+        add(&mut stores[7], TrackOrigin::Raw(ids[7]));
+        add(&mut stores[6], TrackOrigin::Raw(ids[6]));
+        frame(&mut list, &stores, 17);
+        assert_eq!(list.calculated.last(), Some(&TrackOrigin::Raw(ids[6])));
+        add(&mut stores[0], TrackOrigin::Raw(ids[0]));
+        frame(&mut list, &stores, 18);
+        assert_eq!(list.calculated.last(), Some(&TrackOrigin::Raw(ids[7])));
     }
 
     /// The spread that the list shows `ms` after `base`.
