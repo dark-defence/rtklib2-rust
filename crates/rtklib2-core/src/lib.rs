@@ -56,11 +56,11 @@
 //! Use [`time`] and [`coord`] for time scales and coordinate values, [`sat`], [`signal`]
 //! and [`obs`] for measurements, then [`ephemeris::Navigation`] for broadcast records.
 //! [`spp::Spp::solve`] computes Single. [`rtk`] has a runnable Single and Float example.
-//! [`antenna`] corrects ranges for the antenna of a receiver. [`atmos`] supplies
-//! atmosphere models. [`geometry`] gives range, look angles and DOP.
+//! [`atmos`] supplies atmosphere models. [`geometry`] gives range, look angles and DOP.
 //! [`lambda`] solves the integer least squares step of carrier phase ambiguities.
 //! [`consts`] defines physical constants. [`Error`] describes failed inputs and solves.
 //! Values retain their source frame and epoch. Caller must supply compatible data.
+//! [`antenna`] corrects ranges for the antenna of a receiver.
 //!
 #![doc(html_root_url = "https://docs.rs/rtklib2-core/0.1.1")]
 #![forbid(unsafe_code)]
