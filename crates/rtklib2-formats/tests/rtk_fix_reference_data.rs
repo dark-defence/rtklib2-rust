@@ -7,7 +7,10 @@
 
 mod common;
 
-use common::{conf_entries, parse_pos_lines, parse_stat, read_original_run_file, soundness_counts};
+use common::{
+    conf_entries, parse_pos_lines, parse_stat, read_original_run_file, read_rtk_run_file,
+    soundness_counts,
+};
 
 /// The 14 keys that each option file has after `pos2-bdsarmode`, with the default values of
 /// the C program (section 38, part (a)).
@@ -407,4 +410,39 @@ fn status_files_have_the_fix_flags_of_section_38() {
         let negative = satellites.iter().filter(|s| s.lock < 0).count();
         assert_eq!(negative, negative_locks, "{name} negative lock");
     }
+}
+
+/// The files of the run `multi_ar_slip` of section 53: the option file is that of
+/// `multi_ar_glo` with two values changed, the solution files have 118 fixed and 2 float
+/// lines and no unsound one, and the extract of the status file has 818 rows with a channel
+/// bias, of them 48 of GLONASS with the bit of a cycle slip and 770 without it.
+#[test]
+fn files_of_the_run_with_slips_are_those_of_section_53() {
+    let mut expected = conf_entries(&read_original_run_file("multi_ar_glo", ".conf"));
+    for (key, value) in [("pos2-arfilter", "on"), ("pos2-slipthres", "0.006")] {
+        let entry = expected.iter_mut().find(|(held, _)| held == key);
+        entry.expect("a key").1 = value.to_string();
+    }
+    let entries = conf_entries(&read_original_run_file("multi_ar_slip", ".conf"));
+    assert_eq!(entries, expected);
+    let unchanged = read_original_run_file("multi_ar_slip", ".pos");
+    for text in [unchanged, read_rtk_run_file("multi_ar_slip", ".pos")] {
+        let lines = parse_pos_lines(&text);
+        let count = |q| lines.iter().filter(|line| line.q == q).count();
+        assert_eq!((count(1), count(2), lines.len()), (118, 2, 120));
+        assert_eq!(soundness_counts(&lines), [0, 0]);
+    }
+    let extract = read_original_run_file("multi_ar_slip", "_icbias.txt");
+    let mut counts = [0_usize; 2];
+    for line in extract.lines() {
+        let fields: Vec<&str> = line.split(',').collect();
+        let [_time, satellite, _frequency, slip, bias] = fields[..] else {
+            panic!("{line:?}")
+        };
+        assert_ne!(bias.parse::<f64>().expect("a bias"), 0.0, "{line:?}");
+        let slipped = slip.parse::<u8>().expect("slip flags") & 1 != 0;
+        assert!(!slipped || satellite.starts_with('R'), "{line:?}");
+        counts[usize::from(slipped)] += 1;
+    }
+    assert_eq!(counts, [770, 48]);
 }

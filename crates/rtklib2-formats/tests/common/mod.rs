@@ -2221,6 +2221,10 @@ pub const RTK_FIX_RUNS: [&str; 13] = [
 /// dynamics on and 30 s between the epochs. It has no trace and no status file.
 pub const RTK_DYNAMICS_RUN: &str = "multi_ar_dyn";
 
+/// Bound of the channel bias of a status file (cycles): one print step of the `%.5f` of the
+/// C program.
+pub const STAT_CHANNEL_BIAS_BOUND: f64 = 1e-5;
+
 /// Bound of the printed ratio: one print step of `%6.1f` of the `.pos` file plus 1e-9.
 pub const RTK_RATIO_BOUND: f64 = 0.1 + 1e-9;
 
@@ -2359,6 +2363,9 @@ pub fn parse_fix_trace_extract(text: &str) -> Vec<FixTraceEpoch> {
             epoch.messages.push(message.to_string());
         } else if line == "3 holdamb :" {
             epoch.held = true;
+        } else if let Some(message) = list("3 holdamb: ") {
+            // too few pairs: the message is a trace line, kept with the other messages
+            epoch.messages.push(message.to_string());
         } else if line.starts_with("3 udbias : obs outage counter overflow") {
             epoch.outages += 1;
         } else if line.starts_with("3 Fix and hold complete") {

@@ -14,8 +14,8 @@ mod rtk_harness;
 
 use common::{
     DEVIATION_BOUND, FixTraceEpoch, Largest, POSITION_BOUND, PosLine, RTK_DYNAMICS_RUN,
-    RTK_FIX_RUNS, RTK_RATIO_BOUND, STAT_VARIANCE_BOUND, assert_pos_values, conf_entries,
-    conf_value, parse_fix_trace_extract, parse_pos_lines, parse_stat, print_largest,
+    RTK_FIX_RUNS, RTK_RATIO_BOUND, STAT_CHANNEL_BIAS_BOUND, STAT_VARIANCE_BOUND, assert_pos_values,
+    conf_entries, conf_value, parse_fix_trace_extract, parse_pos_lines, parse_stat, print_largest,
     read_original_run_file, read_rtk_run_file, satellite_of_c_number, soundness_counts,
     vector_errors,
 };
@@ -223,6 +223,101 @@ fn check_holds(name: &str, wanted: (usize, usize)) {
 fn gps_ar_hold_agrees_with_the_stored_c_run() {
     check_stored_run("gps_ar_hold", 115, 111, [111, 0, 0, 0, 0, 0]);
     check_holds("gps_ar_hold", (92, 0));
+}
+
+#[test]
+fn multi_ar_hold_agrees_with_the_stored_c_run() {
+    check_stored_run("multi_ar_hold", 120, 118, [136, 0, 34, 0, 0, 18]);
+    check_holds("multi_ar_hold", (78, 21));
+}
+
+#[test]
+fn multi_ar_glo_agrees_with_the_stored_c_run() {
+    check_stored_run("multi_ar_glo", 120, 97, [134, 0, 0, 21, 16, 37]);
+    check_holds("multi_ar_glo", (22, 0));
+}
+
+/// The run `multi_ar_slip` of section 53 stores no trace: its lines, and the counts of its
+/// searches and holds against those of the trace of the C program.
+#[test]
+fn multi_ar_slip_agrees_with_the_stored_c_run() {
+    check_run("multi_ar_slip", 120, 118);
+    check_holds("multi_ar_slip", (99, 0));
+    let run = read_rtk_run("multi_ar_slip");
+    let mut rtk = Rtk::new(pair_options(&run)).expect("valid options");
+    let (mut searches, mut failed, mut delayed) = (0, 0, 0);
+    for (index, epoch) in run.rover.iter().enumerate() {
+        let _ = rtk.solve(epoch, &run.engine_base(index), &run.base_position, &run.nav);
+        searches += rtk.ambiguity_attempts().len();
+        for event in rtk.events() {
+            match event {
+                RtkEvent::AmbiguityValidationFailed { .. } => failed += 1,
+                RtkEvent::AmbiguityDelayed { .. } => delayed += 1,
+                _ => {}
+            }
+        }
+    }
+    assert_eq!((searches, failed, delayed), (204, 86, 450));
+}
+
+/// The channel bias of each satellite and frequency of each epoch of the run `multi_ar_slip`
+/// against the extract of the status file of the C program: the same rows that are not 0,
+/// each within `STAT_CHANNEL_BIAS_BOUND`.
+#[test]
+fn multi_ar_slip_has_the_channel_biases_of_the_c_program() {
+    let run = read_rtk_run("multi_ar_slip");
+    let extract = read_original_run_file("multi_ar_slip", "_icbias.txt");
+    let mut wanted = extract.lines().map(|line| {
+        let fields: Vec<&str> = line.split(',').collect();
+        let [time, satellite, frequency, slip, bias] = fields[..] else {
+            panic!("{line:?}")
+        };
+        let number = |text: &str| text.parse::<f64>().expect("a number");
+        (
+            (
+                time.to_string(),
+                satellite.to_string(),
+                frequency.to_string(),
+            ),
+            (slip.parse::<u8>().expect("slip flags"), number(bias)),
+        )
+    });
+    let mut rtk = Rtk::new(pair_options(&run)).expect("valid options");
+    let (mut rows, mut slipped, mut largest) = (0, 0, 0.0_f64);
+    for (index, epoch) in run.rover.iter().enumerate() {
+        let base = run.engine_base(index);
+        let Ok(solution) = rtk.solve(epoch, &base, &run.base_position, &run.nav) else {
+            continue;
+        };
+        let time = format!("{:.3}", solution.time.to_gps_week().1);
+        for view in rtk.satellites().iter().filter(|view| view.spp_valid) {
+            for (f, status) in view.frequencies.iter().enumerate() {
+                // the C program prints 5 decimals: a smaller value is a 0 there
+                let bias = status.channel_bias.unwrap_or(0.0);
+                if bias.abs() < 0.5e-5 {
+                    continue;
+                }
+                let key = (
+                    time.clone(),
+                    view.satellite.to_string(),
+                    (f + 1).to_string(),
+                );
+                let (c_key, (slip, c)) = wanted.next().expect("a row");
+                assert_eq!(key, c_key, "row {rows}");
+                assert_eq!(status.slip, slip, "{key:?}");
+                largest = largest.max((bias - c).abs());
+                assert!(
+                    (bias - c).abs() <= STAT_CHANNEL_BIAS_BOUND,
+                    "{key:?}: {bias}, {c}"
+                );
+                rows += 1;
+                slipped += usize::from(slip & 1 != 0);
+            }
+        }
+    }
+    println!("multi_ar_slip: largest channel bias difference {largest:.1e} cycles");
+    assert_eq!(wanted.next(), None);
+    assert_eq!((rows, slipped), (818, 48));
 }
 
 #[test]

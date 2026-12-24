@@ -18,10 +18,10 @@ use crate::common::{
     NANO, POSITION_BOUND, PointErrorMessage, PosLine, RTK_DYNAMICS_RUN, RTK_FIX_RUNS,
     RTK_OPTION_RUNS, RTK_RUNS, RtkMessage, RtkTraceEpoch, RtkTraceLine, SNR_MASK_KEYS,
     STAT_ACCELERATION_BOUND, STAT_ANGLE_BOUND, STAT_ATMOSPHERE_BOUND, STAT_BIAS_BOUND,
-    STAT_CLOCK_BOUND, STAT_POSITION_BOUND, STAT_RESIDUAL_BOUND, STAT_VELOCITY_BOUND,
-    STORED_OUTPUT_HOST, StatEpoch, TRACE_DOPPLER_BOUND, TRACE_INTERVAL_BOUND, TRACE_RESIDUAL_BOUND,
-    TRACE_STATE_BOUND, TRACE_VARIANCE_BOUND, conf_entries, conf_value, read_rtk_run_file,
-    satellite_lists, satellite_of_c_number, snr_mask_row, testdata,
+    STAT_CHANNEL_BIAS_BOUND, STAT_CLOCK_BOUND, STAT_POSITION_BOUND, STAT_RESIDUAL_BOUND,
+    STAT_VELOCITY_BOUND, STORED_OUTPUT_HOST, StatEpoch, TRACE_DOPPLER_BOUND, TRACE_INTERVAL_BOUND,
+    TRACE_RESIDUAL_BOUND, TRACE_STATE_BOUND, TRACE_VARIANCE_BOUND, conf_entries, conf_value,
+    read_rtk_run_file, satellite_lists, satellite_of_c_number, snr_mask_row, testdata,
 };
 use rtklib2_core::Error;
 use rtklib2_core::coord::{covariance_to_ecef, ecef_to_enu, ecef_to_geodetic, geodetic_to_ecef};
@@ -672,7 +672,14 @@ pub fn assert_status_views(
             AmbiguityUse::Held => 3,
             other => panic!("{}: {other:?}", what("fix")),
         };
-        assert_eq!((fix, c.icbias), (c.fix, 0.0), "{}", what("fix and icbias"));
+        assert_eq!(fix, c.fix, "{}", what("fix"));
+        let bias = status.channel_bias.unwrap_or(0.0);
+        let difference = (bias - c.icbias).abs();
+        assert!(
+            difference <= STAT_CHANNEL_BIAS_BOUND,
+            "{}: {bias}",
+            what("icbias")
+        );
         // f: the numbers
         let angle = |value: Option<f64>| value.expect("an angle").to_degrees();
         assert_within(
