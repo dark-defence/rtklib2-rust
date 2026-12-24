@@ -101,6 +101,21 @@ const DOT_CELL_PT: f32 = 2.0;
 /// `untested`).
 const DOTS_MAX: usize = 20_000;
 
+/// The most names of places in one view.
+const NAMES_MAX: usize = 200;
+
+/// The colour of the program over a dark and over a light map.
+const OWN_DARK: Color32 = Color32::from_rgb(0xe3, 0xcb, 0x6e);
+const OWN_LIGHT: Color32 = Color32::from_rgb(0x8a, 0x6a, 0x00);
+
+/// The opacity of an area in the colour of the program.
+const OWN_AREA_ALPHA: u8 = 18;
+
+/// The opacity of the edge around lines and dots, black over a dark map and white over
+/// a light one.
+const EDGE_DARK_ALPHA: u8 = 217;
+const EDGE_LIGHT_ALPHA: u8 = 230;
+
 /// A KML file, ready to draw.
 pub(crate) struct Prepared {
     /// The groups of the file, in its order.
@@ -395,9 +410,35 @@ pub(crate) struct Colours {
     pub(crate) edge: Color32,
 }
 
+impl Colours {
+    /// The colours over a map that looks dark, such as a satellite picture, or light.
+    pub(crate) fn of(dark: bool) -> Colours {
+        let (own, edge) = if dark {
+            (OWN_DARK, Color32::from_black_alpha(EDGE_DARK_ALPHA))
+        } else {
+            (OWN_LIGHT, Color32::from_white_alpha(EDGE_LIGHT_ALPHA))
+        };
+        let [r, g, b, _] = own.to_array();
+        Colours {
+            own,
+            own_area: Color32::from_rgba_unmultiplied(r, g, b, OWN_AREA_ALPHA),
+            edge,
+        }
+    }
+}
+
 /// A set of shapes that a view draws.
 pub(crate) struct Wanted<'a> {
     pub(crate) shapes: &'a Shapes,
+    /// Whether the names of its places are wanted.
+    pub(crate) named: bool,
+}
+
+/// The name of a place whose dot the view shows.
+pub(crate) struct Name {
+    /// Where the dot is.
+    pub(crate) at: Pos2,
+    pub(crate) text: Arc<str>,
 }
 
 /// The egui shapes of one view. The areas lie under the lines.
@@ -410,6 +451,8 @@ pub(crate) struct Drawing {
     /// The lines and areas that are too much for the view: a small dot stands for one
     /// that is left out, and an area whose fill is too much keeps its outline.
     pub(crate) missing: usize,
+    /// The first names of the places that are dots, in the order of the sets.
+    pub(crate) names: Vec<Name>,
 }
 
 /// What `make` gives for each shape, with its size on screen, in their order, and the
@@ -441,27 +484,28 @@ fn within_limit<'a, T>(
 }
 
 #[derive(Clone, Copy)]
-struct Dot {
+struct Dot<'a> {
     at: Pos2,
     colour: Color32,
+    name: Option<&'a Arc<str>>,
 }
 
 /// The dots of a view: the first one of each cell and colour, in the order in which they
 /// come. A cell is doubled as often as it takes to stay at [`DOTS_MAX`].
-struct Cells {
+struct Cells<'a> {
     size: f32,
     seen: HashSet<(i32, i32, Color32)>,
-    kept: Vec<Dot>,
+    kept: Vec<Dot<'a>>,
 }
 
 /// The cell of side `size` and the colour of a dot.
-fn cell_of(dot: &Dot, size: f32) -> (i32, i32, Color32) {
+fn cell_of(dot: &Dot<'_>, size: f32) -> (i32, i32, Color32) {
     let at = |v: f32| (v / size).floor() as i32;
     (at(dot.at.x), at(dot.at.y), dot.colour)
 }
 
-impl Cells {
-    fn new() -> Cells {
+impl<'a> Cells<'a> {
+    fn new() -> Cells<'a> {
         Cells {
             size: DOT_CELL_PT,
             seen: HashSet::new(),
@@ -469,7 +513,7 @@ impl Cells {
         }
     }
 
-    fn add(&mut self, dot: Dot) {
+    fn add(&mut self, dot: Dot<'a>) {
         if !self.seen.insert(cell_of(&dot, self.size)) {
             return;
         }
@@ -486,13 +530,19 @@ impl Cells {
 
     /// Adds the dot of the point on the ground when the view shows it, or is so near to
     /// it that the dot reaches in.
-    fn add_at(&mut self, projection: &Projection, p: [f64; 3], colour: Color32) {
+    fn add_at(
+        &mut self,
+        projection: &Projection,
+        p: [f64; 3],
+        colour: Color32,
+        name: Option<&'a Arc<str>>,
+    ) {
         if colour.a() == 0 || projection.horizon(p) <= 0.0 {
             return;
         }
         let near = projection.rect().expand(DOT_EDGE_RADIUS_PT);
         if let Some(at) = projection.to_screen(p).filter(|&at| near.contains(at)) {
-            self.add(Dot { at, colour });
+            self.add(Dot { at, colour, name });
         }
     }
 }
@@ -507,7 +557,7 @@ struct DotLook {
 
 /// Adds the dots to `out`: circles, or one mesh of squares for many. All edges lie
 /// under all dots.
-fn push_dots(out: &mut Vec<Shape>, dots: &[Dot], look: DotLook) {
+fn push_dots(out: &mut Vec<Shape>, dots: &[Dot<'_>], look: DotLook) {
     if dots.len() <= DOT_CIRCLES_MAX {
         if let Some((radius, _, colour)) = look.edge {
             out.extend(
@@ -520,7 +570,7 @@ fn push_dots(out: &mut Vec<Shape>, dots: &[Dot], look: DotLook) {
         return;
     }
     let mut mesh = Mesh::default();
-    let mut square = |dot: &Dot, side: f32, colour: Color32| {
+    let mut square = |dot: &Dot<'_>, side: f32, colour: Color32| {
         mesh.add_colored_rect(Rect::from_center_size(dot.at, Vec2::splat(side)), colour);
     };
     if let Some((_, side, colour)) = look.edge {
@@ -655,17 +705,21 @@ fn sort_out<'a>(
     projection: &Projection,
     wanted: &[Wanted<'a>],
     colours: Colours,
-    places: &mut Cells,
-    small: &mut Cells,
+    places: &mut Cells<'a>,
+    small: &mut Cells<'a>,
 ) -> Large<'a> {
     let mut large = Large::default();
-    for item in wanted.iter().flat_map(|wanted| &wanted.shapes.items) {
+    let items = wanted
+        .iter()
+        .flat_map(|w| w.shapes.items.iter().map(|item| (item, w.named)));
+    for (item, named) in items {
         if !projection.shows(item.ball.middle, item.ball.radius_m) {
             continue;
         }
         let (mark, into) = match &item.form {
             Form::Dot(p) => {
-                places.add_at(projection, *p, color(item.look.icon, colours.own));
+                let name = item.name.as_ref().filter(|_| named);
+                places.add_at(projection, *p, color(item.look.icon, colours.own), name);
                 continue;
             }
             Form::Line(_) => (color(item.look.line, colours.own), &mut large.lines),
@@ -679,7 +733,7 @@ fn sort_out<'a>(
         }
         let size = size_on_screen(projection, &item.ball);
         if size < SMALL_PT {
-            small.add_at(projection, ground_under(&item.ball), mark);
+            small.add_at(projection, ground_under(&item.ball), mark, None);
             continue;
         }
         into.push((item, size));
@@ -687,7 +741,7 @@ fn sort_out<'a>(
         if let Form::Line(parts) = &item.form {
             for part in parts {
                 if let [p] = part.as_slice() {
-                    small.add_at(projection, *p, mark);
+                    small.add_at(projection, *p, mark, None);
                 }
             }
         }
@@ -697,7 +751,11 @@ fn sort_out<'a>(
 
 /// The egui shapes of the sets of `wanted`, the first set lowest. All edge lines lie
 /// under all lines, so lines that cross stay clean.
-pub(crate) fn draw(projection: &Projection, wanted: &[Wanted<'_>], colours: Colours) -> Drawing {
+pub(crate) fn draw<'a>(
+    projection: &Projection,
+    wanted: &[Wanted<'a>],
+    colours: Colours,
+) -> Drawing {
     let mut drawing = Drawing::default();
     let (mut places, mut small) = (Cells::new(), Cells::new());
     let large = sort_out(projection, wanted, colours, &mut places, &mut small);
@@ -733,7 +791,7 @@ pub(crate) fn draw(projection: &Projection, wanted: &[Wanted<'_>], colours: Colo
     drawing.lines.extend(over);
     for item in areas_left.into_iter().chain(lines_left) {
         let mark = mark_colour(item.look, colours);
-        small.add_at(projection, ground_under(&item.ball), mark);
+        small.add_at(projection, ground_under(&item.ball), mark, None);
         drawing.missing += 1;
     }
     let small_look = DotLook {
@@ -748,5 +806,16 @@ pub(crate) fn draw(projection: &Projection, wanted: &[Wanted<'_>], colours: Colo
         edge: Some((DOT_EDGE_RADIUS_PT, DOT_EDGE_SQUARE_PT, colours.edge)),
     };
     push_dots(&mut drawing.dots, &places.kept, place_look);
+    let seen = places
+        .kept
+        .iter()
+        .filter(|d| projection.rect().contains(d.at));
+    drawing.names = seen
+        .filter_map(|dot| {
+            let text = Arc::clone(dot.name?);
+            Some(Name { at: dot.at, text })
+        })
+        .take(NAMES_MAX)
+        .collect();
     drawing
 }
