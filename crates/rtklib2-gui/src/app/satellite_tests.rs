@@ -611,3 +611,223 @@ fn w8_orbits_stay_at_a_new_run_and_go_with_a_new_connection() {
         "w8 records are gone"
     );
 }
+
+#[test]
+fn w9_the_satellites_are_those_of_the_selected_receiver() {
+    let mut app = bench(true);
+    press(&mut app, WIDE, "Satellites");
+    let first = app.entry().model.tracks.tracks()[0].origin().receiver();
+    let first = first.expect("w9");
+    let other = app.receivers.add_selected();
+    let few: Vec<SatelliteKey> = stored_keys().into_iter().step_by(7).collect();
+    assert_eq!(few.len(), 5, "w9");
+    feed(&mut app, &few, Instant::now());
+    feed_records(&mut app, day_records());
+    let point = TrackPoint::new(None, receiver(), SolutionKind::Single);
+    let tracks = &mut app.receivers.selected_mut().model.tracks;
+    tracks.push(TrackOrigin::Raw(other), point, Instant::now());
+    let check = |app: &mut App, expected: &[SatelliteKey]| {
+        let shapes = drawn(app, WIDE);
+        let marks = marks(app, &shapes);
+        assert_eq!(marks.len(), expected.len(), "w9");
+        let places = stored_places(app);
+        for key in expected {
+            assert!(mark_near(&marks, places[key]).is_some(), "w9 {key:?}");
+        }
+        let rows = texts(&shapes);
+        let rows = rows
+            .iter()
+            .filter(|(t, r)| t == "Satellites" && r.right() < 300.0);
+        assert_eq!(rows.count(), 1, "w9 one row");
+    };
+    check(&mut app, &few);
+    app.receivers.select(first);
+    check(&mut app, &stored_keys());
+}
+
+#[test]
+fn w10_after_a_loss_of_data_the_satellites_are_grey_and_stand_still() {
+    let now = Instant::now();
+    let ago = |ms: u64| now.checked_sub(Duration::from_millis(ms)).expect("a clock");
+    let mut found: Vec<Vec<Mark>> = Vec::new();
+    let cases = [(3_100, None), (60_000, None), (60_000, Some(60))];
+    for (age_ms, time_goes_on) in cases {
+        let mut app = App::offline();
+        app.view = View::Map;
+        feed(&mut app, &stored_keys(), ago(age_ms));
+        feed_records(&mut app, day_records());
+        feed_position(&mut app);
+        if let Some(after) = time_goes_on {
+            // The time of the receiver goes on, only NAV-SAT is lost.
+            app.entry_mut()
+                .model
+                .apply(Event::Message(time_message(after), now));
+        }
+        press(&mut app, WIDE, "Satellites");
+        let shapes = drawn(&mut app, WIDE);
+        let marks = marks(&app, &shapes);
+        assert_eq!(marks.len(), 33, "w10 {age_ms}");
+        assert!(marks.iter().all(|m| m.grey), "w10 grey {age_ms}");
+        let text = all_words(&mut app);
+        assert!(!text.contains("without orbit data"), "w10 {age_ms}");
+        found.push(marks);
+    }
+    for (case, other) in found.iter().enumerate().skip(1) {
+        for mark in &found[0] {
+            let away = other.iter().map(|m| m.at.distance(mark.at));
+            let away = away.fold(f32::INFINITY, f32::min);
+            assert!(away < 0.01, "w10 moved {away} {case}");
+        }
+    }
+}
+
+#[test]
+fn w11_a_satellite_without_a_record_is_placed_by_its_angles() {
+    let g05 = stored_keys()
+        .into_iter()
+        .find(|&key| satellite_of(key).to_string() == "G05")
+        .expect("w11 G05 is among them");
+    let all = day_records();
+    let others = all.ephemerides().iter();
+    let others = others.filter(|r| r.satellite != satellite_of(g05));
+    let mut records = Navigation::new(others.cloned().collect(), None);
+    for record in all.glonass_ephemerides() {
+        records.insert_glonass(record.clone());
+    }
+    let mut app = bench(false);
+    feed_records(&mut app, records);
+    press(&mut app, WIDE, "Satellites");
+    let shapes = drawn(&mut app, WIDE);
+    let text = all_words(&mut app);
+    assert!(text.contains("1 without orbit data yet"), "w11 {text}");
+    assert_eq!(marks(&app, &shapes).len(), 33, "w11");
+    let one = entries(&nav_sat(&stored_keys()))
+        .into_iter()
+        .find(|one: &Entry| one.key == g05)
+        .expect("w11");
+    let satellites = &app.entry().model.satellites;
+    let time = satellites.time(Instant::now());
+    let place = satellites.place(&one, Some(receiver()), time).expect("w11");
+    let away = distance(place.ecef, traced("00:07:30")[&g05].rs);
+    assert!((1.0..700_000.0).contains(&away), "w11 {away}");
+}
+
+#[test]
+fn w12_every_state_draws_in_both_themes_and_sizes() {
+    for theme in [egui::Theme::Dark, egui::Theme::Light] {
+        for size in [WIDE, LOW] {
+            for records in [true, false] {
+                let mut app = bench(records);
+                app.ctx.set_theme(theme);
+                app.ctx.enable_accesskit();
+                press(&mut app, size, "Satellites");
+                for state in ["layer", "far", "off", "near"] {
+                    match state {
+                        "far" => press(&mut app, size, "Whole Earth"),
+                        "off" => app.satellites.shown = false,
+                        "near" => app.map.camera = map_window_camera(100.0),
+                        _ => (),
+                    }
+                    let shapes = drawn(&mut app, size);
+                    let text = words(&shapes);
+                    for clash in ["Double use of", "First use of", "Second use of"] {
+                        assert!(!text.contains(clash), "w12 {state} {size:?}");
+                    }
+                    assert!(!app.entry().has_session(), "w12");
+                    assert!(app.entry_mut().model.take_outbox().is_empty(), "w12");
+                }
+                // The end of the key is reached by the wheel in the left panel.
+                app.satellites.shown = true;
+                press(&mut app, size, "Satellites");
+                let at = pos2(100.0, 250.0);
+                for _ in 0..40 {
+                    let wheel = egui::Event::MouseWheel {
+                        unit: egui::MouseWheelUnit::Point,
+                        delta: vec2(0.0, -100.0),
+                        phase: egui::TouchPhase::Move,
+                        source: egui::MouseWheelSource::Wheel,
+                        modifiers: egui::Modifiers::NONE,
+                    };
+                    one(&mut app, size, vec![egui::Event::PointerMoved(at), wheel]);
+                }
+                let shapes = drawn(&mut app, size);
+                let end = texts(&shapes);
+                let end = end.iter().find(|(t, _)| t.starts_with("Signal line:"));
+                let (_, rect) = end.expect("w12 key");
+                let in_view = rect.bottom() <= size.y && rect.top() >= 0.0;
+                assert!(in_view, "w12 {size:?} {rect:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn w13_no_id_covers_another_one_or_a_mark_or_a_text() {
+    let mut app = bench(true);
+    press(&mut app, WIDE, "Satellites");
+    let shapes = drawn(&mut app, WIDE);
+    let labels: Vec<String> = stored_keys()
+        .into_iter()
+        .map(|key| satellite_label(Some(satellite_of(key)), key.gnss_id, key.sv_id))
+        .collect();
+    let all = texts(&shapes);
+    let map = app.map.rect().expect("a map");
+    let ids: Vec<(&String, Rect)> = all
+        .iter()
+        .filter(|(text, rect)| labels.contains(text) && map.contains(rect.center()))
+        .map(|(text, rect)| (text, *rect))
+        .collect();
+    assert!(ids.len() > 20, "w13 {}", ids.len());
+    let marks = marks(&app, &shapes);
+    let others = all.iter().filter(|(t, _)| {
+        t.ends_with("at the Earth") || t.starts_with("Made with") || t.starts_with("Powered")
+    });
+    let others: Vec<Rect> = others.map(|(_, rect)| *rect).collect();
+    assert_eq!(others.len(), 2, "w13 texts");
+    for (i, (id, rect)) in ids.iter().enumerate() {
+        for (other, taken) in &ids[i + 1..] {
+            assert!(!rect.intersects(*taken), "w13 {id} {other}");
+        }
+        for mark in &marks {
+            let square = Rect::from_center_size(mark.at, vec2(10.0, 10.0));
+            assert!(!rect.intersects(square), "w13 {id} mark");
+        }
+        for taken in &others {
+            assert!(!rect.intersects(*taken), "w13 {id} text");
+        }
+    }
+    // The strongest satellite has its id.
+    let strongest = (0..33).max_by_key(|&place| signal(place)).expect("w13");
+    let strongest = &labels[strongest];
+    assert!(ids.iter().any(|(id, _)| *id == strongest), "w13 strongest");
+}
+
+#[test]
+fn w14_nothing_is_sent_to_the_receiver() {
+    let mut app = bench(true);
+    let (session, commands, _events) = SessionHandle::fed();
+    app.entry_mut().set_session(session);
+    press(&mut app, WIDE, "Satellites");
+    let shapes = drawn(&mut app, WIDE);
+    assert_eq!(marks(&app, &shapes).len(), 33, "w14");
+    assert_eq!(commands.try_iter().count(), 0, "w14");
+}
+
+#[test]
+fn w15_no_text_of_the_program_tells_where_a_satellite_is() {
+    let mut app = bench(true);
+    let mut said = vec![app.satellites.status().join(" ")];
+    for label in ["Satellites", "Whole Earth"] {
+        press(&mut app, WIDE, label);
+        said.push(app.satellites.status().join(" "));
+        said.push(format!("{:?}", app.satellites));
+    }
+    assert!(said.iter().any(|text| text.contains("33")), "w15 counts");
+    for text in &said {
+        assert!(!text.contains('.'), "w15 a fraction: {text}");
+        for key in stored_keys() {
+            let label = satellite_of(key).to_string();
+            assert!(!text.contains(&label), "w15 {text}");
+        }
+    }
+}
