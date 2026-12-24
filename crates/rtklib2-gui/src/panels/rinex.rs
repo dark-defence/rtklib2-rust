@@ -9,7 +9,9 @@ use eframe::egui;
 use rtklib2_stream::rinex_files::RinexFile;
 
 use crate::job::{Job, Polled, Progress};
+use crate::open::REPAINT_PERIOD;
 use crate::rinex::{self, Choices, Count, Failure, Made, Plan, Version, text};
+use crate::solution_file::grouped;
 
 /// The width of the window in points.
 const WIDTH: f32 = 480.0;
@@ -25,9 +27,6 @@ const ROWS: f32 = 6.0;
 
 /// What stands for the letters that are cut from the middle of a name.
 const CUT: &str = "...";
-
-/// How often the bar is drawn again while the files are made.
-const REPAINT_PERIOD: Duration = Duration::from_millis(100);
 
 /// The longest wait for the work at the end of the program. One read is 64 KiB
 /// (`untested` start value).
@@ -125,16 +124,16 @@ impl RinexWindow {
         }
     }
 
-    /// For the end of the program: stops the work and waits for it, so that no part
-    /// file stays.
-    pub(crate) fn stop(&mut self) {
+    /// Stops the work and waits for it, so that no part file stays. The drop of the
+    /// window calls it.
+    fn stop(&mut self) {
         if let Some(State::Run { job, .. }) = &mut self.state {
             job.stop(STOP_LIMIT);
         }
     }
 
     /// Takes the result of the thread when it is there.
-    fn poll(&mut self) {
+    pub(crate) fn poll(&mut self) {
         let Some(State::Run { plan, job }) = &mut self.state else {
             return;
         };
@@ -224,6 +223,13 @@ impl RinexWindow {
             Click::Again => self.state = Some(choose(&self.path, self.choices)),
             Click::Close => self.state = None,
         }
+    }
+}
+
+/// At the end of the program: see [`RinexWindow::stop`].
+impl Drop for RinexWindow {
+    fn drop(&mut self) {
+        self.stop();
     }
 }
 
@@ -374,7 +380,7 @@ fn count_texts(file: RinexFile, count: Count) -> (String, &'static str) {
                 RinexFile::Navigation(_) => text::NAV_RECORDS,
                 RinexFile::SbasLog => text::SBAS_MESSAGES,
             };
-            (records.to_string(), word)
+            (grouped(records), word)
         }
         Count::NoData => (String::new(), text::NOT_MADE),
         Count::OldStays => (String::new(), text::OLD_STAYS),

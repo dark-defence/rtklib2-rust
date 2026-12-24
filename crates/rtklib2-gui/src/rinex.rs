@@ -42,6 +42,8 @@ pub(crate) mod text {
     use rtklib2_formats::rinex::NavFileKind;
     use rtklib2_stream::rinex_files::RinexFile;
 
+    use crate::solution_file::grouped;
+
     pub(crate) const TITLE: &str = "Make RINEX files";
     pub(crate) const FROM: &str = "From";
     pub(crate) const VERSION: &str = "Version";
@@ -53,6 +55,8 @@ pub(crate) mod text {
     pub(crate) const FILES_HEADING: &str = "Files in the folder of the recording:";
     pub(crate) const REPLACED: &str = "is there, will be replaced";
     pub(crate) const NOTE: &str = "A file with no data is not made. The recording stays as it is.";
+    /// The button that opens the window, at a recording.
+    pub(crate) const BUTTON: &str = "Make RINEX...";
     pub(crate) const MAKE: &str = "Make RINEX";
     pub(crate) const CLOSE: &str = "Close";
     pub(crate) const CANCEL: &str = "Cancel";
@@ -85,6 +89,13 @@ pub(crate) mod text {
         format!("Replace {files} {noun} and make RINEX")
     }
 
+    /// The size of a file of `bytes` bytes, in millions of bytes with one decimal.
+    pub(crate) fn size(bytes: u64) -> String {
+        let tenths = bytes.saturating_add(50_000) / 100_000;
+        let millions = usize::try_from(tenths / 10).unwrap_or(usize::MAX);
+        format!("{}.{} MB", grouped(millions), tenths % 10)
+    }
+
     /// What a file of the list holds. Version 2.11 has a file of its own for each
     /// system beside the GPS one (`separate`).
     pub(crate) fn holds(file: RinexFile, separate: bool) -> &'static str {
@@ -103,7 +114,7 @@ pub(crate) mod text {
     }
 
     pub(crate) fn time_marks(count: usize) -> String {
-        format!("Time marks: {count}")
+        format!("Time marks: {}", grouped(count))
     }
 
     /// The first and the last time of the observations, both in GPST. The date of the

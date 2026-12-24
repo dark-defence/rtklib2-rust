@@ -41,7 +41,7 @@ pub(crate) const NO_DIALOG_TEXT: &str = "No file chosen. If no window opened, in
     with the file name.";
 
 /// The time to the next frame while a file is read, for the progress bar.
-const REPAINT_PERIOD: Duration = Duration::from_millis(100);
+pub(crate) const REPAINT_PERIOD: Duration = Duration::from_millis(100);
 
 /// One solution file that was read.
 pub(crate) struct OpenFile {

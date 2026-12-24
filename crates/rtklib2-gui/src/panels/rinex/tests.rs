@@ -145,19 +145,17 @@ fn held() -> Held {
     let (end, ended) = channel();
     let ended = Mutex::new(ended);
     let count = Arc::clone(&started);
-    let window = RinexWindow {
-        work: Arc::new(move |_, progress| {
-            count.fetch_add(1, Ordering::SeqCst);
-            progress.set_total(100);
-            progress.add_done(58);
-            ended
-                .lock()
-                .expect("lock")
-                .recv()
-                .expect("the test ends it")
-        }),
-        ..RinexWindow::default()
-    };
+    let mut window = RinexWindow::default();
+    window.work = Arc::new(move |_, progress| {
+        count.fetch_add(1, Ordering::SeqCst);
+        progress.set_total(100);
+        progress.add_done(58);
+        ended
+            .lock()
+            .expect("lock")
+            .recv()
+            .expect("the test ends it")
+    });
     Held {
         window,
         started,
@@ -218,7 +216,7 @@ fn every_button_is_inside_the_window() {
                 assert_buttons(&drawn, size, &[text::CLOSE]);
                 let shown = all_text(&drawn.0);
                 for part in [
-                    "22350",
+                    "22,350",
                     text::EPOCHS,
                     text::OLD_STAYS,
                     text::NOT_MADE,
@@ -307,26 +305,25 @@ fn the_choices_are_kept() {
     assert_eq!(plan.choices(), expected);
 }
 
-/// The end of the program stops the work: it is told to stop.
+/// The end of the program drops the window: the work is told to stop, and the drop
+/// waits for its end.
 #[test]
-fn stop_tells_the_work_to_stop() {
+fn a_dropped_window_stops_the_work_and_waits() {
     let ctx = egui::Context::default();
     let (seen, saw) = channel();
-    let mut window = RinexWindow {
-        work: Arc::new(move |_, progress| {
-            while !progress.is_cancelled() {
-                std::thread::yield_now();
-            }
-            seen.send(()).expect("the test waits");
-            Err(Failure::Cancelled)
-        }),
-        ..RinexWindow::default()
-    };
+    let mut window = RinexWindow::default();
+    window.work = Arc::new(move |_, progress| {
+        while !progress.is_cancelled() {
+            std::thread::yield_now();
+        }
+        seen.send(()).expect("the test waits");
+        Err(Failure::Cancelled)
+    });
     window.open(Path::new("log.ubx"));
     click(&ctx, SCREENS[0], &mut window, text::MAKE);
     assert!(window.busy().is_some());
-    window.stop();
-    assert_eq!(saw.try_recv(), Ok(()), "stop did not wait for the end");
+    drop(window);
+    assert_eq!(saw.try_recv(), Ok(()), "the drop did not wait for the end");
 }
 
 /// The one text of the frame that has [`CUT`] in it and ends with `ending`.
