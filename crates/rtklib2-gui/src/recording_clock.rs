@@ -70,9 +70,11 @@ impl RecordingClock {
             Decoded::NavSat(sat) => Tick::OfWeek(sat.itow_ms),
             Decoded::NavSig(sig) => Tick::OfWeek(sig.itow_ms),
             Decoded::Other { .. } => raw_time(frame).map_or(Tick::None, Tick::Raw),
-            Decoded::AckAck(_) | Decoded::AckNak(_) | Decoded::MonRf(_) | Decoded::MonVer(_) => {
-                Tick::None
-            }
+            Decoded::AckAck(_)
+            | Decoded::AckNak(_)
+            | Decoded::MonRf(_)
+            | Decoded::MonVer(_)
+            | Decoded::NavSvin(_) => Tick::None,
         }
     }
 
