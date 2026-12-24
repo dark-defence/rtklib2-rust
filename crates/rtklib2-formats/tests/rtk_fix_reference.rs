@@ -21,7 +21,7 @@ use common::{
     vector_errors,
 };
 mod status_text;
-use status_text::expected_status;
+use status_text::{check_writers, expected_status, information_of, writers};
 
 use rtk_harness::{
     FieldLargest, WHOLE_C_TEXT_RULE, ambiguity_options, assert_status_views, check_whole_c_text,
@@ -629,11 +629,12 @@ fn assert_events(what: &str, events: &[RtkEvent], c: &FixTraceEpoch) {
 /// The satellites, the states and the fixed values of each epoch of the run `name` against
 /// the status file of the C program. `wanted`: epochs and rows of `$SAT` by the flag (not
 /// used, left out, used, held).
-fn check_status_file(name: &str, epochs_wanted: usize, wanted: [usize; 4]) {
+fn check_status_file(name: &str, epochs_wanted: usize, lines_wanted: usize, wanted: [usize; 4]) {
     let run = read_rtk_run(name);
     let stat = parse_stat(&expected_status(name));
     let mut rtk = Rtk::new(pair_options(&run)).expect("valid options");
     let mut largest = FieldLargest::default();
+    let mut writers = writers();
     let mut epochs = stat.iter();
     // rows of `$SAT` by the flag: not used, left out, used, held
     let mut flags = [0_usize; 4];
@@ -653,6 +654,9 @@ fn check_status_file(name: &str, epochs_wanted: usize, wanted: [usize; 4]) {
             &mut largest,
             STAT_VARIANCE_BOUND,
         );
+        for writer in &mut writers {
+            writer.write_rtk(&solution, &rtk).expect("written");
+        }
         for view in rtk.satellites().iter().filter(|view| view.spp_valid) {
             for status in &view.frequencies {
                 let at = match status.ambiguity {
@@ -669,6 +673,8 @@ fn check_status_file(name: &str, epochs_wanted: usize, wanted: [usize; 4]) {
     assert_eq!(count, epochs_wanted, "{name}");
     assert_eq!(flags, wanted, "{name}");
     largest.print(name);
+    let lines = check_writers(name, writers, information_of(name));
+    assert_eq!(lines, lines_wanted, "{name}: status lines");
 }
 
 /// The positions of the first `AUTO_EPOCHS` epochs of `multi_ar_auto` with the integer search
@@ -733,22 +739,22 @@ fn multi_ar_auto_agrees_with_the_stored_c_run() {
 
 #[test]
 fn multi_ar_auto_agrees_with_the_c_status_file() {
-    check_status_file("multi_ar_auto", 120, [1731, 145, 490, 6098]);
+    check_status_file("multi_ar_auto", 120, 9064, [1731, 145, 490, 6098]);
 }
 
 #[test]
 fn gps_ar_cont_agrees_with_the_c_status_file() {
-    check_status_file("gps_ar_cont", 115, [56, 0, 1394, 0]);
+    check_status_file("gps_ar_cont", 115, 1795, [56, 0, 1394, 0]);
 }
 
 #[test]
 fn gps_ar_gap_agrees_with_the_c_status_file() {
-    check_status_file("gps_ar_gap", 11, [14, 0, 126, 0]);
+    check_status_file("gps_ar_gap", 11, 173, [14, 0, 126, 0]);
 }
 
 #[test]
 fn gps_ar_hold_agrees_with_the_c_status_file() {
-    check_status_file("gps_ar_hold", 115, [56, 0, 266, 1128]);
+    check_status_file("gps_ar_hold", 115, 1795, [56, 0, 266, 1128]);
 }
 
 /// With the mode off the engine searches nothing: no ratio, no attempt, no fixed state and
