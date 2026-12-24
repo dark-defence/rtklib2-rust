@@ -450,3 +450,22 @@ fn errors_name_the_option() {
     assert_eq!(done(&[]), no_input);
     assert_eq!(done(&["-o", "out"]), no_input);
 }
+
+/// A `-te` date with no day ends on the last day of its month. The month lengths are
+/// those of the calendar; the other fields are the ones of the texts.
+#[test]
+fn an_end_date_with_no_day_is_the_last_day_of_the_month() {
+    for (date, expected) in [
+        ("2005/4", [2005.0, 4.0, 30.0]),
+        ("2005/2", [2005.0, 2.0, 28.0]),
+        ("2008/2", [2008.0, 2.0, 29.0]),
+        ("2005/1", [2005.0, 1.0, 31.0]),
+        ("2005", [2005.0, 12.0, 31.0]),
+    ] {
+        let end = config(&["-te", date, "23"]).end.expect("an end");
+        let fields = end.to_calendar().into_array();
+        assert_eq!(fields[..3], expected, "{date}");
+        assert_eq!(fields[3..], [23.0, 59.0, 59.0], "{date}");
+    }
+    assert!(error_text(&["-te", "2005/13", "0"]).contains("-te"));
+}

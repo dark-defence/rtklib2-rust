@@ -21,6 +21,12 @@ const END_DATE: [f64; 6] = [2000.0, 12.0, 31.0, 23.0, 59.0, 59.0];
 /// minute.
 const MINUTE_FIELDS: usize = 5;
 
+/// Index of the day in a date of six fields.
+const DAY_FIELD: usize = 2;
+
+/// The days that a month can end on, the longest first.
+const LAST_DAYS: [f64; 4] = [31.0, 30.0, 29.0, 28.0];
+
 /// The keys of the two options of `-bl`: the length and its deviation.
 const BASELINE_KEYS: [&str; 2] = ["pos2-baselen", "pos2-basesig"];
 
@@ -285,6 +291,23 @@ fn span_time(
     Ok(time)
 }
 
+/// The time of `-te`, as `span_time`. A date with no day is the last day of its
+/// month.
+fn end_time(date_text: &str, time_text: &str, date: &mut [f64; 6]) -> Result<Time, OptionError> {
+    if date_text.split('/').count() > DAY_FIELD {
+        return span_time("-te", date_text, time_text, date);
+    }
+    let [long @ .., shortest] = LAST_DAYS;
+    for day in long {
+        date[DAY_FIELD] = day;
+        if let Ok(time) = span_time("-te", date_text, time_text, date) {
+            return Ok(time);
+        }
+    }
+    date[DAY_FIELD] = shortest;
+    span_time("-te", date_text, time_text, date)
+}
+
 /// The value of `pos1-navsys` for the letters of `-sys`, split at commas.
 fn systems(text: &str) -> Result<i32, OptionError> {
     text.split(',').try_fold(0, |sum, letter| {
@@ -319,14 +342,13 @@ pub(crate) fn parse(args: &[String]) -> Result<Command, OptionError> {
             continue;
         }
         match name {
-            "-ts" | "-te" => {
+            "-ts" => {
                 let [date_text, time_text] = values(args, &mut index)?;
-                let (date, time) = if name == "-ts" {
-                    (&mut start_date, &mut config.start)
-                } else {
-                    (&mut end_date, &mut config.end)
-                };
-                *time = Some(span_time(name, date_text, time_text, date)?);
+                config.start = Some(span_time(name, date_text, time_text, &mut start_date)?);
+            }
+            "-te" => {
+                let [date_text, time_text] = values(args, &mut index)?;
+                config.end = Some(end_time(date_text, time_text, &mut end_date)?);
             }
             "-ti" => {
                 let text = value(args, &mut index)?;
