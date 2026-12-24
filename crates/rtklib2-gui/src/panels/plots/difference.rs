@@ -41,6 +41,13 @@ const RELATIVE_TO: [(bool, &str); 2] = [(false, "none"), (true, "mean of each fi
 #[cfg(test)]
 mod tests;
 
+#[cfg(test)]
+thread_local! {
+    /// How often [`about_own_mean`] ran in this thread: it walks over a whole file, so it
+    /// must not run in the thread that draws.
+    pub(super) static MEANS_HERE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// The numbers of the two files that the difference is of, first and second, and whether
 /// each is taken about its own mean.
 type Key = ([u64; 2], bool);
@@ -49,6 +56,8 @@ type Key = ([u64; 2], bool);
 /// [`difference`] takes them as they stand, so it gives one line of the tab Position
 /// minus the other. Every form of file has them, with Up.
 fn about_own_mean(series: &Series) -> Input {
+    #[cfg(test)]
+    MEANS_HERE.set(MEANS_HERE.get() + 1);
     let offsets = series.east.iter().zip(&series.north).zip(&series.up);
     let points = series.times.iter().zip(offsets).zip(&series.kinds);
     let points = points.map(|((&time, ((&east, &north), &up)), &kind)| LocalPoint {
@@ -169,18 +178,19 @@ impl DifferenceTab {
             let (Some(first), Some(second)) = (of(first), of(second)) else {
                 return;
             };
+            // The series of a file is shared with the work, which walks over it there.
             let inputs = [first, second].map(|f| {
-                if about_mean {
-                    about_own_mean(f.file.series())
-                } else {
-                    Input::of(f.file.file())
-                }
+                let series = about_mean.then(|| f.file.shared_series());
+                (Input::of(f.file.file()), series)
             });
             let names = [first, second].map(|f| f.file.name().to_owned());
             let wake = ctx.clone();
             let job = Job::start(
                 "plot-difference",
                 move |progress| {
+                    let inputs = inputs.map(|(places, series)| {
+                        series.map_or(places, |series| about_own_mean(&series))
+                    });
                     let mut result = difference(&inputs[0], &inputs[1], progress);
                     // The files need no common base station about their own means.
                     if let Some(result) = &mut result {

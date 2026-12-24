@@ -70,6 +70,11 @@ impl OpenFile {
         &self.series
     }
 
+    /// [`OpenFile::series`], for a thread that works on it.
+    pub(crate) fn shared_series(&self) -> Arc<Series> {
+        Arc::clone(&self.series)
+    }
+
     /// The track of the file, for the map.
     pub(crate) fn track(&self) -> Option<&Track> {
         self.track.as_ref()

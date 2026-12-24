@@ -258,6 +258,8 @@ fn the_mean_of_each_file_is_a_choice_of_this_tab() {
     assert!(none.text.contains("These two files have no common place."));
     // The value `none` is the start; the other one is picked from the list.
     let mean = pick_mean(&ctx, &mut view, &all, SCREEN);
+    // The files are walked over by the work, not by the thread that draws.
+    assert_eq!(super::super::difference::MEANS_HERE.get(), 0);
     for text in [
         "Relative to the mean of each file: a constant offset between the files does not show.",
         "Up (m), pos_form_enu_nobase.pos minus pos_form_llh.pos",
