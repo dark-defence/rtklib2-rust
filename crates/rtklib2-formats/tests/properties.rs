@@ -9,6 +9,9 @@ mod rtk_harness;
 #[path = "properties/runner.rs"]
 mod runner;
 
+#[path = "properties/antex.rs"]
+mod antex;
+
 #[path = "properties/time.rs"]
 mod time;
 

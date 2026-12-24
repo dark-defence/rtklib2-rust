@@ -76,7 +76,7 @@ const LEFT_OUT_CLASSES: [(&str, &str); 3] = [
     ("stub in C:", "C has only a stub"),
 ];
 /// Number of left-out public rows (PM-D12).
-const LEFT_OUT_ROWS: usize = 37;
+const LEFT_OUT_ROWS: usize = 38;
 /// Largest allowed length of an area name in characters (PM-D4).
 const AREA_LENGTH_LIMIT: usize = 32;
 

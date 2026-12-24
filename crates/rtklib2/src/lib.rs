@@ -71,18 +71,23 @@
 //! - Compute a single point position of each epoch with the pseudoranges of GPS,
 //!   GLONASS, Galileo, BeiDou and QZSS, with an optional RAIM check, and the receiver
 //!   velocity from the Doppler measurements ([`spp::Spp`]).
-//! - Compute a relative (RTK) position of each rover epoch against a base receiver from
-//!   the carrier phases and the pseudoranges ([`rtk::Rtk`]): forward in time, static,
-//!   kinematic or static start, with GPS, GLONASS, Galileo, BeiDou and QZSS on 1 to 3
-//!   frequencies. The solution is float; the integer ambiguity search (off by default,
-//!   continuous or instantaneous) can fix it, with BeiDou satellites left float unless
-//!   switched on. Options: the ionosphere (off, estimated, or the ionosphere-free
-//!   combination), the troposphere (model, estimated, with gradients), the slip checks,
-//!   a known baseline length and the time interpolation of the base.
+//! - Compute a relative (RTK) position of each rover epoch against a base receiver
+//!   from the carrier phases and the pseudoranges ([`rtk::Rtk`]): static, kinematic
+//!   or static start, with GPS, GLONASS, Galileo, BeiDou and QZSS on 1 to 3
+//!   frequencies. The solution is float; the integer ambiguity search (off by
+//!   default, continuous or instantaneous) can fix it, with BeiDou satellites left
+//!   float unless switched on. Options: the ionosphere (off, estimated, or the
+//!   ionosphere-free combination), the troposphere (model, estimated, with
+//!   gradients), the slip checks, a known baseline length and the time interpolation
+//!   of the base.
+//! - Run the single point or the relative engine over all epochs of a rover and a base
+//!   that are in memory ([`post::process`]): a relative run forward or backward, a single
+//!   point run always forward.
 //! - Write the positions as a `.pos` file in the format of RTKLIB: latitude and longitude
 //!   in degrees or in degrees, minutes and seconds, XYZ, or a baseline, with GPST, UTC or
 //!   JST times, without the velocity columns ([`pos::PosWriter`], [`pos::PosOptions`]).
 //! - Read a `.pos` solution file record by record ([`pos::PosReader`]).
+//! - Write the solution status file (`.stat`) of an RTK run ([`status::StatusWriter`]).
 //! - Write RINEX 2 and RINEX 3 observation and navigation text
 //!   ([`rinex::write_obs_header`], [`rinex::write_obs_epoch`],
 //!   [`rinex::write_nav_header`], [`rinex::write_ephemeris`],
@@ -119,8 +124,8 @@
 //! (known difference KD-RK18 of [`rtk`]), the expected text is that of RTKLIB-EX with
 //! this one function changed. NavIC follows the rules of the C program, but no stored
 //! data set checks it. The module [`rtk`] names the known differences of the RTK
-//! engine from C. The RTK engine does not hold fixed integers and has no backward or
-//! combined run, no moving base and no antenna models. Nine stored runs with the
+//! engine from C. The RTK engine does not hold fixed integers and has no combined run,
+//! no moving base and applies no antenna corrections. Nine stored runs with the
 //! integer search are compared too: on macOS ARM64 in release all their 951 solution
 //! lines must equal the C text, and on every target each search of eight runs has the
 //! satellite pairs, integers and verdict of the C trace. Results can differ in the
@@ -252,11 +257,13 @@
 
 pub use rtklib2_core::Error as CoreError;
 pub use rtklib2_core::{
-    atmos, consts, coord, ephemeris, geometry, lambda, obs, rtk, sat, signal, spp, time,
+    antenna, atmos, consts, coord, ephemeris, geometry, lambda, obs, post, rtk, sat, signal, spp,
+    time,
 };
 pub use rtklib2_formats::Error as FormatsError;
 pub use rtklib2_formats::{
-    convert, keywords, navmsg, nmea, ntrip, options, pos, raw, rinex, rtcm3, timetag, ubx,
+    antex, convert, keywords, navmsg, nmea, ntrip, options, pos, raw, rinex, rtcm3, status,
+    timetag, ubx,
 };
 #[doc(inline)]
 pub use rtklib2_stream as stream;
