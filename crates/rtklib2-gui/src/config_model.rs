@@ -31,7 +31,7 @@ pub(crate) const NO_ANSWER_TEXT: &str = "no answer";
 
 /// Said on a preset that is off because no RAM read gave values.
 pub(crate) const PRESET_NEEDS_READ_TEXT: &str =
-    "Press Read again first: a preset needs the RAM values.";
+    "Press Read again first: a preset needs the values of the receiver.";
 
 /// Said on preset P4 when the read at connect did not give all eight message outputs.
 pub(crate) const PRESET_NO_CONNECT_READ_TEXT: &str = "The read at connect did not give all eight message outputs, so their old values are not known.";
