@@ -316,6 +316,8 @@ fn near(read: f64, angle: f64) -> bool {
     read.to_bits().abs_diff(angle.to_bits()) <= 1
 }
 
+/// The generator draws no number that is not finite and no count above `i32::MAX`: a
+/// file cannot hold them, so the set keeps its value of the key.
 #[test]
 fn engine_options_come_back_from_a_written_set() {
     let strategy = prop::collection::vec(any::<u64>(), WORDS);
