@@ -47,7 +47,7 @@ Read this section before you choose **Connect**.
   RAM: RXM-RAWX and RXM-SFRBX. Clear this box before you choose **Record** if you do not
   want this change.
 - The switch **rtklib2 SPP** in the view **rtklib2** starts off. If you turn it on, also
-  with the box **Processed** under **Layers**, the program requests the same two raw
+  with the box **Processed** in the block **Receivers**, the program requests the same two raw
   outputs in RAM, independently of the two boxes above. If you leave it on, the next
   connection requests them again. Keep it off if you do not want this change, also when
   both boxes in the left panel are clear. The box **Weight by signal strength** of that
@@ -274,8 +274,8 @@ status bar says for 5 seconds whose position was copied, then the status of the 
 receiver again.
 
 The line over the two rows has the name of the receiver and, at the right, where the
-position that the receiver reports stands. A position is in one of these states; when several fit, the first
-one counts:
+position that the receiver reports stands. A position is in one of these states; when
+several fit, the first one counts:
 
 | State | Means |
 | --- | --- |
@@ -398,7 +398,7 @@ to read its latitude and longitude.
 ## Satellites
 
 **Satellites** above the map shows the Earth from far away, with every satellite from which the
-receiver has a signal. The satellites stand at their real distance: the scale is the same for
+selected receiver has a signal. The satellites stand at their real distance: the scale is the same for
 the Earth and for them. They move with the time of the receiver, some kilometres in each
 second, so on the map the motion is slow.
 
