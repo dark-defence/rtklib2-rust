@@ -6,10 +6,11 @@
 
 use super::obs_type::{ObservationKind, ObservationType};
 use super::{
-    EPOCH_TIME_WIDTH, FIRST_VERSION, FIRST_VERSION_3, Line, Lines, field, header_label, label_has,
-    parse_number, parse_satellite, parse_time, parse_version_line_up_to, system_letter,
+    EPOCH_TIME_WIDTH, FIRST_VERSION, FIRST_VERSION_3, Line, Lines, field, field_text, header_label,
+    label_has, parse_number, parse_satellite, parse_time, parse_version_line_up_to, system_letter,
 };
 use crate::Error;
+use rtklib2_core::coord::EnuVector;
 use rtklib2_core::obs::{CodeSelection, ObsEpoch, SatObs, SignalObs};
 #[cfg(doc)]
 use rtklib2_core::sat::Satellite;
@@ -175,6 +176,13 @@ const MAX_DIGIT: f64 = 9.0;
 /// mask only decides when a field is empty.
 const LLI_C_MASK: u8 = 3;
 
+/// Column and width of the antenna type of `ANT # / TYPE` (RINEX 2.11 and 3.04).
+const ANTENNA_TYPE_COLUMN: usize = 20;
+const ANTENNA_TYPE_WIDTH: usize = 20;
+
+/// Width of each number of `ANTENNA: DELTA H/E/N` (RINEX 2.11 and 3.04).
+const HEADER_NUMBER_WIDTH: usize = 14;
+
 /// The satellite systems whose RINEX 2 type names are converted (RTKLIB-EX has no case
 /// for NavIC).
 const CONVERTED_SYSTEMS: [System; 6] = [
@@ -185,6 +193,31 @@ const CONVERTED_SYSTEMS: [System; 6] = [
     System::Sbas,
     System::BeiDou,
 ];
+
+/// Station data of an observation file header.
+///
+/// The header lines can come again in the data, after an epoch flag 2, 3 or 4. The last
+/// line of the file then holds for the whole file.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq)]
+pub struct ObsStation {
+    /// Antenna type and radome (`ANT # / TYPE`, 20 columns), trailing blanks cut. Empty:
+    /// not given. A byte that is not UTF-8 is U+FFFD.
+    pub antenna_type: String,
+    /// Vector from the station mark to the antenna reference point (m), from
+    /// `ANTENNA: DELTA H/E/N`. Zeros: no such line, or a line of zeros. A number that is
+    /// blank or does not parse reads as 0. `ANTENNA: DELTA X/Y/Z` is not read.
+    pub antenna_delta: EnuVector,
+}
+
+impl Default for ObsStation {
+    fn default() -> Self {
+        Self {
+            antenna_type: String::new(),
+            antenna_delta: EnuVector::from_raw([0.0; 3]),
+        }
+    }
+}
 
 /// The observations of a RINEX 2 or RINEX 3 observation file.
 #[non_exhaustive]
@@ -208,6 +241,8 @@ pub struct RinexObs {
     /// flag 0, 1 or 6 count. A record of a system with no type list in a RINEX 3 header has
     /// no column and does not count.
     pub unread_values: usize,
+    /// The station data of the header.
+    pub station: ObsStation,
 }
 
 /// Reads a RINEX 2 or RINEX 3 observation file.
@@ -310,7 +345,9 @@ pub struct RinexObs {
 ///   with no observation type list, a RINEX 2 type count of 0 or less, or a type count so
 ///   large that the file ends inside the header gives [`Error::Header`]. RTKLIB-EX reads
 ///   on with no observation types in the first two cases; in the third it reads the later
-///   lines as types and gives no data.
+///   lines as types and gives no data. The antenna delta of [`RinexObs::station`] is
+///   the exception: a number that is blank or does not parse reads as 0. RTKLIB-EX reads
+///   the start of such a text as far as it is a number.
 /// - K19: two records of one satellite in one epoch record: the first in the file stays,
 ///   and the later one is dropped. The RINEX reader of RTKLIB-EX keeps both; its
 ///   programs sort all records by time, receiver and satellite after reading and keep one
@@ -345,7 +382,8 @@ pub struct RinexObs {
 ///   6. The epoch time of a record with flag 2 to 5 may be blank. RTKLIB-EX agrees for
 ///      flags 3 to 5 and skips the line for flag 2.
 ///   7. The Doppler and the signal strength are kept as `f64`; RTKLIB-EX stores a
-///      single-precision number.
+///      single-precision number. So the last printed digit of a velocity from the Doppler can
+///      differ.
 ///   8. An epoch has no limit of satellites. RTKLIB-EX reads at most 96 and drops the
 ///      rest.
 ///   9. For version 2.11 or lower, two pseudorange types of one code in the frequency
@@ -744,6 +782,15 @@ fn build_columns_3(names: &[[u8; SYSTEM_TYPE_NAME_WIDTH]]) -> Vec<Option<Observa
         .collect()
 }
 
+/// Three numbers of a header line, each in 14 columns. A field that is blank, not a
+/// number or not finite is 0.
+fn header_triple(line: &[u8]) -> [f64; 3] {
+    std::array::from_fn(|index| {
+        let text = field(line, index * HEADER_NUMBER_WIDTH, HEADER_NUMBER_WIDTH);
+        parse_number(text).ok().flatten().unwrap_or(0.0)
+    })
+}
+
 /// The state of the reader.
 struct Decoder<R> {
     lines: Lines<R>,
@@ -764,6 +811,7 @@ struct Decoder<R> {
     /// The code selection of the epochs now: `None` up to version 2.11.
     selection: Option<CodeSelection>,
     epochs: Vec<ObsEpoch>,
+    station: ObsStation,
 }
 
 impl<R: BufRead> Decoder<R> {
@@ -780,6 +828,7 @@ impl<R: BufRead> Decoder<R> {
             listed: Vec::new(),
             selection: None,
             epochs: Vec::new(),
+            station: ObsStation::default(),
         }
     }
 
@@ -894,6 +943,14 @@ impl<R: BufRead> Decoder<R> {
         }
         if label_has(label, "# / TYPES OF OBSERV") {
             return self.apply_types(line);
+        }
+        if label_has(label, "ANT # / TYPE") {
+            self.station.antenna_type =
+                field_text(field(&line.bytes, ANTENNA_TYPE_COLUMN, ANTENNA_TYPE_WIDTH));
+        }
+        if label_has(label, "ANTENNA: DELTA H/E/N") {
+            let [height, east, north] = header_triple(&line.bytes);
+            self.station.antenna_delta = EnuVector::from_raw([east, north, height]);
         }
         if label_has(label, "TIME OF FIRST OBS") {
             // An unknown or blank text keeps the time system.
@@ -1228,6 +1285,7 @@ impl<R: BufRead> Decoder<R> {
             epochs,
             skipped_records: self.skipped,
             unread_values: self.unread,
+            station: self.station,
         }
     }
 }

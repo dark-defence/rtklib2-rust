@@ -18,9 +18,9 @@ use common::{
 };
 use std::collections::BTreeSet;
 
-/// The runs of section 42, part (b), in the order of the table: name, start option file and
-/// the changed keys as `key=value`, in the order of the table.
-const OPTION_FILES: [(&str, &str, &[&str]); 49] = [
+/// The runs of section 42, part (b), in the order of the table, and then those of section 47:
+/// name, start option file and the changed keys as `key=value`, in the order of the table.
+const OPTION_FILES: [(&str, &str, &[&str]); 51] = [
     ("back_float", "gps_nodyn", &["pos1-soltype=backward"]),
     ("back_fix", "gps_ar_cont", &["pos1-soltype=backward"]),
     ("back_intp", "gps_intp", &["pos1-soltype=backward"]),
@@ -287,6 +287,16 @@ const OPTION_FILES: [(&str, &str, &[&str]); 49] = [
             "out-timesys=utc",
         ],
     ),
+    (
+        "comb_gap_fore",
+        "multi_kin",
+        &["pos1-soltype=forward", "pos1-elmask=43", "pos1-navsys=1"],
+    ),
+    (
+        "comb_gap_back",
+        "multi_kin",
+        &["pos1-soltype=backward", "pos1-elmask=43", "pos1-navsys=1"],
+    ),
 ];
 
 /// The names of the files of `testdata/reference` that start with `post_` and end with
@@ -326,8 +336,8 @@ fn option_files_are_start_files_with_the_changes_of_the_table() {
 }
 
 /// Solution lines, lines with Q 1, with Q 2, with Q 4, with Q 5 and lines of the events file of
-/// each run of section 42, part (d).
-const RESULTS: [(&str, [usize; 6]); 60] = [
+/// each run of section 42, part (d), and of section 47.
+const RESULTS: [(&str, [usize; 6]); 62] = [
     ("back_float", [115, 0, 115, 0, 0, 0]),
     ("back_fix", [115, 109, 6, 0, 0, 0]),
     ("back_intp", [115, 0, 115, 0, 0, 0]),
@@ -388,6 +398,8 @@ const RESULTS: [(&str, [usize; 6]); 60] = [
     ("flags", [4, 0, 4, 0, 0, 0]),
     ("flags_over", [21, 8, 13, 0, 0, 0]),
     ("flags_none", [24, 0, 24, 0, 0, 5]),
+    ("comb_gap_fore", [87, 0, 87, 0, 0, 0]),
+    ("comb_gap_back", [92, 0, 92, 0, 0, 0]),
 ];
 
 /// The lines of a stored file that are no header lines, without the line ends.
@@ -833,13 +845,29 @@ fn files_have_the_listed_sizes() {
         (128, 672_873),
         "commands.txt: files and bytes"
     );
+    let later = commands
+        .split_once("\n47. Runs of rnx2rtkp")
+        .and_then(|(_, section)| section.split_once("\nSize and SHA-256:\n"))
+        .and_then(|(_, rest)| rest.split_once("\nTests: "))
+        .expect("commands.txt: list of section 47")
+        .0;
+    for line in later.lines().filter(|line| !line.is_empty()) {
+        let [_hash, size, name] = words(line)[..] else {
+            panic!("commands.txt: {line}")
+        };
+        let stored = std::fs::metadata(testdata("reference").join(name))
+            .unwrap_or_else(|error| panic!("{name}: {error}"))
+            .len();
+        assert_eq!(stored, size.parse().expect("size"), "{name}: size");
+        listed.insert(name.to_string());
+    }
     for name in post_files("") {
         assert!(listed.contains(&name), "{name}: no line in commands.txt");
     }
 }
 
 /// Number of files of the changed program for the post-processing runs.
-const STABLE_POST_FILES: usize = 29;
+const STABLE_POST_FILES: usize = 31;
 
 /// The one line whose Q differs: file, time of week (s), old Q and new Q.
 const CHANGED_Q: (&str, &str, &str, &str) = ("post_comb_valid.pos", "173760.000", "1", "2");

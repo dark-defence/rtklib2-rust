@@ -289,6 +289,21 @@ fn validate_rejects_a_bad_receiver_error() {
     rejects(|o| o.receiver_error = f64::NAN);
 }
 
+/// The Doppler error may be 0 or below, as RTKLIB-EX uses it, but it must be finite.
+#[test]
+fn validate_takes_any_finite_doppler_error() {
+    for doppler_error in [0.0, -1.0] {
+        let options = RtkOptions {
+            doppler_error,
+            ..RtkOptions::default()
+        };
+        assert_eq!(options.validate(), Ok(()), "{doppler_error}");
+    }
+    rejects(|o| o.doppler_error = f64::NAN);
+    rejects(|o| o.doppler_error = f64::INFINITY);
+    rejects(|o| o.doppler_error = f64::NEG_INFINITY);
+}
+
 /// A negative clock stability.
 #[test]
 fn validate_rejects_a_negative_clock_stability() {

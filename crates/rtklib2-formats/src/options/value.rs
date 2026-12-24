@@ -10,7 +10,7 @@ use rtklib2_core::sat::Satellite;
 use std::collections::BTreeMap;
 
 /// Levels of a signal strength mask: one for each 10 degrees of elevation.
-const MASK_LEVELS: usize = 9;
+pub(super) const MASK_LEVELS: usize = 9;
 
 /// Separator of the fields of a mask.
 const MASK_SEPARATOR: u8 = b',';
@@ -267,7 +267,7 @@ fn mask(text: &[u8]) -> Option<(String, bool)> {
 
 /// A satellite list in the order of the satellites, each once, `+` before an included
 /// one. The last word of a satellite counts.
-fn satellites(text: &[u8]) -> (String, bool) {
+pub(super) fn satellites(text: &[u8]) -> (String, bool) {
     let mut list = BTreeMap::new();
     let mut plain = true;
     for word in text
