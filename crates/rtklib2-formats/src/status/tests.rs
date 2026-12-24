@@ -21,6 +21,23 @@ fn a_position_line_has_four_decimals() {
 }
 
 #[test]
+fn a_velocity_line_has_four_and_five_decimals() {
+    let mut text = String::new();
+    let motion = [
+        [1.5, -0.00004, 2.0],
+        [0.000_004, 0.25, -1.0],
+        [0.0; 3],
+        [3.0, 0.0, 0.0],
+    ];
+    velocity_line(&mut text, STAMP, motion);
+    assert_eq!(
+        text,
+        "$VELACC,2442,172800.000,5,1.5000,-0.0000,2.0000,0.00000,0.25000,-1.00000,\
+         0.0000,0.0000,0.0000,3.00000,0.00000,0.00000\n"
+    );
+}
+
+#[test]
 fn a_value_that_is_not_finite_is_printed() {
     let mut text = String::new();
     let float = [f64::NAN, f64::INFINITY, f64::NEG_INFINITY];

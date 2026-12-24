@@ -15,6 +15,7 @@
 use std::fmt::Write as _;
 use std::io::Write;
 
+use rtklib2_core::coord::{EcefVector, Geodetic, ecef_to_enu, ecef_to_geodetic};
 use rtklib2_core::rtk::{Rtk, RtkStates};
 use rtklib2_core::spp::Solution;
 
@@ -68,6 +69,24 @@ impl<W: Write> StatusWriter<W> {
             position_of(Some(&states)),
             position_of(fixed.as_ref()),
         );
+        let frame = ecef_to_geodetic(&solution.position);
+        let turned = |block: Option<[f64; 3]>| local(&frame, block);
+        // The RTK filter has the velocity only with dynamics. Without it the velocity is
+        // that of the single point step, and the other nine fields are zero.
+        let motion = if rtk.options().dynamics {
+            let fixed_velocity = fixed.as_ref().and_then(|states| states.velocity);
+            let fixed_acceleration = fixed.as_ref().and_then(|states| states.acceleration);
+            [
+                turned(states.velocity),
+                turned(states.acceleration),
+                turned(fixed_velocity),
+                turned(fixed_acceleration),
+            ]
+        } else {
+            let velocity = solution.velocity.map(|velocity| velocity.ecef);
+            [turned(velocity), [0.0; 3], [0.0; 3], [0.0; 3]]
+        };
+        velocity_line(&mut self.text, stamp, motion);
         self.output.write_all(self.text.as_bytes())?;
         Ok(())
     }
@@ -85,6 +104,12 @@ fn position_of(states: Option<&RtkStates>) -> [f64; 3] {
         .map_or([0.0; 3], |position| position.into_array())
 }
 
+/// An ECEF vector as east, north, up at `frame`; zero without the vector.
+fn local(frame: &Geodetic, ecef: Option<[f64; 3]>) -> [f64; 3] {
+    let ecef = EcefVector::from_raw(ecef.unwrap_or([0.0; 3]));
+    ecef_to_enu(frame, &ecef).into_array()
+}
+
 /// The line `$POS`: the position of the float states and of the fixed states (ECEF, m).
 fn position_line(text: &mut String, stamp: Stamp, float: [f64; 3], fixed: [f64; 3]) {
     let Stamp { week, tow, status } = stamp;
@@ -93,6 +118,18 @@ fn position_line(text: &mut String, stamp: Stamp, float: [f64; 3], fixed: [f64; 
     let _ = writeln!(
         text,
         "$POS,{week},{tow:.3},{status},{x:.4},{y:.4},{z:.4},{fx:.4},{fy:.4},{fz:.4}"
+    );
+}
+
+/// The line `$VELACC`: velocity (m/s) and acceleration (m/s^2) as east, north, up, of the
+/// float states, then of the fixed states.
+fn velocity_line(text: &mut String, stamp: Stamp, motion: [[f64; 3]; 4]) {
+    let Stamp { week, tow, status } = stamp;
+    let [[ve, vn, vu], [ae, an, au], [fe, f_n, fu], [ge, gn, gu]] = motion;
+    let _ = writeln!(
+        text,
+        "$VELACC,{week},{tow:.3},{status},{ve:.4},{vn:.4},{vu:.4},{ae:.5},{an:.5},{au:.5},\
+         {fe:.4},{f_n:.4},{fu:.4},{ge:.5},{gn:.5},{gu:.5}"
     );
 }
 
