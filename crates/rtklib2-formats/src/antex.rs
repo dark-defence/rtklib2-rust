@@ -10,6 +10,42 @@
 //! `G01`, `G02` and `G05` of a receiver antenna into the slots 0, 1 and 2, and only the
 //! values that do not depend on the azimuth (`NOAZI`). Other systems and frequencies,
 //! rms values and validity dates are not read.
+//!
+//! # Bad entries
+//!
+//! The only error of a reader is [`Error::Io`]. An entry that cannot be read does not
+//! stop the file: it is left out, and [`AntennaFile::notes`] names the line.
+//!
+//! - KD-AN4: an entry with a value that is not a finite number or with missing numbers,
+//!   and a cut entry, are left out and named in the notes. RTKLIB-EX reads 0 for a text
+//!   that is no number and drops a cut entry with no word.
+//!
+//! # Memory and time
+//!
+//! A reader takes the file line by line. It keeps at most 1024 bytes of one line, and
+//! the rest of a longer line is skipped. The time grows with the size of the file, and
+//! the memory of the result grows in proportion to it (a few times its size at most).
+//!
+//! # Example
+//!
+//! ```
+//! use rtklib2_formats::antex::read_antex;
+//!
+//! let line = |text: &str, label: &str| format!("{text:<60}{label}\n");
+//! let text = [
+//!     line("", "START OF ANTENNA"),
+//!     line("MYANTENNA       NONE", "TYPE / SERIAL NO"),
+//!     line("   G01", "START OF FREQUENCY"),
+//!     line("      0.00      0.00     90.00", "NORTH / EAST / UP"),
+//!     line("   G01", "END OF FREQUENCY"),
+//!     line("", "END OF ANTENNA"),
+//! ].concat();
+//! let file = read_antex(text.as_bytes())?;
+//! assert_eq!(file.antennas[0].name, "MYANTENNA       NONE");
+//! assert_eq!(file.antennas[0].phase_centers[0].offset.up(), 0.09);
+//! assert!(file.notes.is_empty());
+//! # Ok::<(), rtklib2_formats::Error>(())
+//! ```
 
 use std::fmt;
 use std::io::BufRead;
@@ -30,6 +66,9 @@ const MM_TO_M: f64 = 1e-3;
 
 /// Width of the antenna type and of the serial number of ANTEX (ANTEX 1.4).
 const TEXT_WIDTH: usize = 20;
+
+/// Columns of the `NOAZI` label before the first value of a variation row (ANTEX 1.4).
+const NOAZI_WIDTH: usize = 8;
 
 /// Column of the system letter of a frequency code such as `G01` (ANTEX 1.4).
 const SYSTEM_COLUMN: usize = 3;
@@ -158,10 +197,12 @@ impl Block {
             self.slot = frequency_slot(line, self.numbered);
         } else if label_has(label, "END OF FREQUENCY") {
             self.slot = None;
-        } else if let Some(slot) = self.slot
-            && label_has(label, "NORTH / EAST / UP")
-        {
-            self.read_offset(slot, field(line, 0, LABEL_COLUMN), number);
+        } else if let Some(slot) = self.slot {
+            if label_has(label, "NORTH / EAST / UP") {
+                self.read_offset(slot, field(line, 0, LABEL_COLUMN), number);
+            } else if label_has(line, "NOAZI") {
+                self.read_variation(slot, line.get(NOAZI_WIDTH..).unwrap_or_default(), number);
+            }
         }
     }
 
@@ -177,6 +218,26 @@ impl Block {
             }
             None => self.fail(number),
         }
+    }
+
+    fn read_variation(&mut self, slot: usize, data: &[u8], number: usize) {
+        let mut variation = [0.0; VARIATION_VALUES];
+        let mut count = 0_usize;
+        for (value, token) in variation.iter_mut().zip(millimetres(data)) {
+            let Some(token) = token else {
+                return self.fail(number);
+            };
+            *value = token;
+            count += 1;
+        }
+        // A short row repeats its last value up to the horizon.
+        let Some(last) = count.checked_sub(1).and_then(|i| variation.get(i).copied()) else {
+            return self.fail(number);
+        };
+        for value in variation.iter_mut().skip(count) {
+            *value = last;
+        }
+        self.center(slot).variation = variation;
     }
 
     /// The phase center of a slot, made with zeros at its first use.
