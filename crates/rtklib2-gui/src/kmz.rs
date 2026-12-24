@@ -14,7 +14,7 @@ use crate::job::Progress;
 use crate::solution_file::{Failure, message, unreadable};
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 /// The first bytes of a file that [`content`] is given, at most.
 pub(crate) const HEAD_BYTES: usize = 1_024;

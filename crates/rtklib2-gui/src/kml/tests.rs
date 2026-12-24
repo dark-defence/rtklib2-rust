@@ -3,6 +3,7 @@
 //! count of days and leap seconds by hand.
 
 use super::*;
+use crate::kmz::tests::Numbers;
 
 /// A KML text with `body` inside the root; the root stands on the first line of the body.
 fn kml(body: &str) -> String {
@@ -792,4 +793,195 @@ fn a_file_with_nothing_to_show_says_why() {
         said(outcome(&kml("<Document/>"))),
         "The KML file holds nothing that the map can show."
     );
+}
+
+#[test]
+fn more_coordinates_than_may_come_refuse_the_file() {
+    let places = |count: usize| kml(&place("1,2").repeat(count)).into_bytes();
+    let progress = Progress::default();
+    let Ok(file) = read(places(1_000), 1_000, &progress) else {
+        panic!("not read");
+    };
+    assert_eq!(file.coordinates, 1_000);
+    assert_eq!(
+        said(read(places(1_001), 1_000, &progress)),
+        TOO_MANY_COORDINATES_TEXT
+    );
+    // A shape that is left out counts, and so does a place of a track.
+    for body in [
+        placemark(&line_string("1,2 3,4 x")),
+        placemark("<Track><coord>1 2</coord><coord>3 4</coord><coord>5 6</coord></Track>"),
+    ] {
+        let text = kml(&body).into_bytes();
+        assert_eq!(said(read(text, 1, &progress)), TOO_MANY_COORDINATES_TEXT);
+    }
+}
+
+#[test]
+fn text_that_cannot_be_read_names_the_line() {
+    for body in [
+        "\n\n<name>&nbsp;Secret</name>",
+        "\n<Placemark>\n",
+        "\n\n<gx:Secret/>",
+    ] {
+        assert_eq!(
+            said(outcome(&kml(body))),
+            "The KML file is damaged at line 3.",
+            "{body:?}"
+        );
+    }
+    // The text ends too early: the last line.
+    assert_eq!(
+        said(outcome("<kml>\n<Document>\n")),
+        "The KML file is damaged at line 2."
+    );
+    assert_eq!(said(outcome("")), "The KML file is damaged at line 1.");
+}
+
+#[test]
+fn utf16_and_another_root_are_refused() {
+    for mark in [[0xff, 0xfe], [0xfe, 0xff]] {
+        let text = [&mark[..], b"<\0"].concat();
+        let result = read(text, COORDINATES_MAX, &Progress::default());
+        assert_eq!(said(result), "The KML text is in UTF-16; save it as UTF-8.");
+    }
+    assert_eq!(said(outcome("<gpx/>")), "The file is not a KML file.");
+}
+
+#[test]
+fn bytes_that_are_not_utf8_keep_the_places() {
+    let mut text =
+        b"<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?><kml><Placemark><name>".to_vec();
+    text.push(0xe9);
+    text.extend(b"</name><Point><coordinates>8.5,47.4</coordinates></Point></Placemark></kml>");
+    let Ok(file) = read(text, COORDINATES_MAX, &Progress::default()) else {
+        panic!("not read");
+    };
+    assert!(geometries(&file) == [&Geometry::Place([8.5, 47.4])]);
+    assert_eq!(file.notes, [LETTERS_TEXT]);
+}
+
+#[test]
+fn descriptions_and_extended_data_hold_no_shapes_and_count_for_the_depth() {
+    let data = format!("<ExtendedData>{}</ExtendedData>", place("9,9"));
+    let text = format!("<description>{}</description>", point("9,9"));
+    let body = format!(
+        "<Update>{}</Update>{data}{text}{}",
+        place("9,9"),
+        place("1,2")
+    );
+    assert!(geometries(&file(&body)) == [&Geometry::Place([1.0, 2.0])]);
+    let deep = format!("{}{}", "<div>".repeat(61), "</div>".repeat(61));
+    let body = placemark(&format!("<description>{deep}</description>"));
+    assert_eq!(
+        said(outcome(&kml(&format!("<Document>{body}</Document>")))),
+        "The KML file is nested deeper than 64 levels."
+    );
+}
+
+#[test]
+fn work_that_is_told_to_stop_is_cancelled() {
+    let progress = Progress::default();
+    progress.cancel();
+    let text = kml(&place("1,2")).into_bytes();
+    let result = read(text, COORDINATES_MAX, &progress);
+    assert!(matches!(result, Err(Failure::Cancelled)));
+    // The walk looks at the flag by itself, at the first element and then every so many.
+    let document = Document::parse("<kml/>").unwrap();
+    let mut reader = Reader {
+        document: &document,
+        progress: &progress,
+        most: COORDINATES_MAX,
+        coordinates: 0,
+        elements: 0,
+        styles: Styles::default(),
+        tracks: Vec::new(),
+        tally: Tally::default(),
+    };
+    assert!(matches!(reader.look(), Err(Failure::Cancelled)));
+    reader.elements = LOOK_EVERY_ELEMENTS - 1;
+    assert!(reader.look().is_ok());
+    assert!(matches!(reader.look(), Err(Failure::Cancelled)));
+}
+
+#[test]
+fn no_text_about_a_failure_holds_content_of_the_file() {
+    let secret = "<name>Secret</name><styleUrl>http://secret.example/a#s</styleUrl>";
+    let named = |shape: &str| placemark(&format!("{secret}{shape}"));
+    for text in [
+        kml(&named("<Secret>")),
+        kml(&named("&Secret;")),
+        kml(&named(&point("77.125,95"))),
+        kml(&format!(
+            "{secret}<NetworkLink><href>Secret</href></NetworkLink>"
+        )),
+        format!("<Secret>{}</Secret>", named(&point("77.125,8"))),
+        kml(&named("<Secret a=\"1\" a=\"2\"/>")),
+        kml(&named("<Secret:x/>")),
+        kml(&named("</Secret>")),
+        format!("<!DOCTYPE Secret>{}", kml("")),
+    ] {
+        let said = said(outcome(&text));
+        for content in ["Secret", "secret", "77.125", "95", "http"] {
+            assert!(!said.contains(content), "{content} in {said:?}");
+        }
+    }
+}
+
+#[test]
+fn changed_bytes_give_a_refusal_or_numbers_in_range() {
+    let wholes = [
+        kml(&[
+            place("1,2"),
+            placemark(&line_string("1,2 3,4")),
+            placemark(&polygon(SQUARE, &[HOLE])),
+        ]
+        .concat()),
+        kml(&format!(
+            "<Document>{}{}{}</Document>",
+            shared_style("red", "ff0000ff"),
+            map_to("map", "#red"),
+            by_url(
+                "#map",
+                "<Style><LineStyle><width>3</width></LineStyle></Style>"
+            )
+        )),
+        kml(&placemark(&format!(
+            "<Track><when>{}</when><when>{}</when><coord>1 2 0</coord><coord>3 4 0</coord></Track>",
+            WHENS[0], WHENS[1]
+        ))),
+    ];
+    let in_range = |place: &LonLat| place[0].abs() <= 360.0 && place[1].abs() <= 90.0;
+    let mut numbers = Numbers(0x9e37_79b9_7f4a_7c15);
+    let mut read_count = 0;
+    for copy in 0..2_000 {
+        let mut bytes = wholes[copy % wholes.len()].clone().into_bytes();
+        for _ in 0..1 + numbers.below(6) {
+            let at = numbers.below(bytes.len());
+            bytes[at] ^= 1 + numbers.below(255) as u8;
+        }
+        let Ok(file) = read(bytes, COORDINATES_MAX, &Progress::default()) else {
+            continue;
+        };
+        read_count += 1;
+        for shape in shapes(&file) {
+            let width = shape.look.width;
+            assert!((1.0..=10.0).contains(&width), "copy {copy}");
+            let good = match &shape.geometry {
+                Geometry::Place(place) => in_range(place),
+                Geometry::Line(places) => places.len() >= 2 && places.iter().all(in_range),
+                Geometry::Area { outer, holes } => holes
+                    .iter()
+                    .chain([outer])
+                    .all(|ring| ring.len() >= 3 && ring.iter().all(in_range)),
+            };
+            assert!(good, "copy {copy}");
+        }
+        for track in &file.tracks {
+            assert!(track.points.iter().all(|p| in_range(&p.1)), "copy {copy}");
+            assert!(track.points.is_sorted_by(|a, b| a.0 <= b.0), "copy {copy}");
+        }
+    }
+    // The test says nothing when every copy is refused.
+    assert!(read_count > 0, "no copy was read");
 }

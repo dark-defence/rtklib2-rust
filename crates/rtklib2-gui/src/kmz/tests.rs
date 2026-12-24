@@ -437,10 +437,10 @@ fn a_cut_archive_is_never_read() {
 }
 
 /// A small maker of numbers (xorshift), with a fixed start, so each run has the same ones.
-struct Numbers(u64);
+pub(crate) struct Numbers(pub(crate) u64);
 
 impl Numbers {
-    fn below(&mut self, limit: usize) -> usize {
+    pub(crate) fn below(&mut self, limit: usize) -> usize {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 7;
         self.0 ^= self.0 << 17;
