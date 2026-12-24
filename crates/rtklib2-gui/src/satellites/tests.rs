@@ -239,7 +239,7 @@ fn a4_the_mean_radii_agree_with_the_stored_records() {
 
 /// A NAV-SAT with these satellites: `gnssId`, `svId`, signal and `used` (u-blox
 /// interface description, 3.15.16).
-fn nav_sat(satellites: &[(u8, u8, u8, bool)]) -> NavSat {
+pub(crate) fn nav_sat(satellites: &[(u8, u8, u8, bool)]) -> NavSat {
     let count = u8::try_from(satellites.len()).expect("few");
     let mut payload = vec![0, 0, 0, 0, 1, count, 0, 0];
     for &(gnss_id, sv_id, cno, used) in satellites {

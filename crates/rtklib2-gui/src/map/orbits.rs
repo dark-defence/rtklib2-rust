@@ -1,5 +1,6 @@
-//! The satellites on the globe: how strong they are drawn, the parts of a line that the
-//! Earth does not hide, and the camera that shows the whole set.
+//! The satellites on the globe: their marks, ids, signal lines and paths, how strong they
+//! are drawn, the parts of a line that the Earth does not hide, which mark the pointer
+//! hits, and the camera that shows the whole set.
 
 use eframe::egui::emath::Rot2;
 use eframe::egui::{self, Color32, Pos2, Rect, Shape, Stroke, Vec2, vec2};
@@ -68,7 +69,7 @@ const DASH: f32 = 5.0;
 /// The radii of the rings of the mark of the receiver (points), from the outer one.
 const RECEIVER_RADII: [f32; 4] = [8.0, 6.5, 4.0, 2.0];
 
-/// The width of the line of the past hour and the parts of it, the newest first.
+/// The width of the line of the past hour (points).
 const PAST_WIDTH: f32 = 2.0;
 
 /// The opacity of each part of the line of the past hour, the newest first.

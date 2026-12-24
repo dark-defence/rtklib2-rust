@@ -236,7 +236,7 @@ fn table(ui: &mut egui::Ui, signals: &[SignalInfo], stale: bool, choice: &mut Ch
                         ui.strong(title);
                     }
                     ui.end_row();
-                    for s in sorted_signals(signals) {
+                    for (place, s) in sorted_signals(signals).into_iter().enumerate() {
                         let cells = [
                             satellite_label(s.satellite, s.gnss_id, s.sv_id),
                             code_text(s),
@@ -261,13 +261,17 @@ fn table(ui: &mut egui::Ui, signals: &[SignalInfo], stale: bool, choice: &mut Ch
                             iono_model_text(s.iono_model),
                             yes_no(s.pr_smoothed).to_owned(),
                         ];
-                        for cell in cells {
-                            if value_label(ui, cell, stale).clicked() {
+                        let texts = cells.map(|cell| value_label(ui, cell, stale).rect);
+                        ui.end_row();
+                        // The whole row takes the click, also between its texts.
+                        if let Some(mut row) = texts.into_iter().reduce(egui::Rect::union) {
+                            row.max.x = ui.clip_rect().right();
+                            let id = ui.scope_id().with(("signal_row", place));
+                            if ui.interact(row, id, egui::Sense::click()).clicked() {
                                 choice.toggle(key_of(s));
                                 ui.ctx().request_repaint();
                             }
                         }
-                        ui.end_row();
                     }
                 });
         });

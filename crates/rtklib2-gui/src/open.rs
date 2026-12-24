@@ -19,7 +19,7 @@ use crate::kml;
 use crate::kmz::{self, Unpacked};
 use crate::layers::kind_name;
 use crate::map::shapes::{self, Prepared};
-use crate::series::Series;
+use crate::series::{self, Others, Series};
 use crate::solution_file::{
     self, Counting, Failure, Limits, POINTS_MAX, Places, SolutionFile, message, unreadable,
 };
@@ -49,6 +49,7 @@ pub(crate) struct OpenFile {
     name: String,
     file: Arc<SolutionFile>,
     series: Arc<Series>,
+    others: Others,
     kinds: String,
     /// The points on the map; `None` for a file whose points have no place.
     track: Option<Track>,
@@ -74,6 +75,16 @@ impl OpenFile {
     /// East, north and up of the points about their mean.
     pub(crate) fn series(&self) -> &Series {
         &self.series
+    }
+
+    /// [`OpenFile::series`], for a thread that works on it.
+    pub(crate) fn shared_series(&self) -> Arc<Series> {
+        Arc::clone(&self.series)
+    }
+
+    /// The values of the points beside their places, for the plots over time.
+    pub(crate) fn others(&self) -> &Others {
+        &self.others
     }
 
     /// The track of the file, for the map.
@@ -135,7 +146,7 @@ pub(crate) enum Row<'a> {
 
 /// What a file holds.
 pub(crate) enum Content {
-    Solution(Box<(SolutionFile, Series)>),
+    Solution(Box<(SolutionFile, Series, Others)>),
     Kml(Prepared),
 }
 
@@ -304,7 +315,7 @@ impl Files {
             let next = match job.poll() {
                 Polled::Running => continue,
                 Polled::Done(Ok(Content::Solution(read))) => {
-                    let (file, series) = *read;
+                    let (file, series, others) = *read;
                     State::Open(OpenFile {
                         number: entry.number,
                         name: entry.name.clone(),
@@ -318,6 +329,7 @@ impl Files {
                         },
                         file: Arc::new(file),
                         series: Arc::new(series),
+                        others,
                     })
                 }
                 Polled::Done(Ok(Content::Kml(prepared))) => State::Kml(OpenKml {
@@ -515,12 +527,13 @@ fn read_kml(unpacked: Unpacked, limits: Limits, progress: &Progress) -> Loaded {
     shapes::prepare(file, progress).map(Content::Kml)
 }
 
-/// The content of a solution file: it gets its series.
+/// The content of a solution file: it gets its series and other columns.
 pub(crate) fn solution(file: SolutionFile) -> Loaded {
     // A file that was read has a point.
     let series = Series::of(&file.places)
         .ok_or_else(|| Failure::Message(solution_file::NO_LINES_TEXT.to_owned()))?;
-    Ok(Content::Solution(Box::new((file, series))))
+    let others = series::others(&file.values);
+    Ok(Content::Solution(Box::new((file, series, others))))
 }
 
 /// The share of each kind that has a point, largest first, in whole percent.

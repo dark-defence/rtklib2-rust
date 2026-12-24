@@ -19,6 +19,7 @@ use super::{
 use crate::compare;
 use crate::cursor;
 use crate::job::{Job, Polled};
+use crate::layers::cut_middle;
 use crate::series::difference::{Differences, difference};
 use crate::series::origin::{Input, NoUp};
 use crate::series::{Series, columns};
@@ -41,6 +42,13 @@ const RELATIVE_TO: [(bool, &str); 2] = [(false, "none"), (true, "mean of each fi
 #[cfg(test)]
 mod tests;
 
+#[cfg(test)]
+thread_local! {
+    /// How often [`about_own_mean`] ran in this thread: it walks over a whole file, so it
+    /// must not run in the thread that draws.
+    pub(super) static MEANS_HERE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// The numbers of the two files that the difference is of, first and second, and whether
 /// each is taken about its own mean.
 type Key = ([u64; 2], bool);
@@ -49,6 +57,8 @@ type Key = ([u64; 2], bool);
 /// [`difference`] takes them as they stand, so it gives one line of the tab Position
 /// minus the other. Every form of file has them, with Up.
 fn about_own_mean(series: &Series) -> Input {
+    #[cfg(test)]
+    MEANS_HERE.set(MEANS_HERE.get() + 1);
     let offsets = series.east.iter().zip(&series.north).zip(&series.up);
     let points = series.times.iter().zip(offsets).zip(&series.kinds);
     let points = points.map(|((&time, ((&east, &north), &up)), &kind)| LocalPoint {
@@ -117,24 +127,43 @@ impl DifferenceTab {
         self.ground = None;
     }
 
+    /// Forgets the result and the work of a file that `files` no more has, so that no
+    /// value of a removed file stays in memory.
+    pub(super) fn forget_gone(&mut self, files: &[PlotFile<'_>]) {
+        let gone = |of: &Key| {
+            let shown = |number: u64| files.iter().any(|f| f.file.number() == number);
+            !of.0.into_iter().all(shown)
+        };
+        let outcome = self.outcome.as_ref().is_some_and(|(of, _)| gone(of));
+        if outcome || self.job.as_ref().is_some_and(|(of, _)| gone(of)) {
+            self.clear();
+        }
+    }
+
+    /// Whether a result is kept.
+    #[cfg(all(test, debug_assertions))]
+    pub(super) fn holds_result(&self) -> bool {
+        self.outcome.is_some()
+    }
+
     #[cfg(all(test, debug_assertions))]
     pub(super) fn computing(&self) -> bool {
         self.job.is_some()
     }
 
     /// The numbers of the first and second file among the shown `files`: the picked ones
-    /// while they are shown, else the first two shown ones; `None` for fewer than two.
+    /// while they are shown, else the first shown ones that are not the other side;
+    /// `None` for fewer than two.
     fn selected(&self, files: &[PlotFile<'_>]) -> Option<[u64; 2]> {
         if files.len() < 2 {
             return None;
         }
         let shown = |number: &u64| files.iter().any(|f| f.file.number() == *number);
-        let first = self.picked[0]
-            .filter(shown)
-            .unwrap_or_else(|| files[0].file.number());
-        let second = self.picked[1]
-            .filter(shown)
-            .or_else(|| files.iter().map(|f| f.file.number()).find(|&n| n != first))?;
+        let numbers = || files.iter().map(|f| f.file.number());
+        let [first, second] = self.picked.map(|pick| pick.filter(shown));
+        // An empty side takes the first shown file that is not the other side.
+        let first = first.or_else(|| numbers().find(|&n| Some(n) != second))?;
+        let second = second.or_else(|| numbers().find(|&n| n != first))?;
         Some([first, second])
     }
 
@@ -169,18 +198,19 @@ impl DifferenceTab {
             let (Some(first), Some(second)) = (of(first), of(second)) else {
                 return;
             };
+            // The series of a file is shared with the work, which walks over it there.
             let inputs = [first, second].map(|f| {
-                if about_mean {
-                    about_own_mean(f.file.series())
-                } else {
-                    Input::of(f.file.file())
-                }
+                let series = about_mean.then(|| f.file.shared_series());
+                (Input::of(f.file.file()), series)
             });
             let names = [first, second].map(|f| f.file.name().to_owned());
             let wake = ctx.clone();
             let job = Job::start(
                 "plot-difference",
                 move |progress| {
+                    let inputs = inputs.map(|(places, series)| {
+                        series.map_or(places, |series| about_own_mean(&series))
+                    });
                     let mut result = difference(&inputs[0], &inputs[1], progress);
                     // The files need no common base station about their own means.
                     if let Some(result) = &mut result {
@@ -252,6 +282,23 @@ impl DifferenceTab {
             }
         });
     }
+}
+
+/// The title of a plot.
+fn title(axis: &str, [first, second]: [&str; 2]) -> String {
+    format!("{axis}, {first} minus {second}")
+}
+
+/// The title of a plot with the names cut in the middle, when it is wider than `room`;
+/// `width` gives the width of a text. A short name leaves its room to the other one.
+fn title_in(axis: &str, names: [&str; 2], room: f32, width: impl Fn(&str) -> f32) -> String {
+    let left = room - width(&title(axis, ["", ""]));
+    let [first, second] = names.map(&width);
+    let cut = |name: &str, other: f32| {
+        let most = left - other.min(left / 2.0);
+        cut_middle(name, |text| width(text) <= most)
+    };
+    title(axis, [&cut(names[0], second), &cut(names[1], first)])
 }
 
 /// The lines of text of a result that has no pairs.
@@ -355,14 +402,14 @@ impl PlotsView {
                 self.lines_of_difference(ui, result, (shift, range), ui.available_width());
                 let mut x = [area.left() + super::Y_AXIS_WIDTH, area.right()];
                 for (index, name) in AXES.iter().enumerate() {
-                    let title = format!("{name}, {} minus {}", names[0], names[1]);
                     let at = pair
                         .map(|i| (shift + result.times[i], result.values[index][i]))
                         .filter(|at| at.1.is_finite());
+                    // The pointer snaps to the epochs of these two files only.
                     let frame = self.difference_plot(
                         ui,
-                        files,
-                        (index, name, &title),
+                        &strips,
+                        (index, name, names),
                         (axis, range, height),
                         (pointed.as_ref(), at),
                     );
@@ -429,7 +476,7 @@ impl PlotsView {
         &mut self,
         ui: &mut egui::Ui,
         files: &[PlotFile<'_>],
-        (index, name, title): (usize, &str, &str),
+        (index, name, names): (usize, &str, &[String; 2]),
         (axis, range, height): (Axis, [f64; 2], f32),
         (pointed, at): (Option<&Pointed>, Option<(f64, f64)>),
     ) -> Option<egui::Rect> {
@@ -439,6 +486,8 @@ impl PlotsView {
             pieces: one.pieces.clone(),
             ..Default::default()
         };
+        let both = [names[0].as_str(), names[1].as_str()];
+        let title = title(name, both);
         let spec = Spec {
             id: ("difference_plot", index),
             label: name,
@@ -454,11 +503,11 @@ impl PlotsView {
         let shown = time_plot::show(ui, &spec, |plot_ui| {
             for piece in &one.pieces {
                 let points = PlotPoints::Borrowed(piece.as_slice());
-                plot_ui.line(Line::new(title, points).color(color));
+                plot_ui.line(Line::new(title.as_str(), points).color(color));
             }
             if !one.marks.is_empty() {
                 let points = PlotPoints::Borrowed(one.marks.as_slice());
-                let marks = Points::new(title, points).shape(MarkerShape::Circle);
+                let marks = Points::new(title.as_str(), points).shape(MarkerShape::Circle);
                 plot_ui.points(marks.radius(MARK_RADIUS).color(color));
             }
             if let Some((time, value)) = at {
@@ -468,14 +517,13 @@ impl PlotsView {
         let painter = ui.painter_at(shown.frame);
         let font = egui::TextStyle::Body.resolve(ui.style());
         let corner = shown.frame.left_top() + egui::vec2(6.0, 6.0);
-        painter.text(corner, egui::Align2::LEFT_TOP, title, font, color);
-        if let Some((_, value)) = at {
-            pointer::values(
-                ui,
-                shown.frame,
-                &[(Sign::Line(color), number_text(value, 3))],
-            );
-        }
+        let value = at.map(|(_, value)| (Sign::Line(color), number_text(value, 3)));
+        let end = pointer::values(ui, shown.frame, value.as_slice());
+        let painted = title_in(name, both, end - corner.x, |text| {
+            let galley = painter.layout_no_wrap(text.to_owned(), font.clone(), color);
+            galley.size().x
+        });
+        painter.text(corner, egui::Align2::LEFT_TOP, painted, font, color);
         self.take(ui.ctx(), &shown, files);
         Some(shown.frame)
     }
@@ -523,7 +571,7 @@ impl PlotsView {
             ui.ctx().request_repaint();
         }
         if drawn.outside > 0 {
-            ui.label(format!("{} points outside", drawn.outside));
+            ui.label(scatter::outside_text(drawn.outside));
         }
     }
 }

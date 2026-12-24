@@ -117,7 +117,7 @@ const ROWS: [Row; 7] = [
 ];
 
 #[test]
-fn the_numbers_of_each_pair_of_files_and_e4() {
+fn the_numbers_of_each_pair_of_files() {
     for (first, second, pairs, [mean, std, rms], h95) in ROWS {
         let got = of(first, second).expect("a common place");
         assert_eq!(got.times.len(), pairs, "{first}");

@@ -436,7 +436,7 @@ struct Offer {
 /// The buttons of the layer of the satellites.
 struct Toggles {
     /// The eye is far enough for the layer: else they are off.
-    near: bool,
+    far_enough: bool,
     lines: bool,
     paths: bool,
 }
@@ -530,7 +530,7 @@ fn buttons(ui: &mut egui::Ui, offer: &Offer) -> Buttons {
         let [lines, paths] = offer.layer.as_ref().map_or([false; 2], |layer| {
             let toggle = |ui: &mut egui::Ui, on, text| {
                 let button = egui::Button::selectable(on, text);
-                let response = ui.add_enabled(layer.near, button);
+                let response = ui.add_enabled(layer.far_enough, button);
                 response.on_disabled_hover_text(NEAR_HOVER)
             };
             let mut lines = false;
@@ -708,7 +708,7 @@ impl MapView {
                 .as_ref()
                 .filter(|sky| sky.view.shown && sky.sat.is_some())
                 .map(|sky| Toggles {
-                    near: drew,
+                    far_enough: drew,
                     lines: sky.view.lines,
                     paths: sky.view.paths,
                 }),
@@ -1171,9 +1171,10 @@ impl Layer {
         }
     }
 
-    /// The shapes over the tracks: a dot for each file, the mark of the receiver, the
-    /// marks of the satellites and their ids. No id covers a box of `taken`, which gets
-    /// the boxes of these shapes.
+    /// The shapes over the tracks: a dot for each file, a KML file among them, and each
+    /// other receiver, the mark of the selected receiver, the marks of the satellites
+    /// and their ids. No id
+    /// covers a box of `taken`, which gets the boxes of these shapes.
     fn shapes(
         &self,
         painter: &egui::Painter,
@@ -1182,14 +1183,12 @@ impl Layer {
         taken: &mut Vec<egui::Rect>,
     ) -> Vec<egui::Shape> {
         let mut shapes = Vec::new();
-        let files = tracks
-            .shown
-            .iter()
-            .filter(|one| one.track.origin().receiver().is_none());
-        let solutions = files.filter_map(|file| ball_around(std::iter::once(file)));
+        // The mark of the selected receiver is drawn below.
+        let tracks_of_others = tracks.shown.iter().filter(|one| !one.selected);
+        let others = tracks_of_others.filter_map(|one| ball_around(std::iter::once(one)));
         let kml = tracks.kml.iter();
         let kml = kml.filter_map(|one| ball_of(kml_points(std::slice::from_ref(one))));
-        for ball in solutions.chain(kml) {
+        for ball in others.chain(kml) {
             let middle = geodetic_to_ecef(&on_ground(ball.middle)).into_array();
             if let Some(at) = seen_inside(projection, middle) {
                 shapes.push(egui::Shape::circle_filled(at, DOT_RADIUS, self.colours.ink));
@@ -1466,12 +1465,16 @@ fn names(
     let mut rings: Vec<(egui::Pos2, String)> = Vec::new();
     // The names at points, each with its point.
     let mut texts: Vec<(egui::Pos2, String)> = Vec::new();
-    // The receivers in the order of their tracks, each with its own ring or names.
+    // The selected receiver first, the others in the order of their tracks, each with
+    // its own ring or names.
     let mut ids: Vec<_> = shown
         .iter()
         .filter_map(|one| one.track.origin().receiver())
         .collect();
     ids.dedup();
+    let selected = shown.iter().find(|one| one.selected);
+    let selected = selected.and_then(|one| one.track.origin().receiver());
+    ids.sort_by_key(|&id| Some(id) != selected);
     for id in ids {
         let receiver = || {
             shown

@@ -415,4 +415,42 @@ mod tests {
         assert!(parse_baud_rate("fast").is_err());
         assert!(parse_baud_rate("").is_err());
     }
+
+    #[test]
+    fn each_receiver_keeps_its_own_fields_until_it_is_removed() {
+        let both = [ReceiverId::FIRST, ReceiverId::SECOND];
+        let mut panel = ConnectionPanel::offline(&[]);
+        let typed = |panel: &ConnectionPanel| {
+            let texts = [&panel.path, &panel.baud_text, &panel.record_path];
+            texts.map(String::clone)
+        };
+        let of_first = ["/dev/a", "9600", "a.ubx"].map(str::to_owned);
+        [panel.path, panel.baud_text, panel.record_path] = of_first.clone();
+        panel.look_at(ReceiverId::SECOND, &both, None);
+        let [path, baud, record] = typed(&panel);
+        let default = SerialSettings::default().baud_rate.to_string();
+        assert_eq!((path, baud), (String::new(), default));
+        assert!(record != "a.ubx", "{record}");
+        panel.path = "/dev/b".to_owned();
+        panel.look_at(ReceiverId::FIRST, &both, None);
+        assert_eq!(typed(&panel), of_first);
+        panel.look_at(ReceiverId::SECOND, &both, None);
+        assert_eq!(panel.path, "/dev/b");
+        panel.look_at(ReceiverId::FIRST, &[ReceiverId::FIRST], None);
+        assert!(panel.stored.is_empty());
+    }
+
+    #[test]
+    fn a_new_receiver_takes_the_first_port_that_is_free() {
+        let both = [ReceiverId::FIRST, ReceiverId::SECOND];
+        for (listed, wanted) in [
+            (&["/dev/ttyACM0", "/dev/ttyACM1"][..], "/dev/ttyACM1"),
+            (&["/dev/ttyACM0"][..], ""),
+        ] {
+            let mut panel = ConnectionPanel::offline(listed);
+            panel.set_in_use(vec![("/dev/ttyACM0".to_owned(), "Rover".to_owned())]);
+            panel.look_at(ReceiverId::SECOND, &both, None);
+            assert_eq!(panel.path, wanted, "{listed:?}");
+        }
+    }
 }

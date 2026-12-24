@@ -19,7 +19,7 @@ use super::projection::{Projection, from_unit, unit_space};
 
 /// Longest piece of a line or of a border (m, start value, `untested`). Straight pieces
 /// of this length miss a line by at most 0.02 m and a parallel at 60 degrees by at
-/// most 0.03 m.
+/// most 0.04 m.
 pub(crate) const PIECE_M: f64 = 1_000.0;
 
 /// The most degrees of longitude in one piece of a border.

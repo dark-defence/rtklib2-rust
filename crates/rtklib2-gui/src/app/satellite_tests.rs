@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Color32, Pos2, Rect, Shape, pos2, vec2};
-use rtklib2_core::coord::{EcefPosition, ecef_to_geodetic, geodetic_to_ecef};
+use rtklib2_core::coord::{EcefPosition, Geodetic, ecef_to_geodetic, geodetic_to_ecef};
 use rtklib2_core::ephemeris::Navigation;
 use rtklib2_core::sat::System;
 use rtklib2_formats::ubx::nav::{UtcDate, UtcTime};
@@ -28,7 +28,8 @@ use crate::message::Decoded;
 use crate::panels::satellites::Choice;
 use crate::panels::{STALE_COLOR, satellite_label, system_color, system_of};
 use crate::satellites::tests::{
-    at_clock, c_angles, day_records, distance, receiver, satellite_of, traced,
+    at_clock, c_angles, day_records, distance, nav_sat as nav_sat_with, receiver, satellite_of,
+    traced,
 };
 use crate::satellites::{Entry, PlaceFrom, SatelliteKey, Satellites, entries, mean_radius};
 use crate::session::{SessionHandle, TagIssuer};
@@ -686,10 +687,14 @@ fn w9_the_satellites_are_those_of_the_selected_receiver() {
     assert_eq!(few.len(), 5, "w9");
     feed(&mut app, &few, test_now());
     feed_records(&mut app, day_records());
-    let point = TrackPoint::new(None, receiver(), SolutionKind::Single);
+    // A place of its own, some thousand kilometres west of the stored one.
+    let west = Geodetic::from_raw([(-32.0_f64).to_radians(), 116.0_f64.to_radians(), 0.0]);
+    let west = geodetic_to_ecef(&west).into_array();
+    let stored = geodetic_to_ecef(&on_ground(receiver())).into_array();
+    let point = TrackPoint::new(None, west, SolutionKind::Single);
     let tracks = &mut app.receivers.selected_mut().model.tracks;
     tracks.push(TrackOrigin::Raw(other), point, test_now());
-    let check = |app: &mut App, expected: &[SatelliteKey]| {
+    let check = |app: &mut App, expected: &[SatelliteKey], [own, others]: [[f64; 3]; 2]| {
         let shapes = drawn(app, WIDE);
         let marks = marks(app, &shapes);
         assert_eq!(marks.len(), expected.len(), "w9");
@@ -702,10 +707,26 @@ fn w9_the_satellites_are_those_of_the_selected_receiver() {
             .iter()
             .filter(|(t, r)| t == "Satellites" && r.right() < 300.0);
         assert_eq!(rows.count(), 1, "w9 one row");
+        // The signal lines start at the selected receiver; the other one has a dot.
+        let projection = projection(app);
+        let seen = |ecef| projection.to_screen(ecef).expect("w9 seen");
+        let starts = lines(&shapes);
+        assert!(!starts.is_empty(), "w9 lines");
+        assert!(
+            starts.iter().all(|line| line.0.distance(seen(own)) < 0.5),
+            "w9 start"
+        );
+        let mut all = Vec::new();
+        flat(&shapes, &mut all);
+        let dots = all.into_iter().filter(|shape| {
+            matches!(shape, Shape::Circle(dot)
+                if dot.radius == 3.0 && dot.center.distance(seen(others)) < 0.5)
+        });
+        assert_eq!(dots.count(), 1, "w9 dot");
     };
-    check(&mut app, &few);
+    check(&mut app, &few, [west, stored]);
     app.receivers.select(first);
-    check(&mut app, &stored_keys());
+    check(&mut app, &stored_keys(), [stored, west]);
 }
 
 #[test]
@@ -891,6 +912,10 @@ fn w14_nothing_is_sent_to_the_receiver() {
 #[test]
 fn w15_no_text_of_the_program_tells_where_a_satellite_is() {
     let mut app = bench(true);
+    app.satellites.chosen.set(stored_keys()[0]);
+    let debug = format!("{:?}", app.satellites);
+    assert!(debug.contains("Choice(set)"), "w15 {debug}");
+    assert!(!debug.contains("sv_id"), "w15 {debug}");
     let mut said = vec![app.satellites.status().join(" ")];
     for label in ["Satellites", "Whole Earth"] {
         press(&mut app, WIDE, label);
@@ -1736,8 +1761,7 @@ fn nav_sig(keys: &[SatelliteKey]) -> NavSig {
 
 const SIGNAL_DBHZ: u8 = 40;
 
-/// What marks out the chosen satellite in a frame: the rings of this radius, the
-/// backgrounds of rows and the outlines of bars.
+/// The middles of the rings of this radius.
 fn rings(shapes: &[Shape], radius: f32) -> Vec<Pos2> {
     let mut all = Vec::new();
     flat(shapes, &mut all);
@@ -1858,8 +1882,12 @@ fn x12_the_lines_of_forty_satellites_stay_few() {
     keys.sort_by_key(|&key| satellite_of(key).to_string());
     let mut satellites = Satellites::new();
     satellites.on_records(day_records());
+    let used: Vec<_> = keys
+        .iter()
+        .map(|k| (k.gnss_id, k.sv_id, 40, true))
+        .collect();
     let time = at_clock(0, 57, 30.0);
-    let placed = entries(&nav_sat_of(&keys)).into_iter();
+    let placed = entries(&nav_sat_with(&used)).into_iter();
     let placed: Vec<_> = placed
         .map(|one| (one, satellites.place(&one, None, Some(time))))
         .filter(|(_, place)| place.is_some())
@@ -1878,16 +1906,6 @@ fn x12_the_lines_of_forty_satellites_stay_few() {
     });
     let points: usize = points.sum();
     assert!((2_000..=5_000).contains(&points), "x12 {points}");
-}
-
-/// A NAV-SAT of the satellites of `keys`, all used, without angles.
-fn nav_sat_of(keys: &[SatelliteKey]) -> NavSat {
-    let count = u8::try_from(keys.len()).expect("few");
-    let mut payload = vec![0, 0, 0, 0, 1, count, 0, 0];
-    for key in keys {
-        payload.extend([key.gnss_id, key.sv_id, 40, 45, 90, 0, 0, 0, 8, 0, 0, 0]);
-    }
-    NavSat::from_payload(&payload).expect("made-up message")
 }
 
 #[test]
@@ -1936,7 +1954,7 @@ fn a_button_of_the_layer_that_is_off_says_why() {
     }
 }
 
-/// NAV-VER of a receiver with three extensions (UBX-22008968 R01, 3.14.15: 30 bytes of
+/// MON-VER of a receiver with three extensions (UBX-22008968 R01, 3.14.15: 30 bytes of
 /// software, 10 of hardware, 30 for each extension).
 fn version_event() -> Event {
     let mut payload = vec![0u8; 40];
@@ -2039,4 +2057,51 @@ fn a_long_message_is_cut_and_keeps_the_counts_of_satellites() {
         let shown = words(&one(&mut app, small, Vec::new()));
         assert!(shown.contains(&long), "{case}: {shown}");
     }
+}
+
+#[test]
+fn a_click_on_the_sky_takes_the_nearest_of_two_close_marks() {
+    let keys = [key_of("G05"), key_of("G12")];
+    let mut payload = vec![0, 0, 0, 0, 1, 2, 0, 0];
+    for (key, azimuth) in keys.into_iter().zip([90_i16, 94]) {
+        payload.extend([key.gnss_id, key.sv_id, 40, 45]);
+        payload.extend(azimuth.to_le_bytes());
+        payload.extend([0, 0, 8, 0, 0, 0]);
+    }
+    let sat = NavSat::from_payload(&payload).expect("made-up message");
+    let mut app = App::offline();
+    let message = Event::Message(Decoded::NavSat(sat), test_now());
+    app.entry_mut().model.apply(message);
+    app.view = View::Receiver;
+    let marks = rings(&drawn(&mut app, TALL), 6.0);
+    let apart = marks[0].distance(marks[1]);
+    assert!(marks.len() == 2 && apart > 4.0 && apart < 10.0, "{marks:?}");
+    // The first mark of the message is the upper one.
+    let first = if marks[0].y < marks[1].y {
+        marks[0]
+    } else {
+        marks[1]
+    };
+    single_click_in(&mut app, TALL, first);
+    assert!(app.satellites.chosen.holds(keys[0]), "{marks:?}");
+}
+
+#[test]
+fn a_click_between_the_texts_of_a_signal_row_chooses_its_satellite() {
+    let keys = [key_of("G05"), key_of("E23")];
+    let mut app = App::offline();
+    let message = Event::Message(Decoded::NavSig(nav_sig(&keys)), test_now());
+    app.entry_mut().model.apply(message);
+    app.view = View::Signals;
+    let shapes = drawn(&mut app, TALL);
+    let all = texts(&shapes);
+    let title = all.iter().find(|(t, _)| t == "Signal").expect("a title").1;
+    let row = all.iter().find(|(t, _)| t == "G05").expect("a row").1;
+    // Just left of the second column, where no text stands.
+    let free = pos2(title.left() - 3.0, row.center().y);
+    assert!(free.x > row.right(), "{free:?} {row:?}");
+    single_click_in(&mut app, TALL, free);
+    assert!(app.satellites.chosen.holds(keys[0]));
+    single_click_in(&mut app, TALL, free);
+    assert_eq!(app.satellites.chosen, Choice::default());
 }

@@ -12,7 +12,7 @@ use super::names::open_places;
 use super::*;
 use crate::config_model::Group;
 use crate::layers::Source as ListSource;
-use crate::panels::connection::Action;
+use crate::panels::connection::{Action, ConnectionPanel};
 use crate::panels::map::starts_text;
 use crate::receivers::{PortSystem, RECEIVERS_MAX, ReceiverId};
 use crate::session::{Request, RequestOutcome, RequestReport, SessionHandle};
@@ -194,7 +194,7 @@ fn the_paths_of_one_port_are_one() {
 #[cfg(unix)]
 #[test]
 fn a_link_and_its_device_are_one_port_on_linux() {
-    let name = format!("rtklib2-gui-n4-{}", std::process::id());
+    let name = format!("rtklib2-gui-port-link-{}", std::process::id());
     let folder = std::env::temp_dir().join(name);
     std::fs::create_dir_all(&folder).expect("a folder");
     let device = folder.join("device");
@@ -328,7 +328,7 @@ fn the_neighbour_of_a_removed_receiver_is_selected_and_its_points_go() {
     app.receivers.add_selected();
     app.receivers.select(first);
     app.entry_mut().model.connected = false;
-    open_places(&mut app, "n10", &[("kept.pos", 1.0, 1.0)]);
+    open_places(&mut app, "removed", &[("kept.pos", 1.0, 1.0)]);
     let track = &app.entry().model.tracks.tracks()[0];
     let points = track.weak_points();
     map_frame(&mut app, Vec::new());
@@ -374,7 +374,7 @@ fn the_order_of_the_list_is_the_order_on_the_map() {
         tracks.push(origin, point, test_now());
     }
     let block = |number| ["raw", "processed"].map(|part| format!("Receiver {number}, {part}"));
-    open_places(&mut app, "n11", &[("after.pos", 1.0, 1.0)]);
+    open_places(&mut app, "list-order", &[("after.pos", 1.0, 1.0)]);
     let file = vec!["after.pos".to_owned()];
     let order = |first, second| [&block(first)[..], &block(second), &file].concat();
     assert_eq!(map_order(&mut app), order(1, 2));
@@ -673,6 +673,46 @@ fn a_double_click_on_the_head_of_an_entry_goes_to_its_position() {
     assert!(camera_of(&app).width_m < 100.0);
 }
 
+/// A window on the Dashboard with two tracks; the boxes of the first `hidden` of them
+/// are off.
+fn two_tracks_with_hidden(hidden: usize) -> App {
+    let mut app = window_with_two_tracks();
+    // The map stands far from the tracks, so only a jump brings it to one.
+    app.map.camera = map_window(10.0, 0.0, 1_000.0).map.camera;
+    app.map.stay();
+    app.view = View::Dashboard;
+    map_frame(&mut app, Vec::new());
+    let tracks = app.entry().model.tracks.tracks().iter();
+    let mut origins: Vec<_> = tracks.map(|track| track.origin()).collect();
+    origins.sort();
+    for origin in origins.into_iter().take(hidden) {
+        app.layers.hide(origin);
+    }
+    app
+}
+
+#[test]
+fn go_to_of_an_entry_takes_a_position_whose_box_is_on() {
+    let mut app = two_tracks_with_hidden(1);
+    let at = place_of(&mut app, "Receiver 1");
+    double_click(&mut app, at);
+    assert!(app.view == View::Map);
+    let camera = camera_of(&app);
+    // The middle of the track of rtklib2; the one of the hidden track is at 0.5e-5 deg.
+    assert!(looks_at(camera, 1e-5), "{camera:?}");
+}
+
+#[test]
+fn go_to_of_an_entry_with_no_shown_position_does_nothing() {
+    let mut app = two_tracks_with_hidden(2);
+    let at = place_of(&mut app, "Receiver 1");
+    double_click(&mut app, at);
+    assert!(app.view == View::Dashboard);
+    press_spoken(&mut app, "Menu of Receiver 1");
+    assert!(is_off(&mut app, "Go to"));
+    assert!(!is_off(&mut app, "Copy latitude, longitude"));
+}
+
 #[test]
 fn the_choice_of_a_receiver_view_selects_the_receiver() {
     let mut app = with_receivers(2);
@@ -806,7 +846,7 @@ fn a_long_name_is_cut_before_the_state_and_the_menu() {
 /// Which of the rows of `raw` or `processed` of the receivers have their box ticked.
 fn ticked(app: &App, of: fn(ReceiverId) -> TrackOrigin) -> Vec<bool> {
     let ids = ids(app).into_iter();
-    ids.map(|id| app.layers.box_on(of(id))).collect()
+    ids.map(|id| app.layers.is_shown(of(id))).collect()
 }
 
 /// A program on the view Map with three connected receivers, and their connections.
@@ -1032,4 +1072,65 @@ fn no_line_of_the_head_of_the_map_starts_with_a_separator() {
             assert!(before, "{count}: {line:?}");
         }
     }
+}
+
+/// A window with two connections, the second receiver selected and no command waiting.
+fn two_connected() -> (App, [Ends; 2]) {
+    let mut app = with_receivers(2);
+    let first_ends = connect(&mut app, "/dev/a");
+    app.receivers.select(ids(&app)[1]);
+    let second_ends = connect(&mut app, "/dev/b");
+    map_frame(&mut app, Vec::new());
+    while first_ends.0.try_recv().is_ok() {}
+    while second_ends.0.try_recv().is_ok() {}
+    (app, [first_ends, second_ends])
+}
+
+#[test]
+fn the_port_list_names_the_receiver_that_has_a_port() {
+    let mut app = with_receivers(2);
+    app.connection = ConnectionPanel::offline(&["/dev/ttyACM0"]);
+    let _ends = connect(&mut app, "/dev/ttyACM0");
+    app.receivers.rename(ids(&app)[0], "Rover");
+    app.receivers.select(ids(&app)[1]);
+    map_frame(&mut app, Vec::new());
+    map_frame(&mut app, Vec::new());
+    let at = place_of(&mut app, "(pick a port)");
+    click(&mut app, at);
+    map_frame(&mut app, Vec::new());
+    assert!(says(&mut app, "/dev/ttyACM0 (Rover)"));
+}
+
+#[test]
+fn the_buttons_of_the_connection_act_on_the_selected_receiver() {
+    let (mut app, [of_first, of_second]) = two_connected();
+    let sent = |ends: &Ends| ends.0.try_iter().collect::<Vec<_>>();
+    press(&mut app, "Record");
+    assert!(matches!(sent(&of_second)[..], [Command::StartRecording(_)]));
+    app.entry_mut().model.recording = Some("kept.ubx".into());
+    map_frame(&mut app, Vec::new());
+    press(&mut app, "Stop recording");
+    assert!(matches!(sent(&of_second)[..], [Command::StopRecording]));
+    press(&mut app, "Disconnect");
+    assert!(matches!(sent(&of_second)[..], [Command::Disconnect]));
+    assert!(sent(&of_first).is_empty());
+}
+
+#[test]
+fn the_box_of_rtklib2_of_another_receiver_starts_its_calculation() {
+    let (mut app, [of_first, of_second]) = two_connected();
+    // The row of the first receiver is the one higher up; its box is left of the name.
+    let rows = texts_of(&mut app, SCREEN).into_iter();
+    let row = rows.filter(|(text, _)| text == "Processed");
+    let row = row
+        .map(|(_, rect)| rect.center().y)
+        .fold(f32::MAX, f32::min);
+    let at = egui::pos2(spoken(&mut app, "Show Processed").x, row);
+    click(&mut app, at);
+    map_frame(&mut app, Vec::new());
+    let sent: Vec<Command> = of_first.0.try_iter().collect();
+    let outputs = |command: &Command| matches!(command, Command::Queue(_, Request::MessagesOn(_)));
+    let started = |command: &Command| matches!(command, Command::StartSpp(_));
+    assert!(sent.iter().any(outputs) && sent.iter().any(started));
+    assert!(of_second.0.try_recv().is_err());
 }

@@ -10,6 +10,7 @@ use crate::layers::{LayerAction, LayerList, ListState};
 use crate::panels::satellites::{self, SatelliteView};
 use crate::position::PositionState;
 use crate::receivers::{RECEIVERS_MAX, Receiver, ReceiverId, Receivers};
+use crate::track::TrackOrigin;
 
 /// The heading of the block and its button.
 const HEADING: &str = "Receivers";
@@ -114,6 +115,7 @@ impl ReceiversPanel {
                 last: place + 1 == receivers.len(),
                 removable: receivers.can_remove(id),
                 marked: several && id == selected,
+                go_to: go_to_origin(one, layers).is_some(),
             };
             ui.push_id(("receiver", id), |ui| {
                 self.head(ui, one, &edges, now, &mut asked);
@@ -239,10 +241,7 @@ impl ReceiversPanel {
 
     fn menu(&mut self, ui: &mut egui::Ui, one: &Receiver, edges: &Edges) -> Option<EntryAction> {
         let id = one.id();
-        let has_point = one.model.tracks.tracks().iter().any(|track| {
-            one.spp_switch.is_on()
-                || !matches!(track.origin(), crate::track::TrackOrigin::Processed(_))
-        });
+        let has_point = copy_origin(one).is_some();
         let mut asked = None;
         let menu = ui.menu_button(MENU_TEXT, |ui| {
             let item = |ui: &mut egui::Ui, enabled: bool, text: &str| {
@@ -259,7 +258,7 @@ impl ReceiversPanel {
                     new: true,
                 });
             }
-            if item(ui, has_point, GO_TO_TEXT).clicked() {
+            if item(ui, edges.go_to, GO_TO_TEXT).clicked() {
                 asked = Some(EntryAction::GoTo(id));
             }
             if item(ui, has_point, COPY_TEXT).clicked() {
@@ -288,6 +287,26 @@ impl ReceiversPanel {
     }
 }
 
+/// The positions of `one` that have a point, but not the one of rtklib2 while its
+/// calculation is off.
+fn origins(one: &Receiver) -> impl Iterator<Item = TrackOrigin> {
+    let processed = one.spp_switch.is_on();
+    let origins = one.model.tracks.tracks().iter().map(|track| track.origin());
+    origins.filter(move |origin| processed || !matches!(origin, TrackOrigin::Processed(_)))
+}
+
+/// The position of `one` that **Copy** of its lines takes: the one that it reports,
+/// else the one of rtklib2.
+pub(crate) fn copy_origin(one: &Receiver) -> Option<TrackOrigin> {
+    origins(one).min()
+}
+
+/// The position of `one` that **Go to** of its lines takes: as [`copy_origin`], of those
+/// whose box is on.
+pub(crate) fn go_to_origin(one: &Receiver, layers: &LayerList) -> Option<TrackOrigin> {
+    origins(one).filter(|&origin| layers.is_shown(origin)).min()
+}
+
 /// The width that the state word `state` and the button of the menu take at the right
 /// of the first line, with the space before each, in points.
 fn tail_width(ui: &egui::Ui, state: &str) -> f32 {
@@ -311,6 +330,8 @@ struct Edges {
     removable: bool,
     /// The background of the selected entry, from two entries on.
     marked: bool,
+    /// A position of the entry has a box that is on.
+    go_to: bool,
 }
 
 /// A port was asked for once, so the entry has its rows.

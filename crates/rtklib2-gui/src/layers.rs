@@ -991,10 +991,9 @@ impl LayerList {
         shown
     }
 
-    /// Whether the box of the row of `origin` is ticked.
-    #[cfg(all(test, debug_assertions))]
-    pub(crate) fn box_on(&self, origin: TrackOrigin) -> bool {
-        self.state(origin).is_some_and(|state| state.shown)
+    /// Whether the box of the row of `origin` is on. A track with no row yet is shown.
+    pub(crate) fn is_shown(&self, origin: TrackOrigin) -> bool {
+        self.state(origin).is_none_or(|state| state.shown)
     }
 
     /// Hides the track of `origin`, as the box of its row does.
@@ -1298,7 +1297,7 @@ fn heading(ui: &mut egui::Ui, files: &Files) -> Option<LayerAction> {
 }
 
 /// `name`, or its ends around [`CUT_MARK`] with as much of it as `fits` allows.
-fn cut_middle(name: &str, fits: impl Fn(&str) -> bool) -> String {
+pub(crate) fn cut_middle(name: &str, fits: impl Fn(&str) -> bool) -> String {
     if fits(name) {
         return name.to_owned();
     }
