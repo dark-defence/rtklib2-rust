@@ -71,6 +71,14 @@ impl Limits {
             open,
         }
     }
+
+    /// What is said of a file that would pass the limit.
+    pub(crate) fn too_many(self) -> Failure {
+        message(format!(
+            "Too many points: the limit for all open files is {}.",
+            grouped(self.points)
+        ))
+    }
 }
 
 /// The lines that were not read.
@@ -410,9 +418,9 @@ impl<R: BufRead> BufRead for LineCount<'_, R> {
 }
 
 /// Counts the bytes of a file for [`Progress`], and fails when the work shall stop.
-struct Counting<'a, R> {
-    inner: R,
-    progress: &'a Progress,
+pub(crate) struct Counting<'a, R> {
+    pub(crate) inner: R,
+    pub(crate) progress: &'a Progress,
 }
 
 impl<R: Read> Read for Counting<'_, R> {
@@ -439,22 +447,30 @@ pub(crate) fn file_name(path: &Path) -> String {
     )
 }
 
-/// Reads the `.pos` file at `path`. The path goes into no text of the result.
-pub(crate) fn open(
-    path: &Path,
-    limits: Limits,
-    progress: &Progress,
-) -> Result<SolutionFile, Failure> {
+/// Opens the file at `path` for a reader, when it is a regular one, and tells `progress`
+/// its size.
+pub(crate) fn regular_file(path: &Path, progress: &Progress) -> Result<File, Failure> {
     let failed = |error: io::Error| unreadable(&error, progress);
     let metadata = std::fs::metadata(path).map_err(failed)?;
     if !metadata.is_file() {
         return Err(message("Not a regular file."));
     }
     progress.set_total(metadata.len());
-    let inner = File::open(path).map_err(failed)?;
-    let name = file_name(path);
-    let input = BufReader::new(Counting { inner, progress });
-    read(name, input, limits, progress)
+    File::open(path).map_err(failed)
+}
+
+/// Reads the `.pos` file at `path`. The path goes into no text of the result.
+pub(crate) fn open(
+    path: &Path,
+    limits: Limits,
+    progress: &Progress,
+) -> Result<SolutionFile, Failure> {
+    let file = regular_file(path, progress)?;
+    let input = BufReader::new(Counting {
+        inner: file,
+        progress,
+    });
+    read(file_name(path), input, limits, progress)
 }
 
 /// Reads the `.pos` text `input` of the file `name`.
@@ -503,10 +519,7 @@ pub(crate) fn read(
                         bad.add(lines.get(), REASON_OTHER_FORM);
                     }
                     if collected.values.len() + limits.open > limits.points {
-                        return Err(message(format!(
-                            "Too many points: the limit for all open files is {}.",
-                            grouped(limits.points)
-                        )));
+                        return Err(limits.too_many());
                     }
                 }
             }
