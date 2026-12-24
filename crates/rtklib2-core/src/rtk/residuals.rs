@@ -332,7 +332,7 @@ pub(crate) fn common_satellites(
 
 /// The group of a system in the loop of the double differences. GPS and SBAS share the
 /// group 0.
-fn system_group(system: System) -> usize {
+pub(super) fn system_group(system: System) -> usize {
     match system {
         System::Gps | System::Sbas => 0,
         System::Glonass => 1,
@@ -527,7 +527,8 @@ pub(crate) struct DoubleDifferences {
 /// outlier test and the valid flags. `valid` is not cleared here: the relative step clears
 /// it. An outlier pushes [`RtkEvent::OutlierRejected`].
 ///
-/// With `pass` [`DoubleDifferencePass::PostFit`] (the pass after the update) no row of the
+/// With `pass` [`DoubleDifferencePass::PostFit`] (the pass after the update) or
+/// [`DoubleDifferencePass::Fixed`] (the pass with the fixed states) no row of the
 /// measurement update is made; the rest, with the outlier test and the counters, is the same.
 /// Every trace row carries `pass`.
 ///
@@ -543,7 +544,7 @@ pub(crate) struct DoubleDifferences {
 /// a code group, both of slot 0, and the phase row has the biases in m.
 ///
 /// With [`RtkOptions::baseline`] set and a length above 0, the baseline row
-/// comes after all groups, in both passes: its entries are the last of `rows`
+/// comes after all groups, in every pass: its entries are the last of `rows`
 /// (only in a pass with rows), `reference_variances`, `satellite_variances` and `group_sizes`
 /// (a group of 1), and it is given as `baseline`. It counts as a row for the caller. See
 /// [`baseline_constraint`].
@@ -656,7 +657,8 @@ pub(crate) fn double_differences(
 }
 
 /// Whether a pass makes the rows of the measurement update. Only a pass of the iteration loop
-/// does: the post-fit pass makes no row; the residuals and the variances are made in both.
+/// does: the post-fit pass and the fixed pass make no row; the residuals and the variances
+/// are made in every pass.
 fn makes_rows(pass: DoubleDifferencePass) -> bool {
     matches!(pass, DoubleDifferencePass::Iteration(_))
 }

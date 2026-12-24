@@ -7,7 +7,7 @@ Pages: [library](library.md), [convbin](convbin.md), [str2str](str2str.md),
 [GUI](gui.md), [fixed C defects](fixed-c-defects.md).
 
 The rows of this page are listed by area, in this order: Time and coordinates (4);
-Navigation data (18); Positioning (3); RTK (9); Solution and text formats (11); RINEX
+Navigation data (18); Positioning (3); RTK (9); Solution and text formats (12); Option files (2); RINEX
 (14); RTCM 3 (12); UBX (11); Converter (8); Streams and stream server (58); NTRIP (20);
 Programs (6). The group "Kept as in C" follows them.
 
@@ -21,23 +21,27 @@ When a test says that the output matches RTKLIB-EX, it means that the two progra
 on the stored data. It does not mean that the position is accurate. It is also not a
 promise of byte identity with RTKLIB-EX. The README section [Checks against the C
 program](../README.md#checks-against-the-c-program) describes the comparison and its
-limits. Two RTK runs have their own checks, because of the changes named below. Debug
-builds and other targets have no whole-line assertion: the math library and the
-optimizer can change last bits, and an ill-conditioned filter can amplify them. The
+limits. Two RTK runs have their own checks, because of the changes named below, and in
+the runs that KD-RK18 changes the expected text is that of RTKLIB-EX with one function
+changed. Debug builds and other targets have no whole-line assertion: the math library
+and the optimizer can change last bits. The
 platform runs in the README that predate the RTK changes do not prove that the current
 version agrees on those targets.
 
 ## What this version does not have
 
-- No fixed ambiguity solution, no backward or combined processing, no moving base.
+- No backward or combined processing, no moving base.
+- RTK searches the integer ambiguities anew in each epoch (modes continuous and
+  instantaneous). It does not hold them for later epochs (RTKLIB-EX mode `fix-and-hold`,
+  its default), and with the ionosphere-free combination it stays float.
 - No PPP and no positioning with precise products. No antenna models.
-- RTK has no earth tide correction, no inter-channel bias of GLONASS and SBAS, and no
-  static start. Its ionosphere options are off, ionosphere-free combination and estimate
-  only.
+- RTK has no earth tide correction and no inter-channel bias of GLONASS and SBAS. Its
+  ionosphere options are off, ionosphere-free combination and estimate only.
 - The single point solution uses the broadcast ionosphere and ephemeris and the
   Saastamoinen troposphere, with no other choice. It has no code bias files, and its
   Doppler error option is fixed at its default value.
-- The position writer has no velocity columns.
+- The position writer has no velocity columns, no limit of the standard deviation, no
+  NMEA sentences and no heights above the geoid.
 - No post-processing program like `rnx2rtkp`: the caller reads the files, pairs each
   rover epoch with a base epoch and calls the engines (see the
   [library guide](library.md)).
@@ -482,8 +486,9 @@ Each row below is complete on its own, with the C place at the reference commit.
   1392), and the C lines do not show when a finite matrix gives an inverse that is not
   finite. This row is the case of finite inputs. A non-finite input value is the row D20
   on the page of fixed defects.
-- rtklib2 does: `geometry::invert_finite` gives `None`, an error, for such an inverse.
-  Events have no length limit.
+- rtklib2 does: `geometry::invert_finite` gives `None`, an error, for such an inverse. The
+  measurement update of the RTK engine uses no inverse (row KD-RK18 on the page of fixed
+  defects); there a gain that is not finite gives the error. Events have no length limit.
 - Effect: The epoch gives an error and the state stays.
 
 ### D5
@@ -777,6 +782,44 @@ Each row below is complete on its own, with the C place at the reference commit.
   as the file has them.
 - Effect: Values can differ from C in their last bits, and large numbers are not cut.
   Read from the C source; the C reader was not run.
+
+### KD-PS15
+
+- Kind: design choice.
+- Defined in: `rtklib2_formats::pos` (file `crates/rtklib2-formats/src/pos.rs`).
+- C place: `src/solution.c`: function `outsols`, line 1745.
+- C does: In the form east, north, up with no base station C writes the header and no
+  solution line, with no message.
+- rtklib2 does: `PosWriter::with_options` gives an error and writes nothing.
+- Effect: A run of `rnx2rtkp` in single mode with the option `-a` writes a file that
+  holds only a header. A stored run of the tests shows it.
+
+## Option files
+
+### KD-OF7
+
+- Kind: design choice.
+- Defined in: `rtklib2_formats::options` (file
+  `crates/rtklib2-formats/src/options.rs`).
+- C place: `src/options.c`: function `str2opt`, lines 281-286; function `str2enum`, line 232.
+- C does: Takes `nan`, an infinite or hexadecimal number, a whole number out of range and
+  a word that runs over the list of words (`off,1:on` is `off`). In runs of the C
+  program `nan` or an infinite number gave no solution line and no message, `0x14` was
+  20, and -1 or 99999999999 as `pos1-navsys` switched all systems on.
+- rtklib2 does: Does not use such a value: the earlier value stays, and a note says so.
+- Effect: A file with such a value does not give the options that C takes from it.
+
+### KD-OF8
+
+- Kind: design choice.
+- Defined in: `rtklib2_formats::options` (file
+  `crates/rtklib2-formats/src/options.rs`).
+- C place: `src/options.c`: function `opt2str`, line 306.
+- C does: Writes a number with 15 digits (`%.15g`), so a value with 16 or 17 digits
+  changes in its last place.
+- rtklib2 does: Writes the fewest digits that give the same value.
+- Effect: A written file gives the same numbers back. Up to 15 digits the text equals the
+  text of C.
 
 ## RINEX
 
@@ -2516,6 +2559,22 @@ Each row below is complete on its own, with the C place at the reference commit.
 ## Kept as in C
 
 These behaviors of the C code are kept on purpose.
+
+### Doubtful lines of an option file
+
+- Kind: kept as in C.
+- Defined in: `rtklib2_formats::options` (file
+  `crates/rtklib2-formats/src/options.rs`).
+- C place: `src/options.c`: function `searchopt`, line 271; function `str2opt`, lines
+  284-285; function `str2enum`, line 232; function `buff2sysopts`, lines 408-465.
+- C does: A part of a key is enough: the first key of the table that holds it is taken.
+  An empty word is the first word of the list, and the beginning of a word is that word.
+  Text with no digit for a number is 0. An empty field of a signal strength mask falls
+  out, and the later levels move one step down in elevation. In `pos1-exclsats` only a
+  blank separates, so a comma ends the reading of a word.
+- rtklib2 does: Does the same, and gives a note with the line number (not for `off` as
+  `pos1-tidecorr`).
+- Effect: Old files read as in C, and the caller can see each guess.
 
 ### K14
 

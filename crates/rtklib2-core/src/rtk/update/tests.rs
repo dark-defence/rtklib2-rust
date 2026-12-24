@@ -66,6 +66,7 @@ fn the_first_call_sets_nine_states_with_the_c_variances() {
         &mut states,
         0.0,
         &START,
+        RtkMode::Kinematic,
         &RtkOptions::default(),
         &mut events,
     );
@@ -89,11 +90,25 @@ fn without_dynamics_the_position_is_set_at_every_call() {
     };
     let mut states = States::new();
     let mut events = Vec::new();
-    update_position(&mut states, 30.0, &START, &options, &mut events);
+    update_position(
+        &mut states,
+        30.0,
+        &START,
+        options.mode,
+        &options,
+        &mut events,
+    );
     assert_eq!(states.keys().len(), 3);
     let second = [4.0e6 + 8.0, 3.0e6 + 4.0, 2.0e6 + 2.0, 0.0, 0.0, 0.0];
     states.set_covariance(pos(0), pos(1), 5.0);
-    update_position(&mut states, 30.0, &second, &options, &mut events);
+    update_position(
+        &mut states,
+        30.0,
+        &second,
+        options.mode,
+        &options,
+        &mut events,
+    );
     assert_eq!(states.keys().len(), 3);
     for (i, value) in second.iter().enumerate().take(3) {
         assert_eq!(
@@ -116,12 +131,26 @@ fn static_mode_returns_after_the_first_set() {
     };
     let mut states = States::new();
     let mut events = Vec::new();
-    update_position(&mut states, 30.0, &START, &options, &mut events);
+    update_position(
+        &mut states,
+        30.0,
+        &START,
+        options.mode,
+        &options,
+        &mut events,
+    );
     assert_eq!(states.keys().len(), 9);
     assert_eq!(states.value(pos(0)), 4.0e6);
     let before = states.clone();
     let other = [5.0e6, 3.0e6, 2.0e6, 0.0, 0.0, 0.0];
-    update_position(&mut states, 30.0, &other, &options, &mut events);
+    update_position(
+        &mut states,
+        30.0,
+        &other,
+        options.mode,
+        &options,
+        &mut events,
+    );
     assert_eq!(states, before);
     // static without dynamics: 3 states
     let options = RtkOptions {
@@ -129,7 +158,14 @@ fn static_mode_returns_after_the_first_set() {
         ..options
     };
     let mut states = States::new();
-    update_position(&mut states, 30.0, &START, &options, &mut events);
+    update_position(
+        &mut states,
+        30.0,
+        &START,
+        options.mode,
+        &options,
+        &mut events,
+    );
     assert_eq!(states.keys().len(), 3);
     assert!(events.is_empty());
 }
@@ -153,7 +189,14 @@ fn a_mean_variance_above_the_limit_resets_the_position() {
     // 900.0: no reset; the transition runs and moves the position by the velocity
     let mut states = states_with_variance(900.0);
     let mut events = Vec::new();
-    update_position(&mut states, 30.0, &other, &options, &mut events);
+    update_position(
+        &mut states,
+        30.0,
+        &other,
+        options.mode,
+        &options,
+        &mut events,
+    );
     assert!(events.is_empty());
     assert_eq!(states.value(pos(0)), 4.0e6 + 30.0 * 1.0);
     // the next value up (the same sum and division as the engine)
@@ -161,7 +204,14 @@ fn a_mean_variance_above_the_limit_resets_the_position() {
     let var = ((0.0 + above) + above + above) / 3.0;
     assert!(var > 900.0);
     let mut states = states_with_variance(above);
-    update_position(&mut states, 30.0, &other, &options, &mut events);
+    update_position(
+        &mut states,
+        30.0,
+        &other,
+        options.mode,
+        &options,
+        &mut events,
+    );
     assert_eq!(events, [RtkEvent::PositionReset { variance: var }]);
     for i in 0..9 {
         assert_eq!(
@@ -188,7 +238,7 @@ fn the_acceleration_term_follows_the_limit_and_the_sign_of_tt() {
             states.init(pos(i), 0.5, 100.0);
         }
         let mut events = Vec::new();
-        update_position(&mut states, tt, &START, &options, &mut events);
+        update_position(&mut states, tt, &START, options.mode, &options, &mut events);
         (
             states.value(pos(0)),
             states.value(pos(3)),
@@ -291,11 +341,11 @@ fn the_transition_equals_f_p_f_transposed_in_the_c_order() {
         let expected_p = matmul_nt(&fp, &f);
         let expected_x = matmul_nn(&f, &x);
         let options = RtkOptions {
-            acceleration_variance_limit: limit,
+            position_variance_limit: limit,
             ..no_noise()
         };
         let mut events = Vec::new();
-        update_position(&mut states, tt, &START, &options, &mut events);
+        update_position(&mut states, tt, &START, options.mode, &options, &mut events);
         for (i, a) in keys.iter().enumerate() {
             assert_eq!(states.value(*a), expected_x[i][0], "x {i}");
             for (j, b) in keys.iter().enumerate() {
@@ -323,7 +373,14 @@ fn a_bias_with_the_value_zero_is_not_transformed() {
     }
     assert!(states.contains(key) && states.variance(key) == 4.0);
     let mut events = Vec::new();
-    update_position(&mut states, 30.0, &START, &no_noise(), &mut events);
+    update_position(
+        &mut states,
+        30.0,
+        &START,
+        RtkMode::Kinematic,
+        &no_noise(),
+        &mut events,
+    );
     assert_eq!(
         (
             states.value(key),
@@ -360,6 +417,7 @@ fn the_acceleration_noise_is_added_in_ecef() {
         &mut states,
         -30.0,
         &solution,
+        RtkMode::Kinematic,
         &RtkOptions::default(),
         &mut events,
     );
@@ -407,7 +465,14 @@ fn the_acceleration_noise_is_added_in_ecef() {
 fn a_first_call_with_dynamics_goes_on_into_the_transition() {
     let mut states = States::new();
     let mut events = Vec::new();
-    update_position(&mut states, 30.0, &START, &no_noise(), &mut events);
+    update_position(
+        &mut states,
+        30.0,
+        &START,
+        RtkMode::Kinematic,
+        &no_noise(),
+        &mut events,
+    );
     let moved = [
         4000030.0,
         3000060.0,
@@ -502,6 +567,7 @@ impl Setup {
         let input = TimeUpdate {
             tt,
             solution: &START,
+            mode: RtkMode::Kinematic,
             base_position: &EcefPosition::from_raw(BASE),
             obs: &obs,
             rover: &rover,
@@ -697,6 +763,43 @@ fn a_slip_or_two_rejects_reset_the_bias_and_keep_the_variance() {
     }
 }
 
+/// The mode instantaneous: a held bias starts new from phase minus code of the epoch,
+/// with the start variance, although there is no slip and no reject. A slip and two
+/// rejected rows reset nothing more, and no lock count is set: a least lock count of 5
+/// changes nothing.
+#[test]
+fn an_instantaneous_search_starts_each_bias_new() {
+    for min_lock in [0, 5] {
+        let mut s = Setup::new();
+        s.options.ambiguity.mode = AmbiguityMode::Instantaneous;
+        s.options.min_lock = min_lock;
+        s.options.max_outage = 2;
+        for _ in 0..4 {
+            s.call(30.0, &[]);
+        }
+        // a new track after more calls than the outage limit
+        s.call(30.0, &[pair(1)]);
+        assert_eq!(s.track(1).lock, [0; 4], "{min_lock}");
+        s.states.init(s.key(0, 1), 5.0, 4.0);
+        (s.track(1).lock, s.track(1).reject_count) = ([11; 4], [2; 4]);
+        let (mut r1, b1) = pair(1);
+        r1.lli[0] = 1;
+        s.call(30.0, &[(r1.clone(), b1.clone())]);
+        assert_eq!(s.states.value(s.key(0, 1)), bias_of(&r1, &b1, 0, GPS_L1));
+        assert_eq!(s.states.variance(s.key(0, 1)), 900.0);
+        assert_eq!(s.track(1).lock[..2], [11, 11], "{min_lock}");
+        assert_eq!(s.track(1).reject_count[..2], [2, 2]);
+        // an outage past the limit: the bias goes with no event, the counter goes on
+        for _ in 0..3 {
+            s.call(30.0, &[]);
+        }
+        assert!(!s.states.contains(s.key(0, 1)));
+        assert_eq!(s.track(1).lock[..2], [11, 11], "{min_lock}");
+        let outage = |e: &RtkEvent| matches!(e, RtkEvent::OutageReset { .. });
+        assert!(!s.events.iter().any(outage));
+    }
+}
+
 /// After a slip with a valid pseudorange the bias is started again with the new estimate
 /// and the variance `bias_std` squared (the old variance is cleared by the start).
 #[test]
@@ -759,6 +862,7 @@ fn update_states_sets_the_position_and_the_biases_only() {
     let input = TimeUpdate {
         tt: 0.0,
         solution: &START,
+        mode: RtkMode::Kinematic,
         base_position: &EcefPosition::from_raw(BASE),
         obs: &obs,
         rover: &[0],
@@ -791,6 +895,7 @@ fn update_states_starts_the_troposphere_only_with_an_estimate() {
         let input = TimeUpdate {
             tt: 0.0,
             solution: &START,
+            mode: RtkMode::Kinematic,
             base_position: &EcefPosition::from_raw(BASE),
             obs: &obs,
             rover: &[0],
@@ -844,6 +949,7 @@ fn update_states_starts_the_ionosphere_only_with_an_estimate() {
         let input = TimeUpdate {
             tt: 0.0,
             solution: &START,
+            mode: RtkMode::Kinematic,
             base_position: &EcefPosition::from_raw(BASE),
             obs: &obs,
             rover: &[0],

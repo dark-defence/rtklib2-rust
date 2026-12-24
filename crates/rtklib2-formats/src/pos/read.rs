@@ -1,6 +1,6 @@
 // Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu. BSD 2-Clause license, see LICENSE.
 
-use super::{COMMENT, SECS_PER_WEEK};
+use super::{COMMENT, JST_MINUS_UTC_S, SECS_PER_WEEK};
 use crate::Error;
 use crate::ntrip::find;
 use crate::rinex::{LineEnd, Lines, is_blank, label_has, parse_number, parse_time};
@@ -45,9 +45,6 @@ const TIME_LABELS: [(&[u8], Zone); 3] = [
     (b"UTC", Zone::Utc),
     (b"JST", Zone::Jst),
 ];
-
-/// Japan Standard Time minus UTC (s): 9 hours.
-const JST_MINUS_UTC_S: f64 = 9.0 * 3600.0;
 
 /// Numbers of a calendar date and of a time of day.
 const CALENDAR_PARTS: usize = 3;

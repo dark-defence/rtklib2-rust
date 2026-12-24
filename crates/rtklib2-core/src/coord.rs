@@ -59,6 +59,7 @@
 
 use crate::Error;
 use crate::consts::{FE_WGS84, RE_WGS84};
+use crate::geometry::{signed_sqrt, sqrt_or_zero};
 use crate::math;
 use core::f64::consts::{FRAC_PI_2, PI};
 
@@ -484,6 +485,20 @@ pub fn enu_to_ecef(pos: &Geodetic, e: &EnuVector) -> EcefVector {
     EcefVector::from_raw(r)
 }
 
+/// The roots of a covariance, as a solution file prints them: first the roots of the
+/// three terms of the diagonal, then the signed roots of the terms in row and column
+/// (1, 0), (2, 1) and (2, 0). The rows and columns are those of the input (x, y, z or
+/// east, north, up).
+///
+/// A root of the diagonal is 0.0 for a negative value and for NaN. A signed root is the
+/// root of the absolute value with the sign of the value; it is NaN for NaN.
+pub fn covariance_roots(covariance: &[[f64; 3]; 3]) -> ([f64; 3], [f64; 3]) {
+    let q = covariance;
+    let diagonal = [q[0][0], q[1][1], q[2][2]].map(sqrt_or_zero);
+    let cross = [q[1][0], q[2][1], q[2][0]].map(signed_sqrt);
+    (diagonal, cross)
+}
+
 /// Transforms the covariance `p` of an ECEF vector to the local frame: `Q = E*P*E'`
 /// with the matrix `E` of [`enu_rotation`]. Rows and columns of the result are east,
 /// north, up. `p[i][j]` is the element in row `i` and column `j`.
@@ -544,6 +559,21 @@ mod tests {
     const D2R: f64 = PI / 180.0;
     /// Radians to degrees.
     const R2D: f64 = 180.0 / PI;
+
+    /// By hand: a covariance with a different value in each place. The roots of 4, 9
+    /// and 16 are 2, 3 and 4; the terms (1, 0), (2, 1) and (2, 0) are -0.25, 6.25 and
+    /// -2.25 with the roots -0.5, 2.5 and -1.5. A zero, a negative and a NaN on the
+    /// diagonal give 0.0; a NaN cross term stays NaN.
+    #[test]
+    fn covariance_roots_keep_order_and_sign() {
+        let q = [[4.0, -0.25, -2.25], [-0.25, 9.0, 6.25], [-2.25, 6.25, 16.0]];
+        assert_eq!(covariance_roots(&q), ([2.0, 3.0, 4.0], [-0.5, 2.5, -1.5]));
+        let q = [[0.0, 0.0, 0.0], [0.0, -1.0, 0.0], [f64::NAN, 0.0, f64::NAN]];
+        let (diagonal, cross) = covariance_roots(&q);
+        assert_eq!(diagonal, [0.0; 3]);
+        assert_eq!((cross[0], cross[1]), (0.0, 0.0));
+        assert!(cross[2].is_nan());
+    }
 
     /// Interface properties: exact component order, finite checks and raw bits.
     #[test]

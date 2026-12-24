@@ -101,6 +101,15 @@ pub(crate) fn sqrt_or_zero(x: f64) -> f64 {
     }
 }
 
+/// Signed square root: the root of the absolute value with the sign of the number.
+pub(crate) fn signed_sqrt(covar: f64) -> f64 {
+    if covar < 0.0 {
+        -math::sqrt(-covar)
+    } else {
+        math::sqrt(covar)
+    }
+}
+
 /// Inverse of a square matrix of `n` rows (`m` holds the rows one after the other), or
 /// `None` when it cannot be inverted or when `m` does not have `n * n` values. The
 /// inverse has the same layout.
@@ -230,8 +239,8 @@ fn lu_back_substitute(a: &[f64], n: usize, indx: &[usize], b: &mut [f64]) {
 ///
 /// This is the rule of known difference K11 of `rtklib2_core::rtk` for every caller:
 /// RTKLIB-EX does not test the values, and a NaN or infinity would spread through the
-/// later sums. Callers: the least squares of the single point position
-/// (`spp`) and the measurement update of the RTK filter (`rtk::filter`).
+/// later sums. Callers: the least squares of the single point position (`spp`) and the
+/// integer search (`lambda` and `rtk::ambiguity`).
 pub(crate) fn invert_finite(n: usize, m: &[f64]) -> Option<Vec<f64>> {
     invert(n, m).filter(|inverse| inverse.iter().all(|value| value.is_finite()))
 }
