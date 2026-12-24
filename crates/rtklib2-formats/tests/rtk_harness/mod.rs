@@ -206,11 +206,10 @@ impl RtkRun {
 }
 
 /// Reads a run of `RTK_RUNS`, `RTK_OPTION_RUNS`, `RTK_FIX_RUNS`, `RTK_DYNAMICS_RUN` or
-/// `RTK_DEFAULT_RUN`: the
-/// option file, the files of [`rtk_run_inputs`], the base position, the systems and the
-/// pairs. It asserts `ant2-postype=xyz`. The pairs use the time interpolation rule when
-/// `misc-timeinterp` is `on`. A run with a time step ([`run_time_step`]) keeps only the
-/// epochs of that step, of both receivers.
+/// `RTK_DEFAULT_RUN`: the option file, the files of [`rtk_run_inputs`], the base position,
+/// the systems and the pairs. It asserts `ant2-postype=xyz`. The pairs use the time
+/// interpolation rule when `misc-timeinterp` is `on`. A run with a time step
+/// ([`run_time_step`]) keeps only the epochs of that step, of both receivers.
 pub fn read_rtk_run(run: &str) -> RtkRun {
     let conf = conf_entries(&read_rtk_run_file(run, ".conf"));
     assert_eq!(
