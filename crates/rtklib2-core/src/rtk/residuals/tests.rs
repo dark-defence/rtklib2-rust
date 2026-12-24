@@ -272,14 +272,11 @@ fn each_receiver_gets_the_correction_of_its_antenna() {
         let (before, after) = (run(&plain), run(&with));
         let look = after.look.unwrap();
         let dant = antenna(own).range_corrections(look.azimuth, look.elevation, true);
-        for slot in 0..3 {
+        for (slot, want) in dant.into_iter().enumerate().take(3) {
             for code in [false, true] {
                 let moved =
                     before.residual(code, slot).unwrap() - after.residual(code, slot).unwrap();
-                assert!(
-                    (moved - dant[slot]).abs() < 1e-8,
-                    "{receiver:?} {slot} {code}"
-                );
+                assert!((moved - want).abs() < 1e-8, "{receiver:?} {slot} {code}");
             }
         }
     }
