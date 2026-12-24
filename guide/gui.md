@@ -6,10 +6,10 @@ branch `release/<version>` of the repository.
 Pages: [library](library.md), [convbin](convbin.md), [str2str](str2str.md),
 [limits and differences](differences.md), [fixed C defects](fixed-c-defects.md).
 
-`rtklib2-gui` is a desktop program for u-blox receivers, for solution files and for KML
-files. It is a program, not part of the library, and it is not published on crates.io. It
-runs on Linux, macOS and Windows. It needs desktop graphics, and access to a serial port
-when a receiver is used. On macOS it needs macOS 11 or newer.
+`rtklib2-gui` is a desktop program for u-blox receivers, their recordings, solution files
+and KML files. It is a program, not part of the library, and it is not published on
+crates.io. It runs on Linux, macOS and Windows. It needs desktop graphics, and access to a
+serial port when a receiver is used. On macOS it needs macOS 11 or newer.
 
 ## Start the program
 
@@ -130,6 +130,11 @@ of a long name.
 
 Closing the program ends all connections and closes their recordings.
 
+After a recording has ended, the line **Last recording** with its name and size stands
+under **Recording**, with the button [**Make RINEX...**](#make-rinex-files). The line
+stays after **Disconnect**, until the next recording of that receiver ends. Each receiver
+has its own line.
+
 ## Several receivers
 
 The block **Receivers** at the top of the left panel lists the receivers. The program
@@ -180,7 +185,8 @@ Several receivers at the same time were tested with made-up connections only.
 
 ## Open files
 
-The program reads solution files (`.pos`) and KML files (`.kml`, `.kmz`). There are three
+The program reads solution files (`.pos`), KML files (`.kml`, `.kmz`) and recordings of a
+u-blox receiver (`.ubx`). There are three
 ways to open them, and several files can be open side by side:
 
 - the button **Open files...**, on the first card, in the left panel and in the view
@@ -191,10 +197,19 @@ ways to open them, and several files can be open side by side:
 On Linux the button needs `xdg-desktop-portal` with a backend for your desktop, or
 `zenity`. When no file comes back from the dialog, a line below the button says so.
 
-The program does not change a file and does not send it anywhere. It shows the name of the
-file, not its folder. What a file holds says how it is read, not its name. A file that
+Opening a file does not change it, and the program does not send it anywhere. It shows the
+name of the file, not its folder. What a file holds says how it is read, not its name. A file that
 cannot be read stays in the list with the reason, and **Remove** takes it away. All open
 files together hold at most 4,000,000 points; each coordinate of a KML file counts as one.
+
+### Recordings
+
+A file with a whole UBX message with a right checksum in its first 64 kB is a recording,
+also when its name has another ending. Its row under **Layers** has its name, its size,
+**Make RINEX...** and **Remove**. The program shows nothing of it on the map or in the
+plots, and does not count it in the status bar. When all names that you open end in
+`.ubx`, the view stays as it is. A file that ends in `.ubx`, holds no such message and is
+no other file that the program reads says so in its row.
 
 ### Solution files
 
@@ -226,6 +241,42 @@ levels of elements.
 
 The shapes lie on the ground map. When that map comes from a map service, the service sees
 the place of your file too: see [Map](#map).
+
+## Make RINEX files
+
+The button **Make RINEX...** turns a recording into RINEX files. It stands at **Last
+recording** of a receiver and in the row of a recording that you opened. It opens the
+window **Make RINEX files**:
+
+- **Version** 3.04 or 2.11;
+- the boxes **Signal strength** and **Doppler**, both on at first. The weight by signal
+  strength needs the signal strength;
+- the names of the files, and which of them are there already. The button that starts the
+  work then says how many files it replaces.
+
+The files stand in the folder of the recording, with its name and the endings `.obs`,
+`.nav` and `.sbs`. Version 2.11 has also `.gnav`, `.hnav`, `.qnav`, `.lnav`, `.cnav` and
+`.inav`. A file that would have the name of the recording gets `_` at its end. A file with
+no data is not made, and an old file of that name then stays. The recording stays as it is.
+
+While the files are made, the program stays usable, and the other buttons **Make
+RINEX...** are grey. The work writes files that end in `.part-` and a number, and gives
+them their names when all of them are complete. **Cancel**, an error and the end of the
+program remove the part files and leave the old files as they are. A part file can stay
+after a crash; you can delete it. At the end the window lists the files with their counts
+and the first and last time of the observations.
+
+The files are those of this command, run in the folder of the recording (with `-v 2.11`
+for that version):
+
+```sh
+rtklib2 convbin -od -os -oi name.ubx
+```
+
+The command writes neither Doppler nor signal strength without `-od` and `-os`, which
+are the two boxes. A time span, a choice of systems and the other options need
+[the command](convbin.md). The recording must hold raw measurements (RXM-RAWX): see
+**Turn on raw measurements in RAM** above. A recording with no measurements makes no file.
 
 ## Plots
 

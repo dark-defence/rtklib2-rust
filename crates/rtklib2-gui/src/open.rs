@@ -1,8 +1,9 @@
-//! The files that are open, solution files and KML files: the ones that wait, the one
-//! that is read in a thread of its own, the open ones and those that were not read, in
-//! the order in which they were added. It has no drawing code. A path lives only here and
-//! in the thread that reads the file: it goes into no name, text or log. The files can
-//! come from the "open file" dialog of the system.
+//! The files that are open: solution files, KML files and recordings of a u-blox
+//! receiver. The ones that wait, the one that is read in a thread of its own, the open
+//! ones and those that were not read stand in the order in which they were added. It has
+//! no drawing code. A path lives only here and in the thread that reads the file: it goes
+//! into no name, text or log. The files can come from the "open file" dialog of the
+//! system.
 
 use std::future::Future;
 use std::io::{self, BufReader, Read, Seek};
@@ -13,6 +14,7 @@ use std::task::{Context, Poll, Wake, Waker};
 use std::time::Duration;
 
 use eframe::egui;
+use rtklib2_formats::ubx::FrameReader;
 
 use crate::job::{Job, Polled, Progress};
 use crate::kml;
@@ -31,6 +33,17 @@ pub(crate) mod tests;
 /// Said of a file whose reading ended without a result.
 const FAILED_TEXT: &str = "The file was not read: an error in the program.";
 
+/// The first bytes of a file that are searched for a message of a receiver.
+const RECORDING_HEAD_BYTES: usize = 64 * 1024;
+
+/// Said of a file that is named like a recording, holds no message and is no other
+/// file that the program reads.
+const NO_FRAME_TEXT: &str = "No UBX message in the first 64 kB of this file.";
+
+/// The ending of the name of a recording, and those of the names of KML files.
+const RECORDING_ENDINGS: [&str; 1] = ["ubx"];
+const KML_ENDINGS: [&str; 2] = ["kml", "kmz"];
+
 /// The title of the dialog.
 const DIALOG_TITLE: &str = "Open files";
 
@@ -41,7 +54,7 @@ pub(crate) const NO_DIALOG_TEXT: &str = "No file chosen. If no window opened, in
     with the file name.";
 
 /// The time to the next frame while a file is read, for the progress bar.
-const REPAINT_PERIOD: Duration = Duration::from_millis(100);
+pub(crate) const REPAINT_PERIOD: Duration = Duration::from_millis(100);
 
 /// One solution file that was read.
 pub(crate) struct OpenFile {
@@ -137,6 +150,12 @@ pub(crate) enum Row<'a> {
     },
     Open(&'a OpenFile),
     Kml(&'a OpenKml),
+    /// A recording: nothing of it is shown on the map or in the plots.
+    Recording {
+        number: u64,
+        name: &'a str,
+        bytes: u64,
+    },
     Failed {
         number: u64,
         name: &'a str,
@@ -148,6 +167,8 @@ pub(crate) enum Row<'a> {
 pub(crate) enum Content {
     Solution(Box<(SolutionFile, Series, Others)>),
     Kml(Prepared),
+    /// A recording of a u-blox receiver: it is not read further.
+    Recording,
 }
 
 /// What the thread that reads a file gives.
@@ -171,9 +192,14 @@ type Reader = Arc<dyn Fn(&Path, Limits, &Progress) -> Loaded + Send + Sync>;
 // No `Debug`: a state can hold a path.
 enum State {
     Waiting(PathBuf),
-    Reading(Job<Loaded>),
+    Reading(Job<Loaded>, PathBuf),
     Open(OpenFile),
     Kml(OpenKml),
+    /// The absolute path of the recording and its size.
+    Recording {
+        path: PathBuf,
+        bytes: u64,
+    },
     Failed(String),
 }
 
@@ -195,8 +221,8 @@ pub(crate) struct Files {
     nothing_chosen: bool,
     /// The most points of all open files together.
     points_max: usize,
-    /// A name of the files that were added last ends like one of a KML file.
-    added_kml: bool,
+    /// What the names of the files that were added last say.
+    added: Added,
 }
 
 impl Default for Files {
@@ -208,7 +234,7 @@ impl Default for Files {
             dialog: None,
             nothing_chosen: false,
             points_max: POINTS_MAX,
-            added_kml: false,
+            added: Added::Other,
         }
     }
 }
@@ -217,7 +243,7 @@ impl Files {
     /// Puts the files at `paths` at the end of the list. They are read one at a time, in
     /// [`Files::poll`].
     pub(crate) fn add(&mut self, paths: Vec<PathBuf>) {
-        self.added_kml = paths.iter().any(|path| named_kml(path));
+        self.added = Added::by_names(&paths);
         self.nothing_chosen = false;
         for path in paths {
             let name = self.free_name(solution_file::file_name(&path));
@@ -309,7 +335,7 @@ impl Files {
     pub(crate) fn poll(&mut self, ctx: &egui::Context) -> bool {
         let chosen = self.poll_dialog(ctx, cfg!(target_os = "linux"));
         for entry in &mut self.entries {
-            let State::Reading(job) = &mut entry.state else {
+            let State::Reading(job, path) = &mut entry.state else {
                 continue;
             };
             let next = match job.poll() {
@@ -337,6 +363,10 @@ impl Files {
                     name: entry.name.clone(),
                     prepared,
                 }),
+                Polled::Done(Ok(Content::Recording)) => State::Recording {
+                    path: std::path::absolute(&*path).unwrap_or_else(|_| path.clone()),
+                    bytes: job.progress().total(),
+                },
                 Polled::Done(Err(Failure::Message(text))) => State::Failed(text),
                 // A cancelled job is dropped with its entry, so this comes from a fault.
                 Polled::Done(Err(Failure::Cancelled)) | Polled::Failed => {
@@ -372,13 +402,15 @@ impl Files {
             return;
         };
         let path = path.clone();
+        let read = path.clone();
         let reader = Arc::clone(&self.reader);
         let ctx = ctx.clone();
-        entry.state = State::Reading(Job::start(
+        let job = Job::start(
             "open-file",
-            move |progress| reader(&path, limits, progress),
+            move |progress| reader(&read, limits, progress),
             move || ctx.request_repaint(),
-        ));
+        );
+        entry.state = State::Reading(job, path);
     }
 
     /// Takes the file `number` out of the list: stops a file that waits or is read, and
@@ -387,10 +419,19 @@ impl Files {
         self.entries.retain(|entry| entry.number != number);
     }
 
-    /// Whether a name among the files that were added last says KML. The name says
-    /// nothing of what a file is read as; it says which view is to be shown.
-    pub(crate) fn added_kml(&self) -> bool {
-        self.added_kml
+    /// What the names of the files that were added last say. A name says nothing of
+    /// what a file is read as; it says which view is to be shown.
+    pub(crate) fn added(&self) -> Added {
+        self.added
+    }
+
+    /// The path of the recording with `number`.
+    pub(crate) fn recording_path(&self, number: u64) -> Option<&Path> {
+        let entry = self.entries.iter().find(|entry| entry.number == number)?;
+        match &entry.state {
+            State::Recording { path, .. } => Some(path),
+            _ => None,
+        }
     }
 
     /// The points of all open files, the coordinates of KML files among them.
@@ -437,7 +478,7 @@ impl Files {
             let (number, name) = (entry.number, entry.name.as_str());
             match &entry.state {
                 State::Waiting(_) => Row::Waiting { number, name },
-                State::Reading(job) => Row::Reading {
+                State::Reading(job, _) => Row::Reading {
                     number,
                     name,
                     done: job.progress().done(),
@@ -445,6 +486,11 @@ impl Files {
                 },
                 State::Open(open) => Row::Open(open),
                 State::Kml(open) => Row::Kml(open),
+                State::Recording { bytes, .. } => Row::Recording {
+                    number,
+                    name,
+                    bytes: *bytes,
+                },
                 State::Failed(text) => Row::Failed { number, name, text },
             }
         })
@@ -457,7 +503,8 @@ impl Row<'_> {
         match self {
             Row::Waiting { number, .. }
             | Row::Reading { number, .. }
-            | Row::Failed { number, .. } => *number,
+            | Row::Failed { number, .. }
+            | Row::Recording { number, .. } => *number,
             Row::Open(open) => open.number,
             Row::Kml(open) => open.number,
         }
@@ -466,15 +513,44 @@ impl Row<'_> {
 
 impl Entry {
     fn is_reading(&self) -> bool {
-        matches!(self.state, State::Reading(_))
+        matches!(self.state, State::Reading(..))
     }
 }
 
-fn named_kml(path: &Path) -> bool {
+/// Which view fits the files that were added, by their names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Added {
+    /// A name is one of a KML file.
+    Kml,
+    /// Every name is one of a recording.
+    Recordings,
+    Other,
+}
+
+impl Added {
+    fn by_names(paths: &[PathBuf]) -> Added {
+        if paths.iter().any(|path| named(path, &KML_ENDINGS)) {
+            Added::Kml
+        } else if paths.iter().all(|path| named(path, &RECORDING_ENDINGS)) {
+            Added::Recordings
+        } else {
+            Added::Other
+        }
+    }
+}
+
+/// Whether the name of `path` has one of `endings`, in any case.
+fn named(path: &Path, endings: &[&str]) -> bool {
     let ending = path.extension().and_then(|ending| ending.to_str());
-    ending.is_some_and(|ending| {
-        ending.eq_ignore_ascii_case("kml") || ending.eq_ignore_ascii_case("kmz")
-    })
+    ending.is_some_and(|ending| endings.iter().any(|one| ending.eq_ignore_ascii_case(one)))
+}
+
+/// Whether `head`, the first bytes of a file, holds a whole message of a receiver with
+/// a right checksum.
+fn holds_message(head: &[u8]) -> bool {
+    let mut reader = FrameReader::new();
+    reader.push(head);
+    reader.next_frame().is_some()
 }
 
 /// Reads the file at `path`. What it holds says its kind, its name says nothing. The path
@@ -484,11 +560,33 @@ pub(crate) fn read_file(path: &Path, limits: Limits, progress: &Progress) -> Loa
     let mut file = solution_file::regular_file(path, progress)?;
     let mut head = Vec::new();
     file.by_ref()
-        .take(kmz::HEAD_BYTES as u64)
+        .take(RECORDING_HEAD_BYTES as u64)
         .read_to_end(&mut head)
         .map_err(failed)?;
     file.rewind().map_err(failed)?;
-    match kmz::content(&head) {
+    let content = kmz::content(&head[..head.len().min(kmz::HEAD_BYTES)]);
+    // A recording that is cut in a message can start like XML, so the messages are
+    // looked for first.
+    if content != kmz::Content::Zip && holds_message(&head) {
+        return Ok(Content::Recording);
+    }
+    let read = read_content(file, content, path, limits, progress);
+    match read {
+        Err(Failure::Message(_)) if named(path, &RECORDING_ENDINGS) => Err(message(NO_FRAME_TEXT)),
+        read => read,
+    }
+}
+
+/// Reads `file`, which is no recording, as its `content` says.
+fn read_content(
+    mut file: std::fs::File,
+    content: kmz::Content,
+    path: &Path,
+    limits: Limits,
+    progress: &Progress,
+) -> Loaded {
+    let failed = |error: io::Error| unreadable(&error, progress);
+    match content {
         kmz::Content::Zip => {
             let unpacked = kmz::main_file(&mut file, kmz::TEXT_BYTES_MAX, progress)?;
             read_kml(unpacked, limits, progress)

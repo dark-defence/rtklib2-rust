@@ -36,6 +36,8 @@ an error.
 
 ## Outputs
 
+The [desktop program](gui.md#make-rinex-files) makes the same files with a button.
+
 The program writes up to nine files. With a RINEX 3 version (the default), the
 navigation records of all systems go to the `-n` file. The files `-g`, `-h`, `-q`, `-l`,
 `-b` and `-i` are RINEX 2 files. If you name no output file and give no `-c`, the
