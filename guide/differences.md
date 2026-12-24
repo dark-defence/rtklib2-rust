@@ -45,12 +45,11 @@ version agrees on those targets.
 - The position writer has no velocity columns, no limit of the standard deviation, no
   NMEA sentences and no heights above the geoid. It does not make the lines of options of
   `out-outopt`; a program can give its own lines.
-- The solution status file is written for RTK runs only: it has no lines of single point
-  positioning or PPP, and there is no reader of it. It also has no receiver bias lines
-  (`$HWBIAS`): RTKLIB writes them only with `pos2-gloarmode=autocal`, an estimate of the
-  GLONASS receiver bias that the engine does not have. So a single point run has no status
-  file, also when an option file asks for one with `out-outstat`, and the lists of
-  unsupported option values do not name the key.
+- The solution status file is written for RTK and single point runs: it has no lines of
+  PPP, and there is no reader of it. It also has no receiver bias lines (`$HWBIAS`): RTKLIB
+  writes them only with `pos2-gloarmode=autocal`, an estimate of the GLONASS receiver bias
+  that the engine does not have. A single point run of `rtklib2::post::process` does not
+  give the satellites that the file needs; solve with `Spp::solve_with_satellites`.
 - The command `rtklib2 rnx2rtkp` does not do every run of the program `rnx2rtkp`: it
   refuses the values named in this list that the engines cannot do, a solution status
   file, NMEA output, receiver names (`--rover`, `--base`),
