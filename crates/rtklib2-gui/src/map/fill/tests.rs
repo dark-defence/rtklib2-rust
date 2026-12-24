@@ -260,8 +260,8 @@ fn assert_drawn(area: &Area, projection: &Projection, drawn: &[[f64; 2]], empty:
     }
 }
 
-// G1 to G5 name places by hand: in and out of the rectangles of longitude and latitude
-// that the areas are.
+// Places named by hand: in and out of the rectangles of longitude and latitude that the
+// areas are.
 #[test]
 fn rectangles_with_holes_and_over_the_date_line_are_filled() {
     let at = [15.0, 45.0];
@@ -312,7 +312,7 @@ fn rectangles_with_holes_and_over_the_date_line_are_filled() {
     }
 }
 
-// G6 to G8: the cap north of 66.5 N, seen from above the pole, from the side and from
+// The cap north of 66.5 N, seen from above the pole, from the side and from
 // the far side.
 #[test]
 fn a_cap_over_the_pole_is_filled() {
@@ -336,7 +336,7 @@ fn a_cap_over_the_pole_is_filled() {
     );
 }
 
-// G9 and G10: the half of the world from 90 W to 90 E, by its longitudes.
+// The half of the world from 90 W to 90 E, by its longitudes.
 #[test]
 fn half_of_the_world_is_filled_up_to_its_borders() {
     let half = area(&rectangle(-90.0, -90.0, 90.0, 90.0), &[]);
@@ -360,7 +360,7 @@ fn half_of_the_world_is_filled_up_to_its_borders() {
     );
 }
 
-// G11: the ring that crosses itself in the middle has a triangle to the west and one to
+// The ring that crosses itself in the middle has a triangle to the west and one to
 // the east of the crossing, and nothing above and below it.
 #[test]
 fn an_area_that_crosses_itself_has_empty_parts() {
@@ -425,7 +425,7 @@ fn check_places(area: &Area, projection: &Projection, random: &mut Random, count
     inside
 }
 
-// G12: seen from near the north pole the whole world is all of the globe; only the sky
+// Seen from near the north pole the whole world is all of the globe; only the sky
 // in the corners is empty. The seam of the border runs right behind the Earth.
 #[test]
 fn the_whole_world_fills_the_globe_and_not_the_sky() {
