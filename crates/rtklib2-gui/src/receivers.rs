@@ -503,6 +503,7 @@ impl Receivers {
                 names: &one.names,
                 tracks: &one.model.tracks,
                 calculating: one.spp_switch.is_on(),
+                connected: one.model.connected,
                 selected,
             });
             if selected {

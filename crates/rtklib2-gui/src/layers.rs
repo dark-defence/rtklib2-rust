@@ -369,7 +369,45 @@ pub(crate) struct Source<'a> {
     pub(crate) tracks: &'a TrackStore,
     /// The calculation of rtklib2 is on.
     pub(crate) calculating: bool,
+    /// A port of the receiver is open.
+    pub(crate) connected: bool,
     pub(crate) selected: bool,
+}
+
+/// One of the two positions of a receiver.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Position {
+    Raw,
+    Processed,
+}
+
+impl Position {
+    fn origin(self, id: ReceiverId) -> TrackOrigin {
+        match self {
+            Position::Raw => TrackOrigin::Raw(id),
+            Position::Processed => TrackOrigin::Processed(id),
+        }
+    }
+}
+
+/// How the box of a position of all receivers stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum AllBox {
+    Off,
+    /// Some rows are on and some are not.
+    Mixed,
+    On,
+}
+
+/// The two boxes of all receivers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct AllBoxes {
+    pub(crate) raw: AllBox,
+    pub(crate) processed: AllBox,
+    /// A receiver has its rows on the screen, so the boxes can do something.
+    pub(crate) rows: bool,
+    /// The connected receivers whose calculation a click on `processed` would start.
+    pub(crate) starts: usize,
 }
 
 /// The texts of the row of `origin`: of its `track` when there is one, and of what the
@@ -759,6 +797,55 @@ impl LayerList {
         self.spread_of(track)
     }
 
+    /// The boxes of all receivers; `None` with one receiver. A box stands for the rows
+    /// that are on the screen.
+    pub(crate) fn all_boxes(&self, sources: &[Source<'_>]) -> Option<AllBoxes> {
+        if sources.len() < 2 {
+            return None;
+        }
+        let listed: Vec<&Source<'_>> = sources
+            .iter()
+            .filter(|source| self.listed.contains(&source.id))
+            .collect();
+        let of = |position: Position| {
+            let on = listed.iter().filter(|source| {
+                let state = self.state(position.origin(source.id));
+                let off = position == Position::Processed && !source.calculating;
+                state.is_some_and(|state| state.shown) && !off
+            });
+            match on.count() {
+                0 => AllBox::Off,
+                all if all == listed.len() => AllBox::On,
+                _ => AllBox::Mixed,
+            }
+        };
+        let starts = listed
+            .iter()
+            .filter(|source| source.connected && !source.calculating);
+        Some(AllBoxes {
+            raw: of(Position::Raw),
+            processed: of(Position::Processed),
+            rows: !listed.is_empty(),
+            starts: starts.count(),
+        })
+    }
+
+    /// Shows or hides the rows of `position` of every receiver on the screen. Returns
+    /// the receivers whose calculation is to start.
+    pub(crate) fn set_all(&mut self, position: Position, on: bool) -> Vec<ReceiverId> {
+        let listed: Vec<ReceiverId> = self.listed.iter().copied().collect();
+        for &id in &listed {
+            if let Some(state) = self.state_mut(position.origin(id)) {
+                state.shown = on;
+            }
+        }
+        if on && position == Position::Processed {
+            listed
+        } else {
+            Vec::new()
+        }
+    }
+
     /// Calculates at most one spread in the frame `frame`: of the rows that are due, the
     /// one that waits longest. `stores`: the tracks of each receiver, each with whether
     /// it is connected. True when another row still waits for its turn.
@@ -813,6 +900,7 @@ impl LayerList {
             names: &NAMES,
             tracks,
             calculating,
+            connected: true,
             selected: true,
         };
         self.shown_all(&[first], files, dark)

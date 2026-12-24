@@ -602,10 +602,12 @@ impl App {
         let dark = self.ground.dark(ui.visuals().dark_mode);
         let (sources, selected) = self.receivers.for_map();
         let shown = self.layers.shown_all(&sources, &self.files, dark);
+        let all = self.layers.all_boxes(&sources);
         let tracks = Tracks {
             shown: &shown,
             known: sources.iter().any(|one| !one.tracks.tracks().is_empty()),
             now,
+            all,
         };
         let map = GroundMap {
             ground: self.ground,
@@ -620,7 +622,13 @@ impl App {
             receiver: receiver.and_then(|one| receiver_position(one.tracks)),
             now,
         };
-        self.map.show(ui, tracks, map, Some(sky));
+        if let Some((position, on)) = self.map.show(ui, tracks, map, Some(sky)) {
+            for id in self.layers.set_all(position, on) {
+                self.receivers.start_calculation(id);
+            }
+            // The left panel is drawn before this view.
+            ui.ctx().request_repaint();
+        }
     }
 
     /// Draws `view`, one of the views of the selected receiver. Returns the button of

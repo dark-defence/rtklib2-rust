@@ -13,7 +13,7 @@ use rtklib2_core::coord::{
     EcefVector, EnuVector, Geodetic, ecef_to_enu, enu_to_ecef, geodetic_to_ecef,
 };
 
-use crate::layers::{Shown, paint_mark};
+use crate::layers::{AllBox, AllBoxes, Position, Shown, paint_mark};
 use crate::map::ground::{self, Closer, Ground, Sheets};
 use crate::map::labels::{self, Newest, Wish};
 use crate::map::moves::{self, GO_TO_MIN_M, Moves, seen_at};
@@ -302,6 +302,8 @@ pub(crate) struct Tracks<'a> {
     pub(crate) known: bool,
     /// The time of this frame.
     pub(crate) now: Instant,
+    /// The boxes of all receivers, with two receivers or more.
+    pub(crate) all: Option<AllBoxes>,
 }
 
 /// The shapes of the globe, with what they were made for.
@@ -339,6 +341,8 @@ struct Buttons {
     lines: bool,
     /// The button of the paths was clicked.
     paths: bool,
+    /// A box of all receivers was clicked: which one, and whether all go on.
+    all: Option<(Position, bool)>,
     /// The turn of an arrow key, in parts of the view, as a drag of the globe.
     turn: egui::Vec2,
 }
@@ -391,6 +395,7 @@ struct Offer {
     satellites: bool,
     /// The buttons of the layer of the satellites, while it is on.
     layer: Option<Toggles>,
+    all: Option<AllBoxes>,
 }
 
 /// The buttons of the layer of the satellites.
@@ -403,6 +408,44 @@ struct Toggles {
 
 /// Why the buttons of the layer of the satellites are off.
 const NEAR_HOVER: &str = "Zoom out or press Satellites to see them.";
+
+/// The word before the boxes of all receivers, and the words of the boxes.
+const ALL_TEXT: &str = "All receivers:";
+const ALL_RAW_TEXT: &str = "raw";
+const ALL_PROCESSED_TEXT: &str = "processed";
+
+/// What the box `processed` of all receivers would do.
+fn starts_text(count: usize) -> String {
+    let receivers = if count == 1 { "receiver" } else { "receivers" };
+    format!("Starts the calculation for {count} {receivers}.")
+}
+
+/// The word and the two boxes of all receivers. A click on a box that is off or mixed
+/// asks for all on, on one that is on for all off.
+fn all_boxes(ui: &mut egui::Ui, all: AllBoxes) -> Option<(Position, bool)> {
+    let mut asked = None;
+    keep_together(ui, "all receivers", |ui| {
+        let word = ui.add(egui::Label::new(ALL_TEXT).selectable(false));
+        let mut one = |ui: &mut egui::Ui, position, text, state| {
+            let mut on = state == AllBox::On;
+            let boxed = egui::Checkbox::new(&mut on, text).indeterminate(state == AllBox::Mixed);
+            let response = ui.add_enabled(all.rows, boxed);
+            if response.clicked() {
+                asked = Some((position, state != AllBox::On));
+            }
+            response
+        };
+        let raw = one(ui, Position::Raw, ALL_RAW_TEXT, all.raw);
+        let processed = one(ui, Position::Processed, ALL_PROCESSED_TEXT, all.processed);
+        let processed = if all.processed != AllBox::On && all.starts > 0 {
+            processed.on_hover_text(starts_text(all.starts))
+        } else {
+            processed
+        };
+        [word, raw, processed]
+    });
+    asked
+}
 
 /// The row of buttons over the map. It wraps in a narrow window.
 fn buttons(ui: &mut egui::Ui, offer: &Offer) -> Buttons {
@@ -442,6 +485,10 @@ fn buttons(ui: &mut egui::Ui, offer: &Offer) -> Buttons {
         ui.separator();
         let closer = plain(ui, true, "+", "Zoom in (+)");
         let farther = plain(ui, true, "-", "Zoom out (-)");
+        let all = offer.all.and_then(|all| {
+            ui.separator();
+            all_boxes(ui, all)
+        });
         let [lines, paths] = offer.layer.as_ref().map_or([false; 2], |layer| {
             ui.separator();
             let toggle = |ui: &mut egui::Ui, on, text| {
@@ -470,6 +517,7 @@ fn buttons(ui: &mut egui::Ui, offer: &Offer) -> Buttons {
             satellites,
             lines,
             paths,
+            all,
         }
     })
     .inner
@@ -585,14 +633,15 @@ impl MapView {
         self.sheets.listings
     }
 
-    /// Draws the view in the rest of `ui` and does what the user asks for.
+    /// Draws the view in the rest of `ui` and does what the user asks for. Returns the
+    /// box of all receivers that the user clicked, which the caller does.
     pub(crate) fn show(
         &mut self,
         ui: &mut egui::Ui,
         tracks: Tracks<'_>,
         map: GroundMap<'_>,
         mut sky: Option<Sky<'_>>,
-    ) {
+    ) -> Option<(Position, bool)> {
         let any = sky
             .as_ref()
             .is_some_and(|sky| sky.placed().any(|(_, place)| place.is_some()));
@@ -619,6 +668,7 @@ impl MapView {
             known: tracks.known,
             any: !tracks.shown.is_empty(),
             back: self.moves.can_go_back(),
+            all: tracks.all,
         };
         let mut buttons = buttons(ui, &offer);
         keys(ui, &mut buttons);
@@ -638,7 +688,7 @@ impl MapView {
         }
         let size = ui.available_size();
         if size.x < 1.0 || size.y < 1.0 {
-            return;
+            return buttons.all;
         }
         let (response, painter) = ui.allocate_painter(size, egui::Sense::click_and_drag());
         let rect = response.rect;
@@ -814,6 +864,7 @@ impl MapView {
                 ui.ctx().request_repaint();
             }
         }
+        buttons.all
     }
 
     /// The shapes of the globe: made again only when something of `wanted` changed.

@@ -347,6 +347,7 @@ fn map_order(app: &mut App) -> Vec<String> {
         .receivers
         .iter()
         .map(|one| ListSource {
+            connected: one.model.connected,
             id: one.id(),
             names: one.names(),
             tracks: &one.model.tracks,

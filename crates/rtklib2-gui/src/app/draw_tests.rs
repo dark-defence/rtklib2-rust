@@ -3212,6 +3212,7 @@ impl Bench {
         let mut output = self.ctx.run_ui(input, |ui| {
             egui::CentralPanel::default().show(ui, |ui| {
                 let tracks = crate::panels::map::Tracks {
+                    all: None,
                     shown: &[],
                     known: false,
                     now: self.now,
