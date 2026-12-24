@@ -776,8 +776,11 @@ mod tests {
         samples(&mut history, base, &[0]);
         history.clear_differences();
         samples(&mut history, base, &[0, 700]);
-        assert_eq!(history.differences(at(base, 0)).count(), 1);
-        assert_eq!(history.differences(at(base, 700)).count(), 1);
+        let times = |view: u64| -> Vec<Instant> {
+            history.differences(at(base, view)).map(|s| s.0).collect()
+        };
+        assert_eq!(times(0), [at(base, 0)]);
+        assert_eq!(times(700), [at(base, 700)]);
     }
 
     #[test]
