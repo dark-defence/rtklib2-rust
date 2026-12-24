@@ -37,6 +37,7 @@ use crate::panels::map::MapView;
 use crate::session::{StreamStats, TagIssuer};
 use crate::track::{SolutionKind, TrackPoint};
 
+mod colours;
 pub(super) mod names;
 mod positions;
 mod several;
