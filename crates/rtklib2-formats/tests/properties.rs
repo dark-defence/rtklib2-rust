@@ -21,6 +21,9 @@ mod frames;
 #[path = "properties/station.rs"]
 mod station;
 
+#[path = "properties/station_file.rs"]
+mod station_file;
+
 #[path = "properties/ephemeris.rs"]
 mod ephemeris;
 

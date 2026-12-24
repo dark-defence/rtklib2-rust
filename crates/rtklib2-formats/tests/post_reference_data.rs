@@ -336,8 +336,8 @@ fn option_files_are_start_files_with_the_changes_of_the_table() {
 }
 
 /// Solution lines, lines with Q 1, with Q 2, with Q 4, with Q 5 and lines of the events file of
-/// each run of section 42, part (d), and of section 47.
-const RESULTS: [(&str, [usize; 6]); 62] = [
+/// each run of section 42, part (d), and of sections 47 and 50.
+const RESULTS: [(&str, [usize; 6]); 67] = [
     ("back_float", [115, 0, 115, 0, 0, 0]),
     ("back_fix", [115, 109, 6, 0, 0, 0]),
     ("back_intp", [115, 0, 115, 0, 0, 0]),
@@ -400,6 +400,11 @@ const RESULTS: [(&str, [usize; 6]); 62] = [
     ("flags_none", [24, 0, 24, 0, 0, 5]),
     ("comb_gap_fore", [87, 0, 87, 0, 0, 0]),
     ("comb_gap_back", [92, 0, 92, 0, 0, 0]),
+    ("flags_xyz", [4, 0, 4, 0, 0, 0]),
+    ("flags_enu", [7, 0, 7, 0, 0, 0]),
+    ("part_near", [5, 0, 5, 0, 0, 0]),
+    ("part_intp", [6, 0, 6, 0, 0, 0]),
+    ("base_mask", [4, 0, 4, 0, 0, 0]),
 ];
 
 /// The lines of a stored file that are no header lines, without the line ends.
@@ -714,6 +719,11 @@ fn deviations_are_sound() {
         .filter(|name| name.starts_with("post_") && name.ends_with(".pos"))
         .map(|name| format!("stable/{name}"));
     for file in post_files(".pos").into_iter().chain(stable) {
+        // In this file of the unchanged program the covariance collapsed; the file of the
+        // changed program is checked.
+        if file == COLLAPSED_FILE {
+            continue;
+        }
         // These forms have no latitude and longitude in degrees.
         if ["comb_enu", "form_vel_enu", "flags_over"]
             .iter()
@@ -808,6 +818,10 @@ fn input_files_hold_the_stored_parts() {
         .filter(|line| !line.starts_with('#') && line.contains('='))
         .count();
     assert_eq!(keys, 125, "f9p_ppk.conf: keys");
+    let whole = text("rinex/30400920.05o");
+    let lines: Vec<&str> = whole.split_inclusive('\n').collect();
+    let part = [&lines[..17], &lines[217..257]].concat().concat();
+    assert_eq!(text("rinex/3040_part_0920.05o"), part, "3040_part_0920.05o");
 }
 
 #[test]
@@ -845,21 +859,32 @@ fn files_have_the_listed_sizes() {
         (128, 672_873),
         "commands.txt: files and bytes"
     );
-    let later = commands
-        .split_once("\n47. Runs of rnx2rtkp")
-        .and_then(|(_, section)| section.split_once("\nSize and SHA-256:\n"))
-        .and_then(|(_, rest)| rest.split_once("\nTests: "))
-        .expect("commands.txt: list of section 47")
-        .0;
-    for line in later.lines().filter(|line| !line.is_empty()) {
-        let [_hash, size, name] = words(line)[..] else {
-            panic!("commands.txt: {line}")
-        };
-        let stored = std::fs::metadata(testdata("reference").join(name))
-            .unwrap_or_else(|error| panic!("{name}: {error}"))
-            .len();
-        assert_eq!(stored, size.parse().expect("size"), "{name}: size");
-        listed.insert(name.to_string());
+    for (number, title) in [
+        (47, "Runs of rnx2rtkp"),
+        (49, "Run of rnx2rtkp"),
+        (50, "Runs of rnx2rtkp"),
+        (52, "Runs of rnx2rtkp"),
+    ] {
+        let later = commands
+            .split_once(&format!("\n{number}. {title}"))
+            .and_then(|(_, section)| section.split_once("\nSize and SHA-256:\n"))
+            .and_then(|(_, rest)| rest.split_once("\nTests: "))
+            .unwrap_or_else(|| panic!("commands.txt: list of section {number}"))
+            .0;
+        for line in later.lines().filter(|line| !line.is_empty()) {
+            let [_hash, size, name] = words(line)[..] else {
+                panic!("commands.txt: {line}")
+            };
+            let path = match name.strip_prefix("testdata/") {
+                Some(relative) => testdata(relative),
+                None => testdata("reference").join(name),
+            };
+            let stored = std::fs::metadata(path)
+                .unwrap_or_else(|error| panic!("{name}: {error}"))
+                .len();
+            assert_eq!(stored, size.parse().expect("size"), "{name}: size");
+            listed.insert(name.to_string());
+        }
     }
     for name in post_files("") {
         assert!(listed.contains(&name), "{name}: no line in commands.txt");
@@ -867,7 +892,15 @@ fn files_have_the_listed_sizes() {
 }
 
 /// Number of files of the changed program for the post-processing runs.
-const STABLE_POST_FILES: usize = 31;
+const STABLE_POST_FILES: usize = 33;
+
+/// The file in which the covariance of the unchanged program collapses (variances of 0 and
+/// deviations of thousands of metres, with east, north, up positions): its deviations are no
+/// expected values.
+const COLLAPSED_FILE: &str = "post_flags_enu.pos";
+
+/// Largest difference of east, north and up in `COLLAPSED_FILE` (m). Largest measured: 0.0097.
+const COLLAPSED_POSITION_BOUND: f64 = 0.01;
 
 /// The one line whose Q differs: file, time of week (s), old Q and new Q.
 const CHANGED_Q: (&str, &str, &str, &str) = ("post_comb_valid.pos", "173760.000", "1", "2");
@@ -942,6 +975,16 @@ fn check_line(file: &str, old: &str, new: &str) -> bool {
     if changed {
         assert_eq!((file, new[1], old[q], new[q]), CHANGED_Q, "{at}: Q");
     }
+    if file == COLLAPSED_FILE {
+        for index in 2..5 {
+            let difference = (value(&new, index) - value(&old, index)).abs();
+            assert!(
+                difference <= COLLAPSED_POSITION_BOUND,
+                "{at}: position {index}"
+            );
+        }
+        return changed;
+    }
     for index in q + 2..q + 8 {
         let difference = (value(&new, index) - value(&old, index)).abs();
         assert!(
@@ -991,4 +1034,29 @@ fn stable_files_are_near_the_files_of_the_unchanged_program() {
         }
     }
     assert_eq!(changed_q, 1, "lines with another Q");
+}
+
+// Section 49: one station file split by system over two RINEX versions.
+#[test]
+fn the_files_of_two_versions_split_the_systems() {
+    let read = |name: &str| {
+        rtklib2_formats::rinex::read_obs_file(testdata(&format!("reference/{name}")))
+            .unwrap_or_else(|error| panic!("{name}: {error}"))
+    };
+    for (name, version, gps) in [
+        ("post_mix_a_211.obs", 2.11, true),
+        ("post_mix_b_304.obs", 3.04, false),
+    ] {
+        let file = read(name);
+        assert_eq!(file.version, version, "{name}: version");
+        assert_eq!(file.epochs.len(), 4, "{name}: epochs");
+        for epoch in &file.epochs {
+            assert!(!epoch.satellites.is_empty(), "{name}: satellites");
+            let only = epoch
+                .satellites
+                .iter()
+                .all(|sat| (sat.satellite.system() == rtklib2_core::sat::System::Gps) == gps);
+            assert!(only, "{name}: systems");
+        }
+    }
 }

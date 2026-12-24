@@ -3,13 +3,14 @@
 This guide describes the source on this branch. The guide of each release stays on
 the branch `release/<version>` of the repository.
 
-Pages: [library](library.md), [convbin](convbin.md), [str2str](str2str.md),
-[GUI](gui.md), [fixed C defects](fixed-c-defects.md).
+Pages: [library](library.md), [convbin](convbin.md), [rnx2rtkp](rnx2rtkp.md),
+[str2str](str2str.md), [GUI](gui.md), [fixed C defects](fixed-c-defects.md).
 
 The rows of this page are listed by area, in this order: Time and coordinates (4);
-Navigation data (18); Positioning (3); RTK (11); Solution and text formats (12); Option
-files (2); RINEX (14); RTCM 3 (12); UBX (11); Converter (8); Streams and stream server
-(58); NTRIP (20); Programs (6). The group "Kept as in C" follows them.
+Navigation data (18); Positioning (3); RTK (9); Post-processing (5); Solution and text
+formats (12); Option files (2); RINEX (14); RTCM 3 (12); UBX (11); Converter (8);
+Streams and stream server (58); NTRIP (20); Programs (10). The group "Kept as in C"
+follows them.
 
 ## Reference and what "match" means
 
@@ -30,7 +31,7 @@ version agrees on those targets.
 
 ## What this version does not have
 
-- No combined processing (one result from a forward and a backward run), no moving base.
+- No moving base.
 - RTK searches the integer ambiguities anew in each epoch (modes continuous and
   instantaneous). It does not hold them for later epochs (RTKLIB-EX mode `fix-and-hold`,
   its default), and with the ionosphere-free combination it stays float.
@@ -41,18 +42,18 @@ version agrees on those targets.
 - The single point solution uses the broadcast ionosphere model with the values of GPS
   or QZSS, the broadcast ephemeris and the Saastamoinen troposphere, with no other
   choice. It has no code bias files.
-- The position writer has no velocity columns, no limit of the standard deviation, no
-  NMEA sentences and no heights above the geoid. It does not make the lines of options of
-  `out-outopt`; a program can give its own lines.
-- The solution status file is written for RTK runs only: it has no lines of single point
-  positioning or PPP, and there is no reader of it. It also has no receiver bias lines
-  (`$HWBIAS`): RTKLIB writes them only with `pos2-gloarmode=autocal`, an estimate of the
-  GLONASS receiver bias that the engine does not have. So a single point run has no status
-  file, also when an option file asks for one with `out-outstat`, and the lists of
-  unsupported option values do not name the key.
-- No post-processing program like `rnx2rtkp`: the caller reads the files and calls
-  `rtklib2::post::process`, which pairs the epochs and runs RTK forward or backward and
-  single point forward only (see the [library guide](library.md)).
+- The position writer has no NMEA sentences and no heights above the geoid. It does not
+  make the lines of options of `out-outopt`; a program can give its own lines.
+- The solution status file is written for RTK and single point runs: it has no lines of
+  PPP, and there is no reader of it. It also has no receiver bias lines (`$HWBIAS`): RTKLIB
+  writes them only with `pos2-gloarmode=autocal`, an estimate of the GLONASS receiver bias
+  that the engine does not have.
+- The command `rtklib2 rnx2rtkp` does not do every run of the program `rnx2rtkp`: it
+  refuses the values named in this list that the engines cannot do, a solution status
+  file, NMEA output, receiver names (`--rover`, `--base`), key words in names, wildcards
+  (`*`) in input names, packed input files (`.gz`, `.Z`, `.zip`, `.tar`, Hatanaka) and the
+  trace file (`-x`). It writes no events file (see the [command guide](rnx2rtkp.md)). A
+  single point run is always forward, as in RTKLIB-EX.
 - An option file is read whole, but not every value of it works: the engines and the
   position writer cannot do some (see [option values that are not
   supported](library.md#option-values-that-are-not-supported)).
@@ -646,6 +647,40 @@ Each row below is complete on its own, with the C place at the reference commit.
 - Effect: None is known. The largest number seen with real data is 792 (1169 calls, up to 51
   ambiguities).
 
+## Post-processing
+
+### KD-PP3
+
+- Kind: design choice.
+- Defined in: `rtklib2_core::post::combine` (file
+  `crates/rtklib2-core/src/post/combine.rs`).
+- C place: `src/postpos.c`: function `combres`, lines 608, 612 and 633.
+- C does: A combined run writes no line for an epoch whose two solutions have the same
+  status, when a covariance of one of them has no inverse. With dynamics, a solution
+  without a velocity counts as velocity 0 with the velocity covariance of an earlier epoch.
+- rtklib2 does: Takes the whole forward solution of that epoch, also when one of the two
+  solutions has no velocity in a run with dynamics.
+- Effect: The epoch stays in the result. For a missing velocity C can give the mean
+  position instead. Read from the source; no stored data has such an epoch.
+
+### KD-PP8
+
+- Kind: stricter input check.
+- Defined in: `rtklib2_stream::post_files` (file
+  `crates/rtklib2-stream/src/post_files.rs`).
+- C place: `src/rinex.c`: function `readrnxfile`, lines 1690-1697.
+- C place: `src/postpos.c`: function `readobsnav`, lines 733-775.
+- C place: `src/rtkpos.c`: function `rtkpos`, lines 2402-2416.
+- C does: A post-processing run goes on without an input file that is not there or cannot
+  be read, and without a third receiver, with no message. RTKLIB-EX takes the base as the
+  rover when the rover has no epoch in the span. When the base has none, it writes a file
+  with the header only, or with `out-outsingle` on the single point solutions of the rover.
+- rtklib2 does: Ends the run with an error that names the file, before any output is made.
+  The same holds for a file that is not a RINEX file of the kind of its list. A receiver
+  with no epoch in the span is an error too.
+- Effect: A run over a wrong file name gives an error where C gives a solution from fewer
+  files.
+
 ### KD-PP10
 
 - Kind: design choice.
@@ -661,6 +696,19 @@ Each row below is complete on its own, with the C place at the reference commit.
 - Effect: The first epoch can get another base epoch, so its age and solution can differ.
   This needs two first base epochs not more than 0.05 s apart. Read from the source; no
   stored data has base epochs that close.
+
+### KD-PP18
+
+- Kind: stricter input check.
+- Defined in: `rtklib2_formats::station` (file `crates/rtklib2-formats/src/station.rs`).
+- C place: `src/rtkcmn.c`: function `getstapos`, lines 4185-4294.
+- C does: A position is computed from a latitude beyond 90 degrees of a station list, a
+  SINEX value that is not a number is read as 0, and a long line is read in pieces of 255
+  bytes.
+- rtklib2 does: Gives no position for such a line of a list, leaves out such a SINEX
+  line, and leaves out a line of more than 1,024 bytes.
+- Effect: A wrong line of a station file gives an error where C gives a base position far
+  away and no solution. Seen with changed copies of the test files only.
 
 ### KD-AN4
 
@@ -2597,6 +2645,52 @@ Each row below is complete on its own, with the C place at the reference commit.
   Windows are not copied. Entries that are not regular files are skipped. A matched
   name that is not UTF-8 text is an error.
 - Effect: No input file is dropped silently.
+
+### KD-RX2
+
+- Kind: design choice.
+- Defined in: program `rtklib2 rnx2rtkp` (file `crates/rtklib2-cli/src/rnx2rtkp/mod.rs`).
+- C place: `app/consapp/rnx2rtkp/rnx2rtkp.c`: function `main`, line 211.
+- C does: After most errors of the options or the files the program ends with exit code 0.
+- rtklib2 does: A wrong command line ends with exit code 2 before any file is opened,
+  another error with exit code 1.
+- Effect: A script sees 0 only after a run that is done, or after help or version.
+
+### KD-RX3
+
+- Kind: design choice.
+- Defined in: program `rtklib2 rnx2rtkp` (file `crates/rtklib2-cli/src/rnx2rtkp/mod.rs`).
+- C place: `app/consapp/rnx2rtkp/rnx2rtkp.c`: functions `printhelp`, line 92, and `main`,
+  lines 188-192.
+- C does: `--version` prints `rnx2rtkp RTKLIB EX 2.5.1`. An unknown option or an option
+  with no value prints the help and exits 0.
+- rtklib2 does: `--help`, `-?` and `-h` as the only argument print the help of the options
+  of this program. `--version` prints `rtklib2 <version>`. An unknown option and an
+  option with no value are errors. The trace option `-x` is not supported.
+- Effect: A wrong option is named and nothing runs.
+
+### KD-RX4
+
+- Kind: design choice.
+- Defined in: program `rtklib2 rnx2rtkp` (file `crates/rtklib2-cli/src/rnx2rtkp/mod.rs`).
+- C place: `app/consapp/rnx2rtkp/rnx2rtkp.c`: function `showmsg`, line 81.
+- C does: Prints a status line for each epoch.
+- rtklib2 does: Prints no status lines. Each note of the option file reader goes to
+  standard error as `<file>: <note>`, and one line at the end says how many epochs have a
+  solution.
+- Effect: The text on the screen differs. The files are not affected.
+
+### KD-RX5
+
+- Kind: design choice.
+- Defined in: program `rtklib2 rnx2rtkp` (file `crates/rtklib2-cli/src/rnx2rtkp/mod.rs`).
+- C place: `app/consapp/rnx2rtkp/rnx2rtkp.c`: function `main`, line 208.
+- C does: The program sets no signal handler. A signal ends it at once, and its file can
+  end inside a line.
+- rtklib2 does: After the inputs are read, `SIGINT` and `SIGTERM` stop the run cleanly:
+  the solutions of the epochs before the stop are written and the exit code is 1.
+  `SIGHUP` keeps its action.
+- Effect: A stopped run leaves whole lines. Read from the C source.
 
 ## Kept as in C
 

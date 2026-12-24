@@ -1,3 +1,6 @@
+// Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu.
+// BSD 2-Clause license, see LICENSE.
+
 //! A serial port with typed settings.
 //!
 //! Settings are the baud rate, the frame (data bits, parity, stop bits), the flow
