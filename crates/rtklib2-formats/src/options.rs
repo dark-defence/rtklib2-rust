@@ -15,6 +15,9 @@
 //! [`OptionSet::base_position`] the position of the base. Each method that gives options
 //! also gives a list of [`UnsupportedOption`]: the values that this library cannot do.
 //!
+//! The way back is [`OptionSet::set_rtk_options`], [`OptionSet::set_spp_options`] and
+//! [`OptionSet::set_base_position`].
+//!
 //! The reader takes a value as RTKLIB-EX takes it. Where RTKLIB-EX guesses or ignores
 //! something with no word, it returns an [`OptionNote`] with the line number. The
 //! value of an unknown key and the text of a line with no `=` are never in a note: an
