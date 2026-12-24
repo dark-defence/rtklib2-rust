@@ -15,8 +15,8 @@ fn two_starts() -> Files {
     files_at(&[("early", &epochs(0)), ("late", &epochs(10))])
 }
 
-/// Moves the pointer over the East plot to the time `at` of files that go from `first` to
-/// `last` (s), and draws until the view follows.
+/// Moves the pointer over the East plot to the time `at` of files that go from `first`
+/// to `last` (s), and draws until the view follows.
 fn point_at(
     ctx: &egui::Context,
     view: &mut PlotsView,
