@@ -231,11 +231,11 @@ pub(crate) fn file_id(path: &str) -> Option<FileId> {
 /// on disk changes. A program that puts a file in place by a rename asks this about its
 /// input first.
 ///
-/// Two names with no file yet match when the folder that exists on their way is the same
-/// one and the names below it are equal as text: names there that differ in case only do
-/// not match, also on a file system that ignores case. A symbolic link to a file that does
-/// not exist yet counts as the name of that file. A name with a file and one without do
-/// not match.
+/// Two names with no file yet match when the folder that exists on their way is the
+/// same one and the names below it are equal as text: names there that differ in case
+/// only do not match, also on a file system that ignores case. A symbolic link to a
+/// file that does not exist yet counts as the name of that file. A name with a file and
+/// one without do not match.
 ///
 /// On Unix the file is compared by device and inode, so a hard link counts; on other
 /// systems by the canonical path, so a hard link does not. `false` for a folder or a
