@@ -111,3 +111,143 @@ fn a_comment_inside_a_number_does_not_cut_the_coordinates() {
     let file = file(&place("8.<!-- x -->5,47.4"));
     assert!(geometries(&file) == [&Geometry::Place([8.5, 47.4])]);
 }
+
+fn ring(coordinates: &str) -> String {
+    format!("<LinearRing><coordinates>{coordinates}</coordinates></LinearRing>")
+}
+
+fn polygon(outer: &str, holes: &[&str]) -> String {
+    let holes: String = holes
+        .iter()
+        .map(|h| format!("<innerBoundaryIs>{}</innerBoundaryIs>", ring(h)))
+        .collect();
+    format!(
+        "<Polygon><outerBoundaryIs>{}</outerBoundaryIs>{holes}</Polygon>",
+        ring(outer)
+    )
+}
+
+const SQUARE: &str = "0,0 10,0 10,10 0,10 0,0";
+const HOLE: &str = "2,2 4,2 4,4 2,2";
+
+fn square_area() -> Geometry {
+    Geometry::Area {
+        outer: vec![[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]],
+        holes: vec![vec![[2.0, 2.0], [4.0, 2.0], [4.0, 4.0]]],
+    }
+}
+
+#[test]
+fn every_kind_of_shape_is_read_in_the_order_of_the_file() {
+    let multi = format!(
+        "<name>M</name><MultiGeometry>{}<MultiGeometry>{}</MultiGeometry></MultiGeometry>",
+        point("5,5"),
+        point("6,6")
+    );
+    let body = [
+        place("1,2"),
+        placemark(&line_string("1,2 3,4")),
+        placemark(&ring("0,0 1,0 1,1 0,0")),
+        placemark(&polygon(SQUARE, &[HOLE])),
+        placemark(&multi),
+    ]
+    .concat();
+    let file = file(&body);
+    let closed = Geometry::Line(vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 0.0]]);
+    assert!(
+        geometries(&file)
+            == [
+                &Geometry::Place([1.0, 2.0]),
+                &Geometry::Line(vec![[1.0, 2.0], [3.0, 4.0]]),
+                &closed,
+                &square_area(),
+                &Geometry::Place([5.0, 5.0]),
+                &Geometry::Place([6.0, 6.0]),
+            ]
+    );
+    let names: Vec<_> = shapes(&file).iter().map(|s| s.name.as_deref()).collect();
+    assert_eq!(names, [None, None, None, None, Some("M"), Some("M")]);
+}
+
+#[test]
+fn a_bad_hole_leaves_out_the_whole_polygon() {
+    let file = file(&format!(
+        "{}{}",
+        place("1,2"),
+        placemark(&polygon(SQUARE, &["2,2 4,2 2,2"]))
+    ));
+    assert!(geometries(&file) == [&Geometry::Place([1.0, 2.0])]);
+}
+
+#[test]
+fn a_polygon_needs_one_outer_ring_and_a_ring_in_each_boundary() {
+    let outer = format!("<outerBoundaryIs>{}</outerBoundaryIs>", ring(SQUARE));
+    for bad in [
+        format!(
+            "<Polygon><innerBoundaryIs>{}</innerBoundaryIs></Polygon>",
+            ring(HOLE)
+        ),
+        format!("<Polygon>{outer}{outer}</Polygon>"),
+        format!("<Polygon>{outer}<innerBoundaryIs/></Polygon>"),
+    ] {
+        let file = file(&format!("{}{}", place("1,2"), placemark(&bad)));
+        assert_eq!(shapes(&file).len(), 1, "{bad}");
+    }
+}
+
+#[test]
+fn an_open_ring_is_closed_and_needs_three_places() {
+    let open = file(&placemark(&polygon("0,0 10,0 10,10 0,10", &[HOLE])));
+    assert!(geometries(&open) == [&square_area()]);
+    let three = file(&placemark(&ring("0,0 1,0 1,1")));
+    let closed = vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 0.0]];
+    assert!(geometries(&three) == [&Geometry::Line(closed)]);
+    for two in ["0,0 1,0", "0,0 1,0 0,0 1,0"] {
+        let file = file(&format!("{}{}", place("1,2"), placemark(&ring(two))));
+        assert_eq!(shapes(&file).len(), 1, "{two}");
+    }
+}
+
+fn folder(name: &str, inside: &str) -> String {
+    format!("<Folder><name>{name}</name>{inside}</Folder>")
+}
+
+fn group_names(file: &KmlFile) -> Vec<Option<&str>> {
+    file.groups.iter().map(|g| g.name.as_deref()).collect()
+}
+
+#[test]
+fn folders_below_the_first_fork_are_the_groups() {
+    let three = [
+        folder("a", &place("1,1")),
+        folder("b", &folder("deep", &place("2,2"))),
+        folder("c", &place("3,3")),
+    ]
+    .concat();
+    let nested = format!("<Document><Folder>{three}</Folder></Document>");
+    assert_eq!(
+        group_names(&file(&nested)),
+        [Some("a"), Some("b"), Some("c")]
+    );
+    let beside = format!("<Document>{three}{}<Folder/></Document>", place("4,4"));
+    let file = file(&beside);
+    assert_eq!(group_names(&file), [None, Some("a"), Some("b"), Some("c")]);
+    assert!(file.groups[0].shapes[0].geometry == Geometry::Place([4.0, 4.0]));
+}
+
+#[test]
+fn a_name_has_joined_blanks_no_control_characters_and_a_limit() {
+    let named = |name: &str| format!("<name>{name}</name>{}", point("1,2"));
+    let short = file(&placemark(&named("  two\n\t words\u{80} ")));
+    assert_eq!(shapes(&short)[0].name.as_deref(), Some("two words"));
+    let long = file(&placemark(&named(&"n".repeat(NAME_CHARS_MAX + 1))));
+    let expected = format!("{}...", "n".repeat(NAME_CHARS_MAX));
+    assert_eq!(shapes(&long)[0].name.as_deref(), Some(expected.as_str()));
+    let just = file(&placemark(&named(&"n".repeat(NAME_CHARS_MAX))));
+    assert_eq!(
+        shapes(&just)[0].name.as_deref().map(str::len),
+        Some(NAME_CHARS_MAX)
+    );
+    let blank = file(&placemark(&named("  ")));
+    assert!(shapes(&blank)[0].name.is_none());
+}

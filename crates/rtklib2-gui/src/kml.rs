@@ -44,6 +44,9 @@ const LATITUDE_MAX: f64 = 90.0;
 /// The largest longitude, east or west (degrees): a whole turn, for files that count the
 /// longitude from 0 to 360.
 const LONGITUDE_MAX: f64 = 360.0;
+
+/// The different places that a ring has at least.
+const RING_PLACES_MIN: usize = 3;
 /// The places that a line has at least (KML 2.3, 10.7.3).
 const LINE_PLACES_MIN: usize = 2;
 
@@ -84,6 +87,11 @@ pub(crate) enum Geometry {
     Place(LonLat),
     /// Two or more places. A ring that is a line ends with its first place.
     Line(Vec<LonLat>),
+    /// Borders of an area. The first place of a ring is not repeated at its end.
+    Area {
+        outer: Vec<LonLat>,
+        holes: Vec<Vec<LonLat>>,
+    },
 }
 
 /// Reads the KML `text`. `most`: coordinates that may come.
@@ -112,12 +120,9 @@ pub(crate) fn read(text: Vec<u8>, most: usize, progress: &Progress) -> Result<Km
     reader.look()?;
     let mut top = Folder::default();
     reader.container(root, false, &mut top)?;
-    let groups = Vec::from_iter((!top.shapes.is_empty()).then(|| Group {
-        name: None,
-        hidden: top.shapes.iter().all(|(_, off)| *off),
-        shapes: top.shapes.into_iter().map(|(shape, _)| shape).collect(),
-    }));
+    let (groups, hidden_shapes) = groups(top);
     let _ = replaced;
+    let _ = hidden_shapes;
     Ok(KmlFile {
         groups,
         coordinates: reader.coordinates,
@@ -141,8 +146,60 @@ fn damaged(text: &str, error: &roxmltree::Error) -> Failure {
 /// The shapes of one container while it is read, each with whether the file hides it.
 #[derive(Default)]
 struct Folder {
+    name: Option<Arc<str>>,
     shapes: Vec<(Shape, bool)>,
     folders: Vec<Folder>,
+}
+
+/// The groups of the file, and how many hidden shapes are in groups that are shown.
+///
+/// A container with exactly one container below and no shape of its own is walked
+/// through. Then each container right below is a group with all shapes inside it, and the
+/// shapes beside them form a group without a name, the first one.
+fn groups(top: Folder) -> (Vec<Group>, usize) {
+    let mut at = top;
+    while at.shapes.is_empty() && at.folders.len() == 1 {
+        let Some(below) = at.folders.pop() else {
+            break;
+        };
+        at = below;
+    }
+    let beside = Folder {
+        shapes: at.shapes,
+        ..Folder::default()
+    };
+    let mut groups = Vec::new();
+    let mut hidden_shapes = 0;
+    for folder in std::iter::once(beside).chain(at.folders) {
+        let name = folder.name.clone();
+        let mut shapes = Vec::new();
+        folder.collect(&mut shapes);
+        if shapes.is_empty() {
+            continue;
+        }
+        let off = shapes.iter().filter(|(_, off)| *off).count();
+        let hidden = off == shapes.len();
+        if !hidden {
+            hidden_shapes += off;
+        }
+        let shapes = shapes.into_iter().map(|(shape, _)| shape).collect();
+        groups.push(Group {
+            name,
+            hidden,
+            shapes,
+        });
+    }
+    (groups, hidden_shapes)
+}
+
+impl Folder {
+    /// All shapes of the folder and of the folders inside it.
+    fn collect(self, into: &mut Vec<(Shape, bool)>) {
+        into.extend(self.shapes);
+        for folder in self.folders {
+            folder.collect(into);
+        }
+    }
 }
 
 /// Why a shape is left out, or why the whole file is.
@@ -227,7 +284,10 @@ impl<'a, 'input> Reader<'a, 'input> {
             let hidden = hidden || is_off(element);
             match element.tag_name().name() {
                 "Document" | "Folder" => {
-                    let mut folder = Folder::default();
+                    let mut folder = Folder {
+                        name: name_of(element),
+                        ..Folder::default()
+                    };
                     self.container(element, hidden, &mut folder)?;
                     into.folders.push(folder);
                 }
@@ -270,7 +330,11 @@ impl<'a, 'input> Reader<'a, 'input> {
         let geometry = match node.tag_name().name() {
             "Point" => self.point(node),
             "LineString" => self.line(node),
-            "LinearRing" => self.line(node),
+            "LinearRing" => self.ring(node, is_raised(node)).map(|mut places| {
+                places.extend(places.first().copied());
+                Geometry::Line(places)
+            }),
+            "Polygon" => self.polygon(node),
             "MultiGeometry" => {
                 for element in node.children().filter(Node::is_element) {
                     self.geometry(element, placemark, shapes)?;
@@ -361,6 +425,71 @@ impl<'a, 'input> Reader<'a, 'input> {
         }
         Ok(Geometry::Line(places))
     }
+
+    /// The places of a ring without the repeat of the first one at the end; a ring that
+    /// the file leaves open counts as closed.
+    fn ring(
+        &mut self,
+        node: Node<'a, 'input>,
+        raised: bool,
+    ) -> Result<Vec<LonLat>, Fault<'a, 'input>> {
+        let (element, mut places) = self.places(node, raised)?;
+        if places.len() > 1 && places.first() == places.last() {
+            places.pop();
+        }
+        if !has_ring_places(&places) {
+            return Err(Fault::Bad(element));
+        }
+        Ok(places)
+    }
+
+    /// One outer ring and its holes. A bad ring leaves out the whole polygon: a hole
+    /// that is left out would be filled.
+    fn polygon(&mut self, node: Node<'a, 'input>) -> Result<Geometry, Fault<'a, 'input>> {
+        let raised = is_raised(node);
+        let mut outer = None;
+        let mut holes = Vec::new();
+        for boundary in node.children().filter(Node::is_element) {
+            let is_outer = match boundary.tag_name().name() {
+                "outerBoundaryIs" => true,
+                "innerBoundaryIs" => false,
+                _ => continue,
+            };
+            let mut rings = 0;
+            for ring in boundary.children().filter(Node::is_element) {
+                if ring.tag_name().name() != "LinearRing" {
+                    continue;
+                }
+                self.look()?;
+                rings += 1;
+                let places = self.ring(ring, raised)?;
+                if !is_outer {
+                    holes.push(places);
+                } else if outer.replace(places).is_some() {
+                    return Err(Fault::Bad(boundary));
+                }
+            }
+            if rings == 0 {
+                return Err(Fault::Bad(boundary));
+            }
+        }
+        let outer = outer.ok_or(Fault::Bad(node))?;
+        Ok(Geometry::Area { outer, holes })
+    }
+}
+
+/// Whether the ring has enough different places to hold an area.
+fn has_ring_places(places: &[LonLat]) -> bool {
+    let mut found: Vec<LonLat> = Vec::with_capacity(RING_PLACES_MIN);
+    for place in places {
+        if !found.contains(place) {
+            found.push(*place);
+        }
+        if found.len() == RING_PLACES_MIN {
+            return true;
+        }
+    }
+    false
 }
 
 fn shape(placemark: &Placemark, geometry: Geometry) -> Shape {
