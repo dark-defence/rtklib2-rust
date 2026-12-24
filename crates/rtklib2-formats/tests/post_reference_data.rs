@@ -337,7 +337,7 @@ fn option_files_are_start_files_with_the_changes_of_the_table() {
 
 /// Solution lines, lines with Q 1, with Q 2, with Q 4, with Q 5 and lines of the events file of
 /// each run of section 42, part (d), and of sections 47 and 50.
-const RESULTS: [(&str, [usize; 6]); 64] = [
+const RESULTS: [(&str, [usize; 6]); 67] = [
     ("back_float", [115, 0, 115, 0, 0, 0]),
     ("back_fix", [115, 109, 6, 0, 0, 0]),
     ("back_intp", [115, 0, 115, 0, 0, 0]),
@@ -402,6 +402,9 @@ const RESULTS: [(&str, [usize; 6]); 64] = [
     ("comb_gap_back", [92, 0, 92, 0, 0, 0]),
     ("flags_xyz", [4, 0, 4, 0, 0, 0]),
     ("flags_enu", [7, 0, 7, 0, 0, 0]),
+    ("part_near", [5, 0, 5, 0, 0, 0]),
+    ("part_intp", [6, 0, 6, 0, 0, 0]),
+    ("base_mask", [4, 0, 4, 0, 0, 0]),
 ];
 
 /// The lines of a stored file that are no header lines, without the line ends.
@@ -815,6 +818,10 @@ fn input_files_hold_the_stored_parts() {
         .filter(|line| !line.starts_with('#') && line.contains('='))
         .count();
     assert_eq!(keys, 125, "f9p_ppk.conf: keys");
+    let whole = text("rinex/30400920.05o");
+    let lines: Vec<&str> = whole.split_inclusive('\n').collect();
+    let part = [&lines[..17], &lines[217..257]].concat().concat();
+    assert_eq!(text("rinex/3040_part_0920.05o"), part, "3040_part_0920.05o");
 }
 
 #[test]
@@ -856,6 +863,7 @@ fn files_have_the_listed_sizes() {
         (47, "Runs of rnx2rtkp"),
         (49, "Run of rnx2rtkp"),
         (50, "Runs of rnx2rtkp"),
+        (52, "Runs of rnx2rtkp"),
     ] {
         let later = commands
             .split_once(&format!("\n{number}. {title}"))
@@ -867,7 +875,11 @@ fn files_have_the_listed_sizes() {
             let [_hash, size, name] = words(line)[..] else {
                 panic!("commands.txt: {line}")
             };
-            let stored = std::fs::metadata(testdata("reference").join(name))
+            let path = match name.strip_prefix("testdata/") {
+                Some(relative) => testdata(relative),
+                None => testdata("reference").join(name),
+            };
+            let stored = std::fs::metadata(path)
                 .unwrap_or_else(|error| panic!("{name}: {error}"))
                 .len();
             assert_eq!(stored, size.parse().expect("size"), "{name}: size");
@@ -880,7 +892,7 @@ fn files_have_the_listed_sizes() {
 }
 
 /// Number of files of the changed program for the post-processing runs.
-const STABLE_POST_FILES: usize = 32;
+const STABLE_POST_FILES: usize = 33;
 
 /// The file in which the covariance of the unchanged program collapses (variances of 0 and
 /// deviations of thousands of metres, with east, north, up positions): its deviations are no
