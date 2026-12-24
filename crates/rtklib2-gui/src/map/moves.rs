@@ -4,6 +4,7 @@
 use eframe::egui::{Pos2, Rect};
 
 use crate::map::projection::{Camera, Projection, on_ground};
+use crate::receivers::ReceiverId;
 
 /// The width of the view that a move to one place leaves at most (m, start value,
 /// `untested`).
@@ -56,9 +57,19 @@ pub(crate) struct Moves {
     back: Vec<Camera>,
     /// The view goes after a position when that leaves its middle.
     pub(crate) follow: bool,
+    /// The receiver that the view had a place of last.
+    of: Option<ReceiverId>,
 }
 
 impl Moves {
+    /// Notes whose place the view has, `None` for none. True when the view follows and
+    /// this is another receiver than before: it goes there at once.
+    pub(crate) fn selection(&mut self, of: Option<ReceiverId>) -> bool {
+        let other = of.is_some() && self.of.is_some() && of != self.of;
+        self.of = of.or(self.of);
+        self.follow && other
+    }
+
     /// Keeps the camera `from` of before a jump.
     pub(crate) fn jump(&mut self, from: Camera) {
         if self.back.len() == JUMPS_MAX {

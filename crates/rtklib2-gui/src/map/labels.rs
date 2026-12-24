@@ -4,7 +4,7 @@
 
 use eframe::egui::{Pos2, Rect, Vec2, pos2, vec2};
 
-use crate::position::{BASE_TEXT, PositionState, RECEIVER_NAME};
+use crate::position::{BASE_TEXT, PositionState};
 
 /// Small things whose middles are nearer than this to the first one of a group join it
 /// (points, start value, `untested`).
@@ -19,7 +19,7 @@ const APART_POINTS: f32 = 40.0;
 const NAME_LINES_MAX: usize = 4;
 
 /// The space that stays free around a name (points).
-const GAP: f32 = 3.0;
+pub(crate) const GAP: f32 = 3.0;
 
 /// How often a name moves down and up before it is left out (start value, `untested`).
 const STEPS: u32 = 12;
@@ -116,6 +116,22 @@ pub(crate) fn place(view: Rect, taken: &[Rect], wishes: &[Wish]) -> Vec<Option<P
     wishes.iter().map(free).collect()
 }
 
+/// The first box of `size` right, left, above or below of the point `at`, `keep` away
+/// from it, that lies whole in `view` and touches no box of `taken`. A box is never
+/// moved farther off.
+pub(crate) fn beside(view: Rect, taken: &[Rect], at: Pos2, keep: f32, size: Vec2) -> Option<Rect> {
+    let level = at.y - size.y / 2.0;
+    let middle = at.x - size.x / 2.0;
+    let corners = [
+        pos2(at.x + keep, level),
+        pos2(at.x - keep - size.x, level),
+        pos2(middle, at.y - keep - size.y),
+        pos2(middle, at.y + keep),
+    ];
+    let mut boxes = corners.iter().map(|&min| Rect::from_min_size(min, size));
+    boxes.find(|one| view.contains_rect(*one) && !taken.iter().any(|&other| touch(*one, other)))
+}
+
 /// The newest point of a position of the receiver on the screen.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Newest<'a> {
@@ -127,9 +143,11 @@ pub(crate) struct Newest<'a> {
     pub(crate) state: PositionState,
 }
 
-/// The names at the newest points of a receiver, each with its place. Two points that are
-/// near share the name of the receiver, unless the first one is held as a base.
+/// The names at the newest points of the receiver `head`, each with its place. Two
+/// points that are near share the name of the receiver, unless the first one is held as
+/// a base.
 pub(crate) fn receiver_names(
+    head: &str,
     raw: Option<Newest<'_>>,
     processed: Option<Newest<'_>>,
 ) -> Vec<(Pos2, String)> {
@@ -138,7 +156,7 @@ pub(crate) fn receiver_names(
         (Some(raw), Some(processed))
             if !raw.name.ends_with(BASE_TEXT) && raw.at.distance(processed.at) <= APART_POINTS =>
         {
-            vec![(raw.at, raw.state.after_name(RECEIVER_NAME))]
+            vec![(raw.at, raw.state.after_name(head))]
         }
         (raw, processed) => [raw, processed].into_iter().flatten().map(own).collect(),
     }
@@ -159,7 +177,7 @@ mod tests {
     }
 
     fn names(raw: Option<Newest<'_>>, processed: Option<Newest<'_>>) -> Vec<String> {
-        let found = receiver_names(raw, processed);
+        let found = receiver_names("Receiver", raw, processed);
         found.into_iter().map(|(_, name)| name).collect()
     }
 
@@ -293,6 +311,27 @@ mod tests {
             apart(&placed, &[]);
             assert_eq!(placed[0], place(view(), &[], &wishes[..1])[0]);
         }
+    }
+
+    #[test]
+    fn an_id_stands_right_left_above_or_below_its_mark() {
+        let at = pos2(270.0, 190.0);
+        let size = vec2(30.0, 12.0);
+        let square = |x: f32, y: f32| Rect::from_center_size(pos2(x, y), size);
+        let found = |taken: &[Rect]| beside(view(), taken, at, 10.0, size);
+        let right = square(295.0, 190.0);
+        let left = square(245.0, 190.0);
+        let above = square(270.0, 174.0);
+        let below = square(270.0, 206.0);
+        assert_eq!(found(&[]), Some(right), "right");
+        assert_eq!(found(&[right]), Some(left), "left");
+        assert_eq!(found(&[right, left]), Some(above), "above");
+        assert_eq!(found(&[right, left, above]), Some(below), "below");
+        assert_eq!(found(&[right, left, above, below]), None, "none");
+        // At the right edge of the view there is no room on the right.
+        let near = pos2(540.0, 190.0);
+        let placed = beside(view(), &[], near, 10.0, size).expect("placed");
+        assert_eq!(placed.right(), 530.0, "edge");
     }
 
     // The scale bar at the bottom left and the sources at the bottom right: a name

@@ -1,5 +1,5 @@
-//! Tests of the time axis. The expected labels are written by hand from the list of
-//! steps: the shortest step that gives one label at least 96 points of the width.
+//! Tests of the axes. The expected steps and labels are written by hand: the
+//! shortest step of the list that gives one label its room on screen.
 
 use super::*;
 
@@ -54,4 +54,61 @@ fn marks_and_labels_before_the_first_midnight() {
         .collect();
     assert_eq!(marks, [-3_600.0, 0.0]);
     assert_eq!(time_label(-3_600.0, 3_600.0, true), "0 23:00");
+}
+
+// The least step: the range of the values times 18 points over the height of
+// the plot.
+#[test]
+fn a_value_step_is_one_two_or_five_times_a_power_of_ten() {
+    for (least, step) in [
+        (0.000_036, 0.000_05),
+        (0.000_2, 0.000_2),
+        (0.001, 0.001),
+        (0.001_01, 0.002),
+        (0.31, 0.5),
+        (0.6, 1.0),
+        (3.4, 5.0),
+        (5.1, 10.0),
+        (180_000.0, 200_000.0),
+        (1_800_000.0, 2_000_000.0),
+    ] {
+        let got = value_step(least);
+        assert!((got - step).abs() <= step * 1e-12, "{least}: {got}");
+    }
+}
+
+#[test]
+fn a_value_label_has_the_decimals_of_its_step_and_no_minus_zero() {
+    for (value, step, label) in [
+        (0.0, 1.0, "0"),
+        (-0.0, 0.5, "0.0"),
+        (-1e-12, 0.02, "0.00"),
+        (-1.5, 0.5, "-1.5"),
+        (0.25, 0.05, "0.25"),
+        (7.0, 1.0, "7"),
+        (40.0, 10.0, "40"),
+        // A range without 0, and one of 2 mm.
+        (12_345.678, 0.000_5, "12345.6780"),
+        (12.002, 0.001, "12.002"),
+        (-0.001, 0.000_5, "-0.0010"),
+        (-1_000_000.0, 200_000.0, "-1000000"),
+    ] {
+        assert_eq!(tick_label(value, step), label, "{value} {step}");
+    }
+}
+
+// Digits of 8 points and marks of 18 points at 0.001 m: labels as
+// "-2.000" are 48 points wide and 8 points apart, so they need 56
+// points, 0.0031 m: the step 0.005 m. Labels as "-2000000" (64 and 8
+// points) at 1e5 m for 18 points need 4e5 m: the step 5e5 m.
+#[test]
+fn a_step_of_a_square_plot_holds_the_widest_label() {
+    assert_eq!(square_step(0.001, 2.0, 8.0), 0.005);
+    assert_eq!(square_step(1e5, 2e6, 8.0), 5e5);
+}
+
+#[test]
+fn one_point_outside_a_ground_plot_is_said_in_the_singular() {
+    assert_eq!(scatter::outside_text(1), "1 point outside");
+    assert_eq!(scatter::outside_text(2), "2 points outside");
 }

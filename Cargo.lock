@@ -2913,8 +2913,10 @@ version = "0.1.1"
 dependencies = [
  "eframe",
  "egui_plot",
+ "flate2",
  "image",
  "rfd",
+ "roxmltree",
  "rtklib2-core",
  "rtklib2-formats",
  "rtklib2-stream",

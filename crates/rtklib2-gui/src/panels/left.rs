@@ -1,41 +1,40 @@
-//! The left panel: the connection, the recording, the two switches of the message
-//! outputs and the list of the tracks and files. It scrolls, so that a low
-//! window reaches all of it. The choice of the ground map stands below it and stays in
-//! view.
+//! The left panel: the receivers, the connection and the recording of the
+//! selected one, the two switches of the message outputs and the list of the
+//! files. It scrolls, so that a low window reaches all of it. The choice of the
+//! ground map stands below it and stays in view.
 
 use std::time::Instant;
 
 use eframe::egui;
 
 use crate::app::{DeviceOptions, OUTPUTS_STAY_TEXT};
-use crate::layers::{LayerAction, LayerList, ListState};
-use crate::live_spp::SppModel;
+use crate::layers::{LayerAction, LayerList};
 use crate::map::ground::{self, Base, Ground};
 use crate::map::source::{NAMES, ROADS};
 use crate::open::Files;
 use crate::panels::connection::{Action, ConnectionPanel, ConnectionView, FIELD_WIDTH};
-use crate::track::TrackStore;
+use crate::panels::receivers::{Block, EntryAction, ReceiversPanel, is_listed};
+use crate::panels::satellites::SatelliteView;
+use crate::receivers::Receivers;
 
 /// The parts of the program that the left panel shows or changes.
 pub(crate) struct LeftPanel<'a> {
-    /// Port, baud rate and recording file.
+    /// Every receiver.
+    pub(crate) receivers: &'a Receivers,
+    /// The block of the receivers.
+    pub(crate) block: &'a mut ReceiversPanel,
+    /// Port, baud rate and recording file of the selected receiver.
     pub(crate) connection: &'a mut ConnectionPanel,
-    /// The state of the connection.
+    /// The state of the connection of the selected receiver.
     pub(crate) view: &'a ConnectionView,
     /// The two switches of the message outputs.
     pub(crate) options: &'a mut DeviceOptions,
-    /// The tracks of the connection.
-    pub(crate) tracks: &'a TrackStore,
     /// The list of the tracks.
     pub(crate) layers: &'a mut LayerList,
     /// The open solution files.
     pub(crate) files: &'a Files,
-    /// A port was asked for once, so the list has its rows.
-    pub(crate) listed: bool,
-    /// The calculation of rtklib2 is on.
-    pub(crate) calculating: bool,
-    /// What is known about the live solution.
-    pub(crate) spp: &'a SppModel,
+    /// The layer of the satellites.
+    pub(crate) satellites: &'a mut SatelliteView,
     /// The choice of the ground map.
     pub(crate) ground: &'a mut Ground,
     /// The time of this frame.
@@ -47,22 +46,23 @@ pub(crate) struct LeftPanel<'a> {
 pub(crate) struct Asked {
     /// By the connection part.
     pub(crate) connection: Option<Action>,
-    /// By a row of the list of the tracks.
+    /// In the block of the receivers.
+    pub(crate) entry: Vec<EntryAction>,
+    /// By the list of the files.
     pub(crate) layer: Option<LayerAction>,
 }
 
 /// Draws the panel and returns what the user asked for.
 pub(crate) fn show(ui: &mut egui::Ui, input: LeftPanel<'_>) -> Asked {
     let LeftPanel {
+        receivers,
+        block: receivers_block,
         connection,
         view,
         options,
-        tracks,
         layers,
         files,
-        listed,
-        calculating,
-        spp,
+        satellites,
         ground,
         now,
     } = input;
@@ -77,7 +77,19 @@ pub(crate) fn show(ui: &mut egui::Ui, input: LeftPanel<'_>) -> Asked {
         .show(ui, |ui| {
             // Long texts wrap, so that they do not make the panel wider than the fields.
             ui.set_max_width(FIELD_WIDTH);
-            let action = connection.show(ui, view);
+            let entry = receivers_block.show(
+                ui,
+                Block {
+                    receivers,
+                    layers,
+                    satellites,
+                    now,
+                },
+            );
+            ui.separator();
+            // Ids per receiver: a field keeps its undo history by its id.
+            let own = ui.push_id(receivers.selected().id(), |ui| connection.show(ui, view));
+            let action = own.inner;
             ui.separator();
             ui.add_enabled(
                 !view.connected,
@@ -90,20 +102,11 @@ pub(crate) fn show(ui: &mut egui::Ui, input: LeftPanel<'_>) -> Asked {
             )
             .on_hover_text(format!("Used when a recording starts. {OUTPUTS_STAY_TEXT}"));
             ui.separator();
+            let layer = layers.show_files(ui, files, receivers.iter().any(is_listed));
             Asked {
                 connection: action,
-                layer: layers.show(
-                    ui,
-                    tracks,
-                    files,
-                    ListState {
-                        connected: view.connected,
-                        listed,
-                        calculating,
-                        spp,
-                    },
-                    now,
-                ),
+                entry,
+                layer,
             }
         })
         .inner

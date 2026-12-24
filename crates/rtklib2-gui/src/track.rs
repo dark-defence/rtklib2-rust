@@ -372,6 +372,12 @@ impl Track {
         }
     }
 
+    /// A handle on the points that does not keep them.
+    #[cfg(all(test, debug_assertions))]
+    pub(crate) fn weak_points(&self) -> std::sync::Weak<Points> {
+        Arc::downgrade(&self.points)
+    }
+
     /// A track of a file: it takes `points` as they are and never grows, so the limit of
     /// a live track does not apply.
     pub(crate) fn of_points(origin: TrackOrigin, points: Arc<Points>) -> Track {

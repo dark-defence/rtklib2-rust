@@ -1,7 +1,8 @@
-//! The list under "Layers" in the left panel: the two positions of the receiver, each
-//! with its mark, its name and how much its points spread, and the open solution files,
+//! The rows of the left panel: the two positions of each receiver, each with its mark,
+//! its name and how much its points spread, and under "Layers" the open solution files,
 //! each with its name, its mark and the shares of its solution types.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
 use eframe::egui;
@@ -12,7 +13,7 @@ use crate::live_spp::{SppModel, SppState};
 use crate::open::{Files, OpenFile, Row};
 use crate::panels::distance_text;
 use crate::panels::plots::PlotFile;
-use crate::position::{PositionState, RECEIVER_NAME, States};
+use crate::position::{Names, PositionState, States};
 use crate::receivers::ReceiverId;
 use crate::solution_file::{Heights, Places};
 use crate::track::{LIVE_POINTS_MAX, SolutionKind, Track, TrackOrigin, TrackPoint, TrackStore};
@@ -22,6 +23,9 @@ const HEADING: &str = "Layers";
 
 /// Said while there is no track and no file.
 const EMPTY_TEXT: &str = "Open a solution file, or connect a receiver.";
+
+/// Said while there is no file, but a receiver with rows.
+const NO_FILE_TEXT: &str = "Open a solution file to see it here.";
 
 /// The button that opens the dialog of the system.
 pub(crate) const OPEN_TEXT: &str = "Open files...";
@@ -55,7 +59,6 @@ const BASE_NUMBER: &str = "base point";
 const BASE_NOTE: &str = "stored in the receiver, not measured";
 const BASE_HOVER: &str = "The receiver is in base mode: it holds a fixed point and computes only \
                           the time (fix type \"time only\").";
-const BASE_NAME: &str = "Receiver, base point";
 
 /// The second lines of the row of rtklib2 before its first solution.
 const STARTS_NOTE: &str = "starts with Connect";
@@ -191,19 +194,14 @@ fn word_of(origin: TrackOrigin) -> &'static str {
     }
 }
 
-/// The name of the track of `origin` on the map.
-fn name_of(origin: TrackOrigin) -> &'static str {
-    match origin {
-        TrackOrigin::Raw(_) => "Receiver, raw",
-        TrackOrigin::Processed(_) => "Receiver, processed",
-        TrackOrigin::File(_) => "",
-    }
-}
-
 /// A track that the map shows, with its look.
 pub(crate) struct Shown<'a> {
     pub(crate) track: &'a Track,
     pub(crate) name: &'a str,
+    /// The name of its receiver; of a file, its own name.
+    pub(crate) head: &'a str,
+    /// The track is of the selected receiver.
+    pub(crate) selected: bool,
     pub(crate) mark: Mark,
     pub(crate) color: egui::Color32,
     /// Where the position stands; `None` for a track of a file.
@@ -352,12 +350,25 @@ fn is_base(track: &Track) -> bool {
 }
 
 /// The name of the track on the map, with what its newest point is.
-fn map_name(track: &Track) -> &'static str {
+fn map_name<'a>(track: &Track, names: &'a Names) -> &'a str {
     if is_base(track) {
-        BASE_NAME
+        &names.base
+    } else if matches!(track.origin(), TrackOrigin::Processed(_)) {
+        &names.processed
     } else {
-        name_of(track.origin())
+        &names.raw
     }
+}
+
+/// What the map gets of one receiver.
+#[derive(Clone, Copy)]
+pub(crate) struct Source<'a> {
+    pub(crate) id: ReceiverId,
+    pub(crate) names: &'a Names,
+    pub(crate) tracks: &'a TrackStore,
+    /// The calculation of rtklib2 is on.
+    pub(crate) calculating: bool,
+    pub(crate) selected: bool,
 }
 
 /// The texts of the row of `origin`: of its `track` when there is one, and of what the
@@ -491,35 +502,35 @@ enum RowChange {
     Remove,
 }
 
-/// The place of the spread of a track of the receiver, by its origin; `None` for a file.
+/// The place of the spread of a track of a receiver, by its origin; `None` for a file.
 fn receiver_index(origin: TrackOrigin) -> Option<usize> {
-    match origin {
-        TrackOrigin::Raw(_) => Some(0),
-        TrackOrigin::Processed(_) => Some(1),
-        TrackOrigin::File(_) => None,
-    }
+    let variant = match origin {
+        TrackOrigin::Raw(_) => 0,
+        TrackOrigin::Processed(_) => 1,
+        TrackOrigin::File(_) => return None,
+    };
+    Some(2 * origin.receiver()?.number() + variant)
 }
 
 /// The state of the rows. It stays when a connection starts or ends; it is not stored.
 pub(crate) struct LayerList {
-    /// One entry for each origin of the receiver, in the order of [`TrackOrigin`].
-    spreads: [Option<Spread>; 2],
-    /// The rows from the top: one for each origin of the receiver, and one for each file
-    /// of the list.
+    /// One place for each origin of each receiver, see [`receiver_index`].
+    spreads: Vec<Option<Spread>>,
+    /// Two rows for each receiver, and one for each file of the list.
     rows: Vec<(TrackOrigin, RowState)>,
-    /// The rows of the receiver are on the screen, so their looks are taken.
-    receiver_listed: bool,
-    /// The states of the two positions of the receiver in this frame.
-    states: States,
+    /// The receivers whose rows are on the screen, so their looks are taken.
+    listed: BTreeSet<ReceiverId>,
+    /// The states of the two positions of each receiver in this frame.
+    states: BTreeMap<ReceiverId, States>,
 }
 
 impl Default for LayerList {
     fn default() -> LayerList {
         let mut list = LayerList {
-            spreads: [None; 2],
+            spreads: vec![None; 2],
             rows: Vec::new(),
-            receiver_listed: false,
-            states: States::default(),
+            listed: BTreeSet::new(),
+            states: BTreeMap::new(),
         };
         list.add_receiver(ReceiverId::FIRST);
         list
@@ -535,7 +546,7 @@ impl LayerList {
 
     /// Whether the row of `origin` is on the screen.
     fn listed(&self, origin: TrackOrigin) -> bool {
-        self.receiver_listed || receiver_index(origin).is_none()
+        origin.receiver().is_none_or(|id| self.listed.contains(&id))
     }
 
     /// The first look that no row on the screen besides `origin` has.
@@ -550,30 +561,55 @@ impl LayerList {
             .map_or(Look::Grey, Look::Slot)
     }
 
-    /// Adds the two rows of the receiver `id`, each with the first look that no row
-    /// has.
+    /// Adds the two rows of the receiver `id`, each with the look that the fewest rows
+    /// of receivers have, then the fewest rows of files.
     fn add_receiver(&mut self, id: ReceiverId) {
         for origin in [TrackOrigin::Raw(id), TrackOrigin::Processed(id)] {
-            let look = Some(self.free_look_of_all());
+            let uses = |slot, of_receiver: bool| {
+                let look = Some(Look::Slot(slot));
+                let rows = self.rows.iter();
+                rows.filter(|(of, state)| {
+                    of.receiver().is_some() == of_receiver && state.look == look
+                })
+                .count()
+            };
+            let slot = (0..SLOTS.len()).min_by_key(|&slot| (uses(slot, true), uses(slot, false)));
+            let look = Some(slot.map_or(Look::Grey, Look::Slot));
             self.rows.push((origin, RowState { shown: true, look }));
         }
     }
 
-    /// The first look that no row has, on the screen or not.
-    fn free_look_of_all(&self) -> Look {
-        let taken = |slot| {
-            let look = Some(Look::Slot(slot));
-            self.rows.iter().any(|&(_, state)| state.look == look)
-        };
-        (0..SLOTS.len())
-            .find(|&slot| !taken(slot))
-            .map_or(Look::Grey, Look::Slot)
+    /// Makes the rows follow the receivers and the files. `receivers`: each one with
+    /// whether its rows are on the screen.
+    pub(crate) fn follow(&mut self, files: &Files, receivers: &[(ReceiverId, bool)]) {
+        let kept = |id| receivers.iter().any(|&(one, _)| one == id);
+        self.rows.retain(|(of, _)| of.receiver().is_none_or(kept));
+        self.listed.retain(|&id| kept(id));
+        self.states.retain(|&id, _| kept(id));
+        for &(id, _) in receivers {
+            if self.state(TrackOrigin::Raw(id)).is_none() {
+                self.add_receiver(id);
+            }
+        }
+        let listed: Vec<ReceiverId> = receivers
+            .iter()
+            .filter(|one| one.1)
+            .map(|one| one.0)
+            .collect();
+        self.sync_files(files, &listed);
     }
 
     /// Makes the rows follow the files: a new file gets a row at the end, a removed one
     /// loses its row, and a file that is open gets the first free look. A look stays
-    /// when other rows come or go. `listed`: the rows of the receiver are on the screen.
+    /// when other rows come or go. `listed`: the rows of the first receiver are on the
+    /// screen.
+    #[cfg(test)]
     pub(crate) fn sync(&mut self, files: &Files, listed: bool) {
+        let first: &[ReceiverId] = if listed { &[ReceiverId::FIRST] } else { &[] };
+        self.sync_files(files, first);
+    }
+
+    fn sync_files(&mut self, files: &Files, listed: &[ReceiverId]) {
         let numbers: Vec<u64> = files.rows().map(|row| row.number()).collect();
         self.rows.retain(|&(origin, _)| match origin {
             TrackOrigin::File(number) => numbers.contains(&number),
@@ -589,8 +625,11 @@ impl LayerList {
                 self.rows.push((origin, state));
             }
         }
-        if listed && !self.receiver_listed {
-            self.list_receiver();
+        // The receivers come first, so that they keep their own looks.
+        for &id in listed {
+            if !self.listed.contains(&id) {
+                self.list_receiver(id);
+            }
         }
         for open in files.open_files() {
             let origin = TrackOrigin::File(open.number());
@@ -603,20 +642,17 @@ impl LayerList {
         }
     }
 
-    /// The rows of the receiver come to the screen: a look that a file holds goes. It is
-    /// done before new files take looks, so that the receiver keeps its own ones.
-    fn list_receiver(&mut self) {
-        self.receiver_listed = true;
-        let rows = self.rows.iter().map(|&(origin, _)| origin);
-        let receivers: Vec<TrackOrigin> = rows.filter(|of| of.receiver().is_some()).collect();
-        for origin in receivers {
+    /// The rows of the receiver `id` come to the screen: a look that a file holds goes.
+    fn list_receiver(&mut self, id: ReceiverId) {
+        self.listed.insert(id);
+        for origin in [TrackOrigin::Raw(id), TrackOrigin::Processed(id)] {
             let Some(look) = self.state(origin).and_then(|state| state.look) else {
                 continue;
             };
             let taken = self
                 .rows
                 .iter()
-                .any(|&(of, state)| of != origin && state.look == Some(look));
+                .any(|&(of, state)| of.receiver().is_none() && state.look == Some(look));
             if taken {
                 let free = self.free_look(origin);
                 if let Some(state) = self.state_mut(origin) {
@@ -626,9 +662,14 @@ impl LayerList {
         }
     }
 
-    /// Takes the states of the positions of the receiver, for the list and the map.
-    pub(crate) fn note_states(&mut self, states: States) {
-        self.states = states;
+    /// Takes the states of the positions of the receiver `id`, for the list and the
+    /// map.
+    pub(crate) fn note_states(&mut self, id: ReceiverId, states: States) {
+        self.states.insert(id, states);
+    }
+
+    fn states_of(&self, id: ReceiverId) -> States {
+        self.states.get(&id).copied().unwrap_or_default()
     }
 
     /// The open files whose box is on, with their looks, in the order of the list.
@@ -657,7 +698,11 @@ impl LayerList {
     /// none while the user is `busy` with the pointer or the wheel. The first value
     /// comes at once.
     fn spread(&mut self, track: &Track, connected: bool, busy: bool, now: Instant) -> Option<f64> {
-        let slot = &mut self.spreads[receiver_index(track.origin())?];
+        let index = receiver_index(track.origin())?;
+        if index >= self.spreads.len() {
+            self.spreads.resize(index + 1, None);
+        }
+        let slot = &mut self.spreads[index];
         // A row of a base point has no spread, and base points never count in one.
         if is_base(track) {
             *slot = None;
@@ -685,8 +730,8 @@ impl LayerList {
         slot.and_then(|spread| spread.value)
     }
 
-    /// The tracks that the map shows, in the order of the list: the first one lies on
-    /// top. Without `calculating` the track of rtklib2 is not among them.
+    /// [`LayerList::shown_all`] with the first receiver alone, which is selected.
+    #[cfg(test)]
     pub(crate) fn shown<'a>(
         &self,
         tracks: &'a TrackStore,
@@ -694,37 +739,84 @@ impl LayerList {
         dark: bool,
         calculating: bool,
     ) -> Vec<Shown<'a>> {
-        self.rows
-            .iter()
-            .filter(|(origin, state)| {
-                state.shown && (calculating || !matches!(origin, TrackOrigin::Processed(_)))
-            })
-            .filter_map(|&(origin, state)| {
-                let (track, name) = match origin {
-                    TrackOrigin::File(number) => {
-                        let open = files.open_file(number)?;
-                        (open.track()?, open.name())
-                    }
-                    _ => {
-                        let track = tracks.tracks().iter().find(|t| t.origin() == origin)?;
-                        (track, map_name(track))
-                    }
+        static NAMES: std::sync::LazyLock<Names> =
+            std::sync::LazyLock::new(|| Names::new("Receiver 1".to_owned()));
+        let first = Source {
+            id: ReceiverId::FIRST,
+            names: &NAMES,
+            tracks,
+            calculating,
+            selected: true,
+        };
+        self.shown_all(&[first], files, dark)
+    }
+
+    /// The tracks that the map shows, the first one on top: the receivers in the order
+    /// of `sources`, then the files in the order of their list. Without `calculating`
+    /// the track of rtklib2 of a receiver is not among them.
+    pub(crate) fn shown_all<'a>(
+        &self,
+        sources: &[Source<'a>],
+        files: &'a Files,
+        dark: bool,
+    ) -> Vec<Shown<'a>> {
+        let look = |state: &RowState| look_style(state.look.unwrap_or(Look::Grey), dark);
+        let mut shown = Vec::new();
+        for source in sources {
+            let rows = self.rows.iter();
+            for &(origin, state) in rows.filter(|(of, _)| of.receiver() == Some(source.id)) {
+                let processed = matches!(origin, TrackOrigin::Processed(_));
+                if !state.shown || processed && !source.calculating {
+                    continue;
+                }
+                let mut tracks = source.tracks.tracks().iter();
+                let Some(track) = tracks.find(|t| t.origin() == origin) else {
+                    continue;
                 };
-                let (mark, color) = look_style(state.look.unwrap_or(Look::Grey), dark);
-                let state = match origin {
-                    TrackOrigin::Raw(_) => Some(self.states.raw),
-                    TrackOrigin::Processed(_) => Some(self.states.processed),
-                    TrackOrigin::File(_) => None,
-                };
-                Some(Shown {
+                let states = self.states_of(source.id);
+                let (mark, color) = look(&state);
+                shown.push(Shown {
                     track,
-                    name,
+                    name: map_name(track, source.names),
+                    head: &source.names.head,
+                    selected: source.selected,
                     mark,
                     color,
-                    state,
-                })
-            })
-            .collect()
+                    state: Some(if processed {
+                        states.processed
+                    } else {
+                        states.raw
+                    }),
+                });
+            }
+        }
+        for &(origin, state) in &self.rows {
+            let TrackOrigin::File(number) = origin else {
+                continue;
+            };
+            let Some(open) = files.open_file(number).filter(|_| state.shown) else {
+                continue;
+            };
+            let Some(track) = open.track() else {
+                continue;
+            };
+            let (mark, color) = look(&state);
+            shown.push(Shown {
+                track,
+                name: open.name(),
+                head: open.name(),
+                selected: false,
+                mark,
+                color,
+                state: None,
+            });
+        }
+        shown
+    }
+
+    /// Whether the box of the row of `origin` is on. A track with no row yet is shown.
+    pub(crate) fn is_shown(&self, origin: TrackOrigin) -> bool {
+        self.state(origin).is_none_or(|state| state.shown)
     }
 
     /// Hides the track of `origin`, as the box of its row does.
@@ -749,12 +841,13 @@ impl LayerList {
             RowChange::GoTo => return Some(LayerAction::GoTo(origin)),
             RowChange::Copy => return Some(LayerAction::Copy(origin)),
             RowChange::Colour(slot) => {
-                // Two tracks never have the same look: they swap.
+                // A look that is in use changes places with the first row that has it.
                 let old = self.state(origin)?.look;
-                for (_, state) in &mut self.rows {
-                    if state.look == Some(Look::Slot(slot)) {
-                        state.look = old;
-                    }
+                let mut rows = self.rows.iter_mut();
+                if let Some((_, state)) =
+                    rows.find(|(_, state)| state.look == Some(Look::Slot(slot)))
+                {
+                    state.look = old;
                 }
                 self.state_mut(origin)?.look = Some(Look::Slot(slot));
             }
@@ -769,12 +862,20 @@ impl LayerList {
         None
     }
 
-    /// Moves the row of `origin` by `step` places among the rows on the screen; at an
-    /// end it stays.
+    /// The places of the rows on the screen that are of the same group as `origin`:
+    /// the rows of its receiver, or the rows of the files.
+    fn group(&self, origin: TrackOrigin) -> Vec<usize> {
+        (0..self.rows.len())
+            .filter(|&i| {
+                let of = self.rows[i].0;
+                of.receiver() == origin.receiver() && self.listed(of)
+            })
+            .collect()
+    }
+
+    /// Moves the row of `origin` by `step` places in its group; at an end it stays.
     fn move_row(&mut self, origin: TrackOrigin, step: isize) {
-        let on_screen: Vec<usize> = (0..self.rows.len())
-            .filter(|&i| self.listed(self.rows[i].0))
-            .collect();
+        let on_screen = self.group(origin);
         let Some(from) = on_screen.iter().position(|&i| self.rows[i].0 == origin) else {
             return;
         };
@@ -786,31 +887,42 @@ impl LayerList {
         }
     }
 
-    /// Draws the heading with its button, the rows of the receiver and of the files, and
-    /// what the rows of the receiver mean. Returns what the user asks the program to do.
-    pub(crate) fn show(
+    /// The look of the row of `origin`, whose box says `shown`, at the place `place`
+    /// of `group` rows.
+    fn row_look(&self, origin: TrackOrigin, off: bool, dark: bool) -> Option<RowLook> {
+        let row_state = self.state(origin)?;
+        let look = row_state.look.unwrap_or(Look::Grey);
+        let (mark, color) = look_style(look, dark);
+        let group = self.group(origin);
+        let place = group.iter().position(|&i| self.rows[i].0 == origin);
+        Some(RowLook {
+            mark,
+            color,
+            slot: match look {
+                Look::Slot(slot) => Some(slot),
+                Look::Grey => None,
+            },
+            on: row_state.shown && !off,
+            off,
+            has_point: false,
+            file: false,
+            first: place == Some(0),
+            last: place.is_some_and(|place| place + 1 == group.len()),
+        })
+    }
+
+    /// Draws the two rows of the receiver `id`. Returns what the user asks the program
+    /// to do.
+    pub(crate) fn receiver_rows(
         &mut self,
         ui: &mut egui::Ui,
+        id: ReceiverId,
         tracks: &TrackStore,
-        files: &Files,
         state: ListState<'_>,
         now: Instant,
     ) -> Option<LayerAction> {
-        let receiver = state.listed || state.connected || !tracks.tracks().is_empty();
-        self.sync(files, receiver);
-        for (index, slot) in self.spreads.iter_mut().enumerate() {
-            if tracks
-                .tracks()
-                .iter()
-                .all(|t| receiver_index(t.origin()) != Some(index))
-            {
-                *slot = None;
-            }
-        }
-        let mut asked = heading(ui, files);
-        if !receiver && files.rows().next().is_none() {
-            ui.label(EMPTY_TEXT);
-            return asked;
+        if !(state.listed || state.connected || !tracks.tracks().is_empty()) {
+            return None;
         }
         let busy = ui.input(|i| {
             i.pointer.any_down()
@@ -818,90 +930,81 @@ impl LayerList {
                 || i.zoom_delta() != 1.0
         });
         let dark = ui.visuals().dark_mode;
-        let order: Vec<TrackOrigin> = self
-            .rows
-            .iter()
-            .map(|&(origin, _)| origin)
-            .filter(|&origin| receiver || receiver_index(origin).is_none())
-            .collect();
+        let group = self.group(TrackOrigin::Raw(id));
+        let order: Vec<TrackOrigin> = group.iter().map(|&i| self.rows[i].0).collect();
+        let states = self.states_of(id);
         let mut change = None;
-        let mut of_receiver = false;
-        for (index, &origin) in order.iter().enumerate() {
-            let Some(row_state) = self.state(origin) else {
+        for origin in order {
+            let track = tracks.tracks().iter().find(|t| t.origin() == origin);
+            if track.is_none()
+                && let Some(slot) = receiver_index(origin).and_then(|i| self.spreads.get_mut(i))
+            {
+                *slot = None;
+            }
+            let spread = track.and_then(|t| self.spread(t, state.connected, busy, now));
+            let Some(mut look) = self.row_look(origin, state.off(origin), dark) else {
                 continue;
             };
-            let row_look = row_state.look.unwrap_or(Look::Grey);
-            let (mark, color) = look_style(row_look, dark);
-            let mut look = RowLook {
-                mark,
-                color,
-                slot: match row_look {
-                    Look::Slot(slot) => Some(slot),
-                    Look::Grey => None,
-                },
-                on: row_state.shown && !state.off(origin),
-                off: state.off(origin),
-                has_point: false,
-                file: false,
-                first: index == 0,
-                last: index + 1 == order.len(),
-            };
-            let chosen = ui.push_id(origin, |ui| match origin {
-                TrackOrigin::File(number) => {
-                    of_receiver = false;
-                    look.file = true;
-                    file_row(ui, files, number, &mut look)
-                }
-                _ => {
-                    // The word over each run of rows of the receiver.
-                    if !std::mem::replace(&mut of_receiver, true) {
-                        receiver_line(ui, self.states.raw);
-                    }
-                    let track = tracks.tracks().iter().find(|t| t.origin() == origin);
-                    let spread = track.and_then(|t| self.spread(t, state.connected, busy, now));
-                    look.has_point = track.is_some();
-                    let mut texts = row_of(origin, track, spread, state);
-                    if matches!(origin, TrackOrigin::Processed(_))
-                        && let Some(said) = self.states.own_processed()
-                    {
-                        texts.number = Some(said.text());
-                    }
-                    row(ui, &texts, &look)
-                }
-            });
+            look.has_point = track.is_some();
+            let mut texts = row_of(origin, track, spread, state);
+            if matches!(origin, TrackOrigin::Processed(_))
+                && let Some(said) = states.own_processed()
+            {
+                texts.number = Some(said.text());
+            }
+            let chosen = ui.push_id(origin, |ui| row(ui, &texts, &look));
             if let Some(chosen) = chosen.inner {
                 change = Some((origin, chosen));
             }
         }
-        if receiver {
-            ui.label(SPREAD_NOTE);
-            ui.label(WORDS_NOTE);
+        change.and_then(|(origin, chosen)| self.apply(origin, chosen, state.off(origin)))
+    }
+
+    /// What the numbers and the words of the rows of receivers mean.
+    pub(crate) fn notes(ui: &mut egui::Ui) {
+        ui.label(SPREAD_NOTE);
+        ui.label(WORDS_NOTE);
+    }
+
+    /// Draws the heading "Layers" with its button and the rows of the files.
+    /// `receivers`: a receiver has rows. Returns what the user asks the program to do.
+    pub(crate) fn show_files(
+        &mut self,
+        ui: &mut egui::Ui,
+        files: &Files,
+        receivers: bool,
+    ) -> Option<LayerAction> {
+        let mut asked = heading(ui, files);
+        if files.rows().next().is_none() {
+            ui.label(if receivers { NO_FILE_TEXT } else { EMPTY_TEXT });
+            return asked;
+        }
+        let dark = ui.visuals().dark_mode;
+        let order: Vec<TrackOrigin> = self
+            .rows
+            .iter()
+            .map(|&(origin, _)| origin)
+            .filter(|origin| origin.receiver().is_none())
+            .collect();
+        let mut change = None;
+        for origin in order {
+            let TrackOrigin::File(number) = origin else {
+                continue;
+            };
+            let Some(mut look) = self.row_look(origin, false, dark) else {
+                continue;
+            };
+            look.file = true;
+            let chosen = ui.push_id(origin, |ui| file_row(ui, files, number, &mut look));
+            if let Some(chosen) = chosen.inner {
+                change = Some((origin, chosen));
+            }
         }
         if let Some((origin, chosen)) = change {
-            asked = self.apply(origin, chosen, state.off(origin)).or(asked);
+            asked = self.apply(origin, chosen, false).or(asked);
         }
         asked
     }
-}
-
-/// The line over the rows of the receiver: its name and, at the right, the state of the
-/// position that it reports.
-fn receiver_line(ui: &mut egui::Ui, state: PositionState) {
-    // The row of the receiver itself says that the point is one of a base.
-    let state = match state {
-        PositionState::BasePoint => PositionState::Live,
-        other => other,
-    };
-    ui.scope(|ui| {
-        // As high as its text: no widget here takes the pointer.
-        ui.spacing_mut().interact_size.y = 0.0;
-        ui.horizontal(|ui| {
-            ui.label(RECEIVER_NAME);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.weak(state.text());
-            });
-        });
-    });
 }
 
 /// The heading of the list with the button that opens files, and below it what is said
@@ -924,7 +1027,7 @@ fn heading(ui: &mut egui::Ui, files: &Files) -> Option<LayerAction> {
 }
 
 /// `name`, or its ends around [`CUT_MARK`] with as much of it as `fits` allows.
-fn cut_middle(name: &str, fits: impl Fn(&str) -> bool) -> String {
+pub(crate) fn cut_middle(name: &str, fits: impl Fn(&str) -> bool) -> String {
     if fits(name) {
         return name.to_owned();
     }
@@ -1308,7 +1411,7 @@ mod tests {
         );
         let files = Files::default();
         let shown = list.shown(&store, &files, true, true);
-        assert_eq!(shown[0].name, "Receiver, base point");
+        assert_eq!(shown[0].name, "Receiver 1, base point");
     }
 
     // Three points of a base, then two measured points 2 m apart and 10 m away: their
@@ -1533,8 +1636,8 @@ mod tests {
             let point = TrackPoint::new(None, [RE_WGS84, 0.0, 0.0], SolutionKind::Single);
             store.push(origin, point, Instant::now());
         }
-        let receiver = |mark| ("Receiver, raw".to_owned(), mark);
-        let rtklib2 = |mark| ("Receiver, processed".to_owned(), mark);
+        let receiver = |mark| ("Receiver 1, raw".to_owned(), mark);
+        let rtklib2 = |mark| ("Receiver 1, processed".to_owned(), mark);
         let mut list = LayerList::default();
         list.sync(&Files::default(), true);
         assert_eq!(
@@ -1670,8 +1773,8 @@ mod tests {
         let names = ["rtk_gps_age.pos", "rtk_gps_ar_cont.pos"];
         let [first, second] = names.map(str::to_owned);
         let row = |name: &str, mark| (name.to_owned(), mark);
-        let raw = |mark| row("Receiver, raw", mark);
-        let processed = |mark| row("Receiver, processed", mark);
+        let raw = |mark| row("Receiver 1, raw", mark);
+        let processed = |mark| row("Receiver 1, processed", mark);
         let start = [
             raw(Mark::TriangleUp),
             processed(Mark::Square),

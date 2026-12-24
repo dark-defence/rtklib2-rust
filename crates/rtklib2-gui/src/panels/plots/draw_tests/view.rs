@@ -2,25 +2,26 @@
 //! in the strips and in the table. All of it is read from the painted frame.
 
 use std::fmt::Write as _;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::super::table::ROWS;
 use super::*;
 use crate::track::TrackOrigin;
 
 /// All texts of a frame with their places.
-fn found(frame: &Frame) -> Vec<(String, egui::Rect)> {
+pub(super) fn found(frame: &Frame) -> Vec<(String, egui::Rect)> {
     let mut out = Vec::new();
     frame.shapes.iter().for_each(|c| texts(&c.shape, &mut out));
     out
 }
 
 /// The left edge of the column beside the plots in the made-up window.
-fn side_left() -> f32 {
+pub(super) fn side_left() -> f32 {
     SCREEN.x - SIDE_WIDTH - 8.0
 }
 
 /// The values of the table row `name`, one for each file from left to right.
-fn row(frame: &Frame, name: &str) -> Vec<String> {
+pub(super) fn row(frame: &Frame, name: &str) -> Vec<String> {
     let all = found(frame);
     let label = all
         .iter()
@@ -42,35 +43,56 @@ fn table(frame: &Frame) -> Vec<Vec<String>> {
     ROWS.iter().map(|(name, _)| row(frame, name)).collect()
 }
 
-/// A file with one line each second, `count` lines of each solution quality of
-/// `qualities` in turn; the files stay after their folder is removed.
-fn file_of(name: &str, qualities: &[u8], count: usize) -> Files {
-    let mut text = String::from(
-        "% (lat/lon/height=WGS84/ellipsoidal,Q=1:fix,2:float,3:sbas,4:dgps,5:single,6:ppp,\
-         ns=# of satellites)\n%  GPST          latitude(deg) longitude(deg)  height(m)   Q  ns\n",
-    );
-    for (i, quality) in qualities
-        .iter()
-        .flat_map(|&q| std::iter::repeat_n(q, count))
-        .enumerate()
-    {
-        let second = 518_400 + i;
-        let latitude = 35.0 + i as f64 * 1e-7;
-        writeln!(
-            text,
-            "1316 {second}.000 {latitude:.9} 139.0 60.0 {quality} 9"
-        )
-        .expect("a line");
-    }
-    let folder = std::env::temp_dir().join(format!("plots-{name}-{}", std::process::id()));
+/// Files with one line for each pair of a second after the start of 2005-04-02 and a
+/// solution quality, opened together; they stay after their folder is removed. Each line
+/// lies north of the one before.
+pub(super) fn files_at(made: &[(&str, &[(usize, u8)])]) -> Files {
+    static MADE: AtomicUsize = AtomicUsize::new(0);
+    let count = MADE.fetch_add(1, Ordering::Relaxed);
+    let folder = std::env::temp_dir().join(format!("plots-{}-{count}", std::process::id()));
     std::fs::create_dir_all(&folder).expect("a folder");
-    let path = folder.join(format!("{name}.pos"));
-    std::fs::write(&path, text).expect("a file");
+    let paths = made
+        .iter()
+        .map(|&(name, epochs)| {
+            let mut text = String::from(
+                "% (lat/lon/height=WGS84/ellipsoidal,Q=1:fix,2:float,3:sbas,4:dgps,5:single,\
+                 6:ppp,ns=# of satellites)\n\
+                 %  GPST          latitude(deg) longitude(deg)  height(m)   Q  ns\n",
+            );
+            for (i, &(second, quality)) in epochs.iter().enumerate() {
+                let second = 518_400 + second;
+                let latitude = 35.0 + i as f64 * 1e-6;
+                writeln!(
+                    text,
+                    "1316 {second}.000 {latitude:.9} 139.0 60.0 {quality} 9"
+                )
+                .expect("a line");
+            }
+            let path = folder.join(format!("{name}.pos"));
+            std::fs::write(&path, text).expect("a file");
+            path
+        })
+        .collect();
     let mut files = Files::default();
-    files.add(vec![path]);
+    files.add(paths);
     settle(&mut files, &egui::Context::default());
     std::fs::remove_dir_all(folder).expect("removed");
     files
+}
+
+/// [`files_at`] of one file.
+pub(super) fn file_at(name: &str, epochs: &[(usize, u8)]) -> Files {
+    files_at(&[(name, epochs)])
+}
+
+/// The filled pieces of the strips: rectangles left of the side column.
+pub(super) fn strip_pieces(frame: &Frame) -> Vec<(egui::Rect, Color32)> {
+    let mut all = Vec::new();
+    frame.shapes.iter().for_each(|c| rects(&c.shape, &mut all));
+    all.retain(|(rect, _)| {
+        (rect.height() - 10.0).abs() < 0.1 && rect.width() > 20.0 && rect.right() <= side_left()
+    });
+    all
 }
 
 #[test]
@@ -166,7 +188,7 @@ fn a_zoom_of_the_time_axis_leaves_the_table_of_the_whole_file() {
 }
 
 /// The filled rectangles of a frame.
-fn rects(shape: &Shape, out: &mut Vec<(egui::Rect, Color32)>) {
+pub(super) fn rects(shape: &Shape, out: &mut Vec<(egui::Rect, Color32)>) {
     match shape {
         Shape::Rect(rect) => out.push((rect.rect, rect.fill)),
         Shape::Vec(shapes) => shapes.iter().for_each(|shape| rects(shape, out)),
@@ -177,17 +199,12 @@ fn rects(shape: &Shape, out: &mut Vec<(egui::Rect, Color32)>) {
 // 300 epochs of each type, one each second: the middle of each third has its type.
 #[test]
 fn each_painted_piece_of_a_strip_has_the_colour_of_its_type_in_the_key() {
-    let files = file_of("thirds", &[1, 2, 5], 300);
+    let epochs: Vec<(usize, u8)> = (0..900).map(|i| (i, [1, 2, 5][i / 300])).collect();
+    let files = file_at("thirds", &epochs);
     let (_, last) = drawn(&plotted(&files), true, SCREEN);
     let mut all = Vec::new();
     last.shapes.iter().for_each(|c| rects(&c.shape, &mut all));
-    let strip: Vec<(egui::Rect, Color32)> = all
-        .iter()
-        .copied()
-        .filter(|(rect, _)| {
-            (rect.height() - 10.0).abs() < 0.1 && rect.width() > 20.0 && rect.right() < side_left()
-        })
-        .collect();
+    let strip = strip_pieces(&last);
     let left = strip.iter().map(|(r, _)| r.left()).fold(f32::MAX, f32::min);
     let right = strip
         .iter()
@@ -236,7 +253,7 @@ fn the_table_says_none_for_no_up_and_for_the_deviations_of_one_point() {
         );
     }
     assert_ne!(row(&last, "Std E")[1], "none");
-    let files = file_of("one", &[1], 1);
+    let files = file_at("one", &[(0, 1)]);
     let (_, last) = drawn(&plotted(&files), true, SCREEN);
     assert_eq!(row(&last, "Epochs"), ["1"]);
     assert_eq!(row(&last, "Mean E"), ["0.0000"]);

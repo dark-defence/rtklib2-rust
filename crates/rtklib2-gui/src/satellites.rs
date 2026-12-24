@@ -243,6 +243,16 @@ impl Satellites {
         (since <= CLOCK_LIMIT).then(|| time + since.as_secs_f64())
     }
 
+    /// The time of the receiver at `now`, but not later than at `until`: after a loss of
+    /// data it stands still, also while the clock of the receiver goes on.
+    pub(crate) fn time_until(&self, now: Instant, until: Instant) -> Option<Time> {
+        let (time, at) = self.clock?;
+        match at.checked_duration_since(until) {
+            Some(later) => Some(time - later.as_secs_f64()),
+            None => self.time(now.min(until)),
+        }
+    }
+
     /// The place of the satellite of `entry` at `time`: by a broadcast record that holds
     /// for the time, else by its angles from `receiver` (ECEF, m), else none.
     pub(crate) fn place(

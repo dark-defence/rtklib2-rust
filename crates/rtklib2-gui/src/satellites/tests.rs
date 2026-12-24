@@ -239,7 +239,7 @@ fn a4_the_mean_radii_agree_with_the_stored_records() {
 
 /// A NAV-SAT with these satellites: `gnssId`, `svId`, signal and `used` (u-blox
 /// interface description, 3.15.16).
-fn nav_sat(satellites: &[(u8, u8, u8, bool)]) -> NavSat {
+pub(crate) fn nav_sat(satellites: &[(u8, u8, u8, bool)]) -> NavSat {
     let count = u8::try_from(satellites.len()).expect("few");
     let mut payload = vec![0, 0, 0, 0, 1, count, 0, 0];
     for &(gnss_id, sv_id, cno, used) in satellites {
@@ -325,6 +325,33 @@ fn a8_the_clock_runs_on_for_five_seconds() {
     assert_eq!(satellites.time(after(1_500)), Some(time + 1.5), "A8");
     assert_eq!(satellites.time(after(4_900)), Some(time + 4.9), "A8");
     assert_eq!(satellites.time(after(5_100)), None, "A8");
+}
+
+#[test]
+fn a13_the_time_stands_still_after_the_given_instant() {
+    let mut satellites = Satellites::new();
+    let at = Instant::now();
+    let after = |s| at + Duration::from_secs(s);
+    assert_eq!(satellites.time_until(at, at), None, "A13 no time");
+    let time = at_clock(1, 0, 0.0);
+    satellites.on_time(time, at);
+    assert_eq!(
+        satellites.time_until(after(2), after(3)),
+        Some(time + 2.0),
+        "A13"
+    );
+    assert_eq!(
+        satellites.time_until(after(60), after(3)),
+        Some(time + 3.0),
+        "A13"
+    );
+    // A time that arrived after the instant: the clock is taken back to it.
+    satellites.on_time(time + 60.0, after(60));
+    assert_eq!(
+        satellites.time_until(after(60), after(3)),
+        Some(time + 3.0),
+        "A13"
+    );
 }
 
 #[test]
