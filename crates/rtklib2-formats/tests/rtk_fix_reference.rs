@@ -221,16 +221,13 @@ fn gps_ar_gap_agrees_with_the_stored_c_run() {
 /// pairs, against `wanted`: the counts of the trace of the C program.
 fn check_holds(name: &str, wanted: (usize, usize)) {
     let run = read_rtk_run(name);
-    let mut rtk = Rtk::new(pair_options(&run)).expect("valid options");
+    let outcome = run_engine(&run, pair_options(&run));
     let (mut held, mut too_few) = (0, 0);
-    for (index, epoch) in run.rover.iter().enumerate() {
-        let _ = rtk.solve(epoch, &run.engine_base(index), &run.base_position, &run.nav);
-        for event in rtk.events() {
-            match event {
-                RtkEvent::AmbiguitiesHeld { .. } => held += 1,
-                RtkEvent::TooFewToHold { .. } => too_few += 1,
-                _ => {}
-            }
+    for event in outcome.events.iter().flatten() {
+        match event {
+            RtkEvent::AmbiguitiesHeld { .. } => held += 1,
+            RtkEvent::TooFewToHold { .. } => too_few += 1,
+            _ => {}
         }
     }
     assert_eq!((held, too_few), wanted, "{name}");

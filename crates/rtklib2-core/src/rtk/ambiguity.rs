@@ -36,7 +36,7 @@ const DEFAULT_MIN_FIXED_SATELLITES: u32 = 4;
 /// RTKLIB-EX default of the least number of pairs of a search after which one satellite is
 /// left out.
 const DEFAULT_MIN_DROP_PAIRS: u32 = 10;
-/// RTKLIB-EX default of the fixed epochs in a row that end a static start.
+/// RTKLIB-EX default of the fixed epochs in a row that end a static start and start the hold.
 const DEFAULT_MIN_FIXED_EPOCHS: u32 = 20;
 /// The largest ratio that a solution shows (no unit). RTKLIB-EX value.
 const RATIO_CAP: f64 = 999.9;
@@ -253,10 +253,10 @@ pub enum GlonassAmbiguity {
     /// [`AmbiguityOptions::glonass_bias_variance`], and from
     /// [`AmbiguityOptions::min_fixed_epochs`] fixed epochs in a row on, each epoch starts from
     /// the value of the last fix. The default start variance is small: the bias of the
-    /// default moves by less than 0.001 m in one hour, and real receivers of different types
-    /// differ by several millimetres. A user who knows the bias sets the start value and a
-    /// start variance that lets it move. A very large one lets the code measurements pull the
-    /// bias far off, and then no epoch is fixed.
+    /// default moves by less than 0.001 m in one hour, and that of two receivers of different
+    /// types was about 0.006 m in a trial run. A user who knows the bias sets the start value
+    /// and a start variance that lets it move. A very large one (0.01 m^2 in a trial run) lets
+    /// the code measurements pull the bias far off, and then no epoch is fixed.
     AutoCalibration,
     /// GLONASS satellites are searched after a first hold, for a rover and a base receiver
     /// of different types.
@@ -349,8 +349,9 @@ pub struct AmbiguityOptions {
     /// negative. The engine adds 0.000001 m to it, so that the state is in use.
     /// RTKLIB-EX option `pos2-arthres2`, default 0.
     pub glonass_bias: f64,
-    /// Start variance of that bias (m^2). Not below 0; with 0 the filter does not change
-    /// the bias. RTKLIB-EX option `pos2-arthres3`, default 1e-9.
+    /// Start variance of that bias (m^2). Not below 0. With 0 here and in
+    /// [`AmbiguityOptions::glonass_bias_noise`] the filter does not change the bias.
+    /// RTKLIB-EX option `pos2-arthres3`, default 1e-9.
     pub glonass_bias_variance: f64,
     /// Process noise of that bias (m for each root second). Not below 0. RTKLIB-EX option
     /// `pos2-arthres4`, default 1e-5.

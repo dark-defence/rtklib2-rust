@@ -11033,12 +11033,13 @@ P - K H' P, with the gain K from a matrix inverse (src/rtkcmn.c, filter_, lines 
 With variances before the update that are far above those of the measurements, as with
 receiver dynamics and 30 s epochs, rounding removes the digits of the result: variances become
 zero or negative, a state leaves the filter and later positions jump. The files of this section
-are the output of the same program with this one function changed. One line more is changed: with
-the GLONASS mode auto calibration the program divides the code rows of the first frequency by the
-channel step of the second frequency (src/rtkpos.c, ddres, line 1340); the changed program takes
-the step of the frequency of the row. Only the run multi_ar_auto reaches this line. All other
-code is the one of the reference commit. The files of the unchanged program (sections 13, 14, 38 and 42) stay as
-they are, as the base line.
+are the output of the same program with this one function changed. One line more is changed:
+with the GLONASS mode auto calibration the program divides the code rows of the first
+frequency by the channel step of the second frequency (src/rtkpos.c, ddres, line 1340); the
+changed program takes the step of the frequency of the row. Three runs have this mode and
+reach the line: multi_ar_auto, and stat_state and form_ztd of section 42. Of the .pos files only
+that of multi_ar_auto changes by it. All other code is the one of the reference commit. The
+files of the unchanged program (sections 13, 14, 38 and 42) stay as they are, as the base line.
 
 The changed function takes the gain from the factors L D L' of Q = R + H' P H (lower triangle,
 no square root) and computes (I - K H') P (I - K H')' + K R K', one triangle, which is copied to
@@ -11218,11 +11219,12 @@ longitude in degrees.
 
 (g) Another system
 
-The unchanged program and the program with the first patch alone were built and run on Linux ARM64 (gcc 13.3.0, glibc 2.39) with 38 option files of
-rtk_*.conf, 4333 solution lines. The text of the unchanged program differs from its macOS text
-in 1538 lines (29 files), the text of the changed program in 13 lines (9 files). The files of
-the post-processing runs of the changed program were not made on Linux. One run; its output is
-not stored and it was not repeated with the files of this section.
+The unchanged program and the program with the first patch alone were built and run on Linux
+ARM64 (gcc 13.3.0, glibc 2.39) with 38 option files of rtk_*.conf, 4333 solution lines. The
+text of the unchanged program differs from its macOS text in 1538 lines (29 files), the text of
+the changed program in 13 lines (9 files). The files of the post-processing runs of the changed
+program were not made on Linux. One run; its output is not stored and it was not repeated with
+the files of this section.
 
 (h) Size and SHA-256
 306d1df12a34931c0c356de1a9e7d785fb7f8983598143542fb65e6b87170c70    2438 stable/filter_update.patch
@@ -11349,7 +11351,9 @@ With the unchanged program the script leaves no file. Two runs of the changed pr
 folders give equal bytes in each file (cmp). The status files of the run gps_ar_gap and of the
 four runs of section 42 (post_stat_single, post_stat_state, post_stat_comb, post_flags) are
 equal for both programs; the latter were compared after the script of section 42, part (c), run
-with each program.
+with each program. The run post_stat_state reaches the line of the channel step, so it was
+compared also with the program that has both changes of section 45: its status file and its .pos
+file are equal to those of the unchanged program.
 
 (b) Files
 
@@ -11666,13 +11670,13 @@ them the slip flags have the bit of a cycle slip (all of GLONASS). It is equal f
 programs. The .pos files differ in the deviations of 3 lines, so stable/ has the one of the
 changed program.
 
-Solution lines: 120, 118 with Q 1 and 2 with Q 2, in both files. Soundness counts of section 14:
-0 and 0. Trace of both programs: 204 searches, 99 calls of the hold, none with too few pairs,
-86 searches that are repeated without the new satellites, 86 failed ratio tests, 450 lines of
-a delayed satellite ("remove sat"). In a trace a
-line "3 holdamb :" comes at each call of the hold, also when the call ends with too few pairs:
-the holds that change the filter are the calls minus the lines "not enough sats to hold
-ambiguity". The counts of section 38 count the calls.
+Solution lines: 120, 118 with Q 1 and 2 with Q 2, in both files. Soundness counts of section
+14: 0 and 0. Trace of both programs: 204 searches, 99 calls of the hold, none with too few
+pairs, 86 searches that are repeated without the new satellites, 86 failed ratio tests, 450
+lines of a delayed satellite ("remove sat"). In a trace a line "3 holdamb :" comes at each call
+of the hold, also when the call ends with too few pairs: the holds that change the filter are
+the calls minus the lines "not enough sats to hold ambiguity". The counts of section 38 count
+the calls.
 
 Size and SHA-256:
 4bb579192d3484313747cf827d6d3ea9baa2e061c27f36de4bd9dbe825b73250    2325 rtk_multi_ar_slip.conf

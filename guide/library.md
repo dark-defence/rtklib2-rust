@@ -206,11 +206,10 @@ default.
   `options.ambiguity.min_fixed_epochs` fixed epochs in a row the integers go back into the
   filter and reach the later epochs. A wrong integer is held in the same way.
 
-With
-`RtkMode::StaticStart` in `options.mode` the rover is static until
-`options.ambiguity.min_fixed_epochs` epochs in a row are fixed, and kinematic after that.
-More than 300 s without rover data lead back to the static phase. `Rtk::mode` gives the
-phase.
+With `RtkMode::StaticStart` in `options.mode` the rover is static until
+`options.ambiguity.min_fixed_epochs` epochs in a row are fixed, and kinematic after
+that. More than 300 s without rover data lead back to the static phase. `Rtk::mode`
+gives the phase.
 
 A `Fix` solution has the position of the fixed integers. `Solution::ratio` is the ratio of
 the second best integer candidate over the best one; it is also there in a float epoch whose
@@ -236,22 +235,23 @@ and no bias between the GLONASS channels is estimated, so this is right only whe
 receivers have the same bias, as two receivers of one type mostly have. Two modes are for
 receivers of different types.
 
-With `GlonassAmbiguity::AutoCalibration` the filter estimates one bias between the channels
-for each of the first two frequencies, and `Rtk::states` shows it (`glonass_bias`, m for
-each step of the channel number). It runs also without the integer search. With the default
-start variance (`options.ambiguity.glonass_bias_variance`, 1e-9 m^2) the bias moves by less
-than 0.001 m in one hour, while real receivers of different types differ by several
-millimetres. So set the start value (`glonass_bias`) and a start variance that lets it
-move. With a very large start variance the code measurements pull the bias far off, and no
-epoch is fixed.
+With `GlonassAmbiguity::AutoCalibration` the filter estimates one bias between the
+channels for each of the first two frequencies, and `Rtk::states` shows it
+(`glonass_bias`, m for each step of the channel number). It runs also without the
+integer search. With the default start variance
+(`options.ambiguity.glonass_bias_variance`, 1e-9 m^2) the bias moves by less than
+0.001 m in one hour, while the bias of two receivers of different types was about 0.006
+m in a trial run. So set the start value (`glonass_bias`) and a start variance that lets
+it move. With a very large start variance (0.01 m^2 in a trial run) the code
+measurements pull the bias far off, and no epoch is fixed.
 
-With `GlonassAmbiguity::FixAndHold` and `AmbiguityMode::FixAndHold`, GLONASS enters the search after the first hold, and each hold
-moves a part (`options.ambiguity.hold_gain`, default 0.01) of the fraction of the GLONASS
-and SBAS phase biases into channel biases of the first two GLONASS frequencies and of SBAS.
-`GlonassAmbiguity::Off` leaves GLONASS float.
-BeiDou satellites stay float unless `options.ambiguity.beidou` is on, which is off by
-default as in RTKLIB-EX. With the ionosphere-free combination no search runs: a run that
-asks for both stays float.
+With `GlonassAmbiguity::FixAndHold` and `AmbiguityMode::FixAndHold`, GLONASS enters the
+search after the first hold, and each hold moves a part (`options.ambiguity.hold_gain`,
+default 0.01) of the fraction of the GLONASS and SBAS phase biases into channel biases
+of the first two GLONASS frequencies and of SBAS. `GlonassAmbiguity::Off` leaves GLONASS
+float. BeiDou satellites stay float unless `options.ambiguity.beidou` is on, which is
+off by default as in RTKLIB-EX. With the ionosphere-free combination no search runs: a
+run that asks for both stays float.
 
 ## Integer least squares for your own filter
 
