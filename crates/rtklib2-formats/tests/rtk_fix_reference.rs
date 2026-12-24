@@ -234,9 +234,9 @@ fn harness_gives_mode_off_for_a_float_run() {
 
 /// A mode that the engine does not have stops the harness with its name.
 #[test]
-#[should_panic(expected = "pos2-armode \"fix-and-hold\"")]
+#[should_panic(expected = "pos2-gloarmode \"autocal\"")]
 fn harness_refuses_a_mode_that_the_engine_does_not_have() {
-    file_options("gps_ar_hold");
+    file_options("multi_ar_auto");
 }
 
 /// Bounds of the trace values where the build does not give the stored text

@@ -669,6 +669,7 @@ pub fn assert_status_views(
             AmbiguityUse::NotUsed => 0,
             AmbiguityUse::LeftOut => 1,
             AmbiguityUse::Used => 2,
+            AmbiguityUse::Held => 3,
             other => panic!("{}: {other:?}", what("fix")),
         };
         assert_eq!((fix, c.icbias), (c.fix, 0.0), "{}", what("fix and icbias"));
@@ -1384,10 +1385,11 @@ pub fn pair_options(run: &RtkRun) -> RtkOptions {
 }
 
 /// The options of the integer search of a stored option file. A key that the file does not
-/// have keeps the default. `pos2-armode` is `off`, `continuous` or `instantaneous`,
-/// `pos2-gloarmode` `off` or `on`; any other text panics with it. The other keys are
-/// `pos2-bdsarmode`, `-arfilter`, `-arthres`, `-arthresmin`, `-arthresmax`, `-arelmask`
-/// (degrees), `-minfixsats`, `-mindropsats`, `-arminfix`.
+/// have keeps the default. `pos2-armode` is `off`, `continuous`, `instantaneous` or
+/// `fix-and-hold`, `pos2-gloarmode` `off` or `on`; any other text panics with it. The other
+/// keys are `pos2-bdsarmode`, `-arfilter`, `-arthres`, `-arthresmin`, `-arthresmax`,
+/// `-arelmask` (degrees), `-minfixsats`, `-mindropsats`, `-arminfix`, `-varholdamb`,
+/// `-minholdsats`, `-elmaskhold` (degrees).
 pub fn ambiguity_options(conf: &[(String, String)]) -> AmbiguityOptions {
     let text = |key: &str| {
         conf.iter()
@@ -1418,6 +1420,7 @@ pub fn ambiguity_options(conf: &[(String, String)]) -> AmbiguityOptions {
         None | Some("off") => AmbiguityMode::Off,
         Some("continuous") => AmbiguityMode::Continuous,
         Some("instantaneous") => AmbiguityMode::Instantaneous,
+        Some("fix-and-hold") => AmbiguityMode::FixAndHold,
         Some(other) => panic!("pos2-armode {other:?}"),
     };
     options.glonass = match text("pos2-gloarmode") {
@@ -1436,6 +1439,11 @@ pub fn ambiguity_options(conf: &[(String, String)]) -> AmbiguityOptions {
     options.min_fixed_satellites = count("pos2-minfixsats", options.min_fixed_satellites);
     options.min_drop_pairs = count("pos2-mindropsats", options.min_drop_pairs);
     options.min_fixed_epochs = count("pos2-arminfix", options.min_fixed_epochs);
+    options.hold_variance = number("pos2-varholdamb", options.hold_variance);
+    options.min_hold_pairs = count("pos2-minholdsats", options.min_hold_pairs);
+    if let Some(degrees) = text("pos2-elmaskhold") {
+        options.hold_elevation_mask = parsed("pos2-elmaskhold", degrees).to_radians();
+    }
     options
 }
 

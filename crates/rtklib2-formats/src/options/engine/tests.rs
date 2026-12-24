@@ -135,6 +135,7 @@ fn values_of_the_engines_are_listed() {
         "pos2-aroutcnt",
         "pos2-mindropsats",
         "pos2-minfixsats",
+        "pos2-minholdsats",
         "pos2-niter",
     ] {
         check_values(key, &["-1"], relative(key));
@@ -325,46 +326,42 @@ fn values_with_no_effect_are_not_listed() {
             values += 1;
         }
     }
-    assert_eq!(values, 34);
+    assert_eq!(values, 31);
 }
 
-/// The defaults of the file ask for `fix-and-hold`; the fields then hold the defaults
-/// of the engine.
+/// The defaults of the file ask for `fix-and-hold` for both keys. The mode has it; for
+/// GLONASS it is listed, and the field holds the default of the engine.
 #[test]
 fn defaults_of_the_file_ask_for_an_integer_search() {
-    use AmbiguityMode::{Continuous, Instantaneous, Off};
+    use AmbiguityMode::{Continuous, FixAndHold, Instantaneous, Off};
     type SearchCase<'a> = (
         &'a [(&'a str, &'a str)],
         &'a str,
         AmbiguityMode,
         GlonassAmbiguity,
     );
+    let on = GlonassAmbiguity::On;
     let cases: [SearchCase; 8] = [
-        (&[], "pos2-armode pos2-gloarmode", Off, GlonassAmbiguity::On),
-        (
-            &[("pos1-navsys", "1")],
-            "pos2-armode",
-            Off,
-            GlonassAmbiguity::On,
-        ),
-        (&[("pos2-armode", "off")], "", Off, GlonassAmbiguity::On),
+        (&[], "pos2-gloarmode", FixAndHold, on),
+        (&[("pos1-navsys", "1")], "", FixAndHold, on),
+        (&[("pos2-armode", "off")], "", Off, on),
         (
             &[("pos2-armode", "continuous")],
             "pos2-gloarmode",
             Continuous,
-            GlonassAmbiguity::On,
+            on,
         ),
         (
             &[("pos2-armode", "instantaneous")],
             "pos2-gloarmode",
             Instantaneous,
-            GlonassAmbiguity::On,
+            on,
         ),
         (
             &[("pos2-armode", "off"), ("pos2-gloarmode", "autocal")],
             "pos2-gloarmode",
             Off,
-            GlonassAmbiguity::On,
+            on,
         ),
         (
             &[
@@ -374,12 +371,12 @@ fn defaults_of_the_file_ask_for_an_integer_search() {
             ],
             "",
             Off,
-            GlonassAmbiguity::On,
+            on,
         ),
         (
             &[("pos2-gloarmode", "off")],
-            "pos2-armode",
-            Off,
+            "",
+            FixAndHold,
             GlonassAmbiguity::Off,
         ),
     ];
@@ -428,6 +425,9 @@ fn each_field_takes_the_value_of_its_key() {
         ("pos2-mindropsats", "9"),
         ("pos2-arelmask", "12"),
         ("pos2-arminfix", "13"),
+        ("pos2-varholdamb", "0.25"),
+        ("pos2-minholdsats", "6"),
+        ("pos2-elmaskhold", "21"),
         ("pos2-aroutcnt", "14"),
         ("pos2-maxage", "15"),
         ("pos2-slipthres", "0.25"),
@@ -543,6 +543,9 @@ fn each_field_takes_the_value_of_its_key() {
     rtk.ambiguity.min_fixed_satellites = 8;
     rtk.ambiguity.min_drop_pairs = 9;
     rtk.ambiguity.min_fixed_epochs = 13;
+    rtk.ambiguity.hold_variance = 0.25;
+    rtk.ambiguity.min_hold_pairs = 6;
+    rtk.ambiguity.hold_elevation_mask = 21.0_f64.to_radians();
     assert_eq!(set.rtk_options().0, rtk);
 
     let base = set_of(&[("pos1-snrmask_b", "on")]).rtk_options().0;
@@ -558,13 +561,17 @@ fn values_without_a_field_keep_the_default_of_the_engine() {
         ("pos2-minfixsats", "-1"),
         ("pos2-mindropsats", "-1"),
         ("pos2-arminfix", "-1"),
+        ("pos2-minholdsats", "-1"),
     ]);
     let (options, _) = set.rtk_options();
     let default = RtkOptions::default();
     assert_eq!(options.mode, RtkMode::Kinematic);
     assert_eq!(options.max_outage, default.max_outage);
     assert_eq!(options.iterations, default.iterations);
-    assert_eq!(options.ambiguity, default.ambiguity);
+    let mut ambiguity = default.ambiguity;
+    // the default of a file, not of the engine
+    ambiguity.mode = AmbiguityMode::FixAndHold;
+    assert_eq!(options.ambiguity, ambiguity);
     let off = set_of(&[("pos2-dopthres", "-1"), ("pos2-baselen", "-1")])
         .rtk_options()
         .0;

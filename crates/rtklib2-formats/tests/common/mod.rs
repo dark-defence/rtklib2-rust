@@ -2201,7 +2201,7 @@ pub const RTK_OPTION_RUNS: [&str; 5] = [
 
 /// The names of the runs with integer ambiguities that the engine can run, of
 /// `testdata/reference/commands.txt`, section 38.
-pub const RTK_FIX_RUNS: [&str; 8] = [
+pub const RTK_FIX_RUNS: [&str; 10] = [
     "gps_ar_cont",
     "gps_ar_iono",
     "multi_ar_cont",
@@ -2210,6 +2210,8 @@ pub const RTK_FIX_RUNS: [&str; 8] = [
     "multi_ar_inst",
     "gps_ar_start",
     "gps_ar_gap",
+    "gps_ar_hold",
+    "multi_ar_kin",
 ];
 
 /// The stored run of `commands.txt`, the section on the stable covariance update, with

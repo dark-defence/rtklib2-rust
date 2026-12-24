@@ -20,7 +20,7 @@ use std::fmt::{self, Write as _};
 /// asks.
 ///
 /// The list depends on the values, not on the lines of a file. A key that the file does
-/// not have counts with its RTKLIB default. So a file without `pos2-armode` asks for
+/// not have counts with its RTKLIB default. So a file without `pos2-gloarmode` asks for
 /// `fix-and-hold`. In the options, the field that such a key has holds the default of
 /// the engine, not a near value.
 #[non_exhaustive]
@@ -138,13 +138,9 @@ const NOT_READ: &str = "RTKLIB-EX does not read it";
 const REAL_TIME: &str = "for real time programs only";
 const PPP: &str = "precise point positioning and tides only: the mode or pos1-tidecorr is listed";
 const ANTENNA: &str = "acts with an antenna type only, which is listed";
-const HOLD: &str = "acts with autocal or fix-and-hold only, which are listed";
+const HOLD: &str = "acts with GLONASS autocal or fix-and-hold only, which are listed";
 const BEHIND: &str = "acts only with a value of another key that is listed";
 const NO_SOLUTION: &str = "no effect on a solution";
-
-fn relative_word(set: &OptionSet, run: Run, key: &str, words: &[&str]) -> bool {
-    run != Run::Single && words.contains(&set.word(key))
-}
 
 fn relative_text(set: &OptionSet, run: Run, key: &str) -> bool {
     run != Run::Single && !set.text(key).is_empty()
@@ -227,7 +223,7 @@ const STATES: [(&str, State); 128] = [
     ("pos1-posopt6", NoEffect(PPP)),
     ("pos1-exclsats", Field),
     ("pos1-navsys", Field),
-    ("pos2-armode", Judged(|s, r| relative_word(s, r, "pos2-armode", &["fix-and-hold"]))),
+    ("pos2-armode", Field),
     ("pos2-gloarmode", Judged(glonass_ambiguity)),
     ("pos2-bdsarmode", Field),
     ("pos2-arfilter", Field),
@@ -238,16 +234,16 @@ const STATES: [(&str, State); 128] = [
     ("pos2-arthres2", NoEffect(HOLD)),
     ("pos2-arthres3", NoEffect(HOLD)),
     ("pos2-arthres4", NoEffect(HOLD)),
-    ("pos2-varholdamb", NoEffect(HOLD)),
+    ("pos2-varholdamb", Field),
     ("pos2-gainholdamb", NoEffect(HOLD)),
     ("pos2-arlockcnt", Field),
     ("pos2-minfixsats", Judged(|s, r| relative_negative(s, r, "pos2-minfixsats"))),
-    ("pos2-minholdsats", NoEffect(HOLD)),
+    ("pos2-minholdsats", Judged(|s, r| relative_negative(s, r, "pos2-minholdsats"))),
     ("pos2-mindropsats", Judged(|s, r| relative_negative(s, r, "pos2-mindropsats"))),
     ("pos2-arelmask", Field),
     ("pos2-arminfix", Judged(|s, r| relative_negative(s, r, "pos2-arminfix"))),
     ("pos2-armaxiter", NoEffect(NOT_READ)),
-    ("pos2-elmaskhold", NoEffect(HOLD)),
+    ("pos2-elmaskhold", Field),
     ("pos2-aroutcnt", Judged(|s, r| relative_negative(s, r, "pos2-aroutcnt"))),
     ("pos2-maxage", Field),
     ("pos2-syncsol", NoEffect(NOT_READ)),
@@ -513,6 +509,7 @@ impl OptionSet {
         ambiguity.mode = match self.word("pos2-armode") {
             "continuous" => AmbiguityMode::Continuous,
             "instantaneous" => AmbiguityMode::Instantaneous,
+            "fix-and-hold" => AmbiguityMode::FixAndHold,
             _ => AmbiguityMode::Off,
         };
         ambiguity.glonass = match self.word("pos2-gloarmode") {
@@ -531,6 +528,10 @@ impl OptionSet {
         ambiguity.min_drop_pairs = count(dropped, ambiguity.min_drop_pairs);
         let epochs = self.whole("pos2-arminfix");
         ambiguity.min_fixed_epochs = count(epochs, ambiguity.min_fixed_epochs);
+        ambiguity.hold_variance = self.real("pos2-varholdamb");
+        let pairs = self.whole("pos2-minholdsats");
+        ambiguity.min_hold_pairs = count(pairs, ambiguity.min_hold_pairs);
+        ambiguity.hold_elevation_mask = self.real("pos2-elmaskhold").to_radians();
     }
 }
 

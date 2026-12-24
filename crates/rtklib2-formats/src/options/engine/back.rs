@@ -230,6 +230,7 @@ impl OptionSet {
             AmbiguityMode::Off => self.put("pos2-armode", "off"),
             AmbiguityMode::Continuous => self.put("pos2-armode", "continuous"),
             AmbiguityMode::Instantaneous => self.put("pos2-armode", "instantaneous"),
+            AmbiguityMode::FixAndHold => self.put("pos2-armode", "fix-and-hold"),
             _ => {}
         }
         match ambiguity.glonass {
@@ -246,6 +247,9 @@ impl OptionSet {
         self.put("pos2-minfixsats", ambiguity.min_fixed_satellites);
         self.put("pos2-mindropsats", ambiguity.min_drop_pairs);
         self.put("pos2-arminfix", ambiguity.min_fixed_epochs);
+        self.put("pos2-varholdamb", ambiguity.hold_variance);
+        self.put("pos2-minholdsats", ambiguity.min_hold_pairs);
+        self.put("pos2-elmaskhold", degrees(ambiguity.hold_elevation_mask));
     }
 
     /// Sets the position of the base antenna: `ant2-postype` `xyz` and the three
