@@ -23,6 +23,7 @@ use rtk_harness::{
     FieldLargest, WHOLE_C_TEXT_RULE, ambiguity_options, assert_status_views, check_whole_c_text,
     pair_options, pos_solution_lines, read_rtk_run, run_engine,
 };
+use rtklib2_core::Error;
 use rtklib2_core::coord::EcefPosition;
 use rtklib2_core::rtk::{
     AmbiguityAttempt, AmbiguityMode, AmbiguityOptions, AmbiguityOutcome, AmbiguityUse,
@@ -658,5 +659,39 @@ fn multi_ar_dyn_lies_at_the_surveyed_position_for_moved_base_positions() {
         base[0] += f64::from(microns) * 1e-6;
         check_truth(&dynamics_lines(base), base)
             .unwrap_or_else(|error| panic!("{microns} um: {error}"));
+    }
+}
+
+/// Each tenth epoch of the run with dynamics: 300 s between the epochs.
+const LONG_STEP: usize = 10;
+
+/// With 300 s between the epochs and dynamics on the precision of `f64` is at its limit. Each
+/// epoch gives a position within the bounds of [`check_truth`], or
+/// [`Error::SingularMatrix`]: never a wrong position without an error. Both occur.
+#[test]
+fn multi_ar_dyn_with_300_s_epochs_gives_a_right_position_or_an_error() {
+    let run = read_rtk_run(RTK_DYNAMICS_RUN);
+    let base = dynamics_base();
+    let mut rtk = Rtk::new(pair_options(&run)).expect("valid options");
+    let (mut solutions, mut errors) = (Vec::new(), 0);
+    for index in (0..run.rover.len()).step_by(LONG_STEP) {
+        let epoch = &run.rover[index];
+        match rtk.solve(epoch, &run.engine_base(index), &run.base_position, &run.nav) {
+            Ok(solution) => solutions.push(solution),
+            Err(Error::SingularMatrix) => errors += 1,
+            Err(error) => panic!("epoch {index}: {error}"),
+        }
+    }
+    let lines: Vec<&Solution> = solutions.iter().collect();
+    let lines = parse_pos_lines(&pos_solution_lines(&lines).join("\n"));
+    println!("{} positions, {errors} errors", lines.len());
+    assert!(!lines.is_empty() && errors > 0, "{errors} errors");
+    for (line, error) in lines.iter().zip(vector_errors(&lines, base)) {
+        let bound = if line.q == 1 {
+            DYNAMICS_FIXED_ERROR
+        } else {
+            DYNAMICS_LINE_ERROR
+        };
+        assert!(error <= bound, "time {}: {error} m, Q {}", line.tow, line.q);
     }
 }

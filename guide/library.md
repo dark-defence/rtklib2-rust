@@ -99,7 +99,7 @@ With dynamics (`options.dynamics`, on by default) the RTK filter also carries th
 and acceleration of the rover. Long epochs work with it: RTKLIB-EX can be wrong by
 kilometres there, and this library is not (KD-RK18 in the
 [list of fixed defects](fixed-c-defects.md)). With 300 s or more between the epochs and
-dynamics on, `f64` is not precise enough and some epochs give an error
+dynamics on, the precision of `f64` is at its limit and some epochs can give an error
 (`Error::SingularMatrix`): then set `options.dynamics` to `false`.
 
 ## Fixed ambiguities
