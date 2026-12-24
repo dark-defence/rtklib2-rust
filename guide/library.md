@@ -238,7 +238,7 @@ all 128 keys under their RTKLIB names, also the keys that this library does not 
 set does not yet go into the engines by itself: read the values that you need with `get`.
 
 ```rust
-use rtklib2::options::{OptionSet, read_options_file};
+use rtklib2::options::read_options_file;
 use std::fs::File;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {

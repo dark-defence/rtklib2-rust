@@ -151,6 +151,20 @@ fn comments_blank_lines_and_line_ends_are_no_content() {
 }
 
 #[test]
+fn a_file_with_cr_line_ends_is_one_line() {
+    // Only a LF ends a line, as in RTKLIB-EX.
+    let file = b"pos1-elmask =1\rpos2-arthres =2\r";
+    let whole = read_as("pos1-elmask", "1\rpos2-arthres =2", "1");
+    assert_eq!(kinds(file), [whole]);
+    assert_eq!(value(file, "pos1-elmask"), "1");
+    let default = OptionSet::default();
+    let kept = default.get("pos2-arthres").unwrap().to_string();
+    assert_eq!(value(file, "pos2-arthres"), kept);
+    // A comment at the start hides the whole file.
+    assert_eq!(read(b"# head\rpos1-elmask =1\r"), (default, Vec::new()));
+}
+
+#[test]
 fn a_line_without_equal_sign_or_key_is_not_used() {
     assert_eq!(kinds(b"pos1-elmask 9\n"), [Kind::NoEqualSign]);
     let notes = read(b"# x\n\nfoo\n").1;
