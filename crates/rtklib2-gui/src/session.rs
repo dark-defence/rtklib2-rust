@@ -1007,7 +1007,7 @@ impl<L: ByteLink> Session<L> {
                 self.sink.pending_spp = None;
                 self.core.change_spp(run);
             }
-            Command::Disconnect => return Flow::Stop("Disconnected".to_owned()),
+            Command::Disconnect => return Flow::Stop(DISCONNECTED_TEXT.to_owned()),
         }
         Flow::Continue
     }
@@ -1067,6 +1067,9 @@ impl<L: ByteLink> Session<L> {
     }
 }
 
+/// Why a connection ended that the user closed.
+pub(crate) const DISCONNECTED_TEXT: &str = "Disconnected";
+
 /// The thread of one connection and the ends of its channels.
 pub(crate) struct SessionHandle {
     commands: Sender<Command>,
@@ -1096,6 +1099,25 @@ impl SessionHandle {
             thread: None,
         };
         (handle, command_receiver, sender)
+    }
+
+    /// A handle whose thread runs a session over `link`, a made-up port.
+    #[cfg(test)]
+    pub(crate) fn over_link(
+        link: impl ByteLink + Send + 'static,
+        read_timeout: Duration,
+    ) -> SessionHandle {
+        let (command_sender, command_receiver) = mpsc::channel();
+        let (event_sender, event_receiver) = mpsc::sync_channel(EVENT_CHANNEL_SIZE);
+        let thread = std::thread::spawn(move || {
+            let sink = EventSink::new(event_sender, Box::new(|| {}));
+            Session::new(link, sink, command_receiver, read_timeout, Vec::new()).run();
+        });
+        SessionHandle {
+            commands: command_sender,
+            events: event_receiver,
+            thread: Some(thread),
+        }
     }
 
     /// Starts the I/O thread. The thread opens the port at `path`, so the caller does
