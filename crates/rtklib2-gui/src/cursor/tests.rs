@@ -493,3 +493,36 @@ fn play_starts_at_the_moment_under_the_pointer() {
     play.start();
     assert_eq!(play.at(), Some(50.0));
 }
+
+// Play runs over layers that begin after the moment, which is of a layer that it does not
+// run over: it goes to their beginning at once.
+#[test]
+fn play_started_before_its_layers_goes_to_their_beginning() {
+    let times: Vec<f64> = (1_000..=1_010).map(f64::from).collect();
+    let layer = file(&times);
+    let mut play = Playing::new(vec![&layer]);
+    play.cursor.keep(midnight() + 5.0);
+    play.start();
+    assert_eq!(play.at(), Some(1_000.0));
+    play.frame(100, 10.0, false);
+    assert_eq!(play.at(), Some(1_001.0));
+}
+
+// The same for a moment before them that is kept while Play runs; one past them stops
+// Play at their end.
+#[test]
+fn a_moment_outside_its_layers_does_not_hold_play_up() {
+    let times: Vec<f64> = (1_000..=1_010).map(f64::from).collect();
+    let layer = file(&times);
+    let mut play = Playing::new(vec![&layer]);
+    play.start();
+    play.cursor.keep(midnight() + 5.0);
+    play.frame(100, 10.0, false);
+    assert_eq!(play.at(), Some(1_000.0));
+    play.frame(100, 10.0, false);
+    assert_eq!(play.at(), Some(1_001.0));
+    play.cursor.keep(midnight() + 2_000.0);
+    assert_eq!(play.frame(100, 10.0, false), None);
+    assert!(!play.cursor.playing());
+    assert_eq!(play.at(), Some(1_010.0));
+}

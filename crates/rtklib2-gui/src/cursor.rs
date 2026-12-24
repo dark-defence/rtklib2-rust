@@ -137,14 +137,16 @@ impl TimeCursor {
         self.run.is_some()
     }
 
-    /// Starts Play at the moment of [`TimeCursor::at`], or at the beginning of `scale` when there is none
-    /// or it is the end. `now` is the time of this frame.
+    /// Starts Play at the moment of [`TimeCursor::at`], or at the beginning of `scale` when there is none,
+    /// it lies before the beginning or it is not before the end. `now` is the time of this frame.
     pub(crate) fn play(&mut self, layers: &[&dyn Epochs], scale: &TimeScale, now: Instant) {
         let pieces = scale.pieces();
         let (Some(first), Some(last)) = (pieces.first(), pieces.last()) else {
             return;
         };
-        let at = self.at().filter(|&at| last.span[1] - at > same_time_s());
+        let at = self
+            .at()
+            .filter(|&at| at - first.span[0] > -same_time_s() && last.span[1] - at > same_time_s());
         let time = at.unwrap_or(first.span[0]);
         self.hover = None;
         self.at = snap(layers, time);
@@ -195,12 +197,14 @@ fn piece_ahead(scale: &TimeScale, time: Time) -> usize {
 }
 
 /// The running time `step` seconds after `time`: at most the end of its piece, and from
-/// there over an empty time that is drawn short at once.
+/// there over an empty time that is drawn short at once. A time before the first piece
+/// goes to its start at once.
 fn moved(scale: &TimeScale, time: Time, step: f64) -> Time {
-    let Some(piece) = scale.pieces().get(piece_ahead(scale, time)) else {
+    let index = piece_ahead(scale, time);
+    let Some(piece) = scale.pieces().get(index) else {
         return time;
     };
-    if piece.cut_before && piece.span[0] - time > same_time_s() {
+    if (index == 0 || piece.cut_before) && piece.span[0] - time > same_time_s() {
         return piece.span[0];
     }
     let next = time + step;
