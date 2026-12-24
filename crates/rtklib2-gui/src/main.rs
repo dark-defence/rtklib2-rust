@@ -9,6 +9,8 @@ mod cursor;
 #[cfg_attr(not(test), expect(dead_code, reason = "no view draws an estimate"))]
 mod estimate;
 mod history;
+#[expect(dead_code, reason = "no window takes the icon")]
+mod icon;
 mod intake;
 mod job;
 mod kml;
