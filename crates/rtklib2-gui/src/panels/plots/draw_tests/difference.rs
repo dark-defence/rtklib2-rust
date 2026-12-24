@@ -1,0 +1,217 @@
+//! What the tab Difference and the tab of satellites, age and ratio show, read from the
+//! painted frame. The numbers of the stored files are computed from their text with
+//! 50-digit arithmetic.
+
+use super::super::Tab;
+use super::view::{found, row};
+use super::*;
+
+/// Draws frames until the difference has been taken, then two more.
+pub(super) fn differ(
+    ctx: &egui::Context,
+    view: &mut PlotsView,
+    files: &[PlotFile<'_>],
+    size: egui::Vec2,
+) -> Frame {
+    view.tab = Tab::Difference;
+    let end = Instant::now() + Duration::from_secs(60);
+    loop {
+        frame(ctx, view, files, true, size, Vec::new());
+        if !view.difference.computing() {
+            break;
+        }
+        assert!(Instant::now() < end, "the work goes on");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    frame(ctx, view, files, true, size, Vec::new());
+    frame(ctx, view, files, true, size, Vec::new())
+}
+
+/// The last frame of the difference of the stored files `names`.
+fn difference_of(names: &[&str]) -> (PlotsView, Frame) {
+    let files = opened(names);
+    let ctx = egui::Context::default();
+    let mut view = PlotsView::default();
+    let last = differ(&ctx, &mut view, &plotted(&files), SCREEN);
+    for clash in ID_CLASH_TEXTS {
+        assert!(!last.text.contains(clash), "{}", last.text);
+    }
+    (view, last)
+}
+
+/// A click on the first text that is `label`.
+pub(super) fn click_on(frame: &Frame, label: &str) -> Vec<egui::Event> {
+    let all = found(frame);
+    let pos = all.iter().find(|(text, _)| text == label);
+    let pos = pos.expect("the label").1.center();
+    let click = |pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    vec![egui::Event::PointerMoved(pos), click(true), click(false)]
+}
+
+#[test]
+fn the_difference_shows_its_plots_numbers_and_count_of_moments() {
+    let (_, last) = difference_of(&["rtk_gps_age", "rtk_gps_ar_cont"]);
+    for text in [
+        "Position",
+        "Difference",
+        "Satellites, ratio",
+        "First",
+        "Second",
+        "Swap",
+        "East (m), rtk_gps_age.pos minus rtk_gps_ar_cont.pos",
+        "Up (m), rtk_gps_age.pos minus rtk_gps_ar_cont.pos",
+        "115 of 115 moments are in both files. Largest time distance: 0 ms.",
+        "Ground, grid",
+    ] {
+        assert!(last.text.contains(text), "{text}: {}", last.text);
+    }
+    assert!(!last.text.contains("Relative to"), "{}", last.text);
+    assert_eq!(row(&last, "Pairs"), ["115"]);
+    assert_eq!(row(&last, "Mean E"), ["-0.0464"]);
+    assert_eq!(row(&last, "Std U"), ["1.4178"]);
+    assert_eq!(row(&last, "Horizontal 95%"), ["0.6050"]);
+}
+
+#[test]
+fn files_without_a_difference_say_why() {
+    let (_, last) = difference_of(&["rtk_gps_age"]);
+    let one = "Show two files to see their difference.";
+    assert!(last.text.contains(one), "{}", last.text);
+    let (_, last) = difference_of(&["spp_multi_str1", "rtk_gps_age"]);
+    for text in [
+        "The files have no moment in common.",
+        "spp_multi_str1.pos: 20",
+        "rtk_gps_age.pos: 2005-04-02 00:00:00.0 GPST to 2005-04-02 00:57:00.0 GPST",
+    ] {
+        assert!(last.text.contains(text), "{text}: {}", last.text);
+    }
+    let (_, last) = difference_of(&["pos_form_enu_nobase", "pos_form_llh"]);
+    let none = "These two files have no common place.";
+    assert!(last.text.contains(none), "{}", last.text);
+    let (_, last) = difference_of(&["pos_form_enu_nobase", "pos_form_enu_nobase"]);
+    let same = "Both files must have the same base station. The files do not name it.";
+    assert!(last.text.contains(same), "{}", last.text);
+    let (_, last) = difference_of(&["pos_form_llh", "pos_form_geoid"]);
+    let above = "pos_form_geoid.pos: heights above the geoid, no Up here.";
+    assert!(last.text.contains(above), "{}", last.text);
+    assert_eq!(row(&last, "Mean U"), ["none"]);
+}
+
+#[test]
+fn names_stay_with_the_numbers_while_a_swap_or_a_removal_is_computed() {
+    let files = opened(&["rtk_gps_age", "rtk_gps_ar_cont", "rtk_gps_mask"]);
+    let all = plotted(&files);
+    let ctx = egui::Context::default();
+    let mut view = PlotsView::default();
+    let before = differ(&ctx, &mut view, &all, SCREEN);
+    let title = "East (m), rtk_gps_age.pos minus rtk_gps_ar_cont.pos";
+    assert!(before.text.contains(title), "{}", before.text);
+    // The frame of the click starts the work and has no new result.
+    let click = click_on(&before, "Swap");
+    let next = frame(&ctx, &mut view, &all, true, SCREEN, click);
+    assert!(
+        view.difference.computing() && next.text.contains(title),
+        "{}",
+        next.text
+    );
+    let swapped = differ(&ctx, &mut view, &all, SCREEN);
+    let other = "East (m), rtk_gps_ar_cont.pos minus rtk_gps_age.pos";
+    assert!(swapped.text.contains(other), "{}", swapped.text);
+    assert_eq!(row(&swapped, "Mean E"), ["0.0464"]);
+    // The first file of the pair is removed.
+    let left = [&all[0], &all[2]].map(|f| PlotFile {
+        file: f.file,
+        mark: f.mark,
+        color: f.color,
+    });
+    let next = frame(&ctx, &mut view, &left, true, SCREEN, Vec::new());
+    assert!(
+        view.difference.computing() && next.text.contains(other),
+        "{}",
+        next.text
+    );
+    let after = differ(&ctx, &mut view, &left, SCREEN);
+    assert!(!after.text.contains("rtk_gps_ar_cont"), "{}", after.text);
+}
+
+#[test]
+fn v1_the_satellites_age_and_ratio_of_the_files() {
+    let files = opened(&["pos_form_geoid", "rtk_gps_ar_cont"]);
+    let all = plotted(&files);
+    let ctx = egui::Context::default();
+    let mut view = PlotsView {
+        tab: Tab::Values,
+        ..PlotsView::default()
+    };
+    let last = settled(&ctx, &mut view, &all, true, SCREEN);
+    for text in ["Satellites", "Age (s)", "Ratio"] {
+        assert!(last.text.contains(text), "{text}: {}", last.text);
+    }
+    assert!(!last.text.contains("no such column"), "{}", last.text);
+    let [satellites, age, _] = view.values.series(all[0].file.number()).expect("values");
+    assert!(satellites.iter().all(|&n| n == 7.0) && age.contains(&-30.0));
+    let [_, _, ratio] = view.values.series(all[1].file.number()).expect("values");
+    let largest = ratio.iter().copied().fold(0.0, f64::max);
+    assert!((largest - 419.1).abs() < 1e-3, "{largest}");
+}
+
+#[test]
+fn a_column_that_no_file_has_is_said_to_be_missing() {
+    let files = super::view::file_at("plain", &[(0, 1), (30, 1)]);
+    let all = plotted(&files);
+    let ctx = egui::Context::default();
+    let mut view = PlotsView {
+        tab: Tab::Values,
+        ..PlotsView::default()
+    };
+    let last = settled(&ctx, &mut view, &all, true, SCREEN);
+    // The file has the satellites, and neither age nor ratio.
+    let said = last.text.matches("The files have no such column.").count();
+    assert_eq!(said, 2, "{}", last.text);
+}
+
+#[test]
+fn d1_each_tab_draws_in_both_themes_and_both_windows() {
+    let small = egui::vec2(800.0, 500.0);
+    for count in [0, 1, 2, 3] {
+        let files = opened(&["rtk_gps_age", "rtk_gps_ar_cont", "rtk_gps_mask"][..count]);
+        for theme in [egui::Theme::Dark, egui::Theme::Light] {
+            for size in [SCREEN, small] {
+                for tab in [Tab::Position, Tab::Difference, Tab::Values] {
+                    let ctx = egui::Context::default();
+                    ctx.set_theme(theme);
+                    let mut view = PlotsView {
+                        tab,
+                        ..PlotsView::default()
+                    };
+                    let all = plotted(&files);
+                    let last = if tab == Tab::Difference && count > 0 {
+                        differ(&ctx, &mut view, &all, size)
+                    } else {
+                        settled(&ctx, &mut view, &all, count > 0, size)
+                    };
+                    for clash in ID_CLASH_TEXTS {
+                        assert!(!last.text.contains(clash), "{}", last.text);
+                    }
+                    let expected = match (count, tab) {
+                        (0, _) => "Open files...",
+                        (1, Tab::Difference) => "Show two files",
+                        (_, Tab::Difference) => "minus rtk_gps_ar_cont.pos",
+                        (_, Tab::Position) => "East (m)",
+                        (_, Tab::Values) => "Age (s)",
+                    };
+                    assert!(
+                        last.text.contains(expected),
+                        "{count} {tab:?}: {}",
+                        last.text
+                    );
+                }
+            }
+        }
+    }
+}
