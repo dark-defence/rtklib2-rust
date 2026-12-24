@@ -569,10 +569,10 @@ fn every_view_lists_the_two_tracks_in_both_themes_and_after_the_end() {
     for theme in [egui::Theme::Dark, egui::Theme::Light] {
         let mut app = window_with_two_tracks();
         app.ctx.set_theme(theme);
-        assert_two_tracks(&draw_every_view(&mut app), "receiver, live");
+        assert_two_tracks(&draw_every_view(&mut app), "\nReceiver\nlive\n");
         app.model
             .apply(Event::Disconnected("Disconnected: gone".to_owned()));
-        assert_two_tracks(&draw_every_view(&mut app), "receiver, last connection");
+        assert_two_tracks(&draw_every_view(&mut app), "\nReceiver\nnot connected\n");
     }
 }
 
@@ -1744,8 +1744,8 @@ fn map_with_two_tracks(width_m: f64) -> App {
     app
 }
 
-/// The text of the ring around two tracks that are far.
-const RING_NAMES: &str = "receiver, raw\nreceiver, processed";
+/// The text of the ring around the receiver while no port is open.
+const RING_NAMES: &str = "Receiver, not connected";
 
 /// The shapes of one frame of `app`.
 fn map_shapes(app: &mut App) -> Vec<egui::Shape> {
@@ -1757,6 +1757,25 @@ fn map_shapes(app: &mut App) -> Vec<egui::Shape> {
     let mut output = ctx.run_ui(input, |ui| app.draw(ui));
     output.textures_delta.clear();
     output.shapes.into_iter().map(|c| c.shape).collect()
+}
+
+/// The number of rings on the map.
+fn rings(app: &mut App) -> usize {
+    let ring = |shape: &egui::Shape| matches!(shape, egui::Shape::Circle(c) if c.radius == 9.0 && c.fill == egui::Color32::TRANSPARENT);
+    map_shapes(app).iter().filter(|shape| ring(shape)).count()
+}
+
+/// The texts that are drawn on the map.
+fn map_words(app: &mut App) -> Vec<String> {
+    let shapes = map_shapes(app);
+    let map = app.map.rect().expect("drawn");
+    let word = |shape: &egui::Shape| match shape {
+        egui::Shape::Text(text) if map.contains_rect(text.visual_bounding_rect()) => {
+            Some(text.galley.text().to_owned())
+        }
+        _ => None,
+    };
+    shapes.iter().filter_map(word).collect()
 }
 
 /// The colours of the filled circles of `radius` points in a frame.
@@ -1779,7 +1798,12 @@ fn the_map_draws_tracks_near_and_far_in_both_themes() {
             app.ctx.enable_accesskit();
             let ctx = app.ctx.clone();
             let drawn = frame(&ctx, Vec::new(), |ui| app.draw(ui));
-            assert_eq!(drawn.has(RING_NAMES), far, "{width}: {}", drawn.text);
+            assert_eq!(rings(&mut app), usize::from(far), "{width}");
+            let words = map_words(&mut app);
+            assert!(
+                words.iter().any(|word| word.starts_with("Receiver")),
+                "{words:?}"
+            );
             assert!(drawn.has("Show all") && drawn.accesskit);
             assert!(app.session.is_none() && app.model.take_outbox().is_empty());
         }
@@ -1788,8 +1812,13 @@ fn the_map_draws_tracks_near_and_far_in_both_themes() {
     app.layers.hide(TrackOrigin::Rtklib2);
     let ctx = app.ctx.clone();
     let drawn = frame(&ctx, Vec::new(), |ui| app.draw(ui));
-    assert!(!drawn.has(RING_NAMES), "{}", drawn.text);
     assert!(drawn.has("Processed"), "the row stays: {}", drawn.text);
+    assert_eq!(rings(&mut app), 1);
+    let words = map_words(&mut app);
+    assert!(
+        !words.iter().any(|word| word.contains("processed")),
+        "{words:?}"
+    );
 
     let mut app = map_window(0.0, 0.0, 17_000_000.0);
     let ctx = app.ctx.clone();
@@ -2258,7 +2287,7 @@ fn processed_is_not_drawn_while_its_calculation_is_off() {
     let ctx = app.ctx.clone();
     let drawn = frame(&ctx, Vec::new(), |ui| app.draw(ui));
     assert!(drawn.has("\noff\n"), "{}", drawn.text);
-    assert!(!drawn.has("receiver, processed"), "{}", drawn.text);
+    assert!(!drawn.has("Receiver, processed"), "{}", drawn.text);
     app.spp_switch.set(true, false);
     assert!(!diamonds(&mut app).is_empty());
 }
@@ -2355,10 +2384,10 @@ fn a_base_point_and_a_waiting_solution_are_told_apart() {
             for width in [1_000_000.0, 20.0] {
                 let texts = map_texts_at(&mut app, size, width);
                 assert!(
-                    texts.iter().any(|t| t.0 == "receiver, base point"),
+                    texts.iter().any(|t| t.0 == "Receiver, base point"),
                     "{width}"
                 );
-                assert!(!texts.iter().any(|t| t.0.contains("receiver, processed")));
+                assert!(!texts.iter().any(|t| t.0.contains("Receiver, processed")));
                 // In the low window the row Processed lies below the block Ground map
                 // until the panel is scrolled.
                 let below: &[&str] = if size == SCREEN {
@@ -2376,13 +2405,17 @@ fn a_base_point_and_a_waiting_solution_are_told_apart() {
             let events = vec![solved(2.0, ecef(4.5e-5, 0.0, 0.0))];
             app.model
                 .apply(Event::Spp(update(1, events, Instant::now())));
-            let names = |texts: &[(String, egui::Rect)]| {
-                texts
-                    .iter()
-                    .any(|t| t.0 == "receiver, base point\nreceiver, processed")
+            let says = |texts: &[(String, egui::Rect)], word: &str| {
+                texts.iter().filter(|t| t.0 == word).count()
             };
-            assert!(names(&map_texts_at(&mut app, size, 1_000_000.0)));
-            assert!(!names(&map_texts_at(&mut app, size, 20.0)));
+            // Far: one ring for both, which says what the receiver does.
+            let far = map_texts_at(&mut app, size, 1_000_000.0);
+            assert_eq!(says(&far, "Receiver, base point"), 1);
+            assert_eq!(says(&far, "Receiver, processed"), 0);
+            // Near: a name at each of the two marks.
+            let near = map_texts_at(&mut app, size, 20.0);
+            assert_eq!(says(&near, "Receiver, base point"), 1);
+            assert_eq!(says(&near, "Receiver, processed"), 1);
             assert!(!diamonds(&mut app).is_empty());
         }
     }
@@ -2557,7 +2590,7 @@ fn the_box_and_the_menu_of_a_row_work() {
         .iter()
         .map(|s| s.name)
         .collect();
-    assert_eq!(names, ["receiver, raw"]);
+    assert_eq!(names, ["Receiver, raw"]);
 
     let at = spoken(&mut app, "Menu of Raw");
     click(&mut app, at);
@@ -3090,7 +3123,6 @@ impl Bench {
                 let tracks = crate::panels::map::Tracks {
                     shown: &[],
                     known: false,
-                    connected: false,
                     now: self.now,
                 };
                 let map = GroundMap {

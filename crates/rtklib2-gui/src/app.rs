@@ -29,6 +29,7 @@ use crate::panels::map::{GroundMap, MapView, Tracks};
 use crate::panels::plots::PlotsView;
 use crate::panels::rtklib2::SwitchChange;
 use crate::panels::{device, fix, messages, rtklib2, signals, sky, start};
+use crate::position::{Calculation, States, processed_state, raw_state};
 use crate::session::{
     Command, Event, GUI_MESSAGE_ITEMS, MessageSet, RAW_MESSAGE_ITEMS, ReadRequest, Request,
     RequestOutcome, RequestReport, SessionHandle, StreamStats, Tag, TagIssuer, UNCERTAIN_CLAUSE,
@@ -261,6 +262,28 @@ impl Model {
     fn push_pairs(&mut self, pairs: Vec<NewPair>) {
         for pair in pairs {
             self.history.push_difference(pair.at, pair.difference);
+        }
+    }
+
+    /// The states of the two positions of the receiver at `now`; `calculating`: the
+    /// calculation of rtklib2 is on.
+    pub(crate) fn position_states(&self, calculating: bool, now: Instant) -> States {
+        let newest = |origin| {
+            let track = self.tracks.tracks().iter().find(|t| t.origin() == origin)?;
+            let base = track.points().next_back()?.is_base();
+            Some((track.newest_at()?, base))
+        };
+        let pvt = self.live.pvt.as_ref();
+        let no_fix = pvt.is_some_and(|pvt| !pvt.is_stale(now) && !pvt.value.gnss_fix_ok);
+        let calculation = Calculation {
+            solution: self.spp.state(calculating, self.connected),
+            solved: self.spp.counts().with_solution > 0,
+            fresh: self.spp.any_fresh(now),
+        };
+        let processed = newest(TrackOrigin::Rtklib2).map(|(at, _)| at);
+        States {
+            raw: raw_state(self.connected, no_fix, newest(TrackOrigin::Receiver), now),
+            processed: processed_state(calculation, self.connected, processed, now),
         }
     }
 
@@ -791,6 +814,8 @@ impl App {
             recorded_bytes: self.model.recorded_bytes,
         };
         let now = Instant::now();
+        let states = self.model.position_states(self.spp_switch.is_on(), now);
+        self.layers.note_states(states);
         egui::Panel::left("connection")
             .resizable(false)
             .show(ui, |ui| {
@@ -868,7 +893,6 @@ impl App {
                     let tracks = Tracks {
                         shown: &shown,
                         known: !self.model.tracks.tracks().is_empty(),
-                        connected: self.model.connected,
                         now,
                     };
                     let map = GroundMap {

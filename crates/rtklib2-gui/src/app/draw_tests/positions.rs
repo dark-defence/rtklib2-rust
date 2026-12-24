@@ -221,7 +221,7 @@ fn a_row_without_a_point_says_not_connected_after_the_connection_ended() {
     app.model.connected = false;
     app.model.mark_ended(Instant::now());
     let ended = drawn_texts(&mut app);
-    // Raw alone: Processed waits for the next Connect.
-    assert_eq!(said(&ended, "not connected"), 1, "{ended:?}");
+    // The head over the rows and Raw: Processed waits for the next Connect.
+    assert_eq!(said(&ended, "not connected"), 2, "{ended:?}");
     assert_eq!(said(&ended, "starts with Connect"), 1, "{ended:?}");
 }

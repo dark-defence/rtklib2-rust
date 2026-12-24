@@ -12,6 +12,7 @@ use crate::live_spp::{SppModel, SppState};
 use crate::open::{Files, OpenFile, Row};
 use crate::panels::distance_text;
 use crate::panels::plots::PlotFile;
+use crate::position::{PositionState, RECEIVER_NAME, States};
 use crate::solution_file::{Heights, Places};
 use crate::track::{LIVE_POINTS_MAX, SolutionKind, Track, TrackOrigin, TrackPoint, TrackStore};
 
@@ -53,7 +54,7 @@ const BASE_NUMBER: &str = "base point";
 const BASE_NOTE: &str = "stored in the receiver, not measured";
 const BASE_HOVER: &str = "The receiver is in base mode: it holds a fixed point and computes only \
                           the time (fix type \"time only\").";
-const BASE_NAME: &str = "receiver, base point";
+const BASE_NAME: &str = "Receiver, base point";
 
 /// The second lines of the row of rtklib2 before its first solution.
 const STARTS_NOTE: &str = "starts with Connect";
@@ -192,8 +193,8 @@ fn word_of(origin: TrackOrigin) -> &'static str {
 /// The name of the track of `origin` on the map.
 fn name_of(origin: TrackOrigin) -> &'static str {
     match origin {
-        TrackOrigin::Receiver => "receiver, raw",
-        TrackOrigin::Rtklib2 => "receiver, processed",
+        TrackOrigin::Receiver => "Receiver, raw",
+        TrackOrigin::Rtklib2 => "Receiver, processed",
         TrackOrigin::File(_) => "",
     }
 }
@@ -204,6 +205,8 @@ pub(crate) struct Shown<'a> {
     pub(crate) name: &'a str,
     pub(crate) mark: Mark,
     pub(crate) color: egui::Color32,
+    /// Where the position stands; `None` for a track of a file.
+    pub(crate) state: Option<PositionState>,
 }
 
 /// Paints a mark of `radius` points at `center`.
@@ -505,6 +508,8 @@ pub(crate) struct LayerList {
     rows: Vec<(TrackOrigin, RowState)>,
     /// The rows of the receiver are on the screen, so their looks are taken.
     receiver_listed: bool,
+    /// The states of the two positions of the receiver in this frame.
+    states: States,
 }
 
 impl Default for LayerList {
@@ -518,6 +523,7 @@ impl Default for LayerList {
                 })
                 .into(),
             receiver_listed: false,
+            states: States::default(),
         }
     }
 }
@@ -600,6 +606,11 @@ impl LayerList {
         }
     }
 
+    /// Takes the states of the positions of the receiver, for the list and the map.
+    pub(crate) fn note_states(&mut self, states: States) {
+        self.states = states;
+    }
+
     /// The open files whose box is on, with their looks, in the order of the list.
     pub(crate) fn plot_files<'a>(&self, files: &'a Files, dark: bool) -> Vec<PlotFile<'a>> {
         self.rows
@@ -680,11 +691,17 @@ impl LayerList {
                     }
                 };
                 let (mark, color) = look_style(state.look.unwrap_or(Look::Grey), dark);
+                let state = match origin {
+                    TrackOrigin::Receiver => Some(self.states.raw),
+                    TrackOrigin::Rtklib2 => Some(self.states.processed),
+                    TrackOrigin::File(_) => None,
+                };
                 Some(Shown {
                     track,
                     name,
                     mark,
                     color,
+                    state,
                 })
             })
             .collect()
@@ -818,16 +835,18 @@ impl LayerList {
                 _ => {
                     // The word over each run of rows of the receiver.
                     if !std::mem::replace(&mut of_receiver, true) {
-                        ui.label(if state.connected {
-                            "receiver, live"
-                        } else {
-                            "receiver, last connection"
-                        });
+                        receiver_line(ui, self.states.raw);
                     }
                     let track = tracks.tracks().iter().find(|t| t.origin() == origin);
                     let spread = track.and_then(|t| self.spread(t, state.connected, busy, now));
                     look.has_point = track.is_some();
-                    row(ui, &row_of(origin, track, spread, state), &look)
+                    let mut texts = row_of(origin, track, spread, state);
+                    if origin == TrackOrigin::Rtklib2
+                        && let Some(said) = self.states.own_processed()
+                    {
+                        texts.number = Some(said.text());
+                    }
+                    row(ui, &texts, &look)
                 }
             });
             if let Some(chosen) = chosen.inner {
@@ -843,6 +862,26 @@ impl LayerList {
         }
         asked
     }
+}
+
+/// The line over the rows of the receiver: its name and, at the right, the state of the
+/// position that it reports.
+fn receiver_line(ui: &mut egui::Ui, state: PositionState) {
+    // The row of the receiver itself says that the point is one of a base.
+    let state = match state {
+        PositionState::BasePoint => PositionState::Live,
+        other => other,
+    };
+    ui.scope(|ui| {
+        // As high as its text: no widget here takes the pointer.
+        ui.spacing_mut().interact_size.y = 0.0;
+        ui.horizontal(|ui| {
+            ui.label(RECEIVER_NAME);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.weak(state.text());
+            });
+        });
+    });
 }
 
 /// The heading of the list with the button that opens files, and below it what is said
@@ -1248,7 +1287,7 @@ mod tests {
         );
         let files = Files::default();
         let shown = list.shown(&store, &files, true, true);
-        assert_eq!(shown[0].name, "receiver, base point");
+        assert_eq!(shown[0].name, "Receiver, base point");
     }
 
     // Three points of a base, then two measured points 2 m apart and 10 m away: their
@@ -1473,8 +1512,8 @@ mod tests {
             let point = TrackPoint::new(None, [RE_WGS84, 0.0, 0.0], SolutionKind::Single);
             store.push(origin, point, Instant::now());
         }
-        let receiver = |mark| ("receiver, raw".to_owned(), mark);
-        let rtklib2 = |mark| ("receiver, processed".to_owned(), mark);
+        let receiver = |mark| ("Receiver, raw".to_owned(), mark);
+        let rtklib2 = |mark| ("Receiver, processed".to_owned(), mark);
         let mut list = LayerList::default();
         list.sync(&Files::default(), true);
         assert_eq!(
@@ -1589,8 +1628,8 @@ mod tests {
         let names = ["rtk_gps_age.pos", "rtk_gps_ar_cont.pos"];
         let [first, second] = names.map(str::to_owned);
         let row = |name: &str, mark| (name.to_owned(), mark);
-        let raw = |mark| row("receiver, raw", mark);
-        let processed = |mark| row("receiver, processed", mark);
+        let raw = |mark| row("Receiver, raw", mark);
+        let processed = |mark| row("Receiver, processed", mark);
         let start = [
             raw(Mark::TriangleUp),
             processed(Mark::Square),

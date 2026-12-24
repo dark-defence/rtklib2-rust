@@ -15,6 +15,7 @@ use rtklib2_core::coord::{
 
 use crate::layers::{Shown, paint_mark};
 use crate::map::ground::{self, Closer, Ground, Sheets};
+use crate::map::labels::{self, Newest, Wish};
 use crate::map::moves::{self, GO_TO_MIN_M, Moves, seen_at};
 use crate::map::pictures::Pictures;
 use crate::map::projection::{Camera, FREE_TURN_WIDTH_M, Projection, on_ground};
@@ -22,8 +23,8 @@ use crate::map::source::Source;
 use crate::map::thin::{Kept as KeptTrack, Limits, Thinned};
 use crate::map::tiles;
 use crate::map::world::{self, Ball, Block, Chain, Piece, World};
-use crate::message::{STALE_LIMIT, is_stale};
 use crate::panels::{STALE_COLOR, distance_text, place_text};
+use crate::position::{PositionState, RECEIVER_NAME};
 use crate::track::TrackOrigin;
 
 /// The first target of the camera, latitude and longitude in degrees (start values,
@@ -153,10 +154,18 @@ const TRACK_LINE_WIDTH: f32 = 1.5;
 /// cell, without an edge (start value, `untested`).
 const SHAPES_MAX: usize = 1_500;
 
-/// Tracks that together are smaller than this on the screen get a ring around them, so
-/// that they are found from far (points, start value, `untested`).
+/// A receiver or a file whose tracks are smaller than this on the screen gets a ring, so
+/// that it is found from far (points, start value, `untested`).
 const RING_BELOW_POINTS: f64 = 12.0;
 const RING_RADIUS: f32 = 9.0;
+
+/// The distance between a newest point or the middle of a ring and the box of its name
+/// (points, start value, `untested`).
+const NAME_KEEP: f32 = 14.0;
+
+/// Half of the side of the box that no name covers at a newest point: the mark with its
+/// edge.
+const MARK_HALF: f32 = NEWEST_MARK_RADIUS + 2.0 * TRACK_EDGE;
 
 /// **Show all** makes the tracks take this part of the shorter side of the view
 /// (start value, `untested`); no view is narrower than [`GO_TO_MIN_M`].
@@ -284,8 +293,6 @@ pub(crate) struct Tracks<'a> {
     pub(crate) shown: &'a [Shown<'a>],
     /// The program holds a track, shown or not.
     pub(crate) known: bool,
-    /// A connection is open.
-    pub(crate) connected: bool,
     /// The time of this frame.
     pub(crate) now: Instant,
 }
@@ -613,25 +620,35 @@ impl MapView {
         painter.extend(globe.shapes);
         let over_pictures = !globe.drawn.is_empty();
         let ink = Ink::new(dark, over_pictures);
-        let ring = self.draw_tracks(&painter, camera, &projection, tracks, dark, ink);
-        if !over_pictures {
-            cities(&painter, &projection, ring, ink.colour);
-        }
+        let newest = self.draw_tracks(&painter, camera, &projection, tracks, dark);
         let note = grid_note(&projection, cover);
         let scale = scale_bar(&painter, &projection, note, ink);
         let (state, after) = self
             .sheets
             .state_text(ground, pictures, tracks.now, over_pictures);
         repaint_after(ui, after);
-        top_texts(&painter, &projection, state, Ink::new(dark, true), ink);
+        let mut taken = vec![scale.area];
+        taken.extend(top_texts(
+            &painter,
+            &projection,
+            state,
+            Ink::new(dark, true),
+            ink,
+        ));
         let above = if over_pictures {
             let around = attribution(ui, &painter, &projection, &globe.drawn, scale, ink);
+            taken.push(around);
             around.top() - TEXT_GAP - PLATE_MARGIN
         } else {
-            built_in_source(&painter, &projection, ink);
+            taken.extend(built_in_source(&painter, &projection, ink));
             projection.rect().bottom() - MARGIN - LINE_HEIGHT - TEXT_GAP
         };
-        pointer_place(&painter, &response, &projection, above, ink);
+        taken.extend(pointer_place(&painter, &response, &projection, above, ink));
+        // The names of things give way to the texts above, and the cities to all.
+        let used = names(&painter, &projection, tracks.shown, &newest, taken, dark);
+        if !over_pictures {
+            cities(&painter, &projection, &used, ink.colour);
+        }
     }
 
     /// The shapes of the globe: made again only when something of `wanted` changed.
@@ -664,8 +681,8 @@ impl MapView {
         globe
     }
 
-    /// Draws the shown tracks: the last one of the list first, then the newest points
-    /// and the ring of tracks that are far. Returns the box of the ring, when drawn.
+    /// Draws the shown tracks: the last one of the list first, then the newest points.
+    /// Returns where the newest point of each shown track is drawn, when it is.
     fn draw_tracks(
         &mut self,
         painter: &egui::Painter,
@@ -673,8 +690,7 @@ impl MapView {
         projection: &Projection,
         tracks: Tracks<'_>,
         dark: bool,
-        ink: Ink,
-    ) -> Option<egui::Rect> {
+    ) -> Vec<Option<egui::Pos2>> {
         let visible = tracks.shown;
         self.drawn
             .retain(|origin, _| visible.iter().any(|s| s.track.origin() == *origin));
@@ -691,10 +707,13 @@ impl MapView {
             track_lines(painter, thinned, shown.color, edge);
             track_marks(painter, thinned, shown, edge, shapes_max);
         }
-        for shown in visible.iter().rev() {
-            newest_point(painter, projection, shown, tracks, edge);
-        }
-        ring(painter, projection, visible, ink)
+        let mut newest: Vec<_> = visible
+            .iter()
+            .rev()
+            .map(|shown| newest_point(painter, projection, shown, edge))
+            .collect();
+        newest.reverse();
+        newest
     }
 
     /// The camera after a double click at `pos`: to the newest mark of a track near
@@ -836,39 +855,34 @@ fn edged_mark(
     paint_mark(painter, pos, radius, shown.mark, color);
 }
 
-/// The newest point of a track, larger; grey when no new point comes.
+/// The newest point of a track, larger; grey when its position is not live. Returns its
+/// place on the screen, when it is drawn.
 fn newest_point(
     painter: &egui::Painter,
     projection: &Projection,
     shown: &Shown<'_>,
-    tracks: Tracks<'_>,
     edge: egui::Color32,
-) {
-    let (Some(at), Some(point)) = (shown.track.newest_at(), shown.track.points().next_back())
-    else {
-        return;
-    };
-    let ground = point.ground();
-    if projection.horizon(ground) <= 0.0 {
-        return;
-    }
-    let rect = projection.rect();
-    let Some(pos) = projection
-        .to_screen(ground)
-        .filter(|&pos| rect.contains(pos))
-    else {
-        return;
-    };
-    let stale = !tracks.connected || is_stale(at, tracks.now, STALE_LIMIT);
-    let color = if stale { STALE_COLOR } else { shown.color };
+) -> Option<egui::Pos2> {
+    // A track of a file has no mark of a newest point.
+    shown.track.newest_at()?;
+    let ground = shown.track.points().next_back()?.ground();
+    let pos = seen_inside(projection, ground)?;
+    let grey = shown.state.is_some_and(|state| !state.is_current());
+    let color = if grey { STALE_COLOR } else { shown.color };
     edged_mark(painter, pos, NEWEST_MARK_RADIUS, shown, color, edge);
+    Some(pos)
+}
+
+/// Where `place` is seen in the view; `None` on the far side and outside of it.
+fn seen_inside(projection: &Projection, place: [f64; 3]) -> Option<egui::Pos2> {
+    let rect = projection.rect();
+    seen_at(projection, place).filter(|&pos| rect.contains(pos))
 }
 
 /// The ball around the ground points of the shown tracks: around the box of the boxes of
 /// their blocks.
-fn ball_around(shown: &[Shown<'_>]) -> Option<Ball> {
+fn ball_around<'a>(shown: impl Iterator<Item = &'a Shown<'a>>) -> Option<Ball> {
     let mut corners = shown
-        .iter()
         .flat_map(|s| s.track.blocks())
         .flat_map(|block| block.corners());
     let first = corners.next()?;
@@ -885,7 +899,7 @@ fn ball_around(shown: &[Shown<'_>]) -> Option<Ball> {
 /// without a track. Tracks on both sides of the Earth give the whole Earth over the
 /// place of `camera`.
 fn camera_on(camera: Camera, shown: &[Shown<'_>], size: egui::Vec2) -> Option<Camera> {
-    let ball = ball_around(shown)?;
+    let ball = ball_around(shown.iter())?;
     let whole = Camera::whole_earth(camera.lat, camera.lon, size);
     if ball.radius_m > GO_TO_WHOLE_EARTH_RADIUS {
         return Some(whole);
@@ -900,38 +914,123 @@ fn camera_on(camera: Camera, shown: &[Shown<'_>], size: egui::Vec2) -> Option<Ca
     })
 }
 
-/// The ring around tracks that are small on the screen, with their names beside it.
-/// Returns the box of the ring and the names, when they are drawn.
-fn ring(
-    painter: &egui::Painter,
+/// The middle of the ball around the tracks of a thing, when it is small on the screen:
+/// `Some(None)` when that middle is not in view. `None` for a thing that is not small,
+/// or without a track.
+fn small<'a>(
     projection: &Projection,
-    shown: &[Shown<'_>],
-    ink: Ink,
-) -> Option<egui::Rect> {
-    let ball = ball_around(shown)?;
+    thing: impl Iterator<Item = &'a Shown<'a>>,
+) -> Option<Option<egui::Pos2>> {
+    let ball = ball_around(thing)?;
     if 2.0 * ball.radius_m / projection.metres_per_point() >= RING_BELOW_POINTS {
         return None;
     }
     let middle = geodetic_to_ecef(&on_ground(ball.middle)).into_array();
-    if projection.horizon(middle) <= 0.0 {
-        return None;
+    Some(seen_inside(projection, middle))
+}
+
+/// The newest point of `one` as it is drawn: `newest` holds the place for each track of
+/// `shown`.
+fn newest_of<'a>(
+    shown: &[Shown<'_>],
+    newest: &[Option<egui::Pos2>],
+    one: Option<&Shown<'a>>,
+) -> Option<Newest<'a>> {
+    let one = one?;
+    let index = shown.iter().position(|s| s.track.id() == one.track.id())?;
+    Some(Newest {
+        at: newest[index]?,
+        name: one.name,
+        state: one.state.unwrap_or(PositionState::Live),
+    })
+}
+
+/// Draws the names of the things on the map: the receiver, with all its shown tracks, and
+/// each file. A thing that is small on the screen gets a ring, one for all that are near,
+/// with their names beside it; a receiver that is not small has names at its newest
+/// points (`newest`, one for each track of `shown`). No name covers a mark, a ring,
+/// another name or a box of `taken`; one that finds no place is left out. Returns all
+/// boxes that are then taken.
+fn names(
+    painter: &egui::Painter,
+    projection: &Projection,
+    shown: &[Shown<'_>],
+    newest: &[Option<egui::Pos2>],
+    mut taken: Vec<egui::Rect>,
+    dark: bool,
+) -> Vec<egui::Rect> {
+    let ink = Ink::new(dark, true);
+    let square = |at, half: f32| egui::Rect::from_center_size(at, egui::Vec2::splat(2.0 * half));
+    let marks = newest.iter().flatten();
+    taken.extend(marks.map(|&at| square(at, MARK_HALF)));
+
+    let of_file = |one: &&Shown<'_>| matches!(one.track.origin(), TrackOrigin::File(_));
+    let mut rings: Vec<(egui::Pos2, String)> = Vec::new();
+    // The names at points, each with its point.
+    let mut texts: Vec<(egui::Pos2, String)> = Vec::new();
+    let receiver = || shown.iter().filter(|one| !of_file(one));
+    let of = |origin| receiver().find(|one| one.track.origin() == origin);
+    let (raw, processed) = (of(TrackOrigin::Receiver), of(TrackOrigin::Rtklib2));
+    match small(projection, receiver()) {
+        Some(middle) => {
+            let head = raw.or(processed).and_then(|one| one.state);
+            let name = head.map(|state| state.after_name(RECEIVER_NAME));
+            rings.extend(middle.zip(name));
+        }
+        None => {
+            texts = labels::receiver_names(
+                newest_of(shown, newest, raw),
+                newest_of(shown, newest, processed),
+            );
+        }
     }
-    let rect = projection.rect();
-    let pos = projection
-        .to_screen(middle)
-        .filter(|&pos| rect.contains(pos))?;
-    painter.circle_stroke(pos, RING_RADIUS, egui::Stroke::new(LINE_WIDTH, ink.colour));
-    let names: Vec<&str> = shown.iter().map(|s| s.name).collect();
-    let beside = pos + egui::vec2(RING_RADIUS + CITY_TEXT_GAP, 0.0);
-    let names = label(
-        painter,
-        beside,
-        egui::Align2::LEFT_CENTER,
-        names.join("\n"),
-        ink,
-    );
-    let around = egui::Rect::from_center_size(pos, egui::Vec2::splat(2.0 * RING_RADIUS));
-    Some(around.union(names))
+    for file in shown.iter().filter(of_file) {
+        let middle = small(projection, std::iter::once(file)).flatten();
+        rings.extend(middle.map(|at| (at, file.name.to_owned())));
+    }
+
+    let middles: Vec<egui::Pos2> = rings.iter().map(|(at, _)| *at).collect();
+    let stroke = egui::Stroke::new(LINE_WIDTH, ink.colour);
+    for group in labels::groups(&middles) {
+        let at = middles[group[0]];
+        painter.circle_stroke(at, RING_RADIUS, stroke);
+        taken.push(square(at, RING_RADIUS + LINE_WIDTH));
+        let names: Vec<&str> = group.iter().map(|&i| rings[i].1.as_str()).collect();
+        texts.push((at, labels::ring_text(&names)));
+    }
+
+    let galleys: Vec<_> = texts
+        .iter()
+        .map(|(_, text)| layout(painter, text, ink))
+        .collect();
+    let wishes: Vec<Wish> = texts
+        .iter()
+        .zip(&galleys)
+        .map(|(&(at, _), galley)| Wish {
+            at,
+            keep: NAME_KEEP,
+            size: galley.size() + egui::Vec2::splat(2.0 * PLATE_MARGIN),
+        })
+        .collect();
+    let places = labels::place(projection.rect(), &taken, &wishes);
+    for ((wish, galley), placed) in wishes.iter().zip(galleys).zip(places) {
+        let Some(placed) = placed else {
+            continue;
+        };
+        if placed.moved {
+            let end = if placed.rect.center().x > wish.at.x {
+                placed.rect.left_center()
+            } else {
+                placed.rect.right_center()
+            };
+            painter.line_segment([wish.at, end], stroke);
+        }
+        let at = placed.rect.shrink(PLATE_MARGIN);
+        plate(painter, at, ink);
+        painter.galley(at.min, galley, ink.colour);
+        taken.push(placed.rect);
+    }
+    taken
 }
 
 /// How much of the world map shows at this width of the view, from 0 to 1.
@@ -1423,12 +1522,12 @@ fn city_rank(width_m: f64) -> Option<u8> {
 
 /// The city names: the lowest rank first, then in the order of the file. A name is drawn
 /// whole or not at all: the box of its dot and name lies inside the view, the right
-/// middle of the box lies on the globe, and the box touches no box drawn before. The box
-/// of the ring of the tracks counts as drawn before.
+/// middle of the box lies on the globe, and the box touches no box drawn before. The
+/// boxes of `used` count as drawn before.
 fn cities(
     painter: &egui::Painter,
     projection: &Projection,
-    ring: Option<egui::Rect>,
+    used: &[egui::Rect],
     colour: egui::Color32,
 ) {
     let alpha = world_alpha(projection.width_m());
@@ -1440,7 +1539,7 @@ fn cities(
     }
     let colour = colour.gamma_multiply(alpha);
     let rect = projection.rect();
-    let mut boxes: Vec<egui::Rect> = ring.into_iter().collect();
+    let mut boxes = used.to_vec();
     for rank in 0..=rank_max {
         for city in world.cities.iter().filter(|city| city.rank == rank) {
             if projection.horizon(city.place) <= 0.0 {
