@@ -3,9 +3,10 @@
 //! hand, so that a wrong tie, a wrong direction or a wrong tolerance gives another epoch.
 
 use alloc::vec::Vec;
+use core::ops::ControlFlow;
 
 use super::pairs::Pairing;
-use crate::obs::ObsEpoch;
+use super::*;
 use crate::time::Time;
 
 fn at(seconds: f64) -> Time {
@@ -92,4 +93,103 @@ fn short_base_lists() {
     // A base that ends before the rover: the last epoch, or none with interpolation.
     assert_eq!(pairs(&BASE, &[90.0], false, false), [Some(60.0)]);
     assert_eq!(pairs(&BASE, &[90.0], true, false), [None]);
+}
+
+/// What the observer of a run over `rover` and `base` sees: the pass and the index of each
+/// call, and whether each call had a solution. `stop` is the call that gives `Break`.
+fn observe(
+    rover: &[f64],
+    method: PostMethod,
+    direction: Direction,
+    stop: Option<usize>,
+) -> (Vec<(PostPass, usize, bool)>, PostSolution) {
+    let rover = epochs(rover);
+    let base = epochs(&BASE);
+    let navigation = Navigation::new(Vec::new(), None);
+    let mut options = PostOptions::new(method);
+    options.direction = direction;
+    let input = PostInput::relative(
+        &rover,
+        &base,
+        EcefPosition::from_raw([6_378_137.0, 0.0, 0.0]),
+        &navigation,
+    );
+    let mut calls = Vec::new();
+    let result = process(&input, &options, &mut |step| {
+        calls.push((step.pass, step.index, step.solution.is_ok()));
+        assert_eq!(
+            step.rtk.is_some(),
+            matches!(options.method, PostMethod::Relative(_))
+        );
+        if stop == Some(calls.len()) {
+            ControlFlow::Break(())
+        } else {
+            ControlFlow::Continue(())
+        }
+    })
+    .expect("options");
+    (calls, result)
+}
+
+fn relative() -> PostMethod {
+    PostMethod::Relative(RtkOptions::default())
+}
+
+const ROVER: [f64; 4] = [0.0, 30.0, 60.0, 90.0];
+
+#[test]
+fn the_observer_sees_each_epoch_once_in_the_order_of_the_pass() {
+    for (direction, pass, order) in [
+        (Direction::Forward, PostPass::Forward, [0, 1, 2, 3]),
+        (Direction::Backward, PostPass::Backward, [3, 2, 1, 0]),
+    ] {
+        let (calls, result) = observe(&ROVER, relative(), direction, None);
+        assert_eq!(calls, order.map(|index| (pass, index, false)));
+        assert!(result.solutions.is_empty() && !result.stopped);
+    }
+}
+
+#[test]
+fn a_break_stops_the_run() {
+    let (calls, result) = observe(&ROVER, relative(), Direction::Backward, Some(2));
+    assert_eq!(calls.len(), 2);
+    assert!(result.stopped);
+}
+
+/// A single point run takes the epochs forward also when the options say backward.
+#[test]
+fn a_single_run_is_always_forward() {
+    let method = PostMethod::Single(SppOptions::default());
+    let (calls, _) = observe(&ROVER, method, Direction::Backward, None);
+    assert_eq!(calls, [0, 1, 2, 3].map(|i| (PostPass::Forward, i, false)));
+}
+
+#[test]
+fn epochs_out_of_order_end_without_a_panic() {
+    let shuffled = [90.0, 0.0, 60.0, 30.0];
+    for interpolate in [false, true] {
+        for backward in [false, true] {
+            assert_eq!(
+                pairs(&shuffled, &shuffled, interpolate, backward).len(),
+                shuffled.len()
+            );
+        }
+    }
+    for direction in [Direction::Forward, Direction::Backward] {
+        let (calls, _) = observe(&shuffled, relative(), direction, None);
+        assert_eq!(calls.len(), shuffled.len());
+    }
+}
+
+#[test]
+fn options_that_the_engine_refuses_stop_the_run() {
+    let mut options = RtkOptions::default();
+    options.frequencies = 0;
+    let navigation = Navigation::new(Vec::new(), None);
+    let result = process(
+        &PostInput::single(&[], &navigation),
+        &PostOptions::new(PostMethod::Relative(options)),
+        &mut |_| ControlFlow::Continue(()),
+    );
+    assert_eq!(result, Err(Error::InvalidOptions));
 }
