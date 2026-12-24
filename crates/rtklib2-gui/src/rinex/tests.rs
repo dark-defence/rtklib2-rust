@@ -132,3 +132,136 @@ fn message(result: Result<Made, Failure>) -> String {
         other => panic!("no message: {other:?}"),
     }
 }
+
+/// A written file with the program field of the stored files.
+fn as_c_program(text: &str) -> String {
+    let ours = format!("rtklib2 {}", env!("CARGO_PKG_VERSION"));
+    let ours = format!("{ours:<PROGRAM_WIDTH$}");
+    let c = format!("{:<PROGRAM_WIDTH$}", "CONVBIN EX 2.5.1");
+    text.split_inclusive('\n')
+        .map(|line| {
+            if convbin::is_program_line(line) {
+                assert_eq!(line.get(..PROGRAM_WIDTH), Some(ours.as_str()));
+                line.replacen(&ours, &c, 1)
+            } else {
+                line.to_owned()
+            }
+        })
+        .collect()
+}
+
+/// The stored C file with the input line of a recording of this name.
+fn stored(reference: &str) -> String {
+    convbin::with_input_comments(&convbin::stored_text(reference), &[LOG])
+}
+
+fn assert_obs(folder: &Temp, reference: &str) {
+    let written = as_c_program(&folder.text("ubx_20080526.obs"));
+    assert_eq!(
+        convbin::obs_file_difference(&written, &stored(reference)),
+        None
+    );
+}
+
+fn assert_nav(folder: &Temp, name: &str, reference: &str) {
+    let written = as_c_program(&folder.text(name));
+    assert_eq!(
+        convbin::nav_file_difference(&written, &stored(reference)),
+        None,
+        "{name}"
+    );
+}
+
+fn assert_sbas_log(folder: &Temp) {
+    let written = folder.text("ubx_20080526.sbs");
+    let c = convbin::stored_text("ubx_20080526.sbs");
+    assert_eq!(convbin::log_difference(&written, &c), None);
+}
+
+/// The files of version 3.04 are those of the runs u1 and u5.
+fn assert_files_304(folder: &Temp) {
+    assert_obs(folder, "ubx_20080526_304.obs");
+    assert_nav(folder, "ubx_20080526.nav", "ubx_20080526_304.nav");
+    assert_sbas_log(folder);
+}
+
+/// The name and the count of each row.
+fn counts(made: &Made) -> Vec<(&str, Count)> {
+    made.rows
+        .iter()
+        .map(|row| (row.name.as_str(), row.count))
+        .collect()
+}
+
+/// The first and the last time of the status lines of the runs u1, u5 and u6.
+const SPAN: &str = "2008-05-26, 05:59:25 to 06:03:26 GPST";
+
+fn span_text(made: &Made) -> String {
+    let (first, last) = made.span.expect("a span");
+    text::span(first, last)
+}
+
+/// M1 and M10: version 3.04. The counts are those of the status lines of the runs u1
+/// (`O=242 N=22`) and u5 (`S=482`).
+#[test]
+fn m1_version_304_equals_the_stored_files() {
+    let (folder, plan) = with_log("m1", Choices::default());
+    let made = made(&plan);
+    assert_files_304(&folder);
+    assert_eq!(
+        counts(&made),
+        [
+            ("ubx_20080526.obs", Count::Records(242)),
+            ("ubx_20080526.nav", Count::Records(22)),
+            ("ubx_20080526.sbs", Count::Records(482)),
+        ]
+    );
+    assert_eq!(span_text(&made), SPAN);
+    assert_eq!((made.time_marks, made.left.len()), (0, 0));
+    assert_eq!(
+        folder.names(),
+        [
+            "ubx_20080526.nav",
+            "ubx_20080526.obs",
+            "ubx_20080526.sbs",
+            LOG
+        ]
+    );
+}
+
+/// M2 and M10: version 2.11. The counts are those of the status line of the run u6
+/// (`O=242 N=18 H=4 S=482`).
+#[test]
+fn m2_version_211_equals_the_stored_files() {
+    let (folder, plan) = with_log("m2", version(Version::V211));
+    let made = made(&plan);
+    assert_obs(&folder, "ubx_20080526_211.obs");
+    assert_nav(&folder, "ubx_20080526.nav", "ubx_20080526_211.nav");
+    assert_nav(&folder, "ubx_20080526.hnav", "ubx_20080526_211.hnav");
+    assert_sbas_log(&folder);
+    assert_eq!(
+        counts(&made),
+        [
+            ("ubx_20080526.obs", Count::Records(242)),
+            ("ubx_20080526.nav", Count::Records(18)),
+            ("ubx_20080526.gnav", Count::NoData),
+            ("ubx_20080526.hnav", Count::Records(4)),
+            ("ubx_20080526.qnav", Count::NoData),
+            ("ubx_20080526.lnav", Count::NoData),
+            ("ubx_20080526.cnav", Count::NoData),
+            ("ubx_20080526.inav", Count::NoData),
+            ("ubx_20080526.sbs", Count::Records(482)),
+        ]
+    );
+    assert_eq!(span_text(&made), SPAN);
+    assert_eq!(
+        folder.names(),
+        [
+            "ubx_20080526.hnav",
+            "ubx_20080526.nav",
+            "ubx_20080526.obs",
+            "ubx_20080526.sbs",
+            LOG
+        ]
+    );
+}
