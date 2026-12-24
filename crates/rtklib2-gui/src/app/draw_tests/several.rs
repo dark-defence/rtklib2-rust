@@ -1265,3 +1265,5 @@ fn events_that_still_wait_ask_for_a_frame_at_once() {
     // The sender goes first: the end of a connection reads until its channel closes.
     drop(events);
 }
+
+mod dialogs;
