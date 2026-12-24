@@ -197,6 +197,32 @@ pub(crate) fn field_text(field: &[u8]) -> String {
     String::from_utf8_lossy(field.get(..end).unwrap_or_default()).into_owned()
 }
 
+/// The most bytes that [`read_file_type`] keeps of the first line.
+const FIRST_LINE_LIMIT: usize = 1024;
+
+/// The file type letter (`O`, `N`, `G`, ...) of a RINEX file, from its first line
+/// `RINEX VERSION / TYPE`. `None` when the first line is not that line, or there is none.
+/// It reads the first line only and keeps at most 1024 bytes of it.
+///
+/// # Errors
+///
+/// The error of the reader.
+///
+/// ```
+/// use rtklib2_formats::rinex::read_file_type;
+///
+/// let line = format!("{:<60}RINEX VERSION / TYPE\n", "     3.04           OBSERVATION DATA");
+/// assert_eq!(read_file_type(line.as_bytes())?, Some('O'));
+/// assert_eq!(read_file_type("text\n".as_bytes())?, None);
+/// # Ok::<(), std::io::Error>(())
+/// ```
+pub fn read_file_type<R: std::io::BufRead>(reader: R) -> std::io::Result<Option<char>> {
+    let mut line = Vec::new();
+    let read = Lines::new(reader).read_bounded(&mut line, FIRST_LINE_LIMIT)?;
+    let version = read.is_some() && label_has(header_label(&line), "RINEX VERSION / TYPE");
+    Ok(version.then(|| char::from(file_type_letter(&line))))
+}
+
 /// The file type letter of the line `RINEX VERSION / TYPE` (column 20): a blank for a
 /// short line.
 pub(crate) fn file_type_letter(line: &[u8]) -> u8 {
