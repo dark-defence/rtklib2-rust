@@ -2,7 +2,11 @@
 //! A file has a box for each of its groups and tracks; a file of one group has one for
 //! each kind of shape instead. No type here has `Debug`: names are content of the file.
 
-use crate::map::shapes::Prepared;
+use eframe::egui;
+
+use super::{MARK_RADIUS, RowChange, RowLook, box_and_mark, name_line, row_menu};
+use crate::map::shapes::{Colours, Prepared};
+use crate::open::OpenKml;
 use crate::solution_file::grouped;
 
 #[cfg(test)]
@@ -147,4 +151,136 @@ fn group_rows(prepared: &Prepared, boxes: &[bool]) -> Vec<KmlRow> {
         rows.push(rest_row(Icon::Folder, rest, boxes, "folder"));
     }
     rows
+}
+
+/// What the user did with the rows of a file.
+pub(crate) enum Chosen {
+    /// What a menu or the box of the file asks for.
+    File(RowChange),
+    /// The box of a row below the name: its boxes and the new state.
+    Boxes(Vec<usize>, bool),
+    /// Show the shapes of the row at this place on the view Map.
+    GoTo(usize),
+}
+
+/// Draws the rows of the file `open`: its name with box and menu, a row for each thing
+/// that has a box, then what there is to say about the file.
+pub(super) fn show(
+    ui: &mut egui::Ui,
+    open: &OpenKml,
+    boxes: &[bool],
+    look: &RowLook,
+) -> Option<Chosen> {
+    let mut chosen = head_row(ui, open.name(), look).map(Chosen::File);
+    for (at, row) in rows(open.prepared(), boxes).into_iter().enumerate() {
+        let made = ui.push_id(at, |ui| sub_row(ui, open.name(), at, &row, boxes, look.on));
+        chosen = made.inner.or(chosen);
+    }
+    for note in &open.prepared().notes {
+        let text = egui::RichText::new(note).small().weak();
+        ui.add(egui::Label::new(text).selectable(false));
+    }
+    chosen
+}
+
+fn head_row(ui: &mut egui::Ui, name: &str, look: &RowLook) -> Option<RowChange> {
+    let mut change = None;
+    let response = ui
+        .horizontal(|ui| {
+            box_and_mark(ui, name, look, &mut change);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                change = row_menu(ui, name, look).or(change);
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    name_line(ui, name, !look.on);
+                });
+            });
+        })
+        .response;
+    let response = response.interact(egui::Sense::click());
+    if response.double_clicked() && look.on && look.has_point {
+        change = Some(RowChange::GoTo);
+    }
+    change
+}
+
+/// The row at the place `at` below the name of `file`.
+fn sub_row(
+    ui: &mut egui::Ui,
+    file: &str,
+    at: usize,
+    row: &KmlRow,
+    boxes: &[bool],
+    file_on: bool,
+) -> Option<Chosen> {
+    let mut chosen = None;
+    let on = row.boxes.iter().any(|&one| boxes[one]);
+    let shown = on && file_on;
+    let response = ui
+        .horizontal(|ui| {
+            ui.add_space(ui.spacing().indent);
+            let mut ticked = on;
+            let tick = ui.add(egui::Checkbox::without_text(&mut ticked));
+            if tick.changed() {
+                chosen = Some(Chosen::Boxes(row.boxes.clone(), ticked));
+            }
+            let spoken = format!("Show {} of {file}", row.name);
+            tick.widget_info(|| {
+                egui::WidgetInfo::selected(egui::Role::CheckBox, true, ticked, &spoken)
+            });
+            paint_icon(ui, row.icon);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if !row.count.is_empty() {
+                    let count = egui::RichText::new(&row.count).small().weak();
+                    ui.add(egui::Label::new(count).selectable(false));
+                }
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    name_line(ui, &row.name, !shown);
+                });
+            });
+        })
+        .response;
+    let response = response.interact(egui::Sense::click());
+    if response.double_clicked() && shown {
+        chosen = Some(Chosen::GoTo(at));
+    }
+    chosen
+}
+
+/// Draws the shape of a row in the colour of the program.
+fn paint_icon(ui: &mut egui::Ui, icon: Icon) {
+    let size = egui::Vec2::splat(2.0 * MARK_RADIUS);
+    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+    let color = Colours::of(ui.visuals().dark_mode).own;
+    let stroke = egui::Stroke::new(1.5, color);
+    let at = |&(x, y): &(f32, f32)| rect.min + egui::vec2(x, y) * rect.size();
+    let line = |points: &[(f32, f32)]| egui::Shape::line(points.iter().map(at).collect(), stroke);
+    let painter = ui.painter();
+    match icon {
+        Icon::Place => {
+            painter.circle_filled(rect.center(), 0.7 * MARK_RADIUS, color);
+        }
+        Icon::Route => {
+            painter.add(line(&[(0.0, 0.8), (0.35, 0.55)]));
+            painter.add(line(&[(0.65, 0.45), (1.0, 0.2)]));
+        }
+        Icon::Area => {
+            let corners = [(0.1, 0.2), (0.9, 0.2), (0.9, 0.8), (0.1, 0.8), (0.1, 0.2)];
+            painter.add(line(&corners));
+        }
+        Icon::Folder => {
+            let corners = [
+                (0.0, 0.9),
+                (0.0, 0.1),
+                (0.4, 0.1),
+                (0.55, 0.3),
+                (1.0, 0.3),
+                (1.0, 0.9),
+                (0.0, 0.9),
+            ];
+            painter.add(line(&corners));
+        }
+        Icon::Track => {
+            painter.add(line(&[(0.0, 0.9), (0.3, 0.3), (0.6, 0.7), (1.0, 0.1)]));
+        }
+    }
 }

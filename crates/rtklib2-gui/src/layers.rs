@@ -10,9 +10,10 @@ use std::time::{Duration, Instant};
 use eframe::egui;
 use rtklib2_core::coord::{EcefPosition, ecef_to_geodetic};
 
+use self::kml_rows::Chosen;
 use crate::compare::horizontal_95;
 use crate::live_spp::{SppModel, SppState};
-use crate::open::{Files, OpenFile, Row};
+use crate::open::{Files, OpenFile, OpenKml, Row};
 use crate::panels::distance_text;
 use crate::panels::plots::PlotFile;
 use crate::position::{Names, PositionState, States};
@@ -525,6 +526,9 @@ struct RowState {
 pub(crate) enum LayerAction {
     /// Show the track on the view Map.
     GoTo(TrackOrigin),
+    /// Show shapes of the KML file with this number on the view Map: those of the row at
+    /// this place below its name, or all that are on.
+    GoToKml(u64, Option<usize>),
     /// Start the calculation of rtklib2, as its box in the view of rtklib2 does.
     StartCalculation,
     /// Put [`place_to_copy`] of the track on the clipboard.
@@ -570,6 +574,8 @@ pub(crate) struct LayerList {
     calculated: Vec<TrackOrigin>,
     /// Two rows for each receiver, and one for each file of the list.
     rows: Vec<(TrackOrigin, RowState)>,
+    /// The boxes of each open KML file, as [`kml_rows::start_boxes`] lays them out.
+    kml: BTreeMap<u64, Vec<bool>>,
     /// The receivers whose rows are on the screen, so their looks are taken.
     listed: BTreeSet<ReceiverId>,
     /// The states of the two positions of each receiver in this frame.
@@ -585,6 +591,7 @@ impl Default for LayerList {
             #[cfg(test)]
             calculated: Vec::new(),
             rows: Vec::new(),
+            kml: BTreeMap::new(),
             listed: BTreeSet::new(),
             states: BTreeMap::new(),
         };
@@ -671,6 +678,11 @@ impl LayerList {
             TrackOrigin::File(number) => numbers.contains(&number),
             _ => true,
         });
+        self.kml.retain(|number, _| numbers.contains(number));
+        for open in files.kml_files() {
+            let boxes = || kml_rows::start_boxes(open.prepared());
+            self.kml.entry(open.number()).or_insert_with(boxes);
+        }
         for number in numbers {
             let origin = TrackOrigin::File(number);
             if self.state(origin).is_none() {
@@ -1003,7 +1015,14 @@ impl LayerList {
                 // only hides: the calculation goes on.
                 return (on && off).then_some(LayerAction::StartCalculation);
             }
-            RowChange::GoTo => return Some(LayerAction::GoTo(origin)),
+            RowChange::GoTo => {
+                return Some(match origin {
+                    TrackOrigin::File(number) if self.kml.contains_key(&number) => {
+                        LayerAction::GoToKml(number, None)
+                    }
+                    _ => LayerAction::GoTo(origin),
+                });
+            }
             RowChange::Copy => return Some(LayerAction::Copy(origin)),
             RowChange::Colour(slot) => {
                 // A look that is in use changes places with the first row that has it.
@@ -1071,6 +1090,7 @@ impl LayerList {
             off,
             has_point: false,
             file: false,
+            kml: false,
             first: place == Some(0),
             last: place.is_some_and(|place| place + 1 == group.len()),
         })
@@ -1149,7 +1169,14 @@ impl LayerList {
                 continue;
             };
             look.file = true;
-            let chosen = ui.push_id(origin, |ui| file_row(ui, files, number, &mut look));
+            let chosen = ui.push_id(origin, |ui| match files.kml_file(number) {
+                Some(open) => {
+                    let (chosen, action) = self.kml_rows(ui, open, &mut look);
+                    asked = action.or(asked);
+                    chosen
+                }
+                None => file_row(ui, files, number, &mut look),
+            });
             if let Some(chosen) = chosen.inner {
                 change = Some((origin, chosen));
             }
@@ -1158,6 +1185,33 @@ impl LayerList {
             asked = self.apply(origin, chosen, false).or(asked);
         }
         asked
+    }
+}
+
+impl LayerList {
+    /// Draws the rows of a KML file and does what its boxes ask. Returns what is left
+    /// for the list: a change of the file, and a place to show.
+    fn kml_rows(
+        &mut self,
+        ui: &mut egui::Ui,
+        open: &OpenKml,
+        look: &mut RowLook,
+    ) -> (Option<RowChange>, Option<LayerAction>) {
+        let number = open.number();
+        let Some(boxes) = self.kml.get_mut(&number) else {
+            return (None, None);
+        };
+        look.kml = true;
+        look.has_point = boxes.contains(&true);
+        match kml_rows::show(ui, open, boxes, look) {
+            Some(Chosen::File(change)) => (Some(change), None),
+            Some(Chosen::Boxes(which, on)) => {
+                which.into_iter().for_each(|at| boxes[at] = on);
+                (None, None)
+            }
+            Some(Chosen::GoTo(row)) => (None, Some(LayerAction::GoToKml(number, Some(row)))),
+            None => (None, None),
+        }
     }
 }
 
@@ -1259,7 +1313,7 @@ fn file_row(
             })
             .inner
         }
-        // Its rows are not drawn yet.
+        // The list draws these rows itself.
         Row::Kml(_) => None,
         Row::Failed { name, text, .. } => {
             name_line(ui, name, false);
@@ -1336,6 +1390,8 @@ struct RowLook {
     off: bool,
     /// The row of a file.
     file: bool,
+    /// The row of a KML file: it has no mark and no colour of its own.
+    kml: bool,
     first: bool,
     last: bool,
 }
@@ -1361,6 +1417,9 @@ fn box_and_mark(ui: &mut egui::Ui, name: &str, look: &RowLook, change: &mut Opti
     };
     let spoken = format!("Show {name}");
     tick.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, on, &spoken));
+    if look.kml {
+        return;
+    }
     let size = egui::Vec2::splat(2.0 * MARK_RADIUS);
     let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
     paint_mark(
@@ -1417,7 +1476,7 @@ fn row_menu(ui: &mut egui::Ui, name: &str, look: &RowLook) -> Option<RowChange> 
             clicked
         };
         let go_to = ui.add_enabled(look.on && look.has_point, egui::Button::new("Go to"));
-        let go_to = if look.file && !look.has_point {
+        let go_to = if look.file && !look.kml && !look.has_point {
             go_to.on_disabled_hover_text(NO_PLACE_HOVER)
         } else {
             go_to
@@ -1429,14 +1488,16 @@ fn row_menu(ui: &mut egui::Ui, name: &str, look: &RowLook) -> Option<RowChange> 
         if !look.file && item(ui, look.has_point && !look.off, "Copy latitude, longitude") {
             change = Some(RowChange::Copy);
         }
-        ui.menu_button("Colour", |ui| {
-            for (slot, choice) in SLOTS.iter().enumerate() {
-                if ui.radio(Some(slot) == look.slot, choice.name).clicked() {
-                    change = Some(RowChange::Colour(slot));
-                    ui.close();
+        if !look.kml {
+            ui.menu_button("Colour", |ui| {
+                for (slot, choice) in SLOTS.iter().enumerate() {
+                    if ui.radio(Some(slot) == look.slot, choice.name).clicked() {
+                        change = Some(RowChange::Colour(slot));
+                        ui.close();
+                    }
                 }
-            }
-        });
+            });
+        }
         if item(ui, !look.first, "Move up") {
             change = Some(RowChange::Up);
         }

@@ -472,6 +472,7 @@ impl App {
                 self.view = View::Map;
                 self.map.go_to(origin);
             }
+            Some(LayerAction::GoToKml(..)) => {}
             Some(LayerAction::Remove(number)) => self.files.stop(number),
             Some(LayerAction::OpenFiles) => self.dialog_wish = true,
             // A row of a file starts no calculation and copies no place.
@@ -726,7 +727,7 @@ impl App {
             }
             LayerAction::StartCalculation => self.receivers.start_calculation(id),
             LayerAction::Copy(origin) => self.copy_place(ctx, origin),
-            LayerAction::Remove(_) | LayerAction::OpenFiles => {}
+            LayerAction::GoToKml(..) | LayerAction::Remove(_) | LayerAction::OpenFiles => {}
         }
     }
 
