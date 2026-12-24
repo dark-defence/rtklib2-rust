@@ -1,3 +1,6 @@
+// Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu.
+// BSD 2-Clause license, see LICENSE.
+
 //! IPv4 UDP streams. Input takes one datagram from any sender per read.
 //!
 //! Use a buffer large enough for each packet. A short buffer keeps native

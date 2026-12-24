@@ -1,3 +1,6 @@
+// Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu.
+// BSD 2-Clause license, see LICENSE.
+
 //! The command `str2str`: relays one input to up to four outputs, with per-output
 //! UBX/RTCM 3 conversion to RTCM 3, as the program `str2str` of RTKLIB-EX does.
 //!

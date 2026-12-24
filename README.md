@@ -446,6 +446,9 @@ Tomoji Takasu. The fork RTKLIB-EX comes from the RTKLIB branch `rtklib_2.4.3`
 Many thanks to Tomoji Takasu for writing RTKLIB and for sharing it with the GNSS
 community as open source. This project would not exist without that work.
 
+Two C files that rtklib2 ports, the ones of the u-blox and navigation message decoders,
+also name T. Suzuki: Copyright (C) 2014 by T.SUZUKI. Many thanks to T. Suzuki too.
+
 Many thanks also to rtklibexplorer and to the contributors of RTKLIB-EX for
 their work on the fork.
 
@@ -454,3 +457,5 @@ their work on the fork.
 This project is under the BSD 2-Clause License. See the file `LICENSE`.
 RTKLIB and RTKLIB-EX are also distributed under the BSD 2-Clause License,
 Copyright (c) 2007-2020, T. Takasu.
+Two of their C files that rtklib2 ports also carry this notice:
+Copyright (C) 2014 by T.SUZUKI.

@@ -1,4 +1,5 @@
-// Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu. BSD 2-Clause license, see LICENSE.
+// Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu.
+// Copyright (C) 2014 by T.SUZUKI. BSD 2-Clause license, see LICENSE.
 
 //! The UBX frame: build, checksum, split a byte stream into frames, read and write
 //! payload fields.

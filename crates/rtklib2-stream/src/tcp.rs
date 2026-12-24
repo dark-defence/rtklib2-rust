@@ -1,3 +1,6 @@
+// Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu.
+// BSD 2-Clause license, see LICENSE.
+
 //! The TCP server stream and the TCP client stream.
 //!
 //! [`TcpServerStream`] listens on one address and keeps at most 32 clients (RTKLIB-EX
