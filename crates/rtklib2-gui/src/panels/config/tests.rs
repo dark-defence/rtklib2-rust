@@ -643,8 +643,10 @@ fn the_words_of_the_second_rank_have_a_contrast_of_4_5_in_both_themes() {
             visuals.window_fill,
             over(card_fill(&visuals)),
         ] {
-            let ratio = contrast(quiet(&visuals), back);
-            assert!(ratio >= 4.5, "{theme:?}: {ratio} on {back:?}");
+            for color in [quiet(&visuals), link_color(&visuals)] {
+                let ratio = contrast(color, back);
+                assert!(ratio >= 4.5, "{theme:?}: {ratio} on {back:?}");
+            }
         }
         let accent = contrast(visuals.selection.stroke.color, visuals.selection.bg_fill);
         assert!(accent >= 4.5, "{theme:?}: {accent} on the accent");
@@ -698,5 +700,190 @@ fn the_write_that_is_off_shows_its_reason_under_the_pointer() {
         }
         assert!(shown, "{reason}");
         screen.frame(&mut model, vec![egui::Event::PointerGone]);
+    }
+}
+
+/// The fixture in RAM; Flash holds another kind of movement and another rate.
+fn lost_model() -> (ConfigModel, TagIssuer) {
+    crate::config_model::tests::loaded_with(|layer| match layer {
+        Layer::Ram => crate::config_model::tests::ram_fixture(),
+        Layer::Flash => vec![
+            (keys::NAVSPG_DYNMODEL.id, raw(&keys::NAVSPG_DYNMODEL, 0)),
+            (keys::RATE_MEAS.id, raw(&keys::RATE_MEAS, 200)),
+        ],
+        _ => Vec::new(),
+    })
+}
+
+#[test]
+fn the_typed_search_filters_and_shows_the_name_of_the_key() {
+    let screen = Screen::new(TALL);
+    let (mut model, _) = read_model();
+    screen.click(&mut model, search::SEARCH_NAME);
+    screen.frame(&mut model, vec![egui::Event::Text("sbas".to_owned())]);
+    let drawn = screen.settle(&mut model);
+    assert_eq!(model.search(), "sbas");
+    for text in [
+        "1 of 9",
+        "1 of 12",
+        "SBAS L1 C/A",
+        "CFG-SIGNAL-SBAS_ENA",
+        "CFG-SIGNAL-SBAS_L1CA_ENA",
+    ] {
+        assert!(drawn.has(text), "{text}");
+    }
+    // The card, the other groups and the other rows are left out.
+    for text in ["Measurement rate", "Position calculation", "Receiver type"] {
+        assert!(!drawn.has(text), "{text}");
+    }
+    assert!(drawn.node(search::SEARCH_NAME).is_some());
+    assert!(drawn.node("SBAS L1 C/A").is_some());
+}
+
+#[test]
+fn a_search_with_no_hit_says_so_and_clears() {
+    let screen = Screen::new(TALL);
+    let (mut model, _) = read_model();
+    model.set_search("zzz".to_owned());
+    let drawn = screen.settle(&mut model);
+    assert!(drawn.has("No setting has \"zzz\" in its name or text."));
+    assert!(!drawn.has("Everyday settings"));
+    let drawn = screen.click(&mut model, "Clear the search");
+    assert!(model.search().is_empty());
+    assert!(drawn.has("Everyday settings"));
+}
+
+#[test]
+fn escape_clears_the_search_after_a_dialog_and_a_list() {
+    let screen = Screen::new(SCREEN);
+    let (mut model, _) = read_model();
+    model.set_search("rate".to_owned());
+    model.ask_reset(ResetKind::Restart);
+    screen.settle(&mut model);
+    screen.key(&mut model, egui::Key::Escape);
+    assert!(model.confirm().is_none());
+    assert_eq!(model.search(), "rate");
+    screen.click(&mut model, "1 per second");
+    screen.key(&mut model, egui::Key::Escape);
+    assert_eq!(model.search(), "rate");
+    screen.key(&mut model, egui::Key::Escape);
+    assert_eq!(model.search(), "");
+}
+
+#[test]
+fn show_lists_the_lost_settings_and_show_all_brings_the_others_back() {
+    let screen = Screen::new(TALL);
+    let (mut model, _) = lost_model();
+    let drawn = screen.settle(&mut model);
+    assert!(drawn.has("2 settings are lost at power off"));
+    assert!(drawn.has(KEEP_BUTTON));
+    assert!(!drawn.has("Undo all"));
+    let drawn = screen.click(&mut model, "Show");
+    assert!(model.only());
+    assert!(drawn.has("2 of 9"));
+    assert!(drawn.has("Measurement rate") && drawn.has("Kind of movement"));
+    assert!(!drawn.has("Lowest satellite angle") && !drawn.has("Position calculation"));
+    let drawn = screen.click(&mut model, "Show all");
+    assert!(drawn.has("Lowest satellite angle"));
+}
+
+#[test]
+fn keep_for_good_in_the_bar_asks_and_writes_at_the_ok() {
+    let screen = Screen::new(SCREEN);
+    let (mut model, _) = lost_model();
+    let drawn = screen.click(&mut model, KEEP_BUTTON);
+    for text in [
+        "Keep these settings for good?",
+        "else 5 per second after power off",
+        "Keep 2 settings",
+    ] {
+        assert!(drawn.has(text), "{text}");
+    }
+    assert_eq!(drawn.focused_name(), Some("Cancel"));
+    assert_eq!(drawn.button, None);
+    assert!(!model.busy());
+}
+
+#[test]
+fn keep_for_good_in_the_details_keeps_that_setting() {
+    let screen = Screen::new(TALL);
+    let (mut model, _) = lost_model();
+    model.toggle_details(keys::NAVSPG_DYNMODEL.id);
+    let drawn = screen.settle(&mut model);
+    // The button of the details stands above that of the bar.
+    let places = drawn.texts.iter().filter(|(text, ..)| text == KEEP_BUTTON);
+    let places: Vec<egui::Pos2> = places.map(|(_, rect, _)| rect.center()).collect();
+    assert_eq!(places.len(), 2);
+    let place = if places[0].y < places[1].y {
+        places[0]
+    } else {
+        places[1]
+    };
+    screen.click_at(&mut model, place);
+    let drawn = screen.settle(&mut model);
+    assert!(drawn.has("Keep 1 setting"));
+}
+
+#[test]
+fn the_factory_dialog_shows_its_boxes_and_counts() {
+    let screen = Screen::new(SCREEN);
+    let (mut model, _) = lost_model();
+    model.ask_defaults();
+    let drawn = screen.settle(&mut model);
+    let flash = "Delete the settings kept for good: 2";
+    for text in [
+        flash,
+        "Delete the settings kept by the backup battery: nothing stored",
+        "These settings get their factory value at the next restart:",
+        "now 1 per second",
+        "The base point stays in the receiver. This cannot be undone.",
+        "Delete 2 settings",
+    ] {
+        assert!(drawn.has(text), "{text}");
+    }
+    assert!(!drawn.has("base point too"));
+    let drawn = screen.click(&mut model, flash);
+    assert!(!model.confirm_ready());
+    assert!(drawn.has("Choose what to delete."));
+}
+
+#[test]
+fn a_group_that_the_receiver_lacks_is_one_closed_line() {
+    let screen = Screen::new(TALL);
+    let (mut model, _) = crate::config_model::tests::loaded_with(|layer| {
+        let mut items = crate::config_model::tests::ram_fixture();
+        let absent = [keys::ITFM_ENABLE.id, keys::TMODE_MODE.id];
+        items.retain(|(id, _)| layer == Layer::Ram && !absent.contains(id));
+        items
+    });
+    let drawn = screen.settle(&mut model);
+    assert!(drawn.has("Interference watch"));
+    assert!(drawn.has("not in this receiver"));
+    assert!(drawn.has("This receiver cannot work as a base."));
+    let drawn = screen.click(&mut model, "Interference watch");
+    assert!(!drawn.has("Watch for interference"));
+}
+
+#[test]
+fn a_search_and_the_lost_line_fit_800_by_500() {
+    for theme in [egui::Theme::Dark, egui::Theme::Light] {
+        for scale in [1.0, 2.0] {
+            let mut screen = Screen::new(SMALL);
+            screen.scale = scale;
+            screen.ctx.set_theme(theme);
+            let (mut model, _) = lost_model();
+            model.set_search("measurement".to_owned());
+            let drawn = screen.settle(&mut model);
+            for (text, rect, clip) in &drawn.texts {
+                if rect.intersects(*clip) {
+                    let inside = rect.left() >= 0.0 && rect.right() <= SMALL.x + 0.5;
+                    assert!(inside, "{text} leaves the view: {rect:?}");
+                }
+            }
+            for part in ["Show", KEEP_BUTTON, "Write", "Read again"] {
+                let rect = drawn.rect_of(part).unwrap_or_else(|| panic!("no {part}"));
+                assert!(rect.bottom() <= SMALL.y, "{part}: {rect:?}");
+            }
+        }
     }
 }

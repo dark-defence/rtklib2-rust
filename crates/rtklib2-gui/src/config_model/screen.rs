@@ -4,12 +4,23 @@
 use rtklib2_formats::ubx::cfg::{KeyId, KeyInfo, Layer, RawValue, keys};
 
 use super::{Column, ConfigModel, Confirm, ItemState, Keep, info_of, screen_keys};
-use crate::config_text::{self, Group};
+use crate::config_text::{self, Entry, Group};
 use crate::session::ResetKind;
 
 /// Said when "With backup battery" cannot be chosen.
 pub(crate) const BBR_UNREADABLE_TEXT: &str =
     "The receiver does not show the values of its backup battery.";
+
+/// The place of `query` in `text`, without regard to case. The texts of the view and
+/// the u-blox names are ASCII.
+pub(crate) fn hit(text: &str, query: &str) -> Option<std::ops::Range<usize>> {
+    let query = query.trim().to_ascii_lowercase();
+    if query.is_empty() {
+        return None;
+    }
+    let start = text.to_ascii_lowercase().find(&query)?;
+    Some(start..start + query.len())
+}
 
 /// What stands beside a setting.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -35,12 +46,16 @@ pub(crate) struct Bar {
     pub(crate) wrong: bool,
     /// There are edits, so "Undo all", "Keep" and "Write" are of use.
     pub(crate) edits: bool,
+    /// The line says how many settings are lost at power off.
+    pub(crate) lost: bool,
 }
 
 /// The words of a dialog.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Dialog {
     pub(crate) title: String,
+    /// The line above the rows.
+    pub(crate) intro: Option<String>,
     /// Name, new value and old value.
     pub(crate) rows: Vec<[String; 3]>,
     pub(crate) points: Vec<&'static str>,
@@ -147,21 +162,23 @@ impl ConfigModel {
         }
     }
 
-    /// The number of settings that lose their value at power off. The messages to
-    /// this computer do not count: the program sets them at each Connect.
-    pub(crate) fn lost_count(&self) -> usize {
+    /// The settings that lose their value at power off, in the order of the key list.
+    /// The messages to this computer do not count: the program sets them at each
+    /// Connect.
+    pub(crate) fn lost_keys(&self) -> Vec<KeyId> {
         screen_keys()
             .into_iter()
-            .filter(|id| {
-                config_text::entry_of(*id).is_some_and(|entry| entry.group != Group::Messages)
-            })
-            .filter(|id| {
-                matches!(
-                    (self.after_power_off(*id), self.ram_value(*id)),
-                    (Some(later), Some(now)) if later != now
-                )
-            })
-            .count()
+            .filter(|id| self.is_lost(*id))
+            .collect()
+    }
+
+    /// True when the setting is one of [`ConfigModel::lost_keys`].
+    pub(crate) fn is_lost(&self, id: KeyId) -> bool {
+        config_text::entry_of(id).is_some_and(|entry| entry.group != Group::Messages)
+            && matches!(
+                (self.after_power_off(id), self.ram_value(id)),
+                (Some(later), Some(now)) if later != now
+            )
     }
 
     /// The number of fields that hold a wrong text.
@@ -198,6 +215,7 @@ impl ConfigModel {
     pub(crate) fn bar(&self) -> Bar {
         let wrong = self.wrong_count();
         let changes = self.changes().len() + wrong;
+        let mut lost = false;
         let text = if self.busy() {
             "Waiting for the receiver.".to_owned()
         } else if wrong > 0 {
@@ -207,7 +225,9 @@ impl ConfigModel {
         } else if let Some(count) = self.written_count() {
             format!("{} written and read back", many(count, "change"))
         } else {
-            match self.lost_count() {
+            let count = self.lost_keys().len();
+            lost = count > 0;
+            match count {
                 0 => "Nothing changed".to_owned(),
                 1 => "1 setting is lost at power off".to_owned(),
                 count => format!("{count} settings are lost at power off"),
@@ -217,6 +237,7 @@ impl ConfigModel {
             text,
             wrong: wrong > 0,
             edits: changes > 0,
+            lost,
         }
     }
 
@@ -318,7 +339,111 @@ impl ConfigModel {
         }
     }
 
+    // ---- search and "Show" ------------------------------------------------------
+
+    /// The typed search.
+    pub(crate) fn search(&self) -> &str {
+        &self.search
+    }
+
+    pub(crate) fn set_search(&mut self, search: String) {
+        self.search = search;
+    }
+
+    /// Only the changed settings are shown, or else only the lost ones.
+    pub(crate) fn only(&self) -> bool {
+        self.only
+    }
+
+    pub(crate) fn set_only(&mut self, only: bool) {
+        self.only = only;
+    }
+
+    /// True when a search or "Show" leaves settings out.
+    pub(crate) fn filtered(&self) -> bool {
+        self.only || !self.search.trim().is_empty()
+    }
+
+    /// "Show" ends when the bar has nothing that it could show.
+    pub(crate) fn end_empty_show(&mut self) {
+        let bar = self.bar();
+        self.only &= bar.edits || bar.lost;
+    }
+
+    /// True when the view shows the setting: the search is in its name, its help
+    /// line or its u-blox name, and "Show" lists it.
+    pub(crate) fn shows(&self, entry: &Entry) -> bool {
+        let query = self.search.trim();
+        let found = query.is_empty()
+            || [entry.name, entry.help, entry.key.name]
+                .iter()
+                .any(|text| hit(text, query).is_some());
+        let id = entry.key.id;
+        let listed = !self.only
+            || if self.bar().edits {
+                self.is_changed(id) || self.refused(id).is_some() && self.is_editable(id)
+            } else {
+                self.is_lost(id)
+            };
+        found && listed
+    }
+
     // ---- dialogs ----------------------------------------------------------------
+
+    /// The button "Keep for good...": asks to keep the values of now of the settings
+    /// that would be lost, or of `one` of them. It writes nothing itself.
+    pub(crate) fn ask_keep(&mut self, one: Option<KeyId>) {
+        if self.busy() {
+            return;
+        }
+        let mut lost = self.lost_keys();
+        lost.retain(|id| one.is_none_or(|one| one == *id));
+        let items: Vec<(KeyId, RawValue)> = lost
+            .into_iter()
+            .filter_map(|id| Some((id, self.ram_value(id)?)))
+            .collect();
+        if items.is_empty() {
+            return;
+        }
+        let also_bbr = self.bbr_readable();
+        self.confirm_without_bbr = !also_bbr;
+        self.open_dialog(Confirm::KeepForGood { also_bbr, items });
+    }
+
+    fn keep_dialog(&self, items: &[(KeyId, RawValue)]) -> Dialog {
+        let rows = items
+            .iter()
+            .filter_map(|(id, now)| Some((info_of(*id)?, *now)))
+            .map(|(info, now)| {
+                let later = self.after_power_off(info.id).unwrap_or(now);
+                [
+                    config_text::name_of(info.id),
+                    config_text::plain(&info, now),
+                    format!("else {} after power off", config_text::plain(&info, later)),
+                ]
+            })
+            .collect();
+        let mut lines = vec![
+            "The receiver keeps the values that it has now and starts with them after a restart."
+                .to_owned(),
+        ];
+        lines.extend(self.without_bbr_line());
+        Dialog {
+            title: "Keep these settings for good?".to_owned(),
+            intro: None,
+            rows,
+            points: Vec::new(),
+            lines,
+            ok: format!("Keep {}", config_text::settings_text(items.len())),
+        }
+    }
+
+    /// The line of a write for good that leaves the backup battery out.
+    fn without_bbr_line(&self) -> Option<String> {
+        self.confirm_without_bbr.then(|| {
+            format!("{BBR_UNREADABLE_TEXT} An older value there would win after a restart.")
+        })
+    }
 
     /// True once after a dialog was opened.
     pub(crate) fn take_fresh_dialog(&mut self) -> bool {
@@ -333,7 +458,8 @@ impl ConfigModel {
                 also_flash,
                 items,
             } => self.write_dialog(*also_bbr, *also_flash, items),
-            Confirm::Defaults { bbr, flash } => defaults_dialog(*bbr || *flash),
+            Confirm::Defaults { bbr, flash, lists } => self.factory_dialog(*bbr, *flash, lists),
+            Confirm::KeepForGood { items, .. } => self.keep_dialog(items),
             Confirm::Reset(kind) => reset_dialog(*kind),
         })
     }
@@ -369,11 +495,7 @@ impl ConfigModel {
             "Kept: until power off. After power off the receiver works as before."
         };
         let mut lines = vec![kept.to_owned()];
-        if self.confirm_without_bbr {
-            lines.push(format!(
-                "{BBR_UNREADABLE_TEXT} An older value there would win after a restart."
-            ));
-        }
+        lines.extend(self.without_bbr_line());
         let (title, points, ok) = if to_rover {
             (
                 "Change from base to rover?",
@@ -387,34 +509,12 @@ impl ConfigModel {
         };
         Dialog {
             title: title.to_owned(),
+            intro: None,
             rows,
             points,
             lines,
             ok: ok.to_owned(),
         }
-    }
-}
-
-/// The dialog of "Back to factory settings"; `chosen` when a layer is ticked.
-fn defaults_dialog(chosen: bool) -> Dialog {
-    let lines = if chosen {
-        let names: Vec<String> = screen_keys()
-            .into_iter()
-            .map(config_text::name_of)
-            .collect();
-        vec![
-            "These settings get their factory value at the next restart:".to_owned(),
-            format!("{}.", names.join(", ")),
-            "The base point stays in the receiver. This cannot be undone.".to_owned(),
-        ]
-    } else {
-        vec!["Choose what to delete. Nothing is deleted until you press Delete.".to_owned()]
-    };
-    Dialog {
-        title: "Back to factory settings?".to_owned(),
-        lines,
-        ok: "Delete".to_owned(),
-        ..Dialog::default()
     }
 }
 

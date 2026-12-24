@@ -423,6 +423,15 @@ pub(crate) enum Confirm {
         bbr: bool,
         /// Delete from Flash.
         flash: bool,
+        /// What each memory would lose.
+        lists: FactoryLists,
+    },
+    /// Keep for good the values of now that would be lost at power off.
+    KeepForGood {
+        /// Also BBR.
+        also_bbr: bool,
+        /// The items, in the order they go out.
+        items: Vec<(KeyId, RawValue)>,
     },
     /// A reset.
     Reset(ResetKind),
@@ -474,6 +483,14 @@ pub(crate) struct ConfigModel {
     /// The write jobs and items of the last press of Write.
     last_write: Option<(usize, usize)>,
     auto_read_done: bool,
+    /// Keys that the receiver refused to read one by one.
+    unknown: HashSet<KeyId>,
+    /// Columns that were read again without the unknown keys.
+    reread: [bool; 4],
+    /// The typed search of the view.
+    search: String,
+    /// Only changed or only lost settings are shown.
+    only: bool,
     note: String,
     restart_hint: bool,
 }
@@ -502,6 +519,8 @@ impl ConfigModel {
     pub(crate) fn press_read(&mut self, tags: &mut TagIssuer) -> Vec<(Tag, Request)> {
         self.auto_read_done = true;
         self.last_write = None;
+        self.unknown.clear();
+        self.reread = [false; 4];
         let mut requests = Vec::new();
         for layer in LAYERS {
             requests.extend(self.start_column_read(tags, layer, &screen_keys()));
@@ -521,25 +540,10 @@ impl ConfigModel {
         let Some(index) = column_index(layer) else {
             return Vec::new();
         };
-        let mut requests = Vec::new();
-        for chunk in read_keys.chunks(MAX_ITEMS) {
-            let tag = tags.issue();
-            self.jobs.insert(
-                tag,
-                Job::Read {
-                    layer,
-                    keys: chunk.to_vec(),
-                    purpose: ReadPurpose::Column,
-                },
-            );
-            requests.push((
-                tag,
-                Request::Read(ReadRequest {
-                    layer,
-                    keys: chunk.to_vec(),
-                }),
-            ));
-        }
+        let requests: Vec<(Tag, Request)> = read_keys
+            .chunks(MAX_ITEMS)
+            .map(|chunk| self.poll(tags, layer, chunk, ReadPurpose::Column))
+            .collect();
         self.columns[index] = Column::Waiting;
         self.builds.insert(
             index,
@@ -620,7 +624,8 @@ impl ConfigModel {
                 keys: asked,
                 purpose,
             } => {
-                self.on_read(layer, &asked, purpose, report);
+                follow_up = self.on_read(tags, layer, &asked, purpose, report);
+                follow_up.extend(self.reread_refused(tags));
                 "Checking what the receiver kept".to_owned()
             }
             Job::Write(index) => {
@@ -697,20 +702,23 @@ impl ConfigModel {
         Some(answer.items.iter().copied().collect())
     }
 
+    /// Takes the answer of a poll. Returns the polls that follow a refused one.
     fn on_read(
         &mut self,
+        tags: &mut TagIssuer,
         layer: Layer,
         asked: &[KeyId],
         purpose: ReadPurpose,
         report: &RequestReport,
-    ) {
+    ) -> Vec<(Tag, Request)> {
+        let mut requests = Vec::new();
         let Some(index) = column_index(layer) else {
-            return;
+            return requests;
         };
         match purpose {
             ReadPurpose::Column => {
                 let Some(mut build) = self.builds.remove(&index) else {
-                    return;
+                    return requests;
                 };
                 match (&report.outcome, Self::answered(report)) {
                     (RequestOutcome::NotSent(reason), _) => {
@@ -718,10 +726,14 @@ impl ConfigModel {
                     }
                     (_, Some(values)) => build.values.extend(values),
                     (RequestOutcome::Read(result), None) => {
-                        if result.outcome == AckOutcome::Rejected {
-                            build.rejected = true;
-                        } else {
+                        if result.outcome != AckOutcome::Rejected {
                             build.no_answer = true;
+                        } else if layer != Layer::Ram {
+                            build.rejected = true;
+                        } else if !build.no_answer && build.not_sent.is_none() {
+                            // The first poll without an answer ends the search.
+                            requests = self.split_refused(tags, asked);
+                            build.remaining += requests.len();
                         }
                     }
                     _ => build.no_answer = true,
@@ -765,7 +777,7 @@ impl ConfigModel {
                     }
                 }
                 let Some(job) = self.writes.get_mut(job_index) else {
-                    return;
+                    return requests;
                 };
                 job.readback_uncertain |= report.uncertain;
                 for (id, written) in &job.items {
@@ -781,6 +793,7 @@ impl ConfigModel {
                 }
             }
         }
+        requests
     }
 
     fn on_write_report(
@@ -847,7 +860,7 @@ impl ConfigModel {
                     self.note.push_str(UNCERTAIN_CLAUSE);
                 }
                 self.restart_hint = true;
-                self.start_column_read(tags, layer, &screen_keys())
+                self.start_column_read(tags, layer, &self.known_keys())
             }
             // A certain rejection is final. An uncertain one can be the late answer of an
             // earlier message, and no answer says nothing: the read of the layer decides.
@@ -857,7 +870,7 @@ impl ConfigModel {
             }
             RequestOutcome::Ack(AckOutcome::Rejected) => {
                 self.note = format!("The receiver refused to delete {kept}.{UNCERTAIN_CLAUSE}");
-                self.start_column_read(tags, layer, &screen_keys())
+                self.start_column_read(tags, layer, &self.known_keys())
             }
             RequestOutcome::NotSent(reason) => {
                 self.note = format!("Deleting {kept} was not sent: {reason}");
@@ -865,7 +878,7 @@ impl ConfigModel {
             }
             _ => {
                 self.note = format!("Deleting {kept}: no answer from the receiver");
-                self.start_column_read(tags, layer, &screen_keys())
+                self.start_column_read(tags, layer, &self.known_keys())
             }
         }
     }
@@ -1342,23 +1355,6 @@ impl ConfigModel {
         requests
     }
 
-    /// The button Back to defaults: opens the dialog with both layers off.
-    pub(crate) fn ask_defaults(&mut self) {
-        if !self.busy() {
-            self.open_dialog(Confirm::Defaults {
-                bbr: false,
-                flash: false,
-            });
-        }
-    }
-
-    /// The check boxes of the dialog Back to defaults.
-    pub(crate) fn set_defaults_layers(&mut self, bbr: bool, flash: bool) {
-        if let Some(Confirm::Defaults { .. }) = self.confirm {
-            self.confirm = Some(Confirm::Defaults { bbr, flash });
-        }
-    }
-
     /// The buttons Hot, Warm, Cold and Restart: open the confirm dialog. They build
     /// nothing.
     pub(crate) fn ask_reset(&mut self, kind: ResetKind) {
@@ -1394,7 +1390,7 @@ impl ConfigModel {
     /// defaults needs a layer.
     pub(crate) fn confirm_ready(&self) -> bool {
         match &self.confirm {
-            Some(Confirm::Defaults { bbr, flash }) => *bbr || *flash,
+            Some(Confirm::Defaults { bbr, flash, .. }) => *bbr || *flash,
             Some(_) => true,
             None => false,
         }
@@ -1415,9 +1411,15 @@ impl ConfigModel {
                 also_flash,
                 items,
             } => self.write_requests(tags, also_bbr, also_flash, items),
-            Confirm::Defaults { bbr, flash } => {
+            Confirm::KeepForGood { also_bbr, items } => {
+                self.write_requests(tags, also_bbr, true, items)
+            }
+            Confirm::Defaults { bbr, flash, lists } => {
                 let mut requests = Vec::new();
-                for (chosen, layer) in [(bbr, Layer::Bbr), (flash, Layer::Flash)] {
+                for (chosen, layer, keys) in [
+                    (bbr, Layer::Bbr, lists.bbr),
+                    (flash, Layer::Flash, lists.flash),
+                ] {
                     if !chosen {
                         continue;
                     }
@@ -1428,7 +1430,7 @@ impl ConfigModel {
                         Request::User(UserRequest::Delete {
                             bbr: layer == Layer::Bbr,
                             flash: layer == Layer::Flash,
-                            keys: screen_keys(),
+                            keys,
                         }),
                     ));
                 }
@@ -1451,9 +1453,12 @@ fn asks_first(id: KeyId) -> bool {
     id == keys::TMODE_MODE.id || !has_row(id)
 }
 
+mod factory;
+mod missing;
 mod screen;
 
-pub(crate) use screen::{BBR_UNREADABLE_TEXT, RowState};
+pub(crate) use factory::FactoryLists;
+pub(crate) use screen::{BBR_UNREADABLE_TEXT, RowState, hit};
 
 #[cfg(test)]
 pub(crate) mod tests;

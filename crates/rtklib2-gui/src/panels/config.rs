@@ -7,10 +7,11 @@
 use eframe::egui::{self, AtomExt as _};
 use rtklib2_formats::ubx::cfg::{KeyId, Layer, RawValue, keys};
 
-use crate::config_model::{ConfigModel, Confirm, Keep, LAYERS, Preset, RowState, group_rows};
+use crate::config_model::{ConfigModel, Keep, LAYERS, Preset, RowState, group_rows, hit};
 use crate::config_text::{self, Control, Entry, Group, KEEP_CHOICES};
 use crate::panels::keep_together;
 
+mod search;
 mod switch;
 
 #[cfg(all(test, debug_assertions))]
@@ -95,6 +96,17 @@ fn accent(visuals: &egui::Visuals, text: &str) -> egui::Button<'static> {
     egui::Button::new(text).fill(visuals.selection.bg_fill)
 }
 
+/// The colour of the links of this view. The link colour of egui has less than 4.5 to
+/// 1 against the light panel.
+fn link_color(visuals: &egui::Visuals) -> egui::Color32 {
+    visuals.selection.stroke.color
+}
+
+/// A link of this view.
+fn link(visuals: &egui::Visuals, text: &str) -> egui::Link {
+    egui::Link::new(egui::RichText::new(text).color(link_color(visuals)))
+}
+
 /// Why "Write" is off.
 fn write_reason(model: &ConfigModel, connected: bool) -> Option<&'static str> {
     if !connected {
@@ -109,6 +121,9 @@ fn write_reason(model: &ConfigModel, connected: bool) -> Option<&'static str> {
         None
     }
 }
+
+/// The button that keeps the values of now.
+const KEEP_BUTTON: &str = "Keep for good...";
 
 /// The button of the menu.
 const RESTART_MENU: &str = "Restart and reset";
@@ -139,6 +154,8 @@ pub(crate) fn show_for(
     name: Option<&str>,
 ) -> Option<ConfigButton> {
     let mut pressed = model.auto_read(connected).then_some(ConfigButton::Read);
+    search::escape(ui, model);
+    model.end_empty_show();
     top_line(ui, model, connected, &mut pressed);
     if !connected {
         ui.label(CONNECT_TEXT);
@@ -159,10 +176,7 @@ pub(crate) fn show_for(
             .auto_shrink(false)
             .show(ui, |ui| {
                 ui.set_max_width(ui.available_width().min(CONTENT_WIDTH));
-                card(ui, model, connected);
-                for group in Group::LISTED {
-                    show_group(ui, model, group, connected);
-                }
+                settings(ui, model, connected);
             });
     }
     if let Some(button) = show_dialog(ui, model, connected, name) {
@@ -171,7 +185,27 @@ pub(crate) fn show_for(
     pressed
 }
 
-/// "Read again" and the menu of restarts. The room left of them is for the search.
+/// The card and the groups, or the words that the search found nothing.
+fn settings(ui: &mut egui::Ui, model: &mut ConfigModel, connected: bool) {
+    let mut shown = false;
+    let card_entry = config_text::entry_of(keys::TMODE_MODE.id);
+    if card_entry.is_some_and(|entry| model.shows(entry)) {
+        card(ui, model, connected);
+        shown = true;
+    }
+    for group in Group::LISTED {
+        shown |= show_group(ui, model, group, connected);
+    }
+    if !shown && model.filtered() {
+        let query = model.search().trim();
+        ui.label(format!("No setting has \"{query}\" in its name or text."));
+        if ui.add(link(ui.visuals(), "Clear the search")).clicked() {
+            model.set_search(String::new());
+        }
+    }
+}
+
+/// The search, "Read again" and the menu of restarts.
 fn top_line(
     ui: &mut egui::Ui,
     model: &mut ConfigModel,
@@ -192,6 +226,11 @@ fn top_line(
             .clicked()
         {
             *pressed = Some(ConfigButton::Read);
+        }
+        if connected || model.has_ram_read() {
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Min), |ui| {
+                search::field(ui, model);
+            });
         }
     });
 }
@@ -238,8 +277,20 @@ fn bar(
         } else {
             ui.label(&line.text);
         }
-        if line.edits && ui.link("Undo all").clicked() {
+        if line.edits || line.lost {
+            let word = if model.only() { "Show all" } else { "Show" };
+            if ui.add(link(ui.visuals(), word)).clicked() {
+                model.set_only(!model.only());
+            }
+        }
+        if line.edits && ui.add(link(ui.visuals(), "Undo all")).clicked() {
             model.undo_all();
+        }
+        if line.lost {
+            let keep = link(ui.visuals(), KEEP_BUTTON);
+            if ui.add_enabled(connected, keep).clicked() {
+                model.ask_keep(None);
+            }
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let reason = write_reason(model, connected);
@@ -316,7 +367,7 @@ fn about(ui: &mut egui::Ui, model: &mut ConfigModel, entry: &Entry) {
 
 /// A link that takes back the edit of a setting.
 fn undo(ui: &mut egui::Ui, model: &mut ConfigModel, entry: &Entry) {
-    let response = ui.link("Undo");
+    let response = ui.add(link(ui.visuals(), "Undo"));
     speak(ui, response.id, &format!("Undo {}", entry.name), None, None);
     if response.clicked() {
         model.undo(entry.key.id);
@@ -354,6 +405,22 @@ fn state(ui: &mut egui::Ui, model: &mut ConfigModel, entry: &Entry) {
     }
 }
 
+/// `job` in the font of a heading.
+fn heading(mut job: egui::text::LayoutJob, font: egui::FontId) -> egui::text::LayoutJob {
+    for section in &mut job.sections {
+        section.format.font_id = font.clone();
+    }
+    job
+}
+
+/// The u-blox name of a setting that the search found by it.
+fn key_line(ui: &mut egui::Ui, model: &ConfigModel, entry: &Entry) {
+    if hit(entry.key.name, model.search()).is_some() {
+        let name = search::marked(ui, entry.key.name, model.search(), true);
+        ui.add(egui::Label::new(name).wrap());
+    }
+}
+
 /// The receiver type: its value of now, and the button to the rover.
 fn card(ui: &mut egui::Ui, model: &mut ConfigModel, connected: bool) {
     let Some(entry) = config_text::entry_of(keys::TMODE_MODE.id) else {
@@ -365,7 +432,9 @@ fn card(ui: &mut egui::Ui, model: &mut ConfigModel, connected: bool) {
         ui.set_width(ui.available_width());
         let mode = model.current_value(id);
         ui.horizontal_wrapped(|ui| {
-            ui.heading(entry.name);
+            let name = search::marked(ui, entry.name, model.search(), false);
+            let style = egui::TextStyle::Heading.resolve(ui.style());
+            ui.add(egui::Label::new(heading(name, style)));
             about(ui, model, entry);
             match mode {
                 Some(mode) => {
@@ -386,6 +455,7 @@ fn card(ui: &mut egui::Ui, model: &mut ConfigModel, connected: bool) {
                 }
             }
         });
+        key_line(ui, model, entry);
         match mode.map(|raw| raw.bits()) {
             Some(0) => {
                 ui.label("The receiver moves and finds its position.");
@@ -420,12 +490,30 @@ fn card(ui: &mut egui::Ui, model: &mut ConfigModel, connected: bool) {
     });
 }
 
-/// One group, open at the start for the everyday settings.
-fn show_group(ui: &mut egui::Ui, model: &mut ConfigModel, group: Group, connected: bool) {
-    let rows = group_rows(group);
+/// One group, open at the start for the everyday settings. A search and "Show" open
+/// every group that has a setting to show. Returns false when nothing was drawn.
+fn show_group(ui: &mut egui::Ui, model: &mut ConfigModel, group: Group, connected: bool) -> bool {
+    let all = group_rows(group);
+    let filtered = model.filtered();
+    let rows: Vec<&Entry> = all.iter().copied().filter(|row| model.shows(row)).collect();
+    if filtered && rows.is_empty() {
+        return false;
+    }
+    let missing = |row: &&Entry| model.ram_value(row.key.id).is_none();
+    if model.has_ram_read() && all.iter().all(missing) {
+        ui.horizontal(|ui| {
+            ui.add_space(ui.spacing().indent);
+            ui.label(group.title());
+            small(ui, "not in this receiver");
+        });
+        ui.separator();
+        return true;
+    }
+    // A filtered group has its own open state, so the usual one stays as it was.
     let response = egui::CollapsingHeader::new(group.title())
-        .id_salt(("config_group", group.title()))
+        .id_salt(("config_group", group.title(), filtered))
         .default_open(group == Group::Everyday)
+        .open(filtered.then_some(true))
         .show(ui, |ui| {
             if group == Group::Messages {
                 presets(ui, model, connected);
@@ -434,17 +522,20 @@ fn show_group(ui: &mut egui::Ui, model: &mut ConfigModel, group: Group, connecte
                 row(ui, model, entry, connected);
             }
         });
-    if response.body_returned.is_none() {
-        let count = rows.len();
-        let mut text = if count == 1 {
-            "1 setting".to_owned()
-        } else {
-            format!("{count} settings")
-        };
+    let count = all.len();
+    let text = if filtered {
+        Some(format!("{} of {count}", rows.len()))
+    } else if response.body_returned.is_none() {
+        let mut text = config_text::settings_text(count);
         let changed = model.changed_in(group);
         if changed > 0 {
             text = format!("{text}, {changed} changed");
         }
+        Some(text)
+    } else {
+        None
+    };
+    if let Some(text) = text {
         let place = response.header_response.rect.right_center() + egui::vec2(BAR_INDENT, 0.0);
         let font = egui::FontId::proportional(QUIET_SIZE);
         let color = quiet(ui.visuals());
@@ -452,6 +543,7 @@ fn show_group(ui: &mut egui::Ui, model: &mut ConfigModel, group: Group, connecte
             .text(place, egui::Align2::LEFT_CENTER, text, font, color);
     }
     ui.separator();
+    true
 }
 
 /// The buttons that set several message settings at once. They only edit.
@@ -503,10 +595,13 @@ fn row(ui: &mut egui::Ui, model: &mut ConfigModel, entry: &Entry, connected: boo
             ui.add_space(BAR_INDENT - spacing);
             column(ui, name_width, |ui| {
                 ui.horizontal_wrapped(|ui| {
-                    ui.label(entry.name);
+                    let name = search::marked(ui, entry.name, model.search(), false);
+                    ui.label(name);
                     about(ui, model, entry);
                 });
-                small(ui, entry.help);
+                let help = search::marked(ui, entry.help, model.search(), true);
+                ui.add(egui::Label::new(help).wrap());
+                key_line(ui, model, entry);
             });
             column(ui, control_width, |ui| {
                 control(ui, model, entry, connected);
@@ -746,6 +841,13 @@ fn details(ui: &mut egui::Ui, model: &mut ConfigModel, entry: &Entry, connected:
             if ui.add_enabled(usable, factory).clicked() {
                 model.use_factory(id);
             }
+            let lost = connected && !model.busy() && model.is_lost(id);
+            if ui
+                .add_enabled(lost, egui::Button::new(KEEP_BUTTON))
+                .clicked()
+            {
+                model.ask_keep(Some(id));
+            }
             let constant = current.and_then(|raw| keys::value_name(id, raw.bits()));
             let constant = constant.map(|name| format!(", {name}")).unwrap_or_default();
             small(ui, format!("u-blox name: {}{constant}", entry.key.name));
@@ -778,15 +880,20 @@ fn show_dialog(
     let response = egui::Modal::new(egui::Id::unique("config_confirm")).show(ui.ctx(), |ui| {
         ui.set_width(DIALOG_WIDTH.min(screen.x - DIALOG_MARGIN));
         ui.heading(named(name, &dialog.title));
-        if let Some(Confirm::Defaults { bbr, flash }) = model.confirm().cloned() {
-            let (mut bbr, mut flash) = (bbr, flash);
-            ui.checkbox(&mut flash, "Delete the settings kept for good");
-            ui.checkbox(&mut bbr, "Delete the settings kept by the backup battery");
-            model.set_defaults_layers(bbr, flash);
+        if let Some(mut boxes) = model.factory_boxes() {
+            for part in &mut boxes {
+                let tick = egui::Checkbox::new(&mut part.checked, part.label.as_str());
+                ui.add_enabled(part.enabled, tick);
+            }
+            let chosen = |layer| boxes.iter().any(|part| part.layer == layer && part.checked);
+            model.set_defaults_layers(chosen(Layer::Bbr), chosen(Layer::Flash));
         }
         egui::ScrollArea::vertical()
             .max_height((screen.y - DIALOG_FIXED_HEIGHT).max(DIALOG_MARGIN))
             .show(ui, |ui| {
+                if let Some(intro) = &dialog.intro {
+                    ui.add(egui::Label::new(intro).wrap());
+                }
                 egui::Grid::new("config_dialog_rows").show(ui, |ui| {
                     for [setting, new, was] in &dialog.rows {
                         ui.label(setting);
