@@ -126,18 +126,20 @@ fn s2_no_fix_wins_over_the_age_of_the_last_point() {
     assert_eq!(words_with(&mut app, "Receiver"), ["Receiver, no fix"]);
 }
 
-// A name at a point that lies left of London covers the name of the city, which gives
-// way; Paris stays.
+// The newest point lies 30 points left of the name of London: its mark does not reach the
+// name of the city, its own name does. London gives way, Paris stays.
 #[test]
 fn m2_a_city_under_a_name_is_not_drawn() {
     let cities = |app: &mut App| {
         ["London", "Paris"].map(|city| words_with(app, city).iter().any(|word| word == city))
     };
-    let view = || map_over(51.5, -0.1, 3_000_000.0);
-    assert_eq!(cities(&mut view()), [true, true]);
-    let mut app = view();
+    let mut app = map_over(51.5, -0.1, 3_000_000.0);
+    assert_eq!(cities(&mut app), [true, true]);
+    let london = box_of(&texts_with(&mut app, &[]), "London");
+    let near = egui::pos2(london.left() - 30.0, london.center().y);
+    let (lat, lon) = place_at(&mut app, near);
     push_at(&mut app, 50.0, -0.6, Instant::now());
-    push_at(&mut app, 51.5, -0.6, Instant::now());
+    push_at(&mut app, lat, lon, Instant::now());
     assert_eq!(rings(&mut app), 0);
     assert_eq!(cities(&mut app), [false, true]);
 }
@@ -178,7 +180,7 @@ fn m4_the_name_and_the_state_show_at_every_width() {
         for (fix, age_s, word) in [
             (true, 0, ""),
             (false, 0, ", no fix"),
-            (true, 60, ", no data for "),
+            (true, 600, ", no data for 10 min"),
         ] {
             let now = Instant::now();
             let at = now
@@ -205,8 +207,9 @@ fn m4_the_name_and_the_state_show_at_every_width() {
                     .filter(|(text, rect)| text.starts_with("Receiver") && rect.left() > 237.0)
                     .collect();
                 assert_eq!(names.len(), 1, "{size:?} {width_m} {word}: {names:?}");
-                assert!(names[0].0.contains(word), "{width_m}: {}", names[0].0);
-                assert_eq!(word.is_empty(), !names[0].0.contains(", no "));
+                // From far the ring has the name of the receiver, near the point its own.
+                let exact = [format!("Receiver{word}"), format!("Receiver, raw{word}")];
+                assert!(exact.contains(&names[0].0), "{width_m}: {}", names[0].0);
             }
         }
     }
@@ -305,4 +308,294 @@ fn m5_names_and_rings_stay_within_their_vertices() {
         })
         .sum();
     assert!((100..=6_000).contains(&vertices), "{vertices}");
+}
+
+/// The latitude and longitude (deg) that the view of `app` shows at `at`.
+fn place_at(app: &mut App, at: egui::Pos2) -> (f64, f64) {
+    let place = map_projection(app).ground_at(at).expect("on the Earth");
+    (
+        place.latitude_rad().to_degrees(),
+        place.longitude_rad().to_degrees(),
+    )
+}
+
+/// The texts on the map of one frame of `app` with `events`, each with its box.
+fn texts_with(app: &mut App, events: &[egui::Event]) -> Vec<(String, egui::Rect)> {
+    clipped_of(app, SCREEN, events.to_vec());
+    let texts = placed_texts(&clipped_of(app, SCREEN, events.to_vec()));
+    let map = map_projection(app).rect();
+    texts
+        .into_iter()
+        .filter(|(_, rect, _)| map.contains(rect.center()))
+        .map(|(text, rect, _)| (text, rect))
+        .collect()
+}
+
+/// The box of the first text of `texts` that holds `part`.
+fn box_of(texts: &[(String, egui::Rect)], part: &str) -> egui::Rect {
+    let found = texts.iter().find(|(text, _)| text.contains(part));
+    found.unwrap_or_else(|| panic!("no {part}: {texts:?}")).1
+}
+
+/// Opens a file whose point is at `at` on the screen, where its name would stand on
+/// `target` if `target` were free, and asserts that the name is drawn beside it.
+fn gives_way(app: &mut App, at: egui::Pos2, target: egui::Rect, events: &[egui::Event]) {
+    let (lat, lon) = place_at(app, at);
+    let case = format!("way-{:.0}-{:.0}", at.x, at.y);
+    open_places(app, &case, &[("a.pos", lat, lon)]);
+    let name = box_of(&texts_with(app, events), "a.pos");
+    assert!(!name.intersects(target), "{name:?} {target:?}");
+}
+
+/// The same for a point left of `target`, level with its middle.
+fn gives_way_left_of(app: &mut App, target: egui::Rect, events: &[egui::Event]) {
+    let at = egui::pos2(target.left() - 4.0, target.center().y);
+    gives_way(app, at, target, events);
+}
+
+/// A window on the view Map, `width_m` wide around latitude and longitude 0, after a
+/// first frame.
+fn drawn_map(width_m: f64) -> App {
+    let mut app = map_over(0.0, 0.0, width_m);
+    map_frame(&mut app, Vec::new());
+    app
+}
+
+#[test]
+fn a_name_gives_way_to_the_scale_bar() {
+    let mut app = drawn_map(6_000_000.0);
+    let map = map_projection(&app).rect();
+    let texts = texts_with(&mut app, &[]);
+    let scale = texts.iter().find(|(text, rect)| {
+        text.ends_with(" km")
+            && rect.right() < map.center().x
+            && rect.bottom() > map.bottom() - 40.0
+    });
+    let scale = scale.expect("the scale").1;
+    gives_way_left_of(&mut app, scale, &[]);
+}
+
+#[test]
+fn a_name_gives_way_to_the_source_of_the_built_in_map() {
+    let mut app = drawn_map(6_000_000.0);
+    let source = box_of(&texts_with(&mut app, &[]), "Natural Earth");
+    gives_way_left_of(&mut app, source, &[]);
+}
+
+#[test]
+fn a_name_gives_way_to_the_attribution() {
+    let mut app = drawn_map(200_000.0);
+    app.ground.base = Base::Satellite;
+    fill_app(&mut app, SCREEN);
+    let link = box_of(&texts_with(&mut app, &[]), "Powered by");
+    gives_way_left_of(&mut app, link, &[]);
+}
+
+#[test]
+fn a_name_gives_way_to_the_line_about_the_map_service() {
+    let mut app = drawn_map(2_000_000.0);
+    app.ground.base = Base::Satellite;
+    map_frame(&mut app, Vec::new());
+    let none = |_: &_, _| Answer::NoAnswer;
+    while app.pictures.serve(Instant::now(), none).is_some() {}
+    let line = box_of(&texts_with(&mut app, &[]), "map service");
+    gives_way_left_of(&mut app, line, &[]);
+}
+
+#[test]
+fn a_name_gives_way_to_the_place_of_the_pointer() {
+    let mut app = drawn_map(6_000_000.0);
+    let without = texts_with(&mut app, &[]);
+    let pointer = map_projection(&app).rect().center();
+    let events = [egui::Event::PointerMoved(pointer)];
+    let mut texts = texts_with(&mut app, &events);
+    texts.retain(|(text, _)| !without.iter().any(|(other, _)| other == text));
+    assert_eq!(texts.len(), 1, "{texts:?}");
+    // A little over the line, so that the name stays clear of the source under it.
+    let line = texts[0].1;
+    let at = egui::pos2(line.left() - 4.0, line.top() - 4.0);
+    gives_way(&mut app, at, line, &events);
+}
+
+// The receiver has two points far apart, so the newest one has a mark and a name. A
+// file left of the mark would put its name on it.
+#[test]
+fn a_name_gives_way_to_the_newest_mark() {
+    let mut app = drawn_map(100.0);
+    let mark = map_projection(&app).rect().center();
+    for at in [mark - egui::vec2(0.0, 120.0), mark] {
+        let (lat, lon) = place_at(&mut app, at);
+        push_at(&mut app, lat, lon, Instant::now());
+    }
+    let target = egui::Rect::from_center_size(mark, egui::Vec2::splat(18.0));
+    gives_way(&mut app, mark - egui::vec2(44.0, 0.0), target, &[]);
+}
+
+// Two files 40 points apart: the name of the first one would stand on the ring of the
+// second one.
+#[test]
+fn a_name_gives_way_to_the_ring_of_another_thing() {
+    let mut app = drawn_map(2_000_000.0);
+    let first = map_projection(&app).rect().center();
+    let second = first + egui::vec2(40.0, 0.0);
+    let places = [first, second].map(|at| place_at(&mut app, at));
+    let files = [
+        ("a.pos", places[0].0, places[0].1),
+        ("b.pos", places[1].0, places[1].1),
+    ];
+    open_places(&mut app, "ring", &files);
+    assert_eq!(rings(&mut app), 2);
+    let ring = egui::Rect::from_center_size(second, egui::Vec2::splat(18.0));
+    let name = box_of(&texts_with(&mut app, &[]), "a.pos");
+    assert!(!name.intersects(ring), "{name:?}");
+}
+
+// Two files 15 points apart share a ring: it stands at the first one, and the mark of
+// the first one is drawn over that of the second.
+#[test]
+fn the_ring_of_a_group_stands_at_its_first_thing() {
+    let mut app = drawn_map(2_000_000.0);
+    let first = map_projection(&app).rect().center();
+    let second = first + egui::vec2(15.0, 0.0);
+    let places = [first, second].map(|at| place_at(&mut app, at));
+    let files = [
+        ("a.pos", places[0].0, places[0].1),
+        ("b.pos", places[1].0, places[1].1),
+    ];
+    open_places(&mut app, "group", &files);
+    let shapes = map_shapes(&mut app);
+    let ring = shapes.iter().find_map(|shape| match shape {
+        egui::Shape::Circle(circle) if circle.radius == 9.0 => Some(circle.center),
+        _ => None,
+    });
+    let ring = ring.expect("a ring");
+    assert!(ring.distance(first) < 1.0, "{ring:?} {first:?}");
+    let last_at = |at: egui::Pos2| {
+        shapes.iter().rposition(|shape| {
+            let area = shape.visual_bounding_rect();
+            !matches!(shape, egui::Shape::Text(_))
+                && area.width() < 16.0
+                && area.center().distance(at) < 1.0
+        })
+    };
+    let (over, under) = (last_at(first), last_at(second));
+    assert!(under.is_some() && over > under, "{over:?} {under:?}");
+}
+
+// The receiver is named before the files and the files in the order of the list, so the
+// count of the rest drops the last files.
+#[test]
+fn a_ring_names_the_receiver_first_and_the_files_in_list_order() {
+    let mut app = map_over(0.0, 0.0, 100.0);
+    push_at(&mut app, 0.0, 0.0, Instant::now());
+    let files = ["a.pos", "b.pos", "c.pos", "d.pos"].map(|name| (name, 0.0, 0.0));
+    open_places(&mut app, "order", &files);
+    assert_eq!(
+        words_with(&mut app, ".pos"),
+        ["Receiver, not connected\na.pos\nb.pos\n+ 2 more"]
+    );
+}
+
+// Without a connection both positions say so. Their marks are far apart, so each has
+// its own name with its state.
+#[test]
+fn each_of_two_names_says_its_state() {
+    let mut app = map_over(0.0, 0.0, 100.0);
+    push_at(&mut app, 0.0, 0.0, Instant::now());
+    let point = TrackPoint::new(None, ecef(0.0, 3e-4, 0.0), SolutionKind::Single);
+    app.model
+        .tracks
+        .push(TrackOrigin::Rtklib2, point, Instant::now());
+    let mut names = words_with(&mut app, "Receiver, ");
+    names.sort();
+    assert_eq!(
+        names,
+        [
+            "Receiver, processed, not connected",
+            "Receiver, raw, not connected"
+        ]
+    );
+}
+
+/// A window with an open port and one point of the receiver that arrived `age_s` ago.
+fn connected_with_point(age_s: u64) -> App {
+    let mut app = map_over(0.0, 0.0, 100.0);
+    app.model.begin_connect("/dev/x", TagIssuer::default(), &[]);
+    app.model.apply(Event::Opened);
+    let at = Instant::now().checked_sub(Duration::from_secs(age_s));
+    push_at(&mut app, 0.0, 0.0, at.expect("a clock"));
+    app
+}
+
+/// A NAV-PVT without a fix that arrived at `at`.
+fn lost_fix(at: Instant) -> Event {
+    let mut lost = pvt(3000, 0.0);
+    lost.gnss_fix_ok = false;
+    Event::Message(Decoded::NavPvt(Box::new(lost)), at)
+}
+
+/// The word at the right of the head "Receiver" over the rows of the list.
+fn head_word(app: &mut App) -> String {
+    let texts = map_texts_at(app, SCREEN, 100.0);
+    let head = texts.iter().find(|(text, _)| text == "Receiver");
+    let head = head.expect("the head").1;
+    let beside = |(text, rect): &&(String, egui::Rect)| {
+        let level = (rect.center().y - head.center().y).abs() < 4.0;
+        level && text != "Receiver" && rect.left() > head.right() && rect.left() < 237.0
+    };
+    let word = texts.iter().find(beside);
+    word.expect("a word beside the head").0.clone()
+}
+
+#[test]
+fn the_head_over_the_rows_says_why_the_receiver_is_not_live() {
+    let mut app = connected_with_point(60);
+    assert_eq!(head_word(&mut app), "no data for 60 s");
+    app.model.apply(lost_fix(Instant::now()));
+    assert_eq!(head_word(&mut app), "no fix");
+
+    let mut app = map_over(0.0, 0.0, 100.0);
+    app.model.begin_connect("/dev/x", TagIssuer::default(), &[]);
+    app.model.apply(Event::Opened);
+    assert_eq!(head_word(&mut app), "waiting");
+}
+
+#[test]
+fn an_old_nav_pvt_without_a_fix_says_nothing() {
+    let mut app = connected_with_point(0);
+    let now = Instant::now();
+    let old = now.checked_sub(Duration::from_secs(10)).expect("a clock");
+    app.model.apply(lost_fix(old));
+    assert_eq!(
+        app.model.position_states(false, now).raw,
+        PositionState::Live
+    );
+    app.model.apply(lost_fix(now));
+    assert_eq!(
+        app.model.position_states(false, now).raw,
+        PositionState::NoFix
+    );
+}
+
+// The receiver stays live while rtklib2 has no solution, then its session stops.
+#[test]
+fn the_row_of_rtklib2_says_no_solution_and_stopped() {
+    let mut app = window_with_two_tracks();
+    app.view = View::Map;
+    let mut lost = update(
+        1,
+        vec![failed(
+            3.0,
+            rtklib2_core::Error::TooFewSatellites { used: 3 },
+        )],
+        Instant::now(),
+    );
+    lost.store = gps_store();
+    app.model.apply(Event::Spp(lost));
+    assert_eq!(said(&mut app, "no solution"), 1);
+    let error = rtklib2_core::ephemeris::LiveNavigationError::InvalidTime;
+    let stopped = vec![rtklib2_stream::session::SessionEvent::Stopped { error }];
+    app.model
+        .apply(Event::Spp(update(1, stopped, Instant::now())));
+    assert_eq!(said(&mut app, "stopped"), 1);
 }

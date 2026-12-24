@@ -598,3 +598,17 @@ fn the_folder_of_a_file_is_in_no_text() {
         assert!(!format!("{result:?}").contains(FOLDER));
     }
 }
+
+#[test]
+fn a_path_without_a_file_name_still_names_its_row() {
+    for (path, name) in [
+        ("a/b.pos", "b.pos"),
+        (".", "."),
+        ("..", ".."),
+        ("a/..", ".."),
+        ("/", "(no name)"),
+        ("", "(no name)"),
+    ] {
+        assert_eq!(file_name(Path::new(path)), name, "{path:?}");
+    }
+}

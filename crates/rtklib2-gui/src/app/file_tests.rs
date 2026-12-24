@@ -15,6 +15,9 @@ use crate::map::projection::Camera;
 use crate::open::Row;
 use crate::open::tests::{settle, stored, waiting_reader};
 
+/// Right of this lies the central panel, not the left one (points).
+const LEFT_PANEL_RIGHT: f32 = 236.0;
+
 /// A dropped file, as the window system gives it.
 #[derive(Debug)]
 struct Given(PathBuf);
@@ -319,23 +322,94 @@ fn the_map_takes_the_look_of_its_ground_and_the_plots_that_of_the_program() {
     );
 }
 
+/// The texts of the left panel and of the tooltips of all its texts: the pointer goes
+/// to each of them in turn.
+fn left_texts_and_tooltips(app: &mut App) -> String {
+    app.ctx.all_styles_mut(|style| {
+        style.interaction.tooltip_delay = 0.0;
+        style.interaction.show_tooltips_only_when_still = false;
+    });
+    window_frame(app, egui::RawInput::default(), SCREEN);
+    let output = window_frame(app, egui::RawInput::default(), SCREEN);
+    let places: Vec<egui::Pos2> = output
+        .shapes
+        .iter()
+        .filter_map(|clipped| match &clipped.shape {
+            Shape::Text(text) => Some(text.visual_bounding_rect().center()),
+            _ => None,
+        })
+        .filter(|at| at.x < LEFT_PANEL_RIGHT)
+        .collect();
+    let mut all = String::new();
+    for at in places {
+        let ctx = app.ctx.clone();
+        let moved = vec![egui::Event::PointerMoved(at)];
+        all += &frame(&ctx, moved, |ui| app.draw(ui)).text;
+        all += &frame(&ctx, Vec::new(), |ui| app.draw(ui)).text;
+    }
+    all
+}
+
+/// The names of the rows of files, before a row cuts them.
+fn row_names(app: &App) -> Vec<String> {
+    app.files
+        .rows()
+        .map(|row| match row {
+            Row::Open(open) => open.name().to_owned(),
+            Row::Waiting { name, .. } | Row::Reading { name, .. } | Row::Failed { name, .. } => {
+                name.to_owned()
+            }
+        })
+        .collect()
+}
+
 #[test]
 fn the_folder_of_a_file_is_in_no_text_of_the_window() {
     let folder = std::env::temp_dir().join(format!("rtklib2-secretfolder-{}", std::process::id()));
     std::fs::create_dir_all(&folder).expect("a folder");
     std::fs::copy(stored("rtk_gps_age"), folder.join("a.pos")).expect("a copy");
     std::fs::write(folder.join("b.pos"), "nothing\n").expect("a file");
+
+    // Waiting and read rows.
+    let mut app = App::offline();
+    let (files, begun, go, seen) = waiting_reader();
+    app.files = files;
+    app.open(
+        ["wait.pos", "next.pos"]
+            .map(|name| folder.join(name))
+            .into(),
+    );
+    let ctx = app.ctx.clone();
+    app.poll_files(&ctx);
+    begun.recv().expect("the work reads");
+    app.view = View::Dashboard;
+    assert_eq!(row_names(&app), ["wait.pos", "next.pos"]);
+    let mut texts = left_texts_and_tooltips(&mut app);
+    app.files.stop(0);
+    go.send(()).expect("the work waits");
+    assert_eq!(seen.recv(), Ok(true));
+
+    // Open and failed rows.
     let mut app = App::offline();
     let paths = ["a.pos", "b.pos", "gone.pos"].map(|name| folder.join(name));
     app.open(paths.into());
-    let mut texts = all_text(&mut app);
+    texts += &all_text(&mut app);
     settle(&mut app.files, &app.ctx);
+    assert_eq!(row_names(&app), ["a.pos", "b.pos", "gone.pos"]);
     for (_, drawn) in draw_every_view(&mut app) {
         texts += &drawn.text;
     }
+    app.view = View::Dashboard;
+    texts += &left_texts_and_tooltips(&mut app);
     std::fs::remove_dir_all(&folder).expect("removed");
-    assert!(texts.contains("Not a solution file."), "{texts}");
-    assert!(texts.contains("Cannot read the file: "), "{texts}");
+    for part in [
+        "Not a solution file.",
+        "Cannot read the file: ",
+        "95% of the points",
+        "waiting",
+    ] {
+        assert!(texts.contains(part), "{part}: {texts}");
+    }
     assert!(!texts.contains("secretfolder"), "{texts}");
 }
 
@@ -393,6 +467,118 @@ fn the_plots_and_the_tabs_fit_a_low_window() {
         }
         for label in labels.iter().chain(&["Open files..."]) {
             assert!(found.iter().any(|f| f == label), "{size:?}: {label}");
+        }
+    }
+}
+
+/// The names of the shown tracks in the order of the list.
+fn shown_names(app: &App) -> Vec<String> {
+    let shown = app.layers.shown(&app.model.tracks, &app.files, false, true);
+    shown.iter().map(|one| one.name.to_owned()).collect()
+}
+
+const THREE: [&str; 3] = ["rtk_gps_age", "rtk_gps_ar_cont", "rtk_multi_ar_cont"];
+
+/// Opens the menu of the row `name` and clicks `item` in it.
+fn menu(app: &mut App, name: &str, item: &str) {
+    let at = spoken(app, &format!("Menu of {name}"));
+    click(app, at);
+    let at = place_of(app, item);
+    click(app, at);
+}
+
+#[test]
+fn remove_in_the_menu_takes_that_file_and_no_other() {
+    let mut app = App::offline();
+    open(&mut app, &THREE);
+    app.view = View::Dashboard;
+    menu(&mut app, "rtk_gps_ar_cont.pos", "Remove");
+    all_text(&mut app);
+    let left = ["rtk_gps_age.pos", "rtk_multi_ar_cont.pos"];
+    assert_eq!(row_names(&app), left);
+    assert_eq!(shown_names(&app), left);
+}
+
+#[test]
+fn move_up_in_the_menu_of_a_file_swaps_it_with_the_one_above() {
+    let mut app = App::offline();
+    open(&mut app, &THREE);
+    app.view = View::Dashboard;
+    menu(&mut app, "rtk_multi_ar_cont.pos", "Move up");
+    let order = [
+        "rtk_gps_age.pos",
+        "rtk_multi_ar_cont.pos",
+        "rtk_gps_ar_cont.pos",
+    ];
+    assert_eq!(shown_names(&app), order);
+}
+
+#[test]
+fn a_double_click_on_the_row_of_a_file_goes_to_its_track() {
+    let mut app = App::offline();
+    open(&mut app, &["rtk_gps_age"]);
+    app.view = View::Dashboard;
+    // The shares of the solution types stand right of the box.
+    let at = spoken(&mut app, "Show rtk_gps_age.pos") + egui::vec2(60.0, 0.0);
+    click(&mut app, at);
+    click(&mut app, at);
+    all_text(&mut app);
+    assert_eq!(app.view, View::Map);
+    let camera = app.map.camera.expect("a camera");
+    let want = over_first_file(&app, 1.0);
+    assert!((camera.lat - want.lat).abs() < 1e-4, "{camera:?}");
+    assert!((camera.lon - want.lon).abs() < 1e-4, "{camera:?}");
+}
+
+#[test]
+fn back_returns_after_go_to_of_a_file() {
+    let mut app = map_window(20.0, 10.0, 1_000_000.0);
+    open(&mut app, &["rtk_gps_age"]);
+    app.map.stay();
+    all_text(&mut app);
+    let before = app.map.camera.expect("a camera");
+    menu(&mut app, "rtk_gps_age.pos", "Go to");
+    all_text(&mut app);
+    assert_ne!(app.map.camera, Some(before));
+    let at = spoken(&mut app, "Back");
+    click(&mut app, at);
+    all_text(&mut app);
+    assert_eq!(app.map.camera, Some(before));
+}
+
+/// The places of every button that opens the dialog.
+fn open_buttons(app: &mut App) -> Vec<egui::Pos2> {
+    window_frame(app, egui::RawInput::default(), SCREEN);
+    let output = window_frame(app, egui::RawInput::default(), SCREEN);
+    output
+        .shapes
+        .iter()
+        .filter_map(|clipped| match &clipped.shape {
+            Shape::Text(text) if text.galley.text() == "Open files..." => {
+                Some(text.visual_bounding_rect().center())
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn the_buttons_of_the_start_card_and_of_the_plots_are_off_while_the_dialog_is_open() {
+    for view in [View::Start, View::Plots] {
+        let mut app = App::offline();
+        app.view = view;
+        let places = open_buttons(&mut app);
+        assert_eq!(places.len(), 2, "{view:?}: the left panel and the view");
+        for &at in &places {
+            app.view = view;
+            click(&mut app, at);
+            assert!(std::mem::take(&mut app.dialog_wish), "{view:?} {at:?}");
+        }
+        app.files.wait_for(Box::pin(pending()));
+        for &at in &places {
+            app.view = view;
+            click(&mut app, at);
+            assert!(!app.dialog_wish, "{view:?} {at:?}");
         }
     }
 }
