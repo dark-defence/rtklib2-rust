@@ -38,7 +38,8 @@ fn word<'a>(set: &'a OptionSet, key: &str) -> &'a str {
 ///
 /// # Errors
 ///
-/// A relative run with a position of `llh` or `xyz` that gives none.
+/// A relative run with a position of `llh` or `xyz` that gives none, or with
+/// `posfile` and no station file.
 pub(super) fn base_position(set: &OptionSet, single: bool) -> Result<BasePosition, &'static str> {
     Ok(match word(set, "ant2-postype") {
         "llh" | "xyz" => match set.base_position() {
@@ -46,7 +47,10 @@ pub(super) fn base_position(set: &OptionSet, single: bool) -> Result<BasePositio
             None if single => BasePosition::MeanOfSinglePoints,
             None => return Err("no base position: ant2-pos1, ant2-pos2 and ant2-pos3 give none"),
         },
-        "posfile" => BasePosition::StationFile(word(set, "file-staposfile").to_owned()),
+        "posfile" => match word(set, "file-staposfile") {
+            "" if !single => return Err("no station file: file-staposfile is empty"),
+            name => BasePosition::StationFile(name.to_owned()),
+        },
         "rinexhead" => BasePosition::Header,
         _ => BasePosition::MeanOfSinglePoints,
     })

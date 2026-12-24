@@ -11019,8 +11019,8 @@ This script makes the 13 files pos_write_*.conf:
   8410d46c05ad41490e69b4ebd6d5a95cd0eb6aed7a72a9acc61f96a5c76cf24d   1968 pos_write_vel_llh.conf
   ca13dd12dfa89b5c8d71ac0ecb476fc07597387f8889fe42f9efc91ad8244168   1968 pos_write_vel_xyz.conf
 
-Tests: crates/rtklib2-formats/tests/pos_write_reference.rs (the writer; without moving,
-vel_xyz and vel_llh) and crates/rtklib2-formats/tests/pos_read_reference.rs (the reader).
+Tests: crates/rtklib2-formats/tests/pos_write_reference.rs (the writer; without moving) and
+crates/rtklib2-formats/tests/pos_read_reference.rs (the reader).
 
 
 45. Runs of rnx2rtkp with a stable covariance update
@@ -11571,3 +11571,61 @@ out-outsingle=on and pos1-dynamics=off gives the lines of the runs with -p 0 but
 column age, for the Doppler errors 1, 10 and 0.
 
 Tests: crates/rtklib2-formats/tests/spp_options_reference.rs and spp_velocity_reference.rs.
+
+52. Runs of rnx2rtkp with a base position from the data and with parts of files
+-------------------------------------------------------------------------------
+
+The working folder is the repository root. <out> and the line ends are as in section 4. Date of
+the runs: 2026-12-24. Platform: as section 3. Program: the one of section 42; the one of section
+45 for stable/post_base_mask.pos.
+
+testdata/rinex/3040_part_0920.05o holds the lines 1 to 17 (header) and 218 to 257 (4 epochs) of
+testdata/rinex/30400920.05o, not changed. Origin and license as that file: test data of RTKLIB-EX
+at the reference commit, BSD 2-Clause license. The file is cut for this test; no claim is made
+that a receiver gave it.
+
+  r=testdata/rinex; u=testdata/reference
+  GPS="$r/07590920.05o $r/30400920.05o $r/07590920.05n"
+  sed -n '1,17p;218,257p' $r/30400920.05o > $r/3040_part_0920.05o
+  rnx2rtkp -k $u/post_base_llh.conf -o <out>/post_part_near.pos $r/07590920.05o $r/3040_part_0920.05o $r/07590920.05n
+  rnx2rtkp -k $u/rtk_gps_intp.conf -o <out>/post_part_intp.pos $r/07590920.05o $r/3040_part_0920.05o $r/07590920.05n
+  rnx2rtkp -k $u/post_base_single.conf -m 20 -ti 900 -o <out>/post_base_mask.pos $GPS
+
+Each command ends with exit code 0, and a second run gives equal bytes. The program of section 45
+gives the same bytes for the first two runs, so no file of it is stored for them. The program
+also writes a file _events.pos with the header only in each run; these are not stored. The three
+runs write 5, 6 and 4 solution lines, all float (Q 2). The base position of post_base_mask.pos is
+the mean of the single point solutions with the elevation mask of the command line.
+
+Files cut before the last satellite of an epoch, not stored:
+
+  head -n 247 $r/07590920.05o > <out>/cut.05o
+  rnx2rtkp -k $u/post_base_llh.conf -ti 150 -o <out>/cut_2.pos <out>/cut.05o $r/30400920.05o $r/07590920.05n
+  R=$r/STR100AUS_R_20263000000_01H_30S_MO.rnx; head -n 4872 $R > <out>/cut.rnx
+  rnx2rtkp -k $u/post_base_prefix.conf -ti 900 -o <out>/cut_3.pos <out>/cut.rnx $r/STR200AUS_R_20263000000_01H_30S_MO.rnx $r/STR100AUS_R_20263000000_01D_MN.rnx
+
+The program leaves out the cut epoch: cut_2.pos has the 5 solution lines of post_end.pos, and
+cut_3.pos the first 3 of post_base_prefix.pos.
+
+Further single runs with changed copies, exit code 0 in each, not stored:
+
+  change                                     what the program does
+  no marker name in the base file, run       takes the first 4 characters of the file name:
+  of post_base_file.pos                      ref pos and solution lines are the same
+  option -i alone, files of                  the header lines of post_flags_none.pos
+  post_flags_none.pos
+  ant2-postype=rtcm                          base position 0, 0, 0; no solution line
+  station list with latitude 95              ref pos 85.0 -41.0 70.0; no solution line
+  SINEX line STAX without a number           reads 0 for X; no solution line
+  SINEX file without its first line          "error : no position of STR2", no file
+
+Size and SHA-256:
+
+91a55c41c00a50b56d12fd32cf2173fcebd2c95b32dd919a8820a7bc09a41761    3823  testdata/rinex/3040_part_0920.05o
+e01644a665b0897f1c2348b40d20eeccadbcf003a3ce11720df16d340f7c6169    1252  post_part_near.pos
+4b8b23de6ea6eb787086eada5e965d7c0f78086764445eaf0906400e9794efea    1386  post_part_intp.pos
+cc89e2ad312923d7733a4959b780cc37a78fe98f915a33d06be7d85a54ab6d16    1112  post_base_mask.pos
+c2d3136ff9a5dad322abb1c7a89b305fea16f26dcebdb5d3576b84edf3a4c171    1112  stable/post_base_mask.pos
+
+Tests: crates/rtklib2-formats/tests/post_reference_data.rs,
+crates/rtklib2-stream/tests/post_files.rs and crates/rtklib2-cli/tests/rnx2rtkp.rs.

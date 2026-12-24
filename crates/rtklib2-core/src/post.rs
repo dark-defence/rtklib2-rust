@@ -3,10 +3,10 @@
 //! Post-processing: solve all epochs of a rover, and of a base, that are in memory.
 //!
 //! [`process`] runs the single point engine ([`Spp`]) or the RTK engine ([`Rtk`]) over the
-//! rover epochs. An RTK run goes from the first to the last one or back from the last to
-//! the first one; a single point run is always forward. [`process`] pairs each rover epoch
-//! of an RTK run with a base epoch, and calls an observer for each epoch of any run. The
-//! module reads and writes no file.
+//! rover epochs. An RTK run goes from the first to the last one, back from the last to the
+//! first one, or both ways with one combined result ([`Direction`]); a single point run is
+//! always forward. [`process`] pairs each rover epoch of an RTK run with a base epoch, and
+//! calls an observer for each epoch of any run. The module reads and writes no file.
 //!
 //! # Input
 //!
@@ -29,15 +29,35 @@
 //! searches for the closest one there too. The two differ only when the first two base epochs
 //! are not more than 0.05 s apart.
 //!
+//! # Combined runs
+//!
+//! [`Direction::Combined`] and [`Direction::CombinedKeepFilter`] run a forward pass and then
+//! a backward pass, and [`combine`] makes one solution of each epoch, in time order. The
+//! observer sees both passes. For the velocity and the check of fixed solutions see
+//! [`CombineOptions`].
+//!
+//! KD-PP1: RTKLIB-EX stops the combination when one of the two passes has no epoch left with at
+//! least a single point position, so the other pass loses its later epochs. Here each epoch with
+//! a solution in at least one pass is in the result.
+//!
+//! KD-PP2: in a combined run with east, north, up output, RTKLIB-EX has no base position for
+//! a mean of both passes. It keeps that of the last epoch that it took whole from one pass,
+//! because only that pass solved it or its status is better. So it writes no line for a mean
+//! before the first such epoch, and no line at all when there is none. Here the base position
+//! is that of [`PostInput`] for every solution, and no solution is left out for it.
+//!
 //! # Memory
 //!
 //! [`process`] does not copy the input lists. It reserves room for one [`Solution`] for
-//! each rover epoch, about 300 bytes each: about 26 MB for a day at 1 Hz, 0.9 MB at 30 s.
+//! each rover epoch, about 300 bytes each: about 26 MB for a day at 1 Hz, 0.9 MB at 30 s. A
+//! combined run holds the lists of both passes and the combined list, about three times
+//! that.
 //!
 //! # Stop
 //!
 //! The observer gives [`ControlFlow::Break`] to stop. [`PostSolution::stopped`] is then `true`
-//! and [`PostSolution::solutions`] holds the solutions up to and with the last observed epoch.
+//! and [`PostSolution::solutions`] holds the solutions up to and with the last observed
+//! epoch. A combined run that is stopped gives no solution, as RTKLIB-EX.
 //!
 //! # Example
 //!
@@ -80,6 +100,7 @@
 //!
 //! [`RtkOptions::interpolate_base`]: crate::rtk::RtkOptions::interpolate_base
 
+mod combine;
 mod pairs;
 
 use alloc::boxed::Box;
@@ -90,9 +111,46 @@ use crate::Error;
 use crate::coord::EcefPosition;
 use crate::ephemeris::Navigation;
 use crate::obs::ObsEpoch;
-use crate::rtk::{Rtk, RtkOptions};
-use crate::spp::{Solution, Spp, SppOptions};
+use crate::rtk::{Rtk, RtkMode, RtkOptions};
+use crate::spp::{Solution, Spp, SppOptions, SppSatellite};
+pub use combine::{CombineOptions, combine};
 use pairs::Pairing;
+
+/// The mean of the single point positions of one receiver (ECEF, m), for a receiver whose
+/// position is not known, for example the base station.
+///
+/// Only the epochs at whole seconds of GPS time (within 0.025 s) are solved, in the order
+/// of the list, by one [`Spp`] engine with `options`. An epoch without a solution is left
+/// out. The result is the plain mean of the ECEF values, or `None` when no epoch has a
+/// solution. It has the error of single point positioning.
+pub fn mean_position(
+    epochs: &[ObsEpoch],
+    navigation: &Navigation,
+    options: &SppOptions,
+) -> Option<EcefPosition> {
+    let mut spp = Spp::new(options.clone());
+    let mut sum = [0.0; 3];
+    let mut count = 0_u32;
+    for epoch in epochs.iter().filter(|epoch| at_whole_second(epoch)) {
+        if let Ok(solution) = spp.solve(epoch, navigation) {
+            for (total, value) in sum.iter_mut().zip(solution.position.into_array()) {
+                *total += value;
+            }
+            count += 1;
+        }
+    }
+    (count > 0).then(|| EcefPosition::from_raw(sum.map(|total| total / f64::from(count))))
+}
+
+/// Whether the time of an epoch is a whole second of GPS time.
+fn at_whole_second(epoch: &ObsEpoch) -> bool {
+    let (_, seconds_of_week) = epoch.time.to_gps_week();
+    (seconds_of_week + DTTOL) % 1.0 <= 2.0 * DTTOL
+}
+
+/// Tolerance of a time difference (s), RTKLIB-EX value. The slip detection of the RTK engine
+/// has the same value.
+const DTTOL: f64 = 0.025;
 
 /// The order in which [`process`] takes the rover epochs.
 #[non_exhaustive]
@@ -103,6 +161,11 @@ pub enum Direction {
     Forward,
     /// From the last epoch to the first one. The solutions then go back in time.
     Backward,
+    /// Forward, then backward with a new filter; both combined.
+    Combined,
+    /// As [`Direction::Combined`], but the backward pass goes on with the filter of the
+    /// forward pass.
+    CombinedKeepFilter,
 }
 
 /// The engine of a run, with its options.
@@ -202,19 +265,34 @@ pub struct PostStep<'a> {
     pub solution: Result<&'a Solution, &'a Error>,
     /// The engine after this epoch, for its events and states; `None` for a single point run.
     pub rtk: Option<&'a Rtk>,
+    /// The satellites of the solution of a single point run, as
+    /// [`Spp::solve_with_satellites`] gives them. Empty for a relative run and for an epoch
+    /// without a solution.
+    pub satellites: &'a [SppSatellite],
 }
 
 /// The result of [`process`].
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq)]
 pub struct PostSolution {
-    /// The solutions in the order of the pass. An epoch without a solution has no entry.
+    /// The solutions in the order of the pass, of a combined run in time order. An epoch
+    /// without a solution has no entry.
     pub solutions: Vec<Solution>,
     /// Whether the observer stopped the run.
     pub stopped: bool,
 }
 
-/// The engine of one pass.
+impl PostSolution {
+    /// The result of a combined run that the observer stopped.
+    fn stopped_without_solutions() -> PostSolution {
+        PostSolution {
+            solutions: Vec::new(),
+            stopped: true,
+        }
+    }
+}
+
+/// The engine of a run.
 enum Engine<'a> {
     Single(Box<Spp>),
     Relative {
@@ -224,11 +302,15 @@ enum Engine<'a> {
     },
 }
 
-impl Engine<'_> {
-    /// Solves one rover epoch.
-    fn solve(&mut self, rover: &ObsEpoch, navigation: &Navigation) -> Result<Solution, Error> {
+impl<'a> Engine<'a> {
+    /// Solves one rover epoch. The satellites are those of a single point solution.
+    fn solve(
+        &mut self,
+        rover: &ObsEpoch,
+        navigation: &Navigation,
+    ) -> Result<(Solution, Vec<SppSatellite>), Error> {
         match self {
-            Engine::Single(spp) => spp.solve(rover, navigation),
+            Engine::Single(spp) => spp.solve_with_satellites(rover, navigation),
             Engine::Relative {
                 rtk,
                 pairing,
@@ -247,9 +329,60 @@ impl Engine<'_> {
                         &none
                     }
                 };
-                rtk.solve(rover, base, position, navigation)
+                let solution = rtk.solve(rover, base, position, navigation)?;
+                Ok((solution, Vec::new()))
             }
         }
+    }
+
+    /// Drops the state of the RTK filter.
+    fn new_filter(&mut self, options: &RtkOptions) -> Result<(), Error> {
+        if let Engine::Relative { rtk, .. } = self {
+            **rtk = Rtk::new(options.clone())?;
+        }
+        Ok(())
+    }
+
+    /// Starts the search for base epochs at the end of `base`, for a backward pass.
+    fn turn_back(&mut self, base: &'a [ObsEpoch], interpolate: bool) {
+        if let Engine::Relative { pairing, .. } = self {
+            *pairing = Pairing::new(base, interpolate, true);
+        }
+    }
+
+    /// One pass over the rover epochs: its solutions in the order of the pass, and whether
+    /// the observer stopped it.
+    fn run(
+        &mut self,
+        pass: PostPass,
+        input: &PostInput<'_>,
+        observer: &mut dyn FnMut(&PostStep<'_>) -> ControlFlow<()>,
+    ) -> (Vec<Solution>, bool) {
+        let mut solutions = Vec::with_capacity(input.rover.len());
+        for step in 0..input.rover.len() {
+            let index = match pass {
+                PostPass::Forward => step,
+                PostPass::Backward => input.rover.len() - 1 - step,
+            };
+            let (result, satellites) = match self.solve(&input.rover[index], input.navigation) {
+                Ok((solution, satellites)) => (Ok(solution), satellites),
+                Err(error) => (Err(error), Vec::new()),
+            };
+            let flow = observer(&PostStep {
+                pass,
+                index,
+                solution: result.as_ref(),
+                rtk: self.rtk(),
+                satellites: &satellites,
+            });
+            if let Ok(solution) = result {
+                solutions.push(solution);
+            }
+            if flow.is_break() {
+                return (solutions, true);
+            }
+        }
+        (solutions, false)
     }
 
     fn rtk(&self) -> Option<&Rtk> {
@@ -257,6 +390,15 @@ impl Engine<'_> {
             Engine::Single(_) => None,
             Engine::Relative { rtk, .. } => Some(rtk),
         }
+    }
+}
+
+/// How a combined run with these options takes its pairs. The mode is that of the options,
+/// also when a static start turns the engine to kinematic.
+fn combine_options(options: &RtkOptions) -> CombineOptions {
+    CombineOptions {
+        check_fixed: options.mode == RtkMode::Kinematic,
+        velocity: options.dynamics,
     }
 }
 
@@ -286,33 +428,30 @@ pub fn process(
             (engine, options.direction)
         }
     };
-    let pass = match direction {
-        Direction::Forward => PostPass::Forward,
+    let first = match direction {
         Direction::Backward => PostPass::Backward,
+        _ => PostPass::Forward,
     };
-    let mut solutions = Vec::with_capacity(input.rover.len());
-    for step in 0..input.rover.len() {
-        let index = match pass {
-            PostPass::Forward => step,
-            PostPass::Backward => input.rover.len() - 1 - step,
-        };
-        let result = engine.solve(&input.rover[index], input.navigation);
-        let flow = observer(&PostStep {
-            pass,
-            index,
-            solution: result.as_ref(),
-            rtk: engine.rtk(),
-        });
-        if let Ok(solution) = result {
-            solutions.push(solution);
-        }
-        if flow.is_break() {
-            return Ok(PostSolution {
-                solutions,
-                stopped: true,
-            });
-        }
+    let (mut solutions, stopped) = engine.run(first, input, observer);
+    let keep_filter = direction == Direction::CombinedKeepFilter;
+    let combined = keep_filter || direction == Direction::Combined;
+    if !combined {
+        return Ok(PostSolution { solutions, stopped });
     }
+    // A single point run is forward, so a combined run has the options of the RTK engine.
+    let (PostMethod::Relative(rtk), false) = (&options.method, stopped) else {
+        return Ok(PostSolution::stopped_without_solutions());
+    };
+    if !keep_filter {
+        engine.new_filter(rtk)?;
+    }
+    engine.turn_back(input.base, rtk.interpolate_base);
+    let (mut backward, stopped) = engine.run(PostPass::Backward, input, observer);
+    if stopped {
+        return Ok(PostSolution::stopped_without_solutions());
+    }
+    backward.reverse();
+    solutions = combine(&solutions, &backward, &combine_options(rtk));
     Ok(PostSolution {
         solutions,
         stopped: false,

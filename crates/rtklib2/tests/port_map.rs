@@ -2,8 +2,13 @@
 //! of the reference (RTKLIB-EX v2.5.1, commit 62d4677) with its status in this port.
 //! This test checks the data file and makes the block of `README.md` (a table of the public
 //! C API) from it. It fails when the stored `README.md` differs. A failure message starts
-//! with the id of its rule: PM-D1 to PM-D7, PM-D11 and PM-D12 for the data file; PM-R1,
+//! with the id of its rule: PM-D1 to PM-D7 and PM-D11 to PM-D13 for the data file; PM-R1,
 //! PM-R5 and PM-U4 for `README.md`; PM-T2 for a file that cannot be read or written.
+//!
+//! PM-D13: each file that column `rust` names starts with `LICENSE_WORDS`, the source and
+//! the copyright notice of the C code, as `//` lines before the module doc. A file that a
+//! row of a C file with a second notice names starts with `SECOND_NOTICE_WORDS`. A file
+//! with code from RTKLIB-EX that no row names needs them too; the test does not see it.
 //!
 //! Make the block again with
 //! `RTKLIB2_UPDATE_PORT_MAP=1 cargo test -p rtklib2 --test port_map`.
@@ -76,7 +81,7 @@ const LEFT_OUT_CLASSES: [(&str, &str); 3] = [
     ("stub in C:", "C has only a stub"),
 ];
 /// Number of left-out public rows (PM-D12).
-const LEFT_OUT_ROWS: usize = 38;
+const LEFT_OUT_ROWS: usize = 39;
 /// Largest allowed length of an area name in characters (PM-D4).
 const AREA_LENGTH_LIMIT: usize = 32;
 
@@ -102,6 +107,12 @@ const ITEM_KEYWORDS: [&str; 8] = [
 ];
 
 const DATA_FILE: &str = "testdata/port-map/port-map.tsv";
+/// The words that a file of column `rust` starts with (PM-D13).
+const LICENSE_WORDS: &str = "Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu. BSD 2-Clause license, see LICENSE.";
+/// The words of a file that a row of `SECOND_NOTICE_C_FILES` names (PM-D13).
+const SECOND_NOTICE_WORDS: &str = "Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu. Copyright (C) 2014 by T.SUZUKI. BSD 2-Clause license, see LICENSE.";
+/// The C files whose header has the notice of T.SUZUKI beside the one of T. Takasu.
+const SECOND_NOTICE_C_FILES: [&str; 2] = ["src/rcvraw.c", "src/rcv/ublox.c"];
 const README_FILE: &str = "README.md";
 const README_BEGIN: &str = "<!-- port-map:begin -->";
 const README_END: &str = "<!-- port-map:end -->";
@@ -641,7 +652,42 @@ fn check_left_out(rows: &[Row]) -> Vec<String> {
     bad
 }
 
-/// PM-D1 to PM-D7, PM-D11 and PM-D12 on the data file text.
+/// The words of the `//` lines at the start of a file, joined by one space.
+fn head_words(source: &str) -> String {
+    source
+        .lines()
+        .take_while(|l| l.starts_with("//") && !l.starts_with("///") && !l.starts_with("//!"))
+        .flat_map(|l| l[2..].split_whitespace())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// PM-D13: one message for each file of column `rust` with other words at its start. A
+/// file that cannot be read gives none; PM-D6 reports it.
+fn check_license_words(rows: &[Row], src: &mut Sources) -> Vec<String> {
+    // For each file: the words it needs and the id of the first row that asks for them.
+    let mut files: BTreeMap<&str, (&str, String)> = BTreeMap::new();
+    for r in rows {
+        let second = SECOND_NOTICE_C_FILES.contains(&r.c_file.as_str());
+        for (path, _) in r.rust.split(' ').filter_map(split_entry) {
+            let need = files.entry(path).or_insert_with(|| (LICENSE_WORDS, r.id()));
+            if second && need.0 != SECOND_NOTICE_WORDS {
+                *need = (SECOND_NOTICE_WORDS, r.id());
+            }
+        }
+    }
+    files
+        .into_iter()
+        .filter(|(path, (words, _))| src.get(path).is_some_and(|t| head_words(t) != *words))
+        .map(|(path, (words, id))| {
+            format!(
+                "PM-D13 {path}: must start with the comment `// {words}` (line breaks are free); row {id} names this file"
+            )
+        })
+        .collect()
+}
+
+/// PM-D1 to PM-D7 and PM-D11 to PM-D13 on the data file text.
 fn check_data(text: &str, src: &mut Sources) -> (Vec<Row>, Vec<String>) {
     let rows = match parse_rows(text) {
         Ok(rows) => rows,
@@ -666,6 +712,7 @@ fn check_data(text: &str, src: &mut Sources) -> (Vec<Row>, Vec<String>) {
                 .filter_map(|e| check_test_entry(src, &id, e)),
         );
     }
+    bad.extend(check_license_words(&rows, src));
     (rows, bad)
 }
 
@@ -1049,7 +1096,7 @@ fn port_map_matches_its_files() {
     let (rows, bad) = check_data(&data, &mut src);
     assert!(
         bad.is_empty(),
-        "{}\nPM-D1 to PM-D7, PM-D11 and PM-D12: {DATA_FILE} breaks {} rule(s)",
+        "{}\nPM-D1 to PM-D7 and PM-D11 to PM-D13: {DATA_FILE} breaks {} rule(s)",
         bad.join("\n"),
         bad.len()
     );

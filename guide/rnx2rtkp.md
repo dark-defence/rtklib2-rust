@@ -17,7 +17,7 @@ does.
 rtklib2 rnx2rtkp --help
 ```
 
-The synopsis is `rtklib2 rnx2rtkp [option ...] file file [...]`. Two runs that work:
+The synopsis is `rtklib2 rnx2rtkp [option ...] file file [...]`. Three runs that work:
 
 ```sh
 # Single point positions of one receiver
@@ -25,13 +25,15 @@ rtklib2 rnx2rtkp -p 0 -o rover.pos rover.obs nav.nav
 
 # Positions relative to a base station with a known position (ECEF, m)
 rtklib2 rnx2rtkp -p 2 -i -r X Y Z -o out.pos rover.obs base.obs nav.nav
+
+# Positions relative to a base station; the base position is the mean of its
+# single point solutions
+rtklib2 rnx2rtkp -i -o out.pos rover.obs base.obs nav.nav
 ```
 
-The defaults are those of RTKLIB-EX. Some of them this version cannot do, so the
-command without options is refused: the default mode is relative (kinematic), its
-integer ambiguity search is `fix-and-hold` and its base position is a mean of single
-point solutions. A relative run therefore needs `-i` (or an option file with another
-ambiguity mode) and a base position by `-r`, `-l` or an option file.
+The defaults are those of RTKLIB-EX. One of them this version cannot do, so a relative
+run without options is refused: the integer ambiguity search `fix-and-hold`. A relative
+run therefore needs `-i`, or an option file with another ambiguity mode.
 
 ## Inputs
 
@@ -82,9 +84,19 @@ a whole is an error.
 
 ## Base position
 
-A relative run takes the base position from `-r` or `-l`, or from an option file with
-`ant2-postype` `llh` or `xyz`. A position that comes from the data (a mean of single
-point solutions, a position file, the RINEX header) is refused.
+A relative run takes the base position from `-r` or `-l`. Without them it comes from
+`ant2-postype` of an option file:
+
+| `ant2-postype` | Base position |
+| --- | --- |
+| `llh`, `xyz` | `ant2-pos1` to `ant2-pos3` |
+| `single` (default without `-k`) | Mean of the single point solutions of the base; its error shifts all positions of the rover |
+| `posfile` | The station position file of `file-staposfile`: a list of lines `latitude longitude height name`, or a SINEX file. The name is the marker name of the base file, else the first 4 characters of its file name |
+| `rinexhead` | The header of the base file; the antenna height of the header is not added |
+
+With `-k`, an option file without the key `ant2-postype` has `llh`.
+
+`rtcm` is refused. The line `ref pos` of the output shows the position that was used.
 
 ## Option file
 
@@ -137,10 +149,7 @@ This version refuses, each with a message:
 
 - the modes `dgps`, `movingbase`, `fixed` and PPP (`-p 1`, `5` to `9`);
 - combined runs (`-c`) and `fix-and-hold` (`-h`, and an option file that asks for it);
-- a base position from the data in a relative run (`ant2-postype` `single`, `posfile`,
-  `rinexhead`);
-- a solution status file (`-y`, `out-outstat`), which the library can write
-  for an RTK run;
+- a solution status file (`-y`, `out-outstat`), which the library can write;
 - NMEA output (`-n`);
 - the other values of the [list of option values that are not
   supported](library.md#option-values-that-are-not-supported), for example antenna

@@ -41,8 +41,14 @@ const NO_COVARIANCE_RUN: &str = "rtk_multi_ar_dyn.pos";
 /// The file of a baseline run with no base station: it has a header and no line.
 const NO_BASE_RUN: &str = "pos_write_single_enu.pos";
 
-/// Names of the velocity columns. The test of all files leaves out files with them.
+/// Names of the velocity columns. A file with them is written with the velocity on.
 const VELOCITY_NAMES: [&str; 3] = ["vn(m/s)", "ve(m/s)", "vx(m/s)"];
+
+/// Number of velocity fields of a line.
+const VELOCITY_FIELDS: usize = 9;
+
+/// One print step of a velocity column (m/s).
+const VELOCITY_STEP: f64 = 1e-5;
 
 /// The separator of the run with a long separator, and the part that RTKLIB-EX kept of
 /// it between the week and the time of week.
@@ -51,8 +57,8 @@ const CUT_PART: &str = "ABCDEFGHIJKLMNOP";
 
 /// Number of files and of lines that the test compares. A change of the stored files
 /// changes them.
-const FILES_COMPARED: usize = 208;
-const LINES_COMPARED: usize = 16579;
+const FILES_COMPARED: usize = 226;
+const LINES_COMPARED: usize = 17274;
 
 /// The options of the runs that differ from the default. A file not named here is in
 /// degrees, GPS week and time of week with 3 decimals, with blanks.
@@ -65,9 +71,12 @@ fn options_of(name: &str) -> PosOptions {
     match name {
         "pos_form_comma.pos" => o.separator = ",".into(),
         "pos_form_tab.pos" => o.separator = "\\t".into(),
-        "pos_form_dms.pos" => o.angle_form = Dms,
+        "pos_form_dms.pos" | "pos_form_vel_dms.pos" => o.angle_form = Dms,
+        "pos_write_dms_south.pos" => (o.angle_form, o.separator) = (Dms, ";".into()),
         "pos_form_dms_comma.pos" => (o.angle_form, o.separator) = (Dms, ",".into()),
-        "pos_form_enu.pos" | "post_comb_enu.pos" => o.form = Baseline,
+        "pos_form_enu.pos" | "post_comb_enu.pos" | "post_form_vel_enu_events.pos" => {
+            o.form = Baseline;
+        }
         "pos_form_enu_dms.pos" => (o.form, o.angle_form) = (Baseline, Dms),
         "pos_form_hms.pos"
         | "post_opt_ppk.pos"
@@ -79,7 +88,11 @@ fn options_of(name: &str) -> PosOptions {
         "pos_form_utc_hms.pos" | "post_mark_comb_bad.pos" | "post_mark_comb_bad_events.pos" => {
             (o.time_system, o.time_form) = (Utc, Calendar);
         }
-        "pos_form_xyz.pos" | "pos_write_systems.pos" | "pos_write_opts.pos" => o.form = Ecef,
+        "pos_form_xyz.pos"
+        | "pos_form_vel_xyz.pos"
+        | "pos_write_vel_xyz.pos"
+        | "pos_write_systems.pos"
+        | "pos_write_opts.pos" => o.form = Ecef,
         "pos_write_dec20.pos" => o.time_decimals = 20,
         "pos_write_dec20_hms.pos" => (o.time_form, o.time_decimals) = (Calendar, 20),
         "pos_write_enu_jst.pos" => {
@@ -111,7 +124,12 @@ fn options_of(name: &str) -> PosOptions {
 }
 
 /// The names that [`options_of`] gives other options than the default.
-const NAMED: [&str; 31] = [
+const NAMED: [&str; 36] = [
+    "post_form_vel_enu_events.pos",
+    "pos_form_vel_dms.pos",
+    "pos_write_dms_south.pos",
+    "pos_form_vel_xyz.pos",
+    "pos_write_vel_xyz.pos",
     "pos_form_comma.pos",
     "pos_form_tab.pos",
     "pos_form_dms.pos",
@@ -176,16 +194,19 @@ fn written(header: Option<&PosHeader>, options: &PosOptions, solutions: &[Soluti
     String::from_utf8(writer.into_inner()).unwrap()
 }
 
-/// Whether two solution lines differ only in the sign of deviations that print as zero:
-/// `-0.0000` against ` 0.0000`. The sign of a covariance below the print step is lost
-/// in the text of the stored file. Only the three covariances may differ: they stand
-/// before the age and the ratio.
-fn only_zero_signs_differ(ours: &str, theirs: &str, separator: &str) -> bool {
-    let plain = |line: &str| line.replace("-0.0000", " 0.0000");
-    if ours.len() != theirs.len() || plain(ours) != plain(theirs) {
-        return false;
-    }
+/// Whether two fields are the same zero with another sign.
+fn same_zero(a: &str, b: &str) -> bool {
+    let [a, b] = [a, b].map(|field| field.strip_prefix('-').unwrap_or(field));
+    a == b && a.chars().all(|c| c == '0' || c == '.')
+}
+
+/// Whether two solution lines differ only in the sign of fields that print as zero:
+/// `-0.0000` against ` 0.0000`. The sign of a value below the print step is lost in the
+/// text of the stored file. Only the three covariances of the position, which stand
+/// before the age and the ratio, and the nine velocity fields may differ.
+fn only_zero_signs_differ(ours: &str, theirs: &str, separator: &str, velocity: bool) -> bool {
     let fields = |line: &str| -> Vec<String> {
+        let line = line.trim_end();
         let parts: Vec<&str> = match separator {
             "" => line.split_whitespace().collect(),
             "\\t" => line.split('\t').collect(),
@@ -193,10 +214,28 @@ fn only_zero_signs_differ(ours: &str, theirs: &str, separator: &str) -> bool {
         };
         parts.iter().map(|part| part.trim().to_string()).collect()
     };
+    if ours.len() != theirs.len() {
+        return false;
+    }
     let (ours, theirs) = (fields(ours), fields(theirs));
-    let deviations = ours.len().saturating_sub(5)..ours.len().saturating_sub(2);
+    let after = if velocity { VELOCITY_FIELDS } else { 0 };
+    let end = ours.len().saturating_sub(after);
+    let covariances = end.saturating_sub(5)..end.saturating_sub(2);
     ours.len() == theirs.len()
-        && (0..ours.len()).all(|i| ours[i] == theirs[i] || deviations.contains(&i))
+        && (0..ours.len()).all(|i| {
+            ours[i] == theirs[i]
+                || (covariances.contains(&i) || i >= end) && same_zero(&ours[i], &theirs[i])
+        })
+}
+
+/// Whether the line `ours` starts with the line `theirs`, but for the sign of fields
+/// that print as zero.
+fn starts_but_for_zero_signs(ours: &str, theirs: &str) -> bool {
+    ours.get(..theirs.len()).is_some_and(|start| {
+        let fields = start.split_whitespace().zip(theirs.split_whitespace());
+        start.split_whitespace().count() == theirs.split_whitespace().count()
+            && fields.into_iter().all(|(a, b)| a == b || same_zero(a, b))
+    })
 }
 
 /// Whether a solution line in degrees prints a variance of 0 beside a covariance that
@@ -234,7 +273,11 @@ fn every_stored_file_is_written_again_with_the_same_bytes() {
         let column = text.lines().rfind(|l| l.starts_with("%  "));
         let velocity = column.is_some_and(|l| VELOCITY_NAMES.iter().any(|n| l.contains(n)));
         let no_covariance = *path == testdata("reference").join(NO_COVARIANCE_RUN);
-        if velocity
+        let baseline = options_of(name).form == PosForm::Baseline
+            || column.is_some_and(|l| l.contains("e-baseline"));
+        // A baseline line of RTKLIB-EX has no velocity fields, although its names are
+        // stored: own test. A file with names and no line is compared here.
+        if velocity && baseline && text.lines().any(|l| !l.starts_with('%'))
             || no_covariance
             || name == NO_BASE_RUN
             || EXCLUDED.iter().any(|(n, _)| *n == name)
@@ -244,6 +287,7 @@ fn every_stored_file_is_written_again_with_the_same_bytes() {
         let (solutions, base) = read(path, &text);
         let mut options = options_of(name);
         options.base = base;
+        options.velocity = velocity;
         options.option_lines = option_lines_of(&text);
         let ours = written(header_of(&text).as_ref(), &options, &solutions);
         let expected: Vec<&str> = text
@@ -256,7 +300,7 @@ fn every_stored_file_is_written_again_with_the_same_bytes() {
             if ours != theirs {
                 assert!(
                     !theirs.starts_with('%')
-                        && only_zero_signs_differ(ours, theirs, &options.separator),
+                        && only_zero_signs_differ(ours, theirs, &options.separator, velocity),
                     "{name}:\nours   {ours:?}\ntheirs {theirs:?}"
                 );
                 zero_signs += 1;
@@ -269,32 +313,120 @@ fn every_stored_file_is_written_again_with_the_same_bytes() {
     assert_eq!((compared, lines), (FILES_COMPARED, LINES_COMPARED));
 }
 
-/// Files with velocity names: each line starts with the line of the writer, which has no
-/// such columns. The latitude of the first file is negative.
+/// Baseline files with velocity names: RTKLIB-EX writes the names and no numbers, the
+/// writer writes both (known difference KD-PS16 of `rtklib2_formats::pos`). So each
+/// header line is equal, and each line starts with the stored one and has nine fields
+/// more. The sign of a printed zero of a position field is lost in the text.
 #[test]
-fn the_fields_before_the_velocity_are_those_of_the_stored_files() {
-    use PosAngleForm::DegreesMinutesSeconds as Dms;
-    let mut south = PosOptions::default();
-    (south.angle_form, south.separator) = (Dms, ";".into());
-    let mut baseline = PosOptions::default();
-    (baseline.form, baseline.angle_form) = (PosForm::Baseline, Dms);
-    (baseline.time_system, baseline.time_form) = (PosTimeSystem::Jst, PosTimeForm::Calendar);
+fn a_baseline_with_velocity_writes_the_stored_lines_and_nine_fields() {
+    let mut dms = PosOptions::default();
+    (dms.form, dms.angle_form) = (PosForm::Baseline, PosAngleForm::DegreesMinutesSeconds);
+    (dms.time_system, dms.time_form) = (PosTimeSystem::Jst, PosTimeForm::Calendar);
+    let mut degrees = PosOptions::default();
+    degrees.form = PosForm::Baseline;
     for (name, mut options) in [
-        ("pos_write_dms_south.pos", south),
-        ("pos_write_enu_dms.pos", baseline),
+        ("pos_write_enu_dms.pos", dms),
+        ("post_form_vel_enu.pos", degrees.clone()),
+        ("stable/post_form_vel_enu.pos", degrees),
     ] {
         let path = testdata("reference").join(name);
         let text = fs::read_to_string(&path).unwrap();
         let (solutions, base) = read(&path, &text);
         options.base = base;
+        options.velocity = true;
+        options.option_lines = option_lines_of(&text);
         let ours = written(header_of(&text).as_ref(), &options, &solutions);
         assert_eq!(ours.lines().count(), text.lines().count(), "{name}");
         for (ours, theirs) in ours.lines().zip(text.lines()) {
+            if theirs.starts_with('%') {
+                assert_eq!(ours, theirs, "{name}");
+                continue;
+            }
             assert!(
-                theirs.starts_with(ours),
+                starts_but_for_zero_signs(ours, theirs),
                 "{name}:\nours   {ours:?}\ntheirs {theirs:?}"
             );
+            let count = |line: &str| line.split_whitespace().count();
+            assert_eq!(count(ours), count(theirs) + VELOCITY_FIELDS, "{name}");
         }
+    }
+}
+
+/// The nine numbers that RTKLIB-EX does not write. The solutions of the run in XYZ,
+/// written from the base of `post_form_vel_enu`, give its header, and their velocity
+/// is that of the run in degrees of the same data, whose base is 9 mm from the rover,
+/// so north, east, up are the same axes there. The position fields are not compared:
+/// the 4 decimals of the deviations in XYZ do not give those of east, north, up back.
+/// The columns of that run are vn, ve, vu, sdvn, sdve, sdvu, sdvne, sdveu, sdvun. The
+/// differences that are left come from the print rounding of the two files: one step
+/// of 0.00001 m/s for a velocity, two for a deviation, and 1e-5 m2/s2 for a
+/// covariance, the value times its size.
+#[test]
+fn the_velocity_of_a_baseline_is_that_of_the_run_in_degrees() {
+    /// Field of the degree line for ve, vn, vu, sdve, sdvn, sdvu, sdven, sdvnu, sdvue.
+    const FROM_DEGREES: [usize; 9] = [1, 0, 2, 4, 3, 5, 6, 8, 7];
+    let file = |name: &str| fs::read_to_string(testdata("reference").join(name)).unwrap();
+    let parsed = |name: &str| read(&testdata("reference").join(name), &file(name));
+    let (solutions, _) = parsed("pos_write_vel_xyz.pos");
+    let text = file("post_form_vel_enu.pos");
+    let mut options = PosOptions::default();
+    (options.form, options.velocity) = (PosForm::Baseline, true);
+    options.base = parsed("post_form_vel_enu.pos").1;
+    let ours = written(header_of(&text).as_ref(), &options, &solutions);
+    let degrees = file("pos_write_vel_llh.pos");
+    let lines = |text: &str| -> Vec<String> {
+        let lines = text.lines().filter(|line| !line.starts_with('%'));
+        lines.map(str::to_string).collect()
+    };
+    let header = |text: &str| -> Vec<String> {
+        let lines = text.lines().filter(|line| line.starts_with('%'));
+        lines.map(str::to_string).collect()
+    };
+    assert_eq!(header(&ours), header(&text), "post_form_vel_enu.pos");
+    let (ours, degrees) = (lines(&ours), lines(&degrees));
+    assert_eq!([ours.len(), degrees.len()], [24; 2]);
+    let velocity = |line: &str| -> Vec<f64> {
+        let words: Vec<&str> = line.split_whitespace().collect();
+        let nine = &words[words.len() - VELOCITY_FIELDS..];
+        nine.iter().map(|word| word.parse().unwrap()).collect()
+    };
+    let steps = |value: f64| (value / VELOCITY_STEP).round();
+    for (ours, degrees) in ours.iter().zip(&degrees) {
+        let (got, wanted) = (velocity(ours), velocity(degrees));
+        for (column, &from) in FROM_DEGREES.iter().enumerate() {
+            let (a, b) = (got[column], wanted[from]);
+            let near = match column {
+                0..3 => (steps(a) - steps(b)).abs() <= 1.0,
+                3..6 => (steps(a) - steps(b)).abs() <= 2.0,
+                _ => (a * a.abs() - b * b.abs()).abs() <= 1.0e-5,
+            };
+            assert!(
+                near,
+                "pos_write_vel_llh.pos: column {column}: {a} and {b}\n{ours:?}"
+            );
+        }
+    }
+}
+
+/// The limit of the deviation: the solutions of the run with no limit give the files of
+/// the runs with a limit. The limit of 0.34 m tells the largest deviation of x, y and z
+/// from that of east, north, up and from the three-dimensional one.
+#[test]
+fn a_limit_of_the_deviation_leaves_out_the_lines_of_rtklib() {
+    let file = |name: &str| fs::read_to_string(testdata("reference").join(name)).unwrap();
+    let source = "pos_write_no_limit.pos";
+    let (solutions, base) = read(&testdata("reference").join(source), &file(source));
+    for (name, limit, lines) in [
+        ("pos_write_limit.pos", 0.34, 7),
+        ("post_form_maxstd.pos", 0.6, 10),
+    ] {
+        let text = file(name);
+        let mut options = PosOptions::default();
+        (options.base, options.max_deviation) = (base, Some(limit));
+        let ours = written(header_of(&text).as_ref(), &options, &solutions);
+        assert_eq!(ours, text, "{name}");
+        let count = ours.lines().filter(|line| !line.starts_with('%')).count();
+        assert_eq!((solutions.len(), count), (12, lines), "{name}");
     }
 }
 

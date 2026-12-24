@@ -18,11 +18,12 @@ use std::ops::ControlFlow;
 use std::path::PathBuf;
 use std::sync::Once;
 
-use rtklib2_core::coord::{EcefPosition, Geodetic, geodetic_to_ecef};
+use rtklib2_core::coord::{EcefPosition, Geodetic, ecef_to_geodetic, geodetic_to_ecef};
 use rtklib2_core::ephemeris::Navigation;
-use rtklib2_core::post::{Direction, PostMethod, PostOptions};
+use rtklib2_core::post::{Direction, PostMethod, PostOptions, mean_position};
 use rtklib2_core::spp::SppOptions;
 use rtklib2_core::time::{CalendarFields, Time};
+use rtklib2_formats::options::read_options_file;
 use rtklib2_formats::pos::PosForm;
 use rtklib2_formats::status::StatusLevel;
 use rtklib2_stream::post_files::{
@@ -138,6 +139,18 @@ fn base_position(conf: &[(String, String)]) -> EcefPosition {
     }
 }
 
+/// Where the option file `conf` takes the base position from.
+fn source(conf: &[(String, String)]) -> BasePosition {
+    match conf_value(conf, "ant2-postype").trim() {
+        "single" => BasePosition::MeanOfSinglePoints,
+        "posfile" => {
+            BasePosition::StationFile(conf_value(conf, "file-staposfile").trim().to_string())
+        }
+        "rinexhead" => BasePosition::Header,
+        _ => BasePosition::Given(base_position(conf)),
+    }
+}
+
 fn output() -> PostOutput {
     let mut output = PostOutput::default();
     output.program = PROGRAM.to_string();
@@ -174,7 +187,7 @@ fn run(
     let report = run_to_files(
         &files(inputs),
         span,
-        &BasePosition::Given(base_position(&conf)),
+        &source(&conf),
         output,
         &name,
         &mut |_, _| Ok(options.clone()),
@@ -641,15 +654,9 @@ fn a_run_without_data_or_with_bad_options_makes_no_file() {
     let zero = BasePosition::Given(EcefPosition::from_raw([0.0; 3]));
     let error = refused(relative.clone(), &baseline, zero);
     assert!(matches!(error, PostError::NoBaseForForm), "{error}");
-    let error = refused(relative, &plain, BasePosition::Header);
-    assert!(
-        matches!(error, PostError::BasePositionNotSupported),
-        "{error}"
-    );
-    let mut status = output();
-    status.status = Some(StatusLevel::State);
-    let error = refused(single, &status, BasePosition::Header);
-    assert!(matches!(error, PostError::StatusNotSupported), "{error}");
+    let missing = BasePosition::StationFile(temp.name("none.pos"));
+    let error = refused(relative, &plain, missing);
+    assert!(matches!(error, PostError::Open { .. }), "{error}");
     assert_eq!(folder(&temp).len(), 1);
     assert_eq!(std::fs::read(&name).expect("old output"), b"old");
 }
@@ -891,6 +898,64 @@ fn a_single_point_run_gives_the_lines_of_c() {
     assert_eq!(lines.len(), 2);
 }
 
+/// Velocity lines of a status file that are equal up to one unit of the last digit (known
+/// difference K8, point 7, of `rtklib2_formats::rinex::obs`: the Doppler of the reader).
+fn assert_single_status(port: &str, c: &str) {
+    assert_eq!(port.lines().count(), c.lines().count());
+    for (port, c) in port.lines().zip(c.lines()) {
+        if port == c {
+            continue;
+        }
+        assert!(c.starts_with("$VELACC"), "{port}\n{c}");
+        let numbers = |line: &str| -> Vec<f64> {
+            let fields = line.split(',').skip(1);
+            fields
+                .map(|field| field.parse().expect("a number"))
+                .collect()
+        };
+        for (ours, theirs) in numbers(port).iter().zip(numbers(c)) {
+            assert!((ours - theirs).abs() < 1.5e-4, "{port}\n{c}");
+        }
+    }
+}
+
+/// A single point run writes the status file of RTKLIB-EX.
+#[test]
+fn a_single_point_run_with_a_status_file_gives_both_files_of_c() {
+    at_root();
+    let temp = Temp::new("single-status");
+    let name = temp.name("out.pos");
+    let path = testdata("reference").join("post_stat_single.conf");
+    let (set, _) = read_options_file(path).expect("option file");
+    let (spp, unsupported) = set.spp_options();
+    assert_eq!(unsupported, []);
+    let mut output = output();
+    output.status = Some(StatusLevel::Residual);
+    let report = run_to_files(
+        &files(&MULTI),
+        &span(None, None, 600.0),
+        &BasePosition::Header,
+        &output,
+        &name,
+        &mut |_, _| Ok(PostOptions::single(spp.clone())),
+        &mut |_| ControlFlow::Continue(()),
+    )
+    .expect("run");
+    let status_name = format!("{name}.stat");
+    assert_eq!(report.files, [name.clone(), status_name.clone()]);
+    let text = std::fs::read_to_string(&name).expect("output");
+    let c = read_stable_or_original_text("post_stat_single.pos");
+    assert_lines("single status", &text, &c);
+    let status = std::fs::read_to_string(&status_name).expect("status file");
+    let c = read_reference_text("post_stat_single.pos.stat");
+    if WHOLE_C_TEXT_RULE {
+        assert_single_status(&status, &c);
+    } else {
+        assert_eq!(status_keys(&status), status_keys(&c));
+    }
+    assert_eq!(status.lines().count(), 230);
+}
+
 /// Runs `inputs` with the options of `post_base_llh.conf` and a step of 900 s into `name`.
 fn base_llh_into(inputs: &PostFiles, name: &str) -> PostReport {
     let (options, conf) = options("post_base_llh.conf");
@@ -1057,6 +1122,233 @@ fn a_stop_of_a_run_with_a_status_file_keeps_both_files_up_to_that_epoch() {
     } else {
         assert_eq!(status_keys(&status), status_keys(&expected));
     }
+}
+
+/// The line `ref pos` of the position of a report.
+fn ref_line(position: EcefPosition) -> String {
+    let [latitude, longitude, height] = ecef_to_geodetic(&position).into_array();
+    format!(
+        "% ref pos   :{:14.9} {:14.9} {height:10.4}",
+        latitude.to_degrees(),
+        longitude.to_degrees()
+    )
+}
+
+/// The runs that take the base position from the data give the whole C files.
+#[test]
+fn the_base_position_comes_from_the_header_a_station_file_or_the_mean() {
+    let swapped = [MULTI[1], MULTI[0], MULTI[2]];
+    let runs = [
+        ("base_file", GPS),
+        ("base_prefix", MULTI),
+        ("base_sinex", MULTI),
+        ("base_single", GPS),
+        ("base_header", swapped),
+    ];
+    for (name, inputs) in runs {
+        let conf = format!("post_{name}.conf");
+        let step = span(None, None, 900.0);
+        let (report, text) = run(name, &inputs, &conf, &step, &output());
+        let c = read_stable_or_original_text(&format!("post_{name}.pos"));
+        assert_file(name, &text, &c);
+        // The position of the report is the one of the line of the C file.
+        let position = report.base_position.expect("a base position");
+        let line = c.lines().find(|line| line.starts_with("% ref pos"));
+        assert_eq!(Some(ref_line(position).as_str()), line, "{name}");
+    }
+}
+
+/// The base file without marker name gives the position of the station of its file name.
+#[test]
+fn a_base_file_without_a_marker_name_is_named_by_its_file() {
+    at_root();
+    let temp = Temp::new("marker");
+    let base = temp.name("30400920.05o");
+    let text = std::fs::read_to_string(GPS[1]).expect("base file");
+    let blank = format!("{:60}MARKER NAME", "");
+    let changed = text.replacen(&format!("{:60}MARKER NAME", "3040"), &blank, 1);
+    assert_ne!(changed, text);
+    std::fs::write(&base, changed).expect("copy");
+    let inputs = [GPS[0], base.as_str(), GPS[2]];
+    let step = span(None, None, 900.0);
+    let (_, text) = run("unmarked", &inputs, "post_base_file.conf", &step, &output());
+    let c = read_stable_or_original_text("post_base_file.pos");
+    let ref_pos = |text: &str| {
+        let line = text.lines().find(|line| line.starts_with("% ref pos"));
+        line.map(str::to_string)
+    };
+    assert_eq!(ref_pos(&text), ref_pos(&c));
+    assert_lines("unmarked", &text, &c);
+}
+
+/// Only the epochs at whole seconds count for the mean.
+#[test]
+fn the_mean_position_leaves_out_epochs_between_whole_seconds() {
+    at_root();
+    let data = read_data(&files(&GPS), &PostSpan::default()).expect("data");
+    let (options, _) = options("post_base_single.conf");
+    let PostMethod::Relative(rtk) = &options.method else {
+        panic!("a relative run")
+    };
+    let spp = rtk.single_point_options();
+    let mean = mean_position(&data.base, &data.navigation, &spp).expect("a mean");
+    let mut doubled = Vec::new();
+    for epoch in &data.base {
+        let mut later = epoch.clone();
+        later.time = later.time + 0.5;
+        doubled.extend([epoch.clone(), later]);
+    }
+    let again = mean_position(&doubled, &data.navigation, &spp).expect("a mean");
+    let bits = |position: EcefPosition| position.into_array().map(f64::to_bits);
+    assert_eq!(bits(mean), bits(again));
+}
+
+/// A base position that cannot be found stops the run before any output, with an error that
+/// names what is missing.
+#[test]
+fn a_run_without_a_base_position_names_why_and_makes_no_file() {
+    at_root();
+    let temp = Temp::new("position");
+    let name = temp.name("out.pos");
+    std::fs::write(&name, "old").expect("old output");
+    let other = temp.name("other.pos");
+    std::fs::write(&other, "1 2 3 OTHER\n").expect("station file");
+    let bare = temp.name("bare.05o");
+    let text = std::fs::read_to_string(GPS[1]).expect("base file");
+    let lines: Vec<&str> = text
+        .split_inclusive('\n')
+        .filter(|line| !line.contains("APPROX POSITION XYZ"))
+        .collect();
+    std::fs::write(&bare, lines.concat()).expect("copy");
+    let (mut options, _) = options("post_base_llh.conf");
+    let none = temp.name("none.pos");
+    let refused = |base: &str, source: BasePosition, options: &PostOptions| {
+        let before = folder(&temp);
+        let error = run_to_files(
+            &files(&[GPS[0], base, GPS[2]]),
+            &PostSpan::default(),
+            &source,
+            &output(),
+            &name,
+            &mut |_, _| Ok(options.clone()),
+            &mut |_| panic!("no epoch is solved"),
+        )
+        .expect_err("a run that fails");
+        assert_eq!(folder(&temp), before, "{error}");
+        error.to_string()
+    };
+    let station = BasePosition::StationFile(other.clone());
+    let text = refused(GPS[1], station, &options);
+    assert_eq!(text, format!("no position of 3040 in {other}"));
+    let text = refused(&bare, BasePosition::Header, &options);
+    assert_eq!(text, format!("{bare}: no position in the header"));
+    let text = refused(GPS[1], BasePosition::StationFile(none.clone()), &options);
+    assert!(text.starts_with(&format!("cannot open {none}: ")), "{text}");
+    let PostMethod::Relative(rtk) = &mut options.method else {
+        panic!("a relative run")
+    };
+    rtk.elevation_mask = 89.0_f64.to_radians();
+    let text = refused(GPS[1], BasePosition::MeanOfSinglePoints, &options);
+    let expected = "no base position: no single point solution of the base";
+    assert_eq!(text, expected);
+}
+
+/// An output that names an input is refused, also the station file that gave the base
+/// position and is not in the protected files.
+#[test]
+fn an_output_that_names_the_navigation_or_station_file_is_refused() {
+    at_root();
+    let temp = Temp::new("station-alias");
+    let navigation = temp.name("brdc.nav");
+    std::fs::copy(GPS[2], &navigation).expect("copy");
+    let station = temp.name("stations.pos");
+    std::fs::copy("testdata/station/stations.pos", &station).expect("copy");
+    let inputs = files(&[GPS[0], GPS[1], &navigation]);
+    assert!(inputs.protected.is_empty());
+    let (options, _) = options("post_base_file.conf");
+    for name in [&navigation, &station] {
+        let before = folder(&temp);
+        let error = run_to_files(
+            &inputs,
+            &PostSpan::default(),
+            &BasePosition::StationFile(station.clone()),
+            &output(),
+            name,
+            &mut |_, _| Ok(options.clone()),
+            &mut |_| panic!("no epoch is solved"),
+        )
+        .expect_err("a run that fails");
+        assert!(matches!(error, PostError::Output { .. }), "{error}");
+        assert_eq!(folder(&temp), before);
+    }
+}
+
+/// A base file that covers a part of the rover file gives the whole C files, with the age
+/// of each line. A span with no base epoch is an error.
+#[test]
+fn a_base_file_of_a_part_of_the_time_gives_the_files_of_c() {
+    let inputs = [GPS[0], "testdata/rinex/3040_part_0920.05o", GPS[2]];
+    let all = PostSpan::default();
+    let runs = [
+        ("post_base_llh.conf", "post_part_near.pos", 5),
+        ("rtk_gps_intp.conf", "post_part_intp.pos", 6),
+    ];
+    for (conf, expected, lines) in runs {
+        let (report, text) = run("part", &inputs, conf, &all, &output());
+        assert_file(expected, &text, &read_stable_or_original_text(expected));
+        assert_eq!((report.rover_epochs, report.solutions), (120, lines));
+    }
+    at_root();
+    let temp = Temp::new("no-part");
+    let early = span(None, Some(time(0.0, 8.0, 0.0)), 0.0);
+    let error = failure(&temp, &files(&inputs), &early, &output());
+    assert!(matches!(error, PostError::NoBaseData), "{error}");
+}
+
+/// A rover file cut before the last satellite of an epoch gives the lines of the epochs
+/// before it.
+#[test]
+fn a_cut_rover_file_gives_the_lines_of_the_whole_epochs() {
+    at_root();
+    let temp = Temp::new("cut");
+    let cut = |source: &str, name: &str, lines: usize| {
+        let text = std::fs::read_to_string(source).expect("rover file");
+        let part: String = text.split_inclusive('\n').take(lines).collect();
+        std::fs::write(temp.name(name), part).expect("copy");
+        temp.name(name)
+    };
+    let gps = cut(GPS[0], "cut.05o", 247);
+    let step = span(None, None, 150.0);
+    let inputs = [gps.as_str(), GPS[1], GPS[2]];
+    let (report, text) = run("cut-gps", &inputs, "post_base_llh.conf", &step, &output());
+    let c = read_stable_or_original_text("post_end.pos");
+    assert_lines("cut gps", &text, &c);
+    assert_eq!((report.rover_epochs, report.solutions), (5, 5));
+    let multi = cut(MULTI[0], "cut.rnx", 4_872);
+    let name = temp.name("multi.pos");
+    let (options, _) = options("post_base_prefix.conf");
+    let report = run_to_files(
+        &files(&[&multi, MULTI[1], MULTI[2]]),
+        &span(None, None, 900.0),
+        &BasePosition::Given(geodetic_position(PREFIX_BASE)),
+        &output(),
+        &name,
+        &mut |_, _| Ok(options.clone()),
+        &mut |_| ControlFlow::Continue(()),
+    )
+    .expect("run");
+    let text = std::fs::read_to_string(&name).expect("output");
+    let c = read_stable_or_original_text("post_base_prefix.pos");
+    let c_lines: Vec<&str> = c.split_inclusive('\n').collect();
+    let first_three = c_lines[..c_lines.len() - 1].concat();
+    if WHOLE_C_TEXT_RULE {
+        assert_eq!(
+            rtk_harness::pos_solution_text_lines(&text),
+            rtk_harness::pos_solution_text_lines(&first_three)
+        );
+    }
+    assert_lines("cut multi", &text, &first_three);
+    assert_eq!((report.rover_epochs, report.solutions), (3, 3));
 }
 
 /// A writer that takes every byte and cannot flush them.

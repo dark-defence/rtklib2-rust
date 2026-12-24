@@ -492,14 +492,18 @@ fn option_files() -> Result<(), rtklib2::FormatsError> {
 fn antenna_types_and_readers() -> Result<(), rtklib2::FormatsError> {
     use rtklib2::antenna::{PhaseCenter, ReceiverAntenna, VARIATION_STEP_DEG, VARIATION_VALUES};
     use rtklib2::antex::{
-        AntennaFile, AntennaNote, AntennaNoteKind, CalibratedAntenna, read_antenna_file,
-        read_antex, read_ngs,
+        AntennaFile, AntennaMatch, AntennaNote, AntennaNoteKind, AntennaSetup, CalibratedAntenna,
+        read_antenna_file, read_antex, read_ngs, set_up_antenna,
     };
+    use rtklib2::coord::EnuVector;
+    use rtklib2::rinex::ObsStation;
 
     let _: fn(&ReceiverAntenna, f64, f64, bool) -> [f64; 4] = ReceiverAntenna::range_corrections;
     let _: fn(&'static str) -> Result<AntennaFile, rtklib2::FormatsError> =
         read_antenna_file::<&str>;
     let _: Option<(PhaseCenter, AntennaNote, AntennaNoteKind, CalibratedAntenna)> = None;
+    let _: fn(&str, EnuVector, &ObsStation, &AntennaFile) -> AntennaSetup = set_up_antenna;
+    assert_eq!(AntennaFile::default().find("A"), None::<(_, AntennaMatch)>);
     assert_eq!(VARIATION_VALUES, 19);
     assert_eq!(VARIATION_STEP_DEG, 5.0);
     for read in [read_antex::<&[u8]>, read_ngs::<&[u8]>] {
@@ -517,6 +521,7 @@ fn station_of_an_observation_file() {
     use rtklib2::rinex::{ObsStation, RinexObs};
 
     let _: fn(&RinexObs) -> &ObsStation = |obs| &obs.station;
+    let _ = rtklib2::station::find_station::<&[u8]>;
     let station = ObsStation::default();
     assert!(station.antenna_type.is_empty());
     assert_eq!(station.antenna_delta.into_array(), [0.0; 3]);

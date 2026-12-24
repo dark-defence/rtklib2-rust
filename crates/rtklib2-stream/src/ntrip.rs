@@ -1,3 +1,6 @@
+// Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu.
+// BSD 2-Clause license, see LICENSE.
+
 //! NTRIP 1.0 GET clients, source tables, SOURCE uploads and a GET caster.
 //!
 //! The message code (request texts, answers, source table, base64) is

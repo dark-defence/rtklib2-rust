@@ -31,8 +31,8 @@ holds the label, or the source file of a private module, or the program. The tex
 row is complete on its own. Unless a row says so, it makes no claim that the case
 happens in real data. A row says when a stored run of the tests reaches the case.
 
-Areas of this page, in order: Time and coordinates (1); Navigation data (2); RTK (20);
-Post-processing (1); Solution and text formats (18); Option files (6); RINEX (11);
+Areas of this page, in order: Time and coordinates (1); Navigation data (2); RTK (21);
+Post-processing (3); Solution and text formats (19); Option files (6); RINEX (11);
 RTCM 3 (17); UBX (11); Converter (5); Streams and stream server (9); NTRIP (5);
 Programs (8).
 
@@ -392,6 +392,25 @@ Programs (8).
 - Effect: A factor inside the range gives the same bits. This page does not claim that
   real data reaches a factor outside it.
 
+### KD-AN1
+
+- Kind: a value computed from the wrong input.
+- Defined in: `rtklib2_formats::antex` (file `crates/rtklib2-formats/src/antex.rs`).
+- C place: `src/rtkcmn.c`: function `searchpcv`, lines 2649-2689.
+- C does: Takes the first entry whose text holds the words of the name, so another antenna
+  type or another radome can win, also when the file holds the right entry. With no such
+  entry it takes the first one that starts with the type. It also finds a satellite type
+  such as `BLOCK IIA`.
+- rtklib2 does: Compares the antenna type and the radome as whole words, the type and the
+  radome first, then the same type with another radome. A blank radome counts as `NONE`.
+  It never takes another type, and it searches receiver antennas only. With no entry
+  there is no correction, and the caller sees it.
+- Effect: With the IGS file `igs14.atx`, 1 of 382 names (`STXS900 NONE`) got the entry of
+  `STXS900A`, with offsets up to 4 mm off. With the NGS file `ngs_abs.pcv`, `LEIAT504` and
+  `ASH700936E` names get their own entry (offsets differ by up to 4 mm), `LEIAT504GG` and
+  `TPSG3_A1` without a radome get the entry with no radome (up to 4 mm), and `NOV702 NONE`,
+  which is not in the file, gets no correction.
+
 ### KD-AN2
 
 - Kind: a field read from or written to the wrong place.
@@ -438,6 +457,33 @@ Programs (8).
   refuses such an output. No input is changed. On Windows the identity is the canonical
   path, so a hard link to an input is not seen there.
 - Effect: An input file is not lost. Seen in a run of the C program.
+
+### KD-PP1
+
+- Kind: data loss or damage of a file.
+- Defined in: `rtklib2_core::post` (file `crates/rtklib2-core/src/post.rs`).
+- C place: `src/postpos.c`: function `combres`, line 565.
+- C does: The combination of a forward and a backward run stops when one of the two runs
+  has no epoch left with at least a single point position. The later epochs of the other run
+  are lost.
+- rtklib2 does: Each epoch with a solution in at least one direction is in the result.
+- Effect: A combined run can have more lines than that of C. A stored run has 98 lines
+  where C has 92.
+
+### KD-PP2
+
+- Kind: a value computed from the wrong input.
+- Defined in: `rtklib2_core::post` (file `crates/rtklib2-core/src/post.rs`).
+- C place: `src/postpos.c`: function `combres`, lines 566-640.
+- C place: `src/solution.c`: function `outsols`, line 1745.
+- C does: A combined solution of two solutions of the same status gets no base position. C
+  then uses that of the last epoch that it took whole from one run: only this run solved
+  it, or its status is better. With east, north, up output C writes no line without a base
+  position, so the epochs before the first such epoch are lost, or all of them when there
+  is none.
+- rtklib2 does: The base position is that of the input for every solution.
+- Effect: No epoch is lost for the output format. A stored run of C has 118 lines of
+  120 epochs.
 
 ## Solution and text formats
 
@@ -690,6 +736,19 @@ Programs (8).
 - rtklib2 does: Returns the error to the caller.
 - Effect: On a full disk C leaves a cut file with no message. Read from the C source, not
   measured.
+
+### KD-PS16
+
+- Kind: output that breaks the cited standard or the format rule.
+- Defined in: `rtklib2_formats::pos` (file `crates/rtklib2-formats/src/pos.rs`).
+- C place: `src/solution.c`: function `outenu`, lines 1279-1299; the column names in
+  function `outsolheads`, lines 1700-1703.
+- C does: In the form of east, north and up with the velocity on, the column line names
+  nine velocity columns and no solution line holds their numbers.
+- rtklib2 does: Writes the nine numbers in every line: velocity and deviations in the
+  local frame of the base station.
+- Effect: Every file in east, north and up with the velocity on. Stored runs of the
+  tests show it.
 
 ## Option files
 

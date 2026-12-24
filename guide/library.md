@@ -82,10 +82,10 @@ A usual file run has these steps.
    `Rtk::solve` for each rover epoch. You pair the epochs: you choose the base epoch for
    each rover epoch, and you give the base position as an ECEF position in metres.
    With all epochs in memory, `rtklib2::post::process` does steps 2 and 3 for you and
-   pairs the epochs. An RTK run goes forward or backward; a single point run is always
-   forward.
+   pairs the epochs. An RTK run goes forward, backward or both ways with one combined
+   result; a single point run is always forward.
 4. Write the positions with `rtklib2::pos::PosWriter`. It writes the `.pos` text of
-   RTKLIB, without velocity columns.
+   RTKLIB, with velocity columns on request.
 
 Check every solve result. `Rtk::solve` can give these outcomes.
 
@@ -131,27 +131,30 @@ println!("{} solutions", report.solutions);
 - `prepare` (the first closure) gets the data that was read, for example the antenna values
   of the headers. It gives the options and can change the form of the `.pos` file.
 - The observer sees each rover epoch and can stop the run.
-- `PostOutput::status` asks for the status file `<name>.stat` of an RTK run.
+- `PostOutput::status` asks for the status file `<name>.stat` of an RTK or single point run.
 - `run_to_writer` writes the `.pos` text into a writer and makes no file.
 - `read_data` gives the data in memory, for a run with `rtklib2::post::process`.
-- No file is made or changed before all inputs are read and the options are checked. An
-  output that names an input is refused (on Windows not through a hard link).
+- No file is made or changed before all inputs are read, the options are checked and the
+  base position is found. An output that names an input is refused (on Windows not through
+  a hard link).
 
 Both receivers are in memory for the whole run. One receiver of a station with all systems
 takes about 60 MB for a day at 30 s and about 1.8 GB for a day at 1 Hz (from the layout of
 the types, not measured). For long data at a high rate set `PostSpan::interval` or a time
 span.
 
-The base position comes from you (`BasePosition::Given`). Wild cards, keywords in names,
-sessions and a status file of a single point run are not supported. The
+`BasePosition` says where the base position of a relative run comes from: your own
+(`Given`), the header of the base file (`Header`), a station position file
+(`StationFile`) or the mean of the single point solutions of the base
+(`MeanOfSinglePoints`). Wild cards, keywords in names and sessions are not supported. The
 [documentation of the module](../crates/rtklib2-stream/src/post_files.rs) has the rules.
 
 ## Solution status files
 
-`rtklib2::status::StatusWriter` writes the status file (`.stat`) of RTKLIB for an RTK
-run: the states of the filter in each epoch, and with the level `Residual` one line for
-each satellite and frequency. Call it right after each `Ok` of `Rtk::solve`.
-In a run of `rtklib2::post::process`, call it in the observer with the engine of the step
+`rtklib2::status::StatusWriter` writes the status file (`.stat`) of RTKLIB: the states of
+each epoch, and with the level `Residual` one line for each satellite and frequency. For an
+RTK run, call `write_rtk` right after each `Ok` of `Rtk::solve`. In a run of
+`rtklib2::post::process`, call it in the observer with the engine of the step
 (`PostStep::rtk`).
 
 ```rust,ignore
@@ -163,6 +166,18 @@ for (rover, base) in &pairs {
     }
 }
 writer.into_inner().flush()?;
+```
+
+For single point positioning, solve each epoch with `Spp::solve_with_satellites` and give
+both results to `write_single`. In a run of `rtklib2::post::process`, call it in the
+observer with the satellites of the step (`PostStep::satellites`).
+
+```rust,ignore
+for epoch in &epochs {
+    if let Ok((solution, satellites)) = spp.solve_with_satellites(epoch, &nav) {
+        writer.write_single(&solution, &satellites)?;
+    }
+}
 ```
 
 The [documentation of the module](../crates/rtklib2-formats/src/status.rs) lists each
@@ -271,7 +286,9 @@ Solution files:
 - Write the `.pos` text of RTKLIB with `rtklib2::pos::PosWriter`: latitude and longitude
   in degrees or degrees-minutes-seconds, XYZ, or east, north and up from a base station;
   GPST, UTC or JST; week or date and time; 0 to 20 decimals; any separator; the header on
-  or off.
+  or off; velocity columns (with east, north and up they are in the frame of the base
+  station, where RTKLIB-EX writes their names and no numbers); a limit of the standard
+  deviation, above which a solution gives no line.
 - Read a `.pos` file record by record with `rtklib2::pos::PosReader`: latitude, longitude
   and height, XYZ, or east, north and up from a base station, with velocity columns, in
   GPST, UTC or JST. GSI daily coordinate files are read too; their time of day minus 12
@@ -494,31 +511,30 @@ below; the methods that give options list them.
 
 - `pos1-posmode`: `dgps`, `movingbase`, `fixed` and the three PPP modes (`rtk_options`
   also `single`).
-- `pos1-soltype`: the combined solutions. `rtk_options` also lists `backward`, because
-  the engine alone runs forward; `post_options` runs backward.
+- `pos1-soltype`: the combined solutions. An option file cannot ask for them; set
+  `PostOptions::direction` for a combined run. `rtk_options` also lists `backward`,
+  because the engine alone runs forward; `post_options` runs backward.
 - `out-solstatic` `single` in a static run.
 - `pos2-armode` `fix-and-hold`, and with GLONASS `pos2-gloarmode` `autocal` and
   `fix-and-hold`. To run such a file, set `pos2-armode` to `continuous` and
   `pos2-gloarmode` to `on`. The results then differ from those of RTKLIB-EX with
   `fix-and-hold`.
 - Antenna types and antenna offsets (`ant1-` and `ant2-`).
-- A base position that comes from a single point solution, a position file, the RINEX
-  header or RTCM (`ant2-postype`).
+- A base position from RTCM (`ant2-postype` `rtcm`). For the engine alone
+  (`rtk_options`), each `ant2-postype` but `llh` and `xyz`: it takes no position from
+  data.
 - Precise ephemerides and SBAS or SSR corrections (`pos1-sateph`), tide corrections
   (`pos1-tidecorr`), receiver options (`misc-rnxopt1`, `misc-rnxopt2`) and code bias
   files (`file-dcbfile`).
 - For the single point solution: an ionosphere other than `brdc` and `qzs-brdc`, and
   the troposphere `off` and `sbas`.
 - A latitude or longitude out of range in a position, and a negative count.
-- Keys of the solution file: `out-solformat` `nmea`, `out-outopt` `on`, `out-outvel`
-  `on`, `out-maxsolstd` above 0 and `out-height` `geodetic`. `pos_options` and
-  `unsupported` list them.
+- Keys of the solution file: `out-solformat` `nmea`, `out-outopt` `on` and
+  `out-height` `geodetic`. `pos_options` and `unsupported` list them.
 
 The list does not name `out-outstat`, and no method takes it into options. A program that
-wants the status file of an RTK run reads the key with `get` and writes the file with
-`rtklib2::status::StatusWriter` (see [solution status files](#solution-status-files)). A
-single point run has no status file: RTKLIB-EX writes one for it, this library cannot, and
-the lists do not name the key.
+wants a status file reads the key with `get` and writes the file with
+`rtklib2::status::StatusWriter` (see [solution status files](#solution-status-files)).
 
 ## Choose weights and satellites
 
@@ -591,6 +607,10 @@ at 0 for them.
 
 ## Changes after version 0.1.1
 
+- The new module `rtklib2::station` finds the position of a station in a station position
+  file or a SINEX file, `rtklib2::post::mean_position` gives the mean single point
+  position of a receiver, and `RtkOptions::single_point_options` the single point options
+  of a run.
 - `Rtk` with a non-default `phase_error`, `phase_error_elevation`, `error_ratio[0]`,
   `snr_max` or `snr_error` uses these values in its single point position too. With the
   default values of these options this changes nothing.
@@ -617,6 +637,12 @@ at 0 for them.
 - The new module `rtklib2::antenna` corrects ranges for a receiver antenna, and the new
   module `rtklib2::antex` reads antenna calibration files (ANTEX and NGS). The engines do
   not use them.
+- `AntennaFile::find` gives the entry of an antenna type and radome, and
+  `set_up_antenna` gives the antenna of one receiver from a name, a delta, the header of
+  the observation file and an antenna file. The name `*` takes the type and the delta of
+  the header. When no entry fits there is only the delta, and `matched` is `None`. An
+  entry of another antenna type is never taken (see
+  [fixed C defects](fixed-c-defects.md), KD-AN1).
 - `RinexObs` has the new public field `station` (`ObsStation`: antenna type and antenna
   delta of the header, marker name and approximate position) and the new field `marks`
   (the times of epoch flag 5). A comparison of two `RinexObs` with `==` compares them too.
@@ -624,8 +650,10 @@ at 0 for them.
   two `Navigation` with `==` compares them too. A value in a `QZSA` or `QZSB` header line
   that does not parse gives `Error::Header`; the reader ignored these lines before.
 - The new module `rtklib2::post` runs an engine over all epochs that are in memory (RTK
-  forward or backward, single point forward), and the new module `rtklib2::status` writes
-  the solution status file of an RTK run.
+  forward, backward or combined, single point forward), and the new module
+  `rtklib2::status` writes the solution status file of an RTK run or a single point run.
+  The new method `Spp::solve_with_satellites` gives the satellites of an epoch with its
+  solution.
 - `read_obs_with` reads an observation file with a time span, a step or only the signals
   of the engines, and `join_obs` joins the files of one receiver.
 - The new module `rtklib2::stream::post_files` runs post-processing over files and writes

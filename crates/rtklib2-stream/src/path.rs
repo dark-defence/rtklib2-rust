@@ -1,3 +1,6 @@
+// Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu.
+// BSD 2-Clause license, see LICENSE.
+
 //! Parser of the stream texts of the C program `str2str` (`-in`, `-out`).
 //!
 //! [`parse_stream`] turns a text like `ntrip://user:pass@host:2101/MOUNT#rtcm3` into a

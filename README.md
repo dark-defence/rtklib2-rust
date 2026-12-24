@@ -97,12 +97,12 @@ The desktop program `rtklib2-gui` shows and records the data of a u-blox receive
 
 | Area | Highlights |
 | --- | --- |
-| Positions | Single point from code, velocity from Doppler. RTK with a fixed base, forward or backward over stored epochs, static, kinematic or static start, one to three frequencies. Integer ambiguity search in each epoch, continuous or instantaneous (off by default; BeiDou left float unless switched on). |
+| Positions | Single point from code, velocity from Doppler. RTK with a fixed base, forward, backward or combined over stored epochs, static, kinematic or static start, one to three frequencies. Integer ambiguity search in each epoch, continuous or instantaneous (off by default; BeiDou left float unless switched on). |
 | Satellites | Single point checks against C cover GPS, GLONASS, Galileo, BeiDou and QZSS. SBAS type 9 orbits. NavIC follows the C rules, no stored data checks it. |
 | RINEX | Reads 2.00 to 2.99 and 3.00 to 3.05. Writes 2.10 to 2.12 and 3.00 to 3.05, also from UBX and RTCM 3 logs (`rtklib2 convbin`). |
 | Receiver data | Decodes UBX and RTCM 3. Encodes RTCM 3. |
 | Streams | Serial, files, TCP, UDP and NTRIP. One input, up to four outputs, relayed or converted (`rtklib2 str2str`). |
-| Results | Writes `.pos` text of RTKLIB (degrees, XYZ, baseline, degrees-minutes-seconds, GPST, UTC, JST), without velocity columns. Writes the solution status file of RTK runs. Reads `.pos` text, with velocity columns, and GSI daily coordinates. Reads and writes option files (`.conf`). Computes `.pos` files from RINEX files (`rtklib2 rnx2rtkp`). |
+| Results | Writes `.pos` text of RTKLIB (degrees, XYZ, baseline, degrees-minutes-seconds, GPST, UTC, JST), with velocity columns. Writes the solution status file of RTK and single point runs. Reads `.pos` text, with velocity columns, and GSI daily coordinates. Reads and writes option files (`.conf`). Computes `.pos` files from RINEX files (`rtklib2 rnx2rtkp`). |
 | Small targets | `rtklib2-core` builds without `std` (with `alloc`, feature `libm`). |
 | Desktop program | Shows fix, sky, signals and plots of a u-blox receiver, records its bytes, reads and changes its settings. |
 
@@ -218,11 +218,11 @@ The [API docs][docs] have more examples, also for RTK.
 ## Status
 
 <!-- port-map:begin -->
-Table counts public C API of RTKLIB-EX v2.5.1 (commit 62d4677): 296 of 334 functions of
-`src/rtklib.h`. Left out 38: Rust or its standard library replaces them, or they are
+Table counts public C API of RTKLIB-EX v2.5.1 (commit 62d4677): 295 of 334 functions of
+`src/rtklib.h`. Left out 39: Rust or its standard library replaces them, or they are
 dead code or stubs in C. All 1729 C functions: `testdata/port-map/port-map.tsv`.
 
-🟩🟩🟩🟨🟨⬜⬜⬜⬜⬜ 92 ported, 62 partly, 142 not yet.
+🟩🟩🟩🟨🟨⬜⬜⬜⬜⬜ 94 ported, 63 partly, 138 not yet.
 
 <details>
 <summary>Table by area</summary>
@@ -231,7 +231,7 @@ dead code or stubs in C. All 1729 C functions: `testdata/port-map/port-map.tsv`.
 
 | Area | Status | ported | partly | not yet | total |
 |:---|:---|---:|---:|---:|---:|
-| **All** | 🟩🟩🟩🟨🟨⬜⬜⬜⬜⬜ | 92 | 62 | 142 | 296 |
+| **All** | 🟩🟩🟩🟨🟨⬜⬜⬜⬜⬜ | 94 | 63 | 138 | 295 |
 | Atmosphere models | 🟩🟩🟩🟩🟩🟩🟩🟩⬜⬜ | 4 | 0 | 1 | 5 |
 | Broadcast orbits, almanac, TLE | 🟩🟩🟩🟩🟨🟨🟨⬜⬜⬜ | 4 | 4 | 4 | 12 |
 | Common utilities | 🟩🟩🟩🟨🟨⬜⬜⬜⬜⬜ | 13 | 8 | 22 | 43 |
@@ -239,8 +239,8 @@ dead code or stubs in C. All 1729 C functions: `testdata/port-map/port-map.tsv`.
 | Navigation message frames | 🟨🟨🟨🟨🟨🟨⬜⬜⬜⬜ | 0 | 7 | 4 | 11 |
 | Option files | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 | 9 | 0 | 0 | 9 |
 | PPP | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 3 | 3 |
-| Post-processing (rnx2rtkp) | 🟩🟩⬜⬜⬜⬜⬜⬜⬜⬜ | 1 | 0 | 4 | 5 |
-| Precise products and antennas | 🟨⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 2 | 13 | 15 |
+| Post-processing (rnx2rtkp) | 🟩🟩🟩🟩🟩🟩🟩🟩⬜⬜ | 3 | 0 | 1 | 4 |
+| Precise products and antennas | 🟨🟨⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 3 | 12 | 15 |
 | RINEX reading | 🟨🟨🟨🟨⬜⬜⬜⬜⬜⬜ | 0 | 2 | 3 | 5 |
 | RINEX writing, convbin | 🟩🟩🟩🟩🟨🟨🟨🟨🟨🟨 | 5 | 7 | 0 | 12 |
 | RTCM 2 | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 3 | 3 |
@@ -268,28 +268,28 @@ dead code or stubs in C. All 1729 C functions: `testdata/port-map/port-map.tsv`.
 Public C API: each function that a line of `src/rtklib.h` starting with `EXPORT`
 declares, at its one definition in `src/` that is not `static` and not in a `LAPACK`
 block; column `api` is `yes` on its row. Callbacks that a program writes (`showmsg`,
-`settspan`, `settime`) are not in it. 334 functions in 42 files. Table counts 296 of
+`settspan`, `settime`) are not in it. 334 functions in 42 files. Table counts 295 of
 them, all but the left-out ones (last item below), and shows the 29 of 30 areas that
 have a counted function. Squares split by largest remainder; status above 0 gets one
 square at least. A test makes table and this text from the data file.
 
-Whole data file: 1729 C function definitions in 69 files, 30 areas: `Done` 357, `Partly`
-230, `Planned` 90, `New` 799, `Out` 253.
+Whole data file: 1729 C function definitions in 69 files, 30 areas: `Done` 363, `Partly`
+234, `Planned` 90, `New` 788, `Out` 254.
 
-- Ported (92, `Done` in data file): Rust code in a library crate does the work of the C
+- Ported (94, `Done` in data file): Rust code in a library crate does the work of the C
   function. Named test (column `check`) checks result against output of C program built
   from reference commit, C unit test (`test/utest`), or cited standard. Some tests need
   receiver logs not in repo; their names start with `local_`. Port differs from C on
   purpose in a case its checks do not have, or inside stated tolerance of a check;
   rustdoc in the file of the Rust item (column `rust`) names the known difference.
-- Partly ported (62, `Partly`): Rust code does part of the work, or all of it without
+- Partly ported (63, `Partly`): Rust code does part of the work, or all of it without
   named check. Column `note`: what is missing.
-- Not ported yet (142, `Planned`, `New` or `Out`): data file does not count the work as
+- Not ported yet (138, `Planned`, `New` or `Out`): data file does not count the work as
   ported. Rust code for a part can exist without check; column `note` says so where
   known. Its `Out` rows (16) wait for a decision whether the port needs them.
-- Left out (38, `Out`): port needs no Rust function of its own. Column `note` starts
+- Left out (39, `Out`): port needs no Rust function of its own. Column `note` starts
   with the reason: `replaced by Rust means:` (32; Rust or its standard library replaces
-  it, for example `Drop`, `Vec`, `Mutex`), `dead code in C:` (4; C build does not use
+  it, for example `Drop`, `Vec`, `Mutex`), `dead code in C:` (5; C build does not use
   it), `stub in C:` (2; C has only a stub).
 
 A check covers data and options of its test, not every input of the function.
@@ -446,6 +446,9 @@ Tomoji Takasu. The fork RTKLIB-EX comes from the RTKLIB branch `rtklib_2.4.3`
 Many thanks to Tomoji Takasu for writing RTKLIB and for sharing it with the GNSS
 community as open source. This project would not exist without that work.
 
+Two C files that rtklib2 ports, the ones of the u-blox and navigation message decoders,
+also name T. Suzuki: Copyright (C) 2014 by T.SUZUKI. Many thanks to T. Suzuki too.
+
 Many thanks also to rtklibexplorer and to the contributors of RTKLIB-EX for
 their work on the fork.
 
@@ -454,3 +457,5 @@ their work on the fork.
 This project is under the BSD 2-Clause License. See the file `LICENSE`.
 RTKLIB and RTKLIB-EX are also distributed under the BSD 2-Clause License,
 Copyright (c) 2007-2020, T. Takasu.
+Two of their C files that rtklib2 ports also carry this notice:
+Copyright (C) 2014 by T.SUZUKI.

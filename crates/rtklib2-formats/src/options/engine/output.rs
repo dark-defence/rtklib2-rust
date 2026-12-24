@@ -12,8 +12,8 @@ impl OptionSet {
     /// [`PosOptions::base`] stays `None` and [`PosOptions::option_lines`] stays empty:
     /// the caller sets them. A baseline form needs the base station. Whether the file
     /// has a header is [`OptionSet::writes_header`]. An `out-timendec` below 0 counts as
-    /// 0. A key in the list leaves its field, if it has one, at the default of the
-    /// writer.
+    /// 0, and an `out-maxsolstd` of 0 or below is no limit. A key in the list leaves its
+    /// field, if it has one, at the default of the writer.
     ///
     /// The list is not the whole list of the file: `out-outsingle` and `out-solstatic`
     /// belong to the run (see [`OptionSet::post_options`]).
@@ -30,12 +30,16 @@ impl OptionSet {
     /// # Ok::<(), rtklib2_formats::Error>(())
     /// ```
     pub fn pos_options(&self) -> (PosOptions, Vec<UnsupportedOption>) {
+        let form = match self.word("out-solformat") {
+            "xyz" => PosForm::Ecef,
+            "enu" => PosForm::Baseline,
+            _ => PosForm::Geodetic,
+        };
+        let limit = self.real("out-maxsolstd");
         let options = PosOptions {
-            form: match self.word("out-solformat") {
-                "xyz" => PosForm::Ecef,
-                "enu" => PosForm::Baseline,
-                _ => PosForm::Geodetic,
-            },
+            form,
+            velocity: self.on("out-outvel"),
+            max_deviation: (limit > 0.0).then_some(limit),
             angle_form: match self.word("out-degform") {
                 "dms" => PosAngleForm::DegreesMinutesSeconds,
                 _ => PosAngleForm::Degrees,

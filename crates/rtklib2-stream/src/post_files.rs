@@ -14,16 +14,17 @@
 //! 1. All inputs are read. An input that cannot be read ends the run.
 //! 2. The rover must have an epoch in the span, and the navigation files a record.
 //! 3. `prepare` gets the data and gives the options of the run.
-//! 4. A relative run needs base epochs and a base position. A single point run does not use
-//!    the base files; they are still read.
-//! 5. The options are checked: those of the engine, and the form east, north, up.
-//! 6. The outputs are made. An output that names an input, a protected file or the other
+//! 4. A relative run needs base epochs. A single point run does not use the base files;
+//!    they are still read.
+//! 5. The options are checked: those of the engine.
+//! 6. The base position is found. Then the form east, north, up is checked.
+//! 7. The outputs are made. An output that names an input, a protected file or the other
 //!    output is refused, by the identity of the files. On Windows the identity is the
 //!    canonical path, so a hard link to such a file is not seen there. Old files are cut
 //!    only after every output is open; a failure removes the new files.
-//! 7. The header is written, the run is solved, the solutions are written.
+//! 8. The header is written, the run is solved, the solutions are written.
 //!
-//! An error in the steps 1 to 6 changes no file, except a system error while an old
+//! An error in the steps 1 to 7 changes no file, except a system error while an old
 //! output is emptied: another old output can be empty then.
 //!
 //! # Memory
@@ -35,15 +36,27 @@
 //!
 //! # Limits
 //!
-//! - The base position comes from the caller ([`BasePosition::Given`]).
-//! - A single point run writes no status file.
 //! - Wild cards, keywords in names and sessions are not supported.
+//!
+//! # Base position
+//!
+//! A relative run takes the position of the base from [`BasePosition`]: a given one, the
+//! header of the last base file, a station position file ([`rtklib2_formats::station`]), or
+//! the mean of the single point solutions of the base. The mean solves the base epochs of
+//! the run at whole seconds, with the single point options of the run. It has the error of
+//! single point positioning, and this error shifts all positions of the rover. The antenna
+//! height of the header is not added to the position of the header. The name that a station
+//! file is searched for is the marker name of the last base file, or, when it has none, the
+//! first 4 characters of the name of that file.
 //!
 //! # Differences from RTKLIB-EX
 //!
 //! - KD-PP8: an input that is not there, that cannot be read or that is not a RINEX file of
 //!   the kind of its list is an error, and so is a third observation file of
 //!   [`PostFiles::from_arguments`]. RTKLIB-EX goes on without such a file, with no message.
+//!   A receiver with no epoch in the span is an error too. RTKLIB-EX takes the base as the
+//!   rover when the rover has none. When the base has none, it writes a file with the
+//!   header only, or with `out-outsingle` on the single point solutions of the rover.
 //! - KD-PP9: an output that names an input is refused (on Windows not through a hard
 //!   link). RTKLIB-EX empties the input and writes the solution over it.
 
@@ -52,17 +65,19 @@ use std::fmt;
 use std::fs::File;
 use std::io::{self, BufReader, BufWriter, Write};
 use std::ops::ControlFlow;
+use std::path::Path;
 
 use rtklib2_core::coord::EcefPosition;
 use rtklib2_core::ephemeris::Navigation;
 use rtklib2_core::obs::{ObsEpoch, TimeMark};
-use rtklib2_core::post::{PostInput, PostMethod, PostOptions, PostStep, process};
+use rtklib2_core::post::{PostInput, PostMethod, PostOptions, PostStep, mean_position, process};
 use rtklib2_core::rtk::{Rtk, RtkOptions};
 use rtklib2_core::time::Time;
 use rtklib2_formats::pos::{PosForm, PosHeader, PosOptions, PosWriter};
 use rtklib2_formats::rinex::{
     ObsReadOptions, ObsStation, RinexObs, join_obs, read_file_type, read_nav, read_obs_with,
 };
+use rtklib2_formats::station::find_station;
 use rtklib2_formats::status::{StatusLevel, StatusWriter};
 
 use crate::file::{OutputError, OutputFailure, create_distinct_outputs_together};
@@ -131,11 +146,14 @@ pub struct PostData {
 pub enum BasePosition {
     /// This position (ECEF, m).
     Given(EcefPosition),
-    /// The position of the header of the base file. Not supported.
+    /// The position of the header of the last base file. The antenna height of the header
+    /// is not added.
     Header,
-    /// A station position file. Not supported.
+    /// The position of the base station in a station position file ([`find_station`]). In a
+    /// relative run no output may name this file.
     StationFile(String),
-    /// The mean of the single point solutions of the base. Not supported.
+    /// The mean of the single point solutions of the base epochs at whole seconds
+    /// ([`mean_position`]).
     MeanOfSinglePoints,
 }
 
@@ -214,10 +232,20 @@ pub enum PostError {
     NoBaseData,
     /// The navigation files have no record.
     NoNavigationData,
-    /// This source of the base position is not supported.
-    BasePositionNotSupported,
-    /// A status file was asked for a single point run.
-    StatusNotSupported,
+    /// The header of the base file has no position.
+    NoHeaderPosition {
+        /// Name of the base file.
+        name: String,
+    },
+    /// The station file has no position of the base station.
+    NoStationPosition {
+        /// Name of the station.
+        station: String,
+        /// Name of the station file.
+        name: String,
+    },
+    /// No base epoch has a single point solution, so there is no mean position.
+    NoSinglePoint,
     /// A status file was asked with a writer in place of a name.
     StatusWithoutName,
     /// The output has an empty name.
@@ -261,10 +289,15 @@ impl fmt::Display for PostError {
             PostError::NoRoverData => f.write_str("no epoch in the rover observation files"),
             PostError::NoBaseData => f.write_str("no epoch in the base observation files"),
             PostError::NoNavigationData => f.write_str("no record in the navigation files"),
-            PostError::BasePositionNotSupported => {
-                f.write_str("this source of the base position is not supported")
+            PostError::NoHeaderPosition { name } => {
+                write!(f, "{name}: no position in the header")
             }
-            PostError::StatusNotSupported => f.write_str("no status file for a single point run"),
+            PostError::NoStationPosition { station, name } => {
+                write!(f, "no position of {station} in {name}")
+            }
+            PostError::NoSinglePoint => {
+                f.write_str("no base position: no single point solution of the base")
+            }
             PostError::StatusWithoutName => f.write_str("a status file needs an output name"),
             PostError::NoOutputName => f.write_str("no output name"),
             PostError::NoBaseForForm => {
@@ -439,6 +472,58 @@ struct Run {
     options: PostOptions,
     pos: PosOptions,
     header: Option<PosHeader>,
+    /// The station file that gave the base position: an input of the run.
+    station_file: Option<String>,
+}
+
+/// The number of characters of a file name that name a station without a marker name,
+/// RTKLIB-EX value.
+const NAME_FROM_FILE: usize = 4;
+
+/// The position of the base antenna of a relative run, from its source.
+fn locate_base(
+    source: &BasePosition,
+    files: &PostFiles,
+    data: &PostData,
+    rtk: &RtkOptions,
+) -> Result<EcefPosition, PostError> {
+    // A relative run has base epochs here, so it has a base file.
+    let last = files.base.last().map(String::as_str).unwrap_or_default();
+    match source {
+        BasePosition::Given(position) => Ok(*position),
+        BasePosition::Header => {
+            data.base_station
+                .position
+                .ok_or_else(|| PostError::NoHeaderPosition {
+                    name: last.to_owned(),
+                })
+        }
+        BasePosition::StationFile(name) => {
+            let marker = &data.base_station.marker_name;
+            let station = if marker.is_empty() {
+                let file = Path::new(last).file_name().unwrap_or_default();
+                file.to_string_lossy()
+                    .chars()
+                    .take(NAME_FROM_FILE)
+                    .collect()
+            } else {
+                marker.clone()
+            };
+            find_station(open(name)?, &station)
+                .map_err(|error| PostError::Read {
+                    name: name.clone(),
+                    error,
+                })?
+                .ok_or_else(|| PostError::NoStationPosition {
+                    station,
+                    name: name.clone(),
+                })
+        }
+        BasePosition::MeanOfSinglePoints => {
+            let options = rtk.single_point_options();
+            mean_position(&data.base, &data.navigation, &options).ok_or(PostError::NoSinglePoint)
+        }
+    }
 }
 
 /// Reads the inputs, asks for the options and checks them.
@@ -452,18 +537,20 @@ fn prepare_run(
     let data = read_data(files, span)?;
     let mut pos = output.pos.clone();
     let options = prepare(&data, &mut pos)?;
-    let single = matches!(options.method, PostMethod::Single(_));
-    pos.base = match base {
-        _ if single => None,
-        _ if data.base.is_empty() => return Err(PostError::NoBaseData),
-        BasePosition::Given(position) => Some(*position),
-        _ => return Err(PostError::BasePositionNotSupported),
+    let mut station_file = None;
+    pos.base = match &options.method {
+        PostMethod::Relative(rtk) => {
+            if data.base.is_empty() {
+                return Err(PostError::NoBaseData);
+            }
+            Rtk::new(RtkOptions::clone(rtk)).map_err(PostError::Engine)?;
+            if let BasePosition::StationFile(name) = base {
+                station_file = Some(name.clone());
+            }
+            Some(locate_base(base, files, &data, rtk)?)
+        }
+        _ => None,
     };
-    if let PostMethod::Relative(rtk) = &options.method {
-        Rtk::new(RtkOptions::clone(rtk)).map_err(PostError::Engine)?;
-    } else if output.status.is_some() {
-        return Err(PostError::StatusNotSupported);
-    }
     let usable = |base: EcefPosition| {
         let values = base.into_array();
         values.iter().all(|value| value.is_finite()) && values != [0.0; 3]
@@ -486,6 +573,7 @@ fn prepare_run(
         options,
         pos,
         header,
+        station_file,
     })
 }
 
@@ -520,15 +608,18 @@ impl Run {
         };
         let mut status_error = None;
         let result = process(&input, &self.options, &mut |step| {
-            if let (Some(status), Ok(solution), Some(rtk)) =
-                (status.as_mut(), step.solution, step.rtk)
-                && let Err(error) = status.writer.write_rtk(solution, rtk)
-            {
-                status_error = Some(PostError::Write {
-                    name: Some(status.name.to_owned()),
-                    error,
-                });
-                return ControlFlow::Break(());
+            if let (Some(status), Ok(solution)) = (status.as_mut(), step.solution) {
+                let written = match step.rtk {
+                    Some(rtk) => status.writer.write_rtk(solution, rtk),
+                    None => status.writer.write_single(solution, step.satellites),
+                };
+                if let Err(error) = written {
+                    status_error = Some(PostError::Write {
+                        name: Some(status.name.to_owned()),
+                        error,
+                    });
+                    return ControlFlow::Break(());
+                }
             }
             observer(step)
         })
@@ -586,7 +677,8 @@ pub fn run_to_writer(
 /// options of the run. It can refuse the run with [`PostError::Refused`].
 ///
 /// `observer` sees each rover epoch as that of [`process`] does, and can stop the run. The
-/// `.pos` file then holds the solutions up to that epoch and the report says `stopped`.
+/// `.pos` file then holds the solutions up to that epoch, or none in a combined run, and
+/// the report says `stopped`.
 ///
 /// # Errors
 ///
@@ -637,6 +729,7 @@ pub fn run_to_files(
         .chain(&files.base)
         .chain(&files.navigation)
         .chain(&files.protected)
+        .chain(&run.station_file)
         .map(String::as_str)
         .collect();
     let names = [name, status_name.as_str()];

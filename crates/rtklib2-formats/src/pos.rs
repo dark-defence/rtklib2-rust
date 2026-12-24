@@ -19,9 +19,11 @@
 //! - `separator`: option `out-fieldsep`, a blank, a tab or any text.
 //! - `base`: options `-r` and `-l`, the line `ref pos` and the origin of the baseline form.
 //! - `option_lines`: option `out-outopt`, lines of the header as given.
+//! - `velocity`: option `out-outvel`, nine velocity columns in the axes of the form.
+//! - `max_deviation`: option `out-maxsolstd`, a limit of the standard deviation.
 //!
-//! The header can be left out (`out-outhead=off`). NMEA sentences, the height above the
-//! geoid, the velocity columns and the limit of the standard deviation are not written.
+//! The header can be left out (`out-outhead=off`). NMEA sentences and the height above
+//! the geoid are not written.
 //!
 //! The header comes first, then the legend of two lines, then one line for each
 //! solution. The number formats follow the `printf` rule of C11 (7.21.6.1): the value
@@ -105,6 +107,9 @@
 //!   it writes past the end of its text buffer. The writer writes the whole separator.
 //! - KD-PS15: east, north, up with no base station. RTKLIB-EX writes the header and no
 //!   solution line, with no message. The writer gives an error and writes nothing.
+//! - KD-PS16: east, north, up with the velocity. RTKLIB-EX names the nine velocity
+//!   columns and writes no numbers in any line. The writer writes them: velocity east,
+//!   north, up in the local frame of the base station, then their deviations.
 //! - KD-PS2: a value that is NaN. The writer prints `NaN`; RTKLIB-EX prints the text of
 //!   the C library, in lower case (`nan`, or `-nan` on some systems). A standard
 //!   deviation on the diagonal is never NaN: it is 0.0 for a NaN. The three signed roots
@@ -279,7 +284,7 @@ pub use options::{PosAngleForm, PosForm, PosOptions, PosTimeForm, PosTimeSystem}
 pub use read::{PosDeviations, PosPosition, PosReader, PosRecord, PosVelocity};
 
 use crate::Error;
-use rtklib2_core::coord::EcefPosition;
+use rtklib2_core::coord::{EcefPosition, covariance_roots};
 use rtklib2_core::spp::Solution;
 use rtklib2_core::time::Time;
 use std::io::Write;
@@ -461,18 +466,22 @@ impl<W: Write> PosWriter<W> {
         Ok(writer)
     }
 
-    /// Writes one solution line.
+    /// Writes one solution line, or none when the solution is above
+    /// [`PosOptions::max_deviation`].
     ///
-    /// The time and the position are written as [`PosOptions`] says. In the week form a
-    /// time of week that is half a print step or less before the week end goes to the next
-    /// week, with time of week 0 (known difference KD-PS13).
+    /// The time, the position and the velocity are written as [`PosOptions`] says. In the
+    /// week form a time of week that is half a print step or less before the week end goes
+    /// to the next week, with time of week 0 (known difference KD-PS13).
     ///
     /// Latitude and longitude come from
     /// [`ecef_to_geodetic`](rtklib2_core::coord::ecef_to_geodetic), with the deviations of
     /// [`Solution::enu_deviations`] in the order `sdn`, `sde`, `sdu`, `sdne`, `sdeu`,
     /// `sdun`. XYZ has the deviations x, y, z, xy, yz, zx. A baseline has east, north, up,
     /// east-north, north-up, up-east, in the local frame of the base station. A missing age
-    /// or ratio is printed as 0 (the value of a single point solution).
+    /// or ratio is printed as 0 (the value of a single point solution). The velocity
+    /// columns follow the ratio: north, east, up of the solution position, x, y, z, or
+    /// east, north, up of the base station (known difference KD-PS16), then six deviations
+    /// in the order of those of the position.
     ///
     /// # Errors
     ///
@@ -480,6 +489,9 @@ impl<W: Write> PosWriter<W> {
     /// wider than its column is written as the module documentation says; it is never
     /// an error.
     pub fn write(&mut self, solution: &Solution) -> Result<(), Error> {
+        if above_limit(solution, self.options.max_deviation) {
+            return Ok(());
+        }
         let text = solution_text(solution, &self.options);
         self.out.write_all(text.as_bytes())?;
         Ok(())
@@ -607,6 +619,15 @@ fn legend_text(legend: bool, options: &PosOptions) -> String {
     text
 }
 
+/// Whether the largest standard deviation of x, y and z is above the limit. A limit
+/// that is 0, negative or NaN is none.
+fn above_limit(solution: &Solution, limit: Option<f64>) -> bool {
+    limit.is_some_and(|limit| {
+        let (axes, _) = covariance_roots(&solution.covariance);
+        limit > 0.0 && axes.into_iter().fold(0.0, f64::max) > limit
+    })
+}
+
 /// One solution line: the time, then the other fields.
 fn solution_text(solution: &Solution, options: &PosOptions) -> String {
     let mut fields = vec![time_text(solution.time, options)];
@@ -621,7 +642,7 @@ mod tests {
     use super::*;
     use rtklib2_core::consts::RE_WGS84;
     use rtklib2_core::coord::{Geodetic, geodetic_to_ecef};
-    use rtklib2_core::spp::SolutionStatus;
+    use rtklib2_core::spp::{SolutionStatus, Velocity};
 
     fn header() -> PosHeader {
         PosHeader {
@@ -630,6 +651,50 @@ mod tests {
             first_epoch: Time::from_gps_week(1316, 518400.0).unwrap(),
             last_epoch: Time::from_gps_week(1317, 3600.5).unwrap(),
         }
+    }
+
+    /// The limit of the deviation: a deviation equal to the limit is not above it, the
+    /// largest of x, y and z counts, and a limit that is 0, negative or NaN is none.
+    /// Source: RTKLIB-EX source, read. The largest deviation is that of x, 4 m.
+    #[test]
+    fn a_solution_above_the_limit_is_left_out() {
+        let solution = equator_solution(DISTINCT);
+        for (limit, written) in [
+            (None, true),
+            (Some(4.0), true),
+            (Some(3.999), false),
+            (Some(0.0), true),
+            (Some(-1.0), true),
+            (Some(f64::NAN), true),
+        ] {
+            assert_eq!(!above_limit(&solution, limit), written, "{limit:?}");
+        }
+    }
+
+    /// East, north, up with the velocity: nine values in the local frame of the base
+    /// station, in the order ve, vn, vu and their deviations e, n, u, en, nu, ue. The
+    /// base is on the equator at longitude 0, so there east is the ECEF y axis, north z
+    /// and up x. The solution is at longitude 90, where these axes are others, so a turn
+    /// at its place fails. Source: the printf rule, by hand. Velocity x 1, y 2, z 3:
+    /// east 2, north 3, up 1. Covariance as `DISTINCT`: east 2, north 3, up 4,
+    /// east-north 0.5, north-up 2.5, up-east -1.5.
+    #[test]
+    fn the_velocity_of_a_baseline_is_in_the_frame_of_the_base() {
+        let mut solution = equator_solution(DISTINCT);
+        solution.position = EcefPosition::from_raw([0.0, RE_WGS84 + 100.0, 0.0]);
+        solution.velocity = Some(Velocity {
+            ecef: [1.0, 2.0, 3.0],
+            covariance: DISTINCT,
+            clock_drift: None,
+        });
+        let mut options = PosOptions::default();
+        (options.form, options.velocity) = (PosForm::Baseline, true);
+        options.base = Some(EcefPosition::from_raw([RE_WGS84, 0.0, 0.0]));
+        let mut writer = PosWriter::with_options(Vec::new(), None, &options).unwrap();
+        writer.write(&solution).unwrap();
+        let text = String::from_utf8(writer.into_inner()).unwrap();
+        let values = "    2.00000    3.00000    1.00000   2.00000  3.00000  4.00000  0.50000  2.50000 -1.50000\r\n";
+        assert!(last_line(&text).ends_with(values), "{:?}", last_line(&text));
     }
 
     /// A point on the equator at longitude 0, 100 m above the ellipsoid. There the local
