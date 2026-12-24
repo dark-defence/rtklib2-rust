@@ -88,9 +88,9 @@ pub struct PosOptions {
     /// can give a file that no reader can read back. The writer does not check this.
     pub separator: String,
     /// Velocity columns after the ratio (option `out-outvel`): north, east, up, or x, y,
-    /// z with [`PosForm::Ecef`], and their six deviations. A solution without a velocity
-    /// prints nine zeros. With [`PosForm::Baseline`] no velocity columns or names are
-    /// written.
+    /// z with [`PosForm::Ecef`], or east, north, up of the base station with
+    /// [`PosForm::Baseline`], and their six deviations. A solution without a velocity
+    /// prints nine zeros.
     pub velocity: bool,
     /// Largest standard deviation of a solution line, m (option `out-maxsolstd`). A
     /// solution whose largest deviation of x, y and z is above it gives no line. The

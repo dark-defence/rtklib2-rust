@@ -31,7 +31,7 @@ row is complete on its own. Unless a row says so, it makes no claim that the cas
 happens in real data. A row says when a stored run of the tests reaches the case.
 
 Areas of this page, in order: Time and coordinates (1); Navigation data (2); RTK (18);
-Solution and text formats (14); Option files (6); RINEX (8); RTCM 3 (17); UBX (11);
+Solution and text formats (15); Option files (6); RINEX (8); RTCM 3 (17); UBX (11);
 Converter (5); Streams and stream server (9); NTRIP (5); Programs (6).
 
 ## Time and coordinates
@@ -588,6 +588,19 @@ Converter (5); Streams and stream server (9); NTRIP (5); Programs (6).
   characters with 20 decimals). A stored run of the tests shows the cut. The C reader
   looks for the whole separator, so it takes the next field as time of week; this and
   the write past the buffer are read from the C source. Not seen in real data.
+
+### KD-PS16
+
+- Kind: output that breaks a rule of its format.
+- Defined in: `rtklib2_formats::pos` (file `crates/rtklib2-formats/src/pos.rs`).
+- C place: `src/solution.c`: function `outenu`, lines 1279-1299; the column names in
+  function `outsolheads`, lines 1700-1703.
+- C does: In the form of east, north and up with the velocity on, the column line names
+  nine velocity columns and no solution line holds their numbers.
+- rtklib2 does: Writes the nine numbers in every line: velocity and deviations in the
+  local frame of the base station.
+- Effect: Every file in east, north and up with the velocity on. Stored runs of the
+  tests show it.
 
 ## Option files
 

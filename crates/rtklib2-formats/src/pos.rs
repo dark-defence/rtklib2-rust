@@ -19,11 +19,11 @@
 //! - `separator`: option `out-fieldsep`, a blank, a tab or any text.
 //! - `base`: options `-r` and `-l`, the line `ref pos` and the origin of the baseline form.
 //! - `option_lines`: option `out-outopt`, lines of the header as given.
-//! - `velocity`: option `out-outvel`, nine velocity columns, not in the baseline form.
+//! - `velocity`: option `out-outvel`, nine velocity columns in the axes of the form.
 //! - `max_deviation`: option `out-maxsolstd`, a limit of the standard deviation.
 //!
-//! The header can be left out (`out-outhead=off`). NMEA sentences, the height above the
-//! geoid and the velocity columns of the baseline form are not written.
+//! The header can be left out (`out-outhead=off`). NMEA sentences and the height above
+//! the geoid are not written.
 //!
 //! The header comes first, then the legend of two lines, then one line for each
 //! solution. The number formats follow the `printf` rule of C11 (7.21.6.1): the value
@@ -107,6 +107,9 @@
 //!   it writes past the end of its text buffer. The writer writes the whole separator.
 //! - KD-PS15: east, north, up with no base station. RTKLIB-EX writes the header and no
 //!   solution line, with no message. The writer gives an error and writes nothing.
+//! - KD-PS16: east, north, up with the velocity. RTKLIB-EX names the nine velocity
+//!   columns and writes no numbers in any line. The writer writes them: velocity east,
+//!   north, up in the local frame of the base station, then their deviations.
 //! - KD-PS2: a value that is NaN. The writer prints `NaN`; RTKLIB-EX prints the text of
 //!   the C library, in lower case (`nan`, or `-nan` on some systems). A standard
 //!   deviation on the diagonal is never NaN: it is 0.0 for a NaN. The three signed roots
@@ -475,7 +478,10 @@ impl<W: Write> PosWriter<W> {
     /// [`Solution::enu_deviations`] in the order `sdn`, `sde`, `sdu`, `sdne`, `sdeu`,
     /// `sdun`. XYZ has the deviations x, y, z, xy, yz, zx. A baseline has east, north, up,
     /// east-north, north-up, up-east, in the local frame of the base station. A missing age
-    /// or ratio is printed as 0 (the value of a single point solution).
+    /// or ratio is printed as 0 (the value of a single point solution). The velocity
+    /// columns follow the ratio: north, east, up of the solution position, x, y, z, or
+    /// east, north, up of the base station (known difference KD-PS16), then six deviations
+    /// in the order of those of the position.
     ///
     /// # Errors
     ///

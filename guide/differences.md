@@ -40,8 +40,7 @@ version agrees on those targets.
 - The single point solution uses the broadcast ionosphere and ephemeris and the
   Saastamoinen troposphere, with no other choice. It has no code bias files, and its
   Doppler error option is fixed at its default value.
-- The position writer has no velocity columns in the form of east, north and up, no
-  NMEA sentences and no heights above the geoid. It does not make the lines of options of
+- The position writer has no NMEA sentences and no heights above the geoid. It does not make the lines of options of
   `out-outopt`; a program can give its own lines.
 - No post-processing program like `rnx2rtkp`: the caller reads the files and calls
   `rtklib2::post::process`, which pairs the epochs and runs the engines forward or
