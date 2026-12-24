@@ -302,3 +302,6 @@ pub fn process(
         stopped: false,
     })
 }
+
+#[cfg(test)]
+mod tests;
