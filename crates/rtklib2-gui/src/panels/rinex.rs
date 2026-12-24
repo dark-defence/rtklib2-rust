@@ -23,6 +23,9 @@ const COUNT_WIDTH: f32 = 60.0;
 /// The rows of a list that show without scrolling.
 const ROWS: f32 = 6.0;
 
+/// What stands for the letters that are cut from the middle of a name.
+const CUT: &str = "...";
+
 /// How often the bar is drawn again while the files are made.
 const REPAINT_PERIOD: Duration = Duration::from_millis(100);
 
@@ -224,19 +227,65 @@ impl RinexWindow {
     }
 }
 
+/// The longest form of `name` that is at most `width` points wide, with [`CUT`] in its
+/// middle, so that its start and its ending are seen. `None` when the whole name fits.
+fn middle_cut(ui: &egui::Ui, name: &str, width: f32) -> Option<String> {
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let fits = |text: &str| {
+        let color = egui::Color32::PLACEHOLDER;
+        let galley = ui
+            .painter()
+            .layout_no_wrap(text.to_owned(), font.clone(), color);
+        galley.size().x <= width
+    };
+    if fits(name) {
+        return None;
+    }
+    let letters: Vec<char> = name.chars().collect();
+    let cut = |kept: usize| {
+        let tail = kept.div_ceil(2);
+        let head: String = letters[..kept - tail].iter().collect();
+        let tail: String = letters[letters.len() - tail..].iter().collect();
+        format!("{head}{CUT}{tail}")
+    };
+    // The most letters that fit, by halving.
+    let (mut low, mut high) = (0, letters.len() - 1);
+    while low < high {
+        let middle = (low + high).div_ceil(2);
+        if fits(&cut(middle)) {
+            low = middle;
+        } else {
+            high = middle - 1;
+        }
+    }
+    Some(cut(low))
+}
+
+/// A file name in one line of at most `width` points; a cut one shows whole on hover.
+fn name_label(ui: &mut egui::Ui, name: &str, width: f32) {
+    match middle_cut(ui, name, width) {
+        Some(cut) => {
+            ui.add(egui::Label::new(cut).extend()).on_hover_text(name);
+        }
+        None => {
+            ui.add(egui::Label::new(name).extend());
+        }
+    }
+}
+
 fn draw_from(ui: &mut egui::Ui, name: &str) {
-    ui.horizontal_wrapped(|ui| {
+    ui.horizontal(|ui| {
         ui.label(egui::RichText::new(text::FROM).weak());
-        ui.add(egui::Label::new(name).wrap());
+        name_label(ui, name, ui.available_width());
     });
 }
 
-/// A label that holds its column; a name that is too long is cut and shows on hover.
-fn column(ui: &mut egui::Ui, width: f32, align: egui::Layout, label: impl Into<egui::WidgetText>) {
+/// A column of a row of the list, so that the next one starts at the same place.
+fn column(ui: &mut egui::Ui, width: f32, layout: egui::Layout, add: impl FnOnce(&mut egui::Ui)) {
     let size = egui::vec2(width, ui.spacing().interact_size.y);
-    ui.allocate_ui_with_layout(size, align, |ui| {
+    ui.allocate_ui_with_layout(size, layout, |ui| {
         ui.set_min_width(width);
-        ui.add(egui::Label::new(label).truncate());
+        add(ui);
     });
 }
 
@@ -276,7 +325,7 @@ fn draw_choose(ui: &mut egui::Ui, plan: &Plan, cancelled: bool) -> Option<Click>
         for (file, name, existing) in plan.files() {
             ui.horizontal(|ui| {
                 let left = egui::Layout::left_to_right(egui::Align::Center);
-                column(ui, NAME_WIDTH, left, name);
+                column(ui, NAME_WIDTH, left, |ui| name_label(ui, name, NAME_WIDTH));
                 let note = if existing {
                     egui::RichText::new(text::REPLACED).color(ui.visuals().warn_fg_color)
                 } else {
@@ -347,8 +396,12 @@ fn draw_done(ui: &mut egui::Ui, name: &str, made: &Made) -> Option<Click> {
             ui.horizontal(|ui| {
                 let left = egui::Layout::left_to_right(egui::Align::Center);
                 let right = egui::Layout::right_to_left(egui::Align::Center);
-                column(ui, NAME_WIDTH, left, row.name.as_str());
-                column(ui, COUNT_WIDTH, right, count);
+                column(ui, NAME_WIDTH, left, |ui| {
+                    name_label(ui, &row.name, NAME_WIDTH)
+                });
+                column(ui, COUNT_WIDTH, right, |ui| {
+                    ui.label(count);
+                });
                 ui.label(word);
             });
         }

@@ -329,6 +329,67 @@ fn stop_tells_the_work_to_stop() {
     assert_eq!(saw.try_recv(), Ok(()), "stop did not wait for the end");
 }
 
+/// The one text of the frame that has [`CUT`] in it and ends with `ending`.
+fn cut_name<'a>(texts: &'a [Placed], ending: &str) -> &'a Placed {
+    let found = texts
+        .iter()
+        .find(|placed| placed.text.contains(CUT) && placed.text.ends_with(ending));
+    found.unwrap_or_else(|| panic!("no cut name {ending}: {}", all_text(texts)))
+}
+
+/// Long names are cut in the middle, so the endings tell them apart in each state.
+#[test]
+fn long_names_keep_their_endings() {
+    let stem = "r".repeat(120);
+    for size in SCREENS {
+        let ctx = egui::Context::default();
+        let mut held = held();
+        held.window.open(Path::new(&format!("{stem}.ubx")));
+        let drawn = draw(&ctx, size, &mut held.window);
+        for ending in [".ubx", ".obs", ".nav", ".sbs"] {
+            let placed = cut_name(&drawn.0, ending);
+            assert!(placed.text.starts_with("rrr"), "{}", placed.text);
+            assert!(placed.clip.contains_rect(placed.rect), "{ending}");
+        }
+        click(&ctx, size, &mut held.window, text::MAKE);
+        cut_name(&draw(&ctx, size, &mut held.window).0, ".ubx");
+        let mut result = made();
+        for row in &mut result.rows {
+            row.name = row.name.replace("ubx_20260101_120000", &stem);
+        }
+        finish(&ctx, &mut held, Ok(result));
+        let drawn = draw(&ctx, size, &mut held.window);
+        for ending in [".ubx", ".obs", ".nav", ".gnav"] {
+            cut_name(&drawn.0, ending);
+        }
+    }
+}
+
+/// The pointer on a cut name shows the whole name.
+#[test]
+fn a_cut_name_shows_whole_on_hover() {
+    let name = format!("{}.ubx", "r".repeat(120));
+    let ctx = egui::Context::default();
+    ctx.all_styles_mut(|style| {
+        style.interaction.tooltip_delay = 0.0;
+        style.interaction.show_tooltips_only_when_still = false;
+    });
+    let size = SCREENS[1];
+    let mut window = RinexWindow::default();
+    window.open(Path::new(&name));
+    let (texts, _) = draw(&ctx, size, &mut window);
+    assert!(!all_text(&texts).contains(&name));
+    let pos = cut_name(&texts, ".ubx").rect.center();
+    frame(
+        &ctx,
+        size,
+        &mut window,
+        vec![egui::Event::PointerMoved(pos)],
+    );
+    let (texts, _) = draw(&ctx, size, &mut window);
+    assert!(all_text(&texts).contains(&name), "{}", all_text(&texts));
+}
+
 /// A recording of another day names both days.
 #[test]
 fn a_span_over_two_days_names_both() {
