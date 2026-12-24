@@ -182,6 +182,30 @@ fn the_switch_back_drops_only_its_own_edits() {
 }
 
 #[test]
+fn a_hand_edit_stays_when_the_receiver_holds_what_the_switch_sets() {
+    // The receiver does not move; the user sets a car and tries the base.
+    let (mut model, _) = read(&ram(0, 2, false));
+    model.set_named(keys::NAVSPG_DYNMODEL.id, 4).unwrap();
+    model.set_mode(SURVEY);
+    model.set_mode(ROVER);
+    assert_eq!(model.changes(), [value(&keys::NAVSPG_DYNMODEL, 4)]);
+}
+
+#[test]
+fn corrections_that_the_user_turned_off_stay_off_after_the_switch_back() {
+    // The receiver sends the corrections; the user turns them off and tries the base.
+    let mut receiver = ram(0, 2, false);
+    receiver.extend(CORRECTIONS.map(|key| value(&key, 1)));
+    let (mut model, _) = read(&receiver);
+    model.set_corrections(false);
+    model.set_mode(SURVEY);
+    model.set_mode(ROVER);
+    let off = CORRECTIONS.map(|key| value(&key, 0));
+    assert_eq!(model.changes().len(), off.len());
+    assert!(off.iter().all(|item| model.changes().contains(item)));
+}
+
+#[test]
 fn a_survey_starts_with_60_s_and_5_m_when_nothing_is_set() {
     let (mut model, _) = read(&ram(0, 0, false));
     assert_eq!(model.base_mode(), SURVEY);
