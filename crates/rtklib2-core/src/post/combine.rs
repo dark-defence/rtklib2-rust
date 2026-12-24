@@ -46,8 +46,8 @@ pub struct CombineOptions {
 ///   the two covariances. The time is the middle of the two times. All other values are
 ///   those of the forward solution, but see [`CombineOptions`].
 /// * Same status and a covariance that has no inverse (also a velocity that one side does
-///   not have, when [`CombineOptions::velocity`] is on): the forward solution as it is.
-///   RTKLIB-EX writes no line for such an epoch.
+///   not have, when [`CombineOptions::velocity`] is on): the whole forward solution.
+///   KD-PP3: RTKLIB-EX writes no line for such an epoch.
 ///
 /// Lists out of time order give wrong pairs, but the function ends and does not panic.
 ///

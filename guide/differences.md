@@ -7,7 +7,7 @@ Pages: [library](library.md), [convbin](convbin.md), [rnx2rtkp](rnx2rtkp.md), [s
 [GUI](gui.md), [fixed C defects](fixed-c-defects.md).
 
 The rows of this page are listed by area, in this order: Time and coordinates (4);
-Navigation data (18); Positioning (3); RTK (9); Post-processing (4); Solution and text
+Navigation data (18); Positioning (3); RTK (9); Post-processing (5); Solution and text
 formats (12); Option files (2); RINEX (14); RTCM 3 (12); UBX (11); Converter (8);
 Streams and stream server (58); NTRIP (20); Programs (10). The group "Kept as in C"
 follows them.
@@ -101,11 +101,6 @@ changed branch has a stored comparison on real data.
 
 ## Differences in files and messages
 
-- **Combined run, covariance without inverse.** A combined run takes the forward
-  solution of an epoch when a covariance of one of its two solutions has no inverse.
-  RTKLIB-EX writes no line for that epoch (`src/postpos.c`, function `combres`, lines
-  608, 612 and 633). The defining item is `rtklib2_core::post::combine`. Read from the
-  source; no stored data has such a covariance.
 - **GGA input.** The caller supplies the UTC calendar fields and the geoid separation.
   Without a separation, the GGA altitude is the ellipsoidal height and the separation is
   zero. GGA keeps its own rules for second rounding and the final digit.
@@ -653,6 +648,18 @@ Each row below is complete on its own, with the C place at the reference commit.
   ambiguities).
 
 ## Post-processing
+
+### KD-PP3
+
+- Kind: design choice.
+- Defined in: `rtklib2_core::post::combine` (file
+  `crates/rtklib2-core/src/post/combine.rs`).
+- C place: `src/postpos.c`: function `combres`, lines 608, 612 and 633.
+- C does: A combined run writes no line for an epoch whose two solutions have the same
+  status, when a covariance of one of them has no inverse.
+- rtklib2 does: Takes the whole forward solution of that epoch.
+- Effect: The epoch stays in the result. Read from the source; no stored data has such a
+  covariance.
 
 ### KD-PP8
 
