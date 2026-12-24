@@ -212,6 +212,11 @@ pub(crate) fn read(
     let not_shown = tally.not_shown(missing_styles);
     let no_track = reader.tracks.is_empty();
     if groups.is_empty() && no_track {
+        // A full stop parts the list of what is not shown from the next sentence.
+        let not_shown = not_shown.map(|list| match more_files {
+            Some(_) => list + ".",
+            None => list,
+        });
         let parts = [Some(NOTHING_TEXT.to_owned()), not_shown, more_files];
         return Err(message(
             parts.into_iter().flatten().collect::<Vec<_>>().join(" "),

@@ -215,6 +215,18 @@ fn press(app: &mut App, size: egui::Vec2, label: &str) {
     drawn(app, size);
 }
 
+// While the satellites are drawn the tracks have no marks, so there is no colour to
+// name.
+#[test]
+fn the_legend_of_the_solution_types_goes_while_satellites_are_drawn() {
+    let mut app = bench(true);
+    press(&mut app, WIDE, "by track");
+    press(&mut app, WIDE, "by solution type");
+    assert!(app.map.legend.is_some(), "a track with a legend");
+    press(&mut app, WIDE, "Satellites");
+    assert_eq!(app.map.legend, None);
+}
+
 /// One mark of a satellite as drawn.
 #[derive(Clone, Copy, Debug)]
 struct Mark {
@@ -1327,8 +1339,12 @@ fn x6_each_receiver_has_its_own_paths() {
     let mut app = g05_bench(0);
     let first = app.entry().model.tracks.tracks()[0].origin().receiver();
     let first = first.expect("x6");
-    let (_, _, own) = start_of_path(&mut app);
+    // The second receiver is there from the start: its boxes in the row of buttons make
+    // the map lower.
     let other = app.receivers.add_selected();
+    app.receivers.select(first);
+    let (_, _, own) = start_of_path(&mut app);
+    app.receivers.select(other);
     feed(&mut app, &stored_keys(), test_now());
     let records = records_of("G05");
     let moved = records.ephemerides().iter().map(|record| {

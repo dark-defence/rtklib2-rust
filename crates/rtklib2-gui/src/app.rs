@@ -22,7 +22,7 @@ use crate::message::{LiveData, version_text};
 pub(crate) use crate::model::Model;
 #[cfg(all(test, debug_assertions))]
 use crate::model::STATUS_NOT_CONNECTED;
-use crate::open::Files;
+use crate::open::{Added, Files};
 use crate::panels::config::{self, ConfigButton};
 use crate::panels::connection::{Action, ConnectionPanel, ConnectionView};
 use crate::panels::dashboard::{self, START_REFERENCE};
@@ -32,6 +32,7 @@ use crate::panels::plots::PlotsView;
 use crate::panels::receivers::{
     self, EntryAction, ReceiversPanel, copy_origin, go_to_origin, is_listed,
 };
+use crate::panels::rinex::RinexWindow;
 use crate::panels::rtklib2::SwitchChange;
 use crate::panels::satellites::{SatelliteView, Sky, receiver_position};
 use crate::panels::{device, fix, messages, rtklib2, signals, sky, start, status_bar};
@@ -209,7 +210,7 @@ pub(crate) struct App {
     reference: Reference,
     /// The list of the tracks in the left panel. It stays across connections.
     layers: LayerList,
-    /// The open solution files. They stay across connections.
+    /// The open files. They stay across connections.
     files: Files,
     /// The view Plots.
     plots: PlotsView,
@@ -225,6 +226,9 @@ pub(crate) struct App {
     pictures: Pictures,
     /// Every receiver: its data, its connection and its calculation.
     receivers: Receivers,
+    /// The window that makes RINEX files. It stands after `receivers`, so that at the
+    /// end of the program the connections end first and then its work.
+    rinex: RinexWindow,
     /// The block of the receivers in the left panel.
     block: ReceiversPanel,
     /// What the program says in the status bar, and until when.
@@ -258,6 +262,7 @@ impl App {
             satellites: SatelliteView::default(),
             pictures,
             receivers: Receivers::new(),
+            rinex: RinexWindow::default(),
             block: ReceiversPanel::default(),
             notice: None,
             #[cfg(test)]
@@ -283,13 +288,15 @@ impl App {
     }
 
     /// After files were added: the view Map when one is named like a KML file, which
-    /// has no plots. Else a view that shows files stays, and any other one gives way to
-    /// the plots.
+    /// has no plots. Recordings alone have no view of their own: the view stays. Else a
+    /// view that shows files stays, and any other one gives way to the plots.
     fn show_files(&mut self) {
-        if self.files.added_kml() {
-            self.view = View::Map;
-        } else if !matches!(self.view, View::Map | View::Plots) {
-            self.view = View::Plots;
+        match self.files.added() {
+            Added::Kml => self.view = View::Map,
+            Added::Other if !matches!(self.view, View::Map | View::Plots) => {
+                self.view = View::Plots;
+            }
+            Added::Other | Added::Recordings => {}
         }
     }
 
@@ -347,6 +354,11 @@ impl App {
             Action::StopRecording => {
                 self.receivers.selected_mut().send(Command::StopRecording);
                 self.connection.refresh_record_path();
+            }
+            Action::MakeRinex => {
+                if let Some(last) = self.receivers.selected().last_recording() {
+                    self.rinex.open(&last.path);
+                }
             }
             Action::Invalid(text) => self.receivers.selected_mut().model.status = text,
         }
@@ -427,6 +439,8 @@ impl App {
         let now = self.now();
         self.follow_receivers(now);
         self.update_spreads(ui, now);
+        // Before the buttons that are grey while files are made.
+        self.rinex.poll();
         let receiver = self.receivers.selected();
         // From two receivers on, texts say which one they are about.
         let name = (self.receivers.len() > 1).then(|| receiver.name().to_owned());
@@ -453,6 +467,8 @@ impl App {
             recording: model.recording.clone(),
             recorded_bytes: model.recorded_bytes,
             name: receiver.name().to_owned(),
+            last: receiver.last_recording().cloned(),
+            busy: self.rinex.busy(),
         };
         egui::Panel::left("connection")
             .frame(left::frame(ui.style()))
@@ -486,6 +502,11 @@ impl App {
                 }
             }
             Some(LayerAction::Remove(number)) => self.files.stop(number),
+            Some(LayerAction::MakeRinex(number)) => {
+                if let Some(path) = self.files.recording_path(number) {
+                    self.rinex.open(path);
+                }
+            }
             Some(LayerAction::OpenFiles) => self.dialog_wish = true,
             // A row of a file starts no calculation and copies no place.
             Some(LayerAction::StartCalculation | LayerAction::Copy(_)) | None => {}
@@ -574,6 +595,7 @@ impl App {
         if let Some(id) = chosen {
             self.receivers.select(id);
         }
+        self.rinex.show(ui.ctx());
     }
 
     /// Makes the rows of the left panel, their states and the fields of the connection
@@ -743,7 +765,10 @@ impl App {
             }
             LayerAction::StartCalculation => self.receivers.start_calculation(id),
             LayerAction::Copy(origin) => self.copy_place(ctx, origin),
-            LayerAction::GoToKml(..) | LayerAction::Remove(_) | LayerAction::OpenFiles => {}
+            LayerAction::GoToKml(..)
+            | LayerAction::MakeRinex(_)
+            | LayerAction::Remove(_)
+            | LayerAction::OpenFiles => {}
         }
     }
 

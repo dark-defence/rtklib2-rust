@@ -110,6 +110,7 @@ fn rows(files: &Files) -> Vec<(&'static str, String, String)> {
                 open.file().places.len().to_string(),
             ),
             Row::Failed { name, text, .. } => ("failed", name.to_owned(), text.to_owned()),
+            Row::Recording { name, bytes, .. } => ("recording", name.to_owned(), bytes.to_string()),
             Row::Kml(open) => {
                 let prepared = open.prepared();
                 let coordinates = prepared.coordinates.to_string();
@@ -447,7 +448,7 @@ fn packed(name: &'static str, text: &[u8]) -> Vec<u8> {
 // The content says the kind: an archive, XML, or neither, whatever the name says.
 #[test]
 fn what_a_file_holds_says_its_kind() {
-    let folder = folder("o1");
+    let folder = folder("content");
     let kml = places_kml(1);
     let pos = std::fs::read(stored("rtk_gps_age")).expect("the stored file");
     let mut marked = b"\xEF\xBB\xBF \r\n".to_vec();
@@ -494,7 +495,7 @@ fn refusal(folder: &Path, bytes: &[u8]) -> String {
 
 #[test]
 fn each_refusal_of_a_kmz_or_kml_file_is_a_failed_row() {
-    let folder = folder("o2");
+    let folder = folder("refusals");
     let kml = places_kml(1);
     let entry = || stored_entry("doc.kml", &kml);
     let password = archive(
@@ -515,6 +516,7 @@ fn each_refusal_of_a_kmz_or_kml_file_is_a_failed_row() {
     let large = archive(&[Part { size, ..entry() }], b"");
     let deep = format!("<kml>{}", "<a>".repeat(64));
     let marks = format!("<kml>{}", "<".repeat(4_000_000));
+    let address = format!("<kml xmlns:a=\"{}\"/>", "a".repeat(201));
     // A ring that goes to and fro: more than a million points even with pieces of
     // 128 km.
     let ring: String = (0..5_556)
@@ -545,6 +547,10 @@ fn each_refusal_of_a_kmz_or_kml_file_is_a_failed_row() {
         ),
         (marks.into_bytes(), "The KML file has too many elements."),
         (
+            address.into_bytes(),
+            "The KML file has a namespace address that is too long.",
+        ),
+        (
             b"<!DOCTYPE kml><kml/>".to_vec(),
             "The KML file has a document type (DTD), which the program does not read.",
         ),
@@ -568,23 +574,12 @@ fn each_refusal_of_a_kmz_or_kml_file_is_a_failed_row() {
     ] {
         assert_eq!(refusal(&folder, &bytes), text);
     }
-    // A plain file over the limit: the rest of it is a hole.
-    let path = file_of(&folder, "large.kml", b"<kml>");
-    let file = std::fs::File::options().write(true).open(&path);
-    let file = file.expect("open the file");
-    file.set_len(TEXT_BYTES_MAX as u64 + 1)
-        .expect("grow the file");
-    let mut files = Files::default();
-    files.add(vec![path]);
-    settle(&mut files, &egui::Context::default());
-    let text = "The KML text is larger than 64 MB.";
-    assert_eq!(rows(&files), [row("failed", "large.kml", text)]);
     std::fs::remove_dir_all(&folder).expect("remove the folder");
 }
 
 #[test]
 fn a_cancelled_read_of_each_kind_says_nothing() {
-    let folder = folder("o3");
+    let folder = folder("cancel");
     let kml = places_kml(1);
     let progress = Progress::default();
     progress.cancel();
@@ -607,7 +602,7 @@ fn a_cancelled_read_of_each_kind_says_nothing() {
 
 #[test]
 fn coordinates_of_kml_files_count_as_open_points() {
-    let folder = folder("o4");
+    let folder = folder("open-points");
     let three = "%  GPST  latitude(deg) longitude(deg)  height(m)   Q  ns\n\
                  2026/01/01 12:00:00.000 47.4 8.5 10.0 5 8\n\
                  2026/01/01 12:00:01.000 47.4 8.5 10.0 5 8\n\
@@ -636,7 +631,7 @@ fn coordinates_of_kml_files_count_as_open_points() {
 
 #[test]
 fn a_file_with_over_a_million_coordinates_is_refused() {
-    let folder = folder("o7");
+    let folder = folder("coordinates");
     let tuples = "8.5,47.4 ".repeat(1_000_001);
     let text = format!(
         "<kml><Placemark><LineString><coordinates>{tuples}</coordinates></LineString>\
@@ -663,4 +658,86 @@ fn a_kml_file_that_is_too_large_is_refused_before_it_is_read() {
     assert!(matches!(result, Err(Failure::Message(text)) if text.ends_with("64 MB.")));
     assert_eq!(progress.done(), 0, "bytes were read");
     std::fs::remove_dir_all(&folder).expect("remove the folder");
+}
+
+/// A made-up message of a receiver.
+fn message_bytes() -> Vec<u8> {
+    rtklib2_formats::ubx::Frame::poll(0x0a, 0x04).to_bytes()
+}
+
+// The content says what a file is, not its name: a message of a receiver makes it a
+// recording, also behind other text and in a file that starts like XML.
+#[test]
+fn a_file_with_a_message_of_a_receiver_is_a_recording() {
+    let folder = std::env::temp_dir().join(format!("rtklib2-gui-kinds-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).expect("a folder");
+    let log = std::fs::read(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata/raw/ubx_20080526.ubx"),
+    )
+    .expect("the public log");
+    let lines = "$GNGGA,,,,,,0,00,,,M,,M,,*66\r\n".repeat(400);
+    assert!(lines.len() > 10_000);
+    let late = [lines.into_bytes(), message_bytes()].concat();
+    let cut = [b"<".to_vec(), message_bytes()].concat();
+    let solution = std::fs::read(stored("rtk_gps_age")).expect("a file");
+    let text = b"no message and no solution\n".to_vec();
+    for (name, bytes) in [
+        ("x.pos", &log),
+        ("late.ubx", &late),
+        ("cut.bin", &cut),
+        ("x.ubx", &solution),
+        ("empty.ubx", &Vec::new()),
+        ("text.UBX", &text),
+        ("text.pos", &text),
+    ] {
+        std::fs::write(folder.join(name), bytes).expect("a test file");
+    }
+    let names = [
+        "x.pos",
+        "late.ubx",
+        "cut.bin",
+        "x.ubx",
+        "empty.ubx",
+        "text.UBX",
+        "text.pos",
+    ];
+    let mut files = Files::default();
+    files.add(names.map(|name| folder.join(name)).into());
+    settle(&mut files, &egui::Context::default());
+    assert_eq!(
+        rows(&files),
+        [
+            row("recording", "x.pos", &log.len().to_string()),
+            row("recording", "late.ubx", &late.len().to_string()),
+            row("recording", "cut.bin", &cut.len().to_string()),
+            row("open", "x.ubx", "115"),
+            row("failed", "empty.ubx", NO_FRAME_TEXT),
+            row("failed", "text.UBX", NO_FRAME_TEXT),
+            row(
+                "failed",
+                "text.pos",
+                "Not a solution file. Line 1: week and time of week do not parse",
+            ),
+        ]
+    );
+    // A recording is no open file of the map or of the plots.
+    assert_eq!((files.open_count(), files.points()), (1, 115));
+    let numbers = numbers(&files);
+    let of_first = files.recording_path(numbers[0]).expect("a path");
+    assert!(of_first.is_absolute() && of_first.ends_with("x.pos"));
+    assert_eq!(files.recording_path(numbers[3]), None);
+    std::fs::remove_dir_all(&folder).expect("removed");
+}
+
+#[test]
+fn the_names_of_the_added_files_say_which_view_fits() {
+    let added = |names: &[&str]| {
+        let mut files = Files::default();
+        files.add(names.iter().map(PathBuf::from).collect());
+        files.added()
+    };
+    assert_eq!(added(&["a.ubx", "b.UBX"]), Added::Recordings);
+    assert_eq!(added(&["a.ubx", "b.pos"]), Added::Other);
+    assert_eq!(added(&["b.pos"]), Added::Other);
+    assert_eq!(added(&["a.ubx", "b.kmz"]), Added::Kml);
 }

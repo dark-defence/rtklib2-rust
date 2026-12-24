@@ -53,8 +53,8 @@ fn the_notes_of_an_archive_stand_below_its_row_in_their_order() {
     let text = noted();
     let entry = |name| stored(name, &text);
     let kmz = archive(&[entry("a.kml"), entry("b.kml"), entry("c.kml")], b"");
-    let mut app = kml_app("n1", &[]);
-    open_bytes(&mut app, "n1", "all.kmz", &kmz);
+    let mut app = kml_app("all-notes", &[]);
+    open_bytes(&mut app, "all-notes", "all.kmz", &kmz);
     let text = window_text(&mut app);
     let at = NOTES.map(|note| text.find(note).unwrap_or_else(|| panic!("{note}: {text}")));
     assert!(at.windows(2).all(|pair| pair[0] < pair[1]), "{at:?}");
@@ -66,8 +66,8 @@ fn an_empty_first_file_of_an_archive_names_the_others() {
         stored("a.kml", b"<kml><Document/></kml>"),
         stored("b.kml", b"<kml/>"),
     ];
-    let mut app = kml_app("n2", &[]);
-    open_bytes(&mut app, "n2", "two.kmz", &archive(&entries, b""));
+    let mut app = kml_app("empty-first", &[]);
+    open_bytes(&mut app, "empty-first", "two.kmz", &archive(&entries, b""));
     let failed = "The KML file holds nothing that the map can show. \
                   1 more KML file in the archive is not opened.";
     assert!(window_text(&mut app).contains(failed));
@@ -98,7 +98,7 @@ fn no_address_in_a_file_is_opened() {
          <Placemark><styleUrl>{url}#a</styleUrl><Point><coordinates>8.5,47.4\
          </coordinates></Point></Placemark><Folder xmlns:p=\"{url}\"/>"
     );
-    let mut app = kml_app("m9", &[("a.kml", body)]);
+    let mut app = kml_app("addresses", &[("a.kml", body)]);
     for _ in 0..10 {
         shapes(&mut app);
     }
@@ -124,7 +124,7 @@ fn tracks_alone_have_their_rows_and_a_hidden_one_is_not_drawn() {
         )
     };
     let body = track(47.4, "") + &track(47.4002, "<visibility>0</visibility>");
-    let mut app = kml_app("r6", &[("a.kml", body)]);
+    let mut app = kml_app("tracks-only", &[("a.kml", body)]);
     shapes(&mut app);
     assert_eq!(track_lines(&mut app), 1);
     let text = window_text(&mut app);
@@ -202,15 +202,15 @@ fn every_state_fits(theme: egui::Theme, size: egui::Vec2) {
     // An archive with more KML files has the note on the others too.
     let text = noted();
     let entries = ["a.kml", "b.kml", "c.kml"].map(|name| stored(name, &text));
-    open_bytes(&mut app, "m8", "all.kmz", &archive(&entries, b""));
+    open_bytes(&mut app, "every-state", "all.kmz", &archive(&entries, b""));
     add(
         &mut app,
-        "m8",
+        "every-state",
         &[("a-file-with-a-very-long-name-of-its-own.kml", folders)],
     );
-    open_bytes(&mut app, "m8", "bad.kml", b"<gpx/>");
+    open_bytes(&mut app, "every-state", "bad.kml", b"<gpx/>");
     // One file is read and one waits.
-    let folder = folder("m8");
+    let folder = folder("every-state");
     app.open(vec![folder.join("wait.pos"), folder.join("behind.kml")]);
     app.files.poll(&app.ctx);
     begun.recv().expect("the reading begins");
@@ -269,7 +269,7 @@ fn the_tracks_past_twenty_are_drawn_with_their_one_box() {
         )
     };
     let body: String = (0..21).map(track).collect();
-    let mut app = kml_app("r7", &[("a.kml", body)]);
+    let mut app = kml_app("more-tracks", &[("a.kml", body)]);
     shapes(&mut app);
     assert_eq!(track_lines(&mut app), 21);
     // The row of the rest lies below the window of the usual height.

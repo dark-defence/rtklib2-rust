@@ -1,6 +1,7 @@
 //! The receivers of the program. Data, connection and calculation of one receiver are
 //! one value; the program holds a list of them, and one of them is selected.
 
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::TryRecvError;
 use std::time::Instant;
 
@@ -114,6 +115,29 @@ impl PortSystem {
     }
 }
 
+/// A recording that has ended.
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct Recorded {
+    /// The absolute path of the file.
+    pub(crate) path: PathBuf,
+    pub(crate) bytes: u64,
+}
+
+impl Recorded {
+    /// The recording at `path`; `None` for a file with no bytes. The path is made
+    /// absolute now, so that a later change of the working folder does not matter.
+    fn of(path: &Path, bytes: u64) -> Option<Recorded> {
+        let path = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
+        (bytes > 0).then_some(Recorded { path, bytes })
+    }
+
+    /// The recording at `path` that ended with no count of its bytes: the file
+    /// system says how large it is.
+    fn on_disk(path: &Path) -> Option<Recorded> {
+        Recorded::of(path, std::fs::metadata(path).ok()?.len())
+    }
+}
+
 /// One receiver: what the program knows of it and the connection to it.
 pub(crate) struct Receiver {
     id: ReceiverId,
@@ -129,6 +153,8 @@ pub(crate) struct Receiver {
     session: Option<SessionHandle>,
     /// The switch "rtklib2 SPP". It stays across connections.
     pub(crate) spp_switch: SppSwitch,
+    /// The newest recording that has ended with bytes. It stays across connections.
+    last_recording: Option<Recorded>,
 }
 
 impl Receiver {
@@ -141,6 +167,7 @@ impl Receiver {
             model: Model::of(id),
             session: None,
             spp_switch: SppSwitch::new(),
+            last_recording: None,
         }
     }
 
@@ -159,6 +186,29 @@ impl Receiver {
 
     pub(crate) fn error(&self) -> Option<&str> {
         self.error.as_deref()
+    }
+
+    /// The newest recording of the receiver that has ended with bytes.
+    pub(crate) fn last_recording(&self) -> Option<&Recorded> {
+        self.last_recording.as_ref()
+    }
+
+    /// Takes the recording that `event` ends, when the file holds bytes. Call it before
+    /// the model takes the event: a failure names no file, and the model forgets it.
+    fn note_recording(&mut self, event: &Event) {
+        let ended = match event {
+            Event::RecordingStopped { path, bytes } => Recorded::of(path, *bytes),
+            Event::RecordingFailed(_) => self.cut_recording(),
+            _ => None,
+        };
+        if ended.is_some() {
+            self.last_recording = ended;
+        }
+    }
+
+    /// The recording that is written now, as far as it got.
+    fn cut_recording(&self) -> Option<Recorded> {
+        Recorded::on_disk(self.model.recording.as_deref()?)
     }
 
     /// True while a connection thread is kept.
@@ -290,6 +340,7 @@ impl Receiver {
             {
                 self.error = Some(reason.clone());
             }
+            self.note_recording(&event);
             ended |= self.model.apply(event);
             if let Some(request) = automatic {
                 self.queue_automatic(request);
@@ -298,6 +349,9 @@ impl Receiver {
             self.queue_all(follow_up);
         }
         if thread_gone {
+            if let Some(cut) = self.cut_recording() {
+                self.last_recording = Some(cut);
+            }
             if self.model.connected {
                 self.model.thread_ended();
                 self.error = Some(self.model.status.clone());
@@ -563,9 +617,6 @@ impl Drop for Receivers {
 
 #[cfg(test)]
 mod tests {
-    //! An assert message that starts with an id names its check; search the id in this
-    //! file to find the check.
-
     use std::path::PathBuf;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -677,7 +728,7 @@ mod tests {
     }
 
     #[test]
-    fn r1_the_data_of_one_receiver_do_not_reach_another() {
+    fn the_data_of_one_receiver_do_not_reach_another() {
         let now = Instant::now();
         let (mut receivers, a, b) = two();
         let mut alone = Receivers::new();
@@ -692,12 +743,16 @@ mod tests {
         receivers.poll(DeviceOptions::default(), now);
         alone.poll(DeviceOptions::default(), now);
         let one = data(alone.selected(), now);
-        assert_eq!(one, (3, 1, 1, 2, true, true, true), "r1 one receiver");
-        assert_eq!(data(entry(&mut receivers, a), now), one, "r1 A");
+        assert_eq!(one, (3, 1, 1, 2, true, true, true), "one receiver");
+        assert_eq!(data(entry(&mut receivers, a), now), one, "receiver A");
         let none = (0, 0, 0, 0, false, false, false);
-        assert_eq!(data(entry(&mut receivers, b), now), none, "r1 B");
+        assert_eq!(data(entry(&mut receivers, b), now), none, "receiver B");
         let of_a = [(TrackOrigin::Raw(a), 1), (TrackOrigin::Processed(a), 1)];
-        assert_eq!(track_lengths(&entry(&mut receivers, a).model), of_a, "r1");
+        assert_eq!(
+            track_lengths(&entry(&mut receivers, a).model),
+            of_a,
+            "tracks of A"
+        );
     }
 
     /// A short name for each command.
@@ -729,7 +784,7 @@ mod tests {
     }
 
     #[test]
-    fn r2_each_command_goes_to_the_connection_of_its_own_receiver() {
+    fn each_command_goes_to_the_connection_of_its_own_receiver() {
         let (mut receivers, a, b) = two();
         let (of_a, _events_a) = connect(entry(&mut receivers, a));
         let (of_b, _events_b) = connect(entry(&mut receivers, b));
@@ -749,8 +804,8 @@ mod tests {
             "queue",
             "disconnect",
         ];
-        assert_eq!(sent, expected, "r2 A");
-        assert_eq!(of_b.try_iter().count(), 0, "r2 B");
+        assert_eq!(sent, expected, "receiver A");
+        assert_eq!(of_b.try_iter().count(), 0, "receiver B");
     }
 
     /// The report of a read with no answer.
@@ -767,7 +822,7 @@ mod tests {
     }
 
     #[test]
-    fn r3_a_report_reaches_only_the_receiver_that_asked() {
+    fn a_report_reaches_only_the_receiver_that_asked() {
         let (mut receivers, a, b) = two();
         let mut tags = Vec::new();
         let ends = [a, b].map(|id| {
@@ -780,29 +835,29 @@ mod tests {
             tags.push(asked.collect::<Vec<_>>());
             (commands, events)
         });
-        assert_eq!(tags[0], tags[1], "r3 both have the same tag numbers");
+        assert_eq!(tags[0], tags[1], "both have the same tag numbers");
         let status = entry(&mut receivers, b).model.status.clone();
         for &tag in &tags[0] {
             ends[0].1.send(no_answer(tag)).expect("room");
         }
         receivers.poll(DeviceOptions::default(), Instant::now());
-        assert!(!entry(&mut receivers, a).model.config.busy(), "r3 A");
-        assert!(entry(&mut receivers, b).model.config.busy(), "r3 B");
-        assert_eq!(entry(&mut receivers, b).model.status, status, "r3 B");
+        assert!(!entry(&mut receivers, a).model.config.busy(), "receiver A");
+        assert!(entry(&mut receivers, b).model.config.busy(), "receiver B");
+        assert_eq!(entry(&mut receivers, b).model.status, status, "receiver B");
     }
 
     // A third entry is selected, so that what goes to the selected one instead of its
     // own receiver is seen.
     #[test]
-    fn r4_the_end_of_one_receiver_leaves_the_other_as_it_is() {
+    fn the_end_of_one_receiver_leaves_the_other_as_it_is() {
         let (mut receivers, a, b) = two();
         receivers.selected = receivers.add();
         let (_of_b, events_b) = connect(entry(&mut receivers, b));
         let status = entry(&mut receivers, b).model.status.clone();
         let other_stays = |receivers: &mut Receivers| {
             let other = entry(receivers, b);
-            assert!(other.has_session() && other.model.connected, "r4 B");
-            assert_eq!(other.model.status, status, "r4 B");
+            assert!(other.has_session() && other.model.connected, "receiver B");
+            assert_eq!(other.model.status, status, "receiver B");
         };
         // An event of B waits while A ends.
         let waits = Event::Message(ver_decoded(), Instant::now());
@@ -814,22 +869,32 @@ mod tests {
         drop(events);
         receivers.poll(DeviceOptions::default(), Instant::now());
         let ended = entry(&mut receivers, a);
-        assert!(!ended.has_session() && ended.model.has_ended(), "r4 A");
-        assert_eq!(ended.model.status, "Disconnected: gone", "r4 A");
+        assert!(
+            !ended.has_session() && ended.model.has_ended(),
+            "receiver A"
+        );
+        assert_eq!(ended.model.status, "Disconnected: gone", "receiver A");
         other_stays(&mut receivers);
-        assert_eq!(entry(&mut receivers, b).model.counts.total(), 1, "r4 B");
+        assert_eq!(
+            entry(&mut receivers, b).model.counts.total(),
+            1,
+            "receiver B"
+        );
         // Again A, now with a thread that is gone with no last event.
         drop(connect(entry(&mut receivers, a)).1);
         receivers.poll(DeviceOptions::default(), Instant::now());
         let ended = entry(&mut receivers, a);
-        assert!(!ended.has_session() && ended.model.has_ended(), "r4 A");
+        assert!(
+            !ended.has_session() && ended.model.has_ended(),
+            "receiver A"
+        );
         let gone = "Disconnected: the connection thread ended";
-        assert_eq!(ended.model.status, gone, "r4 A");
+        assert_eq!(ended.model.status, gone, "receiver A");
         other_stays(&mut receivers);
     }
 
     #[test]
-    fn r5_a_full_channel_of_one_receiver_does_not_hold_back_another() {
+    fn a_full_channel_of_one_receiver_does_not_hold_back_another() {
         let now = Instant::now();
         let (mut receivers, a, b) = two();
         let (_of_a, events_a) = connect(entry(&mut receivers, a));
@@ -839,29 +904,38 @@ mod tests {
         for _ in 0..1024 {
             events_a.try_send(message()).expect("room");
         }
-        assert!(events_a.try_send(message()).is_err(), "r5 A is full");
+        assert!(
+            events_a.try_send(message()).is_err(),
+            "the queue of A is full"
+        );
         events_b.send(message()).expect("room");
         receivers.poll(DeviceOptions::default(), now);
-        assert_eq!(entry(&mut receivers, b).model.counts.total(), 1, "r5 B");
-        assert_eq!(entry(&mut receivers, a).model.counts.total(), 1024, "r5 A");
+        assert_eq!(
+            entry(&mut receivers, b).model.counts.total(),
+            1,
+            "receiver B"
+        );
+        assert_eq!(
+            entry(&mut receivers, a).model.counts.total(),
+            1024,
+            "receiver A"
+        );
     }
 
     // Both threads are gone: the poll of the second one comes after the end of the
     // first one.
     #[test]
-    fn r4_one_poll_takes_every_receiver_also_after_one_has_ended() {
+    fn one_poll_takes_every_receiver_also_after_one_has_ended() {
         let (mut receivers, a, b) = two();
         // The senders of the events are dropped here.
         drop(connect(entry(&mut receivers, a)).1);
         drop(connect(entry(&mut receivers, b)).1);
         receivers.poll(DeviceOptions::default(), Instant::now());
         for id in [a, b] {
-            assert!(entry(&mut receivers, id).model.has_ended(), "r4 {id:?}");
+            assert!(entry(&mut receivers, id).model.has_ended(), "{id:?}");
         }
     }
 
-    // A value of one receiver that is not stale asks for the next frame; the others are
-    // polled all the same.
     // 3,000 events wait in A and one in B: A gives 1,024 in each of two frames and the
     // rest in the third, and B is taken in the first one.
     #[test]
@@ -923,6 +997,8 @@ mod tests {
         assert_eq!(*saw.lock().expect("not poisoned"), [3, 3, 3]);
     }
 
+    // A value of one receiver that is not stale asks for the next frame; the others are
+    // polled all the same.
     #[test]
     fn a_fresh_value_of_any_receiver_asks_for_a_new_frame() {
         let now = Instant::now();
@@ -973,7 +1049,7 @@ mod tests {
     }
 
     #[test]
-    fn r6_an_id_is_never_used_again() {
+    fn an_id_is_never_used_again() {
         let (mut receivers, a, b) = two();
         assert_eq!(entry(&mut receivers, b).name(), "Receiver 2");
         let point = TrackPoint::new(None, [6_378_137.0, 0.0, 0.0], SolutionKind::Single);
@@ -983,8 +1059,8 @@ mod tests {
             .push(TrackOrigin::Raw(b), point, Instant::now());
         receivers.remove(b);
         let new = receivers.add();
-        assert!(new != a && new != b, "r6 {new:?}");
-        assert!(receivers.get(b).is_none(), "r6 the removed one");
+        assert!(new != a && new != b, "{new:?}");
+        assert!(receivers.get(b).is_none(), "the removed one");
         let tracks = entry(&mut receivers, new).model.tracks.tracks();
         assert!(
             tracks
@@ -994,7 +1070,7 @@ mod tests {
     }
 
     #[test]
-    fn r7_a_receiver_without_a_connection_sends_nothing() {
+    fn a_receiver_without_a_connection_sends_nothing() {
         let mut receivers = Receivers::new();
         let one = receivers.selected_mut();
         let status = one.model.status.clone();
@@ -1002,9 +1078,12 @@ mod tests {
         one.queue_automatic(spp_outputs_request());
         one.do_config_button(ConfigButton::Write);
         one.do_config_button(ConfigButton::ConfirmOk);
-        assert!(!one.has_session() && !one.model.config.busy(), "r7");
-        assert_eq!(one.model.status, status, "r7");
-        assert_eq!(one.model.issue_tag(), Tag::test(0), "r7 no tag was used");
+        assert!(
+            !one.has_session() && !one.model.config.busy(),
+            "nothing was done"
+        );
+        assert_eq!(one.model.status, status, "nothing was done");
+        assert_eq!(one.model.issue_tag(), Tag::test(0), "no tag was used");
     }
 
     /// The stored public log of a receiver.
@@ -1172,5 +1251,77 @@ mod tests {
         let second = link(&mut receivers, b, "/dev/b", usize::MAX, slow);
         run_until(&mut receivers, &[&first, &second], |_| done(&first));
         assert_eq!(messages(&receivers, a), alone);
+    }
+
+    /// Gives `receiver` the events and looks at its connection once.
+    fn take(receiver: &mut Receiver, events: Vec<Event>) {
+        receiver.take(events, false, DeviceOptions::default(), Instant::now());
+    }
+
+    /// The name and the size of the last recording of `receiver`.
+    fn last(receiver: &Receiver) -> Option<(String, u64)> {
+        let last = receiver.last_recording()?;
+        assert!(last.path.is_absolute(), "the path is absolute");
+        let name = last.path.file_name()?.to_string_lossy().into_owned();
+        Some((name, last.bytes))
+    }
+
+    fn stopped(path: &str, bytes: u64) -> Event {
+        let path = PathBuf::from(path);
+        Event::RecordingStopped { path, bytes }
+    }
+
+    fn named(name: &str, bytes: u64) -> Option<(String, u64)> {
+        Some((name.to_owned(), bytes))
+    }
+
+    #[test]
+    fn the_last_recording_stays_until_the_next_one_ends_with_bytes() {
+        let (mut receivers, a, b) = two();
+        let ends = connect(entry(&mut receivers, a));
+        let one = entry(&mut receivers, a);
+        take(one, vec![stopped("first.ubx", 10)]);
+        assert_eq!(last(one), named("first.ubx", 10), "stopped");
+        let started = Event::RecordingStarted(PathBuf::from("second.ubx"));
+        take(one, vec![started.clone()]);
+        assert_eq!(last(one), named("first.ubx", 10), "a new one runs");
+        take(one, vec![stopped("second.ubx", 0)]);
+        assert_eq!(last(one), named("first.ubx", 10), "no bytes");
+        let gone = Event::Disconnected("Disconnected: gone".to_owned());
+        // The handle of a connection that ended waits for the end of its events.
+        drop(ends);
+        take(one, vec![gone]);
+        let (_of_a, _events) = connect(one);
+        assert_eq!(last(one), named("first.ubx", 10), "a new connection");
+        // A failure before a recording has begun changes nothing.
+        take(one, vec![Event::RecordingFailed("no".to_owned())]);
+        assert_eq!(last(one), named("first.ubx", 10), "never began");
+        assert_eq!(last(entry(&mut receivers, b)), None, "the other one");
+    }
+
+    #[test]
+    fn a_recording_that_fails_or_loses_its_thread_counts_what_the_disk_holds() {
+        let folder = format!("rtklib2-gui-cut-{}", std::process::id());
+        let folder = std::env::temp_dir().join(folder);
+        std::fs::create_dir_all(&folder).expect("a folder");
+        let start = |name: &str, bytes: usize| {
+            let path = folder.join(name);
+            std::fs::write(&path, vec![0; bytes]).expect("a file");
+            Event::RecordingStarted(path)
+        };
+        let (mut receivers, a, _) = two();
+        let ends = connect(entry(&mut receivers, a));
+        let one = entry(&mut receivers, a);
+        let failed = Event::RecordingFailed("full".to_owned());
+        take(one, vec![start("cut.ubx", 7), failed.clone()]);
+        assert_eq!(last(one), named("cut.ubx", 7), "failed");
+        take(one, vec![start("empty.ubx", 0), failed]);
+        assert_eq!(last(one), named("cut.ubx", 7), "failed with no bytes");
+        take(one, vec![start("lost.ubx", 3)]);
+        // The handle of a thread that is gone waits for the end of its events.
+        drop(ends);
+        one.take(Vec::new(), true, DeviceOptions::default(), Instant::now());
+        assert_eq!(last(one), named("lost.ubx", 3), "thread gone");
+        std::fs::remove_dir_all(&folder).expect("removed");
     }
 }

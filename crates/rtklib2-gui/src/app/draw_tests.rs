@@ -37,6 +37,7 @@ use crate::panels::map::MapView;
 use crate::session::{StreamStats, TagIssuer};
 use crate::track::{SolutionKind, TrackPoint};
 
+mod colours;
 pub(super) mod names;
 mod positions;
 mod several;
@@ -447,11 +448,7 @@ fn a_low_window_scrolls_to_the_list_of_files() {
         }
         assert!(last.has("\nLayers\n"), "{}", last.text);
         assert!(last.has("\nGround map\n"), "{}", last.text);
-        assert!(
-            last.has("Open a solution file to see it here."),
-            "{}",
-            last.text
-        );
+        assert!(last.has("Open a file to see it here."), "{}", last.text);
     }
 }
 
@@ -2874,8 +2871,9 @@ impl Picture {
     }
 
     /// The count of lines; without tracks and far net these are the lines of the grid.
+    /// The lines of the picture. A filled shape, as the arrow of a list, is closed.
     fn lines(&self) -> usize {
-        let paths = |shape: &&egui::Shape| matches!(shape, egui::Shape::Path(_));
+        let paths = |shape: &&egui::Shape| matches!(shape, egui::Shape::Path(p) if !p.closed);
         self.shapes.iter().filter(paths).count()
     }
 

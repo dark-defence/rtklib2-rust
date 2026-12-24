@@ -13,6 +13,8 @@ use rtklib2_core::coord::{
     EcefVector, EnuVector, Geodetic, ecef_to_enu, enu_to_ecef, geodetic_to_ecef,
 };
 
+use self::legend::Colouring;
+
 use crate::layers::{AllBox, AllBoxes, KmlShown, Position, Shown, paint_mark};
 use crate::map::ground::{self, Closer, Ground, Sheets};
 use crate::map::labels::{self, Newest, Wish};
@@ -29,7 +31,9 @@ use crate::map::world::{self, Ball, Block, Chain, Piece, World};
 use crate::panels::satellites::{self, CardState, Choice, Counts, Sky, chosen_colour};
 use crate::panels::{STALE_COLOR, distance_text, keep_group, place_text};
 use crate::position::PositionState;
-use crate::track::TrackOrigin;
+use crate::track::{SolutionKind, TrackOrigin};
+
+mod legend;
 
 /// The first target of the camera, latitude and longitude in degrees (start values,
 /// `untested`).
@@ -132,7 +136,6 @@ const SOURCES_LABEL: &str = "Map sources";
 const LINK_GAP: f32 = 4.0;
 const SOURCES_WIDTH_MAX: f32 = 420.0;
 
-/// The source of the built-in map, and what is said when the program can not read it.
 /// What is said when the view holds more of KML files than is drawn.
 const MISSING_TEXT: &str = "Zoom in to see all lines and areas.";
 
@@ -142,6 +145,7 @@ const PLACE_DOT_BOX: f32 = 10.0;
 /// The distance between a dot of a place and its name (points).
 const PLACE_NAME_KEEP: f32 = 9.0;
 
+/// The source of the built-in map, and what is said when the program can not read it.
 const BUILT_IN_SOURCE: &str = "Made with Natural Earth";
 const UNREADABLE_TEXT: &str = "The built-in map cannot be read.";
 
@@ -263,6 +267,11 @@ pub(crate) struct MapView {
     kept: Option<Kept>,
     /// The place where the metre grid is anchored: latitude and longitude (rad).
     anchor: Option<[f64; 2]>,
+    /// What the colours of the tracks tell. It stays until the program ends.
+    pub(crate) colour: Colouring,
+    /// The box of the legend in the last frame.
+    #[cfg(all(test, debug_assertions))]
+    pub(crate) legend: Option<egui::Rect>,
     /// The drawing of each shown track, by its origin.
     drawn: BTreeMap<TrackOrigin, Option<KeptTrack>>,
     /// The view went to the tracks once, or the user moved it: it never moves by itself
@@ -489,7 +498,7 @@ fn all_boxes(ui: &mut egui::Ui, all: AllBoxes) -> Option<(Position, bool)> {
 }
 
 /// The row of buttons over the map. It wraps in a narrow window.
-fn buttons(ui: &mut egui::Ui, offer: &Offer) -> Buttons {
+fn buttons(ui: &mut egui::Ui, offer: &Offer, colouring: &mut Colouring) -> Buttons {
     let plain = |ui: &mut egui::Ui, enabled: bool, text: &str, hover: &str| {
         let response = ui.add_enabled(enabled, egui::Button::new(text));
         response.on_hover_text(hover).clicked()
@@ -526,6 +535,7 @@ fn buttons(ui: &mut egui::Ui, offer: &Offer) -> Buttons {
         ui.separator();
         let closer = plain(ui, true, "+", "Zoom in (+)");
         let farther = plain(ui, true, "-", "Zoom out (-)");
+        legend::list(ui, colouring);
         let all = offer.all.and_then(|all| all_boxes(ui, all));
         let [lines, paths] = offer.layer.as_ref().map_or([false; 2], |layer| {
             let toggle = |ui: &mut egui::Ui, on, text| {
@@ -719,7 +729,7 @@ impl MapView {
             back: self.moves.can_go_back(),
             all: tracks.all,
         };
-        let mut buttons = buttons(ui, &offer);
+        let mut buttons = buttons(ui, &offer, &mut self.colour);
         keys(ui, &mut buttons);
         // A key does nothing while its button is off.
         buttons.show_all &= offer.any;
@@ -880,6 +890,15 @@ impl MapView {
         if hovered.is_none() {
             taken.extend(pointer_place(&painter, &response, &projection, above, ink));
         }
+        // Without marks there is no colour to name.
+        let legend = (marks && self.colour == Colouring::Kind)
+            .then(|| legend::draw(&painter, rect, scale.area, &taken, tracks.shown, dark))
+            .flatten();
+        taken.extend(legend);
+        #[cfg(all(test, debug_assertions))]
+        {
+            self.legend = legend;
+        }
         // The names of things give way to the texts above, and the cities to all.
         if let Some(layer) = &layer {
             let shapes = layer.shapes(&painter, &projection, tracks, &mut taken);
@@ -1035,6 +1054,7 @@ impl MapView {
         marks: bool,
     ) -> Vec<Option<egui::Pos2>> {
         let visible = tracks.shown;
+        let colouring = self.colour;
         self.drawn
             .retain(|origin, _| visible.iter().any(|s| s.track.origin() == *origin));
         let edge = if dark {
@@ -1047,15 +1067,28 @@ impl MapView {
         for shown in visible.iter().rev() {
             let slot = self.drawn.entry(shown.track.origin()).or_default();
             let thinned = KeptTrack::update(slot, camera, projection, shown.track, limits);
-            track_lines(painter, thinned, shown.color, edge);
+            let line = colouring.line(shown.color, TRACK_LINE_WIDTH, dark);
+            track_lines(painter, thinned, line, edge);
             if marks {
-                track_marks(painter, thinned, shown, edge, shapes_max);
+                let ink = MarkInk {
+                    colouring,
+                    dark,
+                    edge,
+                };
+                track_marks(painter, thinned, shown, ink, shapes_max);
             }
         }
         let mut newest: Vec<_> = visible
             .iter()
             .rev()
-            .map(|shown| marks.then(|| newest_point(painter, projection, shown, edge))?)
+            .map(|shown| {
+                let ink = MarkInk {
+                    colouring,
+                    dark,
+                    edge,
+                };
+                marks.then(|| newest_point(painter, projection, shown, ink))?
+            })
             .collect();
         newest.reverse();
         newest
@@ -1269,7 +1302,7 @@ fn wheel(
 fn track_lines(
     painter: &egui::Painter,
     thinned: &Thinned,
-    color: egui::Color32,
+    over: egui::Stroke,
     edge: egui::Color32,
 ) {
     let mut runs: Vec<Vec<egui::Pos2>> = Vec::new();
@@ -1279,37 +1312,61 @@ fn track_lines(
             _ => runs.push(vec![a, b]),
         }
     }
-    let under = egui::Stroke::new(TRACK_LINE_WIDTH + 2.0 * TRACK_EDGE, edge);
+    let under = egui::Stroke::new(over.width + 2.0 * TRACK_EDGE, edge);
     for run in &runs {
         painter.add(egui::Shape::line(run.clone(), under));
     }
-    let over = egui::Stroke::new(TRACK_LINE_WIDTH, color);
     for run in runs {
         painter.add(egui::Shape::line(run, over));
     }
 }
 
+/// How the marks of the tracks are painted in one frame.
+#[derive(Clone, Copy)]
+struct MarkInk {
+    colouring: Colouring,
+    /// The map looks dark.
+    dark: bool,
+    edge: egui::Color32,
+}
+
 /// The marks of a track: each in its shape with an edge, or when there are many, the
-/// squares of their cells in one mesh.
+/// squares of their cells in one mesh. With the colours of the types, the marks of one
+/// type are drawn together, the worse types over the better ones, so that no bad mark
+/// lies under its neighbours.
 fn track_marks(
     painter: &egui::Painter,
     thinned: &Thinned,
     shown: &Shown<'_>,
-    edge: egui::Color32,
+    ink: MarkInk,
     shapes_max: usize,
 ) {
-    if thinned.marks.len() <= shapes_max {
-        for &pos in &thinned.marks {
-            edged_mark(painter, pos, TRACK_MARK_RADIUS, shown, shown.color, edge);
+    // All marks at once, or those of each type in turn.
+    let groups: Vec<Option<SolutionKind>> = match ink.colouring {
+        Colouring::Track => vec![None],
+        Colouring::Kind => SolutionKind::ALL.into_iter().map(Some).collect(),
+    };
+    for group in groups {
+        let color = group.map_or(shown.color, |kind| {
+            ink.colouring.mark(shown.color, kind, ink.dark)
+        });
+        let marks = thinned.marks.iter().zip(&thinned.kinds);
+        let marks = marks.filter(|&(_, &kind)| group.is_none_or(|one| one == kind));
+        if thinned.marks.len() <= shapes_max {
+            for (&pos, _) in marks {
+                edged_mark(painter, pos, TRACK_MARK_RADIUS, shown, color, ink.edge);
+            }
+            continue;
         }
-        return;
+        let mut mesh = egui::Mesh::default();
+        let side = egui::Vec2::splat(thinned.cell_pt);
+        for (&pos, _) in marks {
+            mesh.add_colored_rect(egui::Rect::from_center_size(pos, side), color);
+        }
+        if !mesh.is_empty() {
+            painter.add(egui::Shape::mesh(mesh));
+        }
     }
-    let mut mesh = egui::Mesh::default();
-    let side = egui::Vec2::splat(thinned.cell_pt);
-    for &pos in &thinned.marks {
-        mesh.add_colored_rect(egui::Rect::from_center_size(pos, side), shown.color);
-    }
-    painter.add(egui::Shape::mesh(mesh));
 }
 
 /// A mark of a track with its edge under it.
@@ -1332,15 +1389,19 @@ fn newest_point(
     painter: &egui::Painter,
     projection: &Projection,
     shown: &Shown<'_>,
-    edge: egui::Color32,
+    ink: MarkInk,
 ) -> Option<egui::Pos2> {
     // A track of a file has no mark of a newest point.
     shown.track.newest_at()?;
-    let ground = shown.track.points().next_back()?.ground();
-    let pos = seen_inside(projection, ground)?;
+    let point = shown.track.points().next_back()?;
+    let pos = seen_inside(projection, point.ground())?;
     let grey = shown.state.is_some_and(|state| !state.is_current());
-    let color = if grey { STALE_COLOR } else { shown.color };
-    edged_mark(painter, pos, NEWEST_MARK_RADIUS, shown, color, edge);
+    let color = if grey {
+        STALE_COLOR
+    } else {
+        ink.colouring.mark(shown.color, point.kind(), ink.dark)
+    };
+    edged_mark(painter, pos, NEWEST_MARK_RADIUS, shown, color, ink.edge);
     Some(pos)
 }
 
@@ -1443,10 +1504,11 @@ fn newest_of<'a>(
 
 /// Draws the names of the things on the map: each receiver, with all its shown tracks,
 /// and each file, a KML file among them. A thing that is small on the screen gets a
-/// ring, one for all that are near, with their names beside it; a receiver that is not
-/// small has names at its newest points (`newest`, one for each track of `shown`). No
-/// name covers a mark, a ring, another name or a box of `taken`; one that finds no
-/// place is left out. Returns all boxes that are then taken.
+/// ring, one for all that are near, with their names beside it; a KML file that is one
+/// place gets none, its dot carries a name. A receiver that is not small has names at its
+/// newest points (`newest`, one for each track of `shown`). No name covers a mark, a
+/// ring, another name or a box of `taken`; one that finds no place is left out. Returns
+/// all boxes that are then taken.
 fn names(
     painter: &egui::Painter,
     projection: &Projection,
@@ -1558,8 +1620,9 @@ fn names(
 }
 
 /// Draws the names of places beside their dots: right of a dot, else left of it, else
-/// not at all. The names are never moved and cover no box of `taken`, no dot and no
-/// other name; the first of `places` comes first. Returns all boxes that are then taken.
+/// not at all. The names are never moved and cover no box of `taken`, no dot that has a
+/// name and no other name; the first of `places` comes first. Returns all boxes that are
+/// then taken.
 fn place_names(
     painter: &egui::Painter,
     projection: &Projection,
