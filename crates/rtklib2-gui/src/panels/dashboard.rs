@@ -4,7 +4,7 @@
 use std::time::Instant;
 
 use eframe::egui;
-use egui_plot::{Legend, Line, Points};
+use egui_plot::{Legend, Line, LineStyle, PlotTransform, Points, VLine};
 use rtklib2_formats::ubx::Message;
 use rtklib2_formats::ubx::nav::NavPvt;
 use rtklib2_formats::ubx::nav_sat::NavSig;
@@ -62,8 +62,20 @@ pub(crate) fn plot_is_grey(newest: Option<Instant>, now: Instant) -> bool {
 pub(crate) struct LineData {
     /// The points: seconds before the view time and the value.
     pub(crate) points: Vec<[f64; 2]>,
-    /// Arrival time and value of the newest sample that has a value.
+    /// Arrival time and value of the newest sample that has a value, for the title.
     pub(crate) newest: Option<(Instant, f64)>,
+    /// Arrival time of the newest point, for the grey of the plot. It stays when the
+    /// title takes no value of it.
+    pub(crate) last_at: Option<Instant>,
+}
+
+/// True when a plot of these lines is grey at `now`: by its newest point.
+pub(crate) fn lines_are_grey<'a>(
+    lines: impl IntoIterator<Item = &'a LineData>,
+    now: Instant,
+) -> bool {
+    let newest = lines.into_iter().filter_map(|data| data.last_at).max();
+    plot_is_grey(newest, now)
 }
 
 /// The line of the samples `(time, value)`, where a sample without a value is left
@@ -77,6 +89,7 @@ pub(crate) fn line_data<'a>(
         if let Some(value) = value {
             data.points.push([x_seconds(at, view_time), value]);
             data.newest = Some((at, value));
+            data.last_at = Some(at);
         }
     }
     data
@@ -101,6 +114,87 @@ pub(crate) fn newest_text(data: &LineData, decimals: usize, unit: &str) -> Optio
         .map(|(_, value)| format!("{value:.decimals$} {unit}").trim_end().to_owned())
 }
 
+/// Empty space between two labels of one row in points (start value, `untested`).
+const LABEL_GAP: f32 = 6.0;
+/// The most rows of labels above a time plot (start value, `untested`).
+const LABEL_ROWS: usize = 3;
+/// Space between the edge of a label box and its text in points (start value,
+/// `untested`).
+const LABEL_PAD: egui::Vec2 = egui::vec2(4.0, 1.0);
+/// The width of the line of a mark in points (start value, `untested`).
+const MARK_WIDTH: f32 = 1.5;
+/// The length of a dash of a mark in points, as `LineStyle::dashed_dense`.
+const MARK_DASH: f32 = 5.0;
+/// The gap between two dashes of a mark: the dash in the golden ratio, as `egui_plot`
+/// draws it.
+const MARK_DASH_GAP: f32 = MARK_DASH * (std::f32::consts::GOLDEN_RATIO - 1.0);
+
+/// A change at one time of a plot: a vertical line with a label above the plot.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Mark {
+    /// Seconds before the view time.
+    pub(crate) x: f64,
+    /// The label.
+    pub(crate) text: &'static str,
+    /// The line is dashed, else solid.
+    pub(crate) dashed: bool,
+}
+
+/// The pieces of a line that is cut at the x values of `cuts`, which rise: a point at or
+/// left of a cut is on its left side. No piece is empty, but a line without points is
+/// one empty piece, so that it keeps its legend entry.
+pub(crate) fn cut_at(points: &[[f64; 2]], cuts: &[f64]) -> Vec<Vec<[f64; 2]>> {
+    let mut pieces = Vec::new();
+    let mut rest = points;
+    for &cut in cuts {
+        let (left, right) = rest.split_at(rest.partition_point(|p| p[0] <= cut));
+        if !left.is_empty() {
+            pieces.push(left.to_vec());
+        }
+        rest = right;
+    }
+    if !rest.is_empty() || pieces.is_empty() {
+        pieces.push(rest.to_vec());
+    }
+    pieces
+}
+
+/// The place of a label above a time plot.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct LabelPlace {
+    /// The row, 0 next to the plot.
+    pub(crate) row: usize,
+    /// The left edge of the box.
+    pub(crate) left: f32,
+}
+
+/// Places the labels `(x of the line, width of the box)`, which come in the order of x,
+/// in the strip from `left` to `right`. A box starts at its line and moves left when it
+/// would leave the strip. The label of the line at the right is placed first; each takes
+/// the lowest row where it is at least [`LABEL_GAP`] from every other box. `None` when
+/// [`LABEL_ROWS`] rows have no room.
+pub(crate) fn label_places(
+    left: f32,
+    right: f32,
+    labels: &[(f32, f32)],
+) -> Vec<Option<LabelPlace>> {
+    let mut places = vec![None; labels.len()];
+    let mut taken: [Vec<(f32, f32)>; LABEL_ROWS] = Default::default();
+    for (place, &(x, width)) in places.iter_mut().zip(labels).rev() {
+        let start = x.min(right - width).max(left);
+        let end = start + width;
+        let free = taken.iter().position(|row| {
+            row.iter()
+                .all(|&(a, b)| end + LABEL_GAP <= a || b + LABEL_GAP <= start)
+        });
+        if let Some(row) = free {
+            taken[row].push((start, end));
+            *place = Some(LabelPlace { row, left: start });
+        }
+    }
+    places
+}
+
 /// What a time plot says about itself.
 pub(crate) struct PlotSpec<'a> {
     /// Id of the plot.
@@ -113,6 +207,8 @@ pub(crate) struct PlotSpec<'a> {
     pub(crate) unit: &'a str,
     /// Shown when no line has a value.
     pub(crate) empty_text: &'a str,
+    /// The marks of the plot, oldest first. Each line is cut at each mark.
+    pub(crate) marks: &'a [Mark],
 }
 
 /// The text of the newest value of one line: the value, with the name of the line before
@@ -155,6 +251,65 @@ pub(crate) fn plot_lines(history: &History, view_time: Instant) -> PlotLines {
     }
 }
 
+/// The height of one row of labels.
+fn label_row_height(ui: &egui::Ui) -> f32 {
+    ui.text_style_height(&egui::TextStyle::Body) + 2.0 * LABEL_PAD.y
+}
+
+/// Draws the labels of `marks` in `strip`, the space above the plot of `transform`,
+/// and the line of each placed label up to its row. The lines are drawn first, so
+/// that each lies behind the labels of the others.
+fn mark_labels(ui: &egui::Ui, strip: egui::Rect, transform: &PlotTransform, marks: &[Mark]) {
+    let painter = ui.painter();
+    let color = ui.visuals().text_color();
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let height = label_row_height(ui);
+    let galleys: Vec<_> = marks
+        .iter()
+        .map(|mark| painter.layout_no_wrap(mark.text.to_owned(), font.clone(), color))
+        .collect();
+    let labels: Vec<(f32, f32)> = marks
+        .iter()
+        .zip(&galleys)
+        .map(|(mark, galley)| {
+            let x = transform.position_from_point_x(mark.x);
+            (x, galley.size().x + 2.0 * LABEL_PAD.x)
+        })
+        .collect();
+    let frame = transform.frame();
+    let places = label_places(frame.left(), frame.right(), &labels);
+    let stroke = egui::Stroke::new(MARK_WIDTH, color);
+    let row_top = |row: usize| strip.bottom() - height * (row as f32 + 1.0);
+    for ((mark, &(x, _)), place) in marks.iter().zip(&labels).zip(&places) {
+        let Some(place) = place else { continue };
+        let line = [
+            egui::pos2(x, frame.top()),
+            egui::pos2(x, row_top(place.row)),
+        ];
+        if mark.dashed {
+            painter.extend(egui::Shape::dashed_line(
+                &line,
+                stroke,
+                MARK_DASH,
+                MARK_DASH_GAP,
+            ));
+        } else {
+            painter.line_segment(line, stroke);
+        }
+    }
+    for ((galley, &(_, width)), place) in galleys.into_iter().zip(&labels).zip(&places) {
+        let Some(place) = place else { continue };
+        let min = egui::pos2(place.left, row_top(place.row));
+        // The plate starts right of a line at the left edge of the box.
+        let plate = egui::Rect::from_min_max(
+            min + egui::vec2(MARK_WIDTH, 0.0),
+            min + egui::vec2(width, height),
+        );
+        painter.rect_filled(plate, 0.0, ui.visuals().panel_fill);
+        painter.galley(min + LABEL_PAD, galley, color);
+    }
+}
+
 /// Draws one time plot with a title that shows the newest value of each line. `lines`
 /// holds the name, the data and the colour of each line.
 pub(crate) fn time_plot(
@@ -169,13 +324,9 @@ pub(crate) fn time_plot(
         decimals,
         unit,
         empty_text,
+        marks,
     } = *spec;
-    let newest = lines
-        .iter()
-        .filter_map(|(_, data, _)| data.newest)
-        .map(|n| n.0)
-        .max();
-    let grey = plot_is_grey(newest, now);
+    let grey = lines_are_grey(lines.iter().map(|(_, data, _)| *data), now);
     let values: Vec<String> = lines
         .iter()
         .filter_map(|(name, data, _)| {
@@ -195,20 +346,46 @@ pub(crate) fn time_plot(
             ((*name).to_owned(), data.points.clone(), color)
         })
         .collect();
+    // The space of the labels, only while there is a mark: one row for each, up to
+    // the most rows.
+    let strip = (!marks.is_empty()).then(|| {
+        let rows = marks.len().min(LABEL_ROWS) as f32;
+        let size = egui::vec2(ui.available_width(), rows * label_row_height(ui));
+        ui.allocate_exact_size(size, egui::Sense::hover()).0
+    });
+    let cuts: Vec<f64> = marks.iter().map(|mark| mark.x).collect();
+    let stroke = egui::Stroke::new(MARK_WIDTH, ui.visuals().text_color());
     let mut plot = fixed_plot(id.to_owned()).height(PLOT_HEIGHT);
     // A plot with several named lines needs a legend to tell them apart.
     if lines.len() > 1 {
         plot = plot.legend(Legend::default());
     }
-    plot.include_x(-HISTORY_WINDOW.as_secs_f64())
+    let response = plot
+        .include_x(-HISTORY_WINDOW.as_secs_f64())
         .include_x(0.0)
         .include_y(0.0)
         .x_axis_label(TIME_AXIS_LABEL)
-        .show(ui, move |plot_ui| {
+        .show(ui, |plot_ui| {
+            // A line with no name has no legend entry.
+            for mark in marks {
+                let style = if mark.dashed {
+                    LineStyle::dashed_dense()
+                } else {
+                    LineStyle::Solid
+                };
+                let line = VLine::new("", mark.x).stroke(stroke).style(style);
+                plot_ui.vline(line.allow_hover(false));
+            }
+            // The pieces of one line share its name and so one legend entry.
             for (name, points, color) in series {
-                plot_ui.line(Line::new(name, points).color(color));
+                for piece in cut_at(&points, &cuts) {
+                    plot_ui.line(Line::new(name.clone(), piece).color(color));
+                }
             }
         });
+    if let Some(strip) = strip {
+        mark_labels(ui, strip, &response.transform, marks);
+    }
 }
 
 /// The local points (east, north, up in m) of the positions in the window at
@@ -313,6 +490,7 @@ pub(crate) fn show(
                         decimals: SATELLITE_DECIMALS,
                         unit: "",
                         empty_text: &no_pvt,
+                        marks: &[],
                     },
                     &[("", &lines.satellites, LINE_COLOR)],
                     now,
@@ -325,6 +503,7 @@ pub(crate) fn show(
                         decimals: CNO_DECIMALS,
                         unit: "dB-Hz",
                         empty_text: &no_signal,
+                        marks: &[],
                     },
                     &[("", &lines.strength, LINE_COLOR)],
                     now,
@@ -337,6 +516,7 @@ pub(crate) fn show(
                         decimals: PVT_METRE_DECIMALS,
                         unit: "m",
                         empty_text: NO_FIX_TEXT,
+                        marks: &[],
                     },
                     &[
                         ("horizontal", &lines.horizontal, LINE_COLOR),
@@ -352,6 +532,7 @@ pub(crate) fn show(
                         decimals: PDOP_DECIMALS,
                         unit: "",
                         empty_text: NO_FIX_TEXT,
+                        marks: &[],
                     },
                     &[("", &lines.pdop, LINE_COLOR)],
                     now,
@@ -440,6 +621,83 @@ mod tests {
         let data = line_data(samples.into_iter(), base + Duration::from_secs(3));
         assert_eq!(data.points, [[-3.0, 1.0], [-1.0, 3.0]]);
         assert_eq!(data.newest, Some((base + Duration::from_secs(2), 3.0)));
+    }
+
+    #[test]
+    fn a_line_is_cut_at_each_mark() {
+        let points = [[-10.0, 1.0], [-8.0, 2.0], [-6.0, 3.0], [-4.0, 4.0]];
+        assert_eq!(
+            cut_at(&points, &[-8.0, -5.0]),
+            [
+                vec![[-10.0, 1.0], [-8.0, 2.0]],
+                vec![[-6.0, 3.0]],
+                vec![[-4.0, 4.0]]
+            ]
+        );
+    }
+
+    #[test]
+    fn a_line_without_a_mark_is_one_piece() {
+        let points = [[-10.0, 1.0], [-8.0, 2.0]];
+        assert_eq!(cut_at(&points, &[]), [points.to_vec()]);
+        assert_eq!(cut_at(&[], &[]), [Vec::<[f64; 2]>::new()]);
+        assert_eq!(cut_at(&points, &[-1.0]), [points.to_vec()]);
+    }
+
+    // Strip 0 to 500, boxes of 60. By hand: 495 moves to 440; 160 is row 0 (box 160 to
+    // 220); 140 meets it, row 1; 120 meets both, row 2; 100 (box 100 to 160) is closer
+    // than 6 to 160 and meets the other two: no row.
+    #[test]
+    fn close_labels_take_rows_and_the_newest_comes_first() {
+        let labels = [100.0, 120.0, 140.0, 160.0, 495.0].map(|x| (x, 60.0));
+        let place = |row, left| Some(LabelPlace { row, left });
+        assert_eq!(
+            label_places(0.0, 500.0, &labels),
+            [
+                None,
+                place(2, 120.0),
+                place(1, 140.0),
+                place(0, 160.0),
+                place(0, 440.0)
+            ]
+        );
+    }
+
+    // 300 sets of 1 to 8 lines from a fixed list of steps.
+    #[test]
+    fn placed_labels_never_touch_and_stay_in_the_strip() {
+        const STEPS: [u16; 11] = [3, 71, 12, 0, 58, 29, 133, 7, 44, 1, 90];
+        let (left, right, mut next) = (20.0_f32, 420.0_f32, 0);
+        let mut step = || {
+            next += 1;
+            f32::from(STEPS[next % STEPS.len()])
+        };
+        for set in 0..300 {
+            let mut x = left + step();
+            let labels: Vec<(f32, f32)> = (0..=set % 8)
+                .map(|_| {
+                    x = (x + step()).min(right);
+                    (x, 40.0 + step() / 4.0)
+                })
+                .collect();
+            let places = label_places(left, right, &labels);
+            assert_eq!(places.last().and_then(|p| p.map(|p| p.row)), Some(0));
+            let boxes: Vec<(usize, f32, f32)> = places
+                .iter()
+                .zip(&labels)
+                .filter_map(|(p, (_, w))| p.map(|p| (p.row, p.left, p.left + w)))
+                .collect();
+            for (i, &(row, a, b)) in boxes.iter().enumerate() {
+                assert!(
+                    row < 3 && a >= left && b <= right + 0.001,
+                    "{set}: {labels:?}"
+                );
+                for &(other, c, d) in &boxes[i + 1..] {
+                    let apart = b + LABEL_GAP <= c || d + LABEL_GAP <= a;
+                    assert!(row != other || apart, "{set}: {labels:?}");
+                }
+            }
+        }
     }
 
     #[test]

@@ -200,25 +200,12 @@ impl PosRecord {
     /// satellite that was left out and no clock drift.
     pub fn to_solution(&self) -> Option<Solution> {
         let status = self.status()?;
+        let position = self.position.to_ecef()?;
         // The place whose east, north and up the values of the file have.
-        let (position, local) = match self.position {
-            PosPosition::Geodetic(position) => (geodetic_to_ecef(&position), Some(position)),
-            PosPosition::Ecef(position) => (position, None),
-            PosPosition::Baseline {
-                vector,
-                base: Some(base),
-            } => {
-                let place = ecef_to_geodetic(&base);
-                let offset = enu_to_ecef(&place, &vector).into_array();
-                let mut position = base.into_array();
-                for (axis, offset) in position.iter_mut().zip(offset) {
-                    *axis += offset;
-                }
-                (EcefPosition::from_raw(position), Some(place))
-            }
-            PosPosition::Baseline { base: None, .. } | PosPosition::AboveGeoid { .. } => {
-                return None;
-            }
+        let local = match self.position {
+            PosPosition::Geodetic(position) => Some(position),
+            PosPosition::Baseline { base, .. } => base.map(|base| ecef_to_geodetic(&base)),
+            PosPosition::Ecef(_) | PosPosition::AboveGeoid { .. } => None,
         };
         let covariance = |deviations: Option<PosDeviations>| {
             let values = deviations.map_or([[0.0; 3]; 3], |d| d.covariance());
@@ -278,6 +265,46 @@ pub enum PosPosition {
         /// The base station, when the file names it.
         base: Option<EcefPosition>,
     },
+}
+
+impl PosPosition {
+    /// The position in the Earth-fixed frame (m). `None` for a height above the geoid and
+    /// for a vector from a base station that the file does not name: they have no such
+    /// position. The vector of a named base station is turned at that station and added
+    /// to it.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use rtklib2_core::coord::{EcefPosition, EnuVector};
+    /// use rtklib2_formats::pos::PosPosition;
+    ///
+    /// // 3 m up from a base station on the equator at longitude 0.
+    /// let position = PosPosition::Baseline {
+    ///     vector: EnuVector::from_raw([0.0, 0.0, 3.0]),
+    ///     base: Some(EcefPosition::from_raw([6_378_137.0, 0.0, 0.0])),
+    /// };
+    /// let [x_m, y_m, z_m] = position.to_ecef().unwrap().into_array();
+    /// assert!((x_m - 6_378_140.0).abs() < 1e-6 && y_m.abs() < 1e-6 && z_m.abs() < 1e-6);
+    /// ```
+    pub fn to_ecef(&self) -> Option<EcefPosition> {
+        match *self {
+            PosPosition::Geodetic(position) => Some(geodetic_to_ecef(&position)),
+            PosPosition::Ecef(position) => Some(position),
+            PosPosition::Baseline {
+                vector,
+                base: Some(base),
+            } => {
+                let offset = enu_to_ecef(&ecef_to_geodetic(&base), &vector).into_array();
+                let mut position = base.into_array();
+                for (axis, offset) in position.iter_mut().zip(offset) {
+                    *axis += offset;
+                }
+                Some(EcefPosition::from_raw(position))
+            }
+            PosPosition::Baseline { base: None, .. } | PosPosition::AboveGeoid { .. } => None,
+        }
+    }
 }
 
 /// Standard deviations of three axes, in the unit of their value. The axes are x, y, z
