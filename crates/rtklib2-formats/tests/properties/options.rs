@@ -8,7 +8,7 @@ use rtklib2_core::rtk::{
     RtkTroposphere,
 };
 use rtklib2_core::sat::{Satellite, System};
-use rtklib2_core::spp::{SnrMask, SppOptions};
+use rtklib2_core::spp::{SnrMask, SppIonosphere, SppOptions};
 use rtklib2_formats::options::{OptionSet, OptionValue, read_options};
 use std::cell::Cell;
 
@@ -297,6 +297,7 @@ fn spp_options(draw: &mut Draw) -> SppOptions {
     options.snr_error = draw.number();
     options.receiver_error = draw.number();
     options.doppler_error = draw.number();
+    options.ionosphere = draw.pick(&[SppIonosphere::Broadcast, SppIonosphere::BroadcastQzss]);
     let mask = draw.mask();
     options.snr_mask = draw.flag().then_some(mask);
     (options.excluded_satellites, options.included_satellites) = draw.satellites();

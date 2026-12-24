@@ -1,6 +1,7 @@
 use super::super::table::TABLE;
 use super::*;
 use crate::pos::{PosAngleForm, PosForm, PosOptions, PosTimeForm, PosTimeSystem};
+use rtklib2_core::spp::SppIonosphere;
 
 /// A set with these values over the defaults.
 fn set_of(values: &[(&str, &str)]) -> OptionSet {
@@ -95,14 +96,7 @@ fn values_of_the_engines_are_listed() {
     check_values("pos1-tidecorr", &["1", "4"], relative("pos1-tidecorr"));
     check_values(
         "pos1-ionoopt",
-        &[
-            "off",
-            "sbas",
-            "dual-freq",
-            "est-stec",
-            "ionex-tec",
-            "qzs-brdc",
-        ],
+        &["off", "sbas", "dual-freq", "est-stec", "ionex-tec"],
         ["", "pos1-ionoopt", "", ""],
     );
     check_values(
@@ -200,6 +194,28 @@ fn a_doppler_error_goes_into_the_options_of_both_engines() {
             assert_eq!(set.spp_options().0.doppler_error, field, "{values:?}");
             assert_eq!(set.rtk_options().0.doppler_error, field, "{values:?}");
         }
+    }
+}
+
+/// `qzs-brdc` has a field in the options of the single point solution. A word that is in
+/// its list leaves the field at the default; a relative run lists none of them.
+#[test]
+fn the_ionosphere_of_qzss_goes_into_the_single_point_options() {
+    let single = ("pos1-posmode", "single");
+    let qzss = ("pos1-ionoopt", "qzs-brdc");
+    check(&[
+        (&[qzss], ["", "", "", ""]),
+        (&[qzss, single], ["pos1-posmode", "", "", ""]),
+    ]);
+    let field = |value| {
+        set_of(&[("pos1-ionoopt", value)])
+            .spp_options()
+            .0
+            .ionosphere
+    };
+    assert_eq!(field("qzs-brdc"), SppIonosphere::BroadcastQzss);
+    for value in ["brdc", "off", "sbas", "dual-freq", "est-stec", "ionex-tec"] {
+        assert_eq!(field(value), SppIonosphere::Broadcast, "{value}");
     }
 }
 

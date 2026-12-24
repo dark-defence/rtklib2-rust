@@ -6,7 +6,7 @@ use crate::options::OptionSet;
 use rtklib2_core::coord::EcefPosition;
 use rtklib2_core::rtk::{AmbiguityMode, BaselineConstraint, RtkOptions};
 use rtklib2_core::sat::Satellite;
-use rtklib2_core::spp::SppOptions;
+use rtklib2_core::spp::{SppIonosphere, SppOptions};
 
 fn text(set: &OptionSet, key: &str) -> String {
     set.get(key).unwrap().to_string()
@@ -160,6 +160,21 @@ fn a_doppler_error_comes_back_from_both_engines() {
         set = OptionSet::default();
         set.set_rtk_options(&rtk);
         assert_eq!(set.rtk_options().0.doppler_error, value);
+    }
+}
+
+#[test]
+fn the_ionosphere_of_the_single_point_options_comes_back() {
+    for (ionosphere, word) in [
+        (SppIonosphere::Broadcast, "brdc"),
+        (SppIonosphere::BroadcastQzss, "qzs-brdc"),
+    ] {
+        let mut options = SppOptions::default();
+        options.ionosphere = ionosphere;
+        let mut set = OptionSet::default();
+        set.set_spp_options(&options);
+        assert_eq!(text(&set, "pos1-ionoopt"), word);
+        assert_eq!(set.spp_options(), (options, Vec::new()));
     }
 }
 

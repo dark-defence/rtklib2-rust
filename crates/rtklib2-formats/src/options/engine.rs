@@ -11,7 +11,7 @@ use rtklib2_core::rtk::{
     RtkTroposphere,
 };
 use rtklib2_core::sat::{Satellite, System};
-use rtklib2_core::spp::{SnrMask, SppOptions};
+use rtklib2_core::spp::{SnrMask, SppIonosphere, SppOptions};
 use std::fmt::{self, Write as _};
 
 /// A value of an option set that this library cannot do. The methods that make the
@@ -219,7 +219,7 @@ const STATES: [(&str, State); 128] = [
     ("pos1-snrmask_L6", Field),
     ("pos1-dynamics", Field),
     ("pos1-tidecorr", NoField(|s, r| r != Run::Single && s.whole("pos1-tidecorr") != 0)),
-    ("pos1-ionoopt", Judged(|s, r| r == Run::Single && s.word("pos1-ionoopt") != "brdc")),
+    ("pos1-ionoopt", Judged(|s, r| r == Run::Single && !["brdc", "qzs-brdc"].contains(&s.word("pos1-ionoopt")))),
     ("pos1-tropopt", Judged(|s, r| r == Run::Single && ["off", "sbas"].contains(&s.word("pos1-tropopt")))),
     ("pos1-sateph", NoField(|s, _| s.word("pos1-sateph") != "brdc")),
     ("pos1-posopt1", NoEffect(PPP)),
@@ -406,6 +406,10 @@ impl OptionSet {
         let mut options = SppOptions::default();
         options.elevation_mask = self.real("pos1-elmask").to_radians();
         options.systems = self.systems();
+        options.ionosphere = match self.word("pos1-ionoopt") {
+            "qzs-brdc" => SppIonosphere::BroadcastQzss,
+            _ => SppIonosphere::Broadcast,
+        };
         options.raim = self.on("pos1-posopt5");
         options.phase_error = self.real("stats-errphase");
         options.phase_error_elevation = self.real("stats-errphaseel");

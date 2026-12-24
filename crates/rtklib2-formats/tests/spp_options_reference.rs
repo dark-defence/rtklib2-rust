@@ -8,8 +8,12 @@
 //! same name without `_str1` (`spp_snr.conf`, `spp_errors.conf`, `spp_std.conf`,
 //! `spp_live_weight.conf`, `spp_mask.conf`, `spp_exclude.conf`), and the run with the
 //! default options, `testdata/reference/spp_multi_str1.pos`. The runs are described in
-//! `testdata/reference/commands.txt`, sections 9, 37 and 41. The data is the station STR1
-//! and the systems of `-sys G,R,E,J,C`.
+//! `testdata/reference/commands.txt`, sections 9, 37, 41 and 51. The data is the station
+//! STR1 and the systems of `-sys G,R,E,J,C`.
+//!
+//! The QZSS runs are `spp_qzss_str1.pos` and `spp_qzss_none_str1.pos`, both made with
+//! `spp_qzss.conf`: the first with the QZSS ionosphere values of
+//! `testdata/rinex/brdc3050_header.12q`, the second without them (section 51).
 //!
 //! The options are read from the stored option files, by a reader of this test and by
 //! the option file module of this crate.
@@ -21,9 +25,11 @@ use common::{
     print_largest, read_reference_text, rtk_single_positions, satellite_lists, snr_mask_row,
     str1_epochs, str1_nav, testdata,
 };
+use rtklib2_core::ephemeris::Navigation;
 use rtklib2_core::sat::System;
-use rtklib2_core::spp::{SnrMask, Solution, Spp, SppOptions};
+use rtklib2_core::spp::{SnrMask, Solution, Spp, SppIonosphere, SppOptions};
 use rtklib2_formats::options::{OptionSet, read_options, read_options_file};
+use rtklib2_formats::rinex::read_nav_file;
 
 /// Number of epochs of the observation file.
 const EPOCHS: usize = 120;
@@ -51,6 +57,12 @@ const SELECTION_RUNS: [(&str, &str); 2] = [
     ("spp_exclude.conf", "spp_exclude_str1.pos"),
 ];
 
+/// The option file of the QZSS runs.
+const QZSS_CONF: &str = "spp_qzss.conf";
+
+/// The `.pos` files of the QZSS runs: with the values of QZSS and without them.
+const QZSS_RUNS: [&str; 2] = ["spp_qzss_str1.pos", "spp_qzss_none_str1.pos"];
+
 /// The runs with another Doppler error; `spp_velocity_reference.rs` compares their lines.
 const DOPPLER_CONFS: [&str; 2] = ["spp_doppler.conf", "spp_doppler_zero.conf"];
 
@@ -77,6 +89,10 @@ fn options_of(conf: &str) -> SppOptions {
             "stats-errsnr" => options.snr_error = number(),
             "stats-errrcv" => options.receiver_error = number(),
             "stats-errdoppler" => options.doppler_error = number(),
+            "pos1-ionoopt" => {
+                assert_eq!(value, "qzs-brdc", "{conf}");
+                options.ionosphere = SppIonosphere::BroadcastQzss;
+            }
             "pos1-snrmask_r" => mask_on = value == "on",
             "pos1-snrmask_L1" => levels[0] = snr_mask_row(&value),
             "pos1-exclsats" => {
@@ -95,7 +111,8 @@ fn options_of(conf: &str) -> SppOptions {
 /// The stored option files of the runs of the single point solution.
 fn option_confs() -> impl Iterator<Item = &'static str> {
     let runs = WEIGHT_RUNS.into_iter().chain(SELECTION_RUNS);
-    runs.map(|(conf, _)| conf).chain(DOPPLER_CONFS)
+    let runs = runs.map(|(conf, _)| conf);
+    runs.chain(DOPPLER_CONFS).chain([QZSS_CONF])
 }
 
 /// The option file module gives the options that this test reads from each file, apart
@@ -153,13 +170,17 @@ fn assert_all_lines(name: &str, solutions: &[Solution], age: Option<f64>) {
 
 /// One `Spp` over the epochs in order.
 fn solve_all(options: SppOptions) -> Vec<Solution> {
-    let nav = str1_nav();
+    solve_all_with(options, &str1_nav())
+}
+
+/// [`solve_all`] with another navigation store.
+fn solve_all_with(options: SppOptions, nav: &Navigation) -> Vec<Solution> {
     let mut spp = Spp::new(options);
     str1_epochs()
         .iter()
         .enumerate()
         .map(|(index, epoch)| {
-            spp.solve(epoch, &nav)
+            spp.solve(epoch, nav)
                 .unwrap_or_else(|error| panic!("epoch {index}: {error:?}"))
         })
         .collect()
@@ -210,6 +231,25 @@ fn excluded_and_forced_satellites_equal_c() {
     assert_all_lines("spp_exclude_str1.pos", &solve_all(options), None);
 }
 
+#[test]
+fn qzss_ionosphere_equals_c() {
+    let mut nav = str1_nav();
+    let header = testdata("rinex").join("brdc3050_header.12q");
+    nav.merge(read_nav_file(header).expect("stored header"));
+    assert!(nav.qzss_klobuchar().is_some());
+    let solutions = solve_all_with(options_of(QZSS_CONF), &nav);
+    assert_all_lines(QZSS_RUNS[0], &solutions, None);
+}
+
+/// Without values of QZSS the ionosphere delay counts as 0.
+#[test]
+fn qzss_ionosphere_without_values_equals_c() {
+    let options = options_of(QZSS_CONF);
+    assert_eq!(options.ionosphere, SppIonosphere::BroadcastQzss);
+    assert!(str1_nav().qzss_klobuchar().is_none());
+    assert_all_lines(QZSS_RUNS[1], &solve_all(options), None);
+}
+
 /// The single point position of the RTK engine takes the error model of its options. With
 /// no base record and `output_single` every epoch is the single point solution, and
 /// without dynamics the engine does not smooth it, so the lines of the runs with `-p 0`
@@ -239,7 +279,8 @@ fn option_runs_change_every_line() {
     };
     let default = solution_lines("spp_multi_str1.pos");
     assert_eq!(default.len(), EPOCHS);
-    for (_, pos) in WEIGHT_RUNS.into_iter().chain(SELECTION_RUNS) {
+    let runs = WEIGHT_RUNS.into_iter().chain(SELECTION_RUNS);
+    for pos in runs.map(|(_, pos)| pos).chain(QZSS_RUNS) {
         let changed = solution_lines(pos);
         assert_eq!(changed.len(), EPOCHS, "{pos}");
         let differing = default.iter().zip(&changed).filter(|(a, b)| a != b).count();

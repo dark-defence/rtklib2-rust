@@ -10,7 +10,7 @@ use rtklib2_core::rtk::{
     AmbiguityMode, GlonassAmbiguity, RtkIonosphere, RtkMode, RtkOptions, RtkTroposphere,
 };
 use rtklib2_core::sat::{Satellite, System};
-use rtklib2_core::spp::{SnrMask, SppOptions};
+use rtklib2_core::spp::{SnrMask, SppIonosphere, SppOptions};
 use std::fmt;
 
 /// Significant decimal digits that give each `f64` back.
@@ -83,13 +83,19 @@ impl OptionSet {
     /// Sets the keys of the options of the single point solution, and `pos1-posmode` to
     /// `single`: the way back from [`OptionSet::spp_options`].
     ///
-    /// The rules are those of [`OptionSet::set_rtk_options`]. `pos1-ionoopt` becomes
-    /// `brdc` and `pos1-tropopt` `saas`, which is what the single point solution does.
+    /// The rules are those of [`OptionSet::set_rtk_options`]. `pos1-ionoopt` becomes the
+    /// word of [`SppOptions::ionosphere`] (`brdc` or `qzs-brdc`) and `pos1-tropopt`
+    /// `saas`, which is what the single point solution does.
     /// With no SNR mask `pos1-snrmask_r` becomes `off` and the levels stay.
     pub fn set_spp_options(&mut self, options: &SppOptions) {
         self.reset_keys_without_field();
         self.put("pos1-posmode", "single");
-        self.put("pos1-ionoopt", "brdc");
+        match options.ionosphere {
+            SppIonosphere::Broadcast => self.put("pos1-ionoopt", "brdc"),
+            SppIonosphere::BroadcastQzss => self.put("pos1-ionoopt", "qzs-brdc"),
+            // A later variant has no word here.
+            _ => {}
+        }
         self.put("pos1-tropopt", "saas");
         self.put("pos1-elmask", degrees(options.elevation_mask));
         self.put_systems(&options.systems);
