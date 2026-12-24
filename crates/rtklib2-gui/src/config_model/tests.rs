@@ -228,6 +228,48 @@ fn every_key_of_the_screen_is_in_exactly_one_row() {
     assert_eq!(sizes, [2, 18, 4, 1, 1, 1, 6, 8]);
 }
 
+// A stored base point must stay in the receiver: no row shows it, no poll asks for it
+// and "Back to defaults" does not delete it.
+#[test]
+fn the_screen_leaves_out_keys_of_the_base_point_and_the_corrections() {
+    let rows: Vec<u32> = Group::ALL
+        .iter()
+        .flat_map(|group| group_rows(*group))
+        .map(|row| row.info.id.value())
+        .collect();
+    assert_eq!(rows.len(), 41);
+    let (mut model, mut tags) = loaded();
+    model.ask_defaults();
+    model.set_defaults_layers(true, true);
+    let deleted: Vec<Vec<KeyId>> = model
+        .confirm_ok(&mut tags)
+        .into_iter()
+        .map(|(_, request)| match request {
+            Request::User(UserRequest::Delete { keys, .. }) => keys,
+            other => panic!("not a delete: {other:?}"),
+        })
+        .collect();
+    assert_eq!(deleted.len(), 2);
+    let polled: Vec<Vec<KeyId>> = ConfigModel::new()
+        .press_read(&mut tags)
+        .into_iter()
+        .map(|(_, request)| match request {
+            Request::Read(read) => read.keys,
+            other => panic!("not a poll: {other:?}"),
+        })
+        .collect();
+    assert_eq!(polled.len(), 4);
+    for list in deleted.iter().chain(&polled) {
+        assert_eq!(list.len(), 41);
+        for id in list {
+            assert!(!NOT_ON_SCREEN.contains(&id.value()), "{id:?}");
+        }
+    }
+    for value in rows {
+        assert!(!NOT_ON_SCREEN.contains(&value), "0x{value:08x}");
+    }
+}
+
 #[test]
 fn signals_stand_under_their_constellation() {
     let rows = group_rows(Group::Systems);
