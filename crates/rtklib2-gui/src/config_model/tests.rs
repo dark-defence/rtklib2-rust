@@ -1513,7 +1513,7 @@ fn a_preset_is_not_active_before_a_ram_read() {
         assert!(!model.preset_active(preset));
         assert_eq!(
             model.inactive_reason(preset),
-            Some("Press Read again first: a preset needs the RAM values.")
+            Some("Press Read again first: a preset needs the values of the receiver.")
         );
         assert_eq!(model.apply_preset(preset), 0);
     }
