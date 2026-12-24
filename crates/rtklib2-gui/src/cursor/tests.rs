@@ -1,5 +1,7 @@
 //! Tests of the moment of the cursor on made-up times.
 
+use std::time::{Duration, Instant};
+
 use super::*;
 use crate::track::{Points, SolutionKind, TrackPoint};
 
@@ -259,4 +261,201 @@ fn a_time_that_no_layer_has_moves_to_the_nearest_epoch() {
     assert_eq!(at(&cursor), Some(2.0));
     cursor.settle(&[]);
     assert_eq!(at(&cursor), None);
+}
+
+// Play on made-up epochs. The frames are handed in as times of the clock, so no test
+// waits.
+
+/// Seconds after [`midnight`].
+fn after(at: Option<Time>) -> Option<f64> {
+    at.map(|at| at - midnight())
+}
+
+/// Layers, their scale, a cursor that plays, and the time of the last frame.
+struct Playing<'a> {
+    layers: Vec<&'a dyn Epochs>,
+    scale: TimeScale,
+    cursor: TimeCursor,
+    now: Instant,
+}
+
+impl<'a> Playing<'a> {
+    fn new(layers: Vec<&'a dyn Epochs>) -> Self {
+        let spans: Vec<[Time; 2]> = layers.iter().filter_map(|layer| layer.span()).collect();
+        Self {
+            layers,
+            scale: TimeScale::new(&spans).expect("a scale"),
+            cursor: TimeCursor::default(),
+            now: Instant::now(),
+        }
+    }
+
+    fn start(&mut self) {
+        self.cursor.play(&self.layers, &self.scale, self.now);
+    }
+
+    /// A frame `ms` after the one before.
+    fn frame(&mut self, ms: u64, speed: f64, live: bool) -> Option<Duration> {
+        self.now += Duration::from_millis(ms);
+        self.cursor
+            .advance(&self.layers, &self.scale, speed, self.now, live)
+    }
+
+    fn at(&self) -> Option<f64> {
+        after(self.cursor.at())
+    }
+}
+
+/// An epoch each second from 0 to 100 s.
+fn hundred() -> Vec<f64> {
+    (0..=100).map(f64::from).collect()
+}
+
+#[test]
+fn play_goes_on_by_the_time_of_the_frames_times_the_speed() {
+    let times = hundred();
+    let layer = file(&times);
+    let mut play = Playing::new(vec![&layer]);
+    play.start();
+    assert_eq!(play.at(), Some(0.0), "from no moment: the beginning");
+    for _ in 0..10 {
+        play.frame(100, 10.0, false);
+    }
+    assert_eq!(play.at(), Some(10.0));
+}
+
+#[test]
+fn a_frame_after_a_hidden_window_covers_one_second() {
+    let times = hundred();
+    let layer = file(&times);
+    let mut play = Playing::new(vec![&layer]);
+    play.start();
+    play.frame(30_000, 10.0, false);
+    assert_eq!(play.at(), Some(10.0));
+}
+
+#[test]
+fn play_starts_at_the_beginning_from_the_end_and_keeps_its_place_on_a_new_speed() {
+    let times = hundred();
+    let layer = file(&times);
+    let mut play = Playing::new(vec![&layer]);
+    play.cursor.keep(midnight() + 100.0);
+    play.start();
+    assert_eq!(play.at(), Some(0.0), "at the end");
+    play.frame(500, 10.0, false);
+    assert_eq!(play.at(), Some(5.0));
+    play.frame(500, 60.0, false);
+    assert_eq!(play.at(), Some(35.0));
+    play.cursor.pause();
+    assert!(!play.cursor.playing());
+    assert_eq!(play.frame(500, 60.0, false), None);
+    assert_eq!(play.at(), Some(35.0), "paused");
+    play.start();
+    assert_eq!(play.at(), Some(35.0), "goes on from there");
+}
+
+#[test]
+fn a_step_or_a_slider_while_playing_is_where_play_goes_on() {
+    let times = hundred();
+    let layer = file(&times);
+    let mut play = Playing::new(vec![&layer]);
+    play.start();
+    assert!(!play.cursor.point(midnight() + 90.0), "the pointer");
+    assert_eq!(play.at(), Some(0.0));
+    play.cursor.keep(midnight() + 50.0);
+    play.frame(200, 10.0, false);
+    assert_eq!(play.at(), Some(52.0));
+}
+
+#[test]
+fn play_stops_at_the_end() {
+    let times = [0.0, 1.0, 2.0];
+    let layer = file(&times);
+    for (live, wanted) in [(true, None), (false, Some(2.0))] {
+        let mut play = Playing::new(vec![&layer]);
+        play.start();
+        assert_eq!(play.frame(1_000, 10.0, live), None);
+        assert!(!play.cursor.playing());
+        assert_eq!(play.at(), wanted, "live: {live}");
+    }
+}
+
+// Two layers 1,000 s apart: the scale draws the empty time short.
+#[test]
+fn play_jumps_over_empty_time_that_the_scale_draws_short() {
+    let one: Vec<f64> = (0..=10).map(f64::from).collect();
+    let other: Vec<f64> = (1_000..=1_010).map(f64::from).collect();
+    let (one, other) = (file(&one), file(&other));
+    let mut play = Playing::new(vec![&one, &other]);
+    play.cursor.keep(midnight() + 9.0);
+    play.start();
+    play.frame(1_000, 1.0, false);
+    assert_eq!(play.at(), Some(10.0), "the last epoch is shown");
+    play.frame(16, 1.0, false);
+    assert_eq!(play.at(), Some(1_000.0));
+}
+
+// A short empty time is drawn as long as it is: play goes through it.
+#[test]
+fn play_goes_through_empty_time_that_is_drawn_whole() {
+    let one: Vec<f64> = (0..=1_000).map(f64::from).collect();
+    let other: Vec<f64> = (1_005..=2_000).map(f64::from).collect();
+    let (one, other) = (file(&one), file(&other));
+    let mut play = Playing::new(vec![&one, &other]);
+    play.cursor.keep(midnight() + 1_000.0);
+    play.start();
+    play.frame(1_000, 1.0, false);
+    assert_eq!(play.at(), Some(1_000.0), "nearest epoch at 1001 s");
+    play.frame(1_000, 1.0, false);
+    play.frame(1_000, 1.0, false);
+    assert_eq!(play.at(), Some(1_005.0), "nearest epoch at 1003 s");
+}
+
+// The next frame is asked for when the nearest epoch changes: in the middle between two,
+// within 16 ms and half a second.
+#[test]
+fn play_asks_for_its_next_frame_when_the_next_epoch_is_due() {
+    let times = [0.0, 1.0, 2.0, 62.0, 122.0];
+    let layer = file(&times);
+    let mut play = Playing::new(vec![&layer]);
+    play.start();
+    let wait = |ms| Some(Duration::from_millis(ms));
+    assert_eq!(play.frame(0, 1.0, false), wait(500), "0.5 s to 1 s");
+    assert_eq!(play.frame(200, 1.0, false), wait(300), "0.2 s gone");
+    assert_eq!(play.frame(0, 600.0, false), wait(16), "never under 16 ms");
+    play.cursor.keep(midnight() + 2.0);
+    assert_eq!(play.frame(0, 1.0, false), wait(500), "never over 0.5 s");
+}
+
+#[test]
+fn a_double_click_gives_back_the_moment_of_before() {
+    let mut cursor = TimeCursor::default();
+    let at = |second: f64| Some(midnight() + second);
+    assert!(!cursor.click(None), "beside all marks");
+    assert!(cursor.click(at(5.0)));
+    assert!(cursor.take_back());
+    assert_eq!(cursor.at(), None, "no moment before");
+    cursor.keep(midnight() + 1.0);
+    cursor.click(at(5.0));
+    assert!(cursor.take_back());
+    assert_eq!(after(cursor.at()), Some(1.0));
+    assert!(!cursor.take_back(), "once");
+    cursor.click(at(5.0));
+    // A later click beside all marks ends what can be taken back.
+    cursor.click(None);
+    assert!(!cursor.take_back());
+    assert_eq!(after(cursor.at()), Some(5.0));
+}
+
+#[test]
+fn a_click_and_its_taking_back_move_a_running_play() {
+    let times = hundred();
+    let layer = file(&times);
+    let mut play = Playing::new(vec![&layer]);
+    play.start();
+    play.frame(100, 10.0, false);
+    play.cursor.click(Some(midnight() + 50.0));
+    play.cursor.take_back();
+    play.frame(100, 10.0, false);
+    assert_eq!(play.at(), Some(2.0));
 }
