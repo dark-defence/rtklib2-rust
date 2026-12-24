@@ -625,8 +625,8 @@ impl MapView {
         repaint_after(ui, after);
         top_texts(&painter, &projection, state, Ink::new(dark, true), ink);
         let above = if over_pictures {
-            let top = attribution(ui, &painter, &projection, &globe.drawn, scale, ink);
-            top - TEXT_GAP - PLATE_MARGIN
+            let around = attribution(ui, &painter, &projection, &globe.drawn, scale, ink);
+            around.top() - TEXT_GAP - PLATE_MARGIN
         } else {
             built_in_source(&painter, &projection, ink);
             projection.rect().bottom() - MARGIN - LINE_HEIGHT - TEXT_GAP
@@ -1532,6 +1532,8 @@ fn grid_note(projection: &Projection, cover: Option<(f32, Closer)>) -> Option<St
 struct ScaleEnds {
     length: f32,
     all: f32,
+    /// The box of the bar with its texts.
+    area: egui::Rect,
 }
 
 /// The scale bar at the bottom left, true in the middle of the view, with `note` beside
@@ -1559,55 +1561,61 @@ fn scale_bar(
         egui::Align2::LEFT_BOTTOM,
         round_text(length),
         ink,
-    )
-    .right()
-    .max(end.x);
+    );
+    let mut area = egui::Rect::from_two_pos(above, end).union(length);
+    let length = length.right().max(end.x);
     let note = note.map(|note| {
         let beside = end + egui::vec2(MARGIN, 0.0);
-        label(painter, beside, egui::Align2::LEFT_BOTTOM, note, ink).right()
+        label(painter, beside, egui::Align2::LEFT_BOTTOM, note, ink)
     });
+    area = note.map_or(area, |note| area.union(note));
     ScaleEnds {
         length,
-        all: note.map_or(length, |note| note.max(length)),
+        all: note.map_or(length, |note| note.right().max(length)),
+        area,
     }
 }
 
 /// The line at the top about the pictures of the map service, and the message of a
-/// built-in map that can not be read.
+/// built-in map that can not be read. Returns their boxes.
 fn top_texts(
     painter: &egui::Painter,
     projection: &Projection,
     state: Option<String>,
     state_ink: Ink,
     ink: Ink,
-) {
+) -> Vec<egui::Rect> {
+    let mut boxes = Vec::new();
     let mut top = projection.rect().center_top() + egui::vec2(0.0, MARGIN);
     if let Some(state) = state {
-        label(painter, top, egui::Align2::CENTER_TOP, state, state_ink);
+        let around = label(painter, top, egui::Align2::CENTER_TOP, state, state_ink);
+        boxes.push(around);
         top.y += LINE_HEIGHT + 2.0 * PLATE_MARGIN + TEXT_GAP;
     }
     if world::built_in().is_err() {
-        label(painter, top, egui::Align2::CENTER_TOP, UNREADABLE_TEXT, ink);
+        let around = label(painter, top, egui::Align2::CENTER_TOP, UNREADABLE_TEXT, ink);
+        boxes.push(around);
     }
+    boxes
 }
 
-/// The source of the built-in map at the bottom right, while it shows.
-fn built_in_source(painter: &egui::Painter, projection: &Projection, ink: Ink) {
-    if world::built_in().is_ok() && world_alpha(projection.width_m()) > 0.0 {
+/// The source of the built-in map at the bottom right, while it shows. Returns its box.
+fn built_in_source(
+    painter: &egui::Painter,
+    projection: &Projection,
+    ink: Ink,
+) -> Option<egui::Rect> {
+    let shows = world::built_in().is_ok() && world_alpha(projection.width_m()) > 0.0;
+    shows.then(|| {
         let corner = projection.rect().right_bottom() - egui::vec2(MARGIN, MARGIN);
-        label(
-            painter,
-            corner,
-            egui::Align2::RIGHT_BOTTOM,
-            BUILT_IN_SOURCE,
-            ink,
-        );
-    }
+        let anchor = egui::Align2::RIGHT_BOTTOM;
+        label(painter, corner, anchor, BUILT_IN_SOURCE, ink)
+    })
 }
 
 /// The link and the texts of the services at the bottom right, on the line of the scale
 /// bar, or one line above it when the link does not fit there. The texts are cut where
-/// the room ends; a click on them shows them whole. Returns the top of the line.
+/// the room ends; a click on them shows them whole. Returns the box of the line.
 fn attribution(
     ui: &mut egui::Ui,
     painter: &egui::Painter,
@@ -1615,7 +1623,7 @@ fn attribution(
     drawn: &[&'static Source],
     scale: ScaleEnds,
     ink: Ink,
-) -> f32 {
+) -> egui::Rect {
     let rect = projection.rect();
     let link = layout(painter, LINK_TEXT, ink);
     let mut corner = rect.right_bottom() - egui::vec2(MARGIN, MARGIN);
@@ -1639,7 +1647,7 @@ fn attribution(
     painter.galley(texts_at.min, texts, ink.colour);
     link_part(ui, painter, link_at, ink);
     sources_part(ui, texts_at, drawn);
-    around.top()
+    around
 }
 
 /// Makes the words of the link at `at` open the page of the service.
@@ -1696,27 +1704,25 @@ fn place_decimals(metres_per_point: f64) -> usize {
 }
 
 /// The place under the pointer, at the bottom right above the source of the map, its
-/// text ending at `bottom`. Beside the globe there is none.
+/// text ending at `bottom`. Beside the globe there is none. Returns its box.
 fn pointer_place(
     painter: &egui::Painter,
     response: &egui::Response,
     projection: &Projection,
     bottom: f32,
     ink: Ink,
-) {
-    let Some(place) = response
+) -> Option<egui::Rect> {
+    let place = response
         .hover_pos()
-        .and_then(|pos| projection.ground_at(pos))
-    else {
-        return;
-    };
+        .and_then(|pos| projection.ground_at(pos))?;
     let text = place_text(
         place.latitude_rad().to_degrees(),
         place.longitude_rad().to_degrees(),
         place_decimals(projection.metres_per_point()),
     );
     let corner = egui::pos2(projection.rect().right() - MARGIN, bottom);
-    label(painter, corner, egui::Align2::RIGHT_BOTTOM, text, ink);
+    let anchor = egui::Align2::RIGHT_BOTTOM;
+    Some(label(painter, corner, anchor, text, ink))
 }
 
 #[cfg(test)]
