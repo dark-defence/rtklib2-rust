@@ -408,6 +408,8 @@ pub(crate) struct AllBoxes {
     pub(crate) rows: bool,
     /// The connected receivers whose calculation a click on `processed` would start.
     pub(crate) starts: usize,
+    /// A receiver that is not connected would get the calculation switched on.
+    pub(crate) later: bool,
 }
 
 /// The texts of the row of `origin`: of its `track` when there is one, and of what the
@@ -827,6 +829,9 @@ impl LayerList {
             processed: of(Position::Processed),
             rows: !listed.is_empty(),
             starts: starts.count(),
+            later: listed
+                .iter()
+                .any(|source| !source.connected && !source.calculating),
         })
     }
 
