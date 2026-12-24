@@ -9,6 +9,9 @@
 //! In a release build on macOS ARM64 every solution line must equal the C text. In every
 //! other build a line must have the time, status and number of satellites of C and lie
 //! within the bounds of the other RTK tests. Each test prints the number of equal lines.
+//!
+//! The options that an option set gives for a run are compared with those that the test
+//! reads from the same option file by code of its own.
 
 mod common;
 mod rtk_harness;
@@ -16,9 +19,10 @@ mod rtk_harness;
 use std::ops::ControlFlow;
 
 use rtklib2_core::coord::EcefPosition;
-use rtklib2_core::post::{Direction, PostInput, PostOptions, PostPass, process};
+use rtklib2_core::post::{Direction, PostInput, PostMethod, PostOptions, PostPass, process};
 use rtklib2_core::spp::{Solution, Spp, SppOptions};
 use rtklib2_core::time::Time;
+use rtklib2_formats::options::{OptionSet, read_options_file};
 use rtklib2_formats::rinex::{read_nav_file, read_obs_file};
 
 use common::{
@@ -345,4 +349,91 @@ fn a_stopped_run_holds_the_solutions_so_far() {
         seen,
         [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map(|n| (PostPass::Backward, last - n))
     );
+}
+
+/// The option set of a stored option file of a post-processing run.
+fn option_set(name: &str) -> OptionSet {
+    let stable = testdata("reference").join(format!("stable/post_{name}.conf"));
+    let path = if stable.exists() {
+        stable
+    } else {
+        testdata("reference").join(format!("post_{name}.conf"))
+    };
+    read_options_file(path).expect("option file").0
+}
+
+/// Each run of this file: `post_options` of its option file, as stored, gives the
+/// options and the direction with which the run is equal to C.
+#[test]
+fn option_set_gives_the_options_of_each_run() {
+    let cases = [
+        BACK_FLOAT,
+        BACK_FIX,
+        BACK_INTP,
+        tie("fore_tie"),
+        tie("back_tie"),
+        COMB_GAP_FORE,
+        COMB_GAP_BACK,
+    ];
+    for case in &cases {
+        let (run, direction) = read_post_case(case);
+        let (options, unsupported) = option_set(case.name).post_options();
+        assert_eq!(unsupported, [], "{}", case.name);
+        assert_eq!(options.direction, direction, "{}", case.name);
+        let PostMethod::Relative(rtk) = options.method else {
+            panic!("{}: not a relative run", case.name);
+        };
+        assert_eq!(*rtk, pair_options(&run), "{}", case.name);
+    }
+}
+
+/// A backward run with integer search, with the options and the base position from the
+/// option set only.
+#[test]
+fn backward_run_from_an_option_set_is_that_of_c() {
+    let (run, _) = read_post_case(&BACK_FIX);
+    let set = option_set(BACK_FIX.name);
+    let (options, unsupported) = set.post_options();
+    assert_eq!(unsupported, []);
+    let base_position = set.base_position().expect("a base position");
+    let input = PostInput::relative(&run.rover, &run.base, base_position, &run.nav);
+    let result = process(&input, &options, &mut |_| ControlFlow::Continue(())).expect("options");
+    check_case(&BACK_FIX, &result.solutions);
+    assert_eq!(count_status(&result.solutions, 1), 109);
+    assert_eq!(count_status(&result.solutions, 2), 6);
+}
+
+/// A single point run is forward, whatever `pos1-soltype` and `out-solstatic` say:
+/// RTKLIB-EX runs single point forward only.
+#[test]
+fn single_point_options_of_a_file_run_forward() {
+    let mut set = option_set("form_single");
+    for changes in [
+        [].as_slice(),
+        &[("pos1-soltype", "backward"), ("out-solstatic", "single")],
+    ] {
+        for (key, value) in changes {
+            set.set(key, value).expect("a value");
+        }
+        let (options, unsupported) = set.post_options();
+        assert_eq!(unsupported, []);
+        assert_eq!(options.direction, Direction::Forward);
+        let PostMethod::Single(spp) = options.method else {
+            panic!("not a single point run");
+        };
+        assert_eq!(*spp, set.spp_options().0);
+    }
+}
+
+/// The options of the default set, without the integer search that the engine cannot do,
+/// are accepted by the run.
+#[test]
+fn options_of_the_default_set_run() {
+    let mut set = OptionSet::default();
+    set.set("pos2-armode", "off").expect("a value");
+    let (options, unsupported) = set.post_options();
+    assert_eq!(unsupported, []);
+    let run = read_rtk_run("gps_nodyn");
+    let input = PostInput::relative(&run.rover, &run.base, run.base_position, &run.nav);
+    assert!(process(&input, &options, &mut |_| ControlFlow::Continue(())).is_ok());
 }

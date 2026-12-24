@@ -1,0 +1,613 @@
+use super::super::table::TABLE;
+use super::*;
+use crate::pos::{PosAngleForm, PosForm, PosOptions, PosTimeForm, PosTimeSystem};
+
+/// A set with these values over the defaults.
+fn set_of(values: &[(&str, &str)]) -> OptionSet {
+    let mut set = OptionSet::default();
+    for (key, value) in values {
+        set.set(key, value).unwrap();
+    }
+    set
+}
+
+fn keys(list: &[UnsupportedOption]) -> Vec<&str> {
+    list.iter().map(|option| option.key).collect()
+}
+
+/// The values of a set with an empty list of each kind: no integer search.
+const CLEAN: [(&str, &str); 1] = [("pos2-armode", "off")];
+
+/// The values over [`CLEAN`], and the keys that are in the lists of `rtk_options`,
+/// `spp_options`, `post_options` and `unsupported`, each as words.
+type Case<'a> = (&'a [(&'a str, &'a str)], [&'a str; 4]);
+
+fn check(cases: &[Case]) {
+    for (values, expected) in cases {
+        let set = set_of(&[&CLEAN[..], values].concat());
+        let lists = [
+            set.rtk_options().1,
+            set.spp_options().1,
+            set.post_options().1,
+            set.unsupported(),
+        ];
+        for (list, expected) in lists.iter().zip(expected) {
+            let expected: Vec<&str> = expected.split_whitespace().collect();
+            assert_eq!(keys(list), expected, "{values:?}");
+        }
+    }
+}
+
+/// A case for each value: the same keys in each list.
+fn check_values(key: &str, values: &[&str], expected: [&str; 4]) {
+    for value in values {
+        check(&[(&[(key, *value)], expected)]);
+    }
+}
+
+#[test]
+fn each_key_of_the_table_has_a_state() {
+    let states: Vec<&str> = STATES.iter().map(|(key, _)| *key).collect();
+    let table: Vec<&str> = TABLE.iter().map(|row| row.name).collect();
+    assert_eq!(states, table);
+    for (key, state) in &STATES {
+        if let NoEffect(reason) = state {
+            assert!(!reason.is_empty(), "{key}");
+        }
+    }
+    check(&[(&[], ["", "", "", ""])]);
+}
+
+/// Keys of the engines: the lists of a relative run and of a single point run.
+#[test]
+fn values_of_the_engines_are_listed() {
+    let relative = |key| [key, "", key, key];
+    let both = |key| [key, key, key, key];
+    check_values(
+        "pos1-posmode",
+        &[
+            "dgps",
+            "movingbase",
+            "fixed",
+            "ppp-kine",
+            "ppp-static",
+            "ppp-fixed",
+        ],
+        relative("pos1-posmode"),
+    );
+    check_values(
+        "pos1-posmode",
+        &["static", "static-start"],
+        ["", "", "", ""],
+    );
+    check_values("pos1-posmode", &["single"], ["pos1-posmode", "", "", ""]);
+    check_values("pos1-soltype", &["backward"], ["pos1-soltype", "", "", ""]);
+    check_values(
+        "pos1-soltype",
+        &["combined", "combined-nophasereset"],
+        relative("pos1-soltype"),
+    );
+    check_values(
+        "pos1-sateph",
+        &["precise", "brdc+sbas", "brdc+ssrapc", "brdc+ssrcom"],
+        both("pos1-sateph"),
+    );
+    check_values("pos1-tidecorr", &["1", "4"], relative("pos1-tidecorr"));
+    check_values(
+        "pos1-ionoopt",
+        &[
+            "off",
+            "sbas",
+            "dual-freq",
+            "est-stec",
+            "ionex-tec",
+            "qzs-brdc",
+        ],
+        ["", "pos1-ionoopt", "", ""],
+    );
+    check_values(
+        "pos1-tropopt",
+        &["off", "sbas"],
+        ["", "pos1-tropopt", "", ""],
+    );
+    check_values(
+        "pos1-tropopt",
+        &["est-ztd", "est-ztdgrad"],
+        ["", "", "", ""],
+    );
+    for key in [
+        "ant1-anttype",
+        "ant1-antdele",
+        "ant1-antdeln",
+        "ant1-antdelu",
+        "ant2-anttype",
+        "ant2-antdele",
+        "ant2-antdeln",
+        "ant2-antdelu",
+    ] {
+        check_values(key, &["1"], relative(key));
+    }
+    check_values(
+        "ant2-postype",
+        &["single", "posfile", "rinexhead", "rtcm"],
+        relative("ant2-postype"),
+    );
+    check_values("ant2-postype", &["xyz"], ["", "", "", ""]);
+    for key in ["misc-rnxopt1", "misc-rnxopt2", "file-dcbfile"] {
+        check_values(key, &["x"], both(key));
+    }
+    for key in [
+        "pos2-arminfix",
+        "pos2-aroutcnt",
+        "pos2-mindropsats",
+        "pos2-minfixsats",
+        "pos2-niter",
+    ] {
+        check_values(key, &["-1"], relative(key));
+        check_values(key, &["0"], ["", "", "", ""]);
+    }
+}
+
+#[test]
+fn values_that_depend_on_another_key_are_listed() {
+    let single = ("pos1-posmode", "single");
+    let doppler = ("stats-errdoppler", "2");
+    let one = ("out-solstatic", "single");
+    let listed = "out-solstatic";
+    check(&[
+        (&[doppler], ["", "stats-errdoppler", "", ""]),
+        // In runs of RTKLIB-EX on a relative run 0 and -1 changed the solution lines,
+        // 2 and 0.001 did not.
+        (&[("stats-errdoppler", "0")], ["stats-errdoppler"; 4]),
+        (&[("stats-errdoppler", "-1")], ["stats-errdoppler"; 4]),
+        (
+            &[("stats-errdoppler", "0.001")],
+            ["", "stats-errdoppler", "", ""],
+        ),
+        (&[("stats-errdoppler", "1")], ["", "", "", ""]),
+        (&[doppler, ("out-outsingle", "on")], ["stats-errdoppler"; 4]),
+        (
+            &[doppler, single],
+            [
+                "pos1-posmode",
+                "stats-errdoppler",
+                "stats-errdoppler",
+                "stats-errdoppler",
+            ],
+        ),
+        (&[one], ["", "", "", ""]),
+        (&[one, ("pos1-posmode", "static")], ["", "", listed, listed]),
+        (
+            &[one, ("pos1-posmode", "static-start")],
+            ["", "", listed, listed],
+        ),
+        (&[one, single], ["pos1-posmode", "", "", ""]),
+        (
+            &[("pos1-soltype", "combined"), single],
+            ["pos1-posmode pos1-soltype", "", "", ""],
+        ),
+        (
+            &[("pos1-ionoopt", "off"), single],
+            [
+                "pos1-posmode",
+                "pos1-ionoopt",
+                "pos1-ionoopt",
+                "pos1-ionoopt",
+            ],
+        ),
+    ]);
+    for (key, value) in [
+        ("ant2-pos1", "91"),
+        ("ant2-pos2", "181"),
+        ("ant1-pos1", "-91"),
+        ("ant1-pos2", "-181"),
+    ] {
+        check_values(key, &[value], [key, "", key, key]);
+        let antenna = &key[..4];
+        let form = format!("{antenna}-postype");
+        check(&[(&[(key, value), (&form, "xyz")], ["", "", "", ""])]);
+    }
+}
+
+#[test]
+fn keys_of_the_solution_file_are_listed_for_a_whole_run_only() {
+    // With whether the list of the writer holds the key too.
+    for (key, value, writer) in [
+        ("out-solformat", "nmea", true),
+        ("out-outopt", "on", true),
+        ("out-outvel", "on", true),
+        ("out-maxsolstd", "1", true),
+        ("out-height", "geodetic", true),
+        ("out-outstat", "state", false),
+        ("out-outstat", "residual", false),
+    ] {
+        check(&[(&[(key, value)], ["", "", "", key])]);
+        let single = ("pos1-posmode", "single");
+        check(&[(&[(key, value), single], ["pos1-posmode", "", "", key])]);
+        let expected: &[&str] = if writer { &[key] } else { &[] };
+        assert_eq!(keys(&set_of(&[(key, value)]).pos_options().1), expected);
+    }
+    check_values("out-maxsolstd", &["-1"], ["", "", "", ""]);
+}
+
+/// A value of a key of the solution file that the writer can do is not listed.
+#[test]
+fn values_of_the_writer_are_not_listed() {
+    for (key, value) in [
+        ("out-solformat", "xyz"),
+        ("out-solformat", "enu"),
+        ("out-outhead", "off"),
+        ("out-timesys", "utc"),
+        ("out-timesys", "jst"),
+        ("out-timeform", "tow"),
+        ("out-timendec", "-1"),
+        ("out-degform", "dms"),
+        ("out-fieldsep", ";"),
+    ] {
+        check_values(key, &[value], ["", "", "", ""]);
+        assert_eq!(set_of(&[(key, value)]).pos_options().1, [], "{key}={value}");
+    }
+}
+
+/// The defaults of a file are the defaults of the writer but for the time form `hms`.
+#[test]
+fn writer_options_of_the_default_set() {
+    let set = OptionSet::default();
+    let expected = PosOptions {
+        time_form: PosTimeForm::Calendar,
+        ..PosOptions::default()
+    };
+    assert_eq!(set.pos_options(), (expected, Vec::new()));
+    assert!(set.writes_header());
+    assert!(!set_of(&[("out-outhead", "off")]).writes_header());
+}
+
+/// Each word of the writer keys gives its field. A negative number of decimals is 0, an
+/// empty separator stays empty, and a key that is listed leaves the default.
+#[test]
+fn each_writer_field_takes_the_value_of_its_key() {
+    let options = |values: &[(&str, &str)]| set_of(values).pos_options().0;
+    for (word, form) in [
+        ("llh", PosForm::Geodetic),
+        ("xyz", PosForm::Ecef),
+        ("enu", PosForm::Baseline),
+        ("nmea", PosForm::Geodetic),
+    ] {
+        assert_eq!(options(&[("out-solformat", word)]).form, form, "{word}");
+    }
+    for (word, angle_form) in [
+        ("deg", PosAngleForm::Degrees),
+        ("dms", PosAngleForm::DegreesMinutesSeconds),
+    ] {
+        assert_eq!(options(&[("out-degform", word)]).angle_form, angle_form);
+    }
+    for (word, system) in [
+        ("gpst", PosTimeSystem::Gps),
+        ("utc", PosTimeSystem::Utc),
+        ("jst", PosTimeSystem::Jst),
+    ] {
+        assert_eq!(options(&[("out-timesys", word)]).time_system, system);
+    }
+    let week = options(&[("out-timeform", "tow")]);
+    assert_eq!(week.time_form, PosTimeForm::Week);
+    for (value, decimals) in [("-1", 0), ("0", 0), ("12", 12), ("25", 25)] {
+        let read = options(&[("out-timendec", value)]);
+        assert_eq!(read.time_decimals, decimals, "{value}");
+    }
+    for (value, separator) in [(" ", ""), (";", ";"), ("\\t", "\\t")] {
+        let read = options(&[("out-fieldsep", value)]);
+        assert_eq!((read.separator.as_str(), read.base), (separator, None));
+        assert_eq!(read.option_lines, Vec::<String>::new());
+    }
+}
+
+#[test]
+fn values_with_no_effect_are_not_listed() {
+    let mut values = 0;
+    for (key, state) in &STATES {
+        if let NoEffect(_) = state {
+            let value = match OptionSet::default().get(key) {
+                Some(OptionValue::Choice { number: 0, .. }) => "1",
+                Some(OptionValue::Choice { .. }) => "0",
+                _ => "7",
+            };
+            check_values(key, &[value], ["", "", "", ""]);
+            values += 1;
+        }
+    }
+    assert_eq!(values, 33);
+}
+
+/// The defaults of the file ask for `fix-and-hold`; the fields then hold the defaults
+/// of the engine.
+#[test]
+fn defaults_of_the_file_ask_for_an_integer_search() {
+    use AmbiguityMode::{Continuous, Instantaneous, Off};
+    type SearchCase<'a> = (
+        &'a [(&'a str, &'a str)],
+        &'a str,
+        AmbiguityMode,
+        GlonassAmbiguity,
+    );
+    let cases: [SearchCase; 8] = [
+        (&[], "pos2-armode pos2-gloarmode", Off, GlonassAmbiguity::On),
+        (
+            &[("pos1-navsys", "1")],
+            "pos2-armode",
+            Off,
+            GlonassAmbiguity::On,
+        ),
+        (&[("pos2-armode", "off")], "", Off, GlonassAmbiguity::On),
+        (
+            &[("pos2-armode", "continuous")],
+            "pos2-gloarmode",
+            Continuous,
+            GlonassAmbiguity::On,
+        ),
+        (
+            &[("pos2-armode", "instantaneous")],
+            "pos2-gloarmode",
+            Instantaneous,
+            GlonassAmbiguity::On,
+        ),
+        (
+            &[("pos2-armode", "off"), ("pos2-gloarmode", "autocal")],
+            "pos2-gloarmode",
+            Off,
+            GlonassAmbiguity::On,
+        ),
+        (
+            &[
+                ("pos2-armode", "off"),
+                ("pos2-gloarmode", "autocal"),
+                ("pos1-navsys", "1"),
+            ],
+            "",
+            Off,
+            GlonassAmbiguity::On,
+        ),
+        (
+            &[("pos2-gloarmode", "off")],
+            "pos2-armode",
+            Off,
+            GlonassAmbiguity::Off,
+        ),
+    ];
+    for (values, expected, mode, glonass) in cases {
+        let set = set_of(values);
+        let (options, list) = set.rtk_options();
+        let expected: Vec<&str> = expected.split_whitespace().collect();
+        assert_eq!(keys(&list), expected, "{values:?}");
+        assert_eq!(keys(&set.post_options().1), expected, "{values:?}");
+        assert_eq!(
+            (options.ambiguity.mode, options.ambiguity.glonass),
+            (mode, glonass)
+        );
+    }
+}
+
+/// Each key with a field has a value of its own here, so a field that takes the value of
+/// another key differs.
+#[test]
+fn each_field_takes_the_value_of_its_key() {
+    let set = set_of(&[
+        ("pos1-posmode", "static"),
+        ("pos1-frequency", "l1+l2+l5+l6"),
+        ("pos1-elmask", "11"),
+        ("pos1-snrmask_r", "on"),
+        ("pos1-snrmask_L1", "1,2,3,4,5,6,7,8,9"),
+        ("pos1-snrmask_L2", "11,12,13,14,15,16,17,18,19"),
+        ("pos1-snrmask_L5", "21,22,23,24,25,26,27,28,29"),
+        ("pos1-snrmask_L6", "31,32,33,34,35,36,37,38,39"),
+        ("pos1-dynamics", "off"),
+        ("pos1-ionoopt", "dual-freq"),
+        ("pos1-tropopt", "est-ztdgrad"),
+        ("pos1-posopt5", "on"),
+        ("pos1-exclsats", "G05 +E14"),
+        ("pos1-navsys", "127"),
+        ("pos2-armode", "continuous"),
+        ("pos2-gloarmode", "off"),
+        ("pos2-bdsarmode", "on"),
+        ("pos2-arfilter", "off"),
+        ("pos2-arthres", "4"),
+        ("pos2-arthresmin", "5"),
+        ("pos2-arthresmax", "6"),
+        ("pos2-arthres1", "0.5"),
+        ("pos2-arlockcnt", "7"),
+        ("pos2-minfixsats", "8"),
+        ("pos2-mindropsats", "9"),
+        ("pos2-arelmask", "12"),
+        ("pos2-arminfix", "13"),
+        ("pos2-aroutcnt", "14"),
+        ("pos2-maxage", "15"),
+        ("pos2-slipthres", "0.25"),
+        ("pos2-dopthres", "16"),
+        ("pos2-rejphase", "17"),
+        ("pos2-rejcode", "18"),
+        ("pos2-niter", "3"),
+        ("pos2-baselen", "19"),
+        ("pos2-basesig", "20"),
+        ("out-outsingle", "on"),
+        ("misc-timeinterp", "on"),
+        ("stats-eratio1", "101"),
+        ("stats-eratio2", "102"),
+        ("stats-eratio5", "103"),
+        ("stats-eratio6", "104"),
+        ("stats-errphase", "0.004"),
+        ("stats-errphaseel", "0.005"),
+        ("stats-errphasebl", "0.006"),
+        ("stats-snrmax", "50"),
+        ("stats-errsnr", "0.007"),
+        ("stats-errrcv", "0.008"),
+        ("stats-stdbias", "31"),
+        ("stats-stdiono", "0.04"),
+        ("stats-stdtrop", "0.4"),
+        ("stats-prnaccelh", "0.2"),
+        ("stats-prnaccelv", "0.02"),
+        ("stats-prnbias", "0.0002"),
+        ("stats-prniono", "0.002"),
+        ("stats-prntrop", "0.0003"),
+        ("stats-clkstab", "1e-11"),
+    ]);
+    let systems = [
+        System::Gps,
+        System::Glonass,
+        System::Galileo,
+        System::Qzss,
+        System::BeiDou,
+        System::Navic,
+        System::Sbas,
+    ];
+    let mask = SnrMask::try_new(
+        [1, 11, 21, 31].map(|first| std::array::from_fn(|level| f64::from(first + level as i32))),
+    )
+    .unwrap();
+    let excluded = vec!["G05".parse::<Satellite>().unwrap()];
+    let included = vec!["E14".parse::<Satellite>().unwrap()];
+
+    let mut spp = SppOptions::default();
+    spp.elevation_mask = 11.0_f64.to_radians();
+    spp.systems = systems.to_vec();
+    spp.raim = true;
+    spp.phase_error = 0.004;
+    spp.phase_error_elevation = 0.005;
+    spp.error_ratio = 101.0;
+    spp.snr_max = 50.0;
+    spp.snr_error = 0.007;
+    spp.receiver_error = 0.008;
+    spp.snr_mask = Some(mask.clone());
+    spp.excluded_satellites = excluded.clone();
+    spp.included_satellites = included.clone();
+    assert_eq!(set.spp_options().0, spp);
+
+    let mut rtk = RtkOptions::default();
+    rtk.mode = RtkMode::Static;
+    rtk.frequencies = 4;
+    rtk.systems = systems.to_vec();
+    rtk.elevation_mask = 11.0_f64.to_radians();
+    rtk.dynamics = false;
+    rtk.ionosphere = RtkIonosphere::IonoFree;
+    rtk.troposphere = RtkTroposphere::EstimateGradient;
+    rtk.raim = true;
+    rtk.max_outage = 14;
+    rtk.min_lock = 7;
+    rtk.max_age = 15.0;
+    rtk.slip_threshold_gf = Some(0.25);
+    rtk.slip_threshold_doppler = Some(16.0);
+    rtk.max_innovation_phase = 17.0;
+    rtk.max_innovation_code = 18.0;
+    rtk.iterations = 3;
+    rtk.output_single = true;
+    rtk.interpolate_base = true;
+    rtk.baseline = Some(BaselineConstraint::new(19.0, 20.0));
+    rtk.error_ratio = [101.0, 102.0, 103.0, 104.0];
+    rtk.phase_error = 0.004;
+    rtk.phase_error_elevation = 0.005;
+    rtk.phase_error_baseline = 0.006;
+    rtk.snr_max = 50.0;
+    rtk.snr_error = 0.007;
+    rtk.snr_mask = mask;
+    rtk.snr_mask_rover = true;
+    rtk.snr_mask_base = false;
+    rtk.excluded_satellites = excluded;
+    rtk.included_satellites = included;
+    rtk.receiver_error = 0.008;
+    rtk.clock_stability = 1e-11;
+    rtk.bias_std = 31.0;
+    rtk.ionosphere_std = 0.04;
+    rtk.troposphere_std = 0.4;
+    rtk.bias_noise = 0.0002;
+    rtk.ionosphere_noise = 0.002;
+    rtk.troposphere_noise = 0.0003;
+    rtk.acceleration_noise_horizontal = 0.2;
+    rtk.acceleration_noise_vertical = 0.02;
+    rtk.position_variance_limit = 0.5;
+    rtk.ambiguity.mode = AmbiguityMode::Continuous;
+    rtk.ambiguity.glonass = GlonassAmbiguity::Off;
+    rtk.ambiguity.beidou = true;
+    rtk.ambiguity.filter_new_satellites = false;
+    rtk.ambiguity.ratio_threshold = 4.0;
+    rtk.ambiguity.ratio_threshold_min = 5.0;
+    rtk.ambiguity.ratio_threshold_max = 6.0;
+    rtk.ambiguity.elevation_mask = 12.0_f64.to_radians();
+    rtk.ambiguity.min_fixed_satellites = 8;
+    rtk.ambiguity.min_drop_pairs = 9;
+    rtk.ambiguity.min_fixed_epochs = 13;
+    assert_eq!(set.rtk_options().0, rtk);
+
+    let base = set_of(&[("pos1-snrmask_b", "on")]).rtk_options().0;
+    assert_eq!((base.snr_mask_rover, base.snr_mask_base), (false, true));
+}
+
+#[test]
+fn values_without_a_field_keep_the_default_of_the_engine() {
+    let set = set_of(&[
+        ("pos1-posmode", "dgps"),
+        ("pos2-aroutcnt", "-1"),
+        ("pos2-niter", "-1"),
+        ("pos2-minfixsats", "-1"),
+        ("pos2-mindropsats", "-1"),
+        ("pos2-arminfix", "-1"),
+    ]);
+    let (options, _) = set.rtk_options();
+    let default = RtkOptions::default();
+    assert_eq!(options.mode, RtkMode::Kinematic);
+    assert_eq!(options.max_outage, default.max_outage);
+    assert_eq!(options.iterations, default.iterations);
+    assert_eq!(options.ambiguity, default.ambiguity);
+    let off = set_of(&[("pos2-dopthres", "-1"), ("pos2-baselen", "-1")])
+        .rtk_options()
+        .0;
+    assert_eq!((off.slip_threshold_doppler, off.baseline), (None, None));
+    let none = set_of(&[("pos2-slipthres", "0"), ("pos2-niter", "0")])
+        .rtk_options()
+        .0;
+    assert_eq!((none.slip_threshold_gf, none.iterations), (Some(0.0), 0));
+}
+
+#[test]
+fn positions_come_from_their_form() {
+    for (antenna, position) in [
+        ("ant1", OptionSet::rover_position as fn(&OptionSet) -> _),
+        ("ant2", OptionSet::base_position),
+    ] {
+        let of = |form: &str, numbers: [&str; 3]| {
+            let keys = [1, 2, 3].map(|n| format!("{antenna}-pos{n}"));
+            let form_key = format!("{antenna}-postype");
+            let mut values = vec![(form_key.as_str(), form)];
+            values.extend(keys.iter().map(String::as_str).zip(numbers));
+            position(&set_of(&values))
+        };
+        let xyz = EcefPosition::from_raw([1.5, -2.0, 3.0]);
+        assert_eq!(of("xyz", ["1.5", "-2", "3"]), Some(xyz));
+        // On the equator at 90 degrees east the point is on the y axis, at the WGS84
+        // radius of the equator plus the height.
+        let [x, y, z] = of("llh", ["0", "90", "10"]).unwrap().into_array();
+        assert!(x.abs() < 1e-6 && (y - 6_378_147.0).abs() < 1e-6 && z == 0.0);
+        assert_eq!(of("xyz", ["0", "0", "0"]), None);
+        assert_eq!(of("llh", ["0", "0", "0"]), None);
+        assert_eq!(of("llh", ["91", "0", "0"]), None);
+        assert_eq!(of("llh", ["0", "181", "0"]), None);
+        for form in ["single", "posfile", "rinexhead", "rtcm"] {
+            assert_eq!(of(form, ["1", "2", "3"]), None, "{form}");
+        }
+    }
+}
+
+#[test]
+fn a_value_that_cannot_be_printed_is_escaped() {
+    for (value, printed) in [
+        ("a\u{1b}[31mb", "a\\u{1b}[31mb"),
+        ("a\tb", "a\\tb"),
+        ("a\u{85}", "a\\u{85}"),
+        ("C:\\ant\\igs14.atx", "C:\\ant\\igs14.atx"),
+        ("'a' \"b\"", "'a' \"b\""),
+    ] {
+        let list = set_of(&[("misc-rnxopt1", value), ("pos2-armode", "off")])
+            .rtk_options()
+            .1;
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].value, value);
+        assert_eq!(list[0].to_string(), format!("misc-rnxopt1={printed}"));
+    }
+}

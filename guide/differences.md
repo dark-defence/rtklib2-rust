@@ -7,7 +7,7 @@ Pages: [library](library.md), [convbin](convbin.md), [str2str](str2str.md),
 [GUI](gui.md), [fixed C defects](fixed-c-defects.md).
 
 The rows of this page are listed by area, in this order: Time and coordinates (4);
-Navigation data (18); Positioning (3); RTK (10); Post-processing (2); Solution and text
+Navigation data (18); Positioning (3); RTK (9); Post-processing (3); Solution and text
 formats (12); Option files (2); RINEX (14); RTCM 3 (12); UBX (11); Converter (8);
 Streams and stream server (58); NTRIP (20); Programs (6). The group "Kept as in C"
 follows them.
@@ -43,7 +43,8 @@ version agrees on those targets.
   Saastamoinen troposphere, with no other choice. It has no code bias files, and its
   Doppler error option is fixed at its default value.
 - The position writer has no velocity columns, no limit of the standard deviation, no
-  NMEA sentences and no heights above the geoid.
+  NMEA sentences and no heights above the geoid. It does not make the lines of options of
+  `out-outopt`; a program can give its own lines.
 - The solution status file is written for RTK runs only: it has no lines of single point
   positioning or PPP, and there is no reader of it. It also has no receiver bias lines
   (`$HWBIAS`): RTKLIB writes them only with `pos2-gloarmode=autocal`, an estimate of the
@@ -51,6 +52,9 @@ version agrees on those targets.
 - No post-processing program like `rnx2rtkp`: the caller reads the files and calls
   `rtklib2::post::process`, which pairs the epochs and runs the engines forward or
   backward (see the [library guide](library.md)).
+- An option file is read whole, but not every value of it works: the engines and the
+  position writer cannot do some (see [option values that are not
+  supported](library.md#option-values-that-are-not-supported)).
 - No SBAS correction service and no SBAS log reader. SBAS type 9 broadcast records give
   SBAS satellite positions only.
 - No RINEX 4, no RTCM 2 conversion, no general receiver format support, and no decoding

@@ -347,8 +347,7 @@ stays, and the next epoch starts from no position. A stopped session stays stopp
 ## Read an option file
 
 `rtklib2::options` reads and writes the option files (`.conf`) of RTKLIB. The set keeps
-all 128 keys under their RTKLIB names, also the keys that this library does not use. The
-set does not go into the engines by itself: read the values that you need with `get`.
+all 128 keys under their RTKLIB names, also the keys that this library does not use.
 A value keeps the unit of the file: `pos1-elmask` is in degrees, while `elevation_mask`
 of the engine options is in radians.
 
@@ -370,6 +369,69 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
+The set also gives the options of the positioning engines. `post_options` gives the
+engine of `pos1-posmode` with its options and the direction of `pos1-soltype`, for
+`rtklib2::post::process`. `rtk_options` and `spp_options` give the options of one engine.
+`pos_options` gives the options of `PosWriter` from the `out-` keys, and `writes_header`
+says whether the file has a header. With the options comes the list of the values that the
+library cannot do. Look at it: a run with the options alone does not do what such a value
+asks.
+
+```rust
+use rtklib2::options::read_options_file;
+use rtklib2::pos::{PosHeader, PosWriter};
+use rtklib2::post::{PostInput, process};
+use rtklib2::rinex::{read_nav_file, read_obs_file};
+use std::fs::File;
+use std::ops::ControlFlow;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let (set, _notes) = read_options_file("survey.conf")?;
+    let unsupported = set.unsupported();
+    for option in &unsupported {
+        eprintln!("survey.conf: not supported: {option}");
+    }
+    if !unsupported.is_empty() {
+        return Err("the run would not do what the file asks".into());
+    }
+
+    // A relative run: rover, base and navigation file, and the position of the base.
+    let rover = read_obs_file("rover.obs")?.epochs;
+    let base = read_obs_file("base.obs")?.epochs;
+    let navigation = read_nav_file("base.nav")?;
+    let base_position = set.base_position().ok_or("no base position")?;
+    let input = PostInput::relative(&rover, &base, base_position, &navigation);
+    let (options, _) = set.post_options();
+    let result = process(&input, &options, &mut |_| ControlFlow::Continue(()))?;
+
+    let (mut solution_options, _) = set.pos_options();
+    solution_options.base = Some(base_position);
+    let (first, last) = rover.first().zip(rover.last()).ok_or("no rover epoch")?;
+    let header = set.writes_header().then(|| PosHeader {
+        program: "my program".to_owned(),
+        inputs: vec!["rover.obs".into(), "base.obs".into(), "base.nav".into()],
+        first_epoch: first.time,
+        last_epoch: last.time,
+    });
+    let file = File::create("survey.pos")?;
+    let mut writer = PosWriter::with_options(file, header.as_ref(), &solution_options)?;
+    for solution in &result.solutions {
+        writer.write(solution)?;
+    }
+    Ok(())
+}
+```
+
+- A key that the file does not have counts with its RTKLIB default. So a file without
+  `pos2-armode` asks for `fix-and-hold`, which this library does not do.
+- `unsupported` is the list of a whole file: that of `post_options`, that of
+  `pos_options` and the solution status file.
+- `pos_options` leaves the base station and the option lines empty: the program sets
+  them. A file of east, north and up needs the base station. RTKLIB writes the `ref pos`
+  line for relative runs with a fixed base only, so leave the base empty for a single
+  point file.
+- What is in the list is under [option values that are not
+  supported](#option-values-that-are-not-supported).
 - Notes: the reader takes a value as RTKLIB-EX takes it. Where it guesses or ignores
   something, it gives a note with the line number. Only a file that cannot be read is an
   error. A note never holds the value of an unknown key: an option file can hold
@@ -380,6 +442,70 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
   texts; the documentation of `OptionSet::write` names the limits.
 - Differences: see [option files](differences.md#option-files) and the
   [fixed C defects](fixed-c-defects.md#option-files).
+
+### Write the options of a program as a file
+
+`set_rtk_options` and `set_spp_options` put the options of an engine into a set, and
+`set_base_position` the position of the base. `write` then makes an option file.
+
+```rust
+use rtklib2::coord::EcefPosition;
+use rtklib2::options::OptionSet;
+use rtklib2::rtk::RtkOptions;
+use std::fs::File;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut options = RtkOptions::default();
+    options.elevation_mask = 10.0_f64.to_radians();
+    let base = EcefPosition::try_new(-3_978_242.437, 3_382_841.172, 3_649_902.767)?;
+
+    let mut set = OptionSet::default();
+    set.set_rtk_options(&options);
+    set.set_base_position(&base);
+    set.write(File::create("survey.conf")?, "my program")?;
+    Ok(())
+}
+```
+
+- Start from a set that you read to keep the other keys of a file. The keys that the
+  engine options do not have, such as those of the solution file, stay as they are.
+- There is no method that takes `PosOptions` back into a set. Set those keys with `set`,
+  for example `set("out-solformat", "xyz")`.
+- A key with no field that decides what an engine can do is set to what the engine
+  does: for example `pos1-soltype` `forward` and empty antenna types. Change
+  `pos1-soltype` with `set` for a backward run.
+- `set_spp_options` sets `pos1-posmode` to `single`.
+- The way back keeps what the engines do, not each detail of the values; the
+  documentation of `OptionSet::set_rtk_options` names the limits.
+
+### Option values that are not supported
+
+The set keeps every value. The engines cannot do the values below; the methods that
+give options list them.
+
+- `pos1-posmode`: `dgps`, `movingbase`, `fixed` and the three PPP modes (`rtk_options`
+  also `single`).
+- `pos1-soltype`: the combined solutions. `rtk_options` also lists `backward`, because
+  the engine alone runs forward; `post_options` runs backward.
+- `out-solstatic` `single` in a static run.
+- `pos2-armode` `fix-and-hold`, and with GLONASS `pos2-gloarmode` `autocal` and
+  `fix-and-hold`. To run such a file, set `pos2-armode` to `continuous` and
+  `pos2-gloarmode` to `on`. The results then differ from those of RTKLIB-EX with
+  `fix-and-hold`.
+- Antenna types and antenna offsets (`ant1-` and `ant2-`).
+- A base position that comes from a single point solution, a position file, the RINEX
+  header or RTCM (`ant2-postype`).
+- Precise ephemerides and SBAS or SSR corrections (`pos1-sateph`), tide corrections
+  (`pos1-tidecorr`), receiver options (`misc-rnxopt1`, `misc-rnxopt2`) and code bias
+  files (`file-dcbfile`).
+- `stats-errdoppler` other than 1, when a single point solution is made; 0 or below in
+  each run.
+- For the single point solution: an ionosphere other than `brdc`, and the troposphere
+  `off` and `sbas`.
+- A latitude or longitude out of range in a position, and a negative count.
+- Keys of the solution file: `out-solformat` `nmea`, `out-outopt` `on`, `out-outvel`
+  `on`, `out-maxsolstd` above 0 and `out-height` `geodetic`. `pos_options` and
+  `unsupported` list them. `unsupported` also lists `out-outstat` other than `off`.
 
 ## Choose weights and satellites
 
@@ -463,7 +589,9 @@ at 0 for them.
   indicator there. RTKLIB-EX reads it as a deviation, and so does rtklib2: a digit 7
   after a pseudorange gives 40.96 m. The column holds real deviations in files that
   RTKLIB-EX `convbin` writes with the option `-RCVSTDS`.
-- The new module `rtklib2::options` reads and writes option files of RTKLIB.
+- The new module `rtklib2::options` reads and writes option files of RTKLIB, gives the
+  options of the engines and of the position writer from them and writes engine options
+  back into them.
 - `PosWriter::with_options` writes the further forms of a solution file from
   `PosOptions`. `PosWriter::new` writes the same text as before.
 - The new module `rtklib2::antenna` corrects ranges for a receiver antenna, and the new

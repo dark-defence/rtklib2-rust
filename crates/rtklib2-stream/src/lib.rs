@@ -90,7 +90,7 @@ pub mod udp;
 
 pub mod command;
 
-pub mod rinex_files;
 pub mod post_files;
+pub mod rinex_files;
 
 pub use error::Error;
