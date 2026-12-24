@@ -252,3 +252,57 @@ fn the_newest_mark_of_a_receiver_that_is_not_live_stays_grey() {
         .apply(Event::Disconnected("Disconnected: gone".to_owned()));
     assert_eq!(circles(&mut app, NEWEST_RADIUS), [STALE_COLOR]);
 }
+
+#[test]
+fn the_colours_follow_the_look_of_the_ground_and_not_only_the_theme() {
+    let points = fix_then_float();
+    for (theme, base, dark) in [
+        (egui::Theme::Light, Base::Satellite, true),
+        (egui::Theme::Light, Base::World, false),
+        (egui::Theme::Dark, Base::World, true),
+    ] {
+        let mut app = map_of(&[(TrackOrigin::RAW, &points)]);
+        app.ctx.set_theme(theme);
+        app.ground.base = base;
+        by_type(&mut app);
+        let fix = kind_color(SolutionKind::Fix, dark);
+        assert!(
+            circles(&mut app, MARK_RADIUS).contains(&fix),
+            "{theme:?} {base:?}"
+        );
+        let shapes = shapes_at(&mut app, SCREEN);
+        let legend = app.map.legend.expect("a legend");
+        let fills = |colour| {
+            shapes.iter().any(|shape| {
+                matches!(shape, Shape::Rect(r) if r.fill == colour && legend.contains_rect(r.rect))
+            })
+        };
+        assert!(fills(fix), "the sample: {theme:?} {base:?}");
+        // The words have a contrast of at least 4.5 to 1 on the plate.
+        let visuals = if dark {
+            egui::Visuals::dark()
+        } else {
+            egui::Visuals::light()
+        };
+        assert!(fills(visuals.panel_fill));
+        let (ink, plate) = (visuals.text_color(), visuals.panel_fill);
+        assert!(contrast(ink, plate) >= 4.5, "{}", contrast(ink, plate));
+    }
+}
+
+/// The contrast of two opaque colours (WCAG 2.1, definition of contrast ratio).
+fn contrast(a: Color32, b: Color32) -> f64 {
+    let luminance = |c: Color32| {
+        let linear = |v: u8| {
+            let v = f64::from(v) / 255.0;
+            if v <= 0.04045 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * linear(c.r()) + 0.7152 * linear(c.g()) + 0.0722 * linear(c.b())
+    };
+    let (a, b) = (luminance(a) + 0.05, luminance(b) + 0.05);
+    a.max(b) / a.min(b)
+}
