@@ -21,6 +21,7 @@ use crate::coord::sum_products;
 use crate::error::Error;
 use crate::geometry::invert_finite;
 use crate::lambda::integer_least_squares;
+use crate::math;
 use crate::sat::{Satellite, System};
 use alloc::vec::Vec;
 
@@ -73,6 +74,8 @@ const GIVE_BACK_FACTOR: f64 = 1.5;
 const CANDIDATES: usize = 2;
 /// The number of groups of systems, see `system_group`.
 const SYSTEM_GROUPS: usize = 6;
+/// The group of GPS and SBAS.
+const GPS_GROUP: usize = 0;
 /// The group of GLONASS.
 const GLONASS_GROUP: usize = 1;
 /// The group of BeiDou.
@@ -231,6 +234,12 @@ pub enum GlonassAmbiguity {
     /// in [`RtkOptions::systems`](super::RtkOptions::systems), SBAS satellites out. So
     /// without [`AmbiguityMode::FixAndHold`] GLONASS never takes part. When a search with
     /// them fails its ratio test, one more search without them follows.
+    ///
+    /// Each hold moves a part ([`AmbiguityOptions::hold_gain`]) of the fraction of the phase
+    /// bias of each GLONASS satellite into its channel bias
+    /// ([`FrequencyStatus::channel_bias`](super::FrequencyStatus::channel_bias)), and the
+    /// residuals of phase and code use it. SBAS satellites are treated in the same way,
+    /// against GPS.
     FixAndHold,
 }
 
@@ -501,7 +510,9 @@ fn last_threshold(search: &Search) -> f32 {
 /// flag held. In each group of systems and each frequency the first of them by number is the
 /// reference, and each other one gives one measurement: the fixed double difference of
 /// `biases` minus the float one, with [`AmbiguityOptions::hold_variance`]. With fewer
-/// measurements than [`AmbiguityOptions::min_hold_pairs`] only the flags change.
+/// measurements than [`AmbiguityOptions::min_hold_pairs`] only the flags change. With
+/// [`GlonassAmbiguity::FixAndHold`] the hold then moves a part of the fractions of the phase
+/// biases into the channel biases, also when the filter step failed: see [`move_fractions`].
 pub(super) fn hold(
     options: &RtkOptions,
     states: &mut States,
@@ -557,6 +568,42 @@ pub(super) fn hold(
         Ok(()) => RtkEvent::AmbiguitiesHeld { count },
         Err(_) => RtkEvent::FilterError,
     });
+    if ambiguity.glonass == GlonassAmbiguity::FixAndHold {
+        move_fractions(options, states, tracks);
+    }
+}
+
+/// For each frequency the channel biases of GLONASS against the first usable GLONASS
+/// satellite, then those of SBAS against the first usable satellite of GPS and SBAS; the
+/// satellites are in the order of their numbers. Usable: valid in the last pass of the
+/// double differences and a lock count of 0 or more.
+fn move_fractions(options: &RtkOptions, states: &mut States, tracks: &mut Tracks) {
+    let gain = options.ambiguity.hold_gain;
+    for group in [GLONASS_GROUP, GPS_GROUP] {
+        for f in 0..state_frequencies(options) {
+            let mut reference = None;
+            for (&satellite, track) in tracks.iter_mut() {
+                if system_group(satellite.system()) != group || !track.valid[f] || track.lock[f] < 0
+                {
+                    continue;
+                }
+                let key = StateKey::Bias(f, satellite);
+                let Some(first) = reference else {
+                    reference = Some(key);
+                    continue;
+                };
+                // GPS satellites have no channel bias
+                if group == GPS_GROUP && satellite.system() != System::Sbas {
+                    continue;
+                }
+                let difference = states.value(key) - states.value(first);
+                // the part of the fraction: the nearest integer, halves up, stays
+                let moved = gain * (difference - math::floor(difference + 0.5));
+                states.set_value(key, states.value(key) - moved);
+                track.channel_bias[f] += moved;
+            }
+        }
+    }
 }
 
 /// The track of a satellite of the search.

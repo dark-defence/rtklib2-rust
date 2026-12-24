@@ -607,6 +607,56 @@ fn too_few_pairs_change_the_flags_only() {
     assert_eq!(parts.flags(&[gps(1), gps(2)]), [HELD, HELD]);
 }
 
+/// A hold in the GLONASS mode fix-and-hold with fixed biases equal to the float ones, so
+/// the filter step moves nothing. Against the reference the other satellite of GLONASS and
+/// the SBAS satellite have the fraction 0.3 of a cycle, of which the gain 0.01 moves 0.003
+/// cycles from the phase bias to the channel bias. The second GPS satellite, the references
+/// and a satellite that is not valid or has a negative lock count do not move. No C check:
+/// no stored run has SBAS satellites.
+#[test]
+fn a_hold_moves_a_part_of_the_fraction_into_the_channel_bias() {
+    let sbas = Satellite::new(System::Sbas, 129).unwrap();
+    let biases = [
+        (gps(1), 10.0),
+        (gps(2), 7.3),
+        (sbas, 12.3),
+        (glonass(1), 4.0),
+        (glonass(2), 6.3),
+        (glonass(3), 8.3),
+        (glonass(4), 9.3),
+    ];
+    for mode in [GlonassAmbiguity::FixAndHold, GlonassAmbiguity::On] {
+        let mut parts = held_parts(&biases);
+        parts.options.ambiguity.glonass = mode;
+        parts.track(glonass(3)).valid[0] = false;
+        parts.track(glonass(4)).lock[0] = -1;
+        parts.hold(&[]);
+        let learns = mode == GlonassAmbiguity::FixAndHold;
+        for (satellite, bias) in biases {
+            let moves = learns && (satellite == sbas || satellite == glonass(2));
+            let moved = if moves { 0.003 } else { 0.0 };
+            let what = format!("{mode:?} {satellite:?}");
+            assert!(
+                (parts.bias(satellite) - (bias - moved)).abs() < 1e-12,
+                "{what}"
+            );
+            let channel = parts.track(satellite).channel_bias[0];
+            assert!((channel - moved).abs() < 1e-12, "{what}: {channel}");
+        }
+    }
+}
+
+/// A fraction of a difference above 2^31 cycles has a defined value: at 1e10 + 0.25 the
+/// nearest integer is 1e10, so the gain 0.01 moves 0.0025 cycles.
+#[test]
+fn a_hold_rounds_a_large_difference() {
+    let mut parts = held_parts(&[(glonass(1), 1.0), (glonass(2), 1e10 + 1.25)]);
+    parts.options.ambiguity.glonass = GlonassAmbiguity::FixAndHold;
+    parts.hold(&[]);
+    let channel = parts.track(glonass(2)).channel_bias[0];
+    assert!((channel - 0.0025).abs() < 1e-6, "{channel}");
+}
+
 /// Made-up circular GPS orbits and ranges of one time, GPS L1, those of the example of the
 /// module documentation of `rtklib2_core::rtk`, with integer ambiguities: an engine with
 /// the static mode fixes each epoch.
