@@ -494,8 +494,8 @@ struct Dot<'a> {
 /// The dots of a view: the first one of each cell and colour. They come from the top
 /// one down, so the one that lies on top stays. A dot without a name takes the one of
 /// the next lower dot of its cell. While there are over [`DOTS_MAX`], a cell is
-/// doubled, up to the largest one. Then a cell has one dot for all colours, so the number of dots ends at the limit
-/// whatever the file says.
+/// doubled, up to the largest one. Then a cell has one dot for all colours, so the
+/// number of dots ends at the limit whatever the file says.
 struct Cells<'a> {
     size: f32,
     /// The largest side of a cell, from [`largest_cell`].
