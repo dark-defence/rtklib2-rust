@@ -559,9 +559,6 @@ impl Drop for Receivers {
 
 #[cfg(test)]
 mod tests {
-    //! An assert message that starts with an id names its check; search the id in this
-    //! file to find the check.
-
     use std::path::PathBuf;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -673,7 +670,7 @@ mod tests {
     }
 
     #[test]
-    fn r1_the_data_of_one_receiver_do_not_reach_another() {
+    fn the_data_of_one_receiver_do_not_reach_another() {
         let now = Instant::now();
         let (mut receivers, a, b) = two();
         let mut alone = Receivers::new();
@@ -729,7 +726,7 @@ mod tests {
     }
 
     #[test]
-    fn r2_each_command_goes_to_the_connection_of_its_own_receiver() {
+    fn each_command_goes_to_the_connection_of_its_own_receiver() {
         let (mut receivers, a, b) = two();
         let (of_a, _events_a) = connect(entry(&mut receivers, a));
         let (of_b, _events_b) = connect(entry(&mut receivers, b));
@@ -767,7 +764,7 @@ mod tests {
     }
 
     #[test]
-    fn r3_a_report_reaches_only_the_receiver_that_asked() {
+    fn a_report_reaches_only_the_receiver_that_asked() {
         let (mut receivers, a, b) = two();
         let mut tags = Vec::new();
         let ends = [a, b].map(|id| {
@@ -794,7 +791,7 @@ mod tests {
     // A third entry is selected, so that what goes to the selected one instead of its
     // own receiver is seen.
     #[test]
-    fn r4_the_end_of_one_receiver_leaves_the_other_as_it_is() {
+    fn the_end_of_one_receiver_leaves_the_other_as_it_is() {
         let (mut receivers, a, b) = two();
         receivers.selected = receivers.add();
         let (_of_b, events_b) = connect(entry(&mut receivers, b));
@@ -839,7 +836,7 @@ mod tests {
     }
 
     #[test]
-    fn r5_a_full_channel_of_one_receiver_does_not_hold_back_another() {
+    fn a_full_channel_of_one_receiver_does_not_hold_back_another() {
         let now = Instant::now();
         let (mut receivers, a, b) = two();
         let (_of_a, events_a) = connect(entry(&mut receivers, a));
@@ -870,7 +867,7 @@ mod tests {
     // Both threads are gone: the poll of the second one comes after the end of the
     // first one.
     #[test]
-    fn r4_one_poll_takes_every_receiver_also_after_one_has_ended() {
+    fn one_poll_takes_every_receiver_also_after_one_has_ended() {
         let (mut receivers, a, b) = two();
         // The senders of the events are dropped here.
         drop(connect(entry(&mut receivers, a)).1);
@@ -994,7 +991,7 @@ mod tests {
     }
 
     #[test]
-    fn r6_an_id_is_never_used_again() {
+    fn an_id_is_never_used_again() {
         let (mut receivers, a, b) = two();
         assert_eq!(entry(&mut receivers, b).name(), "Receiver 2");
         let point = TrackPoint::new(None, [6_378_137.0, 0.0, 0.0], SolutionKind::Single);
@@ -1015,7 +1012,7 @@ mod tests {
     }
 
     #[test]
-    fn r7_a_receiver_without_a_connection_sends_nothing() {
+    fn a_receiver_without_a_connection_sends_nothing() {
         let mut receivers = Receivers::new();
         let one = receivers.selected_mut();
         let status = one.model.status.clone();

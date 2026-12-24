@@ -391,9 +391,6 @@ pub(crate) fn report_status(what: &str, report: &RequestReport) -> String {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    //! An assert message that starts with an id names its check; search the id in this
-    //! file to find the check.
-
     use super::*;
     use crate::app::tag_requests;
     use crate::app::{DeviceOptions, connect_read_keys, request_after_event, startup_requests};
@@ -445,7 +442,7 @@ pub(crate) mod tests {
 
     // Times come from outside, so that a recording can keep its own times.
     #[test]
-    fn r8_the_model_reads_no_clock() {
+    fn the_model_reads_no_clock() {
         let source = include_str!("model.rs");
         let (product, _) = source
             .split_once("\npub(crate) mod tests {")
