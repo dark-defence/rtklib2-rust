@@ -275,7 +275,17 @@ impl LiveNavigation {
         self.finish(result)
     }
 
-    /// Replace the Klobuchar values. Coefficient units follow [`Klobuchar`].
+    /// The store works and every coefficient is finite; else the store stops.
+    fn accept_klobuchar(&mut self, values: &Klobuchar) -> Result<(), LiveNavigationError> {
+        self.check()?;
+        let mut coefficients = values.alpha.iter().chain(&values.beta);
+        if !coefficients.all(|value| value.is_finite()) {
+            return self.finish(Err(LiveNavigationError::InvalidKlobuchar));
+        }
+        Ok(())
+    }
+
+    /// Replace the Klobuchar values of GPS. Coefficient units follow [`Klobuchar`].
     ///
     /// # Errors
     ///
@@ -283,16 +293,20 @@ impl LiveNavigation {
     /// old values retained. Every error stops the store. A stopped store returns its
     /// original error.
     pub fn set_klobuchar(&mut self, values: Klobuchar) -> Result<(), LiveNavigationError> {
-        self.check()?;
-        if !values
-            .alpha
-            .iter()
-            .chain(&values.beta)
-            .all(|value| value.is_finite())
-        {
-            return self.finish(Err(LiveNavigationError::InvalidKlobuchar));
-        }
+        self.accept_klobuchar(&values)?;
         self.navigation.klobuchar = Some(values);
+        Ok(())
+    }
+
+    /// Replace the Klobuchar values of QZSS
+    /// ([`Navigation::qzss_klobuchar`]). Coefficient units follow [`Klobuchar`].
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Self::set_klobuchar`].
+    pub fn set_qzss_klobuchar(&mut self, values: Klobuchar) -> Result<(), LiveNavigationError> {
+        self.accept_klobuchar(&values)?;
+        self.navigation.set_qzss_klobuchar(Some(values));
         Ok(())
     }
 

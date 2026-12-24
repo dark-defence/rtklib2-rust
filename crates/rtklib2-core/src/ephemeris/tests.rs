@@ -1721,6 +1721,40 @@ fn merge_takes_the_klobuchar_parameters_of_the_last_file_that_has_them() {
     assert_eq!(merged(None, None), None);
 }
 
+/// The parameters of QZSS follow the rule of those of GPS, apart from them: the last file
+/// that has them wins, a file without them leaves them, and stores that differ only in them
+/// are not equal.
+#[test]
+fn merge_takes_the_qzss_parameters_of_the_last_file_that_has_them() {
+    let gps = Klobuchar::DEFAULT;
+    let first = Klobuchar {
+        alpha: [1.0e-8, 2.0e-8, 3.0e-8, 4.0e-8],
+        beta: [1.0e5, 2.0e5, 3.0e5, 4.0e5],
+    };
+    let second = Klobuchar {
+        alpha: [5.0e-8, 6.0e-8, 7.0e-8, 8.0e-8],
+        beta: [5.0e5, 6.0e5, 7.0e5, 8.0e5],
+    };
+    let store = |qzss: Option<Klobuchar>| {
+        let mut nav = Navigation::new(Vec::new(), Some(gps));
+        nav.set_qzss_klobuchar(qzss);
+        nav
+    };
+    let merged = |own: Option<Klobuchar>, other: Option<Klobuchar>| {
+        let mut nav = store(own);
+        nav.merge(store(other));
+        assert_eq!(nav.klobuchar(), Some(&gps));
+        nav.qzss_klobuchar().copied()
+    };
+    assert_eq!(merged(Some(first), Some(second)), Some(second));
+    assert_eq!(merged(Some(first), None), Some(first));
+    assert_eq!(merged(None, Some(second)), Some(second));
+    assert_eq!(merged(None, None), None);
+    assert_eq!(store(Some(first)), store(Some(first)));
+    assert_ne!(store(Some(first)), store(Some(second)));
+    assert_ne!(store(Some(first)), store(None));
+}
+
 /// Source: RTKLIB-EX source, read: the group delay is the one of the first
 /// record of the satellite in the sorted list, not of the record that the selection chose.
 /// G05 has two records (TGD 1e-8 s with the earlier `ttr`, 2e-8 s with the later
