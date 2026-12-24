@@ -83,8 +83,8 @@ The desktop program `rtklib2-gui` shows and records the data of a u-blox receive
 </tr>
 <tr>
 <td width="420" valign="top">
-<img src="https://raw.githubusercontent.com/dark-defence/rtklib2-rust/b8d26c207e941244176d5069f1d0e176ec01f16e/guide/images/gui-configuration.png" width="420" alt="Receiver settings in the layers RAM, BBR, Flash and Default"><br>
-<b>Configuration.</b> Settings in each memory layer.
+<img src="https://raw.githubusercontent.com/dark-defence/rtklib2-rust/b8d26c207e941244176d5069f1d0e176ec01f16e/guide/images/gui-configuration.png" width="420" alt="Receiver settings with plain names"><br>
+<b>Configuration.</b> Settings with plain names.
 </td>
 <td width="420" valign="top">
 <img src="https://raw.githubusercontent.com/dark-defence/rtklib2-rust/b8d26c207e941244176d5069f1d0e176ec01f16e/guide/images/gui-rtklib2.png" width="420" alt="Position of rtklib2 next to the position of the receiver"><br>

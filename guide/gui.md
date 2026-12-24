@@ -66,11 +66,24 @@ Even when both boxes are clear and the switch is off, a connection sends a poll 
 version message MON-VER to the receiver. The program does not promise a passive
 connection.
 
-The view **Configuration** is different: you choose what it writes. **Write changes**
-always writes RAM. The box **also write BBR** adds the BBR layer. The box **also write
-Flash (asks first)** adds Flash, and the program asks for a confirmation before it
-writes. The view has also actions for back to defaults and for resets, and each of them
-opens a confirmation dialog. If the receiver gives no data after **Restart**, also after
+The view **Configuration** is different: you choose what it writes. It shows the
+settings with plain names. **?** opens the long text of a setting, its value in each
+memory of the receiver and its u-blox name. When you open the view after a connect, it
+reads the settings by itself; **Read again** reads them once more.
+
+A change does nothing until you press **Write**. The list **Keep** says how long the
+receiver keeps the values:
+
+- **Until power off** writes RAM only.
+- **With backup battery** writes RAM and BBR.
+- **For good** writes RAM, BBR and Flash. If the receiver does not show its BBR values,
+  it writes RAM and Flash, and the dialog says so.
+
+The list is back on **Until power off** after each press. The program asks for a
+confirmation before it writes for good and before it changes the receiver type, also
+until power off. The menu **Restart and reset** restarts the receiver or deletes the
+kept settings; each entry opens a confirmation dialog.
+If the receiver gives no data after **Restart**, also after
 a new connection, take its USB cable out and put it back.
 
 In the ready programs of 0.1.0 and 0.1.1, this view shows the layer values of four rows
@@ -332,7 +345,7 @@ shows **Fix and sky**, and opening a file shows **Plots** unless **Map** is show
 
 - **Fix and sky**, **Signals**, **Dashboard**, **Device** and **Messages** show what the
   receiver sends.
-- **Configuration** reads and changes the configuration of the receiver.
+- **Configuration** shows the settings of the receiver with plain names and changes them.
 - **rtklib2** shows a live single point solution that the library computes from the raw
   messages, next to the NAV-PVT solution of the receiver. It compares the two. It does
   no RTK.
