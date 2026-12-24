@@ -2,8 +2,12 @@
 //! The expected numbers are computed from the text of the stored files with 50-digit
 //! arithmetic.
 
+use std::sync::Arc;
+
 use super::*;
 use crate::open::tests::opened;
+use crate::solution_file::LocalPoint;
+use crate::track::SolutionKind;
 
 /// Metres. Half of the last printed digit, and the steps of `f64` near 6.4e6 m.
 const TOLERANCE_M: f64 = 1e-6;
@@ -177,4 +181,25 @@ fn e6_vectors_from_a_base_station_have_a_difference_among_themselves_only() {
     assert!(got.values.iter().flatten().all(|&v| v == 0.0));
     assert!(of("pos_form_enu_nobase", "pos_form_llh").is_none());
     assert!(of("pos_form_llh", "pos_form_enu_nobase").is_none());
+}
+
+#[test]
+fn vectors_from_a_base_station_are_first_minus_second() {
+    let input = |vectors: &[[f64; 3]]| {
+        let points = vectors.iter().enumerate().map(|(i, &vector)| LocalPoint {
+            time: Time::from_gps_week(1316, 518_400.0 + i as f64).expect("a time"),
+            vector,
+            kind: SolutionKind::Fix,
+        });
+        Input {
+            source: Source::FromBase(Arc::new(points.collect())),
+            base: None,
+        }
+    };
+    let first = input(&[[10.0, 20.0, 3.0], [11.0, 21.0, 4.0]]);
+    let second = input(&[[7.0, 25.0, 1.0], [7.5, 24.0, 1.5]]);
+    let got = difference(&first, &second, &Progress::default()).expect("a difference");
+    assert!(got.vectors);
+    assert!(near(pair(&got, 0), [3.0, -5.0, 2.0]));
+    assert!(near(pair(&got, 1), [3.5, -3.0, 2.5]));
 }
