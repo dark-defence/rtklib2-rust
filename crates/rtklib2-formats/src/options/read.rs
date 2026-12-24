@@ -1,3 +1,5 @@
+// Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu. BSD 2-Clause license, see LICENSE.
+
 //! The reader of an option file and its notes.
 
 use super::table::TABLE;
@@ -102,7 +104,9 @@ impl fmt::Display for OptionNote {
 /// Reads an option file. Each read starts from [`OptionSet::default`], so a key that the
 /// file does not hold has its default value.
 ///
-/// The notes are in the order of the lines.
+/// The notes are in the order of the lines. Their number has no limit, and a file of
+/// short odd lines needs many times its size in memory: limit the reader of a file from
+/// an unknown source, for example with [`std::io::Read::take`].
 ///
 /// # Errors
 ///

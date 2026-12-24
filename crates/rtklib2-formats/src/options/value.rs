@@ -1,3 +1,5 @@
+// Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu. BSD 2-Clause license, see LICENSE.
+
 //! The value of a key from the bytes of an option file, and the text of a number.
 
 use super::read::{before_comment, cut_end};

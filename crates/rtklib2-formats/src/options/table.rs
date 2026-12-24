@@ -1,3 +1,5 @@
+// Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu. BSD 2-Clause license, see LICENSE.
+
 //! The table of the option file: the name, the kind, the default and the comment text
 //! of each of the 128 keys, in the order of the file.
 
