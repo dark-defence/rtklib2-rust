@@ -9,7 +9,7 @@ use super::names::open_places;
 use super::*;
 use crate::config_model::Group;
 use crate::layers::Source as ListSource;
-use crate::panels::connection::Action;
+use crate::panels::connection::{Action, ConnectionPanel};
 use crate::receivers::{PortSystem, RECEIVERS_MAX, ReceiverId};
 use crate::session::{Request, RequestOutcome, RequestReport, SessionHandle};
 
@@ -831,4 +831,65 @@ fn a_long_name_is_cut_before_the_state_and_the_menu() {
         "hover"
     );
     drop(ends);
+}
+
+/// A window with two connections, the second receiver selected and no command waiting.
+fn two_connected() -> (App, [Ends; 2]) {
+    let mut app = with_receivers(2);
+    let first_ends = connect(&mut app, "/dev/a");
+    app.receivers.select(ids(&app)[1]);
+    let second_ends = connect(&mut app, "/dev/b");
+    map_frame(&mut app, Vec::new());
+    while first_ends.0.try_recv().is_ok() {}
+    while second_ends.0.try_recv().is_ok() {}
+    (app, [first_ends, second_ends])
+}
+
+#[test]
+fn the_port_list_names_the_receiver_that_has_a_port() {
+    let mut app = with_receivers(2);
+    app.connection = ConnectionPanel::offline(&["/dev/ttyACM0"]);
+    let _ends = connect(&mut app, "/dev/ttyACM0");
+    app.receivers.rename(ids(&app)[0], "Rover");
+    app.receivers.select(ids(&app)[1]);
+    map_frame(&mut app, Vec::new());
+    map_frame(&mut app, Vec::new());
+    let at = place_of(&mut app, "(pick a port)");
+    click(&mut app, at);
+    map_frame(&mut app, Vec::new());
+    assert!(says(&mut app, "/dev/ttyACM0 (Rover)"));
+}
+
+#[test]
+fn the_buttons_of_the_connection_act_on_the_selected_receiver() {
+    let (mut app, [of_first, of_second]) = two_connected();
+    let sent = |ends: &Ends| ends.0.try_iter().collect::<Vec<_>>();
+    press(&mut app, "Record");
+    assert!(matches!(sent(&of_second)[..], [Command::StartRecording(_)]));
+    app.entry_mut().model.recording = Some("kept.ubx".into());
+    map_frame(&mut app, Vec::new());
+    press(&mut app, "Stop recording");
+    assert!(matches!(sent(&of_second)[..], [Command::StopRecording]));
+    press(&mut app, "Disconnect");
+    assert!(matches!(sent(&of_second)[..], [Command::Disconnect]));
+    assert!(sent(&of_first).is_empty());
+}
+
+#[test]
+fn the_box_of_rtklib2_of_another_receiver_starts_its_calculation() {
+    let (mut app, [of_first, of_second]) = two_connected();
+    // The row of the first receiver is the one higher up; its box is left of the name.
+    let rows = texts_of(&mut app, SCREEN).into_iter();
+    let row = rows.filter(|(text, _)| text == "Processed");
+    let row = row
+        .map(|(_, rect)| rect.center().y)
+        .fold(f32::MAX, f32::min);
+    let at = egui::pos2(spoken(&mut app, "Show Processed").x, row);
+    click(&mut app, at);
+    map_frame(&mut app, Vec::new());
+    let sent: Vec<Command> = of_first.0.try_iter().collect();
+    let outputs = |command: &Command| matches!(command, Command::Queue(_, Request::MessagesOn(_)));
+    let started = |command: &Command| matches!(command, Command::StartSpp(_));
+    assert!(sent.iter().any(outputs) && sent.iter().any(started));
+    assert!(of_second.0.try_recv().is_err());
 }
