@@ -86,6 +86,39 @@ the right headers.
 3. Choose **Record** to save the bytes that the program receives. Choose **Stop
    recording** to close the file.
 
+## Several receivers
+
+The block **Receivers** at the top of the left panel lists the receivers. There is always
+one, **Receiver 1**. **Add** makes the next one, up to eight. It is selected, not connected,
+and takes the boxes **rtklib2 SPP** and **Weight by signal strength** of the one that was
+selected before. Click a receiver to select it; double-click it to see it on the map. The
+selected one has a filled background.
+
+The menu **...** of a receiver renames it, shows it on the map, copies the latitude and
+longitude of its newest position, moves it up or down, and removes it. **Rename** turns the
+name into a field: Enter or a click elsewhere takes the new name, Escape keeps the old
+one. A name has at most 24 characters. A name that another receiver has gets a number, such
+as **Rover (2)**. A connected receiver cannot be removed: disconnect it first. The last
+one stays. Removing a receiver drops its tracks and its data; its recorded files stay.
+
+Each receiver keeps its own port, baud rate, record file and data. **Connect** and
+**Record** work on the selected one. One port serves one receiver: the program refuses a
+port that another receiver uses, and the list of ports shows who has it. A receiver that
+lost its connection says why under its name until its next **Connect**.
+
+With two receivers or more, the views **Fix and sky**, **Signals**, **Dashboard**,
+**Device**, **Configuration**, **Messages** and **rtklib2** start with the line
+**Receiver** that names the one shown and lets you choose another. The status bar and the
+dialogs of **Configuration** name the receiver too. **Map**, **Plots** and **Start** are
+for all of them. The map shows each receiver with its own name and at most two tracks:
+**Raw**, the position that the receiver reports, and **Processed**, the position that
+rtklib2 computes from its measurements. **Go to receiver** and **Follow** take the selected
+receiver. The order of the list is the order on the map: the first lies on top.
+
+The names live until the program ends.
+
+Tested with made-up connections and one receiver.
+
 ## Open solution files
 
 The program reads the solution files (`.pos`) that rtklib2 and RTKLIB write. There are
@@ -196,8 +229,8 @@ when the pointer leaves, also when you change the tab.
 
 ## Layers
 
-The left panel lists the open files and the two positions of the receiver under
-**Layers**. A file row has a box that shows or hides its track, its mark and colour, the
+The left panel lists the two positions of each receiver under it, in the block
+**Receivers**, and the open files under **Layers**. A file row has a box that shows or hides its track, its mark and colour, the
 kinds of its solutions and a menu to change its look, to move it, to go to its track or to
 remove it. A double click on the row goes to its track. A file is added with the first
 mark and colour that no other row has, and after six rows grey.
@@ -222,10 +255,10 @@ next connection.
 The rows are there from **Connect**, before the first position. A double click on a row
 goes to its track. The menu of a row goes to the track while it is shown, copies the
 latitude and longitude of its newest point to the clipboard, changes its colour and mark,
-and moves it up or down. The first track lies on top.
+and moves it up or down within its receiver. The first track lies on top.
 
-The line over the two rows says **Receiver** and, at the right, where the position that the
-receiver reports stands. A position is in one of these states; when several fit, the first
+The line over the two rows has the name of the receiver and, at the right, where the
+position that the receiver reports stands. A position is in one of these states; when several fit, the first
 one counts:
 
 | State | Means |
@@ -279,7 +312,7 @@ the whole Earth to a width of half a metre.
 
 | Button | Key | Does |
 | --- | --- | --- |
-| **Go to receiver** | F | shows the newest position of the receiver, at most 500 m wide: **Raw** when its box is on, else **Processed** |
+| **Go to receiver** | F | shows the newest position of the selected receiver, at most 500 m wide: **Raw** when its box is on, else **Processed** |
 | **Follow** | | stays with that position while it moves |
 | **Show all** | A | shows all tracks, also those of files |
 | **Satellites** | | shows the Earth and all satellites of the receiver |
@@ -327,11 +360,11 @@ Close to the ground there may be no closer picture. A grid in metres then takes 
 place, as it does for the built-in map below a width of about 100 km. The scale bar is
 true in the middle of the view.
 
-The receiver and each file is a thing on the map with a name: **Receiver**, or the name of
-the file. The newest position of the receiver carries the name, and its state in words when
-it is not **live**: **Receiver, no fix**. When the newest points of **Raw** and
-**Processed** are far apart on the screen, each has its own name, **Receiver, raw** and
-**Receiver, processed**. From far, where the tracks of a thing are too small to see, a ring
+Each receiver and each file is a thing on the map with a name: the name of the receiver,
+or of the file. The newest position of a receiver carries the name, and its state in words
+when it is not **live**: **Receiver 1, no fix**. When the newest points of **Raw** and
+**Processed** are far apart on the screen, each has its own name, **Receiver 1, raw** and
+**Receiver 1, processed**. From far, where the tracks of a thing are too small to see, a ring
 with the name stands at its place. Things that are near each other share one ring, which
 lists up to four names, or three and **+ n more** for the rest. Names do not cover each
 other, the scale bar or the line of the sources. A name that has no room beside its point
