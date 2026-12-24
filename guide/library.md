@@ -167,8 +167,19 @@ A fixed solution can be wrong: the ratio test is no proof that the integers are 
 
 GLONASS satellites are searched by default, `GlonassAmbiguity::On`. Then no bias between
 the GLONASS channels is estimated, so this is right only when both receivers have the same
-bias, as two receivers of one type mostly have. With `GlonassAmbiguity::FixAndHold` and
-`AmbiguityMode::FixAndHold`, GLONASS enters the search after the first hold, and each hold
+bias, as two receivers of one type mostly have. Two modes are for receivers of different
+types.
+
+With `GlonassAmbiguity::AutoCalibration` the filter estimates one bias between the channels
+for each of the first two frequencies, and `Rtk::states` shows it (`glonass_bias`, m for
+each step of the channel number). It runs also without the integer search. With the default
+start variance (`options.ambiguity.glonass_bias_variance`, 1e-9 m^2) the bias moves by less
+than 0.001 m in one hour, while real receivers of different types differ by several
+millimetres. So set the start value (`glonass_bias`) and a start variance that lets it
+move. With a very large start variance the code measurements pull the bias far off, and no
+epoch is fixed.
+
+With `GlonassAmbiguity::FixAndHold` and `AmbiguityMode::FixAndHold`, GLONASS enters the search after the first hold, and each hold
 moves a part (`options.ambiguity.hold_gain`, default 0.01) of the fraction of the GLONASS
 and SBAS phase biases into channel biases of the first two GLONASS frequencies and of SBAS.
 `GlonassAmbiguity::Off` leaves GLONASS float.
@@ -464,8 +475,6 @@ below; the methods that give options list them.
 - `pos1-soltype`: the combined solutions. `rtk_options` also lists `backward`, because
   the engine alone runs forward; `post_options` runs backward.
 - `out-solstatic` `single` in a static run.
-- With GLONASS `pos2-gloarmode` `autocal`. To run such a file, set
-  `pos2-gloarmode` to `on`. The results then differ from those of RTKLIB-EX.
 - Antenna types and antenna offsets (`ant1-` and `ant2-`).
 - A base position that comes from a single point solution, a position file, the RINEX
   header or RTCM (`ant2-postype`).

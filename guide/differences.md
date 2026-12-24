@@ -31,13 +31,11 @@ version agrees on those targets.
 ## What this version does not have
 
 - No combined processing (one result from a forward and a backward run), no moving base.
-- RTK has the integer modes continuous, instantaneous and `fix-and-hold`. It does not
-  have the GLONASS mode `autocal` of RTKLIB-EX, and with the ionosphere-free
-  combination it stays float.
+- With the ionosphere-free combination RTK stays float.
 - No PPP and no positioning with precise products. The engines apply no antenna
   corrections.
-- RTK has no earth tide correction. It learns a channel bias of GLONASS and SBAS only
-  at a hold of fixed integers, with the GLONASS mode `fix-and-hold`. Its
+- RTK has no earth tide correction. It learns a channel bias of single GLONASS and SBAS
+  satellites only at a hold of fixed integers, with the GLONASS mode `fix-and-hold`. Its
   ionosphere options are off, ionosphere-free combination and estimate only.
 - The single point solution uses the broadcast ionosphere model with the values of GPS
   or QZSS, the broadcast ephemeris and the Saastamoinen troposphere, with no other
@@ -47,8 +45,9 @@ version agrees on those targets.
   `out-outopt`; a program can give its own lines.
 - The solution status file is written for RTK runs only: it has no lines of single point
   positioning or PPP, and there is no reader of it. It also has no receiver bias lines
-  (`$HWBIAS`): RTKLIB writes them only with `pos2-gloarmode=autocal`, an estimate of the
-  GLONASS receiver bias that the engine does not have. So a single point run has no status
+  (`$HWBIAS`), which RTKLIB writes with `pos2-gloarmode=autocal`: the engine estimates
+  the GLONASS receiver bias (`RtkStates::glonass_bias`), the writer does not write it. It
+  writes 0 as the channel bias of each satellite. So a single point run has no status
   file, also when an option file asks for one with `out-outstat`, and the lists of
   unsupported option values do not name the key.
 - No post-processing program like `rnx2rtkp`: the caller reads the files and calls
