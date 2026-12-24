@@ -449,6 +449,18 @@ fn draw_failed(ui: &mut egui::Ui, name: &str, message: &str) -> Option<Click> {
     click
 }
 
+#[cfg(all(test, debug_assertions))]
+impl RinexWindow {
+    /// A window whose thread does `work` in place of making files.
+    pub(crate) fn with_work(
+        work: impl Fn(&Plan, &Progress) -> Result<Made, Failure> + Send + Sync + 'static,
+    ) -> RinexWindow {
+        let mut window = RinexWindow::default();
+        window.work = Arc::new(work);
+        window
+    }
+}
+
 // The drawing tests take the lock of the context of egui; see the module of the drawing
 // tests of the application for why they need debug assertions.
 #[cfg(all(test, debug_assertions))]
