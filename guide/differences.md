@@ -53,10 +53,10 @@ version agrees on those targets.
   unsupported option values do not name the key.
 - The command `rtklib2 rnx2rtkp` does not do every run of the program `rnx2rtkp`: it
   refuses the values named in this list that the engines cannot do, a base position from
-  the data, a solution status file, NMEA output, receiver names (`--rover`, `--base`),
-  key words in names, wildcards (`*`) in input names and the trace file (`-x`). It writes
-  no events file (see the [command guide](rnx2rtkp.md)). A single point run is always
-  forward, as in RTKLIB-EX.
+  the data in a relative run, a solution status file, NMEA output, receiver names
+  (`--rover`, `--base`), key words in names, wildcards (`*`) in input names and the trace
+  file (`-x`). It writes no events file (see the [command guide](rnx2rtkp.md)). A single
+  point run is always forward, as in RTKLIB-EX.
 - An option file is read whole, but not every value of it works: the engines and the
   position writer cannot do some (see [option values that are not
   supported](library.md#option-values-that-are-not-supported)).
