@@ -138,7 +138,7 @@ fn the_views_of_a_moment_hold_its_values_and_the_words_of_a_moment() {
     );
     let text = shown(&mut app, HIGH).0;
     assert!(text.contains("Recording: the values are those at the shown time"));
-    // The first moment has no epoch of rtklib2 yet, though the recording has them.
+    // The first moment has no epoch of rtklib2, though the recording has them.
     app.view = View::Rtklib2;
     app.cursor.keep(epochs[0] - 1.0);
     settle(&mut app);

@@ -44,7 +44,7 @@ pub(crate) fn spacing(len: u64) -> u64 {
 pub(crate) struct State {
     pub(crate) stretch: Stretch,
     pub(crate) intake: Intake,
-    /// A frame that was cut from the bytes and is not part of the data yet.
+    /// A frame that was cut from the bytes and is not part of the data.
     pub(crate) held: Option<Frame>,
 }
 
