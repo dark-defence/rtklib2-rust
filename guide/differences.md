@@ -30,7 +30,7 @@ version agrees on those targets.
 
 ## What this version does not have
 
-- No backward or combined processing, no moving base.
+- No combined processing (one result from a forward and a backward run), no moving base.
 - RTK searches the integer ambiguities anew in each epoch (modes continuous and
   instantaneous). It does not hold them for later epochs (RTKLIB-EX mode `fix-and-hold`,
   its default), and with the ionosphere-free combination it stays float.
@@ -42,9 +42,9 @@ version agrees on those targets.
   Doppler error option is fixed at its default value.
 - The position writer has no velocity columns, no limit of the standard deviation, no
   NMEA sentences and no heights above the geoid.
-- No post-processing program like `rnx2rtkp`: the caller reads the files, pairs each
-  rover epoch with a base epoch and calls the engines (see the
-  [library guide](library.md)).
+- No post-processing program like `rnx2rtkp`: the caller reads the files and calls
+  `rtklib2::post::process`, which pairs the epochs and runs the engines forward or
+  backward (see the [library guide](library.md)).
 - No SBAS correction service and no SBAS log reader. SBAS type 9 broadcast records give
   SBAS satellite positions only.
 - No RINEX 4, no RTCM 2 conversion, no general receiver format support, and no decoding

@@ -79,6 +79,8 @@
 //!   switched on. Options: the ionosphere (off, estimated, or the ionosphere-free
 //!   combination), the troposphere (model, estimated, with gradients), the slip checks,
 //!   a known baseline length and the time interpolation of the base.
+//! - Run the single point or the relative engine over all epochs of a rover and a base
+//!   that are in memory, forward or backward ([`post::process`]).
 //! - Write the positions as a `.pos` file in the format of RTKLIB: latitude and longitude
 //!   in degrees or in degrees, minutes and seconds, XYZ, or a baseline, with GPST, UTC or
 //!   JST times, without the velocity columns ([`pos::PosWriter`], [`pos::PosOptions`]).
@@ -119,8 +121,8 @@
 //! (known difference KD-RK18 of [`rtk`]), the expected text is that of RTKLIB-EX with
 //! this one function changed. NavIC follows the rules of the C program, but no stored
 //! data set checks it. The module [`rtk`] names the known differences of the RTK
-//! engine from C. The RTK engine does not hold fixed integers and has no backward or
-//! combined run, no moving base and no antenna models. Nine stored runs with the
+//! engine from C. The RTK engine does not hold fixed integers and has no combined run,
+//! no moving base and no antenna models. Nine stored runs with the
 //! integer search are compared too: on macOS ARM64 in release all their 951 solution
 //! lines must equal the C text, and on every target each search of eight runs has the
 //! satellite pairs, integers and verdict of the C trace. Results can differ in the
@@ -252,7 +254,7 @@
 
 pub use rtklib2_core::Error as CoreError;
 pub use rtklib2_core::{
-    atmos, consts, coord, ephemeris, geometry, lambda, obs, rtk, sat, signal, spp, time,
+    atmos, consts, coord, ephemeris, geometry, lambda, obs, post, rtk, sat, signal, spp, time,
 };
 pub use rtklib2_formats::Error as FormatsError;
 pub use rtklib2_formats::{
