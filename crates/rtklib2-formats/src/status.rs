@@ -41,8 +41,9 @@
 //! `slip` has bit 0 for a cycle slip and bit 1 for a half cycle that is not resolved.
 //! `lock` counts epochs and can be negative; `outage`, `slips` and `rejects` are counts.
 //! The phase bias and its variance are in cycles and cycles^2 (m and m^2 with the
-//! ionosphere-free combination). The channel bias is written as 0, also when a hold of
-//! fixed integers has moved it in the engine (GLONASS mode fix-and-hold).
+//! ionosphere-free combination). The channel bias (cycles) is
+//! [`rtklib2_core::rtk::FrequencyStatus::channel_bias`]: it is 0 unless a hold of fixed
+//! integers has moved it in the engine (GLONASS mode fix-and-hold).
 //!
 //! An epoch of single point positioning has the lines `$POS`, `$VELACC`, `$CLK` and `$SAT`.
 //! `$POS` holds the position of the solution, and its three fields of the fixed states are
@@ -370,6 +371,8 @@ struct SatelliteRow {
     rejects: u32,
     /// Phase bias (cycles; m with the ionosphere-free combination) and its variance.
     bias: [Option<f64>; 2],
+    /// Inter-channel bias of the satellite (cycles).
+    channel_bias: Option<f64>,
 }
 
 /// The row of frequency `frequency` (from 1) of a satellite.
@@ -398,6 +401,7 @@ fn satellite_row(
         slips: status.slip_count,
         rejects: status.reject_count,
         bias: [status.bias, status.bias_variance],
+        channel_bias: status.channel_bias,
     }
 }
 
@@ -418,11 +422,11 @@ fn single_row(entry: &SppSatellite) -> SatelliteRow {
         slips: 0,
         rejects: 0,
         bias: [None, None],
+        channel_bias: None,
     }
 }
 
-/// The line `$SAT`. The last field is the inter-channel bias of the satellite, which
-/// this writer writes as 0.
+/// The line `$SAT`. The last field is the inter-channel bias of the satellite.
 fn satellite_line(text: &mut String, week: i64, tow: f64, row: &SatelliteRow) {
     let SatelliteRow {
         satellite,
@@ -441,7 +445,7 @@ fn satellite_line(text: &mut String, week: i64, tow: f64, row: &SatelliteRow) {
     let snr = row.snr.unwrap_or(0.0);
     let [bias, variance] = row.bias.map(|value| value.unwrap_or(0.0));
     let valid = u8::from(valid);
-    let channel_bias = 0.0;
+    let channel_bias = row.channel_bias.unwrap_or(0.0);
     let _ = writeln!(
         text,
         "$SAT,{week},{tow:.3},{satellite},{frequency},{azimuth:.1},{elevation:.1},\

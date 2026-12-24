@@ -103,6 +103,7 @@ fn row(name: &str, frequency: usize) -> SatelliteRow {
         slips: 7,
         rejects: u32::MAX,
         bias: [Some(-12.346), Some(0.000_001_4)],
+        channel_bias: Some(-0.123_456),
     }
 }
 
@@ -117,7 +118,7 @@ fn a_satellite_line_has_the_formats_of_c() {
     assert_eq!(
         line_of(&row("R14", 2)),
         "$SAT,2442,172800.000,R14,2,5.7,28.6,-0.1234,0.0021,1,44,2,3,-5,2,7,4294967295,\
-         -12.35,0.000001,0.00000\n"
+         -12.35,0.000001,-0.12346\n"
     );
 }
 
@@ -135,6 +136,7 @@ fn a_satellite_line_without_values_prints_zeros() {
         slips: 0,
         rejects: 0,
         bias: [None; 2],
+        channel_bias: None,
         ..row("G05", 1)
     };
     assert_eq!(
@@ -171,7 +173,7 @@ fn an_epoch_above_32768_bytes_is_written_whole() {
     }
     assert_eq!(text.lines().count(), 400);
     assert!(text.len() > 32_768, "{}", text.len());
-    assert!(text.ends_with("0.00000\n"));
+    assert!(text.ends_with("-0.12346\n"));
 }
 
 /// A sink that counts its `write_all` calls, keeps the text and fails the first call.
