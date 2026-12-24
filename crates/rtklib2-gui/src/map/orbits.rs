@@ -82,6 +82,21 @@ const DOT_RADIUS: f32 = 0.75;
 const DOT_SPACING: f32 = 6.5;
 const DOT_OPACITY: f32 = 0.6;
 
+/// The radius and the width of the ring around the chosen satellite (points).
+pub(crate) const RING_RADIUS: f32 = 11.0;
+const RING_WIDTH: f32 = 2.0;
+
+/// The widths of the path of the chosen satellite: of its line, and the radius of its
+/// dots (points).
+const CHOSEN_PATH_WIDTH: f32 = 3.0;
+const CHOSEN_DOT_RADIUS: f32 = 1.5;
+
+/// The signal line of the chosen satellite is this many times as wide.
+const CHOSEN_LINE_FACTOR: f32 = 1.25;
+
+/// A satellite is hit by the pointer within this distance of its mark (points).
+const HIT_REACH: f32 = 12.0;
+
 /// One satellite as the globe draws it.
 pub(crate) struct Object {
     /// The id that stands beside the mark.
@@ -94,6 +109,8 @@ pub(crate) struct Object {
     /// Where it was and where it goes, when the paths are shown and its place is from
     /// orbit data.
     pub(crate) path: Option<Path>,
+    /// The user chose it.
+    pub(crate) chosen: bool,
 }
 
 /// The colours of the layer.
@@ -101,6 +118,8 @@ pub(crate) struct Object {
 pub(crate) struct Colours {
     /// Of the lines and of the mark of the receiver.
     pub(crate) ink: Color32,
+    /// Of the chosen satellite.
+    pub(crate) bright: Color32,
     /// Of the space behind the globe: the edges of the marks.
     pub(crate) sky: Color32,
     /// The newest data are old: marks and lines are grey.
@@ -221,6 +240,30 @@ pub(crate) fn notice(projection: &Projection, objects: &[Object]) -> Option<&'st
     (none_drawn && objects.iter().any(beside)).then_some(OUTSIDE_TEXT)
 }
 
+/// The colour of what marks out the chosen satellite, grey when stale.
+fn bright(colours: Colours) -> Color32 {
+    if colours.stale {
+        STALE_COLOR
+    } else {
+        colours.bright
+    }
+}
+
+/// The satellite whose mark is nearest to `pos`, within [`HIT_REACH`]. Of two marks as
+/// near, the one that lies on top.
+pub(crate) fn hit<'a>(
+    projection: &Projection,
+    objects: &'a [Object],
+    pos: Pos2,
+) -> Option<&'a Object> {
+    let near = objects.iter().rev().filter_map(|object| {
+        let (at, _) = mark_at(projection, object)?;
+        let away = at.distance(pos);
+        (away <= HIT_REACH).then_some((away, object))
+    });
+    near.min_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, one)| one)
+}
+
 /// The marks of `objects`, in their order, and the box of each.
 pub(crate) fn marks(
     projection: &Projection,
@@ -237,8 +280,13 @@ pub(crate) fn marks(
         let sky = colours.sky.gamma_multiply(strength);
         let used = object.entry.used;
         shapes.extend(mark_shapes(object.system, at, used, colour, sky));
-        let side = Vec2::splat(2.0 * (MARK_RADIUS + MARK_EDGE));
-        boxes.push(Rect::from_center_size(at, side));
+        let mut reach = MARK_RADIUS + MARK_EDGE;
+        if object.chosen {
+            let stroke = Stroke::new(RING_WIDTH, bright(colours).gamma_multiply(strength));
+            shapes.push(Shape::circle_stroke(at, RING_RADIUS, stroke));
+            reach = RING_RADIUS + RING_WIDTH / 2.0;
+        }
+        boxes.push(Rect::from_center_size(at, Vec2::splat(2.0 * reach)));
     }
     (shapes, boxes)
 }
@@ -263,7 +311,12 @@ pub(crate) fn ids(
         let colour = text.gamma_multiply(strength);
         let galley = painter.layout_no_wrap(object.label.clone(), font, colour);
         let size = galley.size() + Vec2::splat(2.0 * PLATE_MARGIN);
-        let keep = MARK_RADIUS + MARK_EDGE + labels::GAP;
+        let reach = if object.chosen {
+            RING_RADIUS + RING_WIDTH / 2.0
+        } else {
+            MARK_RADIUS + MARK_EDGE
+        };
+        let keep = reach + labels::GAP;
         let Some(place) = beside(projection.rect(), taken, at, keep, size) else {
             continue;
         };
@@ -299,8 +352,13 @@ pub(crate) fn signal_lines(
         } else {
             colours.ink
         };
-        let colour = colour.gamma_multiply(LINE_OPACITIES[step] * strength);
-        let stroke = Stroke::new(LINE_WIDTHS[step], colour);
+        let mut colour = colour.gamma_multiply(LINE_OPACITIES[step] * strength);
+        let mut width = LINE_WIDTHS[step];
+        if object.chosen {
+            colour = bright(colours).gamma_multiply(strength);
+            width *= CHOSEN_LINE_FACTOR;
+        }
+        let stroke = Stroke::new(width, colour);
         for piece in pieces(projection, &[from, object.place]) {
             all.push(if object.entry.used {
                 Shape::line(piece, stroke)
@@ -355,19 +413,27 @@ pub(crate) fn paths(projection: &Projection, objects: &[Object], colours: Colour
         let Some(PathLines { past, ahead }) = path_lines(object).filter(|_| strength > 0.0) else {
             continue;
         };
-        let colour = if colours.stale {
+        let mut colour = if colours.stale {
             STALE_COLOR
         } else {
             system_color(object.system)
         };
+        let (mut width, mut radius) = (PAST_WIDTH, DOT_RADIUS);
+        if object.chosen {
+            colour = bright(colours);
+            (width, radius) = (CHOSEN_PATH_WIDTH, CHOSEN_DOT_RADIUS);
+        }
+        // The chosen path is not faint.
+        let opacity_of = |opacity: f32| if object.chosen { 1.0 } else { opacity };
         for (part, opacity) in past.iter().zip(PAST_OPACITIES).rev() {
-            let stroke = Stroke::new(PAST_WIDTH, colour.gamma_multiply(opacity * strength));
+            let faded = colour.gamma_multiply(opacity_of(opacity) * strength);
+            let stroke = Stroke::new(width, faded);
             let pieces = pieces(projection, part).into_iter();
             all.extend(pieces.map(|piece| Shape::line(piece, stroke)));
         }
-        let colour = colour.gamma_multiply(DOT_OPACITY * strength);
+        let colour = colour.gamma_multiply(opacity_of(DOT_OPACITY) * strength);
         for piece in pieces(projection, &ahead) {
-            all.extend(Shape::dotted_line(&piece, colour, DOT_SPACING, DOT_RADIUS));
+            all.extend(Shape::dotted_line(&piece, colour, DOT_SPACING, radius));
         }
     }
     Shape::Vec(all)

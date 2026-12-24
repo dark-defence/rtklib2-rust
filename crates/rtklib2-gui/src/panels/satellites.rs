@@ -4,6 +4,7 @@
 //! Privacy rule. The satellites and their angles give away roughly where the receiver
 //! is: what is kept here are counts only.
 
+use std::fmt;
 use std::time::Instant;
 
 use eframe::egui;
@@ -15,7 +16,7 @@ use crate::map::orbits::{self, LINE_OPACITIES, LINE_STEPS_DBHZ, LINE_WIDTHS, Obj
 use crate::map::projection::Projection;
 use crate::message::{Latest, STALE_LIMIT};
 use crate::panels::{STALE_COLOR, satellite_label, system_color, system_name, system_of};
-use crate::satellites::{Entry, Place, PlaceFrom, Satellites, entries};
+use crate::satellites::{Entry, Place, PlaceFrom, SatelliteKey, Satellites, entries};
 use crate::track::TrackStore;
 
 /// The systems of the key, in their order; `None` is any other one.
@@ -42,6 +43,65 @@ const RING_RADIUS: f32 = 4.0;
 /// What the pointer on the row says.
 const ROW_HOVER: &str = "Used by the receiver, of all satellites with a signal.";
 
+/// The colour of the chosen satellite on a dark and on a light background.
+pub(crate) fn chosen_colour(dark: bool) -> egui::Color32 {
+    if dark {
+        egui::Color32::from_rgb(0x7f, 0xd0, 0xff)
+    } else {
+        egui::Color32::from_rgb(0x00, 0x73, 0xad)
+    }
+}
+
+/// The satellite that the user chose in one of the views, one for the whole program.
+/// Its `Debug` text does not tell which one.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Choice(Option<SatelliteKey>);
+
+impl fmt::Debug for Choice {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let what = if self.0.is_some() { "set" } else { "none" };
+        write!(f, "Choice({what})")
+    }
+}
+
+impl Choice {
+    pub(crate) fn holds(self, key: SatelliteKey) -> bool {
+        self.0 == Some(key)
+    }
+
+    pub(crate) fn set(&mut self, key: SatelliteKey) {
+        self.0 = Some(key);
+    }
+
+    /// A click: chooses `key`, or nothing when it was chosen.
+    pub(crate) fn toggle(&mut self, key: SatelliteKey) {
+        self.0 = (!self.holds(key)).then_some(key);
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.0 = None;
+    }
+}
+
+/// Marks the chosen satellite among `objects` and moves it to the end: it is then drawn
+/// last and gets its id first.
+pub(crate) fn mark_chosen(objects: &mut [Object], choice: Choice) {
+    for object in objects.iter_mut() {
+        object.chosen = choice.holds(object.entry.key);
+    }
+    objects.sort_by_key(|object| object.chosen);
+}
+
+/// What the pointer on a satellite of the map says.
+pub(crate) fn hover_text(object: &Object) -> String {
+    let unused = if object.entry.used { "" } else { ", not used" };
+    let mut text = format!("{}, {} dB-Hz{unused}", object.label, object.entry.cno_dbhz);
+    if let Some((azimuth, elevation)) = object.entry.angles {
+        text += &format!("\nelevation {elevation} deg, azimuth {azimuth} deg");
+    }
+    text
+}
+
 /// The layer of the view Map, one for the whole program.
 #[derive(Debug)]
 pub(crate) struct SatelliteView {
@@ -51,6 +111,7 @@ pub(crate) struct SatelliteView {
     pub(crate) lines: bool,
     /// The paths are drawn.
     pub(crate) paths: bool,
+    pub(crate) chosen: Choice,
     /// What the last frame of the view Map counted; `None` while another view is open,
     /// the box is off, the eye is too near or no satellite is seen.
     pub(crate) counts: Option<Counts>,
@@ -62,6 +123,7 @@ impl Default for SatelliteView {
             shown: true,
             lines: true,
             paths: true,
+            chosen: Choice::default(),
             counts: None,
         }
     }
@@ -204,6 +266,7 @@ pub(crate) fn objects(placed: &[(Entry, Option<Place>)]) -> Vec<Object> {
                 from: place.from,
                 entry: *one,
                 path: None,
+                chosen: false,
             })
         })
         .collect();

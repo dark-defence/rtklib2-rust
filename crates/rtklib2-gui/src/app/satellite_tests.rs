@@ -1077,6 +1077,7 @@ fn x3_a_path_ends_where_the_record_ends() {
         from: place.from,
         entry,
         path: Some(path),
+        chosen: false,
     };
     let lines = orbits::path_lines(&object).expect("x3");
     let parts: Vec<usize> = lines.past.iter().map(Vec::len).collect();

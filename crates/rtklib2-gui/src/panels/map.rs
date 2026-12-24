@@ -24,7 +24,7 @@ use crate::map::source::Source;
 use crate::map::thin::{Kept as KeptTrack, Limits, Thinned};
 use crate::map::tiles;
 use crate::map::world::{self, Ball, Block, Chain, Piece, World};
-use crate::panels::satellites::{self, Counts, Sky};
+use crate::panels::satellites::{self, Choice, Counts, Sky, chosen_colour};
 use crate::panels::{STALE_COLOR, distance_text, place_text};
 use crate::position::{PositionState, RECEIVER_NAME};
 use crate::track::TrackOrigin;
@@ -660,7 +660,16 @@ impl MapView {
             self.moves.follow = false;
             camera.turn_by(buttons.turn * rect.size(), rect);
         }
+        // A click is judged on the view that the user saw.
+        let clicked = response.clicked().then(|| response.interact_pointer_pos());
+        let mut on_satellite = false;
+        if let (Some(pos), Some(sky)) = (clicked.flatten(), sky.as_mut()) {
+            let seen = Projection::new(before, rect);
+            let again = response.double_clicked();
+            on_satellite = choose_at(&seen, &objects, &mut sky.view.chosen, pos, again);
+        }
         if response.double_clicked()
+            && !on_satellite
             && let Some(pos) = response.interact_pointer_pos()
         {
             camera = self.double_click(camera, rect, pos, tracks.shown, around);
@@ -719,6 +728,10 @@ impl MapView {
         if let Some(layer) = &layer {
             layer.draw_lines(&painter, &projection);
         }
+        let hovered = layer.as_ref().and_then(|layer| {
+            let pos = response.hover_pos().filter(|_| !response.dragged())?;
+            orbits::hit(&projection, &layer.objects, pos)
+        });
         let marks = layer.is_none();
         let newest = self.draw_tracks(&painter, camera, &projection, tracks, dark, marks);
         let over_tracks = painter.add(egui::Shape::Noop);
@@ -745,7 +758,10 @@ impl MapView {
             taken.extend(built_in_source(&painter, &projection, ink));
             projection.rect().bottom() - MARGIN - LINE_HEIGHT - TEXT_GAP
         };
-        taken.extend(pointer_place(&painter, &response, &projection, above, ink));
+        // Over a satellite no place on the ground is told.
+        if hovered.is_none() {
+            taken.extend(pointer_place(&painter, &response, &projection, above, ink));
+        }
         // The names of things give way to the texts above, and the cities to all.
         if let Some(layer) = &layer {
             let shapes = layer.shapes(&painter, &projection, tracks.shown, &mut taken);
@@ -754,6 +770,13 @@ impl MapView {
         let used = names(&painter, &projection, tracks.shown, &newest, taken, dark);
         if !over_pictures && layer.is_none() {
             cities(&painter, &projection, &used, ink.colour);
+        }
+        if let Some(one) = hovered {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            let text = satellites::hover_text(one);
+            response.clone().on_hover_ui_at_pointer(|ui| {
+                ui.label(text);
+            });
         }
         if let Some(sky) = sky {
             let counted = sky.view.shown && orbits::in_range(&projection) && !placed.is_empty();
@@ -915,9 +938,11 @@ fn layer_of(
     }
     let colours = Colours {
         ink: Ink::new(dark, false).colour,
+        bright: chosen_colour(dark),
         sky: Palette::of(dark).space,
         stale: sky.is_stale(),
     };
+    satellites::mark_chosen(&mut objects, sky.view.chosen);
     if sky.view.paths {
         sky.add_paths(&mut objects);
     }
@@ -988,6 +1013,31 @@ impl Layer {
         }
         shapes
     }
+}
+
+/// A click on the map at `pos` while the satellites are drawn: on a satellite it
+/// chooses it or ends that, beside all of them it ends the choice. The second click of a
+/// double one (`again`) keeps it chosen. Returns whether a satellite was hit.
+fn choose_at(
+    projection: &Projection,
+    objects: &[Object],
+    choice: &mut Choice,
+    pos: egui::Pos2,
+    again: bool,
+) -> bool {
+    if !orbits::in_range(projection) || objects.is_empty() {
+        return false;
+    }
+    let Some(one) = orbits::hit(projection, objects, pos) else {
+        choice.clear();
+        return false;
+    };
+    if again {
+        choice.set(one.entry.key);
+    } else {
+        choice.toggle(one.entry.key);
+    }
+    true
 }
 
 /// Zooms by the wheel or a pinch, when the pointer is over the view: around the pointer,
