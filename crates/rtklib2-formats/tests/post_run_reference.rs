@@ -315,7 +315,8 @@ fn single_run_is_the_loop_over_the_single_point_solver() {
     }
 }
 
-/// The observer stops a run at its fifth epoch: the result holds the first five solutions.
+/// The observer stops a backward run at its tenth epoch: the result holds the solutions of
+/// these epochs, the tenth one too. The first epochs of this pass have no solution.
 #[test]
 fn a_stopped_run_holds_the_solutions_so_far() {
     let (run, direction) = read_post_case(&BACK_FLOAT);
@@ -324,9 +325,11 @@ fn a_stopped_run_holds_the_solutions_so_far() {
     options.direction = direction;
     let input = PostInput::relative(&run.rover, &run.base, run.base_position, &run.nav);
     let mut seen = Vec::new();
+    let mut solved = 0;
     let result = process(&input, &options, &mut |step| {
         seen.push((step.pass, step.index));
-        if seen.len() == 5 {
+        solved += usize::from(step.solution.is_ok());
+        if seen.len() == 10 {
             ControlFlow::Break(())
         } else {
             ControlFlow::Continue(())
@@ -334,10 +337,12 @@ fn a_stopped_run_holds_the_solutions_so_far() {
     })
     .expect("options");
     assert!(result.stopped);
-    assert_eq!(result.solutions, all[..5]);
+    assert!((1..10).contains(&solved), "{solved} solutions");
+    assert!(seen.len() == 10 && result.solutions.len() == solved);
+    assert_eq!(result.solutions, all[..solved]);
     let last = run.rover.len() - 1;
     assert_eq!(
         seen,
-        [0, 1, 2, 3, 4].map(|n| (PostPass::Backward, last - n))
+        [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map(|n| (PostPass::Backward, last - n))
     );
 }
