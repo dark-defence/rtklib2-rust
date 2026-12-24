@@ -455,9 +455,9 @@ fn rows_of_files_that_are_not_open_stop_and_remove() {
     assert_eq!(app.files.rows().count(), 0);
 }
 
-// The tabs stand in the window. The button of the files stands whole in it, in a low
-// window at latest after the wheel has moved the left panel, which gives room to the time
-// bar.
+// The tabs stand in the window. The button of the files stands whole in it,
+// in a low window at latest after the wheel has moved the left panel, which
+// gives room to the time bar.
 #[test]
 fn the_plots_and_the_tabs_fit_a_low_window() {
     for size in [SCREEN, egui::vec2(800.0, 500.0)] {

@@ -238,8 +238,10 @@ fn a_step_never_goes_against_its_direction() {
     }
 }
 
-// A kept time that no shown layer has becomes the nearest epoch of them, and without a
-// layer no time stays. A time that a layer has stays.
+// A kept time that no shown layer has
+// becomes the nearest epoch of them, and
+// without a layer no time stays. A time
+// that a layer has stays.
 #[test]
 fn a_time_that_no_layer_has_moves_to_the_nearest_epoch() {
     let (first, second) = (file(&[0.0, 1.0, 2.0]), file(&[10.0, 11.0]));

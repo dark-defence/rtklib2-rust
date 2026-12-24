@@ -2371,7 +2371,8 @@ fn scale_bar(
 }
 
 /// The lines at the top about the moment and the pictures of the map service, the
-/// notice of the satellites and the message of a built-in map that can not be read. Returns their boxes.
+/// notice of the satellites and the message of a built-in map that can not be read.
+/// Returns their boxes.
 fn top_texts(
     painter: &egui::Painter,
     projection: &Projection,
