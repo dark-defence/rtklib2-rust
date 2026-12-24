@@ -502,7 +502,7 @@ pub(super) fn draw_every_view(app: &mut App) -> Vec<(&'static str, Drawn)> {
         }
         drawn.push((title, last));
     }
-    assert!(app.entry().session.is_none(), "drawing opened a session");
+    assert!(!app.entry().has_session(), "drawing opened a session");
     assert_eq!(
         app.entry().model.status,
         status,
@@ -864,7 +864,7 @@ fn draw_spp(app: &mut App) -> Drawn {
     assert!(accesskit, "no AccessKit update");
     last.accesskit = accesskit;
     assert!(last.has("rtklib2 SPP"), "the switch is not drawn");
-    assert!(app.entry().session.is_none(), "drawing opened a session");
+    assert!(!app.entry().has_session(), "drawing opened a session");
     // The outbox cannot see an SPP request (it goes through `queue_automatic`, which does
     // nothing without a session); the guard against a step of the SPP switch is the
     // unchanged switch, checked below.
@@ -980,7 +980,7 @@ fn the_rtklib2_view_draws_a_mark_at_a_change_of_the_weight() {
     app.entry_mut().model.apply(spp_fix(at));
     app.entry_mut().model.apply(spp_solution(at, gps_store()));
     let steps = app.entry_mut().spp_switch.set_weight(false, true);
-    app.do_spp_steps(steps);
+    app.entry_mut().do_spp_steps(steps);
     let run = app.entry().model.spp.run().expect("a run");
     let later = Instant::now() + Duration::from_millis(1);
     app.entry_mut().model.apply(spp_fix(later));
@@ -1071,10 +1071,10 @@ fn the_rtklib2_view_draws_terminal_causes_and_the_off_on_restart() {
         assert!(!drawn.has("rtklib2 minus receiver"));
         assert!(!drawn.has("Solution"));
         let steps = app.entry_mut().spp_switch.set(false, true);
-        app.do_spp_steps(steps);
+        app.entry_mut().do_spp_steps(steps);
         assert!(draw_spp(&mut app).has("rtklib2 SPP is off."));
         let steps = app.entry_mut().spp_switch.set(true, true);
-        app.do_spp_steps(steps);
+        app.entry_mut().do_spp_steps(steps);
         assert!(draw_spp(&mut app).has("Waiting for RXM-RAWX"));
         assert_eq!(app.entry().model.spp.stopped(), None);
         assert!(app.entry().model.spp.newest().is_none());
@@ -1495,9 +1495,7 @@ fn the_map_draws_in_both_themes_from_far_to_near() {
             if width == 1_000_000.0 {
                 assert!(!drawn.has("Grid "), "{}", drawn.text);
             }
-            assert!(
-                app.entry().session.is_none() && app.entry_mut().model.take_outbox().is_empty()
-            );
+            assert!(!app.entry().has_session() && app.entry_mut().model.take_outbox().is_empty());
         }
     }
     let mut app = map_window(-10.0, -20.0, 20.0);
@@ -1870,9 +1868,7 @@ fn the_map_draws_tracks_near_and_far_in_both_themes() {
                 "{words:?}"
             );
             assert!(drawn.has("Show all") && drawn.accesskit);
-            assert!(
-                app.entry().session.is_none() && app.entry_mut().model.take_outbox().is_empty()
-            );
+            assert!(!app.entry().has_session() && app.entry_mut().model.take_outbox().is_empty());
         }
     }
     let mut app = map_with_two_tracks(17_000_000.0);
@@ -2508,7 +2504,7 @@ fn open_session() -> (App, std::sync::mpsc::Receiver<Command>) {
         .begin_connect("/dev/x", TagIssuer::default(), &[]);
     app.entry_mut().model.apply(Event::Opened);
     let (session, commands) = SessionHandle::without_thread();
-    app.entry_mut().session = Some(session);
+    app.entry_mut().set_session(session);
     (app, commands)
 }
 
@@ -2695,7 +2691,7 @@ fn the_box_and_the_menu_of_a_row_work() {
         camera.lat.abs() < 1e-6 && camera.lon.abs() < 1e-6,
         "{camera:?}"
     );
-    assert!(app.entry().session.is_none() && app.entry_mut().model.take_outbox().is_empty());
+    assert!(!app.entry().has_session() && app.entry_mut().model.take_outbox().is_empty());
 }
 
 // The place under the pointer is drawn and goes nowhere else. It touches no other text

@@ -698,7 +698,7 @@ fn picture_views_of_the_window() {
         assert!(!shot.text.contains(" yet"), "{name}: {}", shot.text);
         assert!(shot.text.contains(PORT), "{name}");
         assert!(
-            app.entry().session.is_none(),
+            !app.entry().has_session(),
             "{name}: drawing opened a session"
         );
         let image = if whole {
@@ -765,7 +765,7 @@ fn picture_map_views() {
             let shot = shoot(&state, &mut app, theme, TOUR_SCREEN, 1.0);
             assert!(!shot.text.contains(" yet"), "{name}: {}", shot.text);
             assert!(
-                app.entry().session.is_none(),
+                !app.entry().has_session(),
                 "{name}: drawing opened a session"
             );
             write(
@@ -1147,7 +1147,7 @@ fn picture_receiver_map() {
                 app.map.stay();
                 let shot = shoot(&state, &mut app, theme, screen, 1.0);
                 assert!(!shot.text.contains(" yet"), "{}", shot.text);
-                assert!(app.entry().session.is_none(), "drawing opened a session");
+                assert!(!app.entry().has_session(), "drawing opened a session");
                 let size = format!("{}x{}", screen.x, screen.y);
                 write(
                     &folder,
@@ -1189,7 +1189,7 @@ fn picture_difference_marks() {
             }
             let shot = shoot(&state, &mut app, theme, screen, 1.0);
             assert!(!shot.text.contains(" yet"), "{}", shot.text);
-            assert!(app.entry().session.is_none(), "drawing opened a session");
+            assert!(!app.entry().has_session(), "drawing opened a session");
             write(
                 &folder,
                 &format!("marks-{}x{}-{theme_name}.png", screen.x, screen.y),

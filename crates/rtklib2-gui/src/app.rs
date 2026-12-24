@@ -4,7 +4,6 @@
 //! draws from the state and sends commands. Neither of them blocks.
 
 use std::path::PathBuf;
-use std::sync::mpsc::TryRecvError;
 use std::time::{Duration, Instant};
 
 use eframe::egui;
@@ -14,7 +13,8 @@ use crate::compare::Reference;
 #[cfg(all(test, debug_assertions))]
 use crate::config_model::ConfigModel;
 use crate::layers::{LayerAction, LayerList, place_to_copy};
-use crate::live_spp::{SwitchStep, spp_outputs_request};
+#[cfg(all(test, debug_assertions))]
+use crate::live_spp::spp_outputs_request;
 use crate::map::ground::Ground;
 use crate::map::pictures::Pictures;
 use crate::message::{LiveData, version_text};
@@ -23,7 +23,7 @@ pub(crate) use crate::model::Model;
 #[cfg(all(test, debug_assertions))]
 use crate::model::STATUS_NOT_CONNECTED;
 use crate::open::Files;
-use crate::panels::config::{self, ConfigButton};
+use crate::panels::config;
 use crate::panels::connection::{Action, ConnectionPanel, ConnectionView};
 use crate::panels::dashboard::{self, START_REFERENCE};
 use crate::panels::left::{self, Asked, LeftPanel};
@@ -122,7 +122,7 @@ pub(crate) fn tag_requests(requests: Vec<Request>) -> (TagIssuer, Vec<(Tag, Requ
 /// events and the "since last" times move), or a value of the panels is not stale yet
 /// (it will turn grey). eframe paints only after input or `request_repaint`, so after a
 /// disconnect the last repaint comes when the last value has turned grey.
-fn wants_idle_repaint(has_session: bool, live: &LiveData, now: Instant) -> bool {
+pub(crate) fn wants_idle_repaint(has_session: bool, live: &LiveData, now: Instant) -> bool {
     has_session || live.any_fresh(now)
 }
 
@@ -276,10 +276,7 @@ impl App {
         ) {
             Ok(handle) => {
                 self.connected(&path, issuer, &startup);
-                let receiver = self.receivers.selected_mut();
-                receiver.session = Some(handle);
-                let steps = receiver.spp_switch.on_connect();
-                self.do_spp_steps(steps);
+                self.receivers.selected_mut().attach(handle);
             }
             Err(error) => {
                 self.receivers.selected_mut().model.status =
@@ -298,79 +295,16 @@ impl App {
         }
     }
 
-    fn send(&mut self, command: Command) {
-        let receiver = self.receivers.selected_mut();
-        if let Some(session) = &receiver.session
-            && !session.send(command)
-        {
-            receiver.model.status = "The connection thread has ended".to_owned();
-        }
-    }
-
-    /// Queues requests that the model made, in order.
-    fn queue_all(&mut self, requests: Vec<(Tag, Request)>) {
-        for (tag, request) in requests {
-            self.send(Command::Queue(tag, request));
-        }
-    }
-
-    /// Queues a request of the program itself (not of a user action) and notes what it
-    /// is for.
-    fn queue_automatic(&mut self, request: Request) {
-        let receiver = self.receivers.selected_mut();
-        if receiver.session.is_some() {
-            let tag = receiver.model.issue_tag();
-            receiver.model.note_request(tag, &request);
-            self.send(Command::Queue(tag, request));
-        }
-    }
-
-    /// Does the steps of the SPP switch. `RawOutputsOn` is the one request that the SPP
-    /// code makes (the RAM-only VALSET of the two message outputs).
-    fn do_spp_steps(&mut self, steps: Vec<SwitchStep>) {
-        for step in steps {
-            match step {
-                SwitchStep::Start(run) => {
-                    self.receivers.selected_mut().model.start_spp(run);
-                    self.send(Command::StartSpp(run));
-                }
-                SwitchStep::Stop => {
-                    self.receivers.selected_mut().model.spp.stop();
-                    self.send(Command::StopSpp);
-                }
-                SwitchStep::RawOutputsOn => self.queue_automatic(spp_outputs_request()),
-                SwitchStep::Change(run) => {
-                    let model = &mut self.receivers.selected_mut().model;
-                    model.change_spp(run, Instant::now());
-                    self.send(Command::ChangeSpp(run));
-                }
-            }
-        }
-    }
-
-    /// A button of the configuration screen that needs tags. The model builds the
-    /// requests; only these three buttons can, with the confirm of a dialog.
-    fn do_config_button(&mut self, button: ConfigButton) {
-        let receiver = self.receivers.selected_mut();
-        if receiver.session.is_none() {
-            return;
-        }
-        let model = &mut receiver.model;
-        let requests = match button {
-            ConfigButton::Read => model.config.press_read(&mut model.tags),
-            ConfigButton::Write => model.config.press_write(&mut model.tags),
-            ConfigButton::ConfirmOk => model.config.confirm_ok(&mut model.tags),
-        };
-        self.queue_all(requests);
-    }
-
     fn do_action(&mut self, action: Action) {
         match action {
             Action::Connect { path, baud_rate } => self.connect(path, baud_rate),
-            Action::Disconnect => self.send(Command::Disconnect),
-            Action::StartRecording(path) => self.send(Command::StartRecording(path)),
+            Action::Disconnect => self.receivers.selected_mut().send(Command::Disconnect),
+            Action::StartRecording(path) => {
+                let command = Command::StartRecording(path);
+                self.receivers.selected_mut().send(command);
+            }
             Action::StopRecording => {
-                self.send(Command::StopRecording);
+                self.receivers.selected_mut().send(Command::StopRecording);
                 self.connection.refresh_record_path();
             }
             Action::Invalid(text) => self.receivers.selected_mut().model.status = text,
@@ -400,45 +334,7 @@ impl App {
 
 impl eframe::App for App {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        let mut ended = false;
-        let mut events = Vec::new();
-        let mut thread_gone = false;
-        if let Some(session) = &self.receivers.selected().session {
-            loop {
-                match session.try_recv() {
-                    Ok(event) => events.push(event),
-                    Err(TryRecvError::Empty) => break,
-                    Err(TryRecvError::Disconnected) => {
-                        thread_gone = true;
-                        break;
-                    }
-                }
-            }
-        }
-        for event in events {
-            let automatic = request_after_event(&event, self.options);
-            ended |= self.receivers.selected_mut().model.apply(event);
-            if let Some(request) = automatic {
-                self.queue_automatic(request);
-            }
-            let follow_up = self.receivers.selected_mut().model.take_outbox();
-            self.queue_all(follow_up);
-        }
-        let receiver = self.receivers.selected_mut();
-        if thread_gone {
-            if receiver.model.connected {
-                receiver.model.thread_ended();
-            }
-            ended = true;
-        }
-        if ended {
-            receiver.model.mark_ended(Instant::now());
-            receiver.session = None;
-        }
-        let now = Instant::now();
-        if wants_idle_repaint(receiver.session.is_some(), &receiver.model.live, now)
-            || receiver.model.spp.any_fresh(now)
-        {
+        if self.receivers.poll(self.options, Instant::now()) {
             ctx.request_repaint_after(IDLE_REPAINT);
         }
         self.poll_files(ctx);
@@ -510,7 +406,7 @@ impl App {
                         tracks: &model.tracks,
                         layers: &mut self.layers,
                         files: &self.files,
-                        listed: receiver.session.is_some() || model.has_ended(),
+                        listed: receiver.has_session() || model.has_ended(),
                         calculating: receiver.spp_switch.is_on(),
                         spp: &model.spp,
                         ground: &mut self.ground,
@@ -525,9 +421,8 @@ impl App {
             }
             Some(LayerAction::StartCalculation) => {
                 let receiver = self.receivers.selected_mut();
-                let has_session = receiver.session.is_some();
-                let steps = receiver.spp_switch.set(true, has_session);
-                self.do_spp_steps(steps);
+                let steps = receiver.spp_switch.set(true, receiver.has_session());
+                receiver.do_spp_steps(steps);
             }
             // The place goes to the clipboard alone: not to the status text.
             Some(LayerAction::Copy(origin)) => {
@@ -641,16 +536,16 @@ impl App {
             self.do_action(action);
         }
         if let Some(button) = config_button {
-            self.do_config_button(button);
+            self.receivers.selected_mut().do_config_button(button);
         }
         if let Some(change) = spp_change {
             let receiver = self.receivers.selected_mut();
-            let has_session = receiver.session.is_some();
+            let has_session = receiver.has_session();
             let steps = match change {
                 SwitchChange::Run(on) => receiver.spp_switch.set(on, has_session),
                 SwitchChange::Weight(on) => receiver.spp_switch.set_weight(on, has_session),
             };
-            self.do_spp_steps(steps);
+            receiver.do_spp_steps(steps);
         }
     }
 }
@@ -702,7 +597,7 @@ mod tests {
         let mut app = App::offline();
         app.entry_mut().model = connected_model(Vec::new());
         let (session, commands) = SessionHandle::without_thread();
-        app.entry_mut().session = Some(session);
+        app.entry_mut().set_session(session);
         assert!(app.entry_mut().spp_switch.set(true, false).is_empty());
         let filled = |app: &mut App, differences: usize| {
             let run = app.entry().model.spp.run().expect("a run");
@@ -721,14 +616,14 @@ mod tests {
             assert_eq!(app.entry().model.spp.counts().paired, 1);
         };
         let steps = app.entry_mut().spp_switch.on_connect();
-        app.do_spp_steps(steps);
+        app.entry_mut().do_spp_steps(steps);
         filled(&mut app, 1);
         let status = app.entry().model.status.clone();
         // The commands of the start.
         assert!(commands.try_iter().count() > 0);
         let weighted = !app.entry().spp_switch.is_weighted();
         let steps = app.entry_mut().spp_switch.set_weight(weighted, true);
-        app.do_spp_steps(steps);
+        app.entry_mut().do_spp_steps(steps);
         let run = app.entry().model.spp.run().expect("a run");
         assert_eq!(run.is_weighted(), weighted);
         let sent: Vec<Command> = commands.try_iter().collect();
@@ -751,7 +646,7 @@ mod tests {
         filled(&mut app, 2);
         for on in [false, true] {
             let steps = app.entry_mut().spp_switch.set(on, true);
-            app.do_spp_steps(steps);
+            app.entry_mut().do_spp_steps(steps);
         }
         empty(&app, 0, &[]);
     }
