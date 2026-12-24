@@ -45,7 +45,8 @@ pub(crate) struct Part {
     pub(crate) crc: u32,
     pub(crate) size: u32,
     pub(crate) local_extra: usize,
-    pub(crate) extra: usize,
+    /// The extra field of the header of the directory.
+    pub(crate) extra: Vec<u8>,
 }
 
 pub(crate) fn stored(name: &'static str, text: &[u8]) -> Part {
@@ -57,7 +58,7 @@ pub(crate) fn stored(name: &'static str, text: &[u8]) -> Part {
         crc: crc(text),
         size: text.len() as u32,
         local_extra: 0,
-        extra: 0,
+        extra: Vec::new(),
     }
 }
 
@@ -101,10 +102,10 @@ pub(crate) fn archive(parts: &[Part], comment: &[u8]) -> Vec<u8> {
         put_long(&mut directory, &[0x0201_4b50]);
         put(&mut directory, &[20, 20, part.flags, part.method, 0, 0x21]);
         put_long(&mut directory, &sizes);
-        put(&mut directory, &[name, part.extra as u16, 0, 0, 0]);
+        put(&mut directory, &[name, part.extra.len() as u16, 0, 0, 0]);
         put_long(&mut directory, &[0, place]);
         directory.extend(part.name.bytes());
-        directory.extend(vec![0; part.extra]);
+        directory.extend(&part.extra);
     }
     let place = out.len() as u32;
     let size = directory.len() as u32;
@@ -253,7 +254,7 @@ fn side_files_of_macos_are_not_kml_files() {
 fn extra_fields_and_comments_do_not_move_the_text() {
     let part = Part {
         local_extra: 9,
-        extra: 5,
+        extra: vec![0; 5],
         ..stored("doc.kml", TEXT)
     };
     let mut fake = b"PK\x05\x06".to_vec();
@@ -491,4 +492,102 @@ fn the_first_bytes_say_what_a_file_holds() {
     ] {
         assert_eq!(content(head), kind, "{head:?}");
     }
+}
+
+/// The extra block of ZIP64 (4.5.3) and its header ID, 1.
+fn zip64(fields: &[u64]) -> Vec<u8> {
+    let mut block = Vec::new();
+    put(&mut block, &[1, 8 * fields.len() as u16]);
+    fields.iter().for_each(|n| block.extend(n.to_le_bytes()));
+    block
+}
+
+/// The places of the size, the packed size and the place in the archive of one entry.
+const MARKED_SIZE: usize = DIRECTORY + 24;
+const MARKED_PACKED: usize = DIRECTORY + 20;
+const MARKED_PLACE: usize = DIRECTORY + 42;
+
+/// The archive of [`TEXT`] stored, with `extra` and the fields at `marked` marked.
+fn marked(extra: Vec<u8>, marked: &[usize]) -> Vec<u8> {
+    let part = Part {
+        extra,
+        ..stored("doc.kml", TEXT)
+    };
+    let mut out = archive(&[part], b"");
+    for &at in marked {
+        out[at..at + 4].copy_from_slice(&u32::MAX.to_le_bytes());
+    }
+    out
+}
+
+#[test]
+fn marked_fields_have_their_values_in_the_extra_field() {
+    let size = TEXT.len() as u64;
+    // A block of another kind (`UT`, 0x5455) with 3 bytes.
+    let other = vec![0x55, 0x54, 3, 0, 1, 2, 3];
+    let both = [other, zip64(&[size, size])].concat();
+    for (extra, fields) in [
+        (zip64(&[size, size]), &[MARKED_SIZE, MARKED_PACKED][..]),
+        (both, &[MARKED_SIZE, MARKED_PACKED]),
+        (zip64(&[size]), &[MARKED_PACKED]),
+        (zip64(&[0]), &[MARKED_PLACE]),
+        (
+            zip64(&[size, size, 0]),
+            &[MARKED_SIZE, MARKED_PACKED, MARKED_PLACE],
+        ),
+    ] {
+        assert_eq!(
+            text_of(&marked(extra, fields)),
+            (TEXT.to_vec(), 0),
+            "{fields:?}"
+        );
+    }
+}
+
+#[test]
+fn a_marked_field_without_its_value_is_another_packing() {
+    let packing = "The KMZ file is packed in a way that the program cannot read.";
+    let fields = [MARKED_SIZE, MARKED_PACKED];
+    let size = TEXT.len() as u64;
+    let mut short = zip64(&[size, size]);
+    short.truncate(16);
+    short[2] = 12;
+    // A block that says more than the field holds.
+    let cut = zip64(&[size, size])[..12].to_vec();
+    for extra in [Vec::new(), short, cut, zip64(&[size])] {
+        assert_eq!(
+            refused(&marked(extra.clone(), &fields)),
+            packing,
+            "{extra:?}"
+        );
+    }
+}
+
+#[test]
+fn a_size_from_the_extra_field_is_checked_like_any_other() {
+    let too_large = marked(zip64(&[64_000_001]), &[MARKED_SIZE]);
+    let mut source = watched(too_large.clone());
+    let result = main_file(&mut source, TEXT_BYTES_MAX, &Progress::default());
+    assert_eq!(refusal(result), "The KML text is larger than 64 MB.");
+    // The tail, which is the whole short file, and the directory: no data.
+    assert_eq!(source.bytes_read, too_large.len() as u64 + 53 + 12);
+    for (extra, field) in [
+        (zip64(&[u64::MAX]), MARKED_PACKED),
+        (zip64(&[u64::MAX]), MARKED_PLACE),
+        (zip64(&[1_000]), MARKED_PLACE),
+    ] {
+        let damaged = "The KMZ file is damaged.";
+        assert_eq!(refused(&marked(extra, &[field])), damaged, "{field}");
+    }
+    let data = packed_text();
+    let part = Part {
+        extra: zip64(&[u64::MAX]),
+        data,
+        ..deflated()
+    };
+    let mut whole = archive(&[part], b"");
+    // The directory begins behind the data, 109 bytes from `DATA` on.
+    let at = DATA + 109 + 20;
+    whole[at..at + 4].copy_from_slice(&u32::MAX.to_le_bytes());
+    assert_eq!(refused(&whole), "The KMZ file is damaged.");
 }
