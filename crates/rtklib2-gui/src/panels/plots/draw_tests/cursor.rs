@@ -1,0 +1,193 @@
+//! The line of the cursor, its values and its marks, read from the painted frame. The
+//! pointer goes to the place of a time, which is taken from the ends of the strips: they
+//! run from the first time of the files to the last one.
+
+use super::super::Tab;
+use super::difference::differ;
+use super::view::{file_at, files_at, found, side_left};
+use super::*;
+
+/// Two files of 40 epochs one second apart, the second one 10 s later.
+fn two_starts() -> Files {
+    let epochs = |start: usize| -> Vec<(usize, u8)> {
+        (start..start + 40).map(|second| (second, 1)).collect()
+    };
+    files_at(&[("early", &epochs(0)), ("late", &epochs(10))])
+}
+
+/// Moves the pointer over the East plot to the time `at` of files that go from `first` to
+/// `last` (s), and draws until the view follows.
+fn point_at(
+    ctx: &egui::Context,
+    view: &mut PlotsView,
+    files: &[PlotFile<'_>],
+    at: f32,
+    [first, last]: [f32; 2],
+) -> Frame {
+    settled(ctx, view, files, true, SCREEN);
+    let [left, right] = view.edges();
+    let x = left + (at - first) / (last - first) * (right - left);
+    let moved = egui::Event::PointerMoved(egui::pos2(x, ON_A_PLOT.y));
+    frame(ctx, view, files, true, SCREEN, vec![moved]);
+    settled(ctx, view, files, true, SCREEN)
+}
+
+/// The time of the cursor, in s from the midnight of the files.
+fn moment(view: &PlotsView, files: &[PlotFile<'_>]) -> f64 {
+    view.cursor.at().expect("a moment") - files[0].file.series().midnight
+}
+
+/// The heights at which a vertical line of the colour of the cursor was painted.
+fn cursor_lines(frame: &Frame, color: Color32) -> Vec<f32> {
+    fn walk(shape: &Shape, color: Color32, out: &mut Vec<f32>) {
+        match shape {
+            Shape::LineSegment { points, stroke }
+                if points[0].x == points[1].x
+                    && points[0].x < side_left()
+                    && stroke.color == color =>
+            {
+                out.push(points[0].y.min(points[1].y));
+            }
+            Shape::Path(path)
+                if path.points.len() == 2
+                    && path.points[0].x == path.points[1].x
+                    && path.points[0].x < side_left() =>
+            {
+                if matches!(path.stroke.color, ColorMode::Solid(c) if c == color) {
+                    out.push(path.points[0].y.min(path.points[1].y));
+                }
+            }
+            Shape::Vec(shapes) => shapes.iter().for_each(|s| walk(s, color, out)),
+            _ => (),
+        }
+    }
+    let mut out = Vec::new();
+    frame
+        .shapes
+        .iter()
+        .for_each(|c| walk(&c.shape, color, &mut out));
+    out
+}
+
+/// The large marks with a rim in the ground plot.
+fn rims(frame: &Frame) -> usize {
+    fn walk(shape: &Shape, count: &mut usize) {
+        match shape {
+            Shape::Circle(circle) if circle.stroke.width == 1.5 => {
+                *count += usize::from(circle.center.x > side_left());
+            }
+            Shape::Vec(shapes) => shapes.iter().for_each(|s| walk(s, count)),
+            _ => (),
+        }
+    }
+    let mut count = 0;
+    frame.shapes.iter().for_each(|c| walk(&c.shape, &mut count));
+    count
+}
+
+#[test]
+fn k1_the_line_values_and_marks_stand_at_the_epochs_of_one_moment() {
+    let files = two_starts();
+    let all = plotted(&files);
+    let ctx = egui::Context::default();
+    let mut view = PlotsView::default();
+    let last = point_at(&ctx, &mut view, &all, 20.2, [0.0, 49.0]);
+    assert_eq!(moment(&view, &all), 20.0);
+    let color = ctx.global_style().visuals.weak_text_color();
+    assert_eq!(cursor_lines(&last, color).len(), 3);
+    // At 20 s the early file is at its epoch 20 and the late one at its epoch 10.
+    let [early, late] = [&all[0], &all[1]].map(|f| f.file.series());
+    for values in [
+        [early.east[20], late.east[10]],
+        [early.north[20], late.north[10]],
+        [early.up[20], late.up[10]],
+    ] {
+        for value in values {
+            let text = format!("{value:.3}");
+            assert!(
+                found(&last).iter().any(|(t, _)| *t == text),
+                "{text}: {}",
+                last.text
+            );
+        }
+    }
+    assert!(format!("{:.3}", late.north[10]) != format!("{:.3}", late.north[20]));
+    assert_eq!(rims(&last), 2);
+    for text in [
+        "2005-04-02 00:00:20.0 GPST",
+        "early.pos: fix",
+        "late.pos: fix",
+    ] {
+        assert!(last.text.contains(text), "{text}: {}", last.text);
+    }
+}
+
+#[test]
+fn k1_between_epochs_and_in_a_gap_the_moment_is_an_epoch() {
+    let epochs = [(0, 1), (30, 1), (60, 2), (660, 5), (690, 5)];
+    let files = file_at("gap", &epochs);
+    let all = plotted(&files);
+    let ctx = egui::Context::default();
+    let mut view = PlotsView::default();
+    // A little before and after the middle of two epochs, and in the long gap.
+    for (at, epoch) in [(43.0, 30.0), (47.0, 60.0), (300.0, 60.0), (450.0, 660.0)] {
+        let last = point_at(&ctx, &mut view, &all, at, [0.0, 690.0]);
+        assert_eq!(moment(&view, &all), epoch, "{at}");
+        let east = format!("{:.3}", all[0].file.series().east[0]);
+        assert!(
+            found(&last).iter().any(|(t, _)| *t == east),
+            "{}",
+            last.text
+        );
+    }
+}
+
+#[test]
+fn k2_the_moment_stays_and_the_values_go_with_their_file() {
+    let files = two_starts();
+    let all = plotted(&files);
+    let ctx = egui::Context::default();
+    let mut view = PlotsView::default();
+    point_at(&ctx, &mut view, &all, 45.0, [0.0, 49.0]);
+    assert_eq!(moment(&view, &all), 45.0);
+    let gone = vec![egui::Event::PointerGone];
+    frame(&ctx, &mut view, &all, true, SCREEN, gone);
+    let last = settled(&ctx, &mut view, &all, true, SCREEN);
+    assert_eq!(moment(&view, &all), 45.0);
+    assert!(last.text.contains("late.pos: fix"), "{}", last.text);
+    // Only the late file has this moment: without it there is no line.
+    let color = ctx.global_style().visuals.weak_text_color();
+    let last = settled(&ctx, &mut view, &all[..1], true, SCREEN);
+    assert!(cursor_lines(&last, color).is_empty());
+    assert!(
+        !last.text.contains("GPST  ") && !last.text.contains("00:00:45.0"),
+        "{}",
+        last.text
+    );
+    // Without the early file the late one keeps its values.
+    let last = settled(&ctx, &mut view, &all[1..], true, SCREEN);
+    assert!(last.text.contains("late.pos: fix") && !last.text.contains("early.pos"));
+    settled(&ctx, &mut view, &[], false, SCREEN);
+    assert!(view.cursor.at().is_none());
+}
+
+#[test]
+fn the_cursor_stands_in_the_other_tabs_at_the_same_moment() {
+    let files = two_starts();
+    let all = plotted(&files);
+    let ctx = egui::Context::default();
+    let mut view = PlotsView::default();
+    point_at(&ctx, &mut view, &all, 20.0, [0.0, 49.0]);
+    let color = ctx.global_style().visuals.weak_text_color();
+    let gone = vec![egui::Event::PointerGone];
+    frame(&ctx, &mut view, &all, true, SCREEN, gone);
+    view.tab = Tab::Values;
+    let last = settled(&ctx, &mut view, &all, true, SCREEN);
+    assert_eq!(cursor_lines(&last, color).len(), 3);
+    // Both files have 9 satellites in each line.
+    let nines = found(&last).iter().filter(|(t, _)| t == "9").count();
+    assert!(nines >= 2, "{}", last.text);
+    let last = differ(&ctx, &mut view, &all, SCREEN);
+    assert_eq!(cursor_lines(&last, color).len(), 3);
+    assert!(last.text.contains("00:00:20.0 GPST"), "{}", last.text);
+}

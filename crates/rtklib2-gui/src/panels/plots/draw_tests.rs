@@ -918,5 +918,6 @@ fn d3_a_typed_place_is_in_no_debug_text() {
     }
 }
 
+mod cursor;
 mod difference;
 mod view;
