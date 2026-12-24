@@ -140,8 +140,8 @@ fn the_views_of_a_recording_say_their_own_words() {
     has(
         &device,
         &[
-            "This recording holds no version message.",
-            "This recording holds no MON-RF.",
+            "No MON-VER in this recording. The program asks for it at Connect",
+            "No MON-RF in this recording",
         ],
     );
     app.view = View::Messages;

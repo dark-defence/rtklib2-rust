@@ -10,7 +10,7 @@ use rtklib2_formats::ubx::nav::{
     CarrierSolution, FixType, HpPosition, NavDop, NavHpPosLlh, NavPvt, UtcDate, UtcTime,
 };
 
-use super::{not_listed_text, value_label, yes_no};
+use super::{none_text, not_listed_text, value_label, yes_no};
 use crate::message::{Latest, LiveData};
 
 /// Decimals of the degrees of a high precision position: `lon` and `lat` have the unit
@@ -232,13 +232,13 @@ fn dop_text(dop: &NavDop) -> String {
 }
 
 /// Draws the fix panel. Values older than the stale limit are grey.
-pub(crate) fn show(ui: &mut egui::Ui, live: &LiveData, now: Instant) {
+pub(crate) fn show(ui: &mut egui::Ui, live: &LiveData, now: Instant, recording: bool) {
     ui.heading("Fix");
     let pvt = live.pvt.as_ref();
     let hp = live.hp_pos.as_ref();
     let dop = live.dop.as_ref();
     if pvt.is_none() && hp.is_none() && dop.is_none() {
-        ui.label(format!("No {} yet", NavPvt::NAME));
+        ui.label(none_text(NavPvt::NAME, recording));
         return;
     }
     let pvt_stale = pvt.is_some_and(|p| p.is_stale(now));

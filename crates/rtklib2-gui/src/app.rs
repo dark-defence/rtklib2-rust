@@ -683,6 +683,7 @@ impl App {
         let dark = self.ground.dark(ui.visuals().dark_mode);
         // The satellites of a recording are seen at its end.
         let (_, seen_at) = self.receivers.selected().times(now);
+        let recording = self.receivers.selected().recording().is_some();
         let (sources, selected) = self.receivers.for_map();
         let shown = self.layers.shown_all(&sources, &self.files, dark);
         let kml = self.layers.kml_shown(&self.files);
@@ -706,6 +707,7 @@ impl App {
             sat: selected.sat,
             receiver: receiver.and_then(|one| receiver_position(one.tracks)),
             now: seen_at,
+            recording,
         };
         if let Some((position, on)) = self.map.show(ui, tracks, map, Some(sky)) {
             for id in self.layers.set_all(position, on) {
@@ -735,17 +737,18 @@ impl App {
         match view {
             View::Receiver => {
                 ui.columns(2, |columns| {
-                    fix::show(&mut columns[0], live, now);
+                    fix::show(&mut columns[0], live, now, recording);
                     let chosen = &mut self.satellites.chosen;
-                    sky::show(&mut columns[1], live.sat.as_ref(), now, chosen);
+                    sky::show(&mut columns[1], live.sat.as_ref(), now, chosen, recording);
                 });
             }
             View::Signals => {
                 let chosen = &mut self.satellites.chosen;
-                signals::show(ui, live.sig.as_ref(), now, chosen);
+                signals::show(ui, live.sig.as_ref(), now, chosen, recording);
             }
             View::Dashboard => {
-                dashboard::show(ui, &model.history, &mut self.reference, view_time, now);
+                let reference = &mut self.reference;
+                dashboard::show(ui, &model.history, reference, view_time, now, recording);
             }
             View::Device => {
                 let ver = model.mon_ver.as_ref();

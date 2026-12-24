@@ -325,6 +325,8 @@ pub(crate) struct Sky<'a> {
     pub(crate) receiver: Option<[f64; 3]>,
     /// The time of this frame.
     pub(crate) now: Instant,
+    /// The satellites are those of a recording.
+    pub(crate) recording: bool,
 }
 
 impl Sky<'_> {
@@ -405,13 +407,14 @@ pub(crate) fn rows(
     view: &mut SatelliteView,
     sat: Option<&Latest<NavSat>>,
     calculating: bool,
+    recording: bool,
     now: Instant,
 ) {
     row(ui, view, sat, now);
     if view.shown
         && let Some(counts) = &view.counts
     {
-        key(ui, counts, calculating);
+        key(ui, counts, calculating, recording);
     }
 }
 
@@ -458,7 +461,9 @@ fn plain(ui: &mut egui::Ui, text: impl Into<egui::WidgetText>) {
 }
 
 /// What the marks and lines mean, and what is missing.
-fn key(ui: &mut egui::Ui, counts: &Counts, calculating: bool) {
+fn key(ui: &mut egui::Ui, counts: &Counts, calculating: bool, recording: bool) {
+    // No more orbit data comes from a recording.
+    let yet = if recording { "" } else { " yet" };
     ui.separator();
     for &(system, used, seen) in &counts.systems {
         ui.horizontal(|ui| {
@@ -491,7 +496,7 @@ fn key(ui: &mut egui::Ui, counts: &Counts, calculating: bool) {
     ui.weak(format!("Signal line: steps at {a}, {b}, {c} dB-Hz."));
     if counts.by_angles > 0 {
         ui.weak(format!(
-            "{} without orbit data yet: placed by receiver angles, no path.",
+            "{} without orbit data{yet}: placed by receiver angles, no path.",
             counts.by_angles
         ));
         if !calculating {
@@ -499,6 +504,6 @@ fn key(ui: &mut egui::Ui, counts: &Counts, calculating: bool) {
         }
     }
     if counts.unplaced > 0 {
-        ui.weak(format!("{} without a place yet.", counts.unplaced));
+        ui.weak(format!("{} without a place{yet}.", counts.unplaced));
     }
 }

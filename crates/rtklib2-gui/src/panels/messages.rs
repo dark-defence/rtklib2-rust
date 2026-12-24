@@ -5,7 +5,7 @@ use std::time::Instant;
 use eframe::egui;
 use rtklib2_formats::ubx::message_name;
 
-use super::{STALE_COLOR, value_label};
+use super::{STALE_COLOR, none_text, value_label};
 use crate::message::{MessageCounts, RATE_WINDOW};
 use crate::session::StreamStats;
 
@@ -48,7 +48,7 @@ pub(crate) fn show(
             ));
         }
         None => {
-            ui.label("No data yet");
+            ui.label(none_text("data", recording));
         }
     }
     ui.separator();

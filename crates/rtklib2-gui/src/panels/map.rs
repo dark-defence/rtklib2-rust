@@ -29,7 +29,7 @@ use crate::map::thin::{Kept as KeptTrack, Limits, Thinned};
 use crate::map::tiles;
 use crate::map::world::{self, Ball, Block, Chain, Piece, World};
 use crate::panels::satellites::{self, CardState, Choice, Counts, Sky, chosen_colour};
-use crate::panels::{STALE_COLOR, distance_text, keep_group, place_text};
+use crate::panels::{STALE_COLOR, distance_text, keep_group, none_text, place_text};
 use crate::position::PositionState;
 use crate::track::{SolutionKind, TrackOrigin};
 
@@ -437,6 +437,8 @@ struct Offer {
     back: bool,
     /// A satellite has a place.
     satellites: bool,
+    /// The selected receiver is a recording.
+    recording: bool,
     /// The buttons of the layer of the satellites, while it is on.
     layer: Option<Toggles>,
     all: Option<AllBoxes>,
@@ -526,7 +528,10 @@ fn buttons(ui: &mut egui::Ui, offer: &Offer, colouring: &mut Colouring) -> Butto
         let show_all = plain(ui, offer.any, "Show all", "Show all (A)");
         let response = ui
             .add_enabled(offer.satellites, egui::Button::new("Satellites"))
-            .on_disabled_hover_text("No satellite with a place yet.");
+            .on_disabled_hover_text(format!(
+                "{}.",
+                none_text("satellite with a place", offer.recording)
+            ));
         let satellites = response
             .on_hover_text("Shows the Earth and all satellites of the receiver.")
             .clicked();
@@ -712,6 +717,7 @@ impl MapView {
             .is_some_and(|(camera, kept)| orbits::in_range(&Projection::new(camera, kept.rect)));
         let offer = Offer {
             satellites: any,
+            recording: sky.as_ref().is_some_and(|sky| sky.recording),
             // They stand in the row by the box alone, so that the row does not change
             // with the range.
             layer: sky

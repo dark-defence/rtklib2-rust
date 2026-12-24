@@ -154,7 +154,8 @@ impl ReceiversPanel {
                 if id == selected {
                     let sat = one.model.live.sat.as_ref();
                     let (_, seen_at) = one.times(now);
-                    satellites::rows(ui, satellites, sat, calculating, seen_at);
+                    let recording = one.recording().is_some();
+                    satellites::rows(ui, satellites, sat, calculating, recording, seen_at);
                 }
             }
         }

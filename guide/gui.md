@@ -179,7 +179,8 @@ recording at a time and shows a bar with **Cancel** while it does; others wait. 
 and recordings together are at most eight.
 
 The views show the recording at its end. **Configuration** shows no settings for it: a
-recording has no receiver to write to. The entry has the rows **Raw** (the position that
+recording has no receiver to write to. The time axis of the plots in **Dashboard** and
+**rtklib2** reads **s before the end**. The entry has the rows **Raw** (the position that
 the receiver reported) and **Processed** (the position that rtklib2 computes when the
 file is read, with weight by signal strength on). A position with no point says **no
 position**. Processed needs raw measurements in the recording. To have them, turn on

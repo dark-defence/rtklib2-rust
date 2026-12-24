@@ -10,7 +10,7 @@ use rtklib2_formats::ubx::mon::{
     AntennaPower, AntennaStatus, JammingState, MonRf, MonVer, RfBlock, RfBlockId,
 };
 
-use super::{not_listed_text, value_label};
+use super::{none_text, not_listed_text, value_label};
 use crate::message::Latest;
 
 /// The largest value of the AGC monitor (`agcCnt`, UBX-22008968 R01, 3.14.9.1).
@@ -29,9 +29,9 @@ pub(crate) fn jamming_hover() -> String {
 }
 /// Said while the version values come from a connection that has ended.
 const OLD_VERSION_TEXT: &str = "From the last connection";
-/// Said of a recording that holds no answer to the version poll.
-const NO_RECORDED_VERSION_TEXT: &str = "This recording holds no version message. The \
-    program asks for it at Connect, before a recording starts.";
+/// Why a recording can hold no answer to the version poll.
+const NO_RECORDED_VERSION_TEXT: &str =
+    "The program asks for it at Connect, before a recording starts.";
 
 /// The text of the band of an RF block (3.14.9.1, `blockId`).
 pub(crate) fn band_text(id: RfBlockId) -> String {
@@ -182,13 +182,12 @@ pub(crate) fn show(
                 });
         }
         None if recording => {
-            ui.label(NO_RECORDED_VERSION_TEXT);
+            let none = none_text(MonVer::NAME, recording);
+            ui.label(format!("{none}. {NO_RECORDED_VERSION_TEXT}"));
         }
         None => {
-            ui.label(format!(
-                "No {} yet (the program polls it when the port opens)",
-                MonVer::NAME
-            ));
+            let none = none_text(MonVer::NAME, recording);
+            ui.label(format!("{none} (the program polls it when the port opens)"));
         }
     }
     ui.separator();
@@ -213,13 +212,11 @@ pub(crate) fn show(
             }
         }
         None if recording => {
-            ui.label(format!("This recording holds no {}.", MonRf::NAME));
+            ui.label(none_text(MonRf::NAME, recording));
         }
         None => {
-            ui.label(format!(
-                "No {} yet (it comes when the GUI messages are on)",
-                MonRf::NAME
-            ));
+            let none = none_text(MonRf::NAME, recording);
+            ui.label(format!("{none} (it comes when the GUI messages are on)"));
         }
     }
 }

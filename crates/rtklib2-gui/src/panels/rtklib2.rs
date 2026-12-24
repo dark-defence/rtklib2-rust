@@ -20,7 +20,7 @@ use rtklib2_stream::session::SessionStats;
 
 use super::dashboard::{LineData, Mark, PlotSpec, line_data, time_plot, x_seconds};
 use super::fix::{PVT_DEGREE_DECIMALS, PVT_METRE_DECIMALS, fix_type_text};
-use super::{STALE_COLOR, place_text, system_name, yes_no};
+use super::{STALE_COLOR, none_text, place_text, system_name, yes_no};
 use crate::app::OUTPUTS_STAY_TEXT;
 use crate::compare::Difference;
 use crate::history::History;
@@ -49,9 +49,6 @@ const RESTART_TEXT: &str = "Turn rtklib2 SPP off, then on to start a new run.";
 /// The label of the plot and its id.
 const PLOT_TITLE: &str = "rtklib2 minus receiver";
 const PLOT_ID: &str = "rtklib2_spp_difference";
-
-/// Shown in the title of the plot while no pair exists.
-const PLOT_EMPTY_TEXT: &str = "no pair yet";
 
 /// The labels of the marks of the plot: the new state of the signal strength weight.
 const WEIGHT_ON_MARK: &str = "weight on";
@@ -493,6 +490,8 @@ pub(crate) fn show(
             }
             if view.plot {
                 let plot = difference_plot(history, view_time);
+                // Shown in the title of the plot while no pair exists.
+                let no_pair = none_text("pair", recording).to_lowercase();
                 time_plot(
                     ui,
                     &PlotSpec {
@@ -500,8 +499,9 @@ pub(crate) fn show(
                         title: PLOT_TITLE,
                         decimals: PVT_METRE_DECIMALS,
                         unit: UNIT,
-                        empty_text: PLOT_EMPTY_TEXT,
+                        empty_text: &no_pair,
                         marks: &plot.marks,
+                        recorded: recording,
                     },
                     &[
                         (HORIZONTAL_NAME, &plot.horizontal, HORIZONTAL_COLOR),
