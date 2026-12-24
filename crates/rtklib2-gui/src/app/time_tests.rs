@@ -24,7 +24,7 @@ fn midnight() -> Time {
 
 /// Writes solution files, each with its name and the seconds of its epochs after
 /// [`midnight`], and opens them. Each file lies 0.0005 deg north of the one before.
-fn open_files(app: &mut App, made: &[(&str, &[f64])]) {
+pub(super) fn open_files(app: &mut App, made: &[(&str, &[f64])]) {
     static MADE: AtomicUsize = AtomicUsize::new(0);
     let count = MADE.fetch_add(1, Ordering::Relaxed);
     let folder = std::env::temp_dir().join(format!("time-{}-{count}", std::process::id()));

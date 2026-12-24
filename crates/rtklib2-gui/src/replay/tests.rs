@@ -10,7 +10,11 @@ use rtklib2_formats::ubx::nav_sat::{NavSat, NavSig};
 use rtklib2_formats::ubx::rxm_raw::RxmRaw;
 use rtklib2_formats::ubx::{FrameReader, Message};
 
+use rtklib2_stream::session::{LiveNavigationError, SessionEvent};
+
 use super::*;
+use crate::live_spp::tests::update;
+use crate::live_spp::{SppModel, SppRun};
 use crate::receivers::ReceiverId;
 use crate::recording::tests::{
     LogFile, dated_pvt, history, live, places, points, position, stretch,
@@ -456,5 +460,104 @@ fn a_moment_of_a_log_whose_time_jumps_is_of_the_shown_stretch() {
         let at_alone = alone.replay.shown().expect("a moment").1;
         assert_eq!(at, at_alone, "{seconds}");
         assert!(of_jumps == shown(&alone.model, at), "{seconds}");
+    }
+}
+
+#[test]
+fn a_recording_whose_calculation_stopped_has_epochs() {
+    let mut opened = opened("stopped", NEAR);
+    let mut spp = SppModel::new();
+    spp.start(SppRun::test(1));
+    let error = LiveNavigationError::InvalidTime;
+    let events = vec![SessionEvent::Stopped { error }];
+    spp.on_update(update(1, events, opened.base));
+    opened.replay.end.spp = spp;
+    assert!(opened.replay.has_epochs());
+}
+
+// A wish that goes forward over kept states ends a job at most once before a moment is
+// there, so that views move while the time runs fast.
+#[test]
+fn a_time_that_runs_fast_over_kept_states_still_gives_moments() {
+    let mut opened = opened("fast", NEAR);
+    let start = opened.start;
+    let [one, two, three] = [1.0, 100.0, 200.0].map(|s| start + s);
+    let hold = Arc::clone(&opened.replay.hold);
+    let held = hold.lock().unwrap();
+    for to in [one, two, three] {
+        wish(&mut opened.replay, &mut opened.model, to);
+    }
+    assert_eq!(opened.replay.started, [one, two]);
+    drop(held);
+    settle(&mut opened.replay, &mut opened.model);
+    assert_eq!(opened.replay.started, [one, two, three]);
+    // After a moment a wish over a kept state ends a job again.
+    opened.replay.started.clear();
+    let back = start + 1.0;
+    show(&mut opened.replay, &mut opened.model, back);
+    opened.replay.started.clear();
+    let held = hold.lock().unwrap();
+    for to in [two, three] {
+        wish(&mut opened.replay, &mut opened.model, to);
+    }
+    assert_eq!(opened.replay.started, [two, three]);
+    drop(held);
+    settle(&mut opened.replay, &mut opened.model);
+}
+
+// The thread of a job that nobody waits for ends.
+#[test]
+fn a_recording_that_is_closed_while_a_job_runs_leaves_no_thread() {
+    let mut opened = opened("closed", NEAR);
+    let to = opened.start + 100.0;
+    let source = Arc::downgrade(&opened.replay.source);
+    let hold = Arc::clone(&opened.replay.hold);
+    let held = hold.lock().unwrap();
+    wish(&mut opened.replay, &mut opened.model, to);
+    drop(opened.replay);
+    drop(held);
+    let end = Instant::now() + Duration::from_secs(60);
+    while source.upgrade().is_some() {
+        assert!(Instant::now() < end, "the thread ends");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+/// Epochs of one second, 100 before the end of a week and 100 after it.
+fn over_a_week() -> Vec<u8> {
+    const WEEK_S: u32 = 604_800;
+    let epochs = (0..200).map(|i| {
+        let tow = WEEK_S - 100 + i;
+        let (week, tow) = (2399 + (tow / WEEK_S) as i32, tow % WEEK_S);
+        let itow = tow * 1000;
+        [dated_pvt(week, itow), position(itow, i as i32)].concat()
+    });
+    epochs.collect::<Vec<_>>().concat()
+}
+
+#[test]
+fn a_moment_after_a_week_change_is_one_run_up_to_it() {
+    let base = Instant::now();
+    let file = LogFile::new("week", &over_a_week());
+    let pass = read(&file.path(), base, NEAR).expect("read");
+    let (mut replay, mut model) = (pass.replay, pass.model);
+    let (start, end) = (pass.facts.start, pass.facts.end);
+    assert_eq!(end - start, 199.0);
+    let week = |time: Time| time.to_gps_week().0;
+    assert_eq!(week(end), week(start) + 1);
+    // A kept state before the change of the week is there.
+    let kept = replay.states.iter().filter_map(State::time);
+    assert!(kept.into_iter().any(|time| week(time) == week(start)));
+    for seconds in [150.0, 99.0, 100.0, 101.0] {
+        let to = start + seconds;
+        show(&mut replay, &mut model, to);
+        let at = replay.shown().expect("a moment").1;
+        let (seen, of_run) = one_run(&replay, to);
+        assert_eq!(at, of_run);
+        assert!(
+            format!("{:?}", model.live) == format!("{:?}", seen.live),
+            "{seconds}"
+        );
+        assert_eq!(model.counts.total(), seen.counts.total());
     }
 }

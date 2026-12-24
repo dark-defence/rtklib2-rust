@@ -7,13 +7,14 @@ use rtklib2_core::time::Time;
 use super::draw_tests::{MADE_UP_PORT, place_of};
 use super::file_tests::open_and_read;
 use super::time_tests::{
-    HIGH, LOW, click_at, east_plot, frame_sized, hit, live, pass, shown, slide, target_lat,
-    texts_of,
+    HIGH, LOW, click_at, east_plot, frame_sized, hit, live, open_files, pass, shown, slide,
+    target_lat, texts_of,
 };
 use super::*;
 use crate::layers::Position;
 use crate::recording::tests::{LogFile, mixed_dated, stretch};
 use crate::replay::Replay;
+use crate::replay::tests::mixed;
 use crate::session::SessionHandle;
 
 /// The views of the selected receiver: all but Map and Plots.
@@ -327,4 +328,87 @@ fn a_recording_of_one_epoch_and_one_that_is_not_read_have_no_bar() {
     frame_sized(&mut app, HIGH, Vec::new());
     frame_sized(&mut app, HIGH, Vec::new());
     assert!(app.bar.slider.is_none());
+}
+
+// A file that another program writes on, or that is gone, is said in the entry.
+#[test]
+fn a_recording_whose_file_changed_says_so_in_its_entry() {
+    let (mut app, file) = opened("changed-text");
+    let epochs = epochs(&app);
+    app.view = View::Device;
+    std::fs::remove_file(file.path()).expect("removed");
+    app.cursor.keep(epochs[30]);
+    settle(&mut app);
+    let text = shown(&mut app, HIGH).0;
+    let said = "The file was changed, removed or cannot be read. Open it again.";
+    // The text wraps in the left panel.
+    assert!(text.replace('\n', " ").contains(said), "{text}");
+}
+
+#[test]
+fn the_same_file_opened_twice_gives_two_recordings_with_their_own_moments() {
+    let (mut app, file) = opened("twice");
+    let first = app.entry().id();
+    open_and_read(&mut app, vec![file.path()]);
+    let second = app.entry().id();
+    assert!(first != second);
+    let epochs = epochs(&app);
+    app.view = View::Device;
+    for (id, index) in [(first, 40), (second, 200)] {
+        app.receivers.select(id);
+        app.cursor.keep(epochs[index]);
+        settle(&mut app);
+    }
+    for (id, index) in [(first, 40), (second, 200)] {
+        app.receivers.select(id);
+        let time = replay(&app).shown().map(|(time, _)| time);
+        assert_eq!(time, Some(epochs[index]));
+    }
+}
+
+#[test]
+fn a_recording_of_one_epoch_leaves_the_bar_and_the_moment_of_the_files() {
+    let one = LogFile::new("one-beside", &stretch(100, 1));
+    let mut app = App::offline();
+    app.view = View::Map;
+    open_files(&mut app, &[("day", &[0.0, 1.0, 2.0, 3.0])]);
+    open_and_read(&mut app, vec![one.path()]);
+    app.view = View::Map;
+    shown(&mut app, HIGH);
+    slide(&mut app, 0.0);
+    let kept = app.cursor.at();
+    assert!(kept.is_some());
+    shown(&mut app, HIGH);
+    assert_eq!(app.cursor.at(), kept);
+    assert!(app.bar.slider.is_some());
+    app.view = View::Device;
+    frame_sized(&mut app, HIGH, Vec::new());
+    frame_sized(&mut app, HIGH, Vec::new());
+    assert!(app.bar.slider.is_none());
+    assert!(app.entry().replay().is_some_and(|r| r.started.is_empty()));
+}
+
+#[test]
+fn the_satellites_of_the_map_are_those_of_the_moment() {
+    let file = LogFile::new("map-moment", &mixed());
+    let mut app = App::offline();
+    open_and_read(&mut app, vec![file.path()]);
+    let epochs = epochs(&app);
+    app.view = View::Map;
+    app.satellites.shown = false;
+    app.cursor.keep(epochs[10]);
+    settle(&mut app);
+    assert!(replay(&app).started.is_empty());
+    app.satellites.shown = true;
+    for index in [10, 100] {
+        app.cursor.keep(epochs[index]);
+        settle(&mut app);
+        let (view_time, _) = app.entry().times(app.now());
+        let model = &app.entry().model;
+        let time = model.satellites.time(view_time).expect("a time");
+        assert!((time - epochs[index]).abs() < 0.02, "{index}");
+        let sat = &model.live.sat.as_ref().expect("satellites").value;
+        // The made-up signal strength goes by the number of the epoch.
+        assert_eq!(usize::from(sat.satellites[0].cno_dbhz), (index + 1) % 50);
+    }
 }
