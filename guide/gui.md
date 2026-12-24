@@ -390,10 +390,11 @@ The tracks of the left panel lie on the map. When the view opens for the first t
 track, it goes there. **Show all** goes there again. Points that fall together on the
 screen share one mark, and a single far point always keeps its own. A line joins the points
 of a way. A track that stays in one place, or has very many points in view, gets no line.
-Very many marks are drawn as small squares. The newest point of a live track is larger, and
-it turns grey when its position is not **live**. All points are drawn on the ellipsoid, without their
-height. Distances in the left panel use the full position. Move the pointer over the globe
-to read its latitude and longitude.
+Very many marks are drawn as small squares. On a track of the receiver the newest point is
+larger. It keeps its colour while the position is **live** or a **base point**, and it is
+grey in every other state. All points are drawn on the ellipsoid, without their height.
+Distances in the left panel use the full position. Move the pointer over the globe to read
+its latitude and longitude.
 
 ## Satellites
 
