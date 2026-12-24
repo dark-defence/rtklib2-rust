@@ -9,7 +9,8 @@
 //!
 //! No type here has `Debug`: names are content of the file.
 
-use std::collections::HashSet;
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::sync::Arc;
 
 use eframe::egui::{Color32, Mesh, Pos2, Rect, Shape, Stroke, Vec2};
@@ -97,8 +98,8 @@ const DOT_CIRCLES_MAX: usize = 1_500;
 /// The side of a cell of the view that holds one dot of each colour (points).
 const DOT_CELL_PT: f32 = 2.0;
 
-/// The most dots of each sort in a view; the cells grow to hold them (start value,
-/// `untested`).
+/// The most dots of each sort in a view; the cells grow to hold them, and then take one
+/// dot for all colours (start value, `untested`).
 const DOTS_MAX: usize = 20_000;
 
 /// The most names of places in one view.
@@ -491,40 +492,66 @@ struct Dot<'a> {
 }
 
 /// The dots of a view: the first one of each cell and colour, in the order in which they
-/// come. A cell is doubled as often as it takes to stay at [`DOTS_MAX`].
+/// come. While there are over [`DOTS_MAX`], a cell is doubled, up to the largest one.
+/// Then a cell has one dot for all colours, so the number of dots ends at the limit
+/// whatever the file says.
 struct Cells<'a> {
     size: f32,
-    seen: HashSet<(i32, i32, Color32)>,
+    /// The largest side of a cell, from [`largest_cell`].
+    largest: f32,
+    by_colour: bool,
+    /// The place in `kept` of the dot of each cell.
+    seen: HashMap<(i32, i32, Option<Color32>), usize>,
     kept: Vec<Dot<'a>>,
 }
 
-/// The cell of side `size` and the colour of a dot.
-fn cell_of(dot: &Dot<'_>, size: f32) -> (i32, i32, Color32) {
-    let at = |v: f32| (v / size).floor() as i32;
-    (at(dot.at.x), at(dot.at.y), dot.colour)
+/// The side of a cell at which a view in `rect`, with the margin where dots still reach
+/// in, has at most [`DOTS_MAX`] cells.
+fn largest_cell(rect: Rect) -> f32 {
+    let size = rect.expand(DOT_EDGE_RADIUS_PT).size();
+    let mut side = DOT_CELL_PT;
+    // Cells that begin and end inside of the view make one more in a row.
+    while ((size.x / side).ceil() + 1.0) * ((size.y / side).ceil() + 1.0) > DOTS_MAX as f32 {
+        side *= 2.0;
+    }
+    side
 }
 
 impl<'a> Cells<'a> {
-    fn new() -> Cells<'a> {
+    fn new(rect: Rect) -> Cells<'a> {
         Cells {
             size: DOT_CELL_PT,
-            seen: HashSet::new(),
+            largest: largest_cell(rect),
+            by_colour: true,
+            seen: HashMap::new(),
             kept: Vec::new(),
         }
     }
 
-    fn add(&mut self, dot: Dot<'a>) {
-        if !self.seen.insert(cell_of(&dot, self.size)) {
-            return;
+    /// Keeps the dot when its cell has none.
+    fn put(&mut self, dot: Dot<'a>) {
+        let at = |v: f32| (v / self.size).floor() as i32;
+        let colour = self.by_colour.then_some(dot.colour);
+        if let Entry::Vacant(cell) = self.seen.entry((at(dot.at.x), at(dot.at.y), colour)) {
+            cell.insert(self.kept.len());
+            self.kept.push(dot);
         }
-        self.kept.push(dot);
-        while self.kept.len() > DOTS_MAX {
+    }
+
+    fn add(&mut self, dot: Dot<'a>) {
+        self.put(dot);
+        while self.kept.len() > DOTS_MAX && self.by_colour {
+            if self.size < self.largest {
+                self.size *= 2.0;
+            } else {
+                self.by_colour = false;
+            }
             // A larger cell holds whole smaller ones, so the first dot of each is
             // among the ones kept.
-            self.size *= 2.0;
             self.seen.clear();
-            let (size, seen) = (self.size, &mut self.seen);
-            self.kept.retain(|dot| seen.insert(cell_of(dot, size)));
+            for dot in std::mem::take(&mut self.kept) {
+                self.put(dot);
+            }
         }
     }
 
@@ -713,7 +740,14 @@ fn sort_out<'a>(
         .iter()
         .flat_map(|w| w.shapes.items.iter().map(|item| (item, w.named)));
     for (item, named) in items {
-        if !projection.shows(item.ball.middle, item.ball.radius_m) {
+        // A dot reaches into the view from a place that is just beside it.
+        let reach = match item.form {
+            Form::Dot(_) => {
+                f64::from(DOT_EDGE_RADIUS_PT) * projection.metres_per_point_at(item.ball.middle)
+            }
+            _ => item.ball.radius_m,
+        };
+        if !projection.shows(item.ball.middle, reach) {
             continue;
         }
         let (mark, into) = match &item.form {
@@ -763,7 +797,8 @@ pub(crate) fn draw<'a>(
     colours: Colours,
 ) -> Drawing {
     let mut drawing = Drawing::default();
-    let (mut places, mut small) = (Cells::new(), Cells::new());
+    let rect = projection.rect();
+    let (mut places, mut small) = (Cells::new(rect), Cells::new(rect));
     let large = sort_out(projection, wanted, colours, &mut places, &mut small);
     let mut budget = Budget::default();
     let (areas, areas_left) = within_limit(&large.areas, |item, step| match &item.form {

@@ -546,43 +546,118 @@ fn one_dot_of_another_colour_is_not_lost() {
     assert!(dots.len() <= 1_000, "{}", dots.len());
 }
 
-// 600 by 500 places, all over the view: 8 by 8 points to a cell give 9,750 cells, 4 by
-// 4 give 38,750. A place lies within the diagonal of a cell, 11.3 points, of its dot.
-#[test]
-fn too_many_dots_share_larger_cells() {
-    let place = |i: u32| {
-        let [x, y] = [i % 600, i / 600].map(f64::from);
-        Pos2::new((x * 999.0 / 599.0) as f32, (y * 619.0 / 499.0) as f32)
-    };
+/// `count` places all over the view, in rows of `columns`: the screen place of each.
+fn spread(count: u32, columns: u32, rows: u32) -> impl Fn(u32) -> Pos2 {
+    move |i| {
+        assert!(i < count);
+        let x = f64::from(i % columns) * 999.0 / f64::from(columns - 1);
+        let y = f64::from(i / columns) * 619.0 / f64::from(rows - 1);
+        Pos2::new(x as f32, y as f32)
+    }
+}
+
+/// The file of `count` places at their screen places of the usual view, each with the
+/// text that `style` gives for it.
+fn placed(count: u32, place: impl Fn(u32) -> Pos2, style: impl Fn(u32) -> String) -> Prepared {
     let projection = near();
-    let body: String = (0..300_000)
+    let body: String = (0..count)
         .map(|i| {
             let at = projection.ground_at(place(i)).expect("on the ground");
-            placemark(&point(
-                [at.longitude_rad(), at.latitude_rad()].map(f64::to_degrees),
-            ))
+            let at = [at.longitude_rad(), at.latitude_rad()].map(f64::to_degrees);
+            placemark(&format!("{}{}", style(i), point(at)))
         })
         .collect();
-    let drawing = drawn(&projection, &prepared(&body));
-    let meshes = meshes(&drawing.dots);
-    assert!(meshes[0].vertices.len() <= 20_000 * 8);
-    let dots = squares(meshes[0]);
+    prepared(&body)
+}
+
+/// Asserts that each of the `count` places lies within 12 points of a dot: the diagonal
+/// of a cell of 8 points is 11.3.
+fn assert_each_near(count: u32, place: impl Fn(u32) -> Pos2, dots: &[(Pos2, Color32)]) {
+    let cell = |at: Pos2| ((at.x / 16.0) as i32, (at.y / 16.0) as i32);
     let mut cells = std::collections::HashMap::<_, Vec<Pos2>>::new();
-    for (at, _) in &dots {
-        cells
-            .entry(((at.x / 16.0) as i32, (at.y / 16.0) as i32))
-            .or_default()
-            .push(*at);
+    for (at, _) in dots {
+        cells.entry(cell(*at)).or_default().push(*at);
     }
-    for i in 0..300_000 {
+    for i in 0..count {
         let at = place(i);
-        let [x, y] = [(at.x / 16.0) as i32, (at.y / 16.0) as i32];
+        let (x, y) = cell(at);
         let near = (x - 1..=x + 1)
             .flat_map(|x| (y - 1..=y + 1).map(move |y| (x, y)))
             .filter_map(|key| cells.get(&key))
             .flatten()
             .any(|dot| dot.distance(at) <= 12.0);
         assert!(near, "{at:?}");
+    }
+}
+
+// 200 by 150 places, 5 by 4.15 points apart: cells of 4 points still have over 20,000
+// of them, cells of 8 points under 10,000.
+#[test]
+fn too_many_dots_share_larger_cells() {
+    let place = spread(30_000, 200, 150);
+    let drawing = drawn(&near(), &placed(30_000, &place, |_| String::new()));
+    let meshes = meshes(&drawing.dots);
+    assert!(meshes[0].vertices.len() <= 20_000 * 8);
+    assert_each_near(30_000, place, &squares(meshes[0]));
+}
+
+/// An own colour for each number, as a style of a file.
+fn own_colour(kind: &str, i: u32) -> String {
+    format!(
+        "<Style><{kind}><color>ff{:06x}</color></{kind}></Style>",
+        i + 1
+    )
+}
+
+#[test]
+fn dots_of_over_20000_colours_on_one_spot_are_one_dot() {
+    let middle = |_| Pos2::new(500.0, 310.0);
+    let style = |i| own_colour("IconStyle", i);
+    let drawing = drawn(&near(), &placed(20_000, middle, style));
+    assert_eq!(meshes(&drawing.dots)[0].vertices.len(), 20_000 * 8);
+    let drawing = drawn(&near(), &placed(20_001, middle, style));
+    assert_eq!(circles(&drawing.dots).len(), 2);
+}
+
+// 20,001 places of 167 columns and 120 rows. A view of 1,000 by 620 points with its
+// margin has 128 by 80 cells of 8 points.
+#[test]
+fn dots_of_over_20000_colours_all_over_the_view_stay_near_their_places() {
+    let place = spread(20_001, 167, 120);
+    let style = |i| own_colour("IconStyle", i);
+    let drawing = drawn(&near(), &placed(20_001, &place, style));
+    let dots = squares(meshes(&drawing.dots)[0]);
+    assert!(dots.len() <= 10_240, "{}", dots.len());
+    assert_each_near(20_001, place, &dots);
+}
+
+// Each line is 2 points long, so it is a small dot.
+#[test]
+fn small_dots_of_over_20000_colours_are_one_dot() {
+    let projection = near();
+    let ends = [[500.0, 310.0], [502.0, 310.0]].map(|at| ground(&projection, at));
+    let body: String = (0..20_001)
+        .map(|i| {
+            let line = line_string(&ends);
+            placemark(&format!("{}{line}", own_colour("LineStyle", i)))
+        })
+        .collect();
+    let drawing = drawn(&projection, &prepared(&body));
+    assert_eq!(circles(&drawing.dots).len(), 1);
+}
+
+// With the margin of 5 points: 1,010 by 630 points have 128 by 80 cells of 8, and
+// 254 by 159 of 4, over 20,000. 1,930 by 1,090 have 122 by 70 of 16; 3,850 by 2,170
+// have 122 by 69 of 32.
+#[test]
+fn the_largest_cell_follows_the_size_of_the_view() {
+    for (width, height, side) in [
+        (1000.0, 620.0, 8.0),
+        (1920.0, 1080.0, 16.0),
+        (3840.0, 2160.0, 32.0),
+    ] {
+        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(width, height));
+        assert_eq!(largest_cell(rect), side, "{width}");
     }
 }
 
