@@ -493,6 +493,173 @@ fn a_way_through_maps_ends_after_the_most_steps() {
 /// The styles of one way: maps and the style at their end.
 const STEPS_MAX_TESTED: usize = 8;
 
+fn track(whens: &[&str], coords: &[&str]) -> String {
+    let whens: String = whens.iter().map(|w| format!("<when>{w}</when>")).collect();
+    let coords: String = coords
+        .iter()
+        .map(|c| format!("<gx:coord>{c}</gx:coord>"))
+        .collect();
+    format!("<gx:Track>{whens}{coords}</gx:Track>")
+}
+
+/// A file whose root declares `gx`.
+fn tracked(body: &str) -> KmlFile {
+    let text = format!(
+        "<kml xmlns=\"http://www.opengis.net/kml/2.2\" \
+         xmlns:gx=\"http://www.google.com/kml/ext/2.2\">{body}</kml>"
+    );
+    match outcome(&text) {
+        Ok(file) => file,
+        Err(failure) => panic!("not read: {failure:?}"),
+    }
+}
+
+fn times(file: &KmlFile) -> Vec<(i32, f64)> {
+    file.tracks
+        .iter()
+        .flat_map(|t| &t.points)
+        .map(|(time, _)| time.to_gps_week())
+        .collect()
+}
+
+const THREE: [&str; 3] = ["1 2 0", "3 4 0", "5 6 0"];
+
+#[test]
+fn a_track_has_gps_times_from_utc_and_offsets() {
+    // 1997-07-16 is day 6,401 after 1980-01-06: week 914 and 3 days; GPS is 12 s ahead.
+    for first in [
+        "1997-07-16T07:30:15Z",
+        "1997-07-16T10:30:15+03:00",
+        "1997-07-16T02:00:15-05:30",
+        "1997-07-16T07:30:15",
+    ] {
+        let file = tracked(&placemark(&track(&[first], &THREE[..1])));
+        assert_eq!(times(&file), [(914, 286_227.0)], "{first}");
+    }
+}
+
+#[test]
+fn a_track_keeps_its_places_name_and_line_color() {
+    // Day 11,100 (week 1585, 5 days) with 15 s; day 16,919 (week 2417) with 18 s.
+    let inside = format!(
+        "<name>T</name><Style>{}</Style>{}",
+        line_style("ff0000ff", "2"),
+        track(
+            &["2010-05-28T02:02:09Z", "2026-05-03T10:00:00.25Z"],
+            &THREE[..2]
+        )
+    );
+    let file = tracked(&placemark(&inside));
+    assert_eq!(times(&file), [(1585, 439_344.0), (2417, 36_018.25)]);
+    let track = &file.tracks[0];
+    assert_eq!(track.name.as_deref(), Some("T"));
+    assert_eq!(track.line, Some(RED));
+    assert!(!track.hidden && file.groups.is_empty() && file.notes.is_empty());
+    let places: Vec<LonLat> = track.points.iter().map(|p| p.1).collect();
+    assert!(places == [[1.0, 2.0], [3.0, 4.0]]);
+    assert_eq!(file.coordinates, 2);
+}
+
+const WHENS: [&str; 3] = [
+    "2020-01-01T00:00:00Z",
+    "2020-01-01T00:00:01Z",
+    "2020-01-01T00:00:01Z",
+];
+
+#[test]
+fn a_track_without_usable_times_is_a_line() {
+    let back = [WHENS[1], WHENS[0], WHENS[2]];
+    let day = [WHENS[0], "2020-01-02", WHENS[2]];
+    let none = [WHENS[0], "2020-01-01T24:00:00Z", WHENS[2]];
+    let line = Geometry::Line(vec![[1.0, 2.0], [3.0, 4.0], [5.0, 6.0]]);
+    for whens in [&WHENS[..2], &back[..], &day[..], &none[..], &[]] {
+        let file = tracked(&placemark(&track(whens, &THREE)));
+        assert!(file.tracks.is_empty(), "{whens:?}");
+        assert!(geometries(&file) == [&line], "{whens:?}");
+        assert_eq!(
+            file.notes,
+            ["1 track has no usable times and is shown as a line."]
+        );
+    }
+}
+
+#[test]
+fn text_that_is_no_moment_is_refused() {
+    for text in [
+        "2020",
+        "2020-01",
+        "2020-02-30T00:00:00Z",
+        "2021-02-29T00:00:00Z",
+        "2100-02-29T00:00:00Z",
+        "2020-13-01T00:00:00Z",
+        "2020-01-00T00:00:00Z",
+        "2020-01-01T00:60:00Z",
+        "2020-01-01T00:00:60Z",
+        "2020-01-01T00:00Z",
+        "2020-01-01T00:00:00.Z",
+        "2020-01-01T00:00:00.1e3Z",
+        "2020-01-01T00:00:00+3",
+        "2020-01-01T00:00:00+03:60",
+        "2020-01-01T00:00:00+15:00",
+        "2020-01-01T00:00:00Zx",
+        "20-01-01T00:00:00Z",
+        "+020-01-01T00:00:00Z",
+    ] {
+        assert!(moment(text).is_none(), "{text}");
+    }
+    assert!(moment("2020-02-29T23:59:59.999Z").is_some());
+    assert!(moment(" 2000-02-29T00:00:00Z ").is_some());
+}
+
+#[test]
+fn an_empty_coord_takes_its_when_and_gives_no_point() {
+    let inside = track(&WHENS, &[THREE[0], "", THREE[2]]);
+    let file = tracked(&placemark(&inside));
+    assert_eq!(file.tracks[0].points.len(), 2);
+    assert!(file.tracks[0].points[1].1 == [5.0, 6.0]);
+    assert!(file.notes.is_empty());
+}
+
+#[test]
+fn a_multitrack_is_one_track_or_a_line_for_each_part() {
+    let multi = |second: &[&str]| {
+        let parts = [track(&WHENS[..2], &THREE[..2]), track(second, &THREE[..2])].concat();
+        tracked(&placemark(&format!(
+            "<gx:MultiTrack>{parts}</gx:MultiTrack>"
+        )))
+    };
+    let good = multi(&["2020-01-01T00:00:05Z", "2020-01-01T00:00:06Z"]);
+    assert_eq!(good.tracks.len(), 1);
+    assert_eq!(good.tracks[0].points.len(), 4);
+    // The second part starts before the end of the first one.
+    let back = multi(&WHENS[..2]);
+    assert!(back.tracks.is_empty());
+    assert_eq!(shapes(&back).len(), 2);
+    assert_eq!(
+        back.notes,
+        ["2 tracks have no usable times and are shown as lines."]
+    );
+}
+
+#[test]
+fn a_bad_coord_leaves_out_the_whole_track() {
+    for bad in ["1 91 0", "1", "1 2 3 4", "a b"] {
+        let inside = track(&WHENS[..2], &[THREE[0], bad]);
+        let file = tracked(&format!("{}{}", place("1,2"), placemark(&inside)));
+        assert!(file.tracks.is_empty() && shapes(&file).len() == 1, "{bad}");
+        assert_eq!(file.notes.len(), 1, "{bad}");
+    }
+}
+
+#[test]
+fn a_track_with_no_place_is_bad() {
+    for inside in [track(&[], &[]), track(&WHENS[..1], &[""])] {
+        let file = tracked(&format!("{}{}", place("1,2"), placemark(&inside)));
+        assert!(file.tracks.is_empty() && shapes(&file).len() == 1);
+        assert_eq!(file.notes.len(), 1);
+    }
+}
+
 #[test]
 fn a_hidden_group_is_off_and_hidden_shapes_of_others_are_counted() {
     const OFF: &str = "<visibility>0</visibility>";
@@ -600,8 +767,14 @@ fn heights_are_named_only_for_shapes_that_lift_them() {
             ring(&format!("0,0 1,0,{height} 1,1"))
         );
         let inside = format!("{mode}<coord>1 2 {height}</coord><coord>3 4</coord>");
-        let _ = inside;
-        for shape in [shape, polygon] {
+        for shape in [
+            shape,
+            polygon,
+            format!("<Track>{inside}</Track>"),
+            format!(
+                "<MultiTrack>{mode}<Track><coord>1 2 {height}</coord><coord>3 4</coord></Track></MultiTrack>"
+            ),
+        ] {
             let file = file(&placemark(&shape));
             let found = file.notes.iter().any(|note| note == HEIGHTS_TEXT);
             assert_eq!(found, noted, "{shape}");

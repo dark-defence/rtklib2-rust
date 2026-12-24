@@ -13,6 +13,7 @@ use std::borrow::Cow;
 use std::sync::Arc;
 
 use roxmltree::{Document, Node};
+use rtklib2_core::time::{CalendarFields, Time};
 
 use crate::job::Progress;
 use crate::solution_file::{Failure, grouped, message};
@@ -67,6 +68,15 @@ const LEFT_OUT: [(&[&str], &str, &str); 6] = [
 /// The lines of bad shapes that the note names.
 const BAD_LINES_NAMED: usize = 5;
 
+/// The days of each month of a year that is not a leap year.
+const DAYS_IN_MONTH: [u32; 12] = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+const FEBRUARY: u32 = 2;
+const HOURS_PER_DAY: u32 = 24;
+const MINUTES_PER_HOUR: u32 = 60;
+const SECONDS_PER_MINUTE: u32 = 60;
+/// The farthest zone from UTC (XML Schema part 2, 3.2.7.3: `dateTime`), in hours.
+const ZONE_HOURS_MAX: u32 = 14;
+
 /// The most characters of a name; a longer one ends in `...`.
 const NAME_CHARS_MAX: usize = 200;
 
@@ -95,6 +105,8 @@ pub(crate) type LonLat = [f64; 2];
 pub(crate) struct KmlFile {
     /// The shapes, in the groups that a list shows. No group is empty.
     pub(crate) groups: Vec<Group>,
+    /// The tracks with usable times. They are in no group.
+    pub(crate) tracks: Vec<KmlTrack>,
     /// What a user is told about the parts that are not shown as the file has them.
     pub(crate) notes: Vec<String>,
     /// The coordinates that were read.
@@ -135,6 +147,18 @@ pub(crate) enum Geometry {
     },
 }
 
+/// A track with a time for each place.
+pub(crate) struct KmlTrack {
+    /// The name of its `Placemark`.
+    pub(crate) name: Option<Arc<str>>,
+    /// The file hides it.
+    pub(crate) hidden: bool,
+    /// The colour of its line: red, green, blue, alpha.
+    pub(crate) line: Option<[u8; 4]>,
+    /// GPS time and place; the time does not go back. One or more.
+    pub(crate) points: Vec<(Time, LonLat)>,
+}
+
 /// Reads the KML `text`. `most`: coordinates that may come.
 pub(crate) fn read(text: Vec<u8>, most: usize, progress: &Progress) -> Result<KmlFile, Failure> {
     if text.starts_with(&[0xff, 0xfe]) || text.starts_with(&[0xfe, 0xff]) {
@@ -158,6 +182,7 @@ pub(crate) fn read(text: Vec<u8>, most: usize, progress: &Progress) -> Result<Km
         coordinates: 0,
         elements: 0,
         styles: Styles::default(),
+        tracks: Vec::new(),
         tally: Tally::default(),
     };
     reader.look()?;
@@ -171,7 +196,7 @@ pub(crate) fn read(text: Vec<u8>, most: usize, progress: &Progress) -> Result<Km
     let mut tally = reader.tally;
     let missing_styles = reader.styles.missing();
     let not_shown = tally.not_shown(missing_styles);
-    let no_track = true;
+    let no_track = reader.tracks.is_empty();
     if groups.is_empty() && no_track {
         let text = match not_shown {
             Some(line) => format!("{NOTHING_TEXT} {line}"),
@@ -194,6 +219,7 @@ pub(crate) fn read(text: Vec<u8>, most: usize, progress: &Progress) -> Result<Km
     ));
     Ok(KmlFile {
         groups,
+        tracks: reader.tracks,
         notes,
         coordinates: reader.coordinates,
     })
@@ -381,6 +407,7 @@ struct Reader<'a, 'input> {
     coordinates: usize,
     elements: usize,
     styles: Styles<'a>,
+    tracks: Vec<KmlTrack>,
     tally: Tally,
 }
 
@@ -470,6 +497,7 @@ impl<'a, 'input> Reader<'a, 'input> {
                 }
                 return Ok(());
             }
+            "Track" | "MultiTrack" => return self.track(node, placemark, shapes),
             other => {
                 self.leave_out(other);
                 return Ok(());
@@ -610,6 +638,199 @@ impl<'a, 'input> Reader<'a, 'input> {
         let outer = outer.ok_or(Fault::Bad(node))?;
         Ok(Geometry::Area { outer, holes })
     }
+
+    /// A `Track` or `MultiTrack` (KML 2.3, 10.15 and 10.16). With usable times in all
+    /// parts it is one track; else each part is a line.
+    fn track(
+        &mut self,
+        node: Node<'a, 'input>,
+        placemark: &Placemark,
+        shapes: &mut Vec<(Shape, bool)>,
+    ) -> Result<(), Failure> {
+        let parts = match self.track_parts(node) {
+            Ok(parts) => parts,
+            Err(Fault::Bad(node)) => {
+                self.bad(node);
+                return Ok(());
+            }
+            Err(Fault::File(failure)) => return Err(failure),
+        };
+        if times_are_usable(&parts) {
+            let points: Vec<(Time, LonLat)> = parts
+                .iter()
+                .flat_map(|part| part.times.iter().zip(&part.places))
+                .filter_map(|(time, place)| Some(((*time)?, (*place)?)))
+                .collect();
+            if points.is_empty() {
+                self.bad(node);
+            } else {
+                self.tracks.push(KmlTrack {
+                    name: placemark.name.clone(),
+                    hidden: placemark.hidden,
+                    line: placemark.look.line,
+                    points,
+                });
+            }
+            return Ok(());
+        }
+        for part in parts {
+            let places: Vec<LonLat> = part.places.into_iter().flatten().collect();
+            if places.len() < LINE_PLACES_MIN {
+                self.bad(part.node);
+                continue;
+            }
+            shapes.push((shape(placemark, Geometry::Line(places)), placemark.hidden));
+            self.tally.untimed += 1;
+        }
+        Ok(())
+    }
+
+    /// The `when` and `coord` elements of a `Track`, or of each `Track` of a
+    /// `MultiTrack`. They pair by their order; an empty `coord` is a missing place.
+    fn track_parts(
+        &mut self,
+        node: Node<'a, 'input>,
+    ) -> Result<Vec<TrackPart<'a, 'input>>, Fault<'a, 'input>> {
+        let tracks: Vec<Node> = if node.tag_name().name() == "Track" {
+            vec![node]
+        } else {
+            node.children()
+                .filter(|child| child.tag_name().name() == "Track")
+                .collect()
+        };
+        let mut parts = Vec::with_capacity(tracks.len());
+        for track in tracks {
+            let mode = child(track, "altitudeMode").map_or(node, |_| track);
+            let raised = is_raised(mode);
+            let mut part = TrackPart {
+                node: track,
+                times: Vec::new(),
+                places: Vec::new(),
+            };
+            for element in track.children().filter(Node::is_element) {
+                self.look()?;
+                match element.tag_name().name() {
+                    "when" => part.times.push(moment(&text_of(element))),
+                    "coord" => part.places.push(self.coord(element, raised)?),
+                    _ => {}
+                }
+            }
+            parts.push(part);
+        }
+        Ok(parts)
+    }
+
+    /// The place of a `coord` element, numbers apart by blanks; `None` when it is empty.
+    fn coord(
+        &mut self,
+        element: Node<'a, 'input>,
+        raised: bool,
+    ) -> Result<Option<LonLat>, Fault<'a, 'input>> {
+        let text = text_of(element);
+        let mut tuple = Tuple::default();
+        for word in text.split(BLANKS).filter(|w| !w.is_empty()) {
+            if !tuple.push(word) {
+                return Err(Fault::Bad(element));
+            }
+        }
+        if tuple.count == 0 {
+            return Ok(None);
+        }
+        let (place, height) = tuple.place().ok_or(Fault::Bad(element))?;
+        self.take(height, raised)?;
+        Ok(Some(place))
+    }
+}
+
+/// What one `Track` element holds, in its order.
+struct TrackPart<'a, 'input> {
+    node: Node<'a, 'input>,
+    times: Vec<Option<Time>>,
+    places: Vec<Option<LonLat>>,
+}
+
+/// Each part has as many moments as places, and no moment is before the one before it,
+/// also from one part to the next.
+fn times_are_usable(parts: &[TrackPart]) -> bool {
+    let mut last = None;
+    parts.iter().all(|part| {
+        part.times.len() == part.places.len()
+            && part.times.iter().all(|time| {
+                let goes_on = time.is_some_and(|time| last.is_none_or(|last| time >= last));
+                last = *time;
+                goes_on
+            })
+    })
+}
+
+/// The GPS time of a `when` value with a full date and time of day (KML 2.2, 15.3.3.1):
+/// `Z`, an offset such as `+03:00`, or no zone, which counts as UTC. `None` for a date
+/// alone, for a month or a year alone and for any other text.
+fn moment(text: &str) -> Option<Time> {
+    let (date, clock) = text.trim().split_once('T')?;
+    let (clock, offset_s) = match clock.find(['Z', '+', '-']) {
+        None => (clock, 0),
+        Some(at) => {
+            let (clock, zone) = clock.split_at_checked(at)?;
+            (clock, zone_seconds(zone)?)
+        }
+    };
+    let [year, month, day] = fields(date, '-', [4, 2, 2])?;
+    let (clock, fraction) = match clock.split_once('.') {
+        Some((clock, fraction)) => (clock, Some(fraction)),
+        None => (clock, None),
+    };
+    let [hour, minute, second] = fields(clock, ':', [2, 2, 2])?;
+    let fraction = match fraction {
+        Some(digits) if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) => {
+            format!("0.{digits}").parse::<f64>().ok()?
+        }
+        Some(_) => return None,
+        None => 0.0,
+    };
+    let leap = year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400));
+    let index = usize::try_from(month.checked_sub(1)?).ok()?;
+    let days = DAYS_IN_MONTH.get(index)? + u32::from(leap && month == FEBRUARY);
+    let clock_is_good =
+        hour < HOURS_PER_DAY && minute < MINUTES_PER_HOUR && second < SECONDS_PER_MINUTE;
+    if day == 0 || day > days || !clock_is_good {
+        return None;
+    }
+    let calendar = [year, month, day, hour, minute, second].map(f64::from);
+    let utc = Time::from_calendar(CalendarFields::from_raw(calendar)).ok()?;
+    Some((utc + (fraction - f64::from(offset_s))).utc_to_gps())
+}
+
+/// The seconds that a zone is ahead of UTC.
+fn zone_seconds(zone: &str) -> Option<i32> {
+    if zone == "Z" {
+        return Some(0);
+    }
+    let (sign, clock) = match zone.split_at_checked(1)? {
+        ("+", clock) => (1, clock),
+        ("-", clock) => (-1, clock),
+        _ => return None,
+    };
+    let [hour, minute] = fields(clock, ':', [2, 2])?;
+    if hour > ZONE_HOURS_MAX || minute >= MINUTES_PER_HOUR {
+        return None;
+    }
+    let seconds = (hour * MINUTES_PER_HOUR + minute) * SECONDS_PER_MINUTE;
+    Some(sign * i32::try_from(seconds).ok()?)
+}
+
+/// The numbers of `text`, apart by `mark`, each with exactly its count of digits.
+fn fields<const N: usize>(text: &str, mark: char, widths: [usize; N]) -> Option<[u32; N]> {
+    let mut parts = text.split(mark);
+    let mut numbers = [0; N];
+    for (number, width) in numbers.iter_mut().zip(widths) {
+        let part = parts.next()?;
+        if part.len() != width || !part.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        *number = part.parse().ok()?;
+    }
+    parts.next().is_none().then_some(numbers)
 }
 
 /// Whether the ring has enough different places to hold an area.
