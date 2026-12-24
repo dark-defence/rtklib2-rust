@@ -26,7 +26,7 @@ use rtklib2_core::obs::ObsEpoch;
 use rtklib2_core::rtk::{Rtk, RtkOptions};
 use rtklib2_core::sat::System;
 use rtklib2_core::spp::{SnrMask, Solution, SolutionStatus, Spp, SppOptions};
-use rtklib2_formats::options::read_options_file;
+use rtklib2_formats::options::{OptionSet, read_options, read_options_file};
 
 /// Number of epochs of the observation file.
 const EPOCHS: usize = 120;
@@ -101,6 +101,22 @@ fn option_set_gives_the_options_of_each_file() {
         assert_eq!(unsupported, [], "{conf}");
         options.systems = SYSTEMS.to_vec();
         assert_eq!(options, options_of(conf), "{conf}");
+    }
+}
+
+/// The way back: the options of each stored file, set in a set, written and read,
+/// are equal again.
+#[test]
+fn options_of_each_file_come_back_from_a_written_set() {
+    for (conf, _) in WEIGHT_RUNS.into_iter().chain(SELECTION_RUNS) {
+        let options = options_of(conf);
+        let mut set = OptionSet::default();
+        set.set_spp_options(&options);
+        let mut file = Vec::new();
+        set.write(&mut file, "way back").unwrap();
+        let (set, notes) = read_options(&file[..]).unwrap();
+        assert_eq!(notes, [], "{conf}");
+        assert_eq!(set.spp_options(), (options, Vec::new()), "{conf}");
     }
 }
 

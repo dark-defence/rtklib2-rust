@@ -15,7 +15,8 @@
 //! cannot do are typed by hand from the lines of each file. The runs of `lists.conf`
 //! and `unusual.conf` are compared with `testdata/reference/options_lists.pos` and
 //! `post_opt_unusual.pos`, output of RTKLIB-EX (`commands.txt`, the section on option
-//! files).
+//! files). The way back takes the options of those tests into a set and reads them
+//! from its written form.
 
 mod common;
 mod rtk_harness;
@@ -30,7 +31,7 @@ use rtk_harness::{
     rtk_run_inputs, take_time_step,
 };
 use rtklib2_core::rtk::Rtk;
-use rtklib2_core::spp::{Solution, Spp};
+use rtklib2_core::spp::{Solution, Spp, SppOptions};
 use rtklib2_formats::options::{
     OptionNoteKind as Kind, OptionSet, UnsupportedOption, read_options, read_options_file,
 };
@@ -321,6 +322,25 @@ fn rtk_options_and_base_of_each_stored_rtk_run_are_those_of_the_harness() {
     assert_eq!(stored, runs.len() + HOLD_RUNS.len(), "stored rtk_*.conf");
 }
 
+/// The way back: the options of each stored RTK run that the library can do, set in
+/// a set, written and read, give equal options and an empty list.
+#[test]
+fn rtk_options_of_each_stored_run_come_back_from_a_written_set() {
+    let runs = RTK_RUNS
+        .iter()
+        .chain(&RTK_OPTION_RUNS)
+        .chain(&RTK_FIX_RUNS)
+        .chain([&RTK_DYNAMICS_RUN]);
+    for name in runs {
+        let options = pair_options(&read_rtk_run(name));
+        let mut set = OptionSet::default();
+        set.set_rtk_options(&options);
+        let (read, unsupported) = read_again(&set).rtk_options();
+        assert_eq!(keys(&unsupported), "", "{name}");
+        assert_eq!(read, options, "{name}");
+    }
+}
+
 /// A stored file with the keys of the list of the engine options (those of
 /// `spp_options` for a single point run, else of `rtk_options`), of `post_options` and
 /// of `unsupported`.
@@ -390,10 +410,15 @@ fn options_with_an_empty_list_are_accepted_by_the_engine() {
     assert!(accepted >= 34, "{accepted} files");
 }
 
+/// The set that the reader makes of the written form of a set.
+fn read_again(set: &OptionSet) -> OptionSet {
+    read_options(written(set).as_bytes()).unwrap().0
+}
+
 /// The set of a stored file, and the set of the text that the writer makes of it.
 fn read_and_written(name: &str) -> [OptionSet; 2] {
     let set = read_set(name);
-    let again = read_options(written(&set).as_bytes()).unwrap().0;
+    let again = read_again(&set);
     [set, again]
 }
 
@@ -426,34 +451,49 @@ fn with_week_time(
 /// of station STR1 against the output of RTKLIB-EX for that file.
 #[test]
 fn single_point_run_of_the_lists_file_is_that_of_c() {
+    for set in read_and_written("options/lists.conf") {
+        let (options, unsupported) = set.spp_options();
+        assert_eq!(unsupported, []);
+        assert_lists_run(options);
+    }
+}
+
+/// The same run with options that went the way back into a default set and were
+/// written and read.
+#[test]
+fn single_point_run_of_the_options_set_back_is_that_of_c() {
+    let mut set = OptionSet::default();
+    set.set_spp_options(&read_set("options/lists.conf").spp_options().0);
+    let (options, unsupported) = read_again(&set).spp_options();
+    assert_eq!(unsupported, []);
+    assert_lists_run(options);
+}
+
+fn assert_lists_run(options: SppOptions) {
     // The file has UTC: its first line is at 172800 s of GPS week 2442.
     let text = read_reference_text("options_lists.pos");
     let lines = with_week_time(&text, Some(';'), 2442, 172_800, 300);
     assert_eq!(lines.len(), 12);
     let nav = str1_nav();
-    for set in read_and_written("options/lists.conf") {
-        let (options, unsupported) = set.spp_options();
-        assert_eq!(unsupported, []);
-        let mut spp = Spp::new(options);
-        let epochs = str1_epochs();
-        let solutions: Vec<Solution> = epochs
-            .iter()
-            .step_by(10)
-            .map(|epoch| spp.solve(epoch, &nav).unwrap())
-            .collect();
-        assert_eq!(solutions.len(), lines.len());
-        let mut largest = Largest::default();
-        for (index, (solution, line)) in solutions.iter().zip(&lines).enumerate() {
-            assert_pos_values(
-                "lists: ",
-                index,
-                solution,
-                line,
-                &mut largest,
-                POSITION_BOUND,
-                DEVIATION_BOUND,
-            );
-        }
+    let mut spp = Spp::new(options);
+    let epochs = str1_epochs();
+    let solutions: Vec<Solution> = epochs
+        .iter()
+        .step_by(10)
+        .map(|epoch| spp.solve(epoch, &nav).unwrap())
+        .collect();
+    assert_eq!(solutions.len(), lines.len());
+    let mut largest = Largest::default();
+    for (index, (solution, line)) in solutions.iter().zip(&lines).enumerate() {
+        assert_pos_values(
+            "lists: ",
+            index,
+            solution,
+            line,
+            &mut largest,
+            POSITION_BOUND,
+            DEVIATION_BOUND,
+        );
     }
 }
 
