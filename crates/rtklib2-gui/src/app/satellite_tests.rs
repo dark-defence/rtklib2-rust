@@ -1911,3 +1911,27 @@ fn a_chosen_satellite_shows_no_numbers_of_another_receiver() {
     app.receivers.select(second);
     assert!(!all_words(&mut app).contains("Used by receiver"));
 }
+
+#[test]
+fn a_button_of_the_layer_that_is_off_says_why() {
+    for label in ["signal lines", "paths, 1 hour"] {
+        let mut app = bench(true);
+        app.ctx.all_styles_mut(|style| {
+            style.interaction.tooltip_delay = 0.0;
+            style.interaction.show_tooltips_only_when_still = false;
+        });
+        app.map.camera = map_window_camera(1_000_000.0);
+        app.map.stay();
+        let shapes = drawn(&mut app, WIDE);
+        let map = app.map.rect().expect("a map");
+        let found = texts(&shapes);
+        let button = found
+            .iter()
+            .find(|(text, rect)| text == label && rect.left() >= map.left());
+        let at = button.expect("the button").1.center();
+        one(&mut app, WIDE, vec![egui::Event::PointerMoved(at)]);
+        let shapes = drawn(&mut app, WIDE);
+        let why = "Zoom out or press Satellites to see them.";
+        assert!(words(&shapes).contains(why), "{label}: {}", words(&shapes));
+    }
+}

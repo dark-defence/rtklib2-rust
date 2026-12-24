@@ -401,6 +401,9 @@ struct Toggles {
     paths: bool,
 }
 
+/// Why the buttons of the layer of the satellites are off.
+const NEAR_HOVER: &str = "Zoom out or press Satellites to see them.";
+
 /// The row of buttons over the map. It wraps in a narrow window.
 fn buttons(ui: &mut egui::Ui, offer: &Offer) -> Buttons {
     let plain = |ui: &mut egui::Ui, enabled: bool, text: &str, hover: &str| {
@@ -444,7 +447,8 @@ fn buttons(ui: &mut egui::Ui, offer: &Offer) -> Buttons {
             ui.add(egui::Label::new("Show").selectable(false));
             let mut toggle = |on, text| {
                 let button = egui::Button::selectable(on, text);
-                ui.add_enabled(layer.near, button).clicked()
+                let response = ui.add_enabled(layer.near, button);
+                response.on_disabled_hover_text(NEAR_HOVER).clicked()
             };
             [
                 toggle(layer.lines, "signal lines"),
