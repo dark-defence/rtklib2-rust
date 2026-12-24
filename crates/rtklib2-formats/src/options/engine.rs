@@ -603,3 +603,6 @@ impl OptionSet {
         self.listed(run, true)
     }
 }
+
+#[cfg(test)]
+mod tests;
