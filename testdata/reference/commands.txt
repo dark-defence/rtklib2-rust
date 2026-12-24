@@ -11782,3 +11782,31 @@ them (m), the phase row; the code row differs by 0.001 at most:
   rover     -0.076  -0.120  -0.320  -0.200  -0.272  -0.204  -0.250
 
 Test: crates/rtklib2-formats/tests/rtk_antenna_reference.rs.
+
+62. Combined runs of rnx2rtkp and one line for a static run
+
+The working folder is the repository root. <bin>, <out> and the line ends are as in section 4.
+Date of the runs: 2026-12-24. Platform: as section 3. The programs are the one of section 14
+and, for the files of the folder stable/, the one of section 45.
+
+(a) A combined run with positions in the x/y/z form
+
+The run comb_enu of section 42 leaves out epochs that only one direction solved and gives
+positions against the base. Its positions of these epochs come from the same run with
+positions in the x/y/z form. Commands (sh):
+
+  u=testdata/reference; r=testdata/rinex
+  O=$r/STR100AUS_R_20263000000_01H_30S_MO.rnx; B=$r/STR200AUS_R_20263000000_01H_30S_MO.rnx
+  N=$r/STR100AUS_R_20263000000_01D_MN.rnx
+  sed 's/^\(out-solformat *=\).*/\1xyz/' $u/post_comb_enu.conf > $u/post_comb_enu_xyz.conf
+  <bin>/rnx2rtkp -k $u/post_comb_enu_xyz.conf -o <out>/post_comb_enu_xyz.pos $O $B $N
+
+Exit code 0. The empty file of time marks is not stored.
+
+Size and SHA-256:
+
+eff0babc90d04dfdcc9dac295832e8069132ecfbf9d371c1a04e1cf8f8992d72    2326 post_comb_enu_xyz.conf
+0b1df31b780ed2307f96452a0792af6f989117851b75b7ce5ca9e8d44ad2e543   17203 post_comb_enu_xyz.pos
+3e44febe54ac6000475f27e87543680a659b47965adfdfea4c3a199909dbd00e   17203 stable/post_comb_enu_xyz.pos
+
+Tests: crates/rtklib2-formats/tests/post_reference_data.rs and post_run_reference.rs.
