@@ -476,6 +476,111 @@ fn what_a_file_holds_says_its_kind() {
     std::fs::remove_dir_all(&folder).expect("remove the folder");
 }
 
+/// The text of the only failed row of a list that reads `bytes`.
+fn refusal(folder: &Path, bytes: &[u8]) -> String {
+    let mut files = Files::default();
+    files.add(vec![
+        file_of(folder, "bad.kml", bytes),
+        stored("rtk_gps_age"),
+    ]);
+    settle(&mut files, &egui::Context::default());
+    let all = rows(&files);
+    assert_eq!(all[1], row("open", "rtk_gps_age.pos", "115"));
+    assert_eq!(all[0].0, "failed", "{}", all[0].0);
+    files.stop(0);
+    assert_eq!(rows(&files).len(), 1);
+    all[0].2.clone()
+}
+
+#[test]
+fn each_refusal_of_a_kmz_or_kml_file_is_a_failed_row() {
+    let folder = folder("o2");
+    let kml = places_kml(1);
+    let entry = || stored_entry("doc.kml", &kml);
+    let password = archive(
+        &[Part {
+            flags: 1,
+            ..entry()
+        }],
+        b"",
+    );
+    let method = archive(
+        &[Part {
+            method: 99,
+            ..entry()
+        }],
+        b"",
+    );
+    let size = TEXT_BYTES_MAX as u32 + 1;
+    let large = archive(&[Part { size, ..entry() }], b"");
+    let deep = format!("<kml>{}", "<a>".repeat(64));
+    let marks = format!("<kml>{}", "<".repeat(4_000_000));
+    // A ring that goes to and fro: more than a million points even with pieces of 128 km.
+    let ring: String = (0..5_556)
+        .map(|i| {
+            let longitude = if i % 2 == 0 { -90 } else { 90 };
+            format!("{longitude},{} ", f64::from(i) / 2_000.0)
+        })
+        .collect();
+    let long = format!(
+        "<kml><Placemark><Polygon><outerBoundaryIs><LinearRing><coordinates>{ring}\
+         </coordinates></LinearRing></outerBoundaryIs></Polygon></Placemark></kml>"
+    );
+    for (bytes, text) in [
+        (
+            b"PK\x03\x04 not an archive".to_vec(),
+            "The KMZ file is damaged.",
+        ),
+        (packed("a.txt", &kml), "The KMZ file holds no KML file."),
+        (password, "The KMZ file is protected with a password."),
+        (
+            method,
+            "The KMZ file is packed in a way that the program cannot read.",
+        ),
+        (large, "The KML text is larger than 64 MB."),
+        (
+            deep.into_bytes(),
+            "The KML file is nested deeper than 64 levels.",
+        ),
+        (marks.into_bytes(), "The KML file has too many elements."),
+        (
+            b"<!DOCTYPE kml><kml/>".to_vec(),
+            "The KML file has a document type (DTD), which the program does not read.",
+        ),
+        (
+            b"\xFF\xFE<\0".to_vec(),
+            "The KML text is in UTF-16; save it as UTF-8.",
+        ),
+        (b"<gpx/>".to_vec(), "The file is not a KML file."),
+        (
+            b"<kml/>".to_vec(),
+            "The KML file holds nothing that the map can show.",
+        ),
+        (
+            b"<kml>\n<Document>\n".to_vec(),
+            "The KML file is damaged at line 2.",
+        ),
+        (
+            long.into_bytes(),
+            "The lines and borders of the file are too long to draw.",
+        ),
+    ] {
+        assert_eq!(refusal(&folder, &bytes), text);
+    }
+    // A plain file over the limit: the rest of it is a hole.
+    let path = file_of(&folder, "large.kml", b"<kml>");
+    let file = std::fs::File::options().write(true).open(&path);
+    let file = file.expect("open the file");
+    file.set_len(TEXT_BYTES_MAX as u64 + 1)
+        .expect("grow the file");
+    let mut files = Files::default();
+    files.add(vec![path]);
+    settle(&mut files, &egui::Context::default());
+    let text = "The KML text is larger than 64 MB.";
+    assert_eq!(rows(&files), [row("failed", "large.kml", text)]);
+    std::fs::remove_dir_all(&folder).expect("remove the folder");
+}
+
 #[test]
 fn a_cancelled_read_of_each_kind_says_nothing() {
     let folder = folder("o3");
