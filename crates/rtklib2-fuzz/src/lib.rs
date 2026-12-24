@@ -560,8 +560,18 @@ pub fn ubx_messages(data: &[u8]) -> usize {
     results
 }
 
-/// RINEX observation file reader. Gives 1 when the file is read.
+/// RINEX observation file reader, also with a time span, a step and the engine signals
+/// only, and the joining of what it reads. Gives 1 when the file is read.
 pub fn rinex_obs(data: &[u8]) -> usize {
+    let mut options = rinex::ObsReadOptions::default();
+    options.start = Time::from_gps_week(1300, 0.0).ok();
+    options.end = Time::from_gps_week(2500, 0.0).ok();
+    options.interval = Some(30.0);
+    options.engine_signals_only = true;
+    if let Ok(obs) = rinex::read_obs_with(data, &options) {
+        let joined = rinex::join_obs(vec![obs.clone(), obs]);
+        debug_assert!(joined.marks.iter().all(|m| m.epoch <= joined.epochs.len()));
+    }
     usize::from(rinex::read_obs(data).is_ok())
 }
 

@@ -516,3 +516,15 @@ fn station_of_an_observation_file() {
     assert!(station.antenna_type.is_empty());
     assert_eq!(station.antenna_delta.into_array(), [0.0; 3]);
 }
+
+#[test]
+fn reading_with_options_and_joining() {
+    use rtklib2::obs::TimeMark;
+    use rtklib2::rinex::{ObsReadOptions, RinexObs, join_obs, read_obs_with};
+
+    let read = read_obs_with(&[][..], &ObsReadOptions::default());
+    let _: Result<RinexObs, rtklib2::FormatsError> = read;
+    let _: fn(&RinexObs) -> &[TimeMark] = |obs| &obs.marks;
+    let joined = join_obs(Vec::new());
+    assert!(joined.epochs.is_empty() && joined.marks.is_empty());
+}
