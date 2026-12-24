@@ -953,6 +953,75 @@ mod tests {
         }
     }
 
+    /// By hand: an angle between -1 and 0 degrees keeps its sign on zero degrees, as `%4.0f`
+    /// of C11 (7.21.6.1) prints -0.0.
+    #[test]
+    fn an_angle_just_below_zero_prints_minus_zero_degrees() {
+        let [latitude, longitude] = [-0.5_f64, -0.25].map(f64::to_radians);
+        let place = Geodetic::from_raw([latitude, longitude, 100.0]);
+        let mut solution = equator_solution(DISTINCT);
+        solution.position = geodetic_to_ecef(&place);
+        let options = PosOptions {
+            angle_form: PosAngleForm::DegreesMinutesSeconds,
+            ..PosOptions::default()
+        };
+        let mut writer = PosWriter::with_options(Vec::new(), None, &options).unwrap();
+        writer.write(&solution).unwrap();
+        let text = String::from_utf8(writer.into_inner()).unwrap();
+        let line = last_line(&text);
+        assert!(
+            line.contains("  -0 30 00.00000   -0 15 00.00000"),
+            "{line:?}"
+        );
+    }
+
+    /// By hand: 518400 s is a whole number, so 20 decimals are 20 zeros. RTKLIB-EX counts
+    /// more than 20 decimals as 20.
+    #[test]
+    fn more_than_20_decimals_count_as_20() {
+        let time = Time::from_gps_week(1316, 518400.0).unwrap();
+        let line = |time_decimals| {
+            let options = PosOptions {
+                time_decimals,
+                ..PosOptions::default()
+            };
+            last_line(&lines_with(&options, time)).to_string()
+        };
+        assert_eq!(line(25), line(20));
+        assert!(line(20).starts_with("1316 518400.00000000000000000000 "));
+    }
+
+    /// Worked by hand: 5 s into week 1316 minus 13 leap seconds is 8 s before the week
+    /// start, so week 1315 and 604800 - 8 = 604792 s.
+    #[test]
+    fn utc_moves_a_time_into_the_week_before() {
+        let options = PosOptions {
+            time_system: PosTimeSystem::Utc,
+            ..PosOptions::default()
+        };
+        let text = lines_with(&options, Time::from_gps_week(1316, 5.0).unwrap());
+        assert!(last_line(&text).starts_with("1315 604792.000 "), "{text}");
+    }
+
+    /// Source: the RTKLIB-EX format of the column line, read: the time name has the width
+    /// 16 plus the decimals plus 1, that is 17 for 0 decimals.
+    #[test]
+    fn the_date_and_time_form_with_no_decimals() {
+        let options = PosOptions {
+            time_form: PosTimeForm::Calendar,
+            time_decimals: 0,
+            ..PosOptions::default()
+        };
+        let time = Time::from_gps_week(1316, 518400.0).unwrap();
+        let text = lines_with(&options, time);
+        let column = format!("%  {:<17} {:>14}", "GPST", "latitude(deg)");
+        assert!(text.starts_with(&column), "{text}");
+        assert!(
+            last_line(&text).starts_with("2005/04/02 00:00:00 "),
+            "{text}"
+        );
+    }
+
     struct FailingWriter {
         accept: usize,
     }
