@@ -210,8 +210,22 @@ impl ConnectionPanel {
     }
 }
 
-#[cfg(all(test, debug_assertions))]
+#[cfg(test)]
 impl ConnectionPanel {
+    /// A panel with the port list of the caller and one fixed file name: it lists no
+    /// port of this computer and reads no clock. The path field takes the preferred
+    /// port of the list, as after a refresh.
+    pub(crate) fn offline(ports: &[&str]) -> ConnectionPanel {
+        let ports: Vec<String> = ports.iter().map(|port| (*port).to_owned()).collect();
+        let path = preferred_port(&ports).map_or_else(String::new, |index| ports[index].clone());
+        let record_file = "ubx_20260101_120000.ubx";
+        ConnectionPanel {
+            ports,
+            path,
+            ..ConnectionPanel::with_texts("", record_file)
+        }
+    }
+
     /// A panel with the one port and file name of the caller: it lists no port of
     /// this computer and reads no clock. The pictures of the guide use it.
     pub(crate) fn with_texts(port: &str, record_file: &str) -> ConnectionPanel {

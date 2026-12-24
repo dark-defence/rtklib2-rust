@@ -226,9 +226,14 @@ impl App {
     /// A program with no connection. `ctx` is cloned into the I/O thread. `pictures`
     /// gives the pictures of the view Map.
     pub(crate) fn new(ctx: egui::Context, pictures: Pictures) -> App {
+        App::with_connection(ctx, pictures, ConnectionPanel::new())
+    }
+
+    /// [`App::new`] with the connection panel of the caller.
+    fn with_connection(ctx: egui::Context, pictures: Pictures, connection: ConnectionPanel) -> App {
         App {
             ctx,
-            connection: ConnectionPanel::new(),
+            connection,
             options: DeviceOptions::default(),
             view: View::Start,
             reference: START_REFERENCE,
@@ -324,11 +329,11 @@ impl App {
         self.receivers.selected_mut()
     }
 
-    /// A program whose map pictures ask nobody.
+    /// A program whose map pictures ask nobody, with an empty list of ports.
     pub(crate) fn offline() -> App {
         let ctx = egui::Context::default();
         let pictures = Pictures::offline_in(&ctx);
-        App::new(ctx, pictures)
+        App::with_connection(ctx, pictures, ConnectionPanel::offline(&[]))
     }
 }
 
