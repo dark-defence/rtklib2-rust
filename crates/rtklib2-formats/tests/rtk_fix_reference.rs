@@ -6,8 +6,8 @@
 //! `testdata/reference/commands.txt`, section 38, and the input files of section 14; the
 //! folder `stable` has the files of the C program with one changed function, where they
 //! differ, and for the run `multi_ar_auto` also with one changed line, the channel step of
-//! known difference KD-RK20 of `rtklib2_core::rtk`. The run with dynamics and 30 s epochs is also checked against the surveyed marks
-//! of `testdata/station/igs20P2131_cut.snx`.
+//! known difference KD-RK20 of `rtklib2_core::rtk`. The run with dynamics and 30 s epochs is
+//! also checked against the surveyed marks of `testdata/station/igs20P2131_cut.snx`.
 
 mod common;
 
