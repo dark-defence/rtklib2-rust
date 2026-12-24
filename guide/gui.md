@@ -398,10 +398,12 @@ distance can be wrong by some hundred kilometres, for some satellites by some th
 
 **paths, 1 hour** shows where each satellite was during the past hour as a line, and where it
 will be during the next hour as dots. A path is there only for the time for which the program
-has valid orbit data, so some are short or missing.
+has valid orbit data, so some are short or missing. While the view is too near
+to the Earth to show satellites, the buttons **signal lines** and **paths, 1 hour** are off.
 
 Point at a satellite to read its signal and direction. Click it for more, and to mark it in
-the views **Fix and sky** and **Signals** too. Click it again to end that.
+the views **Fix and sky** and **Signals** too. Click it again, or beside the
+satellites, to end that.
 
 The box **Satellites** in the left panel shows or hides them.
 
