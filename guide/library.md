@@ -133,7 +133,12 @@ println!("{} solutions", report.solutions);
 - `run_to_writer` writes the `.pos` text into a writer and makes no file.
 - `read_data` gives the data in memory, for a run with `rtklib2::post::process`.
 - No file is made or changed before all inputs are read and the options are checked. An
-  output that names an input is refused.
+  output that names an input is refused (on Windows not through a hard link).
+
+Both receivers are in memory for the whole run. One receiver of a station with all systems
+takes about 60 MB for a day at 30 s and about 1.8 GB for a day at 1 Hz (from the layout of
+the types, not measured). For long data at a high rate set `PostSpan::interval` or a time
+span.
 
 The base position comes from you (`BasePosition::Given`). Wild cards, keywords in names,
 sessions and a status file of a single point run are not supported. The

@@ -101,7 +101,8 @@ pub struct PostSpan {
     pub start: Option<Time>,
     /// Last time of the run (GPST). `None`: to the end of the rover files.
     pub end: Option<Time>,
-    /// Step of the epochs (s) of both receivers. `None`: every epoch.
+    /// Step of the epochs (s) of both receivers. `None`, 0 or a negative value: every
+    /// epoch. A value that is not a number keeps no epoch.
     pub interval: Option<f64>,
 }
 
@@ -256,9 +257,9 @@ impl fmt::Display for PostError {
                     "{name}: third observation file, a run takes rover and base"
                 )
             }
-            PostError::NoRoverData => f.write_str("no rover observation data"),
-            PostError::NoBaseData => f.write_str("no base observation data"),
-            PostError::NoNavigationData => f.write_str("no navigation data"),
+            PostError::NoRoverData => f.write_str("no epoch in the rover observation files"),
+            PostError::NoBaseData => f.write_str("no epoch in the base observation files"),
+            PostError::NoNavigationData => f.write_str("no record in the navigation files"),
             PostError::BasePositionNotSupported => {
                 f.write_str("this source of the base position is not supported")
             }

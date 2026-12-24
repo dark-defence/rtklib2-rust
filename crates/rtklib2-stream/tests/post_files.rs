@@ -726,14 +726,20 @@ fn an_output_that_names_an_input_or_the_other_output_is_refused() {
     for name in [rover, &dotted, &protected] {
         assert_eq!(refused(name, &output()), name);
     }
-    let out = temp.name("out.pos");
-    std::fs::write(&out, "old").expect("old output");
-    let beside = format!("{out}.stat");
-    std::fs::hard_link(rover, &beside).expect("link");
-    assert_eq!(refused(&out, &status), beside);
-    std::fs::remove_file(&beside).expect("remove");
-    std::fs::hard_link(&out, &beside).expect("link");
-    assert_eq!(refused(&out, &status), beside);
+    // A hard link has another canonical path, which is the identity on Windows.
+    #[cfg(unix)]
+    {
+        let out = temp.name("out.pos");
+        std::fs::write(&out, "old").expect("old output");
+        let beside = format!("{out}.stat");
+        std::fs::hard_link(rover, &beside).expect("link");
+        assert_eq!(refused(&out, &status), beside);
+        std::fs::remove_file(&beside).expect("remove");
+        std::fs::hard_link(&out, &beside).expect("link");
+        assert_eq!(refused(&out, &status), beside);
+    }
+    #[cfg(not(unix))]
+    let _ = &status;
 }
 
 #[test]
