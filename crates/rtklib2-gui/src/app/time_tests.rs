@@ -784,6 +784,60 @@ fn play_goes_on_when_the_file_that_it_is_in_is_hidden() {
     assert_eq!(moment(&app), Some(1_001.0));
 }
 
+/// Leaves the pointer on the East plot of the files of [`hundred`], clicks there and gives
+/// the moment that the click kept.
+fn rest_on_a_plot(app: &mut App) -> (egui::Pos2, f64) {
+    app.view = View::Plots;
+    shown(app, HIGH);
+    let plot = east_plot(app);
+    click_at(app, plot);
+    (plot, moment(app).expect("a moment"))
+}
+
+// A pointer that rests on a plot does not take back what the keys do.
+#[test]
+fn the_keys_hold_while_the_pointer_rests_on_a_plot() {
+    let mut app = App::offline();
+    open_files(&mut app, &[("a", &hundred())]);
+    let (_, kept) = rest_on_a_plot(&mut app);
+    hit(&mut app, egui::Key::Period);
+    hit(&mut app, egui::Key::Period);
+    assert_eq!(moment(&app), Some(kept + 2.0));
+    hit(&mut app, egui::Key::Comma);
+    assert_eq!(moment(&app), Some(kept + 1.0));
+    hit(&mut app, egui::Key::Space);
+    pass(&mut app, 10);
+    hit(&mut app, egui::Key::Space);
+    assert_eq!(moment(&app), Some(kept + 11.0));
+    hit(&mut app, egui::Key::Space);
+    pass(&mut app, 100);
+    assert!(!app.cursor.playing());
+    assert_eq!(moment(&app), Some(100.0), "the end");
+}
+
+// A double click in a plot shows all times again and keeps no moment, as on the map.
+#[test]
+fn a_double_click_in_a_plot_keeps_the_moment_of_before() {
+    let mut app = App::offline();
+    open_files(&mut app, &[("a", &hundred())]);
+    app.view = View::Plots;
+    for before in [None, Some(8.0)] {
+        app.cursor.live();
+        if let Some(second) = before {
+            app.cursor.keep(midnight() + second);
+        }
+        shown(&mut app, HIGH);
+        rest(&mut app);
+        let plot = east_plot(&mut app);
+        frame_sized(&mut app, HIGH, vec![egui::Event::PointerMoved(plot)]);
+        for pressed in [true, false, true, false] {
+            frame_sized(&mut app, HIGH, vec![pointer_button(plot, pressed)]);
+        }
+        shown(&mut app, HIGH);
+        assert_eq!(moment(&app), before);
+    }
+}
+
 // The text at the top keeps its width while Play goes through the times.
 #[test]
 fn the_text_of_a_moment_keeps_its_width_while_play_runs() {
