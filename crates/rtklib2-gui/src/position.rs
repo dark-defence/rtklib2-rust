@@ -91,6 +91,16 @@ pub(crate) struct States {
     pub(crate) processed: PositionState,
 }
 
+impl States {
+    /// The state that the row of rtklib2 says in place of its number: one that is not
+    /// live and not of the kind of the state at the head of the rows.
+    pub(crate) fn own_processed(self) -> Option<PositionState> {
+        let kind = std::mem::discriminant(&self.processed);
+        let own = !self.processed.is_current() && kind != std::mem::discriminant(&self.raw);
+        own.then_some(self.processed)
+    }
+}
+
 impl Default for States {
     fn default() -> States {
         States {
@@ -246,6 +256,21 @@ mod tests {
             text(Solution, true, false, true, point, 3_600_000),
             "no data for 60 min"
         );
+    }
+
+    #[test]
+    fn the_row_of_rtklib2_says_its_own_state_only() {
+        use PositionState::{BasePoint, Live, NoData, NoSolution, Waiting};
+        let age = |seconds| NoData(Duration::from_secs(seconds));
+        let own = |raw, processed| States { raw, processed }.own_processed();
+        assert_eq!(own(Live, Live), None);
+        assert_eq!(own(BasePoint, Live), None);
+        assert_eq!(own(Live, NoSolution), Some(NoSolution));
+        assert_eq!(own(Live, Waiting), Some(Waiting));
+        assert_eq!(own(Waiting, Waiting), None);
+        // Two ages of one kind: the head says it.
+        assert_eq!(own(age(12), age(11)), None);
+        assert_eq!(own(Live, age(5)), Some(age(5)));
     }
 
     #[test]
