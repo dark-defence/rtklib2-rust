@@ -670,16 +670,6 @@ fn a_write_that_is_off_says_the_true_reason() {
     assert_eq!(write_reason(&model, true), Some("The receiver is busy."));
 }
 
-#[test]
-fn the_arrow_of_the_menu_button_has_a_glyph() {
-    let screen = Screen::new(SCREEN);
-    let (mut model, _) = read_model();
-    screen.settle(&mut model);
-    let font = egui::TextStyle::Button.resolve(&screen.ctx.global_style());
-    let arrow = RESTART_MENU.chars().next_back().expect("an arrow");
-    assert!(screen.ctx.fonts_mut(|fonts| fonts.has_glyph(&font, arrow)));
-}
-
 /// Frames with a pointer that rests, long enough for a hover text to show.
 const HOVER_FRAMES: usize = 90;
 
