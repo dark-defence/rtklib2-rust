@@ -146,7 +146,10 @@ fn the_views_of_a_recording_say_their_own_words() {
     );
     app.view = View::Messages;
     let messages = all(&mut app);
-    has(&messages, &["Recording: the values are those at its end"]);
+    has(
+        &messages,
+        &["Recording: the values are those at the shown time"],
+    );
     assert!(!messages.contains("Disconnected"), "{messages}");
     app.view = View::Rtklib2;
     let rtklib2 = all(&mut app);
@@ -240,7 +243,7 @@ fn the_empty_views_of_a_recording_name_the_recording() {
     has(&all(&mut connection), &["No data yet"]);
     recording.view = View::Dashboard;
     connection.view = View::Dashboard;
-    has(&all(&mut recording), &["s before the end"]);
+    has(&all(&mut recording), &["s before the shown time"]);
     has(&all(&mut connection), &["s before now"]);
 }
 

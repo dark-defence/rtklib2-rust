@@ -1086,6 +1086,9 @@ mod recording_tests;
 mod guide_images;
 
 #[cfg(all(test, debug_assertions))]
+mod replay_tests;
+
+#[cfg(all(test, debug_assertions))]
 mod satellite_tests;
 
 #[cfg(all(test, debug_assertions))]

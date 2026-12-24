@@ -14,8 +14,8 @@ use crate::panels::time_bar::TimeBar;
 use crate::track::{SolutionKind, TrackPoint};
 
 /// The size of the small window of the checks.
-const LOW: egui::Vec2 = egui::vec2(800.0, 500.0);
-const HIGH: egui::Vec2 = egui::vec2(1280.0, 800.0);
+pub(super) const LOW: egui::Vec2 = egui::vec2(800.0, 500.0);
+pub(super) const HIGH: egui::Vec2 = egui::vec2(1280.0, 800.0);
 
 /// Midnight of the first day of the made-up files.
 fn midnight() -> Time {
@@ -55,7 +55,7 @@ fn open_files(app: &mut App, made: &[(&str, &[f64])]) {
 
 /// Connects the selected receiver, with `count` raw points one second apart, the first
 /// one at `from` seconds after [`midnight`].
-fn live(app: &mut App, from: f64, count: usize) {
+pub(super) fn live(app: &mut App, from: f64, count: usize) {
     app.entry_mut().model.connected = true;
     add_points(app, from, count);
 }
@@ -75,7 +75,7 @@ fn add_points(app: &mut App, from: f64, count: usize) {
 }
 
 /// Draws one frame of `size` with `events`; the bar of an earlier frame is forgotten.
-fn frame_sized(
+pub(super) fn frame_sized(
     app: &mut App,
     size: egui::Vec2,
     events: Vec<egui::Event>,
@@ -98,14 +98,14 @@ fn frame_sized(
 }
 
 /// Some frames of `size`; the last one is given.
-fn shown(app: &mut App, size: egui::Vec2) -> (String, Vec<egui::Shape>) {
+pub(super) fn shown(app: &mut App, size: egui::Vec2) -> (String, Vec<egui::Shape>) {
     for _ in 0..3 {
         frame_sized(app, size, Vec::new());
     }
     frame_sized(app, size, Vec::new())
 }
 
-fn pointer_button(pos: egui::Pos2, pressed: bool) -> egui::Event {
+pub(super) fn pointer_button(pos: egui::Pos2, pressed: bool) -> egui::Event {
     egui::Event::PointerButton {
         pos,
         button: egui::PointerButton::Primary,
@@ -115,7 +115,7 @@ fn pointer_button(pos: egui::Pos2, pressed: bool) -> egui::Event {
 }
 
 /// Clicks at `pos`.
-fn click_at(app: &mut App, pos: egui::Pos2) {
+pub(super) fn click_at(app: &mut App, pos: egui::Pos2) {
     frame_sized(app, HIGH, vec![egui::Event::PointerMoved(pos)]);
     frame_sized(app, HIGH, vec![pointer_button(pos, true)]);
     frame_sized(app, HIGH, vec![pointer_button(pos, false)]);
@@ -123,7 +123,7 @@ fn click_at(app: &mut App, pos: egui::Pos2) {
 }
 
 /// Clicks the slider at the place `share` of its rail, 0 to 1.
-fn slide(app: &mut App, share: f32) {
+pub(super) fn slide(app: &mut App, share: f32) {
     shown(app, HIGH);
     let rect = app.bar.slider.as_ref().expect("a slider").rect;
     let x = rect.left() + 7.0 + share * (rect.width() - 14.0);
@@ -289,7 +289,7 @@ fn a_hidden_file_takes_its_moment_along() {
 }
 
 /// The middle of the East plot, the first area that the plots drew.
-fn east_plot(app: &mut App) -> egui::Pos2 {
+pub(super) fn east_plot(app: &mut App) -> egui::Pos2 {
     let ctx = app.ctx.clone();
     let id = egui::Id::unique("time_plot_areas");
     ctx.data_mut(|data| data.remove::<Vec<egui::Rect>>(id));
@@ -456,7 +456,7 @@ fn the_bar_fits_a_small_window() {
 }
 
 /// The box of the first drawn text that equals `wanted`.
-fn texts_of(shapes: &[egui::Shape], wanted: &str) -> Option<egui::Rect> {
+pub(super) fn texts_of(shapes: &[egui::Shape], wanted: &str) -> Option<egui::Rect> {
     shapes.iter().find_map(|shape| match shape {
         egui::Shape::Text(text) if text.galley.text() == wanted => {
             Some(text.galley.rect.translate(text.pos.to_vec2()))
@@ -495,14 +495,14 @@ fn key(key: egui::Key, pressed: bool) -> egui::Event {
 }
 
 /// Presses and releases `pressed`, and draws some frames.
-fn hit(app: &mut App, pressed: egui::Key) {
+pub(super) fn hit(app: &mut App, pressed: egui::Key) {
     frame_sized(app, HIGH, vec![key(pressed, true)]);
     frame_sized(app, HIGH, vec![key(pressed, false)]);
     shown(app, HIGH);
 }
 
 /// Lets `seconds` of the clock of the program pass, in frames of 0.1 s.
-fn pass(app: &mut App, tenths: u32) {
+pub(super) fn pass(app: &mut App, tenths: u32) {
     for _ in 0..tenths {
         app.set_now = Some(app.now() + Duration::from_millis(100));
         frame_sized(app, HIGH, Vec::new());
@@ -529,7 +529,7 @@ fn live_far_apart(app: &mut App, count: usize) {
 }
 
 /// The latitude of the target of the map (deg).
-fn target_lat(app: &App) -> f64 {
+pub(super) fn target_lat(app: &App) -> f64 {
     app.map.camera.expect("a camera").lat.to_degrees()
 }
 
