@@ -1009,12 +1009,14 @@ mod tests {
         Time::from_gps_week(2000, 100.0).unwrap()
     }
 
-    /// Options for GPS only.
+    /// Options for GPS only. No integer search: the tests are about the float step.
     fn gps_only() -> RtkOptions {
-        RtkOptions {
+        let mut options = RtkOptions {
             systems: alloc::vec![System::Gps],
             ..RtkOptions::default()
-        }
+        };
+        options.ambiguity.mode = AmbiguityMode::Off;
+        options
     }
 
     /// A base position with a norm above half of the earth radius.
@@ -1598,12 +1600,14 @@ mod tests {
         assert!(!rtk.events().contains(&RtkEvent::NotFinite));
     }
 
-    /// Options for GPS and Galileo.
+    /// Options for GPS and Galileo. No integer search: the tests are about the float step.
     fn gps_and_galileo() -> RtkOptions {
-        RtkOptions {
+        let mut options = RtkOptions {
             systems: Vec::from([System::Gps, System::Galileo]),
             ..RtkOptions::default()
-        }
+        };
+        options.ambiguity.mode = AmbiguityMode::Off;
+        options
     }
 
     /// E05 with the values of `full_record`, the L1C pseudorange `l1c` in place of its own,

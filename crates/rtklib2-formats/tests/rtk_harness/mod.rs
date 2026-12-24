@@ -15,15 +15,15 @@ use rtklib2_core::coord::{EcefPosition, EcefVector, EnuVector, Geodetic};
 use std::collections::BTreeMap;
 
 use crate::common::{
-    DEVIATION_BOUND, Largest, NANO, POSITION_BOUND, PointErrorMessage, PosLine, RTK_DYNAMICS_RUN,
-    RTK_FIX_RUNS, RTK_OPTION_RUNS, RTK_RATIO_BOUND, RTK_RUNS, RtkMessage, RtkTraceEpoch,
-    RtkTraceLine, SNR_MASK_KEYS, STAT_ACCELERATION_BOUND, STAT_ANGLE_BOUND, STAT_ATMOSPHERE_BOUND,
-    STAT_BIAS_BOUND, STAT_CHANNEL_BIAS_BOUND, STAT_CLOCK_BOUND, STAT_HARDWARE_BIAS_BOUND,
-    STAT_POSITION_BOUND, STAT_RESIDUAL_BOUND, STAT_VELOCITY_BOUND, STORED_OUTPUT_HOST, StatEpoch,
-    TRACE_DOPPLER_BOUND, TRACE_INTERVAL_BOUND, TRACE_RESIDUAL_BOUND, TRACE_STATE_BOUND,
-    TRACE_VARIANCE_BOUND, assert_pos_values, conf_entries, conf_value, parse_pos_lines,
-    read_rtk_run_file, read_stable_or_original_text, satellite_lists, satellite_of_c_number,
-    snr_mask_row, testdata,
+    DEVIATION_BOUND, Largest, NANO, POSITION_BOUND, PointErrorMessage, PosLine, RTK_DEFAULT_RUN,
+    RTK_DYNAMICS_RUN, RTK_FIX_RUNS, RTK_MOVE_RUN, RTK_OPTION_RUNS, RTK_RATIO_BOUND, RTK_RUNS,
+    RtkMessage, RtkTraceEpoch, RtkTraceLine, SNR_MASK_KEYS, STAT_ACCELERATION_BOUND,
+    STAT_ANGLE_BOUND, STAT_ATMOSPHERE_BOUND, STAT_BIAS_BOUND, STAT_CHANNEL_BIAS_BOUND,
+    STAT_CLOCK_BOUND, STAT_HARDWARE_BIAS_BOUND, STAT_POSITION_BOUND, STAT_RESIDUAL_BOUND,
+    STAT_VELOCITY_BOUND, STORED_OUTPUT_HOST, StatEpoch, TRACE_DOPPLER_BOUND, TRACE_INTERVAL_BOUND,
+    TRACE_RESIDUAL_BOUND, TRACE_STATE_BOUND, TRACE_VARIANCE_BOUND, assert_pos_values, conf_entries,
+    conf_value, parse_pos_lines, read_rtk_run_file, read_stable_or_original_text, satellite_lists,
+    satellite_of_c_number, snr_mask_row, testdata,
 };
 use rtklib2_core::Error;
 use rtklib2_core::coord::{covariance_to_ecef, ecef_to_enu, ecef_to_geodetic, geodetic_to_ecef};
@@ -66,16 +66,24 @@ const NAVSYS_BITS: [(u32, System); 7] = [
 /// section 14.
 ///
 /// Panics when `run` is not a name of `RTK_RUNS`, `RTK_OPTION_RUNS` or `RTK_FIX_RUNS`, and is
-/// not `RTK_DYNAMICS_RUN`.
+/// not `RTK_DYNAMICS_RUN`, `RTK_DEFAULT_RUN` or `RTK_MOVE_RUN`.
 pub fn rtk_run_inputs(run: &str) -> [&'static str; 3] {
     assert!(
         RTK_RUNS.contains(&run)
             || RTK_OPTION_RUNS.contains(&run)
             || RTK_FIX_RUNS.contains(&run)
-            || run == RTK_DYNAMICS_RUN,
+            || run == RTK_DYNAMICS_RUN
+            || run == RTK_DEFAULT_RUN
+            || run == RTK_MOVE_RUN,
         "not a stored RTK run: {run:?}"
     );
-    if run == "gps_intp" {
+    if run == RTK_MOVE_RUN {
+        [
+            "rinex/WUT000XXX_R_20253310857_05M_01S_MO.rnx",
+            "rinex/JOZE00XXX_R_20253310857_05M_01S_MO.rnx",
+            "rinex/JOZE3310_cut.25P",
+        ]
+    } else if run == "gps_intp" {
         [
             "rinex/07590920.05o",
             "rinex/30400920_60s.05o",
@@ -210,11 +218,11 @@ impl RtkRun {
     }
 }
 
-/// Reads a run of `RTK_RUNS`, `RTK_OPTION_RUNS`, `RTK_FIX_RUNS` or `RTK_DYNAMICS_RUN`: the
-/// option file, the files of [`rtk_run_inputs`], the base position, the systems and the
-/// pairs. It asserts `ant2-postype=xyz`. The pairs use the time interpolation rule when
-/// `misc-timeinterp` is `on`. A run with a time step ([`run_time_step`]) keeps only the
-/// epochs of that step, of both receivers.
+/// Reads a run of `RTK_RUNS`, `RTK_OPTION_RUNS`, `RTK_FIX_RUNS`, `RTK_DYNAMICS_RUN`,
+/// `RTK_DEFAULT_RUN` or `RTK_MOVE_RUN`: the option file, the files of [`rtk_run_inputs`], the
+/// base position, the systems and the pairs. It asserts `ant2-postype=xyz`. The pairs use the
+/// time interpolation rule when `misc-timeinterp` is `on`. A run with a time step
+/// ([`run_time_step`]) keeps only the epochs of that step, of both receivers.
 pub fn read_rtk_run(run: &str) -> RtkRun {
     let conf = conf_entries(&read_rtk_run_file(run, ".conf"));
     assert_eq!(

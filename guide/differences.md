@@ -998,8 +998,7 @@ Each row below is complete on its own, with the C place at the reference commit.
   read only the bits 0 and 1 (row D14 on the page of fixed defects), and a field with a
   blank value is empty when these two bits are 0.
 - Effect: A position is the same as in C. A caller of the library that reads the stored
-  digit sees the bits 2 and 3 that C removes. No program of this repository reads a
-  RINEX observation file into a result.
+  digit sees the bits 2 and 3 that C removes.
 
 ### KD-NW1
 
@@ -2744,13 +2743,15 @@ These behaviors of the C code are kept on purpose.
 - Defined in: `rtklib2_core::rtk` (file `crates/rtklib2-core/src/rtk.rs`) and
   `rtklib2_formats::antex` (file `crates/rtklib2-formats/src/antex.rs`).
 - C place: `src/postpos.c`: function `setpcv`, lines 943-984; `src/rtkpos.c`: function
-  `zdres`; `src/pntpos.c`: function `rescode`.
+  `zdres`, lines 1067-1069; `src/pntpos.c`: function `rescode`, lines 277-369.
 - C does: An antenna that is not in the file keeps its antenna delta. The single point
   position has no antenna term, so it is that of the antenna phase center. With the type
   `*` the delta of the option file is dropped for that of the header, also when it is zero.
 - rtklib2 does: Does the same.
-- Effect: With a delta, the base position is that of the station mark, and the single point
-  positions, among them the lines of `out-outsingle`, are not.
+- Effect: With a delta, the relative solution is that of the station mark when the base
+  position is that of the mark of the base. The single point positions, among them the lines
+  of `out-outsingle` and the base position of `ant2-postype=single`, are those of the antenna
+  phase center.
 
 ### Doubtful lines of an option file
 

@@ -90,7 +90,8 @@ A usual file run has these steps.
 Check every solve result. `Rtk::solve` can give these outcomes.
 
 - `Float`: a float solution.
-- `Fix`: a solution with fixed integer ambiguities. It comes only when the search is on.
+- `Fix`: a solution with fixed integer ambiguities. It comes only when the search is on, as
+  it is by default.
 - `Dgps`: used when fewer than four satellites have a valid phase.
 - `Single`: only when the option `output_single` is on, and the relative step ends early
   or its iteration fails. If the single point step was skipped, an earlier status and
@@ -194,8 +195,14 @@ learned.
 
 ## Fixed ambiguities
 
-The integer ambiguity search of RTK is off by default. To turn it on, set
-`options.ambiguity.mode`; the [RTK example](../crates/rtklib2/src/lib.rs) does so.
+The integer ambiguity search of RTK is on by default, as in RTKLIB-EX: the options of
+`RtkOptions::default()` search and hold the integers (`AmbiguityMode::FixAndHold`, GLONASS
+with `GlonassAmbiguity::FixAndHold`). So the status of a fixed epoch is `Fix`: code that
+takes only `Float` solutions must take `Fix` ones too. A fixed solution is no proof that
+the integers are right. To switch the search off, set `options.ambiguity.mode` to
+`AmbiguityMode::Off`; then every relative solution is float. The modes are these, set in
+`options.ambiguity.mode`; the [RTK example](../crates/rtklib2/src/lib.rs) takes the
+default.
 
 - `AmbiguityMode::Continuous`: the filter carries the float ambiguities from epoch to
   epoch, and each epoch searches their integers.
@@ -228,10 +235,11 @@ An epoch stays float, for example:
 
 A fixed solution can be wrong: the ratio test is no proof that the integers are right.
 
-GLONASS satellites are searched by default, `GlonassAmbiguity::On`. Then no bias between
-the GLONASS channels is estimated, so this is right only when both receivers have the same
-bias, as two receivers of one type mostly have. Two modes are for receivers of different
-types.
+By default GLONASS is `GlonassAmbiguity::FixAndHold` (below): its satellites enter the
+search after the first hold. With `GlonassAmbiguity::On` they are searched from the start,
+and no bias between the GLONASS channels is estimated, so this is right only when both
+receivers have the same bias, as two receivers of one type mostly have. Two modes are for
+receivers of different types.
 
 With `GlonassAmbiguity::AutoCalibration` the filter estimates one bias between the
 channels for each of the first two frequencies, and `Rtk::states` shows it
@@ -289,9 +297,10 @@ options.antenna_variation = true;
 [options.antenna_rover, options.antenna_base] = setups.map(|setup| setup.antenna);
 ```
 
-- With a delta, the solution and the base position are those of the station mark. The
-  single point positions, also those of `out-outsingle`, have no antenna term: they are
-  positions of the antenna phase center.
+- With a delta, the solution is that of the station mark, and the base position must be
+  that of the mark of the base. The single point positions, also those of `out-outsingle`
+  and the base position of `ant2-postype=single`, have no antenna term: they are positions
+  of the antenna phase center.
 - A frequency with no calibration gets the delta only. So does an antenna that is not in
   the file: the library prints nothing, and `matched` is `None`.
 - For an option set, `rtk_options_with_antennas` does both set-ups from
@@ -672,6 +681,11 @@ at 0 for them.
 
 ## Changes after version 0.1.1
 
+- `RtkOptions::default()` now searches and holds the integers, as RTKLIB-EX does
+  (`AmbiguityMode::FixAndHold`, `GlonassAmbiguity::FixAndHold`). A fixed epoch is `Fix`,
+  no longer `Float`: code that takes only `Float` must take `Fix` too. A fixed solution is
+  no proof of right integers. To keep every solution float, set `ambiguity.mode` to
+  `AmbiguityMode::Off`.
 - The new module `rtklib2::station` finds the position of a station in a station position
   file or a SINEX file, `rtklib2::post::mean_position` gives the mean single point
   position of a receiver, and `RtkOptions::single_point_options` the single point options

@@ -401,7 +401,7 @@ pub struct RinexObs {
 ///   keeps only its low two bits. The engines of `rtklib2-core` read only the bits 0 and
 ///   1 (known difference D14 of the module documentation of `rtklib2_core::rtk`), so a
 ///   position does not change; a caller that reads [`SignalObs::lli`] sees the other
-///   bits. No program of this repository reads a RINEX observation file into a result.
+///   bits.
 /// - K8: where the RINEX 2.11 and 3.04 documents and RTKLIB-EX differ, this reader follows
 ///   the documents; and it does not copy some limits of RTKLIB-EX. It holds for RINEX 3
 ///   too. Points:

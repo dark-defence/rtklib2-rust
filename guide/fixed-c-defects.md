@@ -163,7 +163,14 @@ Programs (8).
 - rtklib2 does: The reference is the highest valid satellite without a slip. Only when
   every valid satellite has a slip, it is the highest valid one.
 - Effect: Residuals, the outlier test and the last digits of a deviation can change. A
-  stored run (`multi_dop`) reaches this case.
+  stored run (`multi_dop`) reaches this case. The effect can be far larger: a reference
+  with a slip has a bias that just started again, and RTKLIB-EX then takes a ten times
+  wider outlier limit for every row of its group, so it keeps rows that rtklib2 rejects.
+  After a loss of signal the two solutions can then differ by metres. Measured with the
+  default options on a public recording of a receiver that drives in a city (50 minutes,
+  one epoch each second): of 2999 lines, 932 differ by more than 1 cm and 278 by more
+  than 1 m, at most 75 m; the status differs in 81 lines; 739 lines are fixed in rtklib2
+  and 702 in RTKLIB-EX. No true track is known, so this does not say which one is nearer.
 
 ### KD-RK9
 
@@ -254,7 +261,8 @@ Programs (8).
   adds two terms that, apart from rounding, cannot be negative on the diagonal,
   `(I - K H') P (I - K H')' + K R K'`. A matrix that is not positive definite gives an
   error.
-- Effect: Runs with dynamics on and 15 s or more between the epochs. In the stored run
+- Effect: Runs with dynamics on: the positions from 15 s between the epochs on, the
+  deviations from 10 s on. In the stored run
   `multi_ar_dyn` (30 s) RTKLIB-EX writes 26 of 120 lines, with an error of up to 40 km;
   rtklib2 writes 120 lines, at most 0.46 m from the surveyed position. In `gps_kin` (30 s)
   one line of RTKLIB-EX is 253 m from the line of rtklib2, the others are within 0.7 m. In
@@ -533,9 +541,14 @@ Programs (8).
   `combres`, lines 652-663.
 - C place: `src/solution.c`: function `outsols`, lines 1737-1746.
 - C place: `src/rinex.c`: function `readrnxobs`, lines 1149-1157.
-- C does: C writes no line for a time mark when no epoch follows it, when the position of
-  the mark is above the limit of the deviation, for output as east, north and up, and in a
-  combined run for many epochs without a solution.
+- C place: `src/rtkpos.c`: function `rtkpos`, lines 2402-2404, 2412-2415 and 2451-2456.
+- C does: C writes no line for a time mark when no epoch follows it, when the epoch behind
+  it is the first one that the run solves, when the position of the mark is above the limit
+  of the deviation, for output as east, north and up, and in a combined run for many epochs
+  without a solution. In a relative run in one direction with a fixed base and without
+  `out-outsingle`, an epoch with a single point position but no relative solution takes away
+  two more lines: that of a mark right before it, and that of a mark right before the next
+  solved epoch.
 - rtklib2 does: Each mark inside the span has one line: a position, or the words
   `Q=0, Time mark is not valid`.
 - Effect: No time of an event is lost. The marks of the tests are made up, not from a
@@ -797,8 +810,8 @@ Programs (8).
 
 - Kind: a field read from or written to the wrong place.
 - Defined in: `rtklib2_formats::status` (file `crates/rtklib2-formats/src/status.rs`).
-- C place: `src/rtkpos.c`: function `rtkoutstat`, lines 296-301, with the macros `NL` and
-  `IL`, lines 85 and 92, and `NFREQGLO`, `src/rtklib.h` line 161.
+- C place: `src/rtkpos.c`: function `rtkoutstat`, lines 296-301, with the macros `NL`,
+  `NR`, `IL` and `IB`, lines 83, 85, 91 and 92, and `NFREQGLO`, `src/rtklib.h` line 161.
 - C does: With GLONASS auto calibration the status file has one receiver bias line
   (`$HWBIAS`) for each frequency, but there are receiver bias states for the first two
   only. With three or more frequencies the third line prints the phase bias of satellite
@@ -954,9 +967,9 @@ Programs (8).
   read, as the positioning of C uses it. The last printed digit of a velocity from the
   Doppler can differ. In each status file of three stored runs, 12 of 120 velocity lines
   differ by 0.0001 m/s (measured on macOS on ARM64). C drops the epoch after a time mark
-  where the step in time changes there, as at a gap of the file, so one computed position
-  after such a mark is missing; rtklib2 keeps it. This case was seen only in a made-up test
-  file (2 of 22 positions are missing there), in no real recording.
+  where the step in time changes there, as at a gap of the file or at its first epoch, so
+  one computed position after such a mark is missing; rtklib2 keeps it. This case was seen
+  only in a made-up test file (2 of 22 positions are missing there), in no real recording.
 
 ### D4
 

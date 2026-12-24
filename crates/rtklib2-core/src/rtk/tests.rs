@@ -254,12 +254,13 @@ fn validate_rejects_a_negative_position_variance_limit() {
     rejects(|o| o.position_variance_limit = -0.25);
 }
 
-/// The defaults of the integer search are those of RTKLIB-EX, the mode is off.
+/// The defaults of the integer search are those of RTKLIB-EX: fix-and-hold, also for
+/// GLONASS.
 #[test]
 fn default_ambiguity_options() {
     let a = AmbiguityOptions::default();
-    assert_eq!(a.mode, AmbiguityMode::Off);
-    assert_eq!(a.glonass, GlonassAmbiguity::On);
+    assert_eq!(a.mode, AmbiguityMode::FixAndHold);
+    assert_eq!(a.glonass, GlonassAmbiguity::FixAndHold);
     assert!(!a.beidou);
     assert!(a.filter_new_satellites);
     assert_eq!(a.ratio_threshold, 3.0);
