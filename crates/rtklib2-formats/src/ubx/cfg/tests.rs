@@ -566,6 +566,215 @@ fn five_keys_as_in_the_document() {
     assert_eq!(keys::NAVSPG_INFIL_MINELEV.unit, Some("deg"));
 }
 
+// Source, typed by hand from UBX-22008968 R01, page as printed in the footer:
+// Table 51 of 6.9.28 (pages 267 and 268) for CFG-TMODE, and 6.9.11 (pages 239 and
+// 240) for CFG-MSGOUT, whose items have no scale and no unit.
+#[test]
+fn base_and_correction_keys_as_in_the_document() {
+    type Row = (
+        KeyInfo,
+        &'static str,
+        u32,
+        ValueKind,
+        Option<f64>,
+        Option<&'static str>,
+    );
+    let table: [Row; 22] = [
+        (
+            keys::TMODE_POS_TYPE,
+            "CFG-TMODE-POS_TYPE",
+            0x2003_0002,
+            ValueKind::E1,
+            None,
+            None,
+        ),
+        (
+            keys::TMODE_ECEF_X,
+            "CFG-TMODE-ECEF_X",
+            0x4003_0003,
+            ValueKind::I4,
+            None,
+            Some("cm"),
+        ),
+        (
+            keys::TMODE_ECEF_Y,
+            "CFG-TMODE-ECEF_Y",
+            0x4003_0004,
+            ValueKind::I4,
+            None,
+            Some("cm"),
+        ),
+        (
+            keys::TMODE_ECEF_Z,
+            "CFG-TMODE-ECEF_Z",
+            0x4003_0005,
+            ValueKind::I4,
+            None,
+            Some("cm"),
+        ),
+        (
+            keys::TMODE_ECEF_X_HP,
+            "CFG-TMODE-ECEF_X_HP",
+            0x2003_0006,
+            ValueKind::I1,
+            Some(0.1),
+            Some("mm"),
+        ),
+        (
+            keys::TMODE_ECEF_Y_HP,
+            "CFG-TMODE-ECEF_Y_HP",
+            0x2003_0007,
+            ValueKind::I1,
+            Some(0.1),
+            Some("mm"),
+        ),
+        (
+            keys::TMODE_ECEF_Z_HP,
+            "CFG-TMODE-ECEF_Z_HP",
+            0x2003_0008,
+            ValueKind::I1,
+            Some(0.1),
+            Some("mm"),
+        ),
+        (
+            keys::TMODE_LAT,
+            "CFG-TMODE-LAT",
+            0x4003_0009,
+            ValueKind::I4,
+            Some(1e-7),
+            Some("deg"),
+        ),
+        (
+            keys::TMODE_LON,
+            "CFG-TMODE-LON",
+            0x4003_000a,
+            ValueKind::I4,
+            Some(1e-7),
+            Some("deg"),
+        ),
+        (
+            keys::TMODE_HEIGHT,
+            "CFG-TMODE-HEIGHT",
+            0x4003_000b,
+            ValueKind::I4,
+            None,
+            Some("cm"),
+        ),
+        (
+            keys::TMODE_LAT_HP,
+            "CFG-TMODE-LAT_HP",
+            0x2003_000c,
+            ValueKind::I1,
+            Some(1e-9),
+            Some("deg"),
+        ),
+        (
+            keys::TMODE_LON_HP,
+            "CFG-TMODE-LON_HP",
+            0x2003_000d,
+            ValueKind::I1,
+            Some(1e-9),
+            Some("deg"),
+        ),
+        (
+            keys::TMODE_HEIGHT_HP,
+            "CFG-TMODE-HEIGHT_HP",
+            0x2003_000e,
+            ValueKind::I1,
+            Some(0.1),
+            Some("mm"),
+        ),
+        (
+            keys::TMODE_FIXED_POS_ACC,
+            "CFG-TMODE-FIXED_POS_ACC",
+            0x4003_000f,
+            ValueKind::U4,
+            Some(0.1),
+            Some("mm"),
+        ),
+        (
+            keys::TMODE_SVIN_MIN_DUR,
+            "CFG-TMODE-SVIN_MIN_DUR",
+            0x4003_0010,
+            ValueKind::U4,
+            None,
+            Some("s"),
+        ),
+        (
+            keys::TMODE_SVIN_ACC_LIMIT,
+            "CFG-TMODE-SVIN_ACC_LIMIT",
+            0x4003_0011,
+            ValueKind::U4,
+            Some(0.1),
+            Some("mm"),
+        ),
+        (
+            keys::MSGOUT_RTCM_3X_TYPE1005_USB,
+            "CFG-MSGOUT-RTCM_3X_TYPE1005_USB",
+            0x2091_02c0,
+            ValueKind::U1,
+            None,
+            None,
+        ),
+        (
+            keys::MSGOUT_RTCM_3X_TYPE1074_USB,
+            "CFG-MSGOUT-RTCM_3X_TYPE1074_USB",
+            0x2091_0361,
+            ValueKind::U1,
+            None,
+            None,
+        ),
+        (
+            keys::MSGOUT_RTCM_3X_TYPE1084_USB,
+            "CFG-MSGOUT-RTCM_3X_TYPE1084_USB",
+            0x2091_0366,
+            ValueKind::U1,
+            None,
+            None,
+        ),
+        (
+            keys::MSGOUT_RTCM_3X_TYPE1094_USB,
+            "CFG-MSGOUT-RTCM_3X_TYPE1094_USB",
+            0x2091_036b,
+            ValueKind::U1,
+            None,
+            None,
+        ),
+        (
+            keys::MSGOUT_RTCM_3X_TYPE1124_USB,
+            "CFG-MSGOUT-RTCM_3X_TYPE1124_USB",
+            0x2091_0370,
+            ValueKind::U1,
+            None,
+            None,
+        ),
+        (
+            keys::MSGOUT_RTCM_3X_TYPE1230_USB,
+            "CFG-MSGOUT-RTCM_3X_TYPE1230_USB",
+            0x2091_0306,
+            ValueKind::U1,
+            None,
+            None,
+        ),
+    ];
+    for (info, name, id, kind, scale, unit) in table {
+        assert_eq!(
+            (info.name, info.id.value(), info.kind, info.scale, info.unit),
+            (name, id, kind, scale, unit)
+        );
+        assert!(keys::ALL.contains(&info), "{name}");
+    }
+}
+
+// Source: Table 53 of 6.9.28 (page 268), typed by hand.
+#[test]
+fn value_names_of_the_position_type() {
+    let id = keys::TMODE_POS_TYPE.id;
+    assert_eq!(keys::value_names(id), [(0, "ECEF"), (1, "LLH")]);
+    assert_eq!(keys::value_name(id, 1), Some("LLH"));
+    assert_eq!(keys::value_name(id, 2), None);
+}
+
 // Source: the scale of CFG-RATE-MEAS is 0.001 and its type U2 (6.9.18). 0.3 s is 300:
 // 0.3 / 0.001 is 299.99999999999994 in floating point, so a cut instead of a round
 // gives 299.
