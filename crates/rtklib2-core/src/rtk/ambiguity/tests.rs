@@ -903,3 +903,46 @@ fn a_refused_call_takes_the_hold_back() {
     assert_eq!(rtk.states, before.states);
     assert_eq!(rtk.ambiguity, before.ambiguity);
 }
+
+/// From [`AmbiguityOptions::min_fixed_epochs`] fixed epochs in a row on, the GLONASS bias
+/// takes the value and variance of the last fix; before that its variance grows. No
+/// measurement of the GPS scene reads the state.
+#[test]
+fn the_glonass_bias_takes_the_fix_after_enough_fixed_epochs() {
+    let scene = Scene::new();
+    let mut rtk = Scene::engine(AmbiguityMode::Continuous);
+    rtk.options.ambiguity.glonass = GlonassAmbiguity::AutoCalibration;
+    scene.step(&mut rtk);
+    let minimum = rtk.options.ambiguity.min_fixed_epochs;
+    let key = StateKey::GlonassBias(0);
+    for (fixed_epochs, taken) in [(minimum - 1, false), (minimum, true)] {
+        let mut rtk = rtk.clone();
+        rtk.ambiguity.fixed_epochs = fixed_epochs;
+        rtk.ambiguity.fixed = alloc::vec![(key, 0.5)];
+        rtk.ambiguity.fixed_glonass_variance = [0.25, 0.25];
+        scene.step(&mut rtk);
+        let wanted = if taken { (0.5, 0.25) } else { (1e-6, 1e-9) };
+        assert_eq!(rtk.states.value(key), wanted.0, "{fixed_epochs}");
+        let difference = rtk.states.variance(key) - wanted.1;
+        assert!(difference.abs() < 1e-9, "{fixed_epochs}: {difference}");
+    }
+}
+
+/// Known difference D20: a refused call gives back the GLONASS bias states, their fixed
+/// values and variances.
+#[test]
+fn a_refused_call_takes_the_glonass_bias_back() {
+    let scene = Scene::new();
+    let mut rtk = Scene::engine(AmbiguityMode::Continuous);
+    rtk.options.ambiguity.glonass = GlonassAmbiguity::AutoCalibration;
+    scene.step(&mut rtk);
+    scene.step(&mut rtk);
+    rtk.ambiguity.fixed_epochs = rtk.options.ambiguity.min_fixed_epochs;
+    let unused = StateKey::Ionosphere(gps(32));
+    rtk.states.init(unused, 1.0, f64::INFINITY);
+    rtk.states.set_zero(unused);
+    let before = rtk.clone();
+    assert_eq!(scene.solve(&mut rtk), Err(Error::NotFinite));
+    assert_eq!(rtk.states, before.states);
+    assert_eq!(rtk.ambiguity, before.ambiguity);
+}
