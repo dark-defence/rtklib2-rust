@@ -565,6 +565,9 @@ impl LayerList {
                 self.rows.push((origin, state));
             }
         }
+        if listed && !self.receiver_listed {
+            self.list_receiver();
+        }
         for open in files.open_files() {
             let origin = TrackOrigin::File(open.number());
             if self.state(origin).is_some_and(|state| state.look.is_none()) {
@@ -574,22 +577,24 @@ impl LayerList {
                 }
             }
         }
-        // The rows of the receiver come to the screen: a look that a file holds goes.
-        if listed && !self.receiver_listed {
-            self.receiver_listed = true;
-            for origin in [TrackOrigin::Receiver, TrackOrigin::Rtklib2] {
-                let Some(look) = self.state(origin).and_then(|state| state.look) else {
-                    continue;
-                };
-                let taken = self
-                    .rows
-                    .iter()
-                    .any(|&(of, state)| of != origin && state.look == Some(look));
-                if taken {
-                    let free = self.free_look(origin);
-                    if let Some(state) = self.state_mut(origin) {
-                        state.look = Some(free);
-                    }
+    }
+
+    /// The rows of the receiver come to the screen: a look that a file holds goes. It is
+    /// done before new files take looks, so that the receiver keeps its own ones.
+    fn list_receiver(&mut self) {
+        self.receiver_listed = true;
+        for origin in [TrackOrigin::Receiver, TrackOrigin::Rtklib2] {
+            let Some(look) = self.state(origin).and_then(|state| state.look) else {
+                continue;
+            };
+            let taken = self
+                .rows
+                .iter()
+                .any(|&(of, state)| of != origin && state.look == Some(look));
+            if taken {
+                let free = self.free_look(origin);
+                if let Some(state) = self.state_mut(origin) {
+                    state.look = Some(free);
                 }
             }
         }

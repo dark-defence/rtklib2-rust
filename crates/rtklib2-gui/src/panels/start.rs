@@ -14,6 +14,10 @@ const CARD_WIDTH_MAX: f32 = 440.0;
 /// The width of the column of names in a card (points).
 const NAME_WIDTH: f32 = 80.0;
 
+/// The height of the cards side by side, to set them in the middle of a tall view
+/// (points, start value, `untested`).
+const CARD_HEIGHT: f32 = 320.0;
+
 /// The room inside a card and inside the drop zone (points).
 const CARD_MARGIN: i8 = 16;
 const ZONE_PADDING: f32 = 24.0;
@@ -54,6 +58,7 @@ pub(crate) fn show(ui: &mut egui::Ui, connection: &mut ConnectionPanel, asking: 
         .auto_shrink(false)
         .show(ui, |ui| {
             if ui.available_width() >= SIDE_BY_SIDE_WIDTH {
+                ui.add_space(((ui.available_height() - CARD_HEIGHT) / 2.0).max(0.0));
                 ui.columns(2, |columns| {
                     card(&mut columns[0], |ui| asked.open = files_card(ui, asking));
                     card(&mut columns[1], |ui| {
