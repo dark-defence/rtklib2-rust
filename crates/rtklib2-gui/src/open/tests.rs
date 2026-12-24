@@ -515,7 +515,8 @@ fn each_refusal_of_a_kmz_or_kml_file_is_a_failed_row() {
     let large = archive(&[Part { size, ..entry() }], b"");
     let deep = format!("<kml>{}", "<a>".repeat(64));
     let marks = format!("<kml>{}", "<".repeat(4_000_000));
-    // A ring that goes to and fro: more than a million points even with pieces of 128 km.
+    // A ring that goes to and fro: more than a million points even with pieces of
+    // 128 km.
     let ring: String = (0..5_556)
         .map(|i| {
             let longitude = if i % 2 == 0 { -90 } else { 90 };
