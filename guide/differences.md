@@ -23,7 +23,7 @@ promise of byte identity with RTKLIB-EX. The README section [Checks against the 
 program](../README.md#checks-against-the-c-program) describes the comparison and its
 limits. Two RTK runs have their own checks, because of the changes named below, and in
 the runs that KD-RK18 changes the expected text is that of RTKLIB-EX with one function
-changed. Debug builds and other targets have no whole-line assertion: the math library
+changed, and for the run with GLONASS auto calibration also one line (KD-RK20). Debug builds and other targets have no whole-line assertion: the math library
 and the optimizer can change last bits. The
 platform runs in the README that predate the RTK changes do not prove that the current
 version agrees on those targets.
