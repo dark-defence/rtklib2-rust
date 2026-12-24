@@ -166,7 +166,8 @@ fn go_to_and_copy_of_a_row_are_off_without_a_point_and_without_a_calculation() {
 
 // The types of the list that can be printed, the status and the notice of the program
 // hold no place. The types of the map and of the list that are not named here have no
-// `Debug`; `Camera` and the types of the tracks have one, and they hold places as numbers.
+// `Debug`; `Camera` and the types of the tracks have one, and they hold places as
+// numbers.
 #[test]
 fn the_texts_of_a_row_and_the_status_hold_no_place() {
     let mut app = App::offline();
