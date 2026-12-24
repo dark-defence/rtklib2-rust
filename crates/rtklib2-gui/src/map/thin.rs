@@ -598,12 +598,14 @@ mod tests {
         store
     }
 
+    // The points are 1.4 points of the view apart: one cell, but too wide for the short way
+    // of a block.
     #[test]
     fn a_cell_shows_its_worst_kind_at_the_place_of_its_first_point() {
         use SolutionKind::{Corrected, Fix, Float, Other, Single};
         let projection = view(1_000.0);
         let first = projection
-            .to_screen(TrackPoint::new(None, position(0.0, 0.0), Fix).ground())
+            .to_screen(TrackPoint::new(None, position(0.2, 0.0), Fix).ground())
             .expect("seen");
         for (kinds, worst) in [
             ([Fix, Single, Fix], Single),
@@ -611,9 +613,11 @@ mod tests {
             ([Fix, Other, Single], Other),
             ([Float, Fix, Float], Float),
         ] {
-            // Far less than a cell apart.
-            let store = kinds_at(kinds.map(|kind| (0.0, kind)));
-            let out = thinned(&projection, &store, Limits::shared(1));
+            let points = [0.2, 1.6, 0.2].into_iter().zip(kinds);
+            let store = kinds_at(points);
+            let drawing = Drawing::new(&projection, &store.tracks()[0], Limits::shared(1));
+            assert_eq!(drawing.projected, 3, "{kinds:?}");
+            let out = drawing.thinned();
             assert_eq!(out.marks, [first], "{kinds:?}");
             assert_eq!(out.kinds, [worst], "{kinds:?}");
         }
