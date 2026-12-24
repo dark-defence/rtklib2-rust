@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::open::tests::settle;
+use crate::panels::STALE_COLOR;
 use crate::position::PositionState;
 
 /// A window on the view Map that looks at `lat`, `lon` (deg), `width_m` wide, and stays.
@@ -253,7 +254,7 @@ fn the_list_says_the_states_of_the_two_positions() {
     app.view = View::Map;
     assert_eq!(said(&mut app, "live"), 1);
     assert_eq!(said(&mut app, "1.11 m"), 1);
-    let old = Instant::now().checked_sub(Duration::from_secs(60));
+    let old = Instant::now().checked_sub(Duration::from_secs(600));
     app.entry_mut().model.tracks.clear(TrackOrigin::PROCESSED);
     let place = ecef(0.0, 0.0, 10.0);
     let point = TrackPoint::new(None, place, SolutionKind::Single);
@@ -262,7 +263,7 @@ fn the_list_says_the_states_of_the_two_positions() {
         .tracks
         .push(TrackOrigin::PROCESSED, point, old.expect("a clock"));
     assert_eq!(said(&mut app, "live"), 1);
-    assert_eq!(said(&mut app, "no data for 60 s"), 1);
+    assert_eq!(said(&mut app, "no data for 10 min"), 1);
 
     let mut app = base_window();
     assert_eq!(said(&mut app, "live"), 1, "the row says base point");
@@ -516,6 +517,31 @@ fn each_of_two_names_says_its_state() {
             "Receiver, raw, not connected"
         ]
     );
+    // Raw is at the middle, Processed 33 m east of it: each name stands at its mark.
+    let texts = map_texts_at(&mut app, SCREEN, 100.0);
+    let left_of = |of: &str| {
+        let name = format!("Receiver, {of}, not connected");
+        let found = texts.iter().find(|(text, _)| *text == name);
+        found.expect("a name").1.left()
+    };
+    assert!(left_of("raw") < left_of("processed"));
+
+    // At one place the mark of Raw lies over that of Processed.
+    let mut app = map_over(0.0, 0.0, 100.0);
+    push_at(&mut app, 0.0, 0.0, Instant::now());
+    let point = TrackPoint::new(None, ecef(0.0, 0.0, 0.0), SolutionKind::Single);
+    app.entry_mut()
+        .model
+        .tracks
+        .push(TrackOrigin::PROCESSED, point, Instant::now());
+    let shapes = map_shapes(&mut app);
+    let circle = shapes
+        .iter()
+        .rposition(|shape| matches!(shape, egui::Shape::Circle(c) if c.fill == STALE_COLOR));
+    let diamond = shapes.iter().rposition(|shape| {
+        matches!(shape, egui::Shape::Path(p) if p.fill == STALE_COLOR && p.points.len() == 4)
+    });
+    assert!(circle.expect("a circle") > diamond.expect("a diamond"));
 }
 
 /// A window with an open port and one point of the receiver that arrived `age_s` ago.
@@ -552,8 +578,8 @@ fn head_word(app: &mut App) -> String {
 
 #[test]
 fn the_head_over_the_rows_says_why_the_receiver_is_not_live() {
-    let mut app = connected_with_point(60);
-    assert_eq!(head_word(&mut app), "no data for 60 s");
+    let mut app = connected_with_point(600);
+    assert_eq!(head_word(&mut app), "no data for 10 min");
     app.entry_mut().model.apply(lost_fix(Instant::now()));
     assert_eq!(head_word(&mut app), "no fix");
 
