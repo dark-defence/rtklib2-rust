@@ -436,19 +436,21 @@ fn prepared_track(
     piece_m: f64,
 ) -> PreparedTrack {
     let mut shapes = Shapes::default();
-    let form = match track.places.as_slice() {
-        &[at] => Form::Dot(on_ellipsoid(at)),
-        places => Form::Line(line(places, piece_m)),
-    };
-    let look = Look {
-        icon: track.line,
-        line: track.line,
-        area: None,
-        width: WIDTH_DEFAULT,
-        fill: true,
-        outline: true,
-    };
+    // A track with times is drawn from them: no line is made of it, which the limit of
+    // made points does not count either.
     if timed.is_none() {
+        let form = match track.places.as_slice() {
+            &[at] => Form::Dot(on_ellipsoid(at)),
+            places => Form::Line(line(places, piece_m)),
+        };
+        let look = Look {
+            icon: track.line,
+            line: track.line,
+            area: None,
+            width: WIDTH_DEFAULT,
+            fill: true,
+            outline: true,
+        };
         shapes.push(form, look, None);
     }
     PreparedTrack {

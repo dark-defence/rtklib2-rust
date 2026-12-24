@@ -170,12 +170,21 @@ pub(crate) fn border(ring: &[[f64; 2]], piece_m: f64) -> Vec<[f64; 3]> {
     points
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How often [`line()`] ran in this thread: its points must not be made to be thrown
+    /// away.
+    pub(crate) static LINES_HERE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// The line through `points` with pieces of at most `piece_m`. The result has more than
 /// one part when two places that follow each other lie opposite each other.
 ///
 /// The caller keeps the size of the result within its limit with [`pieces`], which
 /// counts it without making it. `piece_m` must be above 0.
 pub(crate) fn line(points: &[[f64; 2]], piece_m: f64) -> Vec<Vec<[f64; 3]>> {
+    #[cfg(test)]
+    LINES_HERE.set(LINES_HERE.get() + 1);
     let Some(&first) = points.first() else {
         return Vec::new();
     };
