@@ -473,3 +473,161 @@ fn keep_for_good_on_a_base_takes_its_point() {
     assert_eq!(dialog.rows[3][1], "-10.123456789 deg");
     assert_eq!(dialog.ok, "Keep 7 settings");
 }
+
+#[test]
+fn keep_for_good_on_a_base_that_surveys_takes_the_survey() {
+    let mut receiver = ram(1, 0, true);
+    receiver.extend([
+        value(&keys::TMODE_SVIN_MIN_DUR, 60),
+        value(&keys::TMODE_SVIN_ACC_LIMIT, 50_000),
+    ]);
+    let factory = ram(0, 0, false);
+    let (mut model, mut tags) = loaded_with(|layer| {
+        let values = match layer {
+            Layer::Ram => &receiver,
+            _ => &factory,
+        };
+        values.iter().map(|(id, raw)| (*id, *raw)).collect()
+    });
+    model.ask_keep(None);
+    let requests: Vec<Request> = model
+        .confirm_ok(&mut tags)
+        .into_iter()
+        .map(|(_, request)| request)
+        .collect();
+    assert_eq!(
+        names(&written(&requests)),
+        [
+            "CFG-TMODE-MODE",
+            "CFG-TMODE-SVIN_MIN_DUR",
+            "CFG-TMODE-SVIN_ACC_LIMIT"
+        ]
+    );
+}
+
+fn answered(layer: Layer, items: &Ram) -> RequestOutcome {
+    RequestOutcome::Read(ValGetResult {
+        answer: Some(ValGet {
+            layer,
+            position: 0,
+            items: items.iter().map(|(id, raw)| (*id, *raw)).collect(),
+        }),
+        outcome: AckOutcome::Acked,
+    })
+}
+
+#[test]
+fn a_switch_is_read_back_and_counted_by_setting() {
+    let (mut model, mut tags) = read(&ram(2, 2, true));
+    model.set_field(keys::TMODE_LAT.id, "-11");
+    model.leave_field(keys::TMODE_LAT.id);
+    model.press_write(&mut tags);
+    let sent = model.confirm_ok(&mut tags);
+    let ack = RequestReport {
+        tag: sent[0].0,
+        class_id: None,
+        outcome: RequestOutcome::Ack(AckOutcome::Acked),
+        uncertain: false,
+    };
+    let back = model.on_report(&mut tags, &ack).unwrap().follow_up;
+    let held: Ram = [
+        value(&keys::TMODE_LAT, -110_000_000),
+        value(&keys::TMODE_LAT_HP, 0),
+    ]
+    .into();
+    let report = RequestReport {
+        tag: back[0].0,
+        class_id: None,
+        outcome: answered(Layer::Ram, &held),
+        uncertain: false,
+    };
+    model.on_report(&mut tags, &report);
+    assert_eq!(model.bar().text, "1 change written and read back");
+    assert_eq!(fields(&model)[0], "-11.000000000");
+}
+
+#[test]
+fn the_factory_box_of_the_base_point_is_off_at_each_opening() {
+    let receiver = ram(2, 2, true);
+    let (mut model, mut tags) = loaded_with(|layer| {
+        if matches!(layer, Layer::Ram | Layer::Flash) {
+            receiver.iter().map(|(id, raw)| (*id, *raw)).collect()
+        } else {
+            Vec::new()
+        }
+    });
+    model.ask_defaults();
+    let all = keys::ALL.len();
+    assert_eq!(model.factory_point(), Some((false, true)));
+    assert_eq!(
+        model.dialog().unwrap().ok,
+        format!("Delete {} settings", all - 14)
+    );
+    assert!(model.dialog().unwrap().lines[0].starts_with("The stored base point stays"));
+    model.set_factory_point(true);
+    let dialog = model.dialog().unwrap();
+    // 14 keys in 8 settings: the form, six numbers and the accuracy.
+    assert_eq!(dialog.ok, format!("Delete {} settings", all - 6));
+    assert_eq!(dialog.lines, ["Deleted settings cannot be brought back."]);
+    assert_eq!(
+        dialog.rows.last().unwrap(),
+        &["Stored base point", "deleted", ""]
+    );
+    assert!(
+        dialog
+            .rows
+            .iter()
+            .all(|row| !row.concat().contains("10.12"))
+    );
+    model.confirm_cancel();
+    model.ask_defaults();
+    assert_eq!(model.factory_point(), Some((false, true)));
+    model.set_factory_point(true);
+    let requests = model.confirm_ok(&mut tags);
+    let Request::User(UserRequest::Delete { keys: deleted, .. }) = &requests[0].1 else {
+        panic!("a delete");
+    };
+    assert!(deleted.contains(&keys::TMODE_LAT_HP.id));
+}
+
+#[test]
+fn a_key_that_another_memory_holds_keeps_that_value() {
+    let receiver = ram(0, 4, false);
+    let held = |moving| -> Vec<(KeyId, RawValue)> { vec![value(&keys::NAVSPG_DYNMODEL, moving)] };
+    let (mut model, _) = loaded_with(|layer| match layer {
+        Layer::Ram => receiver.iter().map(|(id, raw)| (*id, *raw)).collect(),
+        Layer::Bbr => held(3),
+        Layer::Flash => held(4),
+        _ => held(0),
+    });
+    model.ask_defaults();
+    let row = |model: &ConfigModel| model.dialog().unwrap().rows[0].clone();
+    assert_eq!(row(&model), ["Kind of movement", "General use", "now Car"]);
+    model.set_defaults_layers(false, true);
+    let battery = "stays Walking: the backup battery holds it";
+    assert_eq!(row(&model), ["Kind of movement", battery, ""]);
+    model.set_defaults_layers(true, false);
+    let kept = "stays Car: the memory kept for good holds it";
+    assert_eq!(row(&model), ["Kind of movement", kept, ""]);
+}
+
+#[test]
+fn what_the_switch_set_is_not_taken_back_after_a_write() {
+    let mut receiver = ram(0, 0, false);
+    let (mut model, mut tags) = read(&receiver);
+    model.set_named(keys::NAVSPG_DYNMODEL.id, 4).unwrap();
+    model.set_mode(SURVEY);
+    receiver.extend(written(&press(&mut model, &mut tags)));
+    let (mut fresh, _) = read(&receiver);
+    std::mem::swap(&mut model.columns, &mut fresh.columns);
+    model.jobs.clear();
+    model.set_mode(ROVER);
+    // The car of before the switch does not come back.
+    assert_eq!(
+        model.changes(),
+        [
+            value(&keys::NAVSPG_DYNMODEL, 0),
+            value(&keys::TMODE_MODE, 0)
+        ]
+    );
+}
