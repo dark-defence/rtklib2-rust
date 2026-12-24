@@ -4,12 +4,14 @@
 //! Elements are known by their local name, so every namespace of KML 2.0 to 2.3, the
 //! `gx` one and none are read alike. Only `kml`, `Document`, `Folder`, `Placemark`,
 //! `MultiGeometry` and `MultiTrack` are gone into: what stands inside `ExtendedData`,
-//! `Update` or a description is no shape. Nothing that the text names is opened.
+//! `Update` or a description is no shape. An element that a `Schema` with the parent
+//! `Placemark` names counts as a `Placemark`. Nothing that the text names is opened.
 //!
 //! The text is a claim of a file. No error and no note holds a name, a place or an
 //! address of it, only numbers of lines and counts.
 
 use std::borrow::Cow;
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use roxmltree::{Document, Node};
@@ -201,6 +203,7 @@ pub(crate) fn read(
         coordinates: 0,
         elements: 0,
         styles: Styles::default(),
+        placemarks: HashSet::new(),
         tracks: Vec::new(),
         tally: Tally::default(),
     };
@@ -208,6 +211,7 @@ pub(crate) fn read(
     for node in document.descendants() {
         reader.look()?;
         reader.styles.add(node);
+        reader.placemarks.extend(placemark_name(node));
     }
     let mut top = Folder::default();
     reader.container(root, false, &mut top)?;
@@ -435,6 +439,8 @@ struct Reader<'a, 'input> {
     coordinates: usize,
     elements: usize,
     styles: Styles<'a>,
+    /// The element names that stand for `Placemark` in this file.
+    placemarks: HashSet<&'a str>,
     tracks: Vec<KmlTrack>,
     tally: Tally,
 }
@@ -470,6 +476,9 @@ impl<'a, 'input> Reader<'a, 'input> {
                     into.folders.push(folder);
                 }
                 "Placemark" => self.placemark(element, hidden, &mut into.shapes)?,
+                other if self.placemarks.contains(other) && left_out(other).is_none() => {
+                    self.placemark(element, hidden, &mut into.shapes)?;
+                }
                 other => self.leave_out(other),
             }
         }
@@ -478,10 +487,7 @@ impl<'a, 'input> Reader<'a, 'input> {
 
     /// Counts an element that is not shown.
     fn leave_out(&mut self, name: &str) {
-        let kind = LEFT_OUT
-            .iter()
-            .position(|(names, ..)| names.contains(&name));
-        if let Some(count) = kind.and_then(|kind| self.tally.left_out.get_mut(kind)) {
+        if let Some(count) = left_out(name).and_then(|kind| self.tally.left_out.get_mut(kind)) {
             *count += 1;
         }
     }
@@ -899,6 +905,21 @@ fn shape(placemark: &Placemark, geometry: Geometry) -> Shape {
         geometry,
         look: placemark.look,
     }
+}
+
+/// The place of `name` in [`LEFT_OUT`].
+fn left_out(name: &str) -> Option<usize> {
+    LEFT_OUT
+        .iter()
+        .position(|(names, ..)| names.contains(&name))
+}
+
+/// The element name that a `Schema` with the parent `Placemark` gives to its places, as
+/// KML 2.0 and 2.1 did it.
+fn placemark_name<'a>(node: Node<'a, '_>) -> Option<&'a str> {
+    let schema =
+        node.tag_name().name() == "Schema" && node.attribute("parent") == Some("Placemark");
+    node.attribute("name").filter(|_| schema)
 }
 
 /// The first element with the local name `name` right inside `node`.

@@ -946,6 +946,7 @@ fn work_that_is_told_to_stop_is_cancelled() {
         coordinates: 0,
         elements: 0,
         styles: Styles::default(),
+        placemarks: HashSet::new(),
         tracks: Vec::new(),
         tally: Tally::default(),
     };
@@ -1110,4 +1111,55 @@ fn each_place_of_a_run_counts_for_the_limit() {
     assert!(read_text(text.clone(), 2, &progress).is_ok());
     let limit = "Too many points: the limit for all open files is 1.";
     assert_eq!(said(read_text(text, 1, &progress)), limit);
+}
+
+/// An element of the name `S` with a place, hidden and in a style.
+const NAMED: &str = "<S><name>a</name><visibility>0</visibility><styleUrl>#c</styleUrl>\
+                     <Point><coordinates>1,2</coordinates></Point></S>";
+
+#[test]
+fn an_element_that_a_schema_names_is_a_placemark() {
+    let schema = r#"<Schema parent="Placemark" name="S"/>"#;
+    let style = shared_style("c", "ff0000ff");
+    for body in [
+        format!("{style}{schema}{NAMED}"),
+        format!("{style}<Folder>{NAMED}</Folder>{schema}"),
+    ] {
+        let file = file(&body);
+        assert!(
+            geometries(&file) == [&Geometry::Place([1.0, 2.0])],
+            "{body}"
+        );
+        assert_eq!(shapes(&file)[0].name.as_deref(), Some("a"));
+        assert_eq!(shapes(&file)[0].look.line, Some([255, 0, 0, 255]));
+        assert!(file.groups[0].hidden);
+        assert!(file.notes.is_empty());
+    }
+}
+
+#[test]
+fn a_schema_of_another_parent_or_with_a_name_of_kml_changes_nothing() {
+    for schema in [
+        r#"<Schema parent="Folder" name="S"/>"#,
+        r#"<Schema name="S"/>"#,
+        r#"<Schema parent="Placemark"/>"#,
+    ] {
+        let file = file(&format!("{}{schema}{NAMED}", place("3,4")));
+        assert_eq!(shapes(&file).len(), 1, "{schema}");
+    }
+    // A folder stays a folder, and a picture stays a picture that is left out.
+    let body = format!(
+        "<Schema parent=\"Placemark\" name=\"Folder\"/>\
+         <Schema parent=\"Placemark\" name=\"GroundOverlay\"/>{}{}<GroundOverlay>{}</GroundOverlay>",
+        folder("f", &place("1,2")),
+        folder("g", &place("3,4")),
+        point("5,6"),
+    );
+    let read = file(&body);
+    assert_eq!(group_names(&read), [Some("f"), Some("g")]);
+    assert_eq!(read.notes, ["Not shown: 1 picture over the ground"]);
+    let schema = r#"<Schema parent="Placemark" name="S"/>"#;
+    let inside = format!("<description>{NAMED}</description>");
+    let read = file(&format!("{schema}{}{inside}", place("3,4")));
+    assert_eq!(shapes(&read).len(), 1);
 }
