@@ -55,6 +55,17 @@ const MIDDLE_NEAR_M: f64 = 1_000.0;
 /// The distance between the points of a line or of a border on screen (points).
 const STEP_PT: f64 = 1.5;
 
+/// The most that the step grows for a view with too much in it (points).
+const STEP_MAX_PT: f64 = 48.0;
+
+/// A shape is never thinned by more than its size on screen over this number, so that a
+/// small one keeps its corners.
+const SIZE_IN_STEPS: f64 = 8.0;
+
+/// The most points of the lines of one view, and the most trapezoids and outline points
+/// of its areas (start value, `untested`).
+const IN_VIEW_MAX: usize = 20_000;
+
 /// How much the edge line under a line is wider than the line (points).
 const EDGE_WIDER_PT: f32 = 2.0;
 
@@ -396,6 +407,37 @@ pub(crate) struct Drawing {
     pub(crate) lines: Vec<Shape>,
     /// The small dots, under the dots of the places.
     pub(crate) dots: Vec<Shape>,
+    /// The lines and areas that are too much for the view: a small dot stands for one
+    /// that is left out, and an area whose fill is too much keeps its outline.
+    pub(crate) missing: usize,
+}
+
+/// What `make` gives for each shape, with its size on screen, in their order, and the
+/// shapes that do not fit. `make` says how much of [`IN_VIEW_MAX`] a shape takes at a
+/// step of thinning. Over the limit, the step doubles up to [`STEP_MAX_PT`] and all is
+/// made again; there a shape that does not fit is left out.
+fn within_limit<'a, T>(
+    items: &[(&'a Item, f64)],
+    mut make: impl FnMut(&'a Item, f64) -> (usize, T),
+) -> (Vec<T>, Vec<&'a Item>) {
+    let mut step = STEP_PT;
+    'pass: loop {
+        let (mut sum, mut made, mut left) = (0, Vec::new(), Vec::new());
+        for &(item, size) in items {
+            let own = step.min((size / SIZE_IN_STEPS).max(STEP_PT));
+            let (count, value) = make(item, own);
+            if sum + count <= IN_VIEW_MAX {
+                sum += count;
+                made.push(value);
+            } else if step < STEP_MAX_PT {
+                step *= 2.0;
+                continue 'pass;
+            } else {
+                left.push(item);
+            }
+        }
+        return (made, left);
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -542,39 +584,52 @@ fn shows_area(look: Look, colours: Colours) -> bool {
         || (look.outline && color(look.line, colours.own).a() > 0)
 }
 
+/// An area on screen.
+struct DrawnArea {
+    shapes: Vec<Shape>,
+    /// Its fill was too much work.
+    unfilled: bool,
+}
+
 /// The fill of an area and its outline: the inside as a mesh, and the borders as closed
 /// lines. An area whose fill is too much work keeps its outline, also when the file
-/// has none, as else it would be gone.
+/// has none, as else it would be gone. Gives the number of trapezoids and outline
+/// points too.
 fn area_shapes(
     projection: &Projection,
     area: &Area,
     look: Look,
+    step: f64,
     colours: Colours,
     budget: &mut Budget,
-) -> Vec<Shape> {
+) -> (usize, DrawnArea) {
     let inside = color(look.area, colours.own_area);
     let edge = color(look.line, colours.own);
     let filled = look.fill && inside.a() > 0;
     let slabs = if filled {
-        fill(projection, area, STEP_PT, budget)
+        fill(projection, area, step, budget)
     } else {
         Some(Vec::new())
     };
-    let outlined = (look.outline && edge.a() > 0) || slabs.is_none();
+    let unfilled = slabs.is_none();
+    let outlined = (look.outline && edge.a() > 0) || unfilled;
     let edge = mark_colour(look, colours);
     let mut shapes = Vec::new();
+    let mut count = 0;
     if let Some(slabs) = slabs.filter(|slabs| !slabs.is_empty()) {
+        count += slabs.len();
         shapes.push(mesh_of(projection, &slabs, inside));
     }
     if outlined {
         for ring in area.borders() {
-            for part in visible(projection, ring, true, STEP_PT) {
+            for part in visible(projection, ring, true, step) {
                 let points = path_of_screen(projection, &part);
+                count += points.len();
                 shapes.push(Shape::line(points, Stroke::new(look.width, edge)));
             }
         }
     }
-    shapes
+    (count, DrawnArea { shapes, unfilled })
 }
 
 /// The size of a ball on screen: its diameter (points).
@@ -587,58 +642,100 @@ fn ground_under(ball: &Ball) -> [f64; 3] {
     geodetic_to_ecef(&on_ground(ball.middle)).into_array()
 }
 
-/// The egui shapes of the sets of `wanted`, the first set lowest. All edge lines lie
-/// under all lines, so lines that cross stay clean.
-pub(crate) fn draw(projection: &Projection, wanted: &[Wanted<'_>], colours: Colours) -> Drawing {
-    let mut drawing = Drawing::default();
-    let mut budget = Budget::default();
-    let mut lines = Vec::new();
-    let (mut places, mut small) = (Cells::new(), Cells::new());
+/// The shapes of a view that are lines or areas, with their size on screen.
+#[derive(Default)]
+struct Large<'a> {
+    lines: Vec<(&'a Item, f64)>,
+    areas: Vec<(&'a Item, f64)>,
+}
+
+/// Sorts the shapes that may show: places and small shapes go to their dots, the others
+/// are given back.
+fn sort_out<'a>(
+    projection: &Projection,
+    wanted: &[Wanted<'a>],
+    colours: Colours,
+    places: &mut Cells,
+    small: &mut Cells,
+) -> Large<'a> {
+    let mut large = Large::default();
     for item in wanted.iter().flat_map(|wanted| &wanted.shapes.items) {
         if !projection.shows(item.ball.middle, item.ball.radius_m) {
             continue;
         }
-        match &item.form {
+        let (mark, into) = match &item.form {
             Form::Dot(p) => {
                 places.add_at(projection, *p, color(item.look.icon, colours.own));
+                continue;
             }
-            Form::Line(parts) => {
-                let colour = color(item.look.line, colours.own);
-                if colour.a() == 0 {
-                    continue;
-                }
-                if size_on_screen(projection, &item.ball) < SMALL_PT {
-                    small.add_at(projection, ground_under(&item.ball), colour);
-                    continue;
-                }
-                // A part of one point draws no line.
-                for &p in parts.iter().filter_map(|part| match part.as_slice() {
-                    [p] => Some(p),
-                    _ => None,
-                }) {
-                    small.add_at(projection, p, colour);
-                }
-                for points in line_parts(projection, parts, STEP_PT) {
-                    let edge = Stroke::new(item.look.width + EDGE_WIDER_PT, colours.edge);
-                    drawing.lines.push(Shape::line(points.clone(), edge));
-                    lines.push(Shape::line(points, Stroke::new(item.look.width, colour)));
-                }
+            Form::Line(_) => (color(item.look.line, colours.own), &mut large.lines),
+            Form::Area(_) if shows_area(item.look, colours) => {
+                (mark_colour(item.look, colours), &mut large.areas)
             }
-            Form::Area(area) => {
-                if !shows_area(item.look, colours) {
-                    continue;
+            Form::Area(_) => continue,
+        };
+        if mark.a() == 0 {
+            continue;
+        }
+        let size = size_on_screen(projection, &item.ball);
+        if size < SMALL_PT {
+            small.add_at(projection, ground_under(&item.ball), mark);
+            continue;
+        }
+        into.push((item, size));
+        // A part of one point draws no line.
+        if let Form::Line(parts) = &item.form {
+            for part in parts {
+                if let [p] = part.as_slice() {
+                    small.add_at(projection, *p, mark);
                 }
-                if size_on_screen(projection, &item.ball) < SMALL_PT {
-                    let at = ground_under(&item.ball);
-                    small.add_at(projection, at, mark_colour(item.look, colours));
-                    continue;
-                }
-                let shapes = area_shapes(projection, area, item.look, colours, &mut budget);
-                drawing.areas.extend(shapes);
             }
         }
     }
-    drawing.lines.extend(lines);
+    large
+}
+
+/// The egui shapes of the sets of `wanted`, the first set lowest. All edge lines lie
+/// under all lines, so lines that cross stay clean.
+pub(crate) fn draw(projection: &Projection, wanted: &[Wanted<'_>], colours: Colours) -> Drawing {
+    let mut drawing = Drawing::default();
+    let (mut places, mut small) = (Cells::new(), Cells::new());
+    let large = sort_out(projection, wanted, colours, &mut places, &mut small);
+    let mut budget = Budget::default();
+    let (areas, areas_left) = within_limit(&large.areas, |item, step| match &item.form {
+        Form::Area(area) => {
+            let (count, drawn) =
+                area_shapes(projection, area, item.look, step, colours, &mut budget);
+            (count, Some(drawn))
+        }
+        _ => (0, None),
+    });
+    for area in areas.into_iter().flatten() {
+        drawing.missing += usize::from(area.unfilled);
+        drawing.areas.extend(area.shapes);
+    }
+    let (lines, lines_left) = within_limit(&large.lines, |item, step| {
+        let parts = match &item.form {
+            Form::Line(parts) => line_parts(projection, parts, step),
+            _ => Vec::new(),
+        };
+        (parts.iter().map(Vec::len).sum(), (item.look, parts))
+    });
+    let mut over = Vec::new();
+    for (look, parts) in lines {
+        for points in parts {
+            let edge = Stroke::new(look.width + EDGE_WIDER_PT, colours.edge);
+            drawing.lines.push(Shape::line(points.clone(), edge));
+            let stroke = Stroke::new(look.width, color(look.line, colours.own));
+            over.push(Shape::line(points, stroke));
+        }
+    }
+    drawing.lines.extend(over);
+    for item in areas_left.into_iter().chain(lines_left) {
+        let mark = mark_colour(item.look, colours);
+        small.add_at(projection, ground_under(&item.ball), mark);
+        drawing.missing += 1;
+    }
     let small_look = DotLook {
         radius: SMALL_RADIUS_PT,
         square: SMALL_SQUARE_PT,
