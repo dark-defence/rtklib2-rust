@@ -95,3 +95,68 @@ impl Default for States {
         }
     }
 }
+
+/// The state that the age of the newest point gives: `None` for no point.
+fn by_age(newest: Option<Instant>, now: Instant) -> PositionState {
+    match newest {
+        None => PositionState::Waiting,
+        Some(at) if is_stale(at, now, STALE_LIMIT) => {
+            PositionState::NoData(now.saturating_duration_since(at))
+        }
+        Some(_) => PositionState::Live,
+    }
+}
+
+/// The state of the position of the receiver. `no_fix`: a NAV-PVT that is not stale
+/// says that there is no fix. `newest`: when the newest point arrived, and whether the
+/// receiver holds it as a base.
+pub(crate) fn raw_state(
+    connected: bool,
+    no_fix: bool,
+    newest: Option<(Instant, bool)>,
+    now: Instant,
+) -> PositionState {
+    if !connected {
+        return PositionState::NotConnected;
+    }
+    if no_fix {
+        return PositionState::NoFix;
+    }
+    let state = by_age(newest.map(|(at, _)| at), now);
+    match newest {
+        Some((_, true)) if state == PositionState::Live => PositionState::BasePoint,
+        _ => state,
+    }
+}
+
+/// What is known about the calculation of rtklib2, for its state.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Calculation {
+    /// Where the solution stands.
+    pub(crate) solution: SppState,
+    /// The run had a solution.
+    pub(crate) solved: bool,
+    /// The newest epoch is not stale.
+    pub(crate) fresh: bool,
+}
+
+/// The state of the position of rtklib2. `newest`: when its newest point arrived.
+pub(crate) fn processed_state(
+    calculation: Calculation,
+    connected: bool,
+    newest: Option<Instant>,
+    now: Instant,
+) -> PositionState {
+    match calculation.solution {
+        SppState::Off => PositionState::Off,
+        SppState::Stopped => PositionState::Stopped,
+        _ if !connected => PositionState::NotConnected,
+        SppState::NotStarted | SppState::WaitsForMeasurements | SppState::WaitsForOrbits => {
+            PositionState::Waiting
+        }
+        // Orbits come one by one: no solution before the first one is a start.
+        SppState::NoSolution if !calculation.solved => PositionState::Waiting,
+        SppState::NoSolution if calculation.fresh => PositionState::NoSolution,
+        SppState::NoSolution | SppState::Solution => by_age(newest, now),
+    }
+}
