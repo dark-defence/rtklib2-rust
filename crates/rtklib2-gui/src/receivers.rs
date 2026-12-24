@@ -230,3 +230,231 @@ impl Receivers {
         polled.fold(false, |any, this| any | this)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+    use std::sync::mpsc;
+
+    use rtklib2_formats::ubx::Frame;
+    use rtklib2_formats::ubx::cfg::{AckOutcome, ValGetResult};
+
+    use super::*;
+    use crate::live_spp::SppRun;
+    use crate::live_spp::tests::{ecef, pvt, solved, update};
+    use crate::message::Decoded;
+    use crate::model::tests::{hp, track_lengths, ver_decoded};
+    use crate::session::{RequestOutcome, RequestReport, TagIssuer};
+    use crate::track::TrackOrigin;
+
+    /// A list with the two entries A and B, and their ids; B is selected.
+    fn two() -> (Receivers, ReceiverId, ReceiverId) {
+        let mut receivers = Receivers::new();
+        let a = receivers.selected().id;
+        let b = receivers.add();
+        receivers.selected = b;
+        (receivers, a, b)
+    }
+
+    fn entry(receivers: &mut Receivers, id: ReceiverId) -> &mut Receiver {
+        let found = receivers.list.iter_mut().find(|one| one.id == id);
+        found.expect("an entry")
+    }
+
+    /// Gives `receiver` a connection with no thread and a model that is connected.
+    fn connect(receiver: &mut Receiver) -> mpsc::Receiver<Command> {
+        let (session, commands) = SessionHandle::without_thread();
+        receiver.set_session(session);
+        receiver
+            .model
+            .begin_connect("/dev/x", TagIssuer::default(), &[]);
+        commands
+    }
+
+    /// NAV-PVT, NAV-HPPOSLLH, a solution of rtklib2 and MON-VER of one epoch.
+    fn epoch(at: Instant) -> Vec<Event> {
+        let fix = pvt(1000, true, Some(0.0));
+        let solution = solved(1.0, ecef(1e-5, 0.0, 10.0));
+        vec![
+            Event::Message(Decoded::NavPvt(Box::new(fix)), at),
+            Event::Message(Decoded::NavHpPosLlh(hp(1000, 0.0)), at),
+            Event::Spp(update(1, vec![solution], at)),
+            Event::Message(ver_decoded(), at),
+        ]
+    }
+
+    /// Messages, epochs, differences, tracks and whether the version came.
+    fn data(one: &Receiver, now: Instant) -> (u64, usize, usize, usize, bool) {
+        let model = &one.model;
+        (
+            model.counts.total(),
+            model.history.epochs(now).count(),
+            model.history.differences(now).count(),
+            model.tracks.tracks().len(),
+            model.mon_ver.is_some(),
+        )
+    }
+
+    #[test]
+    fn r1_the_data_of_one_receiver_do_not_reach_another() {
+        let now = Instant::now();
+        let (mut receivers, a, b) = two();
+        let mut alone = Receivers::new();
+        for one in [entry(&mut receivers, a), alone.selected_mut()] {
+            one.model.start_spp(SppRun::test(1));
+            one.take(epoch(now), false, DeviceOptions::default());
+        }
+        let one = data(alone.selected(), now);
+        assert_eq!(one, (3, 1, 1, 2, true), "r1 one receiver");
+        assert_eq!(data(entry(&mut receivers, a), now), one, "r1 A");
+        let none = (0, 0, 0, 0, false);
+        assert_eq!(data(entry(&mut receivers, b), now), none, "r1 B");
+        let of_a = [(TrackOrigin::Raw(a), 1), (TrackOrigin::Processed(a), 1)];
+        assert_eq!(track_lengths(&entry(&mut receivers, a).model), of_a, "r1");
+    }
+
+    /// A short name for each command.
+    fn kind(command: &Command) -> &'static str {
+        match command {
+            Command::Queue(..) => "queue",
+            Command::StartRecording(_) => "record",
+            Command::StopRecording => "stop recording",
+            Command::StartSpp(_) => "start",
+            Command::StopSpp => "stop",
+            Command::ChangeSpp(_) => "weight",
+            Command::Disconnect => "disconnect",
+        }
+    }
+
+    /// Every command that the program has for one receiver.
+    fn each_command(one: &mut Receiver) {
+        one.send(Command::StartRecording(PathBuf::from("a.ubx")));
+        one.send(Command::StopRecording);
+        let steps = one.spp_switch.set(true, true);
+        one.do_spp_steps(steps);
+        let weighted = !one.spp_switch.is_weighted();
+        let steps = one.spp_switch.set_weight(weighted, true);
+        one.do_spp_steps(steps);
+        let steps = one.spp_switch.set(false, true);
+        one.do_spp_steps(steps);
+        one.do_config_button(ConfigButton::Read);
+        one.send(Command::Disconnect);
+    }
+
+    #[test]
+    fn r2_each_command_goes_to_the_connection_of_its_own_receiver() {
+        let (mut receivers, a, b) = two();
+        let of_a = connect(entry(&mut receivers, a));
+        let of_b = connect(entry(&mut receivers, b));
+        each_command(entry(&mut receivers, a));
+        let sent: Vec<&str> = of_a.try_iter().map(|command| kind(&command)).collect();
+        // One request for the raw outputs and the reads of four layers.
+        let expected = [
+            "record",
+            "stop recording",
+            "start",
+            "queue",
+            "weight",
+            "stop",
+            "queue",
+            "queue",
+            "queue",
+            "queue",
+            "disconnect",
+        ];
+        assert_eq!(sent, expected, "r2 A");
+        assert_eq!(of_b.try_iter().count(), 0, "r2 B");
+    }
+
+    /// The report of a read with no answer.
+    fn no_answer(tag: Tag) -> Event {
+        Event::Report(RequestReport {
+            tag,
+            class_id: None,
+            outcome: RequestOutcome::Read(ValGetResult {
+                answer: None,
+                outcome: AckOutcome::NoAnswer,
+            }),
+            uncertain: false,
+        })
+    }
+
+    #[test]
+    fn r3_a_report_reaches_only_the_receiver_that_asked() {
+        let (mut receivers, a, b) = two();
+        let mut tags = Vec::new();
+        for id in [a, b] {
+            let commands = connect(entry(&mut receivers, id));
+            entry(&mut receivers, id).do_config_button(ConfigButton::Read);
+            let asked = commands.try_iter().filter_map(|command| match command {
+                Command::Queue(tag, _) => Some(tag),
+                _ => None,
+            });
+            tags.push(asked.collect::<Vec<_>>());
+        }
+        assert_eq!(tags[0], tags[1], "r3 both have the same tag numbers");
+        let status = entry(&mut receivers, b).model.status.clone();
+        let reports = tags[0].iter().map(|&tag| no_answer(tag)).collect();
+        entry(&mut receivers, a).take(reports, false, DeviceOptions::default());
+        assert!(!entry(&mut receivers, a).model.config.busy(), "r3 A");
+        assert!(entry(&mut receivers, b).model.config.busy(), "r3 B");
+        assert_eq!(entry(&mut receivers, b).model.status, status, "r3 B");
+    }
+
+    #[test]
+    fn r4_the_end_of_one_receiver_leaves_the_other_as_it_is() {
+        let (mut receivers, a, b) = two();
+        let _of_a = connect(entry(&mut receivers, a));
+        entry(&mut receivers, b)
+            .model
+            .begin_connect("/dev/x", TagIssuer::default(), &[]);
+        let status = entry(&mut receivers, b).model.status.clone();
+        let last = vec![Event::Disconnected("Disconnected: gone".to_owned())];
+        entry(&mut receivers, a).take(last, false, DeviceOptions::default());
+        let ended = entry(&mut receivers, a);
+        assert!(!ended.has_session() && ended.model.has_ended(), "r4 A");
+        assert_eq!(ended.model.status, "Disconnected: gone", "r4 A");
+        // Again A, now with a thread that is gone with no last event.
+        let _of_a = connect(entry(&mut receivers, a));
+        receivers.poll(DeviceOptions::default(), Instant::now());
+        let ended = entry(&mut receivers, a);
+        assert!(!ended.has_session() && ended.model.has_ended(), "r4 A");
+        let gone = "Disconnected: the connection thread ended";
+        assert_eq!(ended.model.status, gone, "r4 A");
+        let other = entry(&mut receivers, b);
+        assert!(other.model.connected && !other.model.has_ended(), "r4 B");
+        assert_eq!(other.model.status, status, "r4 B");
+    }
+
+    // Both threads are gone: the poll of the second one comes after the end of the
+    // first one.
+    #[test]
+    fn r4_one_poll_takes_every_receiver_also_after_one_has_ended() {
+        let (mut receivers, a, b) = two();
+        let _of_a = connect(entry(&mut receivers, a));
+        let _of_b = connect(entry(&mut receivers, b));
+        receivers.poll(DeviceOptions::default(), Instant::now());
+        for id in [a, b] {
+            assert!(entry(&mut receivers, id).model.has_ended(), "r4 {id:?}");
+        }
+    }
+
+    // A value of one receiver that is not stale asks for the next frame; the others are
+    // polled all the same.
+    #[test]
+    fn a_fresh_value_of_any_receiver_asks_for_a_new_frame() {
+        let now = Instant::now();
+        for fresh in [0, 1] {
+            let (mut receivers, a, b) = two();
+            let ids = [a, b];
+            let dop = Frame::new(0x01, 0x04, vec![0u8; 18]).expect("a frame");
+            let message = Event::Message(Decoded::from_frame(&dop), now);
+            entry(&mut receivers, ids[fresh]).model.apply(message);
+            let _other = connect(entry(&mut receivers, ids[1 - fresh]));
+            assert!(receivers.poll(DeviceOptions::default(), now), "{fresh}");
+            let other = entry(&mut receivers, ids[1 - fresh]);
+            assert!(other.model.has_ended(), "{fresh}");
+        }
+        assert!(!Receivers::new().poll(DeviceOptions::default(), now));
+    }
+}
