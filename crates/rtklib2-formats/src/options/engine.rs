@@ -626,9 +626,8 @@ impl OptionSet {
     /// option file.
     ///
     /// The list does not name `out-outstat`: no method takes it into options. A program
-    /// that wants the status file of an RTK run reads the key with [`OptionSet::get`] and
-    /// writes the file with [`StatusWriter`](crate::status::StatusWriter). A single point
-    /// run has no status file here, RTKLIB-EX writes one.
+    /// that wants a status file reads the key with [`OptionSet::get`] and writes the
+    /// file with [`StatusWriter`](crate::status::StatusWriter).
     pub fn unsupported(&self) -> Vec<UnsupportedOption> {
         let run = match self.word("pos1-posmode") {
             "single" => Run::Single,
