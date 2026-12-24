@@ -151,6 +151,35 @@ fn the_observer_sees_each_epoch_once_in_the_order_of_the_pass() {
     }
 }
 
+/// The observer sees the base epoch of each pair, and none when the engine gets an epoch
+/// without records or when the run is a single point one.
+#[test]
+fn the_observer_sees_the_base_epoch_of_each_pair() {
+    let (rover, base) = (epochs(&[0.0, 30.0, 90.0]), epochs(&[0.0, 30.0]));
+    let navigation = Navigation::new(Vec::new(), None);
+    let position = EcefPosition::from_raw([6_378_137.0, 0.0, 0.0]);
+    let input = PostInput::relative(&rover, &base, position, &navigation);
+    let interpolate = RtkOptions {
+        interpolate_base: true,
+        ..RtkOptions::default()
+    };
+    for (options, expected) in [
+        (
+            PostOptions::relative(interpolate),
+            [Some(0.0), Some(30.0), None],
+        ),
+        (PostOptions::single(SppOptions::default()), [None; 3]),
+    ] {
+        let mut seen = Vec::new();
+        process(&input, &options, &mut |step| {
+            seen.push(step.base.map(|epoch| epoch.time.to_gps_week().1));
+            ControlFlow::Continue(())
+        })
+        .expect("options");
+        assert_eq!(seen, expected);
+    }
+}
+
 #[test]
 fn a_break_stops_the_run() {
     let (calls, result) = observe(&ROVER, relative(), Direction::Backward, Some(2));
@@ -249,3 +278,4 @@ fn options_that_the_engine_refuses_stop_the_run() {
 
 mod combine;
 mod marks;
+mod one;
