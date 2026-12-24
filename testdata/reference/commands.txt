@@ -11755,3 +11755,35 @@ are above 100 degrees and all latitudes above 10 degrees, so no number is padded
 
 Test: crates/rtklib2-gui/src/kml/tests/real.rs and the test of the open files in
 crates/rtklib2-gui/src/open/tests.rs.
+
+
+57. Run of rnx2rtkp with dynamics and fix-and-hold on the GPS pair
+
+The working folder is the repository root. <bin> and <out> are as in section 4. Date of the
+run: 2026-12-24. Platform: as section 3. Programs: the one of section 38 and the one with one
+changed function of section 45. Input files: those of the gps runs of section 38.
+
+Option file: testdata/reference/rtk_gps_ar_default.conf is rtk_gps_ar_hold.conf with one line
+changed, pos1-dynamics=on. Its mode, dynamics and integer mode are those that the program takes
+without an option file: kinematic, dynamics on, fix-and-hold. No other run with an integer$
+search on this pair has dynamics on.
+
+  <bin>/rnx2rtkp -k testdata/reference/rtk_gps_ar_default.conf \
+    -o <out>/rtk_gps_ar_default.pos \
+    testdata/rinex/07590920.05o testdata/rinex/30400920.05o testdata/rinex/07590920.05n
+
+Exit status 0; a second run gives equal bytes. No status file and no trace is stored.
+
+Solution lines: 120 in both files. Unchanged program: 111 with Q 1, 8 with Q 2 and 1 with Q 4.
+The variances of this run lose their digits (section 45), and the line with Q 4 is 253 m off.
+Changed program: 116 with Q 1 and 4 with Q 2; stable/ has this file, and the tests compare
+with it. Soundness counts of section 14 of the changed file: 0 and 0.
+
+Size and SHA-256:
+070df320fd3a10a5b0cf60a05129c4553531211b64367cc32a5245b135dfd986    2317 rtk_gps_ar_default.conf
+bf8f8b0f856d4835ffd169ad3f4b8ff043deca8331d795206905ea0cd56b51f6   16658 rtk_gps_ar_default.pos
+f6526f8650d97a8300d719f4886160228cf8345f8bfd6c5f8fda7373c6a0687a   16656 stable/rtk_gps_ar_default.pos
+
+The scripts of section 45, part (b), take each rtk_*.conf, so they make this file too.
+
+Tests: crates/rtklib2-formats/tests/rtk_fix_reference.rs.

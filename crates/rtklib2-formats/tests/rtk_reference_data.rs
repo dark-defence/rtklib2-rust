@@ -624,9 +624,13 @@ fn code_change_message_that_cannot_be_parsed_panics() {
     let _ = parse_rtk_message(CODE_CHANGE_BAD_NUMBER);
 }
 
-/// The runs of `stable/` that the base line test leaves out: in the run of 30 s epochs with
+/// The runs of `stable/` that the base line test leaves out: in the runs of 30 s epochs with
 /// dynamics the unchanged program is far off.
-const NO_BASE_LINE: [&str; 2] = ["rtk_gps_kin.pos", "rtk_multi_ar_dyn.pos"];
+const NO_BASE_LINE: [&str; 3] = [
+    "rtk_gps_ar_default.pos",
+    "rtk_gps_kin.pos",
+    "rtk_multi_ar_dyn.pos",
+];
 
 /// In this run, with auto calibration, the changed program also takes another channel step, so
 /// its float lines move from those of the unchanged program.
@@ -657,7 +661,7 @@ fn stable_solution_files() -> Vec<String> {
 #[test]
 fn every_stable_file_has_a_file_of_the_unchanged_program_and_differs_from_it() {
     let names = stable_file_names();
-    assert_eq!(names.len(), 77, "files of stable/");
+    assert_eq!(names.len(), 78, "files of stable/");
     for name in names {
         let stable = read_bytes(&format!("reference/stable/{name}"));
         assert_ne!(stable, read_bytes(&format!("reference/{name}")), "{name}");
@@ -779,6 +783,7 @@ fn files_of_the_changed_program_have_the_listed_sizes() {
         "\n50. Runs of rnx2rtkp",
         "\n52. Runs of rnx2rtkp",
         "\n53. Run of rnx2rtkp",
+        "\n57. Run of rnx2rtkp",
     ] {
         let later = commands
             .split_once(section)
