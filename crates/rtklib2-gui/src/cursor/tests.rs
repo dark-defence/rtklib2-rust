@@ -1,6 +1,7 @@
 //! Tests of the moment of the cursor on made-up times.
 
 use super::*;
+use crate::track::{Points, SolutionKind, TrackPoint};
 
 fn midnight() -> Time {
     Time::from_gps_week(1316, 518_400.0).expect("a time")
@@ -184,4 +185,55 @@ fn a_pointed_moment_is_above_the_kept_one() {
     cursor.point(five);
     cursor.live();
     assert!(cursor.at().is_none());
+}
+
+// A file with no point and a track whose points lack
+// their times are layers with no epoch. They stand
+// first here, where the owner of a moment and of a
+// step is looked for.
+#[test]
+fn a_layer_without_an_epoch_takes_no_part() {
+    let made = Made::new();
+    let (none, mut untimed) = (file(&[]), Points::default());
+    untimed.push(TrackPoint::new(None, [0.0; 3], SolutionKind::Single));
+    let a = made.layer(A);
+    let layers: [&dyn Epochs; 3] = [&none, &untimed, &a];
+    let got = moment(&layers, midnight() + 5.0).expect("a moment");
+    assert_eq!(got.epochs, [None, None, Some(5)]);
+    let end = newest(&layers).expect("an end");
+    assert_eq!(end - midnight(), 10.0);
+    let next = step(&layers, midnight() + 5.0, true).expect("an epoch");
+    assert_eq!(next - midnight(), 6.0);
+    let empty: [&dyn Epochs; 2] = [&none, &untimed];
+    assert!(moment(&empty, midnight()).is_none());
+    assert!(newest(&empty).is_none());
+    assert!(step(&empty, midnight(), true).is_none());
+    assert!(step(&empty, midnight(), false).is_none());
+}
+
+#[test]
+fn a_step_never_goes_against_its_direction() {
+    let made = Made::new();
+    let layers: Vec<FileEpochs<'_>> = [A, B, C, D].iter().map(|&i| made.layer(i)).collect();
+    // A track whose times go back.
+    let mut back = Points::default();
+    for t in [4.0, 9.0, 2.0, 7.05, -1.0] {
+        let time = Some(midnight() + t);
+        back.push(TrackPoint::new(time, [0.0; 3], SolutionKind::Single));
+    }
+    let mut refs: Vec<&dyn Epochs> = layers.iter().map(|l| l as &dyn Epochs).collect();
+    for first in [false, true] {
+        if first {
+            refs.insert(0, &back);
+        }
+        for i in -40..240 {
+            let at = midnight() + 0.05 * f64::from(i);
+            if let Some(next) = step(&refs, at, true) {
+                assert!(next - at > 0.0, "{i}");
+            }
+            if let Some(before) = step(&refs, at, false) {
+                assert!(before - at < 0.0, "{i}");
+            }
+        }
+    }
 }

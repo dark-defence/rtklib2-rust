@@ -15,6 +15,7 @@ use rtklib2_formats::Error;
 use rtklib2_formats::pos::{PosPosition, PosReader, PosRecord};
 
 use crate::compare;
+use crate::estimate::Estimate;
 use crate::job::Progress;
 use crate::track::{Points, SolutionKind, TrackPoint};
 
@@ -303,7 +304,14 @@ struct Collected {
 
 impl Collected {
     /// Adds a point; `false` when its form is not that of the first one.
-    fn push(&mut self, place: Place, time: Time, kind: SolutionKind, values: Values) -> bool {
+    fn push(
+        &mut self,
+        place: Place,
+        time: Time,
+        kind: SolutionKind,
+        estimate: Estimate,
+        values: Values,
+    ) -> bool {
         let places = self.places.get_or_insert_with(|| match place {
             Place::Earth(_, heights) => Places::Earth {
                 points: Arc::default(),
@@ -313,7 +321,8 @@ impl Collected {
         });
         match (places, place) {
             (Places::Earth { points, heights }, Place::Earth(ecef, of)) if *heights == of => {
-                Arc::make_mut(points).push(TrackPoint::new(Some(time), ecef, kind));
+                let point = TrackPoint::new(Some(time), ecef, kind).with_estimate(estimate);
+                Arc::make_mut(points).push(point);
             }
             (Places::FromBase(points), Place::FromBase(vector)) => {
                 Arc::make_mut(points).push(LocalPoint { time, vector, kind });
@@ -363,13 +372,11 @@ impl Collected {
     }
 }
 
-/// [`compare::usual_step`] of the times of a file (s).
-fn usual_step(times: impl Iterator<Item = Time>) -> Option<f64> {
-    let mut first = None;
-    let seconds: Vec<f64> = times
-        .map(|time| time - *first.get_or_insert(time))
-        .collect();
-    compare::usual_step(&seconds)
+/// The median of the time steps (s), of an even number the smaller middle one.
+pub(crate) fn median_step(times: impl Iterator<Item = Time>) -> Option<f64> {
+    let times: Vec<Time> = times.collect();
+    let mut steps: Vec<f64> = times.windows(2).map(|pair| pair[1] - pair[0]).collect();
+    compare::rank_value(&mut steps, 1, 2)
 }
 
 /// Counts the lines that the reader took, to name the line of a record, and those of them
@@ -516,7 +523,13 @@ pub(crate) fn read(
                         .status()
                         .map_or(SolutionKind::Other, SolutionKind::of);
                     let values = Values::of(&record);
-                    if !collected.push(place, record.time, kind, values) {
+                    let estimate = match place {
+                        Place::Earth(ecef, _) => {
+                            Estimate::of_line(&record.position, ecef, record.deviations)
+                        }
+                        Place::FromBase(_) => Estimate::None,
+                    };
+                    if !collected.push(place, record.time, kind, estimate, values) {
                         bad.add(lines.get(), REASON_OTHER_FORM);
                     }
                     if collected.values.len() + limits.open > limits.points {
@@ -538,7 +551,7 @@ pub(crate) fn read(
         }
     }
     collected.sort();
-    let Some(places) = collected.places else {
+    let Some(mut places) = collected.places else {
         return Err(match bad.first.first() {
             Some(_) if marks.get() == bad.count => message(MARKS_ONLY_TEXT),
             Some(line) => message(format!("Not a solution file. Line {line}: {}", bad.reason)),
@@ -552,9 +565,14 @@ pub(crate) fn read(
         }
         Places::FromBase(_) => None,
     };
+    // The points of a file have the usual step of all their times.
+    let step_s = median_step(places.times());
+    if let Places::Earth { points, .. } = &mut places {
+        Arc::make_mut(points).set_step(step_s);
+    }
     Ok(SolutionFile {
         name,
-        step_s: usual_step(places.times()),
+        step_s,
         places,
         values: collected.values,
         base,
