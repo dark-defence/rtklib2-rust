@@ -84,6 +84,10 @@ mod local_header {
 const ZIP64_SHORT: u16 = u16::MAX;
 /// A 32-bit field with this value has its true value in a ZIP64 record (4.4.1.4).
 const ZIP64_LONG: u32 = u32::MAX;
+/// The header ID of the ZIP64 block in an extra field (4.5.3).
+const ZIP64_BLOCK: u16 = 0x0001;
+/// The bytes of the header ID and of the size of a block in an extra field (4.5.1).
+const BLOCK_HEADER_BYTES: usize = 4;
 /// Flag bits of an encrypted entry and of masked header values (4.4.4).
 const ENCRYPTED_FLAGS: u16 = 1 << 0 | 1 << 13;
 /// Compression methods (4.4.5).
@@ -243,9 +247,11 @@ struct Entry {
     method: u16,
     disk: u16,
     crc: u32,
-    packed_size: u32,
-    size: u32,
-    place: u32,
+    /// The two sizes and the place; `None` when a header marks the field and no ZIP64
+    /// block gives it.
+    packed_size: Option<u64>,
+    size: Option<u64>,
+    place: Option<u64>,
 }
 
 /// Whether the entry `name` is a KML file that counts: not a side file of macOS.
@@ -282,18 +288,52 @@ fn first_kml(directory: &[u8], entries: u16) -> Result<(Entry, usize), Failure> 
             more += 1;
             continue;
         }
+        let extra_end = name_end + usize::from(short(header, field::EXTRA_LENGTH)?);
+        let extra = header.get(name_end..extra_end).ok_or_else(damaged)?;
+        // The block holds only the marked fields, in the order of 4.5.3.
+        let mut block = zip64_block(extra);
+        let mut value = |at| {
+            let field = long(header, at)?;
+            if field != ZIP64_LONG {
+                return Ok(Some(u64::from(field)));
+            }
+            let value = block.split_first_chunk().map(|(value, rest)| {
+                block = rest;
+                u64::from_le_bytes(*value)
+            });
+            Ok::<_, Failure>(value)
+        };
+        let size = value(field::SIZE)?;
+        let packed_size = value(field::PACKED_SIZE)?;
+        let place = value(field::PLACE)?;
         found = Some(Entry {
             flags: short(header, field::FLAGS)?,
             method: short(header, field::METHOD)?,
             disk: short(header, field::DISK)?,
             crc: long(header, field::CRC)?,
-            packed_size: long(header, field::PACKED_SIZE)?,
-            size: long(header, field::SIZE)?,
-            place: long(header, field::PLACE)?,
+            packed_size,
+            size,
+            place,
         });
     }
     let first = found.ok_or_else(|| message(NO_KML_TEXT))?;
     Ok((first, more))
+}
+
+/// The data of the ZIP64 block in the extra field `extra` (4.5.1); empty without one.
+fn zip64_block(mut extra: &[u8]) -> &[u8] {
+    while let Some((header, rest)) = extra.split_first_chunk::<BLOCK_HEADER_BYTES>() {
+        let [id_low, id_high, size_low, size_high] = *header;
+        let size = usize::from(u16::from_le_bytes([size_low, size_high]));
+        let Some((data, next)) = rest.split_at_checked(size) else {
+            break;
+        };
+        if u16::from_le_bytes([id_low, id_high]) == ZIP64_BLOCK {
+            return data;
+        }
+        extra = next;
+    }
+    &[]
 }
 
 /// The unpacked bytes of `entry`, whose data ends before `directory_place`.
@@ -307,26 +347,29 @@ fn unpack(
     if entry.flags & ENCRYPTED_FLAGS != 0 {
         return Err(message(PASSWORD_TEXT));
     }
-    if ![STORED, DEFLATED].contains(&entry.method)
-        || entry.disk != 0
-        || [entry.packed_size, entry.size, entry.place].contains(&ZIP64_LONG)
-    {
+    let fields = (entry.packed_size, entry.size, entry.place);
+    let (Some(packed_size), Some(size), Some(place)) = fields else {
+        return Err(message(OTHER_PACKING_TEXT));
+    };
+    if ![STORED, DEFLATED].contains(&entry.method) || entry.disk != 0 {
         return Err(message(OTHER_PACKING_TEXT));
     }
-    if entry.size as usize > limit {
+    if size > limit as u64 {
         return Err(message(TOO_LARGE_TEXT));
     }
-    let header_end = u64::from(entry.place) + local_header::BYTES as u64;
-    if (entry.method == STORED && entry.packed_size != entry.size) || header_end > directory_place {
+    let header_end = place
+        .checked_add(local_header::BYTES as u64)
+        .filter(|&end| end <= directory_place)
+        .ok_or_else(damaged)?;
+    if entry.method == STORED && packed_size != size {
         return Err(damaged());
     }
-    let place = u64::from(entry.place);
     let header = read_at(source, place, local_header::BYTES, progress)?;
     let data = header_end
         + u64::from(short(&header, local_header::NAME_LENGTH)?)
         + u64::from(short(&header, local_header::EXTRA_LENGTH)?);
-    let packed_size = u64::from(entry.packed_size);
-    if !header.starts_with(LOCAL_SIGNATURE) || data + packed_size > directory_place {
+    let data_end = data.checked_add(packed_size);
+    if !header.starts_with(LOCAL_SIGNATURE) || data_end.is_none_or(|end| end > directory_place) {
         return Err(damaged());
     }
     source
@@ -355,7 +398,7 @@ fn unpack(
     })?;
     let mut crc = Crc::new();
     crc.update(&text);
-    if text.len() != entry.size as usize || crc.sum() != entry.crc {
+    if text.len() as u64 != size || crc.sum() != entry.crc {
         return Err(damaged());
     }
     Ok(text)
