@@ -238,3 +238,103 @@ fn d1_every_button_is_inside_the_window() {
         }
     }
 }
+
+/// D2: a click on the button that replaces a file starts one job; while it runs no
+/// other recording is taken. Then the other ways out: cancel, failure, close.
+#[test]
+fn d2_one_job_and_the_ways_out() {
+    let folder = std::env::temp_dir().join(format!("rtklib2-gui-window-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).expect("folder");
+    std::fs::write(folder.join("log.obs"), "old").expect("file");
+    let ctx = egui::Context::default();
+    let size = SCREENS[1];
+    let mut held = held();
+    held.window.open(&folder.join("log.ubx"));
+    let replace = "Replace 1 file and make RINEX";
+    assert!(all_text(&draw(&ctx, size, &mut held.window).0).contains(text::REPLACED));
+
+    click(&ctx, size, &mut held.window, replace);
+    assert_eq!(held.window.busy(), Some("RINEX files are being made."));
+    held.window.open(Path::new("other.ubx"));
+    let shown = all_text(&draw(&ctx, size, &mut held.window).0);
+    assert!(shown.contains("log.ubx") && !shown.contains("other.ubx"));
+    assert!(shown.contains("58%"), "{shown}");
+
+    click(&ctx, size, &mut held.window, text::CANCEL);
+    finish(&ctx, &mut held, Err(Failure::Cancelled));
+    assert_eq!(held.started.load(Ordering::SeqCst), 1);
+    let shown = all_text(&draw(&ctx, size, &mut held.window).0);
+    assert!(
+        shown.contains(text::CANCELLED) && shown.contains(replace),
+        "{shown}"
+    );
+
+    click(&ctx, size, &mut held.window, replace);
+    finish(
+        &ctx,
+        &mut held,
+        Err(Failure::Message("made-up failure".to_owned())),
+    );
+    assert!(all_text(&draw(&ctx, size, &mut held.window).0).contains("made-up failure"));
+    click(&ctx, size, &mut held.window, text::TRY_AGAIN);
+    click(&ctx, size, &mut held.window, text::CLOSE);
+    assert!(draw(&ctx, size, &mut held.window).1.is_none());
+    assert_eq!(held.started.load(Ordering::SeqCst), 2);
+    std::fs::remove_dir_all(&folder).expect("remove");
+}
+
+/// The version changes the names; the other choices stay while the program runs.
+#[test]
+fn the_choices_are_kept() {
+    let ctx = egui::Context::default();
+    let size = SCREENS[0];
+    let mut window = RinexWindow::default();
+    window.open(Path::new("log.ubx"));
+    click(&ctx, size, &mut window, text::DOPPLER);
+    assert!(!all_text(&draw(&ctx, size, &mut window).0).contains(".gnav"));
+    click(&ctx, size, &mut window, text::VERSION_211);
+    assert!(all_text(&draw(&ctx, size, &mut window).0).contains(".gnav"));
+    click(&ctx, size, &mut window, text::CLOSE);
+    window.open(Path::new("next.ubx"));
+    let Some(State::Choose { plan, .. }) = &window.state else {
+        panic!("no choice");
+    };
+    let expected = Choices {
+        version: Version::V211,
+        strength: true,
+        doppler: false,
+    };
+    assert_eq!(plan.choices(), expected);
+}
+
+/// The end of the program stops the work: it is told to stop.
+#[test]
+fn stop_tells_the_work_to_stop() {
+    let ctx = egui::Context::default();
+    let (seen, saw) = channel();
+    let mut window = RinexWindow {
+        work: Arc::new(move |_, progress| {
+            while !progress.is_cancelled() {
+                std::thread::yield_now();
+            }
+            seen.send(()).expect("the test waits");
+            Err(Failure::Cancelled)
+        }),
+        ..RinexWindow::default()
+    };
+    window.open(Path::new("log.ubx"));
+    click(&ctx, SCREENS[0], &mut window, text::MAKE);
+    assert!(window.busy().is_some());
+    window.stop();
+    assert_eq!(saw.try_recv(), Ok(()), "stop did not wait for the end");
+}
+
+/// A recording of another day names both days.
+#[test]
+fn a_span_over_two_days_names_both() {
+    let time = |second| Time::from_gps_week(2399, second).expect("a time");
+    assert_eq!(
+        text::span(time(431_999.0), time(432_001.0)),
+        "2026-01-01, 23:59:59 to 2026-01-02, 00:00:01 GPST"
+    );
+}
