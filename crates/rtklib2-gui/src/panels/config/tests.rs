@@ -167,15 +167,22 @@ impl Screen {
 
     /// A click in the middle of the text `wanted`.
     fn click(&self, model: &mut ConfigModel, wanted: &str) -> Drawn {
-        let drawn = self.settle(model);
-        let rect = drawn.rect_of(wanted);
-        let place = rect.unwrap_or_else(|| panic!("no text {wanted}")).center();
-        self.click_at(model, place);
+        self.press(model, wanted);
         self.settle(model)
     }
 
-    fn click_at(&self, model: &mut ConfigModel, place: egui::Pos2) {
+    /// [`Screen::click_at`] in the middle of the text `wanted`.
+    fn press(&self, model: &mut ConfigModel, wanted: &str) -> Option<ConfigButton> {
+        let drawn = self.settle(model);
+        let rect = drawn.rect_of(wanted);
+        let place = rect.unwrap_or_else(|| panic!("no text {wanted}")).center();
+        self.click_at(model, place)
+    }
+
+    /// A click at `place`. Returns the button of the frame of the release.
+    fn click_at(&self, model: &mut ConfigModel, place: egui::Pos2) -> Option<ConfigButton> {
         self.frame(model, vec![egui::Event::PointerMoved(place)]);
+        let mut button = None;
         for pressed in [true, false] {
             let click = egui::Event::PointerButton {
                 pos: place,
@@ -183,9 +190,10 @@ impl Screen {
                 pressed,
                 modifiers: egui::Modifiers::NONE,
             };
-            self.frame(model, vec![click]);
+            button = self.frame(model, vec![click]).button;
         }
         self.frame(model, vec![egui::Event::PointerGone]);
+        button
     }
 
     fn key(&self, model: &mut ConfigModel, key: egui::Key) -> Drawn {
@@ -321,6 +329,7 @@ fn a_changed_value_shows_what_it_was_and_the_bar_counts_it() {
         assert!(drawn.has(text), "{text}");
     }
     assert!(drawn.has("Until power off"));
+    assert_eq!(screen.press(&mut model, "Write"), Some(ConfigButton::Write));
     let drawn = screen.click(&mut model, "Undo");
     assert!(model.changes().is_empty());
     assert!(!drawn.has("Changed, was"));
@@ -352,8 +361,7 @@ fn a_wrong_value_shows_its_error_and_write_is_off() {
     ] {
         assert!(drawn.has(text), "{text}");
     }
-    let drawn = screen.click(&mut model, "Write");
-    assert_eq!(drawn.button, None);
+    assert_eq!(screen.press(&mut model, "Write"), None);
     assert!(model.confirm().is_none());
 }
 
@@ -830,7 +838,10 @@ fn keep_for_good_in_the_bar_asks_and_writes_at_the_ok() {
         assert!(drawn.has(text), "{text}");
     }
     assert_eq!(drawn.focused_name(), Some("Cancel"));
-    assert_eq!(drawn.button, None);
+    assert_eq!(
+        screen.press(&mut model, "Keep 2 settings"),
+        Some(ConfigButton::ConfirmOk)
+    );
     assert!(!model.busy());
 }
 
