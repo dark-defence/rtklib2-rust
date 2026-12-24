@@ -483,7 +483,13 @@ fn folder(temp: &Temp) -> Vec<(String, Vec<u8>)> {
         .map(|entry| {
             let entry = entry.expect("entry");
             let name = entry.file_name().to_string_lossy().into_owned();
-            (name, std::fs::read(entry.path()).expect("bytes"))
+            // A sub folder counts with its name only.
+            let bytes = if entry.path().is_dir() {
+                Vec::new()
+            } else {
+                std::fs::read(entry.path()).expect("bytes")
+            };
+            (name, bytes)
         })
         .collect();
     entries.sort();
@@ -728,6 +734,27 @@ fn an_output_that_names_an_input_or_the_other_output_is_refused() {
     std::fs::remove_file(&beside).expect("remove");
     std::fs::hard_link(&out, &beside).expect("link");
     assert_eq!(refused(&out, &status), beside);
+}
+
+#[test]
+fn an_output_that_cannot_be_opened_leaves_the_old_files_and_no_new_one() {
+    at_root();
+    let mut status = output();
+    status.status = Some(StatusLevel::State);
+    for old in [true, false] {
+        let temp = Temp::new(if old { "old-kept" } else { "new-removed" });
+        let name = temp.name("out.pos");
+        if old {
+            std::fs::write(&name, "old").expect("old output");
+        }
+        // A folder has the name of the status file.
+        let status_name = format!("{name}.stat");
+        std::fs::create_dir(&status_name).expect("folder");
+        match failure(&temp, &gps_lists(), &PostSpan::default(), &status) {
+            PostError::Output { name, .. } => assert_eq!(name, status_name),
+            other => panic!("{other}"),
+        }
+    }
 }
 
 #[test]

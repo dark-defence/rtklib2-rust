@@ -18,7 +18,9 @@
 //!    the base files; they are still read.
 //! 5. The options are checked: those of the engine, and the form east, north, up.
 //! 6. The outputs are made. An output that names an input, a protected file or the other
-//!    output is refused, by the identity of the files.
+//!    output is refused, by the identity of the files. On Windows the identity is the
+//!    canonical path, so a hard link to such a file is not seen there. Old files are cut
+//!    only after every output is open; a failure removes the new files.
 //! 7. The header is written, the run is solved, the solutions are written.
 //!
 //! An error in the steps 1 to 6 changes no file.
@@ -41,8 +43,8 @@
 //! - KD-PP8: an input that is not there, that cannot be read or that is not a RINEX file of
 //!   the kind of its list is an error, and so is a third observation file of
 //!   [`PostFiles::from_arguments`]. RTKLIB-EX goes on without such a file, with no message.
-//! - KD-PP9: an output that names an input is refused. RTKLIB-EX empties the input and
-//!   writes the solution over it.
+//! - KD-PP9: an output that names an input is refused (on Windows not through a hard
+//!   link). RTKLIB-EX empties the input and writes the solution over it.
 
 use std::error::Error as StdError;
 use std::fmt;
@@ -62,7 +64,7 @@ use rtklib2_formats::rinex::{
 };
 use rtklib2_formats::status::{StatusLevel, StatusWriter};
 
-use crate::file::{OutputError, OutputFailure, create_distinct_outputs};
+use crate::file::{OutputError, OutputFailure, create_distinct_outputs_together};
 
 /// What gives the options of a run: it gets the data that was read and may change the form
 /// of the `.pos` file.
@@ -574,7 +576,8 @@ pub fn run_to_writer(
 
 /// A run over files that writes the `.pos` file `name` and, when `output.status` is set,
 /// the status file `<name>.stat`. A missing folder of `name` is made. Old files of these
-/// names are replaced only after all inputs are read and the options are checked.
+/// names are replaced only after all inputs are read, the options are checked and every
+/// output is open.
 ///
 /// `prepare` is called once, after the inputs are read: it gets the data (for example the
 /// antenna values of the headers), may change the form of the `.pos` file and gives the
@@ -634,7 +637,7 @@ pub fn run_to_files(
         .map(String::as_str)
         .collect();
     let names = [name, status_name.as_str()];
-    let mut outputs = create_distinct_outputs(&inputs, &names)
+    let mut outputs = create_distinct_outputs_together(&inputs, &names)
         .map_err(|error| output_error(&names, error))?
         .into_iter()
         .map(|file| file.map(BufWriter::new));
