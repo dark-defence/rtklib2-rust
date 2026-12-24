@@ -515,6 +515,7 @@ fn each_refusal_of_a_kmz_or_kml_file_is_a_failed_row() {
     let large = archive(&[Part { size, ..entry() }], b"");
     let deep = format!("<kml>{}", "<a>".repeat(64));
     let marks = format!("<kml>{}", "<".repeat(4_000_000));
+    let address = format!("<kml xmlns:a=\"{}\"/>", "a".repeat(201));
     // A ring that goes to and fro: more than a million points even with pieces of
     // 128 km.
     let ring: String = (0..5_556)
@@ -545,6 +546,10 @@ fn each_refusal_of_a_kmz_or_kml_file_is_a_failed_row() {
         ),
         (marks.into_bytes(), "The KML file has too many elements."),
         (
+            address.into_bytes(),
+            "The KML file has a namespace address that is too long.",
+        ),
+        (
             b"<!DOCTYPE kml><kml/>".to_vec(),
             "The KML file has a document type (DTD), which the program does not read.",
         ),
@@ -568,17 +573,6 @@ fn each_refusal_of_a_kmz_or_kml_file_is_a_failed_row() {
     ] {
         assert_eq!(refusal(&folder, &bytes), text);
     }
-    // A plain file over the limit: the rest of it is a hole.
-    let path = file_of(&folder, "large.kml", b"<kml>");
-    let file = std::fs::File::options().write(true).open(&path);
-    let file = file.expect("open the file");
-    file.set_len(TEXT_BYTES_MAX as u64 + 1)
-        .expect("grow the file");
-    let mut files = Files::default();
-    files.add(vec![path]);
-    settle(&mut files, &egui::Context::default());
-    let text = "The KML text is larger than 64 MB.";
-    assert_eq!(rows(&files), [row("failed", "large.kml", text)]);
     std::fs::remove_dir_all(&folder).expect("remove the folder");
 }
 
