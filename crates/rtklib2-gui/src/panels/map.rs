@@ -24,7 +24,7 @@ use crate::map::source::Source;
 use crate::map::thin::{Kept as KeptTrack, Limits, Thinned};
 use crate::map::tiles;
 use crate::map::world::{self, Ball, Block, Chain, Piece, World};
-use crate::panels::satellites::{self, Counts, Sky};
+use crate::panels::satellites::{self, CardState, Choice, Counts, Sky, chosen_colour};
 use crate::panels::{STALE_COLOR, distance_text, place_text};
 use crate::position::PositionState;
 use crate::track::TrackOrigin;
@@ -337,6 +337,8 @@ struct Buttons {
     satellites: bool,
     /// The button of the signal lines was clicked.
     lines: bool,
+    /// The button of the paths was clicked.
+    paths: bool,
     /// The turn of an arrow key, in parts of the view, as a drag of the globe.
     turn: egui::Vec2,
 }
@@ -387,8 +389,16 @@ struct Offer {
     back: bool,
     /// A satellite has a place.
     satellites: bool,
-    /// Whether the signal lines are on, while the satellites are drawn.
-    lines: Option<bool>,
+    /// The buttons of the layer of the satellites, while it is on.
+    layer: Option<Toggles>,
+}
+
+/// The buttons of the layer of the satellites.
+struct Toggles {
+    /// The eye is far enough for the layer: else they are off.
+    near: bool,
+    lines: bool,
+    paths: bool,
 }
 
 /// The row of buttons over the map. It wraps in a narrow window.
@@ -429,11 +439,17 @@ fn buttons(ui: &mut egui::Ui, offer: &Offer) -> Buttons {
         ui.separator();
         let closer = plain(ui, true, "+", "Zoom in (+)");
         let farther = plain(ui, true, "-", "Zoom out (-)");
-        let lines = offer.lines.is_some_and(|on| {
+        let [lines, paths] = offer.layer.as_ref().map_or([false; 2], |layer| {
             ui.separator();
             ui.add(egui::Label::new("Show").selectable(false));
-            let button = egui::Button::selectable(on, "signal lines");
-            ui.add(button).clicked()
+            let mut toggle = |on, text| {
+                let button = egui::Button::selectable(on, text);
+                ui.add_enabled(layer.near, button).clicked()
+            };
+            [
+                toggle(layer.lines, "signal lines"),
+                toggle(layer.paths, "paths, 1 hour"),
+            ]
         });
         Buttons {
             turn: egui::Vec2::ZERO,
@@ -446,6 +462,7 @@ fn buttons(ui: &mut egui::Ui, offer: &Offer) -> Buttons {
             farther,
             satellites,
             lines,
+            paths,
         }
     })
     .inner
@@ -572,17 +589,24 @@ impl MapView {
         let any = sky
             .as_ref()
             .is_some_and(|sky| sky.placed().any(|(_, place)| place.is_some()));
-        // Whether the layer drew in the frame before, which knew the size of the view.
+        // Whether the eye was far enough in the frame before, which knew the size of the
+        // view.
         let drew = self
             .camera
             .zip(self.kept.as_ref())
             .is_some_and(|(camera, kept)| orbits::in_range(&Projection::new(camera, kept.rect)));
         let offer = Offer {
             satellites: any,
-            lines: sky
+            // They stand in the row by the box alone, so that the row does not change
+            // with the range.
+            layer: sky
                 .as_ref()
-                .filter(|sky| sky.view.shown && any && drew)
-                .map(|sky| sky.view.lines),
+                .filter(|sky| sky.view.shown && sky.sat.is_some())
+                .map(|sky| Toggles {
+                    near: drew,
+                    lines: sky.view.lines,
+                    paths: sky.view.paths,
+                }),
             receiver: receiver_place(tracks.shown).is_some(),
             follow: self.moves.follow,
             known: tracks.known,
@@ -600,6 +624,7 @@ impl MapView {
         if let Some(sky) = sky.as_mut() {
             sky.view.shown |= buttons.satellites;
             sky.view.lines ^= buttons.lines;
+            sky.view.paths ^= buttons.paths;
         }
         let size = ui.available_size();
         if size.x < 1.0 || size.y < 1.0 {
@@ -637,7 +662,16 @@ impl MapView {
             self.moves.follow = false;
             camera.turn_by(buttons.turn * rect.size(), rect);
         }
+        // A click is judged on the view that the user saw.
+        let clicked = response.clicked().then(|| response.interact_pointer_pos());
+        let mut on_satellite = false;
+        if let (Some(pos), Some(sky)) = (clicked.flatten(), sky.as_mut()) {
+            let seen = Projection::new(before, rect);
+            let again = response.double_clicked();
+            on_satellite = choose_at(&seen, &objects, &mut sky.view.chosen, pos, again);
+        }
         if response.double_clicked()
+            && !on_satellite
             && let Some(pos) = response.interact_pointer_pos()
         {
             camera = self.double_click(camera, rect, pos, tracks.shown, around);
@@ -691,11 +725,15 @@ impl MapView {
         let ink = Ink::new(dark, over_pictures);
         let notice = orbits::notice(&projection, &objects);
         let layer = sky
-            .as_ref()
+            .as_mut()
             .and_then(|sky| layer_of(sky, objects, &projection, dark));
         if let Some(layer) = &layer {
             layer.draw_lines(&painter, &projection);
         }
+        let hovered = layer.as_ref().and_then(|layer| {
+            let pos = response.hover_pos().filter(|_| !response.dragged())?;
+            orbits::hit(&projection, &layer.objects, pos)
+        });
         let marks = layer.is_none();
         let newest = self.draw_tracks(&painter, camera, &projection, tracks, dark, marks);
         let over_tracks = painter.add(egui::Shape::Noop);
@@ -706,14 +744,18 @@ impl MapView {
             .state_text(ground, pictures, tracks.now, over_pictures);
         repaint_after(ui, after);
         let mut taken = vec![scale.area];
-        taken.extend(top_texts(
+        let top = top_texts(
             &painter,
             &projection,
             state,
             notice,
             Ink::new(dark, true),
             ink,
-        ));
+        );
+        // The card stands below the texts at the top.
+        let below = top.iter().map(|text| text.bottom() + TEXT_GAP);
+        let card_top = below.fold(rect.top() + MARGIN, f32::max);
+        taken.extend(top);
         let above = if over_pictures {
             let around = attribution(ui, &painter, &projection, &globe.drawn, scale, ink);
             taken.push(around);
@@ -722,7 +764,10 @@ impl MapView {
             taken.extend(built_in_source(&painter, &projection, ink));
             projection.rect().bottom() - MARGIN - LINE_HEIGHT - TEXT_GAP
         };
-        taken.extend(pointer_place(&painter, &response, &projection, above, ink));
+        // Over a satellite no place on the ground is told.
+        if hovered.is_none() {
+            taken.extend(pointer_place(&painter, &response, &projection, above, ink));
+        }
         // The names of things give way to the texts above, and the cities to all.
         if let Some(layer) = &layer {
             let shapes = layer.shapes(&painter, &projection, tracks.shown, &mut taken);
@@ -731,6 +776,24 @@ impl MapView {
         let used = names(&painter, &projection, tracks.shown, &newest, taken, dark);
         if !over_pictures && layer.is_none() {
             cities(&painter, &projection, &used, ink.colour);
+        }
+        if let Some(one) = hovered {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            let text = satellites::hover_text(one);
+            response.clone().on_hover_ui_at_pointer(|ui| {
+                ui.label(text);
+            });
+        }
+        if let Some(layer) = &layer
+            && let Some(one) = layer.objects.iter().find(|object| object.chosen)
+        {
+            let state = CardState {
+                receiver: layer.receiver,
+                paths: layer.paths,
+                stale: layer.colours.stale,
+            };
+            let corner = egui::pos2(rect.right() - MARGIN, card_top);
+            satellites::card(ui, rect, corner, one, state);
         }
         if let Some(sky) = sky {
             let counted = sky.view.shown && orbits::in_range(&projection) && !placed.is_empty();
@@ -875,6 +938,7 @@ struct Layer {
     objects: Vec<Object>,
     receiver: Option<[f64; 3]>,
     lines: bool,
+    paths: bool,
     colours: Colours,
     dark: bool,
 }
@@ -882,8 +946,8 @@ struct Layer {
 /// The layer of the satellites, when it draws: its box is on, the eye is far enough and
 /// at least one satellite has a place.
 fn layer_of(
-    sky: &Sky<'_>,
-    objects: Vec<Object>,
+    sky: &mut Sky<'_>,
+    mut objects: Vec<Object>,
     projection: &Projection,
     dark: bool,
 ) -> Option<Layer> {
@@ -892,20 +956,28 @@ fn layer_of(
     }
     let colours = Colours {
         ink: Ink::new(dark, false).colour,
+        bright: chosen_colour(dark),
         sky: Palette::of(dark).space,
         stale: sky.is_stale(),
     };
+    satellites::mark_chosen(&mut objects, sky.view.chosen);
+    if sky.view.paths {
+        sky.add_paths(&mut objects);
+    }
     (!objects.is_empty()).then_some(Layer {
         objects,
         receiver: sky.receiver,
         lines: sky.view.lines,
+        paths: sky.view.paths,
         colours,
         dark,
     })
 }
 
 impl Layer {
+    /// The paths, and the signal lines over them.
     fn draw_lines(&self, painter: &egui::Painter, projection: &Projection) {
+        painter.add(orbits::paths(projection, &self.objects, self.colours));
         if let Some(receiver) = self.receiver.filter(|_| self.lines) {
             let lines = orbits::signal_lines(projection, receiver, &self.objects, self.colours);
             painter.add(lines);
@@ -960,6 +1032,31 @@ impl Layer {
         }
         shapes
     }
+}
+
+/// A click on the map at `pos` while the satellites are drawn: on a satellite it
+/// chooses it or ends that, beside all of them it ends the choice. The second click of a
+/// double one (`again`) keeps it chosen. Returns whether a satellite was hit.
+fn choose_at(
+    projection: &Projection,
+    objects: &[Object],
+    choice: &mut Choice,
+    pos: egui::Pos2,
+    again: bool,
+) -> bool {
+    if !orbits::in_range(projection) || objects.is_empty() {
+        return false;
+    }
+    let Some(one) = orbits::hit(projection, objects, pos) else {
+        choice.clear();
+        return false;
+    };
+    if again {
+        choice.set(one.entry.key);
+    } else {
+        choice.toggle(one.entry.key);
+    }
+    true
 }
 
 /// Zooms by the wheel or a pinch, when the pointer is over the view: around the pointer,

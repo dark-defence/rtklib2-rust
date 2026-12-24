@@ -4,11 +4,16 @@
 use std::sync::mpsc::TryRecvError;
 use std::time::Instant;
 
+use rtklib2_formats::ubx::nav_sat::NavSat;
+
 use crate::app::{DeviceOptions, request_after_event, wants_idle_repaint};
+use crate::layers::Source;
 use crate::live_spp::{SppSwitch, SwitchStep, spp_outputs_request};
+use crate::message::Latest;
 use crate::model::Model;
 use crate::panels::config::ConfigButton;
 use crate::position::{Names, RECEIVER_NAME};
+use crate::satellites::Satellites;
 use crate::session::{Command, DISCONNECTED_TEXT, Event, Request, SessionHandle, Tag};
 
 /// The number of an entry of the list. A counter gives it, so that it is never used
@@ -140,6 +145,7 @@ impl Receiver {
         self.id
     }
 
+    #[cfg(test)]
     pub(crate) fn names(&self) -> &Names {
         &self.names
     }
@@ -300,6 +306,12 @@ impl Receiver {
     }
 }
 
+/// What the map takes of the selected receiver besides its tracks.
+pub(crate) struct SkyOf<'a> {
+    pub(crate) satellites: &'a mut Satellites,
+    pub(crate) sat: Option<&'a Latest<NavSat>>,
+}
+
 /// The list of receivers. There is always one entry, and one is selected.
 pub(crate) struct Receivers {
     list: Vec<Receiver>,
@@ -449,6 +461,31 @@ impl Receivers {
     pub(crate) fn selected_mut(&mut self) -> &mut Receiver {
         let place = self.selected_place();
         &mut self.list[place]
+    }
+
+    /// What the map shows: every entry, and the satellites of the selected one.
+    pub(crate) fn for_map(&mut self) -> (Vec<Source<'_>>, SkyOf<'_>) {
+        let place = self.selected_place();
+        let mut sources = Vec::new();
+        let mut sky = None;
+        for (at, one) in self.list.iter_mut().enumerate() {
+            let selected = at == place;
+            sources.push(Source {
+                id: one.id,
+                names: &one.names,
+                tracks: &one.model.tracks,
+                calculating: one.spp_switch.is_on(),
+                selected,
+            });
+            if selected {
+                sky = Some(SkyOf {
+                    satellites: &mut one.model.satellites,
+                    sat: one.model.live.sat.as_ref(),
+                });
+            }
+        }
+        // There is always an entry at the selected place.
+        (sources, sky.expect("a selected entry"))
     }
 
     /// Starts the calculation of rtklib2 of the entry `id`, as its box does.

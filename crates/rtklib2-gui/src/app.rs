@@ -12,7 +12,7 @@ use rtklib2_formats::ubx::cfg::{KeyId, Layer};
 use crate::compare::Reference;
 #[cfg(all(test, debug_assertions))]
 use crate::config_model::ConfigModel;
-use crate::layers::{LayerAction, LayerList, Source, place_to_copy};
+use crate::layers::{LayerAction, LayerList, place_to_copy};
 #[cfg(all(test, debug_assertions))]
 use crate::live_spp::spp_outputs_request;
 use crate::map::ground::Ground;
@@ -556,18 +556,7 @@ impl App {
     /// Draws the view Map: every receiver and every file.
     fn map_view(&mut self, ui: &mut egui::Ui, now: Instant) {
         let dark = self.ground.dark(ui.visuals().dark_mode);
-        let selected = self.receivers.selected();
-        let sources: Vec<Source<'_>> = self
-            .receivers
-            .iter()
-            .map(|one| Source {
-                id: one.id(),
-                names: one.names(),
-                tracks: &one.model.tracks,
-                calculating: one.spp_switch.is_on(),
-                selected: one.id() == selected.id(),
-            })
-            .collect();
+        let (sources, selected) = self.receivers.for_map();
         let shown = self.layers.shown_all(&sources, &self.files, dark);
         let tracks = Tracks {
             shown: &shown,
@@ -579,12 +568,12 @@ impl App {
             pictures: &mut self.pictures,
             dark,
         };
-        let model = &selected.model;
+        let receiver = sources.iter().find(|one| one.selected);
         let sky = Sky {
             view: &mut self.satellites,
-            satellites: &model.satellites,
-            sat: model.live.sat.as_ref(),
-            receiver: receiver_position(&model.tracks),
+            satellites: selected.satellites,
+            sat: selected.sat,
+            receiver: receiver.and_then(|one| receiver_position(one.tracks)),
             now,
         };
         self.map.show(ui, tracks, map, Some(sky));
@@ -609,10 +598,14 @@ impl App {
             View::Receiver => {
                 ui.columns(2, |columns| {
                     fix::show(&mut columns[0], live, now);
-                    sky::show(&mut columns[1], live.sat.as_ref(), now);
+                    let chosen = &mut self.satellites.chosen;
+                    sky::show(&mut columns[1], live.sat.as_ref(), now, chosen);
                 });
             }
-            View::Signals => signals::show(ui, live.sig.as_ref(), now),
+            View::Signals => {
+                let chosen = &mut self.satellites.chosen;
+                signals::show(ui, live.sig.as_ref(), now, chosen);
+            }
             View::Dashboard => {
                 dashboard::show(ui, &model.history, &mut self.reference, view_time, now);
             }

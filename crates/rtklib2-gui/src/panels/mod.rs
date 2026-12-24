@@ -198,9 +198,13 @@ pub(crate) fn health_text(health: Health) -> String {
 }
 
 /// A text label, grey when the value is stale.
-pub(crate) fn value_label(ui: &mut egui::Ui, text: impl Into<String>, stale: bool) {
+pub(crate) fn value_label(
+    ui: &mut egui::Ui,
+    text: impl Into<String>,
+    stale: bool,
+) -> egui::Response {
     let text = egui::RichText::new(text);
-    ui.label(if stale { text.color(STALE_COLOR) } else { text });
+    ui.label(if stale { text.color(STALE_COLOR) } else { text })
 }
 
 #[cfg(test)]
