@@ -14,7 +14,7 @@ use rtklib2_core::ephemeris::Navigation;
 use rtklib2_core::sat::System;
 use rtklib2_formats::ubx::Message;
 use rtklib2_formats::ubx::nav::{UtcDate, UtcTime};
-use rtklib2_formats::ubx::nav_sat::NavSat;
+use rtklib2_formats::ubx::nav_sat::{NavSat, NavSig};
 
 use super::draw_tests::collect_text;
 use super::draw_tests::names::open_places;
@@ -1508,4 +1508,152 @@ fn x13_the_card_stands_whole_in_the_window() {
             assert!(app.entry_mut().model.take_outbox().is_empty(), "x13");
         }
     }
+}
+
+/// A NAV-SIG with one signal of each satellite of `keys`, all used, from
+/// [`SIGNAL_DBHZ`].
+fn nav_sig(keys: &[SatelliteKey]) -> NavSig {
+    let count = u8::try_from(keys.len()).expect("few");
+    let mut payload = vec![0, 0, 0, 0, 0, count, 0, 0];
+    for key in keys {
+        payload.extend([key.gnss_id, key.sv_id, 0, 0, 0, 0, SIGNAL_DBHZ, 4]);
+        // prUsed is bit 3 of the flags.
+        payload.extend([0, 0, 8, 0, 0, 0, 0, 0]);
+    }
+    NavSig::from_payload(&payload).expect("made-up message")
+}
+
+const SIGNAL_DBHZ: u8 = 40;
+
+/// What marks out the chosen satellite in a frame: the rings of this radius, the
+/// backgrounds of rows and the outlines of bars.
+fn rings(shapes: &[Shape], radius: f32) -> Vec<Pos2> {
+    let mut all = Vec::new();
+    flat(shapes, &mut all);
+    let rings = all.into_iter().filter_map(|shape| match shape {
+        Shape::Circle(c) if c.radius == radius => Some(c.center),
+        _ => None,
+    });
+    rings.collect()
+}
+
+/// The bars of the chart: their boxes and the widths of their outlines.
+fn bars(shapes: &[Shape]) -> Vec<(Rect, Color32, f32)> {
+    let mut all = Vec::new();
+    flat(shapes, &mut all);
+    let gps = system_color(Some(System::Gps));
+    let found = all.into_iter().filter_map(|shape| match shape {
+        Shape::Rect(r) if r.fill == gps => Some((r.rect, r.stroke.color, r.stroke.width)),
+        _ => None,
+    });
+    found.collect()
+}
+
+fn selected_rows(app: &App, shapes: &[Shape]) -> usize {
+    let selection = app.ctx.global_style().visuals.selection.bg_fill;
+    let mut all = Vec::new();
+    flat(shapes, &mut all);
+    let rows = all
+        .into_iter()
+        .filter(|shape| matches!(shape, Shape::Rect(r) if r.fill == selection));
+    // The tab of the open view has the same background.
+    rows.count() - 1
+}
+
+#[test]
+fn x11_one_choice_holds_in_the_three_views() {
+    let g05 = key_of("G05");
+    let keys = [g05, key_of("E23"), key_of("C19")];
+    let mut app = App::offline();
+    feed(&mut app, &keys, Instant::now());
+    feed_position(&mut app);
+    let message = Event::Message(Decoded::NavSig(nav_sig(&keys)), Instant::now());
+    app.entry_mut().model.apply(message);
+    // The sky view: a click on the mark of G05.
+    app.view = View::Receiver;
+    let mark_in_sky = |app: &mut App| {
+        let shapes = drawn(app, TALL);
+        let all = texts(&shapes);
+        let (_, label) = all.iter().find(|(t, _)| t == "G05").expect("x11 label");
+        let beside = rings(&shapes, 6.0).into_iter();
+        let corner = label.left_bottom();
+        let near = beside.min_by(|a, b| a.distance(corner).total_cmp(&b.distance(corner)));
+        near.expect("x11 mark")
+    };
+    let at = mark_in_sky(&mut app);
+    single_click_in(&mut app, TALL, at);
+    assert!(app.satellites.chosen.holds(g05), "x11 sky");
+    let shapes = drawn(&mut app, TALL);
+    let ring = rings(&shapes, 10.0);
+    assert!(
+        ring.len() == 1 && ring[0].distance(at) < 0.5,
+        "x11 {ring:?}"
+    );
+    // Signals: the row and the bar of G05 are marked; the row ends the choice.
+    app.view = View::Signals;
+    let shapes = drawn(&mut app, TALL);
+    assert_eq!(selected_rows(&app, &shapes), 1, "x11 row");
+    let bar = bars(&shapes);
+    assert_eq!(bar.len(), 1, "x11 one GPS bar");
+    assert_eq!(bar[0].2, 2.0, "x11 outline");
+    let all = texts(&shapes);
+    let row = all.iter().find(|(t, _)| t == "G05").expect("x11 row").1;
+    single_click_in(&mut app, TALL, row.center());
+    assert_eq!(app.satellites.chosen, Choice::default(), "x11 row ends");
+    let shapes = drawn(&mut app, TALL);
+    assert_eq!(selected_rows(&app, &shapes), 0, "x11 no row");
+    assert_eq!(bars(&shapes)[0].2, 1.0, "x11 no outline");
+    // The bar chooses again.
+    single_click_in(&mut app, TALL, bar[0].0.center());
+    assert!(app.satellites.chosen.holds(g05), "x11 bar");
+    // The map has the ring around G05.
+    app.view = View::Map;
+    feed_records(&mut app, day_records());
+    press(&mut app, WIDE, "Satellites");
+    let shapes = drawn(&mut app, WIDE);
+    let ring = rings(&shapes, 11.0);
+    let expected = stored_places(&app)[&g05];
+    assert!(
+        ring.len() == 1 && ring[0].distance(expected) <= 1.0,
+        "x11 map"
+    );
+}
+
+// 40 satellites by orbit data: each path has a drawn place and 30 steps each way.
+#[test]
+fn x12_the_lines_of_forty_satellites_stay_few() {
+    let mut keys: Vec<SatelliteKey> = traced("00:57:30").into_keys().collect();
+    keys.sort_by_key(|&key| satellite_of(key).to_string());
+    let mut satellites = Satellites::new();
+    satellites.on_records(day_records());
+    let time = at_clock(0, 57, 30.0);
+    let placed = entries(&nav_sat_of(&keys)).into_iter();
+    let placed: Vec<_> = placed
+        .map(|one| (one, satellites.place(&one, None, Some(time))))
+        .filter(|(_, place)| place.is_some())
+        .take(40)
+        .collect();
+    assert_eq!(placed.len(), 40, "x12 count");
+    let mut objects = crate::panels::satellites::objects(&placed);
+    for object in &mut objects {
+        object.path = Some(satellites.path(&object.entry, time).clone());
+    }
+    let points = objects.iter().map(|object| {
+        let lines = orbits::path_lines(object).expect("x12 path");
+        let behind: usize = lines.past.iter().map(Vec::len).sum();
+        // The signal line has two points.
+        behind + lines.ahead.len() + 2
+    });
+    let points: usize = points.sum();
+    assert!((2_000..=5_000).contains(&points), "x12 {points}");
+}
+
+/// A NAV-SAT of the satellites of `keys`, all used, without angles.
+fn nav_sat_of(keys: &[SatelliteKey]) -> NavSat {
+    let count = u8::try_from(keys.len()).expect("few");
+    let mut payload = vec![0, 0, 0, 0, 1, count, 0, 0];
+    for key in keys {
+        payload.extend([key.gnss_id, key.sv_id, 40, 45, 90, 0, 0, 0, 8, 0, 0, 0]);
+    }
+    NavSat::from_payload(&payload).expect("made-up message")
 }
