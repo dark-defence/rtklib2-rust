@@ -410,7 +410,7 @@ const RESULTS: [(&str, [usize; 6]); 68] = [
     ("part_near", [5, 0, 5, 0, 0, 0]),
     ("part_intp", [6, 0, 6, 0, 0, 0]),
     ("base_mask", [4, 0, 4, 0, 0, 0]),
-    ("comb_enu_xyz", [118, 118, 0, 0, 0, 0]),
+    ("comb_enu_xyz", [120, 118, 2, 0, 0, 0]),
 ];
 
 /// The lines of a stored file that are no header lines, without the line ends.
