@@ -351,6 +351,7 @@ use crate::obs::ObsEpoch;
 use crate::sat::{Satellite, System};
 use crate::signal::Code;
 use crate::spp::{SnrMask, Solution, Spp, SppIonosphere, SppOptions};
+use crate::time::Time;
 use alloc::vec::Vec;
 use core::array;
 use residuals::nonzero;
@@ -472,6 +473,8 @@ pub struct Rtk {
     ambiguity: ambiguity::AmbiguityState,
     /// The searches of the last call.
     attempts: Vec<AmbiguityAttempt>,
+    /// The time of [`Rtk::processed_time`].
+    processed: Option<Time>,
 }
 
 impl Rtk {
@@ -502,6 +505,7 @@ impl Rtk {
             base_epochs: interpolation::BaseEpochs::default(),
             ambiguity: ambiguity::AmbiguityState::default(),
             attempts: Vec::new(),
+            processed: None,
         })
     }
 
@@ -604,6 +608,18 @@ impl Rtk {
         nav: &Navigation,
     ) -> Result<Solution, Error> {
         relative::solve(self, rover, base, base_position, nav)
+    }
+
+    /// The time (GPST) of the epoch of the last call of [`Rtk::solve`], when the call went
+    /// on to the relative step: also when that step then ended with an error or gave no
+    /// solution. It is the rover time, less the receiver clock error when this call computed
+    /// a single point position that converged.
+    ///
+    /// `None` before the first call, and when the last call ended earlier: the rover epoch
+    /// has no record of the systems, there is no single point position and no dynamics, or
+    /// a value is not finite.
+    pub fn processed_time(&self) -> Option<Time> {
+        self.processed
     }
 
     /// The events of the last call of [`Rtk::solve`], in the order of the processing. The list is
