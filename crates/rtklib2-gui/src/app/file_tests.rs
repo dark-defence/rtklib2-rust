@@ -8,7 +8,9 @@ use std::path::{Path, PathBuf};
 use eframe::egui::epaint::{ColorMode, Shape};
 use rtklib2_core::coord::{EcefPosition, ecef_to_geodetic};
 
-use super::draw_tests::{SCREEN, click, draw_every_view, frame, map_window, place_of, spoken};
+use super::draw_tests::{
+    MADE_UP_PORT, SCREEN, click, draw_every_view, frame, map_window, place_of, spoken,
+};
 use super::*;
 use crate::map::ground::Base;
 use crate::map::projection::Camera;
@@ -102,12 +104,18 @@ fn over_first_file(app: &App, width_m: f64) -> Camera {
 
 #[test]
 fn the_start_view_has_no_tab_and_gives_way_to_a_connection_or_a_file() {
+    // A computer with no serial port and one with a receiver.
+    let lists: [(&[&str], &str); 2] = [(&[], "(pick a port)"), (&[MADE_UP_PORT], MADE_UP_PORT)];
     let mut app = App::offline();
     assert_eq!(app.view, View::Start);
     assert!(View::ALL.iter().all(|&(view, _)| view != View::Start));
-    let text = all_text(&mut app);
-    for part in ["Look at files", "Use a receiver", "Drop files here", ".pos"] {
-        assert!(text.contains(part), "{part}: {text}");
+    for (ports, shown) in lists {
+        app.connection = ConnectionPanel::offline(ports);
+        let text = all_text(&mut app);
+        let parts = ["Look at files", "Use a receiver", "Drop files here", ".pos"];
+        for part in parts.into_iter().chain([shown]) {
+            assert!(text.contains(part), "{part}: {text}");
+        }
     }
     app.connected("/dev/x", TagIssuer::default(), &[]);
     assert_eq!(app.view, View::Receiver);

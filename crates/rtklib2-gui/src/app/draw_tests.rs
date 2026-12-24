@@ -43,6 +43,9 @@ use rtklib2_formats::ubx::cfg::{KeyId, RawValue, keys};
 mod positions;
 
 /// The size of the made-up screen in points.
+/// A port that no test opens.
+pub(super) const MADE_UP_PORT: &str = "/dev/ttyACM0";
+
 pub(super) const SCREEN: egui::Vec2 = egui::vec2(1280.0, 800.0);
 
 /// How many frames each state is drawn.
@@ -1236,12 +1239,13 @@ fn clipped_of(
     output.shapes
 }
 
-/// The texts of a frame with their rectangle and their clip rectangle.
+/// The texts of a frame with their rectangle and their clip rectangle. An empty text,
+/// as of a field with nothing in it, has nothing to see and no rectangle: it is left out.
 fn placed_texts(shapes: &[egui::epaint::ClippedShape]) -> Vec<(String, egui::Rect, egui::Rect)> {
     shapes
         .iter()
         .filter_map(|clipped| match &clipped.shape {
-            egui::Shape::Text(text) => Some((
+            egui::Shape::Text(text) if !text.galley.text().is_empty() => Some((
                 text.galley.text().to_owned(),
                 text.visual_bounding_rect(),
                 clipped.clip_rect,
@@ -1329,8 +1333,14 @@ fn assert_plot_in_view(app: &mut App, shapes: &[egui::epaint::ClippedShape], siz
 #[test]
 fn a_low_window_keeps_the_difference_view_inside_and_scrolls_to_the_plot() {
     let size = egui::vec2(800.0, 500.0);
-    for theme in [egui::Theme::Light, egui::Theme::Dark] {
+    let themes = [egui::Theme::Light, egui::Theme::Dark];
+    // A computer with no serial port and one with a receiver.
+    let cases = themes
+        .into_iter()
+        .flat_map(|theme| [&[][..], &[MADE_UP_PORT]].map(|ports| (theme, ports)));
+    for (theme, ports) in cases {
         let mut app = long_difference_view();
+        app.connection = ConnectionPanel::offline(ports);
         app.ctx.set_theme(theme);
         clipped_of(&mut app, size, Vec::new());
         let shapes = clipped_of(&mut app, size, Vec::new());
