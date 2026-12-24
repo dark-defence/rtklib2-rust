@@ -2662,3 +2662,33 @@ fn a_new_read_ends_the_words_of_an_earlier_write() {
         assert_eq!(model.row_state(&dynmodel), state, "{held}");
     }
 }
+
+#[test]
+fn the_type_of_a_base_is_not_offered_to_keep_without_its_point() {
+    let mode = keys::TMODE_MODE;
+    let model = |now: u64, stored: u64| {
+        loaded_with(|layer| match layer {
+            Layer::Ram => {
+                let mut items = ram_fixture();
+                items.retain(|(id, _)| *id != mode.id);
+                items.push((mode.id, raw(&mode, now)));
+                items
+            }
+            Layer::Flash => vec![
+                (mode.id, raw(&mode, stored)),
+                (keys::RATE_MEAS.id, raw(&keys::RATE_MEAS, 200)),
+            ],
+            _ => Vec::new(),
+        })
+        .0
+    };
+    let mut base = model(2, 0);
+    assert_eq!(base.lost_keys(), [keys::RATE_MEAS.id]);
+    base.ask_keep(Some(mode.id));
+    assert!(base.confirm().is_none());
+    base.ask_keep(None);
+    let rows = base.dialog().expect("a dialog").rows;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0][0], "Measurement rate");
+    assert!(model(0, 2).lost_keys().contains(&mode.id));
+}

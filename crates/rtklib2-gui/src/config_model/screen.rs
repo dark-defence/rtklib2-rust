@@ -172,9 +172,14 @@ impl ConfigModel {
             .collect()
     }
 
-    /// True when the setting is one of [`ConfigModel::lost_keys`].
+    /// True when the setting is one of [`ConfigModel::lost_keys`]. The type of a base
+    /// does not count: the view does not read its point, and a type kept without it
+    /// would start a base with no point or an old one.
     pub(crate) fn is_lost(&self, id: KeyId) -> bool {
-        config_text::entry_of(id).is_some_and(|entry| entry.group != Group::Messages)
+        let base =
+            id == keys::TMODE_MODE.id && self.ram_value(id).is_some_and(|raw| raw.bits() != 0);
+        !base
+            && config_text::entry_of(id).is_some_and(|entry| entry.group != Group::Messages)
             && matches!(
                 (self.after_power_off(id), self.ram_value(id)),
                 (Some(later), Some(now)) if later != now
