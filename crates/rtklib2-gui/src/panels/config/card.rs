@@ -264,3 +264,6 @@ fn corrections_state(ui: &mut egui::Ui, model: &mut ConfigModel) {
         model.undo_corrections();
     }
 }
+
+#[cfg(all(test, debug_assertions))]
+mod tests;
