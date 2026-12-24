@@ -7,6 +7,7 @@
 //! Privacy rule. The satellites and their angles give away roughly where the receiver
 //! is: nothing here prints or logs them.
 
+use rtklib2_core::coord::{EcefPosition, EnuVector, ecef_to_geodetic, enu_to_ecef};
 use rtklib2_core::sat::Satellite;
 use rtklib2_formats::ubx::nav_sat::NavSat;
 
@@ -98,5 +99,52 @@ pub(crate) fn mean_radius(key: SatelliteKey) -> Option<f64> {
         GNSS_BEIDOU => BEIDOU_MEDIUM_RADIUS_M,
         GNSS_SBAS | GNSS_QZSS | GNSS_NAVIC => DAY_ORBIT_RADIUS_M,
         _ => return None,
+    })
+}
+
+/// Where the place of a satellite comes from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PlaceFrom {
+    /// The angles of the receiver and a mean radius.
+    Angles,
+}
+
+/// The place of a satellite in ECEF (m).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Place {
+    pub(crate) ecef: [f64; 3],
+    pub(crate) from: PlaceFrom,
+}
+
+/// The point of the ray from `receiver` (ECEF, m) at `azimuth_deg` and `elevation_deg`
+/// that is `radius_m` from the middle of the Earth. `None` when the ray does not reach
+/// that radius.
+fn point_on_ray(
+    receiver: [f64; 3],
+    azimuth_deg: f64,
+    elevation_deg: f64,
+    radius_m: f64,
+) -> Option<[f64; 3]> {
+    let (sin_az, cos_az) = azimuth_deg.to_radians().sin_cos();
+    let (sin_el, cos_el) = elevation_deg.to_radians().sin_cos();
+    let ray = EnuVector::from_raw([cos_el * sin_az, cos_el * cos_az, sin_el]);
+    let place = ecef_to_geodetic(&EcefPosition::from_raw(receiver));
+    let d = enu_to_ecef(&place, &ray).into_array();
+    // |receiver + t d| = radius_m with |d| = 1.
+    let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let b = dot(receiver, d);
+    let c = dot(receiver, receiver) - radius_m * radius_m;
+    let t = -b + (b * b - c).sqrt();
+    (t > 0.0).then(|| std::array::from_fn(|i| receiver[i] + t * d[i]))
+}
+
+/// The place by the angles of `entry` as seen from `receiver`.
+fn place_by_angles(entry: &Entry, receiver: [f64; 3]) -> Option<Place> {
+    let (azimuth, elevation) = entry.angles?;
+    let radius = mean_radius(entry.key)?;
+    let ecef = point_on_ray(receiver, azimuth.into(), elevation.into(), radius)?;
+    Some(Place {
+        ecef,
+        from: PlaceFrom::Angles,
     })
 }
