@@ -7,7 +7,7 @@ Pages: [library](library.md), [convbin](convbin.md), [rnx2rtkp](rnx2rtkp.md), [s
 [GUI](gui.md), [fixed C defects](fixed-c-defects.md).
 
 The rows of this page are listed by area, in this order: Time and coordinates (4);
-Navigation data (18); Positioning (3); RTK (9); Post-processing (3); Solution and text
+Navigation data (18); Positioning (3); RTK (9); Post-processing (4); Solution and text
 formats (12); Option files (2); RINEX (14); RTCM 3 (12); UBX (11); Converter (8);
 Streams and stream server (58); NTRIP (20); Programs (10). The group "Kept as in C"
 follows them.
@@ -50,8 +50,8 @@ version agrees on those targets.
   (`$HWBIAS`): RTKLIB writes them only with `pos2-gloarmode=autocal`, an estimate of the
   GLONASS receiver bias that the engine does not have.
 - The command `rtklib2 rnx2rtkp` does not do every run of the program `rnx2rtkp`: it
-  refuses the values named in this list that the engines cannot do, a base position from
-  the data, a solution status file, NMEA output, receiver names (`--rover`, `--base`),
+  refuses the values named in this list that the engines cannot do, a solution status
+  file, NMEA output, receiver names (`--rover`, `--base`),
   key words in names, wildcards (`*`) in input names and the trace file (`-x`). It writes
   no events file (see the [command guide](rnx2rtkp.md)).
 - An option file is read whole, but not every value of it works: the engines and the
@@ -655,11 +655,14 @@ Each row below is complete on its own, with the C place at the reference commit.
 - Defined in: `rtklib2_stream::post_files` (file
   `crates/rtklib2-stream/src/post_files.rs`).
 - C place: `src/rinex.c`: function `readrnxfile`, lines 1690-1697.
-- C place: `src/postpos.c`: function `readobsnav`, lines 733-770.
+- C place: `src/postpos.c`: function `readobsnav`, lines 733-775.
 - C does: A post-processing run goes on without an input file that is not there or cannot
-  be read, and without a third receiver, with no message.
+  be read, and without a third receiver, with no message. RTKLIB-EX takes the base as the
+  rover when the rover has none, and writes a file with the header only when the base has
+  none.
 - rtklib2 does: Ends the run with an error that names the file, before any output is made.
-  The same holds for a file that is not a RINEX file of the kind of its list.
+  The same holds for a file that is not a RINEX file of the kind of its list. A receiver
+  with no epoch in the span is an error too.
 - Effect: A run over a wrong file name gives an error where C gives a solution from fewer
   files.
 
@@ -678,6 +681,19 @@ Each row below is complete on its own, with the C place at the reference commit.
 - Effect: The first epoch can get another base epoch, so its age and solution can differ.
   This needs two first base epochs not more than 0.05 s apart. Read from the source; no
   stored data has base epochs that close.
+
+### KD-PP18
+
+- Kind: stricter input check.
+- Defined in: `rtklib2_formats::station` (file `crates/rtklib2-formats/src/station.rs`).
+- C place: `src/rtkcmn.c`: function `getstapos`, lines 4185-4294.
+- C does: A position is computed from a latitude beyond 90 degrees of a station list, a
+  SINEX value that is not a number is read as 0, and a long line is read in pieces of 255
+  bytes.
+- rtklib2 does: Gives no position for such a line of a list, leaves out such a SINEX
+  line, and leaves out a line of more than 1,024 bytes.
+- Effect: A wrong line of a station file gives an error where C gives a base position far
+  away and no solution. Seen with changed copies of the test files only.
 
 ### KD-AN4
 

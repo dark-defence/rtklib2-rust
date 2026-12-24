@@ -132,16 +132,20 @@ println!("{} solutions", report.solutions);
 - `PostOutput::status` asks for the status file `<name>.stat` of an RTK run.
 - `run_to_writer` writes the `.pos` text into a writer and makes no file.
 - `read_data` gives the data in memory, for a run with `rtklib2::post::process`.
-- No file is made or changed before all inputs are read and the options are checked. An
-  output that names an input is refused (on Windows not through a hard link).
+- No file is made or changed before all inputs are read, the options are checked and the
+  base position is found. An output that names an input is refused (on Windows not through
+  a hard link).
 
 Both receivers are in memory for the whole run. One receiver of a station with all systems
 takes about 60 MB for a day at 30 s and about 1.8 GB for a day at 1 Hz (from the layout of
 the types, not measured). For long data at a high rate set `PostSpan::interval` or a time
 span.
 
-The base position comes from you (`BasePosition::Given`). Wild cards, keywords in names,
-sessions and a status file of a single point run are not supported. The
+`BasePosition` says where the base position of a relative run comes from: your own
+(`Given`), the header of the base file (`Header`), a station position file
+(`StationFile`) or the mean of the single point solutions of the base
+(`MeanOfSinglePoints`). Wild cards, keywords in names, sessions and a status file of a
+single point run are not supported. The
 [documentation of the module](../crates/rtklib2-stream/src/post_files.rs) has the rules.
 
 ## Solution status files
@@ -498,8 +502,9 @@ give options list them.
   `pos2-gloarmode` to `on`. The results then differ from those of RTKLIB-EX with
   `fix-and-hold`.
 - Antenna types and antenna offsets (`ant1-` and `ant2-`).
-- A base position that comes from a single point solution, a position file, the RINEX
-  header or RTCM (`ant2-postype`).
+- A base position from RTCM (`ant2-postype` `rtcm`). For the engine alone
+  (`rtk_options`), each `ant2-postype` but `llh` and `xyz`: it takes no position from
+  data.
 - Precise ephemerides and SBAS or SSR corrections (`pos1-sateph`), tide corrections
   (`pos1-tidecorr`), receiver options (`misc-rnxopt1`, `misc-rnxopt2`) and code bias
   files (`file-dcbfile`).
@@ -576,6 +581,10 @@ at 0 for them.
 
 ## Changes after version 0.1.1
 
+- The new module `rtklib2::station` finds the position of a station in a station position
+  file or a SINEX file, `rtklib2::post::mean_position` gives the mean single point
+  position of a receiver, and `RtkOptions::single_point_options` the single point options
+  of a run.
 - `Rtk` with a non-default `phase_error`, `phase_error_elevation`, `error_ratio[0]`,
   `snr_max` or `snr_error` uses these values in its single point position too. With the
   default values of these options this changes nothing.
