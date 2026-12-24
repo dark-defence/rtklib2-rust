@@ -1074,5 +1074,6 @@ fn the_first_file_is_drawn_over_the_others() {
 
 mod cursor;
 mod difference;
+mod rows;
 mod values_axis;
 mod view;
