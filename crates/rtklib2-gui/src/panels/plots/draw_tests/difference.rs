@@ -175,9 +175,9 @@ fn the_satellites_age_and_ratio_of_the_files() {
         assert!(last.text.contains(text), "{text}: {}", last.text);
     }
     assert!(!last.text.contains("no such column"), "{}", last.text);
-    let [satellites, age, _] = view.values.series(all[0].file.number()).expect("values");
+    let [satellites, age, _] = all[0].file.others();
     assert!(satellites.iter().all(|&n| n == 7.0) && age.contains(&-30.0));
-    let [_, _, ratio] = view.values.series(all[1].file.number()).expect("values");
+    let [_, _, ratio] = all[1].file.others();
     let largest = ratio.iter().copied().fold(0.0, f64::max);
     assert!((largest - 419.1).abs() < 1e-3, "{largest}");
 }
@@ -193,6 +193,8 @@ fn a_column_that_no_file_has_is_said_to_be_missing() {
     };
     let last = settled(&ctx, &mut view, &all, true, SCREEN);
     // The file has the satellites, and neither age nor ratio.
+    let [satellites, age, ratio] = all[0].file.others();
+    assert!(satellites.len() == 2 && age.is_empty() && ratio.is_empty());
     let said = last.text.matches("The files have no such column.").count();
     assert_eq!(said, 2, "{}", last.text);
 }

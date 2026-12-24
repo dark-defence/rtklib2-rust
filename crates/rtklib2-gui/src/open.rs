@@ -15,7 +15,7 @@ use eframe::egui;
 
 use crate::job::{Job, Polled, Progress};
 use crate::layers::kind_name;
-use crate::series::Series;
+use crate::series::{self, Others, Series};
 use crate::solution_file::{self, Failure, Limits, Places, SolutionFile};
 use crate::track::{SolutionKind, Track, TrackOrigin};
 
@@ -43,6 +43,7 @@ pub(crate) struct OpenFile {
     name: String,
     file: Arc<SolutionFile>,
     series: Arc<Series>,
+    others: Others,
     kinds: String,
     /// The points on the map; `None` for a file whose points have no place.
     track: Option<Track>,
@@ -73,6 +74,11 @@ impl OpenFile {
     /// [`OpenFile::series`], for a thread that works on it.
     pub(crate) fn shared_series(&self) -> Arc<Series> {
         Arc::clone(&self.series)
+    }
+
+    /// The values of the points beside their places, for the plots over time.
+    pub(crate) fn others(&self) -> &Others {
+        &self.others
     }
 
     /// The track of the file, for the map.
@@ -108,7 +114,7 @@ pub(crate) enum Row<'a> {
 }
 
 /// What the thread that reads a file gives.
-type Loaded = Result<(SolutionFile, Series), Failure>;
+type Loaded = Result<(SolutionFile, Series, Others), Failure>;
 
 /// The answer of the dialog: the chosen paths, or `None`.
 pub(crate) type Answer = Pin<Box<dyn Future<Output = Option<Vec<PathBuf>>> + Send>>;
@@ -263,7 +269,7 @@ impl Files {
             };
             let next = match job.poll() {
                 Polled::Running => continue,
-                Polled::Done(Ok((file, series))) => State::Open(OpenFile {
+                Polled::Done(Ok((file, series, others))) => State::Open(OpenFile {
                     number: entry.number,
                     name: entry.name.clone(),
                     kinds: shares(file.places.kind_counts()),
@@ -276,6 +282,7 @@ impl Files {
                     },
                     file: Arc::new(file),
                     series: Arc::new(series),
+                    others,
                 }),
                 Polled::Done(Err(Failure::Message(text))) => State::Failed(text),
                 // A cancelled job is dropped with its entry, so this comes from a fault.
@@ -379,13 +386,14 @@ impl Entry {
     }
 }
 
-/// Reads the file at `path` and computes its series.
+/// Reads the file at `path` and computes its series and other columns.
 fn load(reader: &Reader, path: &Path, limits: Limits, progress: &Progress) -> Loaded {
     let file = reader(path, limits, progress)?;
     // A file that was read has a point.
     let series = Series::of(&file.places)
         .ok_or_else(|| Failure::Message(solution_file::NO_LINES_TEXT.to_owned()))?;
-    Ok((file, series))
+    let others = series::others(&file.values);
+    Ok((file, series, others))
 }
 
 /// The share of each kind that has a point, largest first, in whole percent.

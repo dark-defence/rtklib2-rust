@@ -11,16 +11,14 @@ use super::{
 };
 use crate::panels::number_text;
 use crate::series::columns;
-use crate::solution_file::Values;
 
 const NO_COLUMN_TEXT: &str = "The files have no such column.";
 
-/// The plots: the label, the decimals of a value, the value of a point and whether the
-/// axis holds whole numbers only and starts at 0.
+/// The plots, in the order of the columns of [`crate::series::Others`]: the label, the
+/// decimals of a value and whether the axis holds whole numbers only and starts at 0.
 struct Kind {
     label: &'static str,
     decimals: usize,
-    of: fn(&Values) -> f32,
     whole: bool,
     from_zero: bool,
 }
@@ -29,21 +27,18 @@ const KINDS: [Kind; 3] = [
     Kind {
         label: "Satellites",
         decimals: 0,
-        of: |values| values.satellites,
         whole: true,
         from_zero: false,
     },
     Kind {
         label: "Age (s)",
         decimals: 2,
-        of: |values| values.age_s,
         whole: false,
         from_zero: false,
     },
     Kind {
         label: "Ratio",
         decimals: 1,
-        of: |values| values.ratio,
         whole: false,
         from_zero: true,
     },
@@ -59,38 +54,16 @@ struct Key {
 
 #[derive(Default)]
 pub(super) struct ValuesTab {
-    /// The values of each file in the order of [`KINDS`], NaN where it has none.
-    series: Vec<(u64, [Vec<f64>; KINDS.len()])>,
     drawn: Option<(Key, Vec<[Drawing; KINDS.len()]>)>,
 }
 
 impl ValuesTab {
     pub(super) fn clear(&mut self) {
-        self.series.clear();
         self.drawn = None;
-    }
-
-    /// The values of the file `number`, for the tests and the cursor.
-    pub(super) fn series(&self, number: u64) -> Option<&[Vec<f64>; KINDS.len()]> {
-        let found = self.series.iter().find(|(of, _)| *of == number);
-        found.map(|(_, series)| series)
     }
 
     /// Makes the lines of the files for `range`, when they are not the kept ones.
     fn prepare(&mut self, files: &[PlotFile<'_>], (axis, range): (Axis, [f64; 2]), width: f32) {
-        for plotted in files {
-            let number = plotted.file.number();
-            if self.series(number).is_none() {
-                let values = &plotted.file.file().values;
-                let series = std::array::from_fn(|kind| {
-                    values
-                        .iter()
-                        .map(|v| f64::from((KINDS[kind].of)(v)))
-                        .collect()
-                });
-                self.series.push((number, series));
-            }
-        }
         let key = Key {
             numbers: files.iter().map(|f| f.file.number()).collect(),
             range,
@@ -99,8 +72,6 @@ impl ValuesTab {
         if self.drawn.as_ref().is_some_and(|(of, _)| *of == key) {
             return;
         }
-        // A file that is shown no more leaves no values behind.
-        self.series.retain(|(of, _)| key.numbers.contains(of));
         let count = column_count(width, files.len(), 1);
         let drawn = files
             .iter()
@@ -108,10 +79,11 @@ impl ValuesTab {
                 let series = plotted.file.series();
                 let shift = series.midnight - axis.origin;
                 let own = range.map(|t| t - shift);
-                let Some(values) = self.series(plotted.file.number()) else {
-                    return Default::default();
-                };
+                let values = plotted.file.others();
                 std::array::from_fn(|kind| {
+                    if values[kind].is_empty() {
+                        return Drawing::default();
+                    }
                     let mut pieces =
                         columns(&series.times, &values[kind], own, count, &series.gaps);
                     for point in pieces.iter_mut().flatten() {
@@ -168,20 +140,17 @@ impl PlotsView {
         let Some((_, drawn)) = &self.values.drawn else {
             return;
         };
-        let missing = files.iter().all(|f| {
-            let series = self.values.series(f.file.number());
-            series.is_none_or(|series| series[index].iter().all(|v| v.is_nan()))
-        });
+        let missing = files.iter().all(|f| f.file.others()[index].is_empty());
         // The file, its time on the axis and its value at the cursor.
         let at: Vec<(usize, f64, f64)> = pointed.map_or_else(Vec::new, |pointed| {
             let places = pointed.epochs.iter().zip(files).enumerate();
             places
                 .filter_map(|(file, (epoch, plotted))| {
                     let series = plotted.file.series();
-                    let values = self.values.series(plotted.file.number())?;
                     let i = (*epoch)?;
+                    let value = *plotted.file.others()[index].get(i)?;
                     let time = series.midnight - axis.origin + series.times[i];
-                    Some((file, time, values[index][i])).filter(|at| at.2.is_finite())
+                    Some((file, time, value)).filter(|at| at.2.is_finite())
                 })
                 .collect()
         });

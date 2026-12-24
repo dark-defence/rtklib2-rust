@@ -7,7 +7,7 @@ use rtklib2_core::coord::{EcefPosition, ecef_to_geodetic};
 use rtklib2_core::time::{CalendarFields, Time};
 
 use crate::compare;
-use crate::solution_file::Places;
+use crate::solution_file::{Places, Values};
 use crate::track::{Gaps, SolutionKind, TrackPoint};
 
 pub(crate) mod difference;
@@ -53,6 +53,22 @@ impl Series {
             },
         })
     }
+}
+
+/// The number of satellites, the age of the differential data (s) and the ratio of the
+/// fix of each point of a file, in this order, one value for each point; NaN where the
+/// point has none. A column that no point has is empty.
+pub(crate) type Others = [Vec<f64>; 3];
+
+/// [`Others`] of the values of a file.
+pub(crate) fn others(values: &[Values]) -> Others {
+    let columns: [fn(&Values) -> f32; 3] = [|v| v.satellites, |v| v.age_s, |v| v.ratio];
+    columns.map(|of| {
+        if values.iter().all(|v| of(v).is_nan()) {
+            return Vec::new();
+        }
+        values.iter().map(|v| f64::from(of(v))).collect()
+    })
 }
 
 /// The start of the day of `time`.
