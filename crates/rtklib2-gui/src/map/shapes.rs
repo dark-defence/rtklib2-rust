@@ -9,10 +9,12 @@
 //!
 //! No type here has `Debug`: names are content of the file.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
-use eframe::egui::{Color32, Mesh, Pos2, Shape, Stroke};
+use eframe::egui::{Color32, Mesh, Pos2, Rect, Shape, Stroke, Vec2};
 use rtklib2_core::consts::RE_WGS84;
+use rtklib2_core::coord::geodetic_to_ecef;
 
 use super::fill::{Area, Budget, Slab, fill};
 use super::path::{PIECE_M, Rule, line, on_ellipsoid, pieces, visible};
@@ -55,6 +57,38 @@ const STEP_PT: f64 = 1.5;
 
 /// How much the edge line under a line is wider than the line (points).
 const EDGE_WIDER_PT: f32 = 2.0;
+
+/// A line or an area that is smaller than this on screen is a small dot (points).
+const SMALL_PT: f64 = 3.0;
+
+/// The radius of a small dot (points).
+const SMALL_RADIUS_PT: f32 = 2.0;
+
+/// The side of the square that stands for a small dot (points).
+const SMALL_SQUARE_PT: f32 = 4.0;
+
+/// The radius of the dot of a place (points).
+const DOT_RADIUS_PT: f32 = 3.6;
+
+/// The radius of the edge around the dot of a place (points).
+const DOT_EDGE_RADIUS_PT: f32 = 5.0;
+
+/// The side of the square that stands for the dot of a place (points).
+const DOT_SQUARE_PT: f32 = 5.0;
+
+/// The side of the edge around that square (points).
+const DOT_EDGE_SQUARE_PT: f32 = 7.0;
+
+/// The most dots that are circles; more are squares in one mesh (start value,
+/// `untested`).
+const DOT_CIRCLES_MAX: usize = 1_500;
+
+/// The side of a cell of the view that holds one dot of each colour (points).
+const DOT_CELL_PT: f32 = 2.0;
+
+/// The most dots of each sort in a view; the cells grow to hold them (start value,
+/// `untested`).
+const DOTS_MAX: usize = 20_000;
 
 /// A KML file, ready to draw.
 pub(crate) struct Prepared {
@@ -360,6 +394,98 @@ pub(crate) struct Wanted<'a> {
 pub(crate) struct Drawing {
     pub(crate) areas: Vec<Shape>,
     pub(crate) lines: Vec<Shape>,
+    /// The small dots, under the dots of the places.
+    pub(crate) dots: Vec<Shape>,
+}
+
+#[derive(Clone, Copy)]
+struct Dot {
+    at: Pos2,
+    colour: Color32,
+}
+
+/// The dots of a view: the first one of each cell and colour, in the order in which they
+/// come. A cell is doubled as often as it takes to stay at [`DOTS_MAX`].
+struct Cells {
+    size: f32,
+    seen: HashSet<(i32, i32, Color32)>,
+    kept: Vec<Dot>,
+}
+
+/// The cell of side `size` and the colour of a dot.
+fn cell_of(dot: &Dot, size: f32) -> (i32, i32, Color32) {
+    let at = |v: f32| (v / size).floor() as i32;
+    (at(dot.at.x), at(dot.at.y), dot.colour)
+}
+
+impl Cells {
+    fn new() -> Cells {
+        Cells {
+            size: DOT_CELL_PT,
+            seen: HashSet::new(),
+            kept: Vec::new(),
+        }
+    }
+
+    fn add(&mut self, dot: Dot) {
+        if !self.seen.insert(cell_of(&dot, self.size)) {
+            return;
+        }
+        self.kept.push(dot);
+        while self.kept.len() > DOTS_MAX {
+            // A larger cell holds whole smaller ones, so the first dot of each is
+            // among the ones kept.
+            self.size *= 2.0;
+            self.seen.clear();
+            let (size, seen) = (self.size, &mut self.seen);
+            self.kept.retain(|dot| seen.insert(cell_of(dot, size)));
+        }
+    }
+
+    /// Adds the dot of the point on the ground when the view shows it, or is so near to
+    /// it that the dot reaches in.
+    fn add_at(&mut self, projection: &Projection, p: [f64; 3], colour: Color32) {
+        if colour.a() == 0 || projection.horizon(p) <= 0.0 {
+            return;
+        }
+        let near = projection.rect().expand(DOT_EDGE_RADIUS_PT);
+        if let Some(at) = projection.to_screen(p).filter(|&at| near.contains(at)) {
+            self.add(Dot { at, colour });
+        }
+    }
+}
+
+/// How the dots of one sort look: the circle and the square, and the colour of an edge
+/// around them.
+struct DotLook {
+    radius: f32,
+    square: f32,
+    edge: Option<(f32, f32, Color32)>,
+}
+
+/// Adds the dots to `out`: circles, or one mesh of squares for many. All edges lie
+/// under all dots.
+fn push_dots(out: &mut Vec<Shape>, dots: &[Dot], look: DotLook) {
+    if dots.len() <= DOT_CIRCLES_MAX {
+        if let Some((radius, _, colour)) = look.edge {
+            out.extend(
+                dots.iter()
+                    .map(|d| Shape::circle_filled(d.at, radius, colour)),
+            );
+        }
+        let circle = |d: &Dot| Shape::circle_filled(d.at, look.radius, d.colour);
+        out.extend(dots.iter().map(circle));
+        return;
+    }
+    let mut mesh = Mesh::default();
+    let mut square = |dot: &Dot, side: f32, colour: Color32| {
+        mesh.add_colored_rect(Rect::from_center_size(dot.at, Vec2::splat(side)), colour);
+    };
+    if let Some((_, side, colour)) = look.edge {
+        dots.iter().for_each(|d| square(d, side, colour));
+    }
+    dots.iter().for_each(|d| square(d, look.square, d.colour));
+    out.push(Shape::mesh(mesh));
 }
 
 /// The colour of a file as egui takes it, or the one of the program.
@@ -403,6 +529,19 @@ fn line_parts(projection: &Projection, parts: &[Vec<[f64; 3]>], step: f64) -> Ve
         .collect()
 }
 
+/// The colour that marks an area as a whole: the one of its line, or the one of the
+/// program when that line is not seen.
+fn mark_colour(look: Look, colours: Colours) -> Color32 {
+    let line = color(look.line, colours.own);
+    if line.a() > 0 { line } else { colours.own }
+}
+
+/// Whether the file wants anything of an area to be seen.
+fn shows_area(look: Look, colours: Colours) -> bool {
+    (look.fill && color(look.area, colours.own_area).a() > 0)
+        || (look.outline && color(look.line, colours.own).a() > 0)
+}
+
 /// The fill of an area and its outline: the inside as a mesh, and the borders as closed
 /// lines. An area whose fill is too much work keeps its outline, also when the file
 /// has none, as else it would be gone.
@@ -422,7 +561,7 @@ fn area_shapes(
         Some(Vec::new())
     };
     let outlined = (look.outline && edge.a() > 0) || slabs.is_none();
-    let edge = if edge.a() > 0 { edge } else { colours.own };
+    let edge = mark_colour(look, colours);
     let mut shapes = Vec::new();
     if let Some(slabs) = slabs.filter(|slabs| !slabs.is_empty()) {
         shapes.push(mesh_of(projection, &slabs, inside));
@@ -438,22 +577,46 @@ fn area_shapes(
     shapes
 }
 
+/// The size of a ball on screen: its diameter (points).
+fn size_on_screen(projection: &Projection, ball: &Ball) -> f64 {
+    2.0 * ball.radius_m / projection.metres_per_point_at(ball.middle)
+}
+
+/// The point on the ground under the middle of a ball (ECEF, m).
+fn ground_under(ball: &Ball) -> [f64; 3] {
+    geodetic_to_ecef(&on_ground(ball.middle)).into_array()
+}
+
 /// The egui shapes of the sets of `wanted`, the first set lowest. All edge lines lie
 /// under all lines, so lines that cross stay clean.
 pub(crate) fn draw(projection: &Projection, wanted: &[Wanted<'_>], colours: Colours) -> Drawing {
     let mut drawing = Drawing::default();
     let mut budget = Budget::default();
     let mut lines = Vec::new();
+    let (mut places, mut small) = (Cells::new(), Cells::new());
     for item in wanted.iter().flat_map(|wanted| &wanted.shapes.items) {
         if !projection.shows(item.ball.middle, item.ball.radius_m) {
             continue;
         }
         match &item.form {
-            Form::Dot(_) => {}
+            Form::Dot(p) => {
+                places.add_at(projection, *p, color(item.look.icon, colours.own));
+            }
             Form::Line(parts) => {
                 let colour = color(item.look.line, colours.own);
                 if colour.a() == 0 {
                     continue;
+                }
+                if size_on_screen(projection, &item.ball) < SMALL_PT {
+                    small.add_at(projection, ground_under(&item.ball), colour);
+                    continue;
+                }
+                // A part of one point draws no line.
+                for &p in parts.iter().filter_map(|part| match part.as_slice() {
+                    [p] => Some(p),
+                    _ => None,
+                }) {
+                    small.add_at(projection, p, colour);
                 }
                 for points in line_parts(projection, parts, STEP_PT) {
                     let edge = Stroke::new(item.look.width + EDGE_WIDER_PT, colours.edge);
@@ -462,11 +625,31 @@ pub(crate) fn draw(projection: &Projection, wanted: &[Wanted<'_>], colours: Colo
                 }
             }
             Form::Area(area) => {
+                if !shows_area(item.look, colours) {
+                    continue;
+                }
+                if size_on_screen(projection, &item.ball) < SMALL_PT {
+                    let at = ground_under(&item.ball);
+                    small.add_at(projection, at, mark_colour(item.look, colours));
+                    continue;
+                }
                 let shapes = area_shapes(projection, area, item.look, colours, &mut budget);
                 drawing.areas.extend(shapes);
             }
         }
     }
     drawing.lines.extend(lines);
+    let small_look = DotLook {
+        radius: SMALL_RADIUS_PT,
+        square: SMALL_SQUARE_PT,
+        edge: None,
+    };
+    push_dots(&mut drawing.dots, &small.kept, small_look);
+    let place_look = DotLook {
+        radius: DOT_RADIUS_PT,
+        square: DOT_SQUARE_PT,
+        edge: Some((DOT_EDGE_RADIUS_PT, DOT_EDGE_SQUARE_PT, colours.edge)),
+    };
+    push_dots(&mut drawing.dots, &places.kept, place_look);
     drawing
 }
