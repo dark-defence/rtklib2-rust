@@ -15,19 +15,21 @@ use rtklib2_core::coord::{EcefPosition, EcefVector, Geodetic};
 use std::collections::BTreeMap;
 
 use crate::common::{
-    NANO, POSITION_BOUND, PointErrorMessage, PosLine, RTK_DYNAMICS_RUN, RTK_FIX_RUNS,
-    RTK_OPTION_RUNS, RTK_RUNS, RtkMessage, RtkTraceEpoch, RtkTraceLine, SNR_MASK_KEYS,
-    STAT_ACCELERATION_BOUND, STAT_ANGLE_BOUND, STAT_ATMOSPHERE_BOUND, STAT_BIAS_BOUND,
-    STAT_CHANNEL_BIAS_BOUND, STAT_CLOCK_BOUND, STAT_HARDWARE_BIAS_BOUND, STAT_POSITION_BOUND,
-    STAT_RESIDUAL_BOUND, STAT_VELOCITY_BOUND, STORED_OUTPUT_HOST, StatEpoch, TRACE_DOPPLER_BOUND,
-    TRACE_INTERVAL_BOUND, TRACE_RESIDUAL_BOUND, TRACE_STATE_BOUND, TRACE_VARIANCE_BOUND,
-    conf_entries, conf_value, read_rtk_run_file, satellite_lists, satellite_of_c_number,
+    DEVIATION_BOUND, Largest, NANO, POSITION_BOUND, PointErrorMessage, PosLine, RTK_DYNAMICS_RUN,
+    RTK_FIX_RUNS, RTK_OPTION_RUNS, RTK_RATIO_BOUND, RTK_RUNS, RtkMessage, RtkTraceEpoch,
+    RtkTraceLine, SNR_MASK_KEYS, STAT_ACCELERATION_BOUND, STAT_ANGLE_BOUND, STAT_ATMOSPHERE_BOUND,
+    STAT_BIAS_BOUND, STAT_CHANNEL_BIAS_BOUND, STAT_CLOCK_BOUND, STAT_HARDWARE_BIAS_BOUND,
+    STAT_POSITION_BOUND, STAT_RESIDUAL_BOUND, STAT_VELOCITY_BOUND, STORED_OUTPUT_HOST, StatEpoch,
+    TRACE_DOPPLER_BOUND, TRACE_INTERVAL_BOUND, TRACE_RESIDUAL_BOUND, TRACE_STATE_BOUND,
+    TRACE_VARIANCE_BOUND, assert_pos_values, conf_entries, conf_value, parse_pos_lines,
+    read_rtk_run_file, read_stable_or_original_text, satellite_lists, satellite_of_c_number,
     snr_mask_row, testdata,
 };
 use rtklib2_core::Error;
 use rtklib2_core::coord::{covariance_to_ecef, ecef_to_enu, ecef_to_geodetic, geodetic_to_ecef};
 use rtklib2_core::ephemeris::Navigation;
 use rtklib2_core::obs::ObsEpoch;
+use rtklib2_core::post::{Direction, PostInput, PostOptions, process};
 use rtklib2_core::rtk::{
     AmbiguityMode, AmbiguityOptions, AmbiguityUse, BaselineConstraint, BaselineResidual,
     DoubleDifference, DoubleDifferencePass, GlonassAmbiguity, Receiver, ResidualKind, Rtk,
@@ -37,7 +39,8 @@ use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::spp::{SnrMask, Solution, SolutionStatus};
 use rtklib2_core::time::Time;
 use rtklib2_formats::pos::{PosHeader, PosWriter};
-use rtklib2_formats::rinex::{read_nav_file, read_obs_file};
+use rtklib2_formats::rinex::{ObsStation, read_nav_file, read_obs_file};
+use std::ops::ControlFlow;
 
 /// Tolerance of a time difference (s): the RTKLIB-EX value (0.005 only with a 100 Hz build
 /// option of RTKLIB-EX; the stored runs do not use it). The same value as `DTTOL` in
@@ -183,6 +186,8 @@ pub struct RtkRun {
     pub base_position: EcefPosition,
     /// The index in `base` of the base epoch of each rover epoch (see [`pair_base_epochs`]).
     pub pairs: Vec<Option<usize>>,
+    /// The station values of the headers of the rover file and the base file.
+    pub stations: [ObsStation; 2],
 }
 
 impl RtkRun {
@@ -232,12 +237,12 @@ pub fn read_rtk_run(run: &str) -> RtkRun {
         .parse()
         .unwrap_or_else(|_| panic!("pos1-navsys of {run} is not a number"));
     let [rover_path, base_path, nav_path] = rtk_run_inputs(run);
-    let mut rover = read_obs_file(testdata(rover_path))
-        .unwrap_or_else(|error| panic!("rover file of {run}: {error}"))
-        .epochs;
-    let mut base = read_obs_file(testdata(base_path))
-        .unwrap_or_else(|error| panic!("base file of {run}: {error}"))
-        .epochs;
+    let rover = read_obs_file(testdata(rover_path))
+        .unwrap_or_else(|error| panic!("rover file of {run}: {error}"));
+    let base = read_obs_file(testdata(base_path))
+        .unwrap_or_else(|error| panic!("base file of {run}: {error}"));
+    let stations = [rover.station, base.station];
+    let (mut rover, mut base) = (rover.epochs, base.epochs);
     if let Some(step) = run_time_step(run) {
         take_time_step(&mut rover, step);
         take_time_step(&mut base, step);
@@ -256,6 +261,7 @@ pub fn read_rtk_run(run: &str) -> RtkRun {
         nav,
         base_position,
         pairs,
+        stations,
     }
 }
 
@@ -1649,6 +1655,131 @@ pub fn check_whole_c_text(name: &str, solutions: &[&Solution]) {
             written[index],
             stored[index],
             stored.len()
+        );
+    }
+}
+
+/// The data of the run `post_<name>.conf` with its three input files, and the direction of
+/// its option file. `end` is the end of the span of the option `-te`, as a time of the GPS
+/// week.
+pub fn read_post_run(
+    name: &str,
+    inputs: [&str; 3],
+    end: Option<(i32, f64)>,
+) -> (RtkRun, Direction) {
+    let mut conf = conf_entries(&read_stable_or_original_text(&format!("post_{name}.conf")));
+    let mut direction = Direction::Forward;
+    // `pair_options` of the harness takes forward option files only.
+    for (key, value) in &mut conf {
+        if key == "pos1-soltype" {
+            direction = match value.trim() {
+                "forward" => Direction::Forward,
+                "backward" => Direction::Backward,
+                "combined" => Direction::Combined,
+                "combined-nophasereset" => Direction::CombinedKeepFilter,
+                other => panic!("pos1-soltype {other:?}"),
+            };
+            *value = "forward".to_string();
+        }
+    }
+    let number = |key: &str| -> f64 { conf_value(&conf, key).trim().parse().expect("a number") };
+    let base_position = EcefPosition::from_raw([
+        number("ant2-pos1"),
+        number("ant2-pos2"),
+        number("ant2-pos3"),
+    ]);
+    let mask: u32 = conf_value(&conf, "pos1-navsys")
+        .trim()
+        .parse()
+        .expect("a mask");
+    let [rover, base, nav] = inputs;
+    let rover = read_obs_file(testdata(rover)).expect("rover file");
+    let base = read_obs_file(testdata(base)).expect("base file");
+    let stations = [rover.station, base.station];
+    let (mut rover, mut base) = (rover.epochs, base.epochs);
+    if let Some((week, tow)) = end {
+        let end = Time::from_gps_week(week, tow).expect("a time");
+        for epochs in [&mut rover, &mut base] {
+            epochs.retain(|epoch| epoch.time - end < 0.025);
+        }
+    }
+    let run = RtkRun {
+        systems: navsys_systems(mask),
+        rover,
+        base,
+        nav: read_nav_file(testdata(nav)).expect("navigation file"),
+        base_position,
+        pairs: Vec::new(),
+        conf,
+        stations,
+    };
+    (run, direction)
+}
+
+/// The solutions of the library for a relative run.
+pub fn solve_post_run(run: &RtkRun, direction: Direction) -> Vec<Solution> {
+    let mut options = PostOptions::relative(pair_options(run));
+    options.direction = direction;
+    let input = PostInput::relative(&run.rover, &run.base, run.base_position, &run.nav);
+    let result = process(&input, &options, &mut |_| ControlFlow::Continue(())).expect("options");
+    assert!(!result.stopped);
+    result.solutions
+}
+
+/// Checks solutions against the text of a `.pos` file. `fixed_deviation_bound` is the
+/// bound of the deviations of a fixed line (m).
+pub fn check_post_lines(
+    name: &str,
+    text: &str,
+    solutions: &[Solution],
+    fixed_deviation_bound: f64,
+) {
+    let lines: Vec<PosLine> = parse_pos_lines(text);
+    assert_eq!(solutions.len(), lines.len(), "{name}: solutions");
+    let stored = pos_solution_text_lines(text);
+    let references: Vec<&Solution> = solutions.iter().collect();
+    let written = pos_solution_lines(&references);
+    let equal = written
+        .iter()
+        .zip(&stored)
+        .filter(|(a, b)| a.as_str() == **b)
+        .count();
+    println!(
+        "{name}: lines with the whole C text: {equal} of {}",
+        lines.len()
+    );
+    if WHOLE_C_TEXT_RULE {
+        for (index, (port, c)) in written.iter().zip(&stored).enumerate() {
+            assert_eq!(port, c, "{name}: line {index}");
+        }
+    }
+    let mut largest = Largest::default();
+    for (index, (solution, line)) in solutions.iter().zip(&lines).enumerate() {
+        let deviation = if line.q == 1 {
+            fixed_deviation_bound
+        } else {
+            DEVIATION_BOUND
+        };
+        assert_pos_values(
+            &format!("{name}: "),
+            index,
+            solution,
+            line,
+            &mut largest,
+            POSITION_BOUND,
+            deviation,
+        );
+        let age = solution.age.expect("an age");
+        assert_eq!(
+            format!("{age:.2}"),
+            format!("{:.2}", line.age),
+            "{name}: line {index}: age"
+        );
+        let ratio = solution.ratio.unwrap_or(0.0);
+        assert!(
+            (ratio - line.ratio).abs() <= RTK_RATIO_BOUND,
+            "{name}: line {index}: ratio {ratio} against {}",
+            line.ratio
         );
     }
 }

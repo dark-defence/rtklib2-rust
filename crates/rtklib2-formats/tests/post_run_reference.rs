@@ -18,21 +18,14 @@ mod rtk_harness;
 
 use std::ops::ControlFlow;
 
-use rtklib2_core::coord::EcefPosition;
 use rtklib2_core::post::{Direction, PostInput, PostMethod, PostOptions, PostPass, process};
 use rtklib2_core::spp::{Solution, Spp, SppOptions};
-use rtklib2_core::time::Time;
 use rtklib2_formats::options::{OptionSet, read_options_file};
-use rtklib2_formats::rinex::{read_nav_file, read_obs_file};
 
-use common::{
-    BASE_LINE_DEVIATION_BOUND, DEVIATION_BOUND, Largest, POSITION_BOUND, PosLine, RTK_RATIO_BOUND,
-    assert_pos_values, conf_entries, conf_value, parse_pos_lines, read_stable_or_original_text,
-    testdata,
-};
+use common::{BASE_LINE_DEVIATION_BOUND, parse_pos_lines, read_stable_or_original_text, testdata};
 use rtk_harness::{
-    RtkRun, WHOLE_C_TEXT_RULE, navsys_systems, pair_options, pos_solution_lines,
-    pos_solution_text_lines, read_rtk_run, run_engine,
+    check_post_lines, pair_options, pos_solution_text_lines, read_post_run, read_rtk_run,
+    run_engine, solve_post_run,
 };
 
 const GPS: [&str; 3] = [
@@ -98,132 +91,19 @@ const KEEP_INTP: PostCase = case("keep_intp", GPS60, 115);
 /// The C file has 92 lines; 6 epochs that the forward pass alone solved are lost there.
 const COMB_GAP: PostCase = case("comb_gap", MULTI, 92);
 
-/// The data of a run and the direction of its option file.
-fn read_post_case(case: &PostCase) -> (RtkRun, Direction) {
-    let mut conf = conf_entries(&read_stable_or_original_text(&format!(
-        "post_{}.conf",
-        case.name
-    )));
-    let mut direction = Direction::Forward;
-    // `pair_options` of the harness takes forward option files only.
-    for (key, value) in &mut conf {
-        if key == "pos1-soltype" {
-            direction = match value.trim() {
-                "forward" => Direction::Forward,
-                "backward" => Direction::Backward,
-                "combined" => Direction::Combined,
-                "combined-nophasereset" => Direction::CombinedKeepFilter,
-                other => panic!("pos1-soltype {other:?}"),
-            };
-            *value = "forward".to_string();
-        }
-    }
-    let number = |key: &str| -> f64 { conf_value(&conf, key).trim().parse().expect("a number") };
-    let base_position = EcefPosition::from_raw([
-        number("ant2-pos1"),
-        number("ant2-pos2"),
-        number("ant2-pos3"),
-    ]);
-    let mask: u32 = conf_value(&conf, "pos1-navsys")
-        .trim()
-        .parse()
-        .expect("a mask");
-    let [rover, base, nav] = case.inputs;
-    let mut rover = read_obs_file(testdata(rover)).expect("rover file").epochs;
-    let mut base = read_obs_file(testdata(base)).expect("base file").epochs;
-    if let Some((week, tow)) = case.end {
-        let end = Time::from_gps_week(week, tow).expect("a time");
-        for epochs in [&mut rover, &mut base] {
-            epochs.retain(|epoch| epoch.time - end < 0.025);
-        }
-    }
-    let run = RtkRun {
-        systems: navsys_systems(mask),
-        rover,
-        base,
-        nav: read_nav_file(testdata(nav)).expect("navigation file"),
-        base_position,
-        pairs: Vec::new(),
-        conf,
-    };
-    (run, direction)
-}
-
-/// The solutions of the library for a relative run.
-fn solve_run(run: &RtkRun, direction: Direction) -> Vec<Solution> {
-    let mut options = PostOptions::relative(pair_options(run));
-    options.direction = direction;
-    let input = PostInput::relative(&run.rover, &run.base, run.base_position, &run.nav);
-    let result = process(&input, &options, &mut |_| ControlFlow::Continue(())).expect("options");
-    assert!(!result.stopped);
-    result.solutions
-}
-
 /// Checks solutions against the C file of the run and prints the count of equal lines.
 fn check_case(case: &PostCase, solutions: &[Solution]) {
     let name = case.name;
     let text = read_stable_or_original_text(&format!("post_{name}.pos"));
     let lines = parse_pos_lines(&text).len();
     assert_eq!(lines, case.lines, "{name}: lines of the C file");
-    check_lines(name, &text, solutions);
-}
-
-/// Checks solutions against the text of a `.pos` file.
-fn check_lines(name: &str, text: &str, solutions: &[Solution]) {
-    let lines: Vec<PosLine> = parse_pos_lines(text);
-    assert_eq!(solutions.len(), lines.len(), "{name}: solutions");
-    let stored = pos_solution_text_lines(text);
-    let references: Vec<&Solution> = solutions.iter().collect();
-    let written = pos_solution_lines(&references);
-    let equal = written
-        .iter()
-        .zip(&stored)
-        .filter(|(a, b)| a.as_str() == **b)
-        .count();
-    println!(
-        "{name}: lines with the whole C text: {equal} of {}",
-        lines.len()
-    );
-    if WHOLE_C_TEXT_RULE {
-        for (index, (port, c)) in written.iter().zip(&stored).enumerate() {
-            assert_eq!(port, c, "{name}: line {index}");
-        }
-    }
-    let mut largest = Largest::default();
-    for (index, (solution, line)) in solutions.iter().zip(&lines).enumerate() {
-        let deviation = if line.q == 1 {
-            BASE_LINE_DEVIATION_BOUND
-        } else {
-            DEVIATION_BOUND
-        };
-        assert_pos_values(
-            &format!("{name}: "),
-            index,
-            solution,
-            line,
-            &mut largest,
-            POSITION_BOUND,
-            deviation,
-        );
-        let age = solution.age.expect("an age");
-        assert_eq!(
-            format!("{age:.2}"),
-            format!("{:.2}", line.age),
-            "{name}: line {index}: age"
-        );
-        let ratio = solution.ratio.unwrap_or(0.0);
-        assert!(
-            (ratio - line.ratio).abs() <= RTK_RATIO_BOUND,
-            "{name}: line {index}: ratio {ratio} against {}",
-            line.ratio
-        );
-    }
+    check_post_lines(name, &text, solutions, BASE_LINE_DEVIATION_BOUND);
 }
 
 /// Runs `case` with the direction of its option file and checks it.
 fn check_run(case: &PostCase) -> Vec<Solution> {
-    let (run, direction) = read_post_case(case);
-    let solutions = solve_run(&run, direction);
+    let (run, direction) = read_post_run(case.name, case.inputs, case.end);
+    let solutions = solve_post_run(&run, direction);
     check_case(case, &solutions);
     solutions
 }
@@ -329,8 +209,8 @@ fn interpolated_run_that_keeps_the_filter_is_that_of_c() {
 /// epochs are those of the run of one direction that has them.
 #[test]
 fn combined_run_keeps_the_epochs_of_one_direction() {
-    let (run, direction) = read_post_case(&COMB_GAP);
-    let solutions = solve_run(&run, direction);
+    let (run, direction) = read_post_run(COMB_GAP.name, COMB_GAP.inputs, COMB_GAP.end);
+    let solutions = solve_post_run(&run, direction);
     let combined = read_stable_or_original_text("post_comb_gap.pos");
     assert_eq!(parse_pos_lines(&combined).len(), COMB_GAP.lines);
     let forward = read_stable_or_original_text("post_comb_gap_fore.pos");
@@ -342,7 +222,12 @@ fn combined_run_keeps_the_epochs_of_one_direction() {
         .filter(|line| only.contains(&parse_pos_lines(line)[0].tow))
         .collect();
     assert_eq!(parse_pos_lines(&added).len(), only.len());
-    check_lines("comb_gap", &(combined + &added), &solutions);
+    check_post_lines(
+        "comb_gap",
+        &(combined + &added),
+        &solutions,
+        BASE_LINE_DEVIATION_BOUND,
+    );
 }
 
 /// The forward pass of the library gives the solutions of the loop of the harness, which the
@@ -353,7 +238,7 @@ fn forward_pass_equals_the_loop_of_the_harness() {
         let run = read_rtk_run(name);
         let outcome = run_engine(&run, pair_options(&run));
         let expected: Vec<Solution> = outcome.results.into_iter().flatten().collect();
-        assert_eq!(solve_run(&run, Direction::Forward), expected, "{name}");
+        assert_eq!(solve_post_run(&run, Direction::Forward), expected, "{name}");
     }
 }
 
@@ -395,8 +280,8 @@ fn single_run_is_the_loop_over_the_single_point_solver() {
 /// these epochs, the tenth one too. The first epochs of this pass have no solution.
 #[test]
 fn a_stopped_run_holds_the_solutions_so_far() {
-    let (run, direction) = read_post_case(&BACK_FLOAT);
-    let all = solve_run(&run, direction);
+    let (run, direction) = read_post_run(BACK_FLOAT.name, BACK_FLOAT.inputs, BACK_FLOAT.end);
+    let all = solve_post_run(&run, direction);
     let mut options = PostOptions::relative(pair_options(&run));
     options.direction = direction;
     let input = PostInput::relative(&run.rover, &run.base, run.base_position, &run.nav);
@@ -448,7 +333,7 @@ fn option_set_gives_the_options_of_each_run() {
         COMB_GAP_BACK,
     ];
     for case in &cases {
-        let (run, direction) = read_post_case(case);
+        let (run, direction) = read_post_run(case.name, case.inputs, case.end);
         let (options, unsupported) = option_set(case.name).post_options();
         assert_eq!(unsupported, [], "{}", case.name);
         assert_eq!(options.direction, direction, "{}", case.name);
@@ -463,7 +348,7 @@ fn option_set_gives_the_options_of_each_run() {
 /// option set only.
 #[test]
 fn backward_run_from_an_option_set_is_that_of_c() {
-    let (run, _) = read_post_case(&BACK_FIX);
+    let (run, _) = read_post_run(BACK_FIX.name, BACK_FIX.inputs, BACK_FIX.end);
     let set = option_set(BACK_FIX.name);
     let (options, unsupported) = set.post_options();
     assert_eq!(unsupported, []);
