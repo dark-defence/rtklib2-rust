@@ -209,7 +209,7 @@ pub(crate) struct App {
     reference: Reference,
     /// The list of the tracks in the left panel. It stays across connections.
     layers: LayerList,
-    /// The open solution files. They stay across connections.
+    /// The open files. They stay across connections.
     files: Files,
     /// The view Plots.
     plots: PlotsView,

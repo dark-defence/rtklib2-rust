@@ -31,7 +31,7 @@ pub(crate) struct LeftPanel<'a> {
     pub(crate) options: &'a mut DeviceOptions,
     /// The list of the tracks.
     pub(crate) layers: &'a mut LayerList,
-    /// The open solution files.
+    /// The open files.
     pub(crate) files: &'a Files,
     /// The layer of the satellites.
     pub(crate) satellites: &'a mut SatelliteView,

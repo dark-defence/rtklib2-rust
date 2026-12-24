@@ -132,7 +132,6 @@ const SOURCES_LABEL: &str = "Map sources";
 const LINK_GAP: f32 = 4.0;
 const SOURCES_WIDTH_MAX: f32 = 420.0;
 
-/// The source of the built-in map, and what is said when the program can not read it.
 /// What is said when the view holds more of KML files than is drawn.
 const MISSING_TEXT: &str = "Zoom in to see all lines and areas.";
 
@@ -142,6 +141,7 @@ const PLACE_DOT_BOX: f32 = 10.0;
 /// The distance between a dot of a place and its name (points).
 const PLACE_NAME_KEEP: f32 = 9.0;
 
+/// The source of the built-in map, and what is said when the program can not read it.
 const BUILT_IN_SOURCE: &str = "Made with Natural Earth";
 const UNREADABLE_TEXT: &str = "The built-in map cannot be read.";
 
@@ -1443,10 +1443,11 @@ fn newest_of<'a>(
 
 /// Draws the names of the things on the map: each receiver, with all its shown tracks,
 /// and each file, a KML file among them. A thing that is small on the screen gets a
-/// ring, one for all that are near, with their names beside it; a receiver that is not
-/// small has names at its newest points (`newest`, one for each track of `shown`). No
-/// name covers a mark, a ring, another name or a box of `taken`; one that finds no
-/// place is left out. Returns all boxes that are then taken.
+/// ring, one for all that are near, with their names beside it; a KML file that is one
+/// place gets none, its dot carries a name. A receiver that is not small has names at its
+/// newest points (`newest`, one for each track of `shown`). No name covers a mark, a
+/// ring, another name or a box of `taken`; one that finds no place is left out. Returns
+/// all boxes that are then taken.
 fn names(
     painter: &egui::Painter,
     projection: &Projection,
@@ -1558,8 +1559,9 @@ fn names(
 }
 
 /// Draws the names of places beside their dots: right of a dot, else left of it, else
-/// not at all. The names are never moved and cover no box of `taken`, no dot and no
-/// other name; the first of `places` comes first. Returns all boxes that are then taken.
+/// not at all. The names are never moved and cover no box of `taken`, no dot that has a
+/// name and no other name; the first of `places` comes first. Returns all boxes that are
+/// then taken.
 fn place_names(
     painter: &egui::Painter,
     projection: &Projection,

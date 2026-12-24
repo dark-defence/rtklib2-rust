@@ -1,6 +1,7 @@
 //! The rows of the left panel: the two positions of each receiver, each with its mark,
-//! its name and how much its points spread, and under "Layers" the open solution files,
-//! each with its name, its mark and the shares of its solution types.
+//! its name and how much its points spread, and under "Layers" the open files: a solution
+//! file with its name, its mark and the shares of its solution types, a KML file with a
+//! row for each of its boxes.
 
 mod kml_rows;
 
@@ -270,7 +271,7 @@ fn polygon(
 pub(crate) struct RowTexts {
     /// The name of the row.
     pub(crate) name: &'static str,
-    /// The spread; `None` for fewer than two points.
+    /// The spread; `None` for fewer than two points and before it is calculated.
     pub(crate) number: Option<String>,
     /// The second line.
     pub(crate) note: Option<String>,
