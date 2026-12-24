@@ -10,6 +10,7 @@ use crate::config_model::{
     ConfigModel, Confirm, Group, InputKind, LAYERS, Preset, confirm_text, group_rows, input_kind,
     layer_name, reset_name, value_text,
 };
+use crate::panels::keep_together;
 use crate::session::ResetKind;
 
 /// The buttons whose action needs tags and builds requests.
@@ -36,6 +37,20 @@ const RESETS: [ResetKind; 4] = [
     ResetKind::Cold,
     ResetKind::Restart,
 ];
+
+/// The button that fills the values of `preset`.
+fn preset_button(ui: &mut egui::Ui, model: &mut ConfigModel, preset: Preset) -> egui::Response {
+    let active = model.preset_active(preset);
+    let button = ui.add_enabled(active, egui::Button::new(preset.name()));
+    let button = match model.inactive_reason(preset) {
+        Some(reason) => button.on_disabled_hover_text(reason),
+        None => button,
+    };
+    if button.clicked() {
+        model.apply_preset(preset);
+    }
+    button
+}
 
 /// [`show_for`] with a dialog that names no receiver.
 #[cfg(test)]
@@ -86,17 +101,13 @@ pub(crate) fn show_for(
         ui.label("Waiting for the receiver. Write and Back to defaults are off until it answers.");
     }
     ui.horizontal_wrapped(|ui| {
-        ui.label("Presets (fill values only):");
-        for preset in Preset::ALL {
-            let active = model.preset_active(preset);
-            let button = ui.add_enabled(active, egui::Button::new(preset.name()));
-            let button = match model.inactive_reason(preset) {
-                Some(reason) => button.on_disabled_hover_text(reason),
-                None => button,
-            };
-            if button.clicked() {
-                model.apply_preset(preset);
-            }
+        let [first, others @ ..] = Preset::ALL;
+        keep_together(ui, "presets", |ui| {
+            let word = ui.label("Presets (fill values only):");
+            [word, preset_button(ui, model, first)]
+        });
+        for preset in others {
+            preset_button(ui, model, preset);
         }
     });
     ui.horizontal_wrapped(|ui| {

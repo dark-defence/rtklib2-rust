@@ -25,7 +25,7 @@ use crate::map::thin::{Kept as KeptTrack, Limits, Thinned};
 use crate::map::tiles;
 use crate::map::world::{self, Ball, Block, Chain, Piece, World};
 use crate::panels::satellites::{self, CardState, Choice, Counts, Sky, chosen_colour};
-use crate::panels::{STALE_COLOR, distance_text, place_text};
+use crate::panels::{STALE_COLOR, distance_text, keep_together, place_text};
 use crate::position::PositionState;
 use crate::track::TrackOrigin;
 
@@ -444,16 +444,19 @@ fn buttons(ui: &mut egui::Ui, offer: &Offer) -> Buttons {
         let farther = plain(ui, true, "-", "Zoom out (-)");
         let [lines, paths] = offer.layer.as_ref().map_or([false; 2], |layer| {
             ui.separator();
-            ui.add(egui::Label::new("Show").selectable(false));
-            let mut toggle = |on, text| {
+            let toggle = |ui: &mut egui::Ui, on, text| {
                 let button = egui::Button::selectable(on, text);
                 let response = ui.add_enabled(layer.near, button);
-                response.on_disabled_hover_text(NEAR_HOVER).clicked()
+                response.on_disabled_hover_text(NEAR_HOVER)
             };
-            [
-                toggle(layer.lines, "signal lines"),
-                toggle(layer.paths, "paths, 1 hour"),
-            ]
+            let mut lines = false;
+            keep_together(ui, "show", |ui| {
+                let word = ui.add(egui::Label::new("Show").selectable(false));
+                let first = toggle(ui, layer.lines, "signal lines");
+                lines = first.clicked();
+                [word, first]
+            });
+            [lines, toggle(ui, layer.paths, "paths, 1 hour").clicked()]
         });
         Buttons {
             turn: egui::Vec2::ZERO,
