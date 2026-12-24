@@ -332,8 +332,10 @@ impl Sheets {
         let since = |at: Instant| now.saturating_duration_since(at);
         let still = self.moved_at.map_or(REST, since);
         let rested = still >= REST;
+        // The lists or an answer since the last wish were not asked about yet.
+        let open = self.pending || pictures.revision() != self.wished_revision;
         let wish = if rested {
-            self.pending || pictures.revision() != self.wished_revision
+            open
         } else {
             self.pending && self.wished_at.is_none_or(|at| since(at) >= MOVING_PERIOD)
         };
@@ -348,7 +350,7 @@ impl Sheets {
             self.wished_revision = pictures.revision();
             self.pending = false;
         }
-        (self.pending && !rested).then(|| REST - still)
+        (open && !rested && !wish).then(|| REST - still)
     }
 
     /// Another view is open: nothing more is asked for.
@@ -391,7 +393,39 @@ impl Sheets {
 
 #[cfg(test)]
 mod tests {
+    use eframe::egui::{Pos2, Vec2};
+
     use super::*;
+    use crate::net::Answer;
+
+    // One step on a resting view, and the answers to it come before the view rests again.
+    #[test]
+    fn an_answer_that_comes_before_the_rest_is_over_wants_a_frame_at_its_end() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0));
+        let mut pictures = Pictures::offline();
+        let mut sheets = Sheets::default();
+        let mut frame = |lon: f64, pictures: &mut Pictures, now| {
+            let camera = Camera {
+                lat: 0.0,
+                lon,
+                width_m: 100_000.0,
+            };
+            let projection = Projection::new(camera, rect);
+            sheets
+                .frame(camera, &projection, Ground::default(), pictures, 1.0, now)
+                .1
+        };
+        frame(0.0, &mut pictures, at(0));
+        frame(0.1, &mut pictures, at(1_000));
+        while pictures.serve(at(1_030), |_, _| Answer::Missing).is_some() {}
+        let wanted = frame(0.1, &mut pictures, at(1_060));
+        assert_eq!(wanted, Some(Duration::from_millis(90)));
+        assert!(pictures.wishes().is_empty());
+        frame(0.1, &mut pictures, at(1_150));
+        assert!(!pictures.wishes().is_empty());
+    }
 
     // The choice of each base, and names and roads that go with the satellite only.
     #[test]
