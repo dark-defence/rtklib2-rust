@@ -107,7 +107,7 @@ impl BadLines {
 }
 
 /// `number` with a comma before each group of three digits.
-fn grouped(number: usize) -> String {
+pub(crate) fn grouped(number: usize) -> String {
     let digits = number.to_string();
     let mut text = String::new();
     for (place, digit) in digits.chars().enumerate() {
@@ -128,13 +128,13 @@ pub(crate) enum Failure {
     Message(String),
 }
 
-fn message(text: impl Into<String>) -> Failure {
+pub(crate) fn message(text: impl Into<String>) -> Failure {
     Failure::Message(text.into())
 }
 
 /// The text of a failed look at the file or of a failed read. A cancelled read fails too,
 /// and then there is nothing to say.
-fn unreadable(error: &io::Error, progress: &Progress) -> Failure {
+pub(crate) fn unreadable(error: &io::Error, progress: &Progress) -> Failure {
     if progress.is_cancelled() {
         Failure::Cancelled
     } else {
