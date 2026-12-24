@@ -15,6 +15,8 @@ mod net;
 mod open;
 mod panels;
 mod recorder;
+#[cfg_attr(not(test), expect(dead_code, reason = "no view draws satellites"))]
+mod satellites;
 mod series;
 mod session;
 mod solution_file;
