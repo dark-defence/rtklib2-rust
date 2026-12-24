@@ -136,24 +136,24 @@ fn range_corrections_of_the_stored_antennas() {
 }
 
 // Expected values: the corrections of the slots 0 and 1 that the C program prints at
-// trace level 4 in the run `post_ant_pcv` of `commands.txt`, with angles of one
-// decimal. The bound is half a print step of 1 mm and half a step of the angles.
+// trace level 4 in the run `post_ant_pcv`, with angles of one decimal (`commands.txt`,
+// section 48). The bound is half a print step of 1 mm and half a step of the angles.
 #[test]
 fn range_corrections_agree_with_the_c_program() {
     let file = antex();
-    let rover = entry(&file, "LEIAR25.R3      NONE");
-    let base = entry(&file, "ASH701945C_M    NONE");
-    for (azimuth, elevation, want_rover, want_base) in [
+    let base = entry(&file, "LEIAR25.R3      NONE");
+    let rover = entry(&file, "ASH701945C_M    NONE");
+    for (azimuth, elevation, want_base, want_rover) in [
         (138.6, 15.2, [-0.043, -0.041], [-0.023, -0.032]),
         (214.1, 31.5, [-0.084, -0.087], [-0.056, -0.068]),
         (136.9, 44.8, [-0.112, -0.116], [-0.075, -0.092]),
         (240.7, 65.8, [-0.144, -0.147], [-0.091, -0.115]),
         (52.2, 86.7, [-0.161, -0.159], [-0.094, -0.123]),
     ] {
-        let got = corrections(rover, [0.0; 3], azimuth, elevation, true);
-        assert_near(&got, &want_rover, 0.0007, &format!("rover {azimuth}"));
-        let got = corrections(base, [0.0, 0.0, 0.004], azimuth, elevation, true);
+        let got = corrections(base, [0.0; 3], azimuth, elevation, true);
         assert_near(&got, &want_base, 0.0007, &format!("base {azimuth}"));
+        let got = corrections(rover, [0.0, 0.0, 0.004], azimuth, elevation, true);
+        assert_near(&got, &want_rover, 0.0007, &format!("rover {azimuth}"));
     }
 }
 

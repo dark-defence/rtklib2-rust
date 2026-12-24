@@ -11397,3 +11397,28 @@ e4bde2b39a024c62db4d021b49280f8cbb9ac67a0cbc544006290ab81291085a   12308 stable/
 f0f31b2cebf7923c2273509511957aebc78ce03a0e5268ab9a1b828ad0f02b14   12978 stable/post_comb_gap_back.pos
 
 Tests: crates/rtklib2-formats/tests/post_reference_data.rs and post_run_reference.rs.
+
+48. Antenna corrections in the trace of the run post_ant_pcv
+
+The working folder is the repository root. <bin> and <out> are as in section 4. Date of the run:
+2026-12-24. Platform: as section 3. The program is the one of section 14 (SHA-256
+97d6283f52a5980da795fa72075d33f8e8126973a735a991f7099e5dc3d695d6). The run is post_ant_pcv of
+section 42 with the trace on (-x 4). Its .pos file is equal to testdata/reference/post_ant_pcv.pos.
+
+Command (sh):
+
+  r=testdata/rinex
+  <bin> -k testdata/reference/post_ant_pcv.conf -x 4 -o <out>/post_ant_pcv.pos $r/STR100AUS_R_20263000000_01H_30S_MO.rnx $r/STR200AUS_R_20263000000_01H_30S_MO.rnx $r/STR100AUS_R_20263000000_01D_MN.rnx
+  grep -A1 -E '^4 antmodel: azel= (138\.6 15\.2|214\.1 31\.5|136\.9 44\.8|240\.7 65\.8| 52\.2 86\.7) ' <out>/post_ant_pcv.pos.trace
+
+The trace file (50126410 bytes) is not stored. The program also writes the file
+rnx2rtkp.trace in the working folder; it is not stored either.
+
+Values: the line "4 antmodel: dant=" after each line "4 antmodel: azel=" of these five
+directions holds the corrections of the slots 0 and 1 (m, 3 decimals). The antenna types and
+deltas come from the observation headers: the rover (STR100) has ASH701945C_M NONE and the up
+delta 0.0040 m, the base (STR200) has LEIAR25.R3 NONE and no delta. For each direction the
+trace has one pair of values of the base and then, two or three times, one pair of the rover.
+
+Test: crates/rtklib2-formats/tests/antenna_reference.rs, function
+range_corrections_agree_with_the_c_program.
