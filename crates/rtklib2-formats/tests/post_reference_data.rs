@@ -366,7 +366,7 @@ fn option_files_are_start_files_with_the_changes_of_the_table() {
 
 /// Solution lines, lines with Q 1, with Q 2, with Q 4, with Q 5 and lines of the events file of
 /// each run of section 42, part (d), and of sections 47, 50, 61 and 62.
-const RESULTS: [(&str, [usize; 6]); 70] = [
+const RESULTS: [(&str, [usize; 6]); 73] = [
     ("back_float", [115, 0, 115, 0, 0, 0]),
     ("back_fix", [115, 109, 6, 0, 0, 0]),
     ("back_intp", [115, 0, 115, 0, 0, 0]),
@@ -385,6 +385,9 @@ const RESULTS: [(&str, [usize; 6]); 70] = [
     ("one_fore", [1, 0, 1, 0, 0, 0]),
     ("one_back", [1, 0, 1, 0, 0, 0]),
     ("one_comb", [1, 0, 1, 0, 0, 0]),
+    ("one_late_fore", [1, 0, 1, 0, 0, 0]),
+    ("one_late_back", [1, 0, 1, 0, 0, 0]),
+    ("one_late_comb", [1, 0, 1, 0, 0, 0]),
     ("stat_state", [12, 3, 9, 0, 0, 0]),
     ("stat_comb", [12, 12, 0, 0, 0, 0]),
     ("stat_single", [6, 0, 0, 0, 6, 0]),
