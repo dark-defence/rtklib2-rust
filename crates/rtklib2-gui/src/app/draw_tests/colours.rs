@@ -6,7 +6,8 @@ use eframe::egui::{Color32, Pos2, Rect, Shape};
 use super::*;
 use crate::panels::{STALE_COLOR, kind_color};
 
-/// The radius of the mark of the newest point (points).
+/// The radius of the mark of a point and of the newest point (points).
+const MARK_RADIUS: f32 = 3.5;
 const NEWEST_RADIUS: f32 = 6.0;
 
 /// The metres of one degree of longitude and of latitude at the equator of WGS 84.
@@ -109,6 +110,85 @@ fn circles(app: &mut App, radius: f32) -> Vec<Color32> {
         .collect()
 }
 
+/// The colours of the filled shapes with corners in the map: the marks of the second
+/// position of a receiver among them.
+fn corners(app: &mut App) -> Vec<Color32> {
+    let shapes = shapes_at(app, SCREEN);
+    let map = app.map.rect().expect("drawn");
+    shapes
+        .iter()
+        .filter_map(|shape| match shape {
+            Shape::Path(p) if p.closed && map.contains(p.points[0]) => Some(p.fill),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The words of the legend, from the top.
+fn legend_words(app: &mut App) -> Vec<String> {
+    let shapes = shapes_at(app, SCREEN);
+    let Some(legend) = app.map.legend else {
+        return Vec::new();
+    };
+    shapes
+        .iter()
+        .filter_map(|shape| match shape {
+            Shape::Text(t) if legend.contains(t.pos) => Some(t.galley.text().to_owned()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The colours of the circles left of the map: the marks of the list.
+fn list_symbols(app: &mut App) -> Vec<Color32> {
+    let shapes = shapes_at(app, SCREEN);
+    let left = app.map.rect().expect("drawn").left();
+    shapes
+        .iter()
+        .filter_map(|shape| match shape {
+            Shape::Circle(c) if c.center.x < left => Some(c.fill),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn by_type_every_mark_has_the_colour_of_its_type_and_by_track_that_of_its_track() {
+    let points = fix_then_float();
+    let mut app = map_of(&[(TrackOrigin::RAW, &points)]);
+    let track = circles(&mut app, NEWEST_RADIUS)[0];
+    let marks = circles(&mut app, MARK_RADIUS);
+    let symbols = list_symbols(&mut app);
+    assert_eq!(marks.iter().filter(|&&c| c == track).count(), 10);
+    assert_eq!(app.map.legend, None);
+
+    by_type(&mut app);
+    let [fix, float] = [SolutionKind::Fix, SolutionKind::Float].map(|k| kind_color(k, true));
+    let marks = circles(&mut app, MARK_RADIUS);
+    let of = |colour| marks.iter().filter(|&&c| c == colour).count();
+    assert_eq!((of(fix), of(float), of(track)), (5, 5, 0), "{marks:?}");
+    // The worse type is drawn over the better one.
+    let last = |colour| marks.iter().rposition(|&c| c == colour);
+    assert!(last(float) > last(fix), "{marks:?}");
+    assert_eq!(circles(&mut app, NEWEST_RADIUS), [float]);
+    assert_eq!(list_symbols(&mut app), symbols);
+    // The line between the marks is thin and grey.
+    let lines: Vec<_> = shapes_at(&mut app, SCREEN)
+        .into_iter()
+        .filter_map(|shape| match shape {
+            Shape::Path(p) if !p.closed && p.stroke.width == 1.0 => Some(p.stroke.color),
+            _ => None,
+        })
+        .collect();
+    let grey = eframe::egui::epaint::ColorMode::Solid(Color32::from_gray(200));
+    assert!(lines.contains(&grey), "{lines:?}");
+
+    choose(&mut app, "by solution type", "by track");
+    let marks = circles(&mut app, MARK_RADIUS);
+    assert_eq!(marks.iter().filter(|&&c| c == track).count(), 10);
+    assert_eq!(app.map.legend, None);
+}
+
 #[test]
 fn very_many_marks_are_squares_in_the_colours_of_their_types() {
     // 4 m apart, more than one mark for each of 1,500 points.
@@ -138,6 +218,28 @@ fn very_many_marks_are_squares_in_the_colours_of_their_types() {
     let [fix, single] = [SolutionKind::Fix, SolutionKind::Single].map(|k| kind_color(k, true));
     let place = |colour| meshes.iter().position(|&c| c == colour).expect("a mesh");
     assert!(place(fix) < place(single), "{meshes:?}");
+}
+
+#[test]
+fn two_tracks_of_one_type_differ_by_their_shapes_and_a_hidden_type_leaves_the_legend() {
+    let fixed = [(-100.0, 50.0, SolutionKind::Fix); 1];
+    let single = [(100.0, -50.0, SolutionKind::Single); 1];
+    let mut app = map_of(&[
+        (TrackOrigin::RAW, &fixed),
+        (TrackOrigin::PROCESSED, &single),
+    ]);
+    by_type(&mut app);
+    assert_eq!(legend_words(&mut app), ["fix", "single"]);
+    let at = spoken(&mut app, "Show Processed");
+    click(&mut app, at);
+    assert_eq!(legend_words(&mut app), ["fix"]);
+
+    let other = [(100.0, -50.0, SolutionKind::Fix); 1];
+    let mut app = map_of(&[(TrackOrigin::RAW, &fixed), (TrackOrigin::PROCESSED, &other)]);
+    by_type(&mut app);
+    let fix = kind_color(SolutionKind::Fix, true);
+    assert!(circles(&mut app, NEWEST_RADIUS).contains(&fix));
+    assert!(corners(&mut app).contains(&fix), "the second shape");
 }
 
 #[test]
