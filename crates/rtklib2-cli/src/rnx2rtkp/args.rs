@@ -136,6 +136,9 @@ pub(crate) const HELP_TEXT: &str = "
      -y level         solution status file, needs -o: 0:off, 1:states,
                       2:residuals [0]
      --version        print the version
+
+ Some options and values are refused by this version; the program names them. The
+ list is in guide/rnx2rtkp.md.
 ";
 
 /// What the arguments ask for.
