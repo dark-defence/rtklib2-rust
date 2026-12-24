@@ -79,6 +79,25 @@ fn quiet(visuals: &egui::Visuals) -> egui::Color32 {
     visuals.text_color()
 }
 
+/// The shares of the text colour over the panel in the words of a setting that the
+/// receiver does not have (start values): the faintest ones with 4.5 to 1 against the
+/// panel and a small margin.
+const DIM_SHARE_DARK: f32 = 0.93;
+const DIM_SHARE_LIGHT: f32 = 0.83;
+
+/// The colour of the name, the help line and "?" of a setting that the receiver does
+/// not have. It keeps the contrast, so it is not an opacity.
+fn dim(visuals: &egui::Visuals) -> egui::Color32 {
+    let share = if visuals.dark_mode {
+        DIM_SHARE_DARK
+    } else {
+        DIM_SHARE_LIGHT
+    };
+    visuals
+        .panel_fill
+        .lerp_to_gamma(visuals.text_color(), share)
+}
+
 /// The share of the text colour in the fill of the card of the receiver type.
 const CARD_TINT: f32 = 0.05;
 
@@ -377,12 +396,22 @@ fn speak(ui: &egui::Ui, id: egui::Id, name: &str, value: Option<&str>, error: Op
     });
 }
 
-/// The button that shows and hides the details of a setting.
-fn about(ui: &mut egui::Ui, model: &mut ConfigModel, entry: &Entry) {
+/// The button that shows and hides the details of a setting; `dimmed`: the receiver
+/// does not have it.
+fn about(ui: &mut egui::Ui, model: &mut ConfigModel, entry: &Entry, dimmed: bool) {
     let id = entry.key.id;
-    let button = egui::Button::new("?")
+    let open = model.details_open(id);
+    // The open button has the accent colours. A dim "?" has no fill at rest: the fill
+    // of a button would lower its contrast.
+    let dimmed = dimmed && !open;
+    let mut mark = egui::RichText::new("?");
+    if dimmed {
+        mark = mark.color(dim(ui.visuals()));
+    }
+    let button = egui::Button::new(mark)
         .small()
-        .selected(model.details_open(id));
+        .selected(open)
+        .frame_when_inactive(!dimmed);
     let response = ui.add(button);
     speak(
         ui,
@@ -448,9 +477,9 @@ fn heading(mut job: egui::text::LayoutJob, font: egui::FontId) -> egui::text::La
 }
 
 /// The u-blox name of a setting that the search found by it.
-fn key_line(ui: &mut egui::Ui, model: &ConfigModel, entry: &Entry) {
+fn key_line(ui: &mut egui::Ui, model: &ConfigModel, entry: &Entry, ink: egui::Color32) {
     if hit(entry.key.name, model.search()).is_some() {
-        let name = search::marked(ui, entry.key.name, model.search(), true);
+        let name = search::marked(ui, entry.key.name, model.search(), true, ink);
         ui.add(egui::Label::new(name).wrap());
     }
 }
@@ -555,18 +584,24 @@ fn row(ui: &mut egui::Ui, model: &mut ConfigModel, entry: &Entry, connected: boo
         (CONTROL_WIDTH, STATE_WIDTH + spacing)
     };
     let name_width = width - control_width - state_width - 2.0 * spacing;
+    let missing = model.has_ram_read() && model.current_value(id).is_none();
+    let (name_ink, help_ink) = if missing {
+        (dim(ui.visuals()), dim(ui.visuals()))
+    } else {
+        (ui.visuals().text_color(), quiet(ui.visuals()))
+    };
     let rect = ui
         .horizontal_top(|ui| {
             ui.add_space(BAR_INDENT - spacing);
             column(ui, name_width, |ui| {
                 ui.horizontal_wrapped(|ui| {
-                    let name = search::marked(ui, entry.name, model.search(), false);
+                    let name = search::marked(ui, entry.name, model.search(), false, name_ink);
                     ui.label(name);
-                    about(ui, model, entry);
+                    about(ui, model, entry, missing);
                 });
-                let help = search::marked(ui, entry.help, model.search(), true);
+                let help = search::marked(ui, entry.help, model.search(), true, help_ink);
                 ui.add(egui::Label::new(help).wrap());
-                key_line(ui, model, entry);
+                key_line(ui, model, entry, help_ink);
             });
             column(ui, control_width, |ui| {
                 control(ui, model, entry, connected);

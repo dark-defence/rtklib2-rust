@@ -59,8 +59,8 @@ selected receiver: acknowledged by the receiver, rejected by the receiver, no an
 within the time limit, or not sent with a reason. A newer status text replaces it. The
 poll for MON-VER has no status text of its own. The program does not undo message settings
 by itself. The receiver keeps them until it restarts or loses power. These automatic
-message requests write only to the RAM layer. They do not write to the BBR layer or to
-Flash.
+message requests write only to the RAM layer. They do not write to the BBR layer (memory
+that the backup battery of the receiver keeps) or to Flash.
 
 Even when both boxes are clear and the switch is off, a connection sends a poll for the
 version message MON-VER to the receiver. The program does not promise a passive

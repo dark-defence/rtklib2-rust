@@ -24,6 +24,8 @@ const ID_CLASH_TEXTS: [&str; 3] = ["Double use of", "First use of", "Second use 
 /// The texts of one frame with their rectangles, the button and the AccessKit nodes.
 pub(super) struct Drawn {
     pub(super) texts: Vec<(String, egui::Rect, egui::Rect)>,
+    /// The colours of each of the texts, part by part.
+    inks: Vec<Vec<egui::Color32>>,
     button: Option<ConfigButton>,
     pub(super) nodes: Vec<(egui::accesskit::NodeId, egui::accesskit::Node)>,
     focus: Option<egui::accesskit::NodeId>,
@@ -32,6 +34,21 @@ pub(super) struct Drawn {
 impl Drawn {
     pub(super) fn has(&self, part: &str) -> bool {
         self.texts.iter().any(|(text, ..)| text.contains(part))
+    }
+
+    /// The colours of the parts of the text `wanted`.
+    fn inks_of(&self, wanted: &str) -> &[egui::Color32] {
+        let found = self.texts.iter().position(|(text, ..)| text == wanted);
+        &self.inks[found.unwrap_or_else(|| panic!("no text {wanted}"))]
+    }
+
+    /// The colours of the "?" on the line of the text `name`.
+    fn mark_inks(&self, name: &str) -> &[egui::Color32] {
+        let line = self.rect_of(name).expect("the name").center().y;
+        let found = self.texts.iter().position(|(text, rect, _)| {
+            text == "?" && (rect.center().y - line).abs() < rect.height()
+        });
+        &self.inks[found.expect("the mark")]
     }
 
     pub(super) fn rect_of(&self, wanted: &str) -> Option<egui::Rect> {
@@ -61,6 +78,18 @@ fn collect(shape: &egui::epaint::Shape, clip: egui::Rect, out: &mut Drawn) {
             if !words.is_empty() {
                 let rect = text.galley.rect.translate(text.pos.to_vec2());
                 out.texts.push((words, rect, clip));
+                let parts = text.galley.job.sections.iter();
+                out.inks.push(
+                    parts
+                        .map(|part| match text.override_text_color {
+                            Some(color) => color,
+                            None if part.format.color == egui::Color32::PLACEHOLDER => {
+                                text.fallback_color
+                            }
+                            None => part.format.color,
+                        })
+                        .collect(),
+                );
             }
         }
         egui::epaint::Shape::Vec(shapes) => {
@@ -109,6 +138,7 @@ impl Screen {
         output.textures_delta.clear();
         let mut drawn = Drawn {
             texts: Vec::new(),
+            inks: Vec::new(),
             button,
             nodes: Vec::new(),
             focus: None,
@@ -891,6 +921,117 @@ fn a_search_and_the_lost_line_fit_800_by_500() {
                 let rect = drawn.rect_of(part).unwrap_or_else(|| panic!("no {part}"));
                 assert!(rect.bottom() <= SMALL.y, "{part}: {rect:?}");
             }
+        }
+    }
+}
+
+#[test]
+fn a_setting_that_the_receiver_lacks_is_quiet_in_both_themes() {
+    for theme in [egui::Theme::Dark, egui::Theme::Light] {
+        let screen = Screen::new(TALL);
+        screen.ctx.set_theme(theme);
+        let absent = keys::NAVSPG_DYNMODEL;
+        let (mut model, _) = crate::config_model::tests::loaded_with(|layer| {
+            let mut items = crate::config_model::tests::ram_fixture();
+            items.retain(|(id, _)| layer == Layer::Ram && *id != absent.id);
+            items
+        });
+        let visuals = screen.ctx.global_style().visuals.clone();
+        let (normal, faint) = (visuals.text_color(), dim(&visuals));
+        assert_ne!(faint, normal, "{theme:?}");
+        for back in [visuals.panel_fill, visuals.window_fill] {
+            let ratio = contrast(faint, back);
+            assert!(ratio >= 4.5, "{theme:?}: {ratio}");
+        }
+        let entry = config_text::entry_of(absent.id).expect("a setting");
+        let known = config_text::entry_of(keys::RATE_MEAS.id).expect("a setting");
+        let drawn = screen.settle(&mut model);
+        assert!(drawn.has("not in this receiver"), "{theme:?}");
+        for text in [entry.name, entry.help] {
+            assert_eq!(drawn.inks_of(text), [faint], "{theme:?}: {text}");
+        }
+        assert_eq!(drawn.mark_inks(entry.name), [faint], "{theme:?}");
+        for text in [known.name, known.help] {
+            assert_eq!(drawn.inks_of(text), [normal], "{theme:?}: {text}");
+        }
+        assert_ne!(drawn.mark_inks(known.name), [faint], "{theme:?}");
+        // The words that a search finds keep their colours.
+        model.set_search("movement".to_owned());
+        let drawn = screen.settle(&mut model);
+        let found = visuals.selection.stroke.color;
+        let inks = drawn.inks_of(entry.name);
+        assert!(inks.contains(&found) && inks.contains(&faint), "{inks:?}");
+    }
+}
+
+#[test]
+fn escape_closes_an_open_menu_first_and_clears_the_search_after_it() {
+    let screen = Screen::new(SCREEN);
+    let (mut model, _) = read_model();
+    model.set_search("rate".to_owned());
+    let drawn = screen.click(&mut model, RESTART_MENU);
+    assert!(drawn.has("Back to factory settings..."));
+    let drawn = screen.key(&mut model, egui::Key::Escape);
+    assert!(!drawn.has("Back to factory settings..."));
+    assert_eq!(model.search(), "rate");
+    screen.key(&mut model, egui::Key::Escape);
+    assert_eq!(model.search(), "");
+}
+
+/// The parts of the bottom bar stand inside the small window and apart from each other.
+fn assert_bar_fits(drawn: &Drawn, parts: &[&str], case: &str) {
+    let window = egui::Rect::from_min_size(egui::Pos2::ZERO, SMALL);
+    let rects: Vec<(&str, egui::Rect)> = parts
+        .iter()
+        .map(|part| {
+            // The lowest one: a row of the list can have the same words.
+            let found = drawn.texts.iter().filter(|(text, ..)| text == part);
+            let lowest = found
+                .map(|(_, rect, _)| *rect)
+                .max_by(|one, other| one.top().total_cmp(&other.top()));
+            (*part, lowest.unwrap_or_else(|| panic!("{case}: no {part}")))
+        })
+        .collect();
+    for (at, (part, rect)) in rects.iter().enumerate() {
+        assert!(window.contains_rect(*rect), "{case}: {part} {rect:?}");
+        for (other, second) in &rects[at + 1..] {
+            assert!(!rect.intersects(*second), "{case}: {part} on {other}");
+        }
+    }
+}
+
+#[test]
+fn the_bottom_bar_with_its_longest_words_fits_800_by_500() {
+    for theme in [egui::Theme::Dark, egui::Theme::Light] {
+        for scale in [1.0, 2.0] {
+            let mut screen = Screen::new(SMALL);
+            screen.scale = scale;
+            screen.ctx.set_theme(theme);
+            let case = format!("{theme:?} at {scale}");
+            // Changes with a wrong one: the longest words of the line, and the list
+            // with its longest choice.
+            let (mut model, _) = read_model();
+            model.set_number(keys::RATE_MEAS.id, 0.2).unwrap();
+            let angle = keys::NAVSPG_INFIL_MINELEV.id;
+            assert!(model.set_number_text(angle, "95").is_err());
+            model.set_keep(Keep::Battery);
+            let parts = [
+                "2 changes, 1 wrong",
+                "Show",
+                "Undo all",
+                "With backup battery",
+                "Keep",
+                "Write",
+            ];
+            assert_bar_fits(&screen.settle(&mut model), &parts, &case);
+            let (mut model, _) = lost_model();
+            let parts = [
+                "2 settings are lost at power off",
+                "Show",
+                KEEP_BUTTON,
+                "Write",
+            ];
+            assert_bar_fits(&screen.settle(&mut model), &parts, &case);
         }
     }
 }

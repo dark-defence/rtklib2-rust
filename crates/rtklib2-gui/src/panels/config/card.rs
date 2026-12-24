@@ -6,8 +6,8 @@ use rtklib2_formats::ubx::cfg::keys;
 
 use super::{
     BAR_INDENT, CONTROL_WIDTH, NARROW_CONTROL_WIDTH, NARROW_WIDTH, STATE_WIDTH, about, card_fill,
-    column, details, error_color, heading, key_line, link, quiet_text, row, search, small, speak,
-    state, switch, undo, warn_color,
+    column, details, error_color, heading, key_line, link, quiet, quiet_text, row, search, small,
+    speak, state, switch, undo, warn_color,
 };
 use crate::config_base::{KNOWN, ROVER, SURVEY};
 use crate::config_model::{ConfigModel, RowState};
@@ -51,7 +51,7 @@ pub(super) fn card(
     egui::Frame::group(ui.style()).fill(fill).show(ui, |ui| {
         ui.set_width(ui.available_width());
         type_line(ui, model, connected, entry);
-        key_line(ui, model, entry);
+        key_line(ui, model, entry, quiet(ui.visuals()));
         if model.is_changed(entry.key.id) {
             not_written(ui, model, entry);
         } else if model.row_state(&entry.key) != RowState::Nothing {
@@ -78,10 +78,11 @@ pub(super) fn card(
 fn type_line(ui: &mut egui::Ui, model: &mut ConfigModel, connected: bool, entry: &Entry) {
     let mode = model.mode();
     ui.horizontal_wrapped(|ui| {
-        let name = search::marked(ui, entry.name, model.search(), false);
+        let ink = ui.visuals().text_color();
+        let name = search::marked(ui, entry.name, model.search(), false, ink);
         let style = egui::TextStyle::Heading.resolve(ui.style());
         ui.add(egui::Label::new(heading(name, style)));
-        about(ui, model, entry);
+        about(ui, model, entry, false);
         let Some(mode) = mode else {
             if model.has_ram_read() {
                 ui.strong("Rover");
