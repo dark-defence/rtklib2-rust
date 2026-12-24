@@ -781,3 +781,132 @@ fn m16_a_file_with_a_part_name_stays() {
     assert!(!folder.names().contains(&format!("{mine}-2")));
     assert_files_304(&folder);
 }
+
+/// Runs the plan of `recording` and checks that its bytes are those of the log after it.
+/// Gives the names of the files that the run made.
+#[cfg(unix)]
+fn run_keeps(recording: &Path) -> Vec<String> {
+    let made = made(&planned(recording, Choices::default()));
+    assert_eq!(fs::read(recording).expect("recording"), log_bytes());
+    counts(&made)
+        .iter()
+        .map(|(name, _)| (*name).to_owned())
+        .collect()
+}
+
+/// A link `name` in `folder` to `target`.
+#[cfg(unix)]
+fn link(folder: &Temp, target: &str, name: &str) -> PathBuf {
+    let path = folder.file(name);
+    std::os::unix::fs::symlink(target, &path).expect("link");
+    path
+}
+
+#[cfg(unix)]
+#[test]
+fn a_recording_behind_a_link_to_an_output_name_is_kept() {
+    for (taken, names) in [
+        ("x.obs", ["x.obs_", "x.nav", "x.sbs"]),
+        ("x.nav", ["x.obs", "x.nav_", "x.sbs"]),
+    ] {
+        let folder = Temp::new("behind-link");
+        folder.put(taken, log_bytes());
+        let recording = link(&folder, taken, "x.ubx");
+        assert_eq!(run_keeps(&recording), names, "{taken}");
+    }
+}
+
+/// The name with `_` is a link to another output, so it is no free name either.
+#[cfg(unix)]
+#[test]
+fn a_name_with_a_mark_that_is_another_output_gets_one_more() {
+    let folder = Temp::new("mark-clash");
+    folder.put("x.obs", log_bytes());
+    let recording = link(&folder, "x.obs", "x.ubx");
+    link(&folder, "x.nav", "x.obs_");
+    assert_eq!(run_keeps(&recording)[0], "x.obs__");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_hard_link_of_the_recording_with_an_output_name_is_kept() {
+    let folder = Temp::new("hard-link");
+    let recording = folder.put("x.ubx", log_bytes());
+    fs::hard_link(&recording, folder.file("x.obs")).expect("hard link");
+    assert_eq!(run_keeps(&recording)[0], "x.obs_");
+    assert_eq!(fs::read(folder.file("x.obs")).expect("link"), log_bytes());
+}
+
+/// A link in one folder to a file of another: the files are made beside the link.
+#[cfg(unix)]
+#[test]
+fn a_link_from_another_folder_keeps_the_recording() {
+    let folder = Temp::new("other-folder");
+    fs::create_dir(folder.file("this")).expect("folder");
+    fs::create_dir(folder.file("other")).expect("folder");
+    folder.put("this/x.obs", log_bytes());
+    let recording = link(&folder, "../this/x.obs", "other/x.ubx");
+    assert_eq!(run_keeps(&recording), ["x.obs", "x.nav", "x.sbs"]);
+    assert_eq!(
+        fs::read(folder.file("this/x.obs")).expect("file"),
+        log_bytes()
+    );
+}
+
+/// The folder is reached by a link, and the recording is a link to an output name.
+#[cfg(unix)]
+#[test]
+fn a_recording_in_a_linked_folder_is_kept() {
+    let folder = Temp::new("linked-folder");
+    fs::create_dir(folder.file("this")).expect("folder");
+    folder.put("this/x.obs", log_bytes());
+    link(&folder, "x.obs", "this/x.ubx");
+    link(&folder, "this", "other");
+    assert_eq!(run_keeps(&folder.file("other/x.ubx"))[0], "x.obs_");
+}
+
+/// An output name becomes the recording after the plan: nothing is renamed.
+#[cfg(unix)]
+#[test]
+fn an_output_name_that_becomes_the_recording_stops_every_rename() {
+    let folder = Temp::new("becomes");
+    let recording = folder.put("x.ubx", log_bytes());
+    let plan = planned(&recording, Choices::default());
+    let target = folder.file("x.obs");
+    let from = recording.clone();
+    let hook: Hook = Rc::new(move |_, _| {
+        if !target.exists() {
+            fs::rename(&from, &target)?;
+            std::os::unix::fs::symlink(&target, &from)?;
+        }
+        Ok(())
+    });
+    let text = message(run_hooked(&plan, &Progress::default(), hook));
+    assert_eq!(
+        text,
+        "The recording was in the way of x.obs. No file was changed, and the recording \
+         is kept."
+    );
+    assert_eq!(fs::read(&recording).expect("recording"), log_bytes());
+    assert_eq!(folder.names(), ["x.obs", "x.ubx"]);
+}
+
+/// A part file that cannot be written through to the disk is a failed write.
+#[cfg(unix)]
+#[test]
+fn a_part_file_that_cannot_be_synced_leaves_the_old_files() {
+    let (folder, plan) = with_old_files("sync");
+    let names = folder.names();
+    let part = folder.file(&format!("ubx_20080526.obs.part-{}", std::process::id()));
+    let hook: Hook = Rc::new(move |pass, _| {
+        if pass == 2 && part.exists() {
+            fs::remove_file(&part)?;
+        }
+        Ok(())
+    });
+    assert_eq!(
+        message(run_hooked(&plan, &Progress::default(), hook)),
+        "ubx_20080526.obs cannot be written: it is not there any more. No file was changed."
+    );
+    assert_old_files(&folder, &names);
+}
