@@ -105,3 +105,152 @@ fn no_address_in_a_file_is_opened() {
     let error = listener.accept().expect_err("no connection").kind();
     assert_eq!(error, ErrorKind::WouldBlock);
 }
+
+#[test]
+fn tracks_alone_have_their_rows_and_a_hidden_one_is_not_drawn() {
+    let track = |lat: f64, head: &str| {
+        format!(
+            "<Placemark>{head}<gx:Track xmlns:gx=\"g\"><when>2026-01-01T00:00:00Z</when>\
+             <when>2026-01-01T00:00:01Z</when><gx:coord>8.4995 {lat}</gx:coord>\
+             <gx:coord>8.5005 {lat}</gx:coord></gx:Track></Placemark>"
+        )
+    };
+    let body = track(47.4, "") + &track(47.4002, "<visibility>0</visibility>");
+    let mut app = kml_app("r6", &[("a.kml", body)]);
+    shapes(&mut app);
+    let shown = |app: &mut App| app.layers.kml_shown(&app.files)[0].parts.len();
+    assert_eq!(shown(&mut app), 1);
+    let text = window_text(&mut app);
+    assert!(text.contains("Track 1") && text.contains("Track 2") && !text.contains("route"));
+    let tick = spoken(&mut app, "Show Track 2 of a.kml");
+    click(&mut app, tick);
+    assert_eq!(shown(&mut app), 2);
+}
+
+/// The texts of a frame of the window at `size` with the rectangle and the clip
+/// rectangle of each.
+fn placed(
+    app: &mut App,
+    size: egui::Vec2,
+    events: Vec<egui::Event>,
+) -> Vec<(String, egui::Rect, egui::Rect)> {
+    let ctx = app.ctx.clone();
+    let input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, size)),
+        events,
+        ..egui::RawInput::default()
+    };
+    let mut output = ctx.run_ui(input, |ui| app.draw(ui));
+    output.textures_delta.clear();
+    let texts = output
+        .shapes
+        .iter()
+        .filter_map(|clipped| match &clipped.shape {
+            Shape::Text(text) if !text.galley.text().is_empty() => Some((
+                text.galley.text().to_owned(),
+                text.visual_bounding_rect(),
+                clipped.clip_rect,
+            )),
+            _ => None,
+        });
+    texts.collect()
+}
+
+/// Nothing of the left panel reaches past its clip rectangle or the window sideways.
+fn assert_not_cut(app: &mut App, size: egui::Vec2) {
+    for (text, rect, clip) in placed(app, size, Vec::new()) {
+        if rect.left() < 236.0 {
+            assert!(
+                rect.left() >= clip.left() - 0.5 && rect.right() <= clip.right() + 0.5,
+                "{text}: {rect:?} {clip:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn every_state_of_a_file_fits_a_low_window_and_the_list_scrolls() {
+    let small = egui::vec2(800.0, 500.0);
+    let folders: String = (0..40)
+        .map(|i| {
+            let long = "a folder with a very long name indeed";
+            format!(
+                "<Folder><name>{long} {i}</name>{}</Folder>",
+                place(0.0, RED)
+            )
+        })
+        .collect();
+    let (files, begun, go, _seen) = waiting_reader();
+    let mut app = map_window(LAT, LON, 1_000.0);
+    app.files = files;
+    open_bytes(&mut app, "m8", "all.kml", &noted());
+    add(
+        &mut app,
+        "m8",
+        &[("a-file-with-a-very-long-name-of-its-own.kml", folders)],
+    );
+    open_bytes(&mut app, "m8", "bad.kml", b"<gpx/>");
+    // One file is read and one waits.
+    let waits = folder("m8").join("wait.pos");
+    app.open(vec![waits, folder("m8").join("behind.kml")]);
+    app.files.poll(&app.ctx);
+    begun.recv().expect("the reading begins");
+    app.view = View::Map;
+    // The panel has its width after the first frames.
+    for _ in 0..3 {
+        placed(&mut app, small, Vec::new());
+    }
+    assert_not_cut(&mut app, small);
+    let wheel = |delta| {
+        vec![
+            egui::Event::PointerMoved(egui::pos2(100.0, 300.0)),
+            egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0.0, delta),
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Wheel,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ]
+    };
+    let window = egui::Rect::from_min_size(Pos2::ZERO, small);
+    let mut seen = std::collections::BTreeSet::new();
+    for step in 0..400 {
+        let texts = placed(
+            &mut app,
+            small,
+            wheel(if step % 4 == 0 { -200.0 } else { 0.0 }),
+        );
+        let inside = texts
+            .into_iter()
+            .filter(|(_, rect, clip)| clip.contains_rect(*rect) && window.contains_rect(*rect));
+        seen.extend(inside.map(|(text, ..)| text));
+        assert_not_cut(&mut app, small);
+    }
+    for wanted in ["10 more folders", "waiting", "Cancel", "Remove", NOTES[0]] {
+        assert!(seen.iter().any(|text| text.contains(wanted)), "{wanted}");
+    }
+    assert!(
+        seen.iter()
+            .any(|text| text.contains("The file is not a KML file."))
+    );
+    go.send(()).expect("the reader waits");
+}
+
+#[test]
+fn the_tracks_past_twenty_are_drawn_with_their_one_box() {
+    let track = |i: usize| {
+        let lat = 47.3995 + i as f64 * 0.000_02;
+        format!(
+            "<Placemark><gx:Track xmlns:gx=\"g\"><when>2026-01-01T00:00:00Z</when>\
+             <when>2026-01-01T00:00:01Z</when><gx:coord>8.4995 {lat}</gx:coord>\
+             <gx:coord>8.5005 {lat}</gx:coord></gx:Track></Placemark>"
+        )
+    };
+    let body: String = (0..21).map(track).collect();
+    let mut app = kml_app("r7", &[("a.kml", body)]);
+    shapes(&mut app);
+    let shown = app.layers.kml_shown(&app.files);
+    assert_eq!(shown[0].parts.len(), 21);
+    assert!(window_text(&mut app).contains("Track 20"));
+}
