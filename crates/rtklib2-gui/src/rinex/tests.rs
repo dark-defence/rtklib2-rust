@@ -910,3 +910,73 @@ fn a_part_file_that_cannot_be_synced_leaves_the_old_files() {
     );
     assert_old_files(&folder, &names);
 }
+
+/// Runs the plan and calls `act` once, at the first read of the opening `pass`.
+#[cfg(unix)]
+fn run_acting(
+    plan: &Plan,
+    pass: usize,
+    act: impl Fn() -> io::Result<()> + 'static,
+) -> Result<Made, Failure> {
+    let done = Cell::new(false);
+    let hook: Hook = Rc::new(move |now, _| {
+        if now == pass && !done.replace(true) {
+            act()?;
+        }
+        Ok(())
+    });
+    run_hooked(plan, &Progress::default(), hook)
+}
+
+/// The recording gets the name of an old output while the files are written, and no
+/// link is left at its path.
+#[cfg(unix)]
+#[test]
+fn a_recording_moved_onto_an_old_output_is_kept() {
+    let (folder, plan) = with_old_files("moved-onto");
+    let (from, to) = (folder.file(LOG), folder.file("ubx_20080526.obs"));
+    let target = to.clone();
+    let result = run_acting(&plan, 2, move || fs::rename(&from, &target));
+    assert_eq!(message(result), text::MOVED);
+    assert_eq!(fs::read(&to).expect("recording"), log_bytes());
+    assert_eq!(folder.text("ubx_20080526.nav"), OLD);
+    assert_eq!(folder.text("ubx_20080526.sbs"), OLD);
+    assert_eq!(
+        folder.names(),
+        ["ubx_20080526.nav", "ubx_20080526.obs", "ubx_20080526.sbs"]
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_recording_moved_to_another_folder_stops_every_rename() {
+    let (folder, plan) = with_old_files("moved-away");
+    let away = Temp::new("moved-away-to");
+    let (from, to) = (folder.file(LOG), away.file(LOG));
+    let target = to.clone();
+    let result = run_acting(&plan, 2, move || fs::rename(&from, &target));
+    assert_eq!(message(result), text::MOVED);
+    assert_eq!(fs::read(&to).expect("recording"), log_bytes());
+    for extension in ["obs", "nav", "sbs"] {
+        assert_eq!(folder.text(&format!("ubx_20080526.{extension}")), OLD);
+    }
+    assert_eq!(folder.names().len(), 3, "{:?}", folder.names());
+}
+
+/// An old output that was there at the plan becomes the recording, which a link keeps
+/// at its path: only the look at the file itself sees it.
+#[cfg(unix)]
+#[test]
+fn an_old_output_that_becomes_the_recording_stops_every_rename() {
+    let (folder, plan) = with_old_files("old-becomes");
+    let (path, to) = (folder.file(LOG), folder.file("ubx_20080526.obs"));
+    let (from, target) = (path.clone(), to.clone());
+    let result = run_acting(&plan, 0, move || {
+        fs::rename(&from, &target)?;
+        std::os::unix::fs::symlink(&target, &from)
+    });
+    assert_eq!(message(result), text::in_the_way("ubx_20080526.obs"));
+    assert_eq!(fs::read(&path).expect("recording"), log_bytes());
+    assert_eq!(folder.text("ubx_20080526.nav"), OLD);
+    assert_eq!(folder.names().len(), 4, "{:?}", folder.names());
+}
