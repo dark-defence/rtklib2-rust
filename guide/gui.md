@@ -182,15 +182,20 @@ from such an entry. The program reads one recording at a time and shows a bar wi
 **Cancel** while it does; others wait. Receivers and recordings together are at most
 eight.
 
-The views show the recording at its end. **Configuration** shows no settings for it: a
-recording has no receiver to write to. The time axis of the plots in **Dashboard** and
-**rtklib2** reads **s before the end**. The entry has the rows **Raw** (the position that
+The views show the recording at the moment of the [time bar](#time-bar), and at its end
+while none is picked. **Configuration** shows no settings for it: a recording has no
+receiver to write to. The time axis of the plots in **Dashboard** and **rtklib2** reads
+**s before the shown time**. The entry has the rows **Raw** (the position that
 the receiver reported) and **Processed** (the position that rtklib2 computes when the
 file is read, with weight by signal strength on). A position with no point says **no
 position**. Processed needs raw measurements in the recording. To have them, turn on
 **raw measurements in RAM** before you record. Below the list, the block **Recording**
 shows the first and last time (GPS time), the size, the number of positions, **Make
 RINEX...** and **Close**. Close takes the entry away; the file stays.
+
+To show a moment, the program reads the file again from a place before it, so the file
+must stay as it was. When it was changed or removed, the block **Recording** says so and
+the views keep the last moment; open the file again.
 
 When the time in a file jumps, the program shows the longest stretch and says how many
 epochs it left out. A file without a time of a week cannot be shown; it can still be made
@@ -523,7 +528,8 @@ the moment, or at the beginning when there is none or it is the end. At the end 
 with a live track the map shows the newest data again, else the last epoch stays. A long
 empty time that the slider draws short is jumped over. The slider and the steps work while
 it plays, and it goes on from there. The pointer over a plot does not move the moment
-while it plays; a click does. It pauses when you leave the views **Map** and **Plots**.
+while it plays; a click does. It pauses when you leave the views that hold the bar: **Map**
+and **Plots**, and the views of a selected recording (see below).
 
 In the views **Map** and **Plots** the key Space plays and pauses, and `,` and `.` step to
 the epoch before and after. The keys work while no field, button or menu has the keyboard,
@@ -538,7 +544,16 @@ that has one, in place of the newest point. A track without an epoch of that mom
 the rule of the tab **Difference**, has no large mark. Receivers go on receiving, and when
 a live track is shown, a line at the top says that the map does not show the newest data.
 **Live** goes back to the newest data. The views of a receiver (**Fix and sky**,
-**Signals** and the others) and the satellites always show the newest data.
+**Signals** and the others) and the satellites of a live receiver show the newest data.
+
+While a recording is selected, the bar goes over the epochs of that recording alone, also
+when its rows are off, and it stands under every view of it: **Fix and sky**, **Signals**,
+**Dashboard**, **Device**, **Configuration**, **Messages** and **rtklib2** too. There the
+keys of the bar work as well. These views and the satellites of the map show the recording
+at the moment: the values, counts and states as they were then, and the plots over time up
+to there. A new moment can take a short while, and the views keep the one before until it
+is there. A recording is not live, so **Play** stops at its last epoch. The times are GPS
+time.
 
 | What is shown | What the time bar does |
 | --- | --- |
@@ -546,6 +561,7 @@ a live track is shown, a line at the top says that the map does not show the new
 | You move the slider, step, play or click in a plot or on a mark | That epoch for all, live tracks show the past too |
 | Solution files only, no moment picked | No moment: the slider stands at its end, no large marks |
 | A live receiver and solution files | The slider goes over all of them |
+| A recording is selected | The slider goes from its first epoch to its last one |
 
 ## Plots
 
