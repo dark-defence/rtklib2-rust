@@ -2,6 +2,8 @@
 
 //! Post-processing: solve all epochs of a rover, and of a base, that are in memory.
 
+mod pairs;
+
 use crate::coord::EcefPosition;
 use crate::ephemeris::Navigation;
 use crate::obs::ObsEpoch;
