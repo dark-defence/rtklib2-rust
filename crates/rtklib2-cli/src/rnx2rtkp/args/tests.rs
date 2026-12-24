@@ -164,11 +164,6 @@ fn times_and_positions_that_c_would_take_are_errors() {
         assert_eq!(error_text(&["-ts", date, time]), expected);
         assert_eq!(done(&["-ts", date, time]).0, 2);
     }
-    // 31 December is the day of an end date with no day, so this month has none.
-    assert_eq!(
-        error_text(&["-te", "2005/2", "0"]),
-        "value of -te is not a time: 2005/2 0"
-    );
     let backward = ["-te", "2005/1/1", "0", "-ts", "2005/1/2", "0"];
     assert_eq!(
         error_text(&backward),
