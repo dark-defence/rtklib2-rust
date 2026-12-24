@@ -216,7 +216,8 @@ links, overlays, models and other things that it leaves out, and names them belo
 file. It opens no address that a file names and loads nothing for it. A shape with bad
 coordinates is left out and counted. Coordinates with no blanks between the places are
 read three numbers at a time, as one place each, and the program says so. A track without
-usable times is shown as a line. Some letters of some scripts show as boxes, because the font of the program lacks them.
+usable times is shown as a line. Some letters of some scripts show as boxes, because the
+font of the program lacks them.
 
 A track with a time at every place is drawn as the tracks of a receiver and of a solution
 file are: with a mark and a colour of the program, not the colour of the file. Shape and
@@ -625,15 +626,15 @@ receiver keeps the values:
 
 The list is back on **Until power off** when a write went to the receiver, and when you
 change to another receiver. **Cancel** keeps your choice. The program asks for a
-confirmation before it writes for good and before it changes the receiver type, also
-until power off.
+confirmation before it writes for good, and before it changes a setting of the first card
+or a correction message, also until power off.
 
 **Keep for good...** beside the line of the lost settings writes their values of now as
 **For good** does, after a dialog that lists them. The same button in the details of a
 setting does this for one setting. The messages to this computer are not part of it: the
 program switches them on at each Connect. On a base, a list that holds the receiver type
-or another setting of its card also takes the point or the survey that the card shows, so
-that the receiver does not start as a base without its point.
+or another setting of its card also takes the point or the survey that the receiver uses
+now, so that the receiver does not start as a base without its point.
 
 The menu **Restart and reset** restarts the receiver or deletes the kept settings; each
 entry opens a confirmation dialog. **Back to factory settings...** lists what would be
@@ -669,8 +670,8 @@ For a base you choose where its point comes from:
   receiver holds no point, these fields are empty and each of them needs its number.
 
 **Send corrections on USB** turns on the six messages that a rover needs. A change to
-Base turns them on when all six are off, and the dialog lists them. The corrections go
-out on the USB port only; this program or another one must bring them to the rover.
+Base turns them on when all six are off, and the dialog says so. The corrections go out
+on the USB port only. Another program must bring them to the rover.
 **Corrections for rovers** lists the six messages one by one. A choice between **Measure
 the point** and **Known point** changes only the type of the base: what you set by hand
 stays.
@@ -678,7 +679,10 @@ stays.
 **Write** on a base with **With backup battery** or **For good** also writes the point, or
 the settings of the survey, into each chosen memory that is a base after this write, or
 whose receiver type cannot be read, when it is not known to hold them. A memory that
-stays a rover gets neither. The dialog says when the point or the survey is written.
+stays a rover gets neither, unless you changed a number of them: then it gets all of them,
+so that no memory holds a part of a point. The dialog says when the point or the survey is
+written. When it says that the receiver is a rover after a restart, the point is kept but
+the type of the base is kept until power off only.
 
 A change to Rover sets the time mode off. It also sets **Kind of movement** to general
 use if it was "Not moving". The stored base point stays in the receiver, and a change back

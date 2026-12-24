@@ -1663,7 +1663,7 @@ fn a_preset_sets_only_editable_items() {
 }
 
 #[test]
-fn a_switch_then_write_sends_the_time_mode_bytes_of_the_record() {
+fn a_switch_then_write_sends_the_time_mode_bytes() {
     let (mut model, mut tags) = loaded();
     model.set_mode(0);
     assert!(
