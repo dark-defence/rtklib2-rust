@@ -419,3 +419,107 @@ fn failure(cause: Cause<'_>, note: Option<&Note>, names: &[String; 9]) -> Failur
         Cause::NoMeasurements => text::NO_MEASUREMENTS.to_owned(),
     })
 }
+
+/// How the recording is opened. A test gives its own.
+pub(crate) type Opener<'a> = dyn Fn(&Path) -> io::Result<Box<dyn Read>> + 'a;
+
+/// The recording as the input of the converter: only its first `len` bytes, so a
+/// recording that still grows gives the same bytes in every pass.
+struct Recording<'a> {
+    path: &'a Path,
+    name: &'a str,
+    len: u64,
+    progress: &'a Progress,
+    opener: &'a Opener<'a>,
+    /// The passes that have started.
+    passes: Cell<u64>,
+    note: RefCell<Option<Note>>,
+}
+
+impl Recording<'_> {
+    /// Keeps the first reason.
+    fn note(&self, note: Note) {
+        self.note.borrow_mut().get_or_insert(note);
+    }
+
+    fn noted(&self) -> Option<Note> {
+        self.note.borrow().clone()
+    }
+
+    /// Shows that `done` bytes of all passes are read. It never goes back, and the
+    /// total is left for the end of the run.
+    fn advance(&self, done: u64) {
+        let done = done.min((PASSES * self.len).saturating_sub(1));
+        self.progress
+            .add_done(done.saturating_sub(self.progress.done()));
+    }
+
+    /// The first part of the work is over: the writing reads the last pass.
+    fn scanned(&self) {
+        self.passes.set(PASSES - 1);
+        self.advance((PASSES - 1) * self.len);
+    }
+
+    /// The error that stops the converter after a cancel.
+    fn check_cancel(&self) -> io::Result<()> {
+        if self.progress.is_cancelled() {
+            self.note(Note::Cancelled);
+            return Err(io::Error::other("cancelled"));
+        }
+        Ok(())
+    }
+}
+
+impl ConvertInput for Recording<'_> {
+    fn name(&self) -> &str {
+        self.name
+    }
+
+    fn open(&self) -> io::Result<Box<dyn Read + '_>> {
+        self.check_cancel()?;
+        let pass = self.passes.get();
+        self.passes.set(pass + 1);
+        match (self.opener)(self.path) {
+            Ok(source) => Ok(Box::new(Counted {
+                recording: self,
+                source: source.take(self.len),
+                at: pass.min(PASSES - 1) * self.len,
+            })),
+            Err(error) => {
+                self.note(Note::ReadFailed(words(&error)));
+                Err(error)
+            }
+        }
+    }
+}
+
+/// One pass over the recording.
+struct Counted<'a> {
+    recording: &'a Recording<'a>,
+    source: io::Take<Box<dyn Read>>,
+    /// The bytes of all passes up to here.
+    at: u64,
+}
+
+impl Read for Counted<'_> {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        // The end reads nothing, so it needs no look at the cancel flag.
+        if self.source.limit() == 0 {
+            return Ok(0);
+        }
+        self.recording.check_cancel()?;
+        match self.source.read(buffer) {
+            Ok(count) => {
+                self.at += count as u64;
+                self.recording.advance(self.at);
+                Ok(count)
+            }
+            Err(error) => {
+                if error.kind() != io::ErrorKind::Interrupted {
+                    self.recording.note(Note::ReadFailed(words(&error)));
+                }
+                Err(error)
+            }
+        }
+    }
+}
