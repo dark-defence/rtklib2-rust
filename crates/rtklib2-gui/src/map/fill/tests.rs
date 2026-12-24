@@ -120,3 +120,84 @@ fn a_ring_from_end_to_end_of_a_parallel_fills_no_cap() {
         .collect();
     assert_places(&area(&ring, &[]), &[], &[[0.0, 89.0], [90.0, 80.0]]);
 }
+
+/// The sum of the areas of the trapezoids of flat rings.
+fn covered(rings: &[&[[f64; 2]]]) -> f64 {
+    let rings: Vec<_> = rings.iter().map(|ring| ring.to_vec()).collect();
+    sweep(&rings)
+        .iter()
+        .map(|s| {
+            let width = (s.right[0] - s.left[0] + s.right[1] - s.left[1]) / 2.0;
+            width * (s.y[1] - s.y[0])
+        })
+        .sum()
+}
+
+fn assert_covered(rings: &[&[[f64; 2]]], expected: f64) {
+    let area = covered(rings);
+    assert!((area - expected).abs() < 1e-6, "{area} {expected}");
+}
+
+// 100 x 60 less 20 x 10; two triangles of base 10 and height 5; 30 x 30 less 10 x 10.
+#[test]
+fn a_hole_a_crossing_and_a_walk_to_a_hole_leave_their_parts_empty() {
+    let outer = rectangle(0.0, 0.0, 100.0, 60.0);
+    assert_covered(&[&outer, &rectangle(20.0, 20.0, 40.0, 30.0)], 5_800.0);
+    let bow = [[0.0, 0.0], [10.0, 10.0], [10.0, 0.0], [0.0, 10.0]];
+    assert_covered(&[&bow], 50.0);
+    let walked = [
+        [0.0, 0.0],
+        [30.0, 0.0],
+        [30.0, 30.0],
+        [0.0, 30.0],
+        [0.0, 0.0],
+        [10.0, 10.0],
+        [10.0, 20.0],
+        [20.0, 20.0],
+        [20.0, 10.0],
+        [10.0, 10.0],
+    ];
+    assert_covered(&[&walked], 800.0);
+}
+
+// A star of five points drawn in one line, with radius R: the inner corners lie at
+// r = R cos 72 / cos 36. The outline has the area 5 R r sin 36 and the pentagon in the
+// middle, which is empty, 5/2 r r sin 72.
+#[test]
+fn a_star_has_an_empty_middle() {
+    let radius = 100.0;
+    let star: Vec<_> = (0..5)
+        .map(|i| {
+            let angle = f64::from(90 + 144 * i).to_radians();
+            [radius * angle.cos(), radius * angle.sin()]
+        })
+        .collect();
+    let sin = |degrees: f64| degrees.to_radians().sin();
+    let cos = |degrees: f64| degrees.to_radians().cos();
+    let inner = radius * cos(72.0) / cos(36.0);
+    let expected = 5.0 * radius * inner * sin(36.0) - 2.5 * inner * inner * sin(72.0);
+    assert!((expected - 7_756.767_522).abs() < 1e-5, "{expected}");
+    assert_covered(&[&star], expected);
+}
+
+// A border of no height covers nothing, and the same ring twice crosses twice.
+#[test]
+fn a_flat_ring_and_a_ring_twice_cover_nothing() {
+    assert_covered(&[&[[0.0, 0.0], [10.0, 0.0], [20.0, 0.0]]], 0.0);
+    let ring = [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0]];
+    assert_covered(&[&ring, &ring], 0.0);
+    assert!(sweep(&[]).is_empty());
+}
+
+// 3,000 sides that run nearly across each other have millions of crossings: the sweep
+// ends at its limit of work with nothing.
+#[test]
+fn a_border_with_too_many_crossings_is_not_filled() {
+    let ring: Vec<_> = (0..3_001)
+        .map(|i| {
+            let angle = std::f64::consts::PI * 2.0 * f64::from(i * 1_500 % 3_001) / 3_001.0;
+            [500.0 * angle.cos(), 300.0 * angle.sin()]
+        })
+        .collect();
+    assert!(sweep(&[ring]).is_empty());
+}
