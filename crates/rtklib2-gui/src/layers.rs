@@ -14,7 +14,7 @@ use rtklib2_core::coord::{EcefPosition, ecef_to_geodetic};
 use self::kml_rows::Chosen;
 use crate::compare::horizontal_95;
 use crate::live_spp::{SppModel, SppState};
-use crate::map::shapes::Shapes;
+use crate::map::shapes::{self, Shapes};
 use crate::open::{Files, OpenFile, OpenKml, Row};
 use crate::panels::distance_text;
 use crate::panels::plots::PlotFile;
@@ -1330,6 +1330,11 @@ impl LayerList {
                     name: open.name(),
                     boxes: boxes.clone(),
                     parts: parts.collect(),
+                    tracks: self
+                        .tracks_on(files, number)
+                        .into_iter()
+                        .map(|(track, _)| track)
+                        .collect(),
                 })
             })
             .collect()
@@ -1376,6 +1381,16 @@ pub(crate) struct KmlShown<'a> {
     /// The shapes of the boxes that are on: groups in their order, then tracks without
     /// times.
     pub(crate) parts: Vec<&'a Shapes>,
+    /// The tracks with times whose boxes are on. The map draws them as tracks, and they
+    /// belong to the file in its ring and its dot.
+    pub(crate) tracks: Vec<&'a Track>,
+}
+
+impl KmlShown<'_> {
+    /// Whether all that the file shows is one dot of a place.
+    pub(crate) fn is_one_dot(&self) -> bool {
+        self.tracks.is_empty() && shapes::is_one_dot(&self.parts)
+    }
 }
 
 /// The heading of the list with the button that opens files, and below it what is said

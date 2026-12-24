@@ -1013,7 +1013,7 @@ impl MapView {
                 .flat_map(|(file, name)| {
                     // A file that shows as a ring has no names of places. A file that is
                     // one dot never does: its dot carries a name.
-                    let one_dot = shapes::is_one_dot(&file.parts);
+                    let one_dot = file.is_one_dot();
                     let ball = ball_of(kml_points(std::slice::from_ref(file)));
                     let named = one_dot || small_ball(projection, ball).is_none();
                     let unnamed = one_dot.then_some(name);
@@ -1222,8 +1222,12 @@ impl Layer {
         taken: &mut Vec<egui::Rect>,
     ) -> Vec<egui::Shape> {
         let mut shapes = Vec::new();
-        // The mark of the selected receiver is drawn below.
-        let tracks_of_others = tracks.shown.iter().filter(|one| !one.selected);
+        // The mark of the selected receiver is drawn below. A track of a KML file is
+        // part of the dot of its file.
+        let tracks_of_others = tracks
+            .shown
+            .iter()
+            .filter(|one| !one.selected && !matches!(one.track.origin(), TrackOrigin::Part { .. }));
         let others = tracks_of_others.filter_map(|one| ball_around(std::iter::once(one)));
         let kml = tracks.kml.iter();
         let kml = kml.filter_map(|one| ball_of(kml_points(std::slice::from_ref(one))));
@@ -1425,10 +1429,13 @@ fn track_points<'a>(
     blocks.flat_map(|block| block.corners())
 }
 
-/// The corners around the shapes of the KML files.
+/// The corners around the shapes and the tracks of the KML files.
 fn kml_points<'a>(files: &'a [KmlShown<'a>]) -> impl Iterator<Item = [f64; 3]> + 'a {
     let parts = files.iter().flat_map(|file| &file.parts);
-    parts.filter_map(|shapes| Shapes::corners(shapes)).flatten()
+    let shapes = parts.filter_map(|shapes| Shapes::corners(shapes));
+    let tracks = files.iter().flat_map(|file| &file.tracks);
+    let blocks = tracks.flat_map(|track| track.blocks().map(|block| block.corners()));
+    shapes.chain(blocks).flatten()
 }
 
 /// The ball around the box of `points`; `None` without a point.
@@ -1571,10 +1578,7 @@ fn names(
         let middle = small(projection, std::iter::once(file)).flatten();
         rings.extend(middle.map(|at| (at, file.name.to_owned())));
     }
-    let ringed = tracks
-        .kml
-        .iter()
-        .filter(|one| !shapes::is_one_dot(&one.parts));
+    let ringed = tracks.kml.iter().filter(|one| !one.is_one_dot());
     for file in ringed {
         let ball = ball_of(kml_points(std::slice::from_ref(file)));
         let middle = small_ball(projection, ball).flatten();
