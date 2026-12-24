@@ -54,10 +54,10 @@ pub(crate) fn default_file_name(time: Time) -> String {
     )
 }
 
-/// The file name `plain` with the name of the receiver behind its stem. `receiver` is
-/// its name and its number; `None` leaves the name as it is. Letters and digits of
-/// ASCII, `-` and `_` of the name stay, each other character becomes `_`; when nothing
-/// but `_` is left, the number stands for the name.
+/// The file name `plain` with the name of the receiver behind its stem.
+/// `receiver` is its name and its number; `None` leaves the name as it is. Letters
+/// and digits of ASCII, `-` and `_` of the name stay, each other character becomes
+/// `_`; when nothing but `_` is left, the number stands for the name.
 pub(crate) fn named_for(plain: &str, receiver: Option<(&str, usize)>) -> String {
     let Some((name, number)) = receiver else {
         return plain.to_owned();

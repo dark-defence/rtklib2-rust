@@ -174,9 +174,9 @@ impl ConnectionPanel {
 
     /// Puts the fields of the receiver `id` in the panel and keeps those that it had.
     /// A receiver that the panel has not seen gets the first free u-blox port.
-    /// `all`: the receivers of the list; the fields of others go. `receiver`: the name
-    /// and number of the receiver `id`, which the default file name takes; `None`
-    /// with one receiver.
+    /// `all`: the receivers of the list; the fields of others go.
+    /// `receiver`: the name and number of the receiver `id`, which the default file
+    /// name takes; `None` with one receiver.
     pub(crate) fn look_at(
         &mut self,
         id: ReceiverId,

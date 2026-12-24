@@ -547,9 +547,9 @@ impl Receivers {
 }
 
 impl Drop for Receivers {
-    /// Asks every connection to end before the first one is joined, so that the times
-    /// that they need do not add up. The entries join their threads as they are dropped;
-    /// each thread closes its recording and its port.
+    /// Asks every connection to end before the first one is joined, so that their
+    /// times do not add up. The entries join their threads as they are dropped; each
+    /// thread closes its recording and its port.
     fn drop(&mut self) {
         for one in &mut self.list {
             one.send(Command::Disconnect);

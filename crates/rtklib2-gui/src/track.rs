@@ -468,9 +468,9 @@ impl Track {
         self.points.count(kind)
     }
 
-    /// Grows with each point and when old points leave, so that a reader knows that the
-    /// track changed.
-    /// Compare it only between two looks at a track with the same [`Self::id`].
+    /// Grows with each point and when old points leave, so that a reader knows that
+    /// the track changed. Compare it only between two looks at a track with the same
+    /// [`Self::id`].
     pub(crate) fn revision(&self) -> u64 {
         self.revision
     }
