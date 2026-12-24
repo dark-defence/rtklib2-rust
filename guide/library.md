@@ -636,6 +636,12 @@ at 0 for them.
 - The new module `rtklib2::antenna` corrects ranges for a receiver antenna, and the new
   module `rtklib2::antex` reads antenna calibration files (ANTEX and NGS). The engines do
   not use them.
+- `AntennaFile::find` gives the entry of an antenna type and radome, and
+  `set_up_antenna` gives the antenna of one receiver from a name, a delta, the header of
+  the observation file and an antenna file. The name `*` takes the type and the delta of
+  the header. When no entry fits there is only the delta, and `matched` is `None`. An
+  entry of another antenna type is never taken (see
+  [fixed C defects](fixed-c-defects.md), KD-AN1).
 - `RinexObs` has the new public field `station` (`ObsStation`: antenna type and antenna
   delta of the header, marker name and approximate position) and the new field `marks`
   (the times of epoch flag 5). A comparison of two `RinexObs` with `==` compares them too.

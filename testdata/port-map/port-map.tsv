@@ -283,7 +283,7 @@ src/postpos.c	810	avepos	Post-processing (rnx2rtkp)	Done	crates/rtklib2-core/src
 src/postpos.c	852	antpos	Post-processing (rnx2rtkp)	Partly	crates/rtklib2-stream/src/post_files.rs::run_to_files	crates/rtklib2-stream/tests/post_files.rs::the_base_position_comes_from_the_header_a_station_file_or_the_mean	base position done; missing: rover position for the mode fixed, antenna offset of the header	
 src/postpos.c	896	openses	Post-processing (rnx2rtkp)	Partly	crates/rtklib2-formats/src/antex.rs::read_antenna_file		the caller reads the receiver antenna file and gives it to the run; missing: satellite antennas, geoid; no test checks it against C: the opening of these files	
 src/postpos.c	924	closeses	Post-processing (rnx2rtkp)	Out			replaced by Rust means: files close when their value is dropped	
-src/postpos.c	943	setpcv	Precise products and antennas	New				
+src/postpos.c	943	setpcv	Precise products and antennas	Partly	crates/rtklib2-formats/src/antex/setup.rs::set_up_antenna	crates/rtklib2-formats/tests/antenna_search.rs::names_and_deltas_agree_with_the_header_of_the_c_program	no test checks it against C: the delta of the header for the name star; missing: satellite antennas, use in the engine	
 src/postpos.c	987	readotl	Earth models, geoid, datums	New				
 src/postpos.c	996	outhead	Post-processing (rnx2rtkp)	Done	crates/rtklib2-stream/src/post_files.rs::run_to_files	crates/rtklib2-stream/tests/post_files.rs::a_run_with_a_step_and_a_span_gives_the_files_of_c		
 src/postpos.c	1019	openfile	Post-processing (rnx2rtkp)	Out			replaced by Rust means: files close when their value is dropped	
@@ -1229,7 +1229,7 @@ src/rtkcmn.c	2474	addpcv	Precise products and antennas	Out			replaced by Rust me
 src/rtkcmn.c	2490	readngspcv	Precise products and antennas	Partly	crates/rtklib2-formats/src/antex/ngs.rs::read_ngs		no test checks it against C: the NGS reader; missing: use in the engine	
 src/rtkcmn.c	2537	readantex	Precise products and antennas	Partly	crates/rtklib2-formats/src/antex.rs::read_antex	crates/rtklib2-formats/tests/antenna_reference.rs::range_corrections_agree_with_the_c_program	missing: satellite antennas, use in the engine	
 src/rtkcmn.c	2617	readpcv	Precise products and antennas	Partly	crates/rtklib2-formats/src/antex.rs::read_antenna_file	crates/rtklib2-formats/tests/antenna_reference.rs::range_corrections_agree_with_the_c_program	missing: satellite antennas, use in the engine	yes
-src/rtkcmn.c	2649	searchpcv	Precise products and antennas	New				yes
+src/rtkcmn.c	2649	searchpcv	Precise products and antennas	Partly	crates/rtklib2-formats/src/antex/setup.rs::find	crates/rtklib2-formats/tests/antenna_search.rs::names_and_deltas_agree_with_the_header_of_the_c_program	missing: satellite antennas	yes
 src/rtkcmn.c	2699	readpos	Post-processing (rnx2rtkp)	Out			dead code in C: no function calls it	yes
 src/rtkcmn.c	2730	readblqrecord	Earth models, geoid, datums	New				
 src/rtkcmn.c	2756	readblq	Earth models, geoid, datums	New				yes

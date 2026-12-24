@@ -221,7 +221,7 @@ Table counts public C API of RTKLIB-EX v2.5.1 (commit 62d4677): 295 of 334 funct
 `src/rtklib.h`. Left out 39: Rust or its standard library replaces them, or they are
 dead code or stubs in C. All 1729 C functions: `testdata/port-map/port-map.tsv`.
 
-🟩🟩🟩🟨🟨⬜⬜⬜⬜⬜ 94 ported, 62 partly, 139 not yet.
+🟩🟩🟩🟨🟨⬜⬜⬜⬜⬜ 94 ported, 63 partly, 138 not yet.
 
 <details>
 <summary>Table by area</summary>
@@ -230,7 +230,7 @@ dead code or stubs in C. All 1729 C functions: `testdata/port-map/port-map.tsv`.
 
 | Area | Status | ported | partly | not yet | total |
 |:---|:---|---:|---:|---:|---:|
-| **All** | 🟩🟩🟩🟨🟨⬜⬜⬜⬜⬜ | 94 | 62 | 139 | 295 |
+| **All** | 🟩🟩🟩🟨🟨⬜⬜⬜⬜⬜ | 94 | 63 | 138 | 295 |
 | Atmosphere models | 🟩🟩🟩🟩🟩🟩🟩🟩⬜⬜ | 4 | 0 | 1 | 5 |
 | Broadcast orbits, almanac, TLE | 🟩🟩🟩🟩🟨🟨🟨⬜⬜⬜ | 4 | 4 | 4 | 12 |
 | Common utilities | 🟩🟩🟩🟨🟨⬜⬜⬜⬜⬜ | 13 | 8 | 22 | 43 |
@@ -239,7 +239,7 @@ dead code or stubs in C. All 1729 C functions: `testdata/port-map/port-map.tsv`.
 | Option files | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 | 9 | 0 | 0 | 9 |
 | PPP | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 3 | 3 |
 | Post-processing (rnx2rtkp) | 🟩🟩🟩🟩🟩🟩🟩🟩⬜⬜ | 3 | 0 | 1 | 4 |
-| Precise products and antennas | 🟨⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 2 | 13 | 15 |
+| Precise products and antennas | 🟨🟨⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 3 | 12 | 15 |
 | RINEX reading | 🟨🟨🟨🟨⬜⬜⬜⬜⬜⬜ | 0 | 2 | 3 | 5 |
 | RINEX writing, convbin | 🟩🟩🟩🟩🟨🟨🟨🟨🟨🟨 | 5 | 7 | 0 | 12 |
 | RTCM 2 | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 3 | 3 |
@@ -273,7 +273,7 @@ have a counted function. Squares split by largest remainder; status above 0 gets
 square at least. A test makes table and this text from the data file.
 
 Whole data file: 1729 C function definitions in 69 files, 30 areas: `Done` 363, `Partly`
-232, `Planned` 90, `New` 790, `Out` 254.
+234, `Planned` 90, `New` 788, `Out` 254.
 
 - Ported (94, `Done` in data file): Rust code in a library crate does the work of the C
   function. Named test (column `check`) checks result against output of C program built
@@ -281,9 +281,9 @@ Whole data file: 1729 C function definitions in 69 files, 30 areas: `Done` 363, 
   receiver logs not in repo; their names start with `local_`. Port differs from C on
   purpose in a case its checks do not have, or inside stated tolerance of a check;
   rustdoc in the file of the Rust item (column `rust`) names the known difference.
-- Partly ported (62, `Partly`): Rust code does part of the work, or all of it without
+- Partly ported (63, `Partly`): Rust code does part of the work, or all of it without
   named check. Column `note`: what is missing.
-- Not ported yet (139, `Planned`, `New` or `Out`): data file does not count the work as
+- Not ported yet (138, `Planned`, `New` or `Out`): data file does not count the work as
   ported. Rust code for a part can exist without check; column `note` says so where
   known. Its `Out` rows (16) wait for a decision whether the port needs them.
 - Left out (39, `Out`): port needs no Rust function of its own. Column `note` starts

@@ -30,7 +30,7 @@ holds the label, or the source file of a private module, or the program. The tex
 row is complete on its own. Unless a row says so, it makes no claim that the case
 happens in real data. A row says when a stored run of the tests reaches the case.
 
-Areas of this page, in order: Time and coordinates (1); Navigation data (2); RTK (20);
+Areas of this page, in order: Time and coordinates (1); Navigation data (2); RTK (21);
 Post-processing (3); Solution and text formats (19); Option files (6); RINEX (11);
 RTCM 3 (17); UBX (11); Converter (5); Streams and stream server (9); NTRIP (5);
 Programs (8).
@@ -390,6 +390,25 @@ Programs (8).
 - rtklib2 does: The factor stays a 64-bit float.
 - Effect: A factor inside the range gives the same bits. This page does not claim that
   real data reaches a factor outside it.
+
+### KD-AN1
+
+- Kind: a value computed from the wrong input.
+- Defined in: `rtklib2_formats::antex` (file `crates/rtklib2-formats/src/antex.rs`).
+- C place: `src/rtkcmn.c`: function `searchpcv`, lines 2649-2689.
+- C does: Takes the first entry whose text holds the words of the name, so another antenna
+  type or another radome can win, also when the file holds the right entry. With no such
+  entry it takes the first one that starts with the type. It also finds a satellite type
+  such as `BLOCK IIA`.
+- rtklib2 does: Compares the antenna type and the radome as whole words, the type and the
+  radome first, then the same type with another radome. A blank radome counts as `NONE`.
+  It never takes another type, and it searches receiver antennas only. With no entry
+  there is no correction, and the caller sees it.
+- Effect: With the IGS file `igs14.atx`, 1 of 382 names (`STXS900 NONE`) got the entry of
+  `STXS900A`, with offsets up to 4 mm off. With the NGS file `ngs_abs.pcv` the types
+  `LEIAT504`, `ASH700936E` and `NOV702` are affected: `LEIAT504` and `ASH700936E` names
+  get their own entry (offsets differ by up to 4 mm), and `NOV702 NONE`, which is not in
+  the file, gets no correction.
 
 ### KD-AN2
 
