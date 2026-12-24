@@ -831,3 +831,119 @@ fn w15_no_text_of_the_program_tells_where_a_satellite_is() {
         }
     }
 }
+
+/// The names of the cities of the built-in map that are drawn.
+fn city_names(app: &App, shapes: &[Shape]) -> Vec<String> {
+    let map = app.map.rect().expect("a map");
+    let world = world::built_in().expect("the built-in map");
+    let known: Vec<&str> = world.cities.iter().map(|city| city.name.as_str()).collect();
+    let on_map = texts(shapes).into_iter();
+    let on_map = on_map.filter(|(_, rect)| map.contains(rect.center()));
+    let names = on_map.map(|(text, _)| text);
+    names
+        .filter(|text| known.contains(&text.as_str()))
+        .collect()
+}
+
+/// The fills of the circles of the frame.
+fn fills(shapes: &[Shape]) -> Vec<Color32> {
+    let mut all = Vec::new();
+    flat(shapes, &mut all);
+    let fills = all.into_iter().filter_map(|shape| match shape {
+        Shape::Circle(circle) => Some(circle.fill),
+        _ => None,
+    });
+    fills.collect()
+}
+
+/// The window of [`HIGH`] after **Go to receiver** and **Whole Earth**.
+fn high_and_whole(app: &mut App) -> Vec<Shape> {
+    press(app, HIGH, "Go to receiver");
+    press(app, HIGH, "Whole Earth");
+    drawn(app, HIGH)
+}
+
+#[test]
+fn w16_a_high_window_says_that_the_satellites_are_beside_the_view() {
+    let mut app = bench(true);
+    app.ground.base = Base::World;
+    let shapes = high_and_whole(&mut app);
+    let eye = distance(projection(&app).eye(), [0.0; 3]);
+    assert!((34e6..43e6).contains(&eye), "w16 eye {eye}");
+    assert!(marks(&app, &shapes).is_empty(), "w16 marks");
+    let text = words(&shapes);
+    for part in [
+        orbits::OUTSIDE_TEXT,
+        "used in position",
+        "33 satellites seen, 20 used",
+    ] {
+        assert!(text.contains(part), "w16 {part}: {text}");
+    }
+    let map = app.map.rect().expect("a map");
+    for key in stored_keys() {
+        let label = satellite_of(key).to_string();
+        let id = texts(&shapes)
+            .into_iter()
+            .any(|(t, r)| t == label && map.contains(r.center()));
+        assert!(!id, "w16 id {label}");
+    }
+    let found = lines(&shapes);
+    assert_eq!(found.len(), 24, "w16 lines");
+    for line in &found {
+        assert!(!map.contains(line.1), "w16 {line:?}");
+    }
+    let day_orbit = stored_keys()
+        .into_iter()
+        .filter(|&key| mean_radius(key) == Some(42_164_000.0));
+    assert_eq!(day_orbit.count(), 9, "w16 day orbits");
+    // With the box off the same view has city names; with the layer it has none.
+    app.satellites.shown = false;
+    let without = drawn(&mut app, HIGH);
+    let cities = city_names(&app, &without);
+    assert!(!cities.is_empty(), "w16 the view has cities");
+    let found: Vec<&String> = cities
+        .iter()
+        .filter(|c| text.contains(c.as_str()))
+        .collect();
+    assert!(found.is_empty(), "w16 cities {found:?}");
+}
+
+#[test]
+fn w17_the_button_shows_them_all_in_a_high_window() {
+    let mut app = bench(true);
+    high_and_whole(&mut app);
+    press(&mut app, HIGH, "Satellites");
+    let shapes = drawn(&mut app, HIGH);
+    assert_eq!(marks(&app, &shapes).len(), 33, "w17");
+    let text = words(&shapes);
+    assert!(!text.contains("Satellites are"), "w17 {text}");
+}
+
+#[test]
+fn w18_without_a_drawn_layer_the_map_is_as_before() {
+    let places = [("london.pos", 51.5, -0.1), ("cairo.pos", 30.0, 31.2)];
+    let mut shown = Vec::new();
+    for layer in [true, false] {
+        let mut app = App::offline();
+        app.view = View::Map;
+        app.ground.base = Base::World;
+        app.satellites.shown = layer;
+        open_places(&mut app, "satellites", &places);
+        press(&mut app, HIGH, "Whole Earth");
+        let shapes = drawn(&mut app, HIGH);
+        assert!(!city_names(&app, &shapes).is_empty(), "w18 cities");
+        shown.push((words(&shapes), fills(&shapes)));
+    }
+    assert_eq!(shown[0], shown[1], "w18 no receiver");
+    // A receiver with the box off: the same as above, but its own row.
+    let mut app = bench(true);
+    app.ground.base = Base::World;
+    app.satellites.shown = false;
+    let shapes = high_and_whole(&mut app);
+    assert!(marks(&app, &shapes).is_empty(), "w18");
+    assert!(lines(&shapes).is_empty(), "w18");
+    let text = words(&shapes) + &all_words(&mut app);
+    for part in ["Satellites are", "satellites seen", "used in position"] {
+        assert!(!text.contains(part), "w18 {part}");
+    }
+}
