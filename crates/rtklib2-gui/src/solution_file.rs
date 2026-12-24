@@ -6,7 +6,7 @@ use std::cell::Cell;
 use std::cmp::Ordering;
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, Read};
-use std::path::Path;
+use std::path::{Component, Path};
 use std::sync::Arc;
 
 use rtklib2_core::coord::{EcefPosition, Geodetic, geodetic_to_ecef};
@@ -46,6 +46,9 @@ pub(crate) const NO_POSITION_MARK: &[u8] = b"Q=0, Time mark is not valid";
 
 /// The blanks and line end bytes that may follow [`NO_POSITION_MARK`].
 const MARK_BLANKS_MAX: usize = 8;
+
+/// The name of a row for a path that has none.
+const NO_NAME: &str = "(no name)";
 
 /// The text for a file whose lines that were not read are all such time marks.
 const MARKS_ONLY_TEXT: &str = "The file holds time marks with no position, and no solution.";
@@ -413,11 +416,17 @@ impl<R: Read> Read for Counting<'_, R> {
     }
 }
 
-/// The name of the file at `path`, without its folder; empty for a path with no name.
+/// The name of the file at `path`, without its folder. A path that ends in `.` or `..`
+/// gives that part, and one with no part to show gives [`NO_NAME`].
 pub(crate) fn file_name(path: &Path) -> String {
-    path.file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_default()
+    let last = path.file_name().or(match path.components().next_back() {
+        Some(part @ (Component::CurDir | Component::ParentDir)) => Some(part.as_os_str()),
+        _ => None,
+    });
+    last.map_or_else(
+        || NO_NAME.to_owned(),
+        |name| name.to_string_lossy().into_owned(),
+    )
 }
 
 /// Reads the `.pos` file at `path`. The path goes into no text of the result.
