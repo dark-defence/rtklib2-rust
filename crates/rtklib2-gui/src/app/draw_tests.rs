@@ -40,7 +40,7 @@ use crate::session::{ResetKind, StreamStats, TagIssuer};
 use crate::track::{SolutionKind, TrackPoint};
 use rtklib2_formats::ubx::cfg::{KeyId, RawValue, keys};
 
-mod names;
+pub(super) mod names;
 mod positions;
 
 /// The size of the made-up screen in points.

@@ -14,7 +14,7 @@ fn map_over(lat: f64, lon: f64, width_m: f64) -> App {
 
 /// Opens one made-up solution file of one point for each name, latitude and longitude
 /// (deg).
-fn open_places(app: &mut App, case: &str, places: &[(&str, f64, f64)]) {
+pub(in crate::app) fn open_places(app: &mut App, case: &str, places: &[(&str, f64, f64)]) {
     let folder = std::env::temp_dir().join(format!("rtklib2-names-{case}-{}", std::process::id()));
     std::fs::create_dir_all(&folder).expect("make the folder");
     let paths = places.iter().map(|&(name, lat, lon)| {
@@ -201,6 +201,30 @@ fn m4_the_name_and_the_state_show_at_every_width() {
             }
         }
     }
+}
+
+// Three rings 40 points apart in a row: the name of the middle one has no room beside it,
+// so it moves and a line leads to it from its ring.
+#[test]
+fn a_moved_name_has_a_line_from_its_point() {
+    let mut app = map_over(0.0, 0.0, 2_000_000.0);
+    app.view = View::Map;
+    map_frame(&mut app, Vec::new());
+    let apart = 40.0 * map_projection(&app).metres_per_point() / 111_319.49;
+    let places = [
+        ("m.pos", 0.0, 0.0),
+        ("l.pos", 0.0, -apart),
+        ("r.pos", 0.0, apart),
+    ];
+    open_places(&mut app, "moved", &places);
+    let middle = map_projection(&app).rect().center();
+    let shapes = map_shapes(&mut app);
+    assert_eq!(rings(&mut app), 3);
+    let leads = |shape: &egui::Shape| {
+        matches!(shape, egui::Shape::LineSegment { points, .. }
+            if points[0].distance(middle) < 1.0 && (points[1].y - points[0].y).abs() > 1.0)
+    };
+    assert_eq!(shapes.iter().filter(|shape| leads(shape)).count(), 1);
 }
 
 /// How often one frame of `app` draws the text `wanted`.
