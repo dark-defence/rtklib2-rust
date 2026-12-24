@@ -3,27 +3,27 @@
 //!
 //! Source of the expected values: the stored C output under `testdata/reference/` (`.pos` files,
 //! status files and trace extracts; the folder `stable` has the files of the C program with one
-//! changed function, where they differ), described in `testdata/reference/commands.txt`, sections 13
-//! to 15, and the counts of those files, counted by hand; for the other tests, the property that
-//! the doc of the test names. A test here is a rule (an assert) or information (a print); the
-//! comment of each test says which. The end-to-end tests of the engine compare the `.pos` files
-//! of the runs of `commands.txt`, section 14, for all their epochs. The
-//! message of the assert in the test of the status views starts with the id `T1`; search the id
-//! in this file to find the check.
+//! changed function, where they differ), described in `testdata/reference/commands.txt`,
+//! sections 13 to 15, and the counts of those files, counted by hand; for the other tests, the
+//! property that the doc of the test names. A test here is a rule (an assert) or information (a
+//! print); the comment of each test says which. The end-to-end tests of the engine compare the
+//! `.pos` files of the runs of `commands.txt`, section 14, for all their epochs. The message of
+//! the assert in the test of the status views starts with the id `T1`; search the id in this
+//! file to find the check.
 //!
 //! Rule RT: on macOS on ARM64 (`common::STORED_OUTPUT_HOST`, the host of the stored C output) in
-//! a build without debug assertions (`cargo test --release`), every solution line that the engine
-//! gives for the 18 runs that no known difference reaches must be the whole text of the line of
-//! the stored `.pos` file (`check_whole_c_text`, `WHOLE_C_TEXT_RULE`). So there the values of
-//! the `.pos` columns that a doc below calls information are held too, through the text. Two
-//! runs are not
-//! held to the text (`KNOWN_DIFFERENCE_RUNS`): `multi_dop`, where known difference KD-RK8 of
-//! the module documentation of `rtklib2_core::rtk` changes digits of its deviations, and
-//! `gps_iflc`, where known differences KD-RK11 and KD-RK16 of the same documentation change
-//! the weights of the rows and the bias variances, and so every line. Rule RT does not hold,
-//! for example, the event counts, the fields of the status files and of the trace extracts that
-//! a doc below calls information, or the number of lines where the `f64` age text differs. In a
-//! debug build and on another target the number of lines with the whole C text is only printed.
+//! a build without debug assertions (`cargo test --release`), every solution line that the
+//! engine gives for the 18 runs that no known difference reaches must be the whole text of the
+//! line of the stored `.pos` file (`check_whole_c_text`, `WHOLE_C_TEXT_RULE`). So there the
+//! values of the `.pos` columns that a doc below calls information are held too, through the
+//! text. Two runs are not held to the text (`KNOWN_DIFFERENCE_RUNS`): `multi_dop`, where known
+//! difference KD-RK8 of the module documentation of `rtklib2_core::rtk` changes digits of its
+//! deviations, and `gps_iflc`, where known differences KD-RK11 and KD-RK16 of the same
+//! documentation change the weights of the rows and the bias variances, and so every line. Rule
+//! RT does not hold, for example, the event counts, the fields of the status files and of the
+//! trace extracts that a doc below calls information, or the number of lines where the `f64` age
+//! text differs. In a debug build and on another target the number of lines with the whole C
+//! text is only printed.
 
 mod common;
 
@@ -465,11 +465,11 @@ fn rtk_gps_static_agrees_with_the_c_program() {
     check_pair_run("gps_static");
 }
 
-/// The run `gps_l1` (kinematic, no dynamics, frequency `l1` (one frequency)): 115 `Ok` epochs (all
-/// Q2) and 5 `Err` epochs of C; 1 outage reset. The rules and the information are those of
-/// [`check_pair_run`]. Source: the
-/// stored `rtk_gps_l1.pos` (115 lines, all Q2), its trace extract (5 "point pos error", 1 outage
-/// line) and its option file (`commands.txt`, section 14).
+/// The run `gps_l1` (kinematic, no dynamics, frequency `l1` (one frequency)): 115 `Ok` epochs
+/// (all Q2) and 5 `Err` epochs of C; 1 outage reset. The rules and the information are those of
+/// [`check_pair_run`]. Source: the stored `rtk_gps_l1.pos` (115 lines, all Q2), its trace
+/// extract (5 "point pos error", 1 outage line) and its option file (`commands.txt`, section
+/// 14).
 #[test]
 fn rtk_gps_l1_agrees_with_the_c_program() {
     check_pair_run("gps_l1");
@@ -477,10 +477,9 @@ fn rtk_gps_l1_agrees_with_the_c_program() {
 
 /// The run `gps_age` (kinematic, no dynamics, `pos2-maxage` 0.005, `out-outsingle` on): 115 `Ok`
 /// epochs (73 Q2 and 42 Q5, the single point solution of C after the age error of C) and 5 `Err`
-/// epochs of C. The rules and the information are those of [`check_pair_run`].
-/// Source: the stored `rtk_gps_age.pos` (115
-/// lines), its trace extract (42 messages "age of differential error", 5 "point pos error") and
-/// its option file (`commands.txt`, section 14).
+/// epochs of C. The rules and the information are those of [`check_pair_run`]. Source: the
+/// stored `rtk_gps_age.pos` (115 lines), its trace extract (42 messages "age of differential
+/// error", 5 "point pos error") and its option file (`commands.txt`, section 14).
 #[test]
 fn rtk_gps_age_agrees_with_the_c_program() {
     check_pair_run("gps_age");
@@ -488,9 +487,8 @@ fn rtk_gps_age_agrees_with_the_c_program() {
 
 /// The run `gps_outage` (kinematic, no dynamics, `pos2-aroutcnt` 2): 115 `Ok` epochs (Q2) and 5
 /// `Err` epochs of C; 2 outage resets. The rules and the information are those of
-/// [`check_pair_run`]. Source:
-/// the stored `rtk_gps_outage.pos` (115 lines), its trace extract (5 "point pos error", 2 outage
-/// lines) and its option file (`commands.txt`, section 14).
+/// [`check_pair_run`]. Source: the stored `rtk_gps_outage.pos` (115 lines), its trace extract (5
+/// "point pos error", 2 outage lines) and its option file (`commands.txt`, section 14).
 #[test]
 fn rtk_gps_outage_agrees_with_the_c_program() {
     check_pair_run("gps_outage");
@@ -498,9 +496,9 @@ fn rtk_gps_outage_agrees_with_the_c_program() {
 
 /// The run `gps_reject` (kinematic, no dynamics, `pos2-rejphase` 0.02, `pos2-rejcode` 2): 115
 /// `Ok` epochs (37 Q2 and 78 Q4) and 5 `Err` epochs of C. The rules and the information are
-/// those of [`check_pair_run`]. Source: the
-/// stored `rtk_gps_reject.pos` (115 lines), its trace extract (1751 "outlier rejected" and 160
-/// "large residual" messages) and its option file (`commands.txt`, section 14).
+/// those of [`check_pair_run`]. Source: the stored `rtk_gps_reject.pos` (115 lines), its trace
+/// extract (1751 "outlier rejected" and 160 "large residual" messages) and its option file
+/// (`commands.txt`, section 14).
 #[test]
 fn rtk_gps_reject_agrees_with_the_c_program() {
     check_pair_run("gps_reject");
@@ -508,9 +506,8 @@ fn rtk_gps_reject_agrees_with_the_c_program() {
 
 /// The run `gps_gf` (kinematic, no dynamics, `pos2-slipthres` 0.01): 115 `Ok` epochs (Q2) and 5
 /// `Err` epochs of C; 28 geometry-free slips. The rules and the information are those of
-/// [`check_pair_run`]. Source:
-/// the stored `rtk_gps_gf.pos` (115 lines), its trace extract (28 "GF jump" messages, 5 "point
-/// pos error") and its option file (`commands.txt`, section 14).
+/// [`check_pair_run`]. Source: the stored `rtk_gps_gf.pos` (115 lines), its trace extract (28
+/// "GF jump" messages, 5 "point pos error") and its option file (`commands.txt`, section 14).
 #[test]
 fn rtk_gps_gf_agrees_with_the_c_program() {
     check_pair_run("gps_gf");
@@ -518,9 +515,8 @@ fn rtk_gps_gf_agrees_with_the_c_program() {
 
 /// The run `gps_mask` (kinematic, no dynamics, `pos1-elmask` 30): 92 `Ok` epochs (Q2) and 28
 /// `Err` epochs of C (all "gdop error"). The rules and the information are those of
-/// [`check_pair_run`]. Source:
-/// the stored `rtk_gps_mask.pos` (92 lines), its trace extract (28 "point pos error", all "gdop
-/// error") and its option file (`commands.txt`, section 14).
+/// [`check_pair_run`]. Source: the stored `rtk_gps_mask.pos` (92 lines), its trace extract (28
+/// "point pos error", all "gdop error") and its option file (`commands.txt`, section 14).
 #[test]
 fn rtk_gps_mask_agrees_with_the_c_program() {
     check_pair_run("gps_mask");
@@ -623,12 +619,12 @@ fn rtk_multi_kin_agrees_with_the_c_program() {
     check_pair_run("multi_kin");
 }
 
-/// The run `multi_static` (static mode with dynamics on, the five systems, STR1 as rover and STR2
-/// as base): 120 `Ok` epochs (Q2); its trace extract has no `3 sat=` line (filter A, the
+/// The run `multi_static` (static mode with dynamics on, the five systems, STR1 as rover and
+/// STR2 as base): 120 `Ok` epochs (Q2); its trace extract has no `3 sat=` line (filter A, the
 /// `Filter:` line of `rtk_multi_static` in `commands.txt`): 3 large residuals, 21 outage resets,
 /// 4 geometry-free slips and 9 loss-of-lock slips. The rules and the information are those of
-/// [`check_pair_run`]. Source: the stored `rtk_multi_static.pos` (120 lines, all Q2), its trace extract and its
-/// option file (`commands.txt`, section 14).
+/// [`check_pair_run`]. Source: the stored `rtk_multi_static.pos` (120 lines, all Q2), its trace
+/// extract and its option file (`commands.txt`, section 14).
 #[test]
 fn rtk_multi_static_agrees_with_the_c_program() {
     check_pair_run("multi_static");
@@ -830,8 +826,8 @@ const STATUS_RUNS: [(&str, usize, usize, usize, usize); 19] = [
 /// `gps_reject` has 78 `Dgps` solutions and 764 `$SAT` entries with a reject count of 2 or more.
 /// The field "$SAT variance" is a rule for the eighteen runs other than `gps_iflc`, within
 /// `STAT_VARIANCE_BOUND` (one print step of `%.6f`; `multi_static` has
-/// `MULTI_STATIC_BIAS_VARIANCE_BOUND`); every other field is a rule for all
-/// nineteen runs, except the fields of `STATUS_INFORMATION`. The test checks every run (helper
+/// `MULTI_STATIC_BIAS_VARIANCE_BOUND`); every other field is a rule for all nineteen runs,
+/// except the fields of `STATUS_INFORMATION`. The test checks every run (helper
 /// `check_status_run`), prints the largest difference of each field with its epoch (information;
 /// for a run that fails, only up to its first failure), and then fails once with the list of the
 /// runs that failed; the message of each failure is printed before that list. For `gps_iflc` the
@@ -991,19 +987,19 @@ fn assert_start_variances(index: usize, rows: &[DoubleDifference], c: &RtkTraceE
 /// `gps_niter` 2440 for each of `Iteration(0)`, `Iteration(1)`, `Iteration(2)` and `PostFit`
 /// (9760 lines), `gps_iono` 2440 and 2440 (`commands.txt`, section 14, run `rtk_gps_iono`, line
 /// `extract:`), `gps_iflc` 1220 and 1220, `gps_baselen` 2440 and 2440 (4880 `3 sat=` lines),
-/// `multi_kin` 11530 and 11530 (`commands.txt`, section 14, block `Run rtk_multi_kin`: 23060
-/// `3 sat=` lines; the other multi runs have none, filter A). `multi_kin` has no `3 constbl` line
-/// (`pos2-baselen` 0), so `assert_baseline_residuals` compares 0 rows with 0 lines in each epoch.
-/// The baseline rows (`assert_baseline_residuals`) equal the `3 constbl` lines of each epoch of
-/// every run (the other runs have none), and `gps_baselen` has 230 of them, 2 for each of its 115
-/// epochs (the 230 `3 constbl` lines of the stored extract). The fields "v", "R reference",
-/// "R satellite", "x" and "P" are rules for every run, except `gps_iflc`, where they are
-/// information (`TRACE_INFORMATION`: known
-/// differences KD-RK11 and KD-RK16 of the module documentation of `rtklib2_core::rtk` change the
-/// weights and the bias variances); for `gps_iflc` the start variance of a bias is a rule
-/// (`assert_start_variances`, `START_VARIANCE_RUN`): on the 12 lines with `P=900.000` the
-/// variance of the row, divided by the square of the length of one cycle of the combination, is
-/// the C value within `TRACE_STATE_BOUND`. Information: the largest difference of each field.
+/// `multi_kin` 11530 and 11530 (`commands.txt`, section 14, block `Run rtk_multi_kin`: 23060 `3
+/// sat=` lines; the other multi runs have none, filter A). `multi_kin` has no `3 constbl` line
+/// (`pos2-baselen` 0), so `assert_baseline_residuals` compares 0 rows with 0 lines in each
+/// epoch. The baseline rows (`assert_baseline_residuals`) equal the `3 constbl` lines of each
+/// epoch of every run (the other runs have none), and `gps_baselen` has 230 of them, 2 for each
+/// of its 115 epochs (the 230 `3 constbl` lines of the stored extract). The fields "v", "R
+/// reference", "R satellite", "x" and "P" are rules for every run, except `gps_iflc`, where they
+/// are information (`TRACE_INFORMATION`: known differences KD-RK11 and KD-RK16 of the module
+/// documentation of `rtklib2_core::rtk` change the weights and the bias variances); for
+/// `gps_iflc` the start variance of a bias is a rule (`assert_start_variances`,
+/// `START_VARIANCE_RUN`): on the 12 lines with `P=900.000` the variance of the row, divided by
+/// the square of the length of one cycle of the combination, is the C value within
+/// `TRACE_STATE_BOUND`. Information: the largest difference of each field.
 #[test]
 fn rtk_double_differences_agree_with_the_c_trace() {
     let runs: [(&str, &[usize], usize); 6] = [

@@ -3,10 +3,10 @@
 //!
 //! Source of the expected values: the stored files of the runs with integer ambiguities in
 //! `testdata/reference` (option file, `.pos` file, trace extract, status file), described in
-//! `testdata/reference/commands.txt`, section 38, and the input files of section 14; the folder
-//! `stable` has the files of the C program with one changed function, where they differ. The
-//! run with dynamics and 30 s epochs is also checked against the surveyed marks of
-//! `testdata/station/igs20P2131_cut.snx`.
+//! `testdata/reference/commands.txt`, section 38, and the input files of section 14; the
+//! folder `stable` has the files of the C program with one changed function, where they
+//! differ. The run with dynamics and 30 s epochs is also checked against the surveyed marks
+//! of `testdata/station/igs20P2131_cut.snx`.
 
 mod common;
 
@@ -239,10 +239,10 @@ fn harness_refuses_a_mode_that_the_engine_does_not_have() {
 }
 
 /// Bounds of the trace values where the build does not give the stored text
-/// (`WHOLE_C_TEXT_RULE`): the part of a difference above half a print step, as a share of the C
-/// value. A variance within `variance`, a squared norm and the ratio within `norm`. The other
-/// last digits come from the math library (`testdata/reference/commands.txt`, section 38,
-/// part (i)).
+/// (`WHOLE_C_TEXT_RULE`): the part of a difference above half a print step, as a share of
+/// the C value. A variance within `variance`, a squared norm and the ratio within `norm`.
+/// The other last digits come from the math library (`testdata/reference/commands.txt`,
+/// section 38, part (i)).
 struct TraceBounds {
     /// Of a variance, as a share of the value.
     variance: f64,
@@ -560,14 +560,14 @@ const DYNAMICS_LINES: usize = 120;
 const DYNAMICS_FIXED: usize = 118;
 
 /// The largest distance (m) of a line and of a fixed line of the run with dynamics from the
-/// position of the surveyed marks: a guard against jumps (the form that RTKLIB-EX uses is off by
-/// metres to kilometres), not a claim of accuracy. The distance of the fixed lines is about the
-/// offset of the two antennas, which the engine does not model.
+/// position of the surveyed marks: a guard against jumps (the form that RTKLIB-EX uses is
+/// off by metres to kilometres), not a claim of accuracy. The distance of the fixed lines is
+/// about the offset of the two antennas, which the engine does not model.
 const DYNAMICS_LINE_ERROR: f64 = 1.0;
 const DYNAMICS_FIXED_ERROR: f64 = 0.15;
 
-/// The largest distance (m) of the unmoved run from the surveyed position (the first line, code
-/// only), as the guide page of the fixed defects states it.
+/// The largest distance (m) of the unmoved run from the surveyed position (the first line,
+/// code only), as the guide page of the fixed defects states it.
 const DYNAMICS_LARGEST_ERROR: f64 = 0.46;
 
 /// The base position (m, ECEF) of the option file of the run with dynamics.
@@ -579,8 +579,9 @@ fn dynamics_base() -> [f64; 3] {
     })
 }
 
-/// Whether `lines` of the run with dynamics, with the base position `base`, have the counts of
-/// the run and lie within the distances above from the surveyed position; the reason when not.
+/// Whether `lines` of the run with dynamics, with the base position `base`, have the counts
+/// of the run and lie within the distances above from the surveyed position; the reason when
+/// not.
 fn check_truth(lines: &[PosLine], base: [f64; 3]) -> Result<(), String> {
     let fixed = lines.iter().filter(|line| line.q == 1).count();
     if (lines.len(), fixed) != (DYNAMICS_LINES, DYNAMICS_FIXED) {
@@ -610,10 +611,10 @@ fn dynamics_lines(base: [f64; 3]) -> Vec<PosLine> {
     parse_pos_lines(&pos_solution_lines(&solutions).join("\n"))
 }
 
-/// The run with dynamics and 30 s epochs (known difference KD-RK18 of the module documentation
-/// of `rtklib2_core::rtk`): 120 lines, 118 fixed, each against the line of the changed C program,
-/// with the whole text where rule RT holds, and no deviation printed as 0. The run has no trace,
-/// so it is not checked by searches and events.
+/// The run with dynamics and 30 s epochs (known difference KD-RK18 of the module
+/// documentation of `rtklib2_core::rtk`): 120 lines, 118 fixed, each against the line of the
+/// changed C program, with the whole text where rule RT holds, and no deviation printed as
+/// 0. The run has no trace, so it is not checked by searches and events.
 #[test]
 fn multi_ar_dyn_agrees_with_the_changed_c_program() {
     check_run(RTK_DYNAMICS_RUN, DYNAMICS_LINES, DYNAMICS_FIXED);
@@ -645,9 +646,9 @@ fn the_unchanged_program_fails_the_check_of_the_surveyed_position() {
     assert!((40_000.0..41_000.0).contains(&largest), "{largest} m");
 }
 
-/// The result does not hang on the last digits of the input: the base position is moved by 0 to
-/// 7 um along X, and each move gives the counts and the distances of [`check_truth`]. Only in a
-/// release build, as the eight runs take minutes in a debug build.
+/// The result does not hang on the last digits of the input: the base position is moved by 0
+/// to 7 um along X, and each move gives the counts and the distances of [`check_truth`].
+/// Only in a release build, as the eight runs take minutes in a debug build.
 #[cfg(not(debug_assertions))]
 #[test]
 fn multi_ar_dyn_lies_at_the_surveyed_position_for_moved_base_positions() {
