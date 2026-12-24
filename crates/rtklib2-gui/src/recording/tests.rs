@@ -18,6 +18,11 @@ use crate::track::{TrackPoint, solution_points};
 /// GPS time less UTC in 2008, in seconds (IERS Bulletin C).
 const LEAP_S: f64 = 14.0;
 
+/// The place of the made-up positions, in steps of 1e-7 deg: near that of the public
+/// log, so that both tracks of a picture lie together.
+const LAT_E7: i32 = 358_729_000;
+const LON_E7: i32 = 1_383_898_000;
+
 /// A made-up NAV-PVT with a fix, of the time of week `itow_ms` of the GPS week `week`,
 /// with its date and time in UTC. Offsets: UBX-22008968 R01, 3.15.13.
 pub(crate) fn dated_pvt(week: i32, itow_ms: u32) -> Vec<u8> {
@@ -33,6 +38,8 @@ pub(crate) fn dated_pvt(week: i32, itow_ms: u32) -> Vec<u8> {
     payload[20] = 3;
     payload[21] = 0x01;
     payload[23] = 8;
+    payload[24..28].copy_from_slice(&LON_E7.to_le_bytes());
+    payload[28..32].copy_from_slice(&LAT_E7.to_le_bytes());
     payload[40..44].copy_from_slice(&1500u32.to_le_bytes());
     payload[44..48].copy_from_slice(&2500u32.to_le_bytes());
     Frame::new(NavPvt::CLASS, NavPvt::ID, payload)
@@ -41,13 +48,13 @@ pub(crate) fn dated_pvt(week: i32, itow_ms: u32) -> Vec<u8> {
 }
 
 /// A made-up NAV-HPPOSLLH (3.15.7) of the epoch `itow_ms`, `step` steps of 1e-6 deg
-/// north of latitude 10, longitude 20, height 30 m.
+/// north of the place of [`dated_pvt`], at a height of 1,000 m.
 pub(crate) fn position(itow_ms: u32, step: i32) -> Vec<u8> {
     let mut payload = vec![0u8; 36];
     payload[4..8].copy_from_slice(&itow_ms.to_le_bytes());
-    payload[8..12].copy_from_slice(&200_000_000i32.to_le_bytes());
-    payload[12..16].copy_from_slice(&(100_000_000 + 10 * step).to_le_bytes());
-    payload[16..20].copy_from_slice(&30_000i32.to_le_bytes());
+    payload[8..12].copy_from_slice(&LON_E7.to_le_bytes());
+    payload[12..16].copy_from_slice(&(LAT_E7 + 10 * step).to_le_bytes());
+    payload[16..20].copy_from_slice(&1_000_000i32.to_le_bytes());
     Frame::new(NavHpPosLlh::CLASS, NavHpPosLlh::ID, payload)
         .unwrap()
         .to_bytes()
