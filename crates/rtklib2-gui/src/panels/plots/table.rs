@@ -5,6 +5,7 @@ use eframe::egui;
 use super::PlotFile;
 use super::position::{Numbers, Position};
 use crate::layers::paint_mark;
+use crate::panels::number_text;
 
 const NONE_TEXT: &str = "none";
 
@@ -58,12 +59,7 @@ fn meters(value: Option<f64>) -> String {
     let Some(value) = value.filter(|v| v.is_finite()) else {
         return NONE_TEXT.to_owned();
     };
-    let text = format!("{value:.4}");
-    // A value that rounds to zero has no sign.
-    match text.strip_prefix('-') {
-        Some(rest) if rest.chars().all(|c| c == '0' || c == '.') => rest.to_owned(),
-        _ => text,
-    }
+    number_text(value, 4)
 }
 
 /// The texts of a column, in the order of [`ROWS`].

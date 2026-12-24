@@ -2,7 +2,7 @@
 //! moments that both have. The difference is taken in a thread; its result keeps the
 //! names of its two files, so that its texts stay right until the next result is there.
 
-use crate::panels::keep_together;
+use crate::panels::{keep_together, number_text};
 use std::sync::Arc;
 
 use eframe::egui;
@@ -473,7 +473,7 @@ impl PlotsView {
             pointer::values(
                 ui,
                 shown.frame,
-                &[(Sign::Line(color), format!("{value:.3}"))],
+                &[(Sign::Line(color), number_text(value, 3))],
             );
         }
         self.take(ui.ctx(), &shown, files);
