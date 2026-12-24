@@ -412,3 +412,81 @@ fn the_satellites_of_the_map_are_those_of_the_moment() {
         assert_eq!(usize::from(sat.satellites[0].cno_dbhz), (index + 1) % 50);
     }
 }
+
+/// A point near the left end of the first plot, where the earliest file is.
+fn left_plot(app: &mut App) -> egui::Pos2 {
+    let ctx = app.ctx.clone();
+    let id = egui::Id::unique("time_plot_areas");
+    ctx.data_mut(|data| data.remove::<Vec<egui::Rect>>(id));
+    frame_sized(app, HIGH, Vec::new());
+    let areas = ctx.data(|data| data.get_temp::<Vec<egui::Rect>>(id));
+    let area = areas.expect("plots")[0];
+    egui::pos2(area.left() + 3.0, area.center().y)
+}
+
+/// The moment has gone on from the first epoch of the selected recording, and Play
+/// goes on.
+fn assert_plays_at_the_start(app: &App) {
+    let start = epochs(app)[0];
+    let after = app.cursor.at().expect("a moment") - start;
+    assert!((5.0..=30.0).contains(&after), "{after} s after the start");
+    assert!(app.cursor.playing());
+}
+
+/// The view Plots with the recording selected and a file of an earlier day.
+fn beside_an_earlier_file(test: &str) -> (App, LogFile) {
+    let (mut app, file) = opened(test);
+    let recording = app.entry().id();
+    open_files(&mut app, &[("old", &[0.0, 1.0, 2.0, 3.0, 4.0, 5.0])]);
+    app.receivers.select(recording);
+    app.view = View::Plots;
+    shown(&mut app, HIGH);
+    (app, file)
+}
+
+#[test]
+fn play_after_a_click_on_an_earlier_file_runs_over_the_recording() {
+    let (mut app, _file) = beside_an_earlier_file("play-click");
+    let at = left_plot(&mut app);
+    click_at(&mut app, at);
+    let kept = app.cursor.at().expect("a moment");
+    assert!(epochs(&app)[0] - kept > 86_400.0, "the moment of the file");
+    frame_sized(&mut app, HIGH, vec![egui::Event::PointerGone]);
+    hit(&mut app, egui::Key::Space);
+    pass(&mut app, 10);
+    assert_plays_at_the_start(&app);
+}
+
+#[test]
+fn play_with_the_pointer_on_an_earlier_file_runs_over_the_recording() {
+    let (mut app, _file) = beside_an_earlier_file("play-rest");
+    let at = left_plot(&mut app);
+    frame_sized(&mut app, HIGH, vec![egui::Event::PointerMoved(at)]);
+    shown(&mut app, HIGH);
+    let pointed = app.cursor.at().expect("a moment");
+    assert!(
+        epochs(&app)[0] - pointed > 86_400.0,
+        "the moment of the file"
+    );
+    hit(&mut app, egui::Key::Space);
+    pass(&mut app, 10);
+    assert_plays_at_the_start(&app);
+}
+
+#[test]
+fn play_goes_to_a_later_recording_that_is_selected_while_it_runs() {
+    let (mut app, _file) = opened("play-earlier");
+    let earlier = app.entry().id();
+    let later = LogFile::new("play-later", &stretch(100, 60));
+    open_and_read(&mut app, vec![later.path()]);
+    let later = app.entry().id();
+    app.receivers.select(earlier);
+    app.view = View::Plots;
+    shown(&mut app, HIGH);
+    hit(&mut app, egui::Key::Space);
+    pass(&mut app, 10);
+    assert!(app.cursor.playing());
+    app.receivers.select(later);
+    pass(&mut app, 10);
+    assert_plays_at_the_start(&app);
+}
