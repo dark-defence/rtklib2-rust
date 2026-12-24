@@ -14,6 +14,51 @@
 //! its name. Here no file is changed before the check that the files are distinct, and an
 //! empty one is removed by the name that was opened: known differences `KD-CB5` and
 //! `KD-CB6` of `crates/rtklib2-cli/src/convbin/mod.rs`.
+//!
+//! # Convert into files
+//!
+//! A made-up RTCM 1002 packet with one GPS satellite (the packet of the module
+//! documentation of `rtklib2_formats::convert`) gives an observation file.
+//!
+//! ```
+//! use std::io::{self, Cursor, Read};
+//! use rtklib2_core::time::Time;
+//! use rtklib2_formats::convert::options::{ConvertInput, ConvertOptions, InputFormat};
+//! use rtklib2_formats::convert::scan::scan;
+//! use rtklib2_stream::rinex_files::{RinexFileSet, default_names};
+//!
+//! struct Bytes(Vec<u8>);
+//! impl ConvertInput for Bytes {
+//!     fn name(&self) -> &str { "memory.rtcm3" }
+//!     fn open(&self) -> io::Result<Box<dyn Read + '_>> {
+//!         Ok(Box::new(Cursor::new(&self.0)))
+//!     }
+//! }
+//! let input = Bytes(vec![
+//!     0xd3, 0x00, 0x12, 0x3e, 0xa0, 0x07, 0x00, 0x00, 0x00, 0x00, 0x10, 0x0d,
+//!     0x31, 0x2d, 0x00, 0x00, 0xfa, 0x01, 0x50, 0xad, 0x00, 0x8a, 0xb5, 0x42,
+//! ]);
+//! let folder = std::env::temp_dir().join(format!("rtklib2-rinex-doc-{}", std::process::id()));
+//! std::fs::create_dir_all(&folder)?;
+//! let path = folder.join("memory.rtcm3");
+//! std::fs::write(&path, &input.0)?;
+//! let path = path.to_str().ok_or("the temporary folder is not UTF-8 text")?;
+//!
+//! let mut options = ConvertOptions::default();
+//! options.rtcm_time = Some(Time::from_gps_week(2300, 0.0)?);
+//! let names = default_names(path, options.version);
+//! let names = names.each_ref().map(|name| name.as_deref().unwrap_or(""));
+//! let files = RinexFileSet::create(&[path], &names)?;
+//! let inputs: [&dyn ConvertInput; 1] = [&input];
+//! let scanned = scan(&inputs, InputFormat::Rtcm3, &options)?;
+//! let written = files.write(&inputs, &scanned)?;
+//! assert_eq!(written.records[0], 1);
+//! assert!(folder.join("memory.obs").exists());
+//! // No navigation record: the file is removed.
+//! assert!(!folder.join("memory.nav").exists());
+//! std::fs::remove_dir_all(&folder)?;
+//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
 
 use std::fmt;
 use std::fs::File;
