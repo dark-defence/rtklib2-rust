@@ -132,23 +132,24 @@
 //! `rtk::filter::tests::the_buffers_have_the_exact_capacity` checks that a buffer has the
 //! capacity of its length. The buffers alive at the same time are, in `f64` values:
 //!
-//! * `P`, `H`, `F`, `x`, `Q` and its inverse (at the inversion): `n^2 + 2nm + 2m^2 + n`;
-//! * `P`, `H`, `F`, the inverse, `K` and `x` (after `K`): `n^2 + 3nm + m^2 + n`;
-//! * `P`, `H`, `K`, the new `x` and `I - K H'`: `2n^2 + 2nm + n`;
-//! * `P`, `I - K H'`, the new `P` and the new `x`: `3n^2 + n`.
+//! * `P`, `H`, `F`, `Q` and `x` (`F = P H` is solved into the gain `K` in its own buffer):
+//!   `n^2 + 2nm + m^2 + n`;
+//! * `P`, `H`, `K`, the new `x` and `B = I - K H'`: `2n^2 + 2nm + n`;
+//! * `P`, `K`, the new `x`, `B` and `A = B P`: `3n^2 + nm + n`;
+//! * `K`, the new `x`, `B`, `A` and `G = K R`: `2n^2 + 2nm + n`.
+//!
+//! The new `P` is written into the store, so it has no buffer here.
 //!
 //! These buffers take `8 * max` of these four numbers in bytes. The count leaves out: the
 //! store, the satellite tracks, the two base epochs that the interpolation keeps, the rows
 //! that [`Rtk::double_differences`] and [`Rtk::baseline_residuals`] keep (one row for each
 //! double difference or baseline row of each pass of the last call), the caller's rows and
-//! `R`, the list of the keys, the work memory of the inversion inside `geometry::invert` (the
-//! copy of `Q` and the inverse, each `m x m`, and the pivot and scale lists of `m` values),
-//! and the overhead of the allocator. Each call also keeps a copy of the engine from the input
-//! test to its end, to give back the state of a refused call (D20): one more store, the
-//! tracks, the solution and the two saved base epochs. GPS only with 10 satellites, L1 and
-//! L2, with dynamics (n = 29, m = 36): the first number is the largest, 5550 values, 44400
-//! bytes. 40 satellites of four systems (n = 89, m = 144): the first is again the largest,
-//! 75114 values, 600912 bytes.
+//! `R`, the list of the keys, and the overhead of the allocator. Each call also keeps a copy
+//! of the engine from the input test to its end, to give back the state of a refused call
+//! (D20): one more store, the tracks, the solution and the two saved base epochs. GPS only
+//! with 10 satellites, L1 and L2, with dynamics (n = 29, m = 36): the first number is the
+//! largest, 4254 values, 34032 bytes. 40 satellites of four systems (n = 89, m = 144): the
+//! first is again the largest, 54378 values, 435024 bytes.
 //!
 //! The integer search adds, with `p` satellite pairs and `k` states before the phase biases:
 //! the covariance of the pairs and its inverse (`p x p` each), some more `p x p` matrices
@@ -159,8 +160,8 @@
 //!
 //! # Known differences from C
 //!
-//! K11: an inverse of the measurement update with a value that is not finite gives an error;
-//! RTKLIB-EX goes on with that inverse.
+//! K11: a gain of the measurement update with a value that is not finite gives an error;
+//! RTKLIB-EX goes on with such values.
 //!
 //! K15: options that are not valid are refused. [`Rtk::new`] gives [`Error::InvalidOptions`]
 //! when the number of frequencies is not 1 to 4, the number of iterations is 0, a number is not
@@ -302,6 +303,14 @@
 //! [`RtkOptions::ambiguity`] says: a run that asks for both stays float, with no ratio, no
 //! search and no event. RTKLIB-EX searches integers in the biases of the combination, which
 //! are in m and not in cycles, and marks epochs as fixed that can be far from the position.
+//!
+//! KD-RK18: the covariance after a measurement update is
+//! `(I - K H') P (I - K H')' + K R K'`, with the gain from the factors `L D L'` of
+//! `H' P H + R`. RTKLIB-EX computes `(I - K H') P` with a matrix inverse. With dynamics on
+//! and 15 s or more between the epochs that form can lose every digit: variances become zero
+//! or negative, and later positions can be wrong by kilometres. Without dynamics the
+//! deviations differ by at most 0.006 m in the stored runs. An update whose `H' P H + R` is
+//! not positive definite is refused with an error; RTKLIB-EX goes on.
 
 use crate::coord::EcefPosition;
 use crate::ephemeris::Navigation;

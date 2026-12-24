@@ -230,8 +230,8 @@ fn lu_back_substitute(a: &[f64], n: usize, indx: &[usize], b: &mut [f64]) {
 ///
 /// This is the rule of known difference K11 of `rtklib2_core::rtk` for every caller:
 /// RTKLIB-EX does not test the values, and a NaN or infinity would spread through the
-/// later sums. Callers: the least squares of the single point position
-/// (`spp`) and the measurement update of the RTK filter (`rtk::filter`).
+/// later sums. Callers: the least squares of the single point position (`spp`) and the
+/// integer search (`lambda` and `rtk::ambiguity`).
 pub(crate) fn invert_finite(n: usize, m: &[f64]) -> Option<Vec<f64>> {
     invert(n, m).filter(|inverse| inverse.iter().all(|value| value.is_finite()))
 }
