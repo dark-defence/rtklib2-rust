@@ -25,7 +25,7 @@ use crate::map::thin::{Kept as KeptTrack, Limits, Thinned};
 use crate::map::tiles;
 use crate::map::world::{self, Ball, Block, Chain, Piece, World};
 use crate::panels::satellites::{self, CardState, Choice, Counts, Sky, chosen_colour};
-use crate::panels::{STALE_COLOR, distance_text, keep_together, place_text};
+use crate::panels::{STALE_COLOR, distance_text, keep_group, place_text};
 use crate::position::PositionState;
 use crate::track::TrackOrigin;
 
@@ -430,7 +430,7 @@ const LATER_TEXT: &str = "A receiver that is not connected starts at its next Co
 /// asks for all on, on one that is on for all off.
 fn all_boxes(ui: &mut egui::Ui, all: AllBoxes) -> Option<(Position, bool)> {
     let mut asked = None;
-    keep_together(ui, "all receivers", |ui| {
+    keep_group(ui, "all receivers", |ui| {
         let word = ui.add(egui::Label::new(ALL_TEXT).selectable(false));
         let mut one = |ui: &mut egui::Ui, position, text, state| {
             let mut on = state == AllBox::On;
@@ -491,19 +491,15 @@ fn buttons(ui: &mut egui::Ui, offer: &Offer) -> Buttons {
         ui.separator();
         let closer = plain(ui, true, "+", "Zoom in (+)");
         let farther = plain(ui, true, "-", "Zoom out (-)");
-        let all = offer.all.and_then(|all| {
-            ui.separator();
-            all_boxes(ui, all)
-        });
+        let all = offer.all.and_then(|all| all_boxes(ui, all));
         let [lines, paths] = offer.layer.as_ref().map_or([false; 2], |layer| {
-            ui.separator();
             let toggle = |ui: &mut egui::Ui, on, text| {
                 let button = egui::Button::selectable(on, text);
                 let response = ui.add_enabled(layer.near, button);
                 response.on_disabled_hover_text(NEAR_HOVER)
             };
             let mut lines = false;
-            keep_together(ui, "show", |ui| {
+            keep_group(ui, "show", |ui| {
                 let word = ui.add(egui::Label::new("Show").selectable(false));
                 let first = toggle(ui, layer.lines, "signal lines");
                 lines = first.clicked();

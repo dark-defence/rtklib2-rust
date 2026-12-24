@@ -46,14 +46,44 @@ pub(crate) fn keep_together<const N: usize>(
     salt: &str,
     add: impl FnOnce(&mut egui::Ui) -> [egui::Response; N],
 ) {
+    kept(ui, salt, false, add);
+}
+
+/// The width of a separator in a row, points (the default of `egui::Separator`).
+const SEPARATOR_WIDTH: f32 = 6.0;
+
+/// [`keep_together`] for a group that a separator sets off from the one before it. The
+/// separator is drawn only when the group stays in that line.
+pub(crate) fn keep_group<const N: usize>(
+    ui: &mut egui::Ui,
+    salt: &str,
+    add: impl FnOnce(&mut egui::Ui) -> [egui::Response; N],
+) {
+    kept(ui, salt, true, add);
+}
+
+fn kept<const N: usize>(
+    ui: &mut egui::Ui,
+    salt: &str,
+    separated: bool,
+    add: impl FnOnce(&mut egui::Ui) -> [egui::Response; N],
+) {
     // The width of the parts is known from the frame before.
     let id = ui.make_persistent_id(salt);
     let known: Option<f32> = ui.data(|data| data.get_temp(id));
     let at_start = ui.cursor().left() <= ui.max_rect().left() + 1.0;
-    if !at_start && known.is_some_and(|width| width > ui.available_size_before_wrap().x) {
+    let line = if separated {
+        SEPARATOR_WIDTH + ui.spacing().item_spacing.x
+    } else {
+        0.0
+    };
+    let room = ui.available_size_before_wrap().x;
+    if !at_start && known.is_some_and(|width| line + width > room) {
         ui.end_row();
         // The word stands in the middle of a row as high as the box.
         ui.set_row_height(ui.spacing().interact_size.y);
+    } else if separated && !at_start {
+        ui.separator();
     }
     let parts = add(ui);
     let gaps = ui.spacing().item_spacing.x * (N - 1) as f32;

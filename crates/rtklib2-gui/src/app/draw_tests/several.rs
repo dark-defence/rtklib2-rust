@@ -993,3 +993,43 @@ fn the_file_name_follows_the_name_of_the_receiver_until_it_is_edited() {
     map_frame(&mut app, Vec::new());
     assert_eq!(app.connection.record_field(), "mine.ubx");
 }
+
+// A line between two groups stands between two texts of one line of the head row,
+// never at its left edge.
+#[test]
+fn no_line_of_the_head_of_the_map_starts_with_a_separator() {
+    let size = egui::vec2(800.0, 500.0);
+    for count in [1, 2, RECEIVERS_MAX] {
+        let mut app = with_receivers(count);
+        app.view = View::Map;
+        let _ends = connect(&mut app, MADE_UP_PORT);
+        let seen = Event::Message(Decoded::NavSat(sat()), test_now());
+        app.entry_mut().model.apply(seen);
+        clipped_of(&mut app, size, Vec::new());
+        let shapes = clipped_of(&mut app, size, Vec::new());
+        let texts = placed_texts(&shapes);
+        let of = |wanted: &str| texts.iter().find(|one| one.0 == wanted).expect("drawn").1;
+        let head = of("Go to receiver").top()..of("paths, 1 hour").bottom();
+        // The left edge of the view: the text of its first button stands inside it.
+        let left = of("Go to receiver").left() - 16.0;
+        let lines: Vec<egui::Pos2> = shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::LineSegment { points, .. } if points[0].x == points[1].x => {
+                    Some(points[0].lerp(points[1], 0.5))
+                }
+                _ => None,
+            })
+            .filter(|middle| head.contains(&middle.y) && middle.x > left)
+            .collect();
+        assert!(!lines.is_empty(), "{count}");
+        for line in lines {
+            let before = texts.iter().any(|(_, rect, _)| {
+                rect.right() < line.x
+                    && (rect.center().y - line.y).abs() < 8.0
+                    && rect.left() >= of("Go to receiver").left()
+            });
+            assert!(before, "{count}: {line:?}");
+        }
+    }
+}
