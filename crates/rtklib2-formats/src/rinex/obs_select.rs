@@ -112,6 +112,9 @@ pub(super) fn keep_engine_signals(epoch: &mut ObsEpoch) {
     epoch.satellites.shrink_to_fit();
 }
 
+/// The place in its file of a mark that stands behind the first epoch.
+const LATE_MARK_FILE_PLACE: usize = 1;
+
 /// Joins the files of one receiver into one list of epochs in time order.
 ///
 /// - Epochs of different files that are at most 0.025 s apart become one epoch, with the
@@ -131,6 +134,8 @@ pub(super) fn keep_engine_signals(epoch: &mut ObsEpoch) {
 /// - [`RinexObs::marks`] follow their epochs, in the order of the files. A mark with no
 ///   epoch after it in its file goes to the next joined epoch after the last epoch of that
 ///   file.
+/// - In a file behind another one with epochs, a mark that stands behind the first epoch
+///   of its file and has a time before that epoch goes to that epoch, as in RTKLIB-EX.
 ///
 /// One file is given back with its epochs sorted by time (stable).
 ///
@@ -148,7 +153,8 @@ pub fn join_obs(parts: Vec<RinexObs>) -> RinexObs {
     let mut all = Vec::new();
     // Of each epoch of `all`: the number of its file.
     let mut file_of = Vec::new();
-    // Of each file: the range of its epochs in `all`, and its marks.
+    // Of each file: the range of its epochs in `all`, the time of its first one, and its
+    // marks.
     let mut marked = Vec::new();
     for (file, part) in parts.into_iter().enumerate() {
         skipped_records = skipped_records.saturating_add(part.skipped_records);
@@ -156,7 +162,8 @@ pub fn join_obs(parts: Vec<RinexObs>) -> RinexObs {
         let first = all.len();
         all.extend(part.epochs);
         file_of.resize(all.len(), file);
-        marked.push((first..all.len(), part.marks));
+        let start = all.get(first).map(|epoch| epoch.time);
+        marked.push((first..all.len(), start, part.marks));
     }
     let (sorted, places) = sort_epochs(all);
     let mut sorted_file = vec![0; sorted.len()];
@@ -169,10 +176,17 @@ pub fn join_obs(parts: Vec<RinexObs>) -> RinexObs {
     // The joined epoch of the epoch `old` of `all`.
     let joined = |old: usize| places.get(old).and_then(|&new| groups.get(new)).copied();
     let mut marks = Vec::new();
-    for (range, part_marks) in marked {
+    for (range, start, part_marks) in marked {
         for mark in part_marks {
             let inside = range.start.saturating_add(mark.epoch);
-            let epoch = if range.contains(&inside) {
+            // A late mark behind the first epoch of a later file: that file kept one epoch
+            // only, but the files before it have some.
+            let late = range.start > 0
+                && mark.epoch == LATE_MARK_FILE_PLACE
+                && start.is_some_and(|start| mark.time - start < 0.0);
+            let epoch = if late {
+                joined(range.start)
+            } else if range.contains(&inside) {
                 joined(inside)
             } else if range.is_empty() {
                 // A file with no epoch: the place comes from the time.

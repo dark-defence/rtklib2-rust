@@ -5,7 +5,7 @@
 mod common;
 
 use common::testdata;
-use rtklib2_core::obs::{CodeSelection, ObsEpoch, SatObs};
+use rtklib2_core::obs::{CodeSelection, ObsEpoch, SatObs, TimeMark};
 use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::signal::Code;
 use rtklib2_core::time::Time;
@@ -276,6 +276,30 @@ fn a_file_that_adds_no_satellite_changes_no_epoch() {
         epoch.code_selection = None;
     }
     assert_eq!(join_obs(vec![whole.clone(), second]).epochs, whole.epochs);
+}
+
+// The expected places are those of the line that RTKLIB-EX writes for the mark: between
+// the last epoch of the first file and the first of the second one, or drawn back from the
+// first two epochs when the second file is alone.
+#[test]
+fn a_late_mark_behind_the_first_epoch_of_a_later_file_goes_to_that_epoch() {
+    let whole = stored("reference/ubx_20080526_tm2_304.obs");
+    let [mut first, mut second] = halves(&whole, 10);
+    first.marks.clear();
+    // Half a second before the first epoch of the second file, behind it in the file.
+    let time = Time::from_gps_week(1481, 107974.5).unwrap();
+    second.marks = vec![TimeMark { time, epoch: 1 }];
+    let place = |parts: Vec<RinexObs>| join_obs(parts).marks[0].epoch;
+    let empty = retain(first.clone(), |_| false);
+    assert_eq!(place(vec![first.clone(), second.clone()]), 10);
+    assert_eq!(place(vec![second.clone()]), 1);
+    assert_eq!(place(vec![empty, second.clone()]), 1);
+    // Also when the second file has that one epoch only.
+    second.epochs.truncate(1);
+    assert_eq!(place(vec![first.clone(), second.clone()]), 10);
+    // A mark that is not late stays behind the epoch.
+    second.marks[0].time = Time::from_gps_week(1481, 107975.5).unwrap();
+    assert_eq!(place(vec![first, second]), 11);
 }
 
 #[test]
