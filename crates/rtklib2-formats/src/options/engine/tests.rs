@@ -147,3 +147,99 @@ fn values_of_the_engines_are_listed() {
         check_values(key, &["0"], ["", "", "", ""]);
     }
 }
+
+#[test]
+fn values_that_depend_on_another_key_are_listed() {
+    let single = ("pos1-posmode", "single");
+    let doppler = ("stats-errdoppler", "2");
+    let one = ("out-solstatic", "single");
+    let listed = "out-solstatic";
+    check(&[
+        (&[doppler], ["", "stats-errdoppler", "", ""]),
+        (&[doppler, ("out-outsingle", "on")], ["stats-errdoppler"; 4]),
+        (
+            &[doppler, single],
+            [
+                "pos1-posmode",
+                "stats-errdoppler",
+                "stats-errdoppler",
+                "stats-errdoppler",
+            ],
+        ),
+        (&[one], ["", "", "", ""]),
+        (&[one, ("pos1-posmode", "static")], ["", "", listed, listed]),
+        (
+            &[one, ("pos1-posmode", "static-start")],
+            ["", "", listed, listed],
+        ),
+        (&[one, single], ["pos1-posmode", "", "", ""]),
+        (
+            &[("pos1-soltype", "combined"), single],
+            ["pos1-posmode pos1-soltype", "", "", ""],
+        ),
+        (
+            &[("pos1-ionoopt", "off"), single],
+            [
+                "pos1-posmode",
+                "pos1-ionoopt",
+                "pos1-ionoopt",
+                "pos1-ionoopt",
+            ],
+        ),
+    ]);
+    for (key, value) in [
+        ("ant2-pos1", "91"),
+        ("ant2-pos2", "181"),
+        ("ant1-pos1", "-91"),
+        ("ant1-pos2", "-181"),
+    ] {
+        check_values(key, &[value], [key, "", key, key]);
+        let antenna = &key[..4];
+        let form = format!("{antenna}-postype");
+        check(&[(&[(key, value), (&form, "xyz")], ["", "", "", ""])]);
+    }
+}
+
+#[test]
+fn keys_of_the_solution_file_are_listed_for_a_whole_run_only() {
+    for (key, value) in [
+        ("out-solformat", "xyz"),
+        ("out-solformat", "enu"),
+        ("out-solformat", "nmea"),
+        ("out-outhead", "off"),
+        ("out-outopt", "on"),
+        ("out-outvel", "on"),
+        ("out-timesys", "utc"),
+        ("out-timesys", "jst"),
+        ("out-timeform", "hms"),
+        ("out-timendec", "2"),
+        ("out-degform", "dms"),
+        ("out-fieldsep", ";"),
+        ("out-maxsolstd", "1"),
+        ("out-height", "geodetic"),
+        ("out-outstat", "state"),
+        ("out-outstat", "residual"),
+    ] {
+        check(&[(&[(key, value)], ["", "", "", key])]);
+        let single = ("pos1-posmode", "single");
+        check(&[(&[(key, value), single], ["pos1-posmode", "", "", key])]);
+    }
+    check_values("out-maxsolstd", &["-1"], ["", "", "", ""]);
+}
+
+#[test]
+fn values_with_no_effect_are_not_listed() {
+    let mut values = 0;
+    for (key, state) in &STATES {
+        if let NoEffect(_) = state {
+            let value = match OptionSet::default().get(key) {
+                Some(OptionValue::Choice { number: 0, .. }) => "1",
+                Some(OptionValue::Choice { .. }) => "0",
+                _ => "7",
+            };
+            check_values(key, &[value], ["", "", "", ""]);
+            values += 1;
+        }
+    }
+    assert_eq!(values, 33);
+}
