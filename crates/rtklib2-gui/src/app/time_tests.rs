@@ -267,3 +267,79 @@ fn a_double_click_on_the_mark_of_a_moment_goes_to_it() {
     );
     assert!((after.lat.to_degrees() - 35.0).abs() < 1e-6, "{after:?}");
 }
+
+// B3: a moment of a file that is hidden moves to an epoch of the others, and with no
+// layer there is no bar and no moment.
+#[test]
+fn a_hidden_file_takes_its_moment_along() {
+    let mut app = map_app();
+    open_files(&mut app, &[("a", &[0.0, 1.0, 2.0]), ("b", &[100.0, 101.0])]);
+    app.view = View::Map;
+    slide(&mut app, 1.0);
+    assert_eq!(moment(&app), Some(101.0));
+    let numbers: Vec<u64> = app.files.rows().map(|row| row.number()).collect();
+    app.layers.hide(TrackOrigin::File(numbers[1]));
+    shown(&mut app, HIGH);
+    assert_eq!(moment(&app), Some(2.0));
+    app.layers.hide(TrackOrigin::File(numbers[0]));
+    shown(&mut app, HIGH);
+    assert_eq!(moment(&app), None);
+    assert!(app.bar.slider.is_none());
+}
+
+/// The middle of the East plot, the first area that the plots drew.
+fn east_plot(app: &mut App) -> egui::Pos2 {
+    let ctx = app.ctx.clone();
+    let id = egui::Id::unique("time_plot_areas");
+    ctx.data_mut(|data| data.remove::<Vec<egui::Rect>>(id));
+    frame_sized(app, HIGH, Vec::new());
+    let areas = ctx.data(|data| data.get_temp::<Vec<egui::Rect>>(id));
+    areas.expect("plots")[0].center()
+}
+
+// B4: the pointer over a plot moves the moment inside the plots only; a click keeps it.
+#[test]
+fn a_click_in_a_plot_keeps_the_moment_for_the_map() {
+    let mut app = App::offline();
+    open_files(&mut app, &[("a", &TEN)]);
+    app.view = View::Plots;
+    shown(&mut app, HIGH);
+    let plot = east_plot(&mut app);
+    frame_sized(&mut app, HIGH, vec![egui::Event::PointerMoved(plot)]);
+    shown(&mut app, HIGH);
+    let pointed = moment(&app).expect("under the pointer");
+    app.view = View::Map;
+    shown(&mut app, HIGH);
+    assert_eq!(moment(&app), None, "the view is left");
+    app.view = View::Plots;
+    shown(&mut app, HIGH);
+    click_at(&mut app, plot);
+    app.view = View::Map;
+    shown(&mut app, HIGH);
+    assert_eq!(moment(&app), Some(pointed));
+}
+
+// B5 and B6: a file of another day stays reachable beside a live track, and a track
+// without an epoch at the moment has no mark and no name there.
+#[test]
+fn a_file_of_another_day_and_a_live_track_are_both_reachable() {
+    let mut app = map_app();
+    live(&mut app, 200_000.0, 11);
+    open_files(&mut app, &[("old", &TEN)]);
+    app.view = View::Map;
+    slide(&mut app, 0.0);
+    assert_eq!(moment(&app), Some(0.0));
+    let (text, _) = shown(&mut app, HIGH);
+    assert_eq!(
+        app.map.large.iter().flatten().count(),
+        1,
+        "{:?}",
+        app.map.large
+    );
+    assert!(app.map.large[0].is_none(), "the receiver has no epoch then");
+    assert!(text.contains("2005-04-02 00:00:00.0 GPST"), "{text}");
+    slide(&mut app, 1.0);
+    assert_eq!(moment(&app), Some(200_010.0));
+    shown(&mut app, HIGH);
+    assert!(app.map.large[0].is_some() && app.map.large[1].is_none());
+}
