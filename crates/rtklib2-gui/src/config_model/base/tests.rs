@@ -844,6 +844,9 @@ fn rover_flash(layer: Layer) -> Option<Ram> {
     }
 }
 
+/// What each memory besides RAM holds.
+type Memories = fn(Layer) -> Option<Ram>;
+
 /// The places in [`POINT_ITEMS`] that `requests` hold.
 fn point_items(requests: &[Request]) -> Vec<usize> {
     (0..POINT_ITEMS.len())
@@ -861,7 +864,7 @@ fn a_changed_height_takes_the_whole_point_into_each_memory() {
     let height = |model: &mut ConfigModel| model.set_field(keys::TMODE_HEIGHT.id, "21");
     // With an empty backup battery the form is written too; where both memories
     // hold it, it is left out.
-    let cases: [(fn(Layer) -> Option<Ram>, &[usize]); 2] = [
+    let cases: [(Memories, &[usize]); 2] = [
         (rover_flash, &[0, 1, 2, 4, 5, 7]),
         (base_in_bbr, &[1, 2, 4, 5, 7]),
     ];
