@@ -11364,8 +11364,9 @@ file. A run that is not listed has the same status file with both programs.
 
 47. Runs of rnx2rtkp with one direction of a run with a high elevation mask
 
-The working folder is the repository root. <bin>, <out> and the line ends are as in section 4.
-Date of the runs: 2026-12-24. Platform: as section 3. The two programs are the one of
+The working folder is the repository root. <out> and the line ends are as in section 4. <bin>
+is the build folder of the program, as in section 2; the changed program is the build of
+section 45. Date of the runs: 2026-12-24. Platform: as section 3. The two programs are the one of
 section 14 (SHA-256 97d6283f52a5980da795fa72075d33f8e8126973a735a991f7099e5dc3d695d6) and the
 one with the changed function of section 45. The two runs are the directions of the run
 comb_gap of section 42, part (b): each has fewer solutions than the whole span.
@@ -11380,7 +11381,7 @@ Commands (sh), for each program:
 
   r=testdata/rinex
   MULTI="$r/STR100AUS_R_20263000000_01H_30S_MO.rnx $r/STR200AUS_R_20263000000_01H_30S_MO.rnx $r/STR100AUS_R_20263000000_01D_MN.rnx"
-  for n in comb_gap_fore comb_gap_back; do <bin> -k testdata/reference/post_$n.conf -o <out>/post_$n.pos $MULTI; done
+  for n in comb_gap_fore comb_gap_back; do <bin>/rnx2rtkp -k testdata/reference/post_$n.conf -o <out>/post_$n.pos $MULTI; done
 
 Results: each command ends with exit code 0. The .pos files have 87 and 92 solution lines, all
 with Q 2. The files _events.pos have no line after the header and are not stored. The files of
@@ -11400,19 +11401,19 @@ Tests: crates/rtklib2-formats/tests/post_reference_data.rs and post_run_referenc
 
 48. Antenna corrections in the trace of the run post_ant_pcv
 
-The working folder is the repository root. <bin> and <out> are as in section 4. Date of the run:
-2026-12-24. Platform: as section 3. The program is the one of section 14 (SHA-256
+The working folder is the repository root. <bin> is as in section 2 and <out> as in section 4.
+Date of the run: 2026-12-24. Platform: as section 3. The program is the one of section 14 (SHA-256
 97d6283f52a5980da795fa72075d33f8e8126973a735a991f7099e5dc3d695d6). The run is post_ant_pcv of
 section 42 with the trace on (-x 4). Its .pos file is equal to testdata/reference/post_ant_pcv.pos.
 
 Command (sh):
 
   r=testdata/rinex
-  <bin> -k testdata/reference/post_ant_pcv.conf -x 4 -o <out>/post_ant_pcv.pos $r/STR100AUS_R_20263000000_01H_30S_MO.rnx $r/STR200AUS_R_20263000000_01H_30S_MO.rnx $r/STR100AUS_R_20263000000_01D_MN.rnx
+  <bin>/rnx2rtkp -k testdata/reference/post_ant_pcv.conf -x 4 -o <out>/post_ant_pcv.pos $r/STR100AUS_R_20263000000_01H_30S_MO.rnx $r/STR200AUS_R_20263000000_01H_30S_MO.rnx $r/STR100AUS_R_20263000000_01D_MN.rnx
   grep -A1 -E '^4 antmodel: azel= (138\.6 15\.2|214\.1 31\.5|136\.9 44\.8|240\.7 65\.8| 52\.2 86\.7) ' <out>/post_ant_pcv.pos.trace
 
-The trace file (50126410 bytes) is not stored. The program also writes the file
-rnx2rtkp.trace in the working folder; it is not stored either.
+The trace file (about 50 MB; its size depends on the length of the <out> path) is not stored.
+The program also writes the file rnx2rtkp.trace in the working folder; it is not stored either.
 
 Values: the line "4 antmodel: dant=" after each line "4 antmodel: azel=" of these five
 directions holds the corrections of the slots 0 and 1 (m, 3 decimals). The antenna types and
