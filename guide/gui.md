@@ -289,6 +289,9 @@ several fit, the first one counts:
 | **base point** | the receiver is in base mode, see below |
 | **live** | new positions come |
 
+For a base point the line over the rows says **live**: the row **Raw** and the name on the
+map say **base point**.
+
 The row **Processed** says its own state in place of its distance when it is not **live**
 and differs from the line over the rows.
 
@@ -398,9 +401,9 @@ its latitude and longitude.
 
 ## Satellites
 
-**Satellites** above the map shows the Earth from far away, with every satellite from which the
-selected receiver has a signal. The satellites stand at their real distance: the scale is the same for
-the Earth and for them. They move with the time of the receiver, some kilometres in each
+**Satellites** above the map shows the Earth from far away, with every satellite from which
+the selected receiver has a signal. The satellites stand at their real distance: the scale
+is the same for the Earth and for them. They move with the time of the receiver, some kilometres in each
 second, so on the map the motion is slow.
 
 The line from the receiver to a satellite is its signal. It is thin for a weak signal and
