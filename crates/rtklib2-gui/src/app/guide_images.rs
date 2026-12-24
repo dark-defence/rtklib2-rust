@@ -307,7 +307,7 @@ fn version() -> Decoded {
 }
 
 /// The value of a key in one layer. RAM turns on the message outputs that the program
-/// turns on; the other keys equal their default.
+/// turns on; no correction message is on, and the other keys equal their default.
 fn value(info: &KeyInfo, layer: Layer) -> RawValue {
     let bits = if info.id == keys::RATE_MEAS.id {
         1000
@@ -322,6 +322,9 @@ fn value(info: &KeyInfo, layer: Layer) -> RawValue {
     } else if info.id == keys::NAVSPG_DYNMODEL.id
         || info.id == keys::TMODE_MODE.id
         || info.id == keys::ITFM_ENABLE.id
+        || crate::config_base::CORRECTIONS
+            .iter()
+            .any(|key| key.id == info.id)
     {
         0
     } else if info.kind != ValueKind::L && info.name.starts_with("CFG-MSGOUT-") {

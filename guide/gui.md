@@ -94,14 +94,19 @@ until power off.
 **Keep for good...** beside the line of the lost settings writes their values of now to
 RAM, BBR and Flash, after a dialog that lists them. The same button in the details of a
 setting does this for one setting. The messages to this computer are not part of it: the
-program switches them on at each Connect.
+program switches them on at each Connect. On a base, a list that holds the receiver type
+or another setting of its card also takes the point or the survey that the card shows, so
+that the receiver does not start as a base without its point.
 
 The menu **Restart and reset** restarts the receiver or deletes the kept settings; each
 entry opens a confirmation dialog. **Back to factory settings...** lists what would be
 deleted. You choose the settings kept for good, those of the backup battery, or both.
 Only settings that the receiver holds in that memory are deleted. When a memory cannot be
-read, its box is off, and switching it on deletes all settings of the view there. The
-stored base point stays in the receiver. The factory values act after a restart.
+read, its box is off, and switching it on deletes all settings of the view there. A
+setting that a memory with its box off also holds keeps that value, and its line says so.
+The stored base point stays in the receiver, unless you switch on **Delete the stored base
+point too**; that box is off each time the dialog opens. Deleted settings cannot be brought
+back. The factory values act after a restart.
 If the receiver gives no data after **Restart**, also after
 a new connection, take its USB cable out and put it back.
 
@@ -109,6 +114,32 @@ In the ready programs of 0.1.0 and 0.1.1, this view shows the layer values of fo
 below wrong headers: `CFG-RATE-MEAS`, `CFG-RATE-NAV`, `CFG-NAVSPG-INFIL_MINELEV` and
 `CFG-NAVSPG-INFIL_MINCNO`. A program built from the source of this page shows them below
 the right headers.
+
+### Rover and base
+
+The first card of the view says what the receiver is. A **Rover** moves and finds its
+position. A **Base** stands still at one point and helps rovers with corrections. A click
+on the other button is a change like any other: nothing is written before **Write**, and
+**Undo** takes it back. A dialog lists old and new values before a change of the card is
+written, also until power off. A receiver that cannot work as a base has no buttons.
+
+For a base you choose where its point comes from:
+
+- **Measure the point**: the receiver finds the point by itself (survey-in). The survey
+  ends when the shortest time has passed and the accuracy is reached. After each start
+  the receiver measures again and gets a slightly different point.
+- **Known point**: you enter the coordinates of the antenna and their accuracy, as
+  latitude, longitude and height or as X, Y, Z. Use this for a base that stays.
+
+**Send corrections on USB** turns on the six messages that a rover needs. A change to
+Base turns them on when all six are off, and the dialog lists them. The corrections go
+out on the USB port only; this program or another one must bring them to the rover.
+**Corrections for rovers** lists the six messages one by one.
+
+A change to Rover sets the time mode off. It also sets **Kind of movement** to general
+use if it was "Not moving". The stored base point stays in the receiver, and a change back
+to Base uses it again. The card of a rover shows no coordinates. The card of a base shows
+them: think of this before you share a picture of the window.
 
 ## Connect and record
 
