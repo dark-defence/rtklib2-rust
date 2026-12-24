@@ -604,8 +604,8 @@ impl OptionSet {
     /// With `pos1-posmode` `single` the options are those of
     /// [`OptionSet::spp_options`] and the run is forward; `pos1-soltype` and
     /// `out-solstatic` then change nothing. In each other case the options are those of
-    /// [`OptionSet::rtk_options`]. A value of `pos1-soltype` that the library cannot do
-    /// is in the list, and the direction is forward. With the `ant2-postype` `single`,
+    /// [`OptionSet::rtk_options`]. A combined `pos1-soltype` is in the list, and the
+    /// direction is forward; for a combined run set [`PostOptions::direction`]. With the `ant2-postype` `single`,
     /// `posfile` or `rinexhead`, [`OptionSet::base_position`] gives `None`: the run over
     /// files (`post_files` of the crate `rtklib2-stream`) finds the position.
     pub fn post_options(&self) -> (PostOptions, Vec<UnsupportedOption>) {

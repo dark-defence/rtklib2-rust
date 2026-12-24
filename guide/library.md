@@ -81,8 +81,8 @@ A usual file run has these steps.
    `Rtk::solve` for each rover epoch. You pair the epochs: you choose the base epoch for
    each rover epoch, and you give the base position as an ECEF position in metres.
    With all epochs in memory, `rtklib2::post::process` does steps 2 and 3 for you and
-   pairs the epochs. An RTK run goes forward or backward; a single point run is always
-   forward.
+   pairs the epochs. An RTK run goes forward, backward or both ways with one combined
+   result; a single point run is always forward.
 4. Write the positions with `rtklib2::pos::PosWriter`. It writes the `.pos` text of
    RTKLIB, with velocity columns on request.
 
@@ -510,8 +510,9 @@ below; the methods that give options list them.
 
 - `pos1-posmode`: `dgps`, `movingbase`, `fixed` and the three PPP modes (`rtk_options`
   also `single`).
-- `pos1-soltype`: the combined solutions. `rtk_options` also lists `backward`, because
-  the engine alone runs forward; `post_options` runs backward.
+- `pos1-soltype`: the combined solutions. An option file cannot ask for them; set
+  `PostOptions::direction` for a combined run. `rtk_options` also lists `backward`,
+  because the engine alone runs forward; `post_options` runs backward.
 - `out-solstatic` `single` in a static run.
 - `pos2-armode` `fix-and-hold`, and with GLONASS `pos2-gloarmode` `autocal` and
   `fix-and-hold`. To run such a file, set `pos2-armode` to `continuous` and
@@ -648,7 +649,7 @@ at 0 for them.
   two `Navigation` with `==` compares them too. A value in a `QZSA` or `QZSB` header line
   that does not parse gives `Error::Header`; the reader ignored these lines before.
 - The new module `rtklib2::post` runs an engine over all epochs that are in memory (RTK
-  forward or backward, single point forward), and the new module `rtklib2::status` writes
+  forward, backward or combined, single point forward), and the new module `rtklib2::status` writes
   the solution status file of an RTK run or a single point run. The new method
   `Spp::solve_with_satellites` gives the satellites of an epoch with its solution.
 - `read_obs_with` reads an observation file with a time span, a step or only the signals

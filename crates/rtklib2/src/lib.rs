@@ -84,8 +84,8 @@
 //!   gradients), the slip checks, a known baseline length and the time interpolation
 //!   of the base.
 //! - Run the single point or the relative engine over all epochs of a rover and a base
-//!   that are in memory ([`post::process`]): a relative run forward or backward, a single
-//!   point run always forward.
+//!   that are in memory ([`post::process`]): a relative run forward, backward or
+//!   combined, a single point run always forward.
 //! - Write the positions as a `.pos` file in the format of RTKLIB: latitude and longitude
 //!   in degrees or in degrees, minutes and seconds, XYZ, or a baseline, with GPST, UTC or
 //!   JST times, with the velocity columns and a limit of the standard deviation
@@ -131,7 +131,7 @@
 //! (known difference KD-RK18 of [`rtk`]), the expected text is that of RTKLIB-EX with
 //! this one function changed. NavIC follows the rules of the C program, but no stored
 //! data set checks it. The module [`rtk`] names the known differences of the RTK
-//! engine from C. The RTK engine does not hold fixed integers and has no combined run,
+//! engine from C. The RTK engine does not hold fixed integers and has
 //! no moving base and applies no antenna corrections. Nine stored runs with the
 //! integer search are compared too: on macOS ARM64 in release all their 951 solution
 //! lines must equal the C text, and on every target each search of eight runs has the
