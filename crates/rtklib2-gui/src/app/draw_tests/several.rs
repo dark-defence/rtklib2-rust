@@ -5,6 +5,7 @@ use std::sync::mpsc;
 
 use rtklib2_formats::ubx::cfg::{AckOutcome, ValGet, ValGetResult};
 
+use super::names::open_places;
 use super::*;
 use crate::config_model::Group;
 use crate::layers::Source as ListSource;
@@ -323,6 +324,7 @@ fn n10_the_neighbour_of_a_removed_receiver_is_selected_and_its_points_go() {
     app.receivers.add_selected();
     app.receivers.select(first);
     app.entry_mut().model.connected = false;
+    open_places(&mut app, "n10", &[("kept.pos", 1.0, 1.0)]);
     let track = &app.entry().model.tracks.tracks()[0];
     let points = track.weak_points();
     map_frame(&mut app, Vec::new());
@@ -331,6 +333,7 @@ fn n10_the_neighbour_of_a_removed_receiver_is_selected_and_its_points_go() {
     assert_eq!(names(&app), ["Receiver 2"]);
     assert_eq!(app.entry().name(), "Receiver 2");
     assert!(points.upgrade().is_none());
+    assert_eq!(app.files.open_files().count(), 1, "the file stays");
     // The last one stays.
     press_spoken(&mut app, "Menu of Receiver 2");
     press(&mut app, "Remove");
@@ -366,9 +369,12 @@ fn n11_the_order_of_the_list_is_the_order_on_the_map() {
         tracks.push(origin, point, test_now());
     }
     let block = |number| ["raw", "processed"].map(|part| format!("Receiver {number}, {part}"));
-    assert_eq!(map_order(&mut app), [block(1), block(2)].concat());
+    open_places(&mut app, "n11", &[("after.pos", 1.0, 1.0)]);
+    let file = vec!["after.pos".to_owned()];
+    let order = |first, second| [&block(first)[..], &block(second), &file].concat();
+    assert_eq!(map_order(&mut app), order(1, 2));
     app.receivers.move_by(second, -1);
-    assert_eq!(map_order(&mut app), [block(2), block(1)].concat());
+    assert_eq!(map_order(&mut app), order(2, 1));
 }
 
 /// The widest left panel, points.
@@ -469,6 +475,9 @@ fn n13_two_receivers_are_named_at_the_views_and_the_status() {
     drop(ends);
 }
 
+// The one place that shows a port path of a receiver that is not selected is the line of
+// its failure under its name ("Cannot open <path>: ..."): the user chose that port. This
+// connection has no failure, so no text holds the path.
 #[test]
 fn n14_the_port_and_the_file_of_a_receiver_show_only_in_its_fields() {
     let mut app = with_receivers(2);
