@@ -209,11 +209,11 @@ The [API docs][docs] have more examples, also for RTK.
 ## Status
 
 <!-- port-map:begin -->
-Table counts public C API of RTKLIB-EX v2.5.1 (commit 62d4677): 297 of 334 functions of
-`src/rtklib.h`. Left out 37: Rust or its standard library replaces them, or they are
+Table counts public C API of RTKLIB-EX v2.5.1 (commit 62d4677): 296 of 334 functions of
+`src/rtklib.h`. Left out 38: Rust or its standard library replaces them, or they are
 dead code or stubs in C. All 1729 C functions: `testdata/port-map/port-map.tsv`.
 
-🟩🟩🟩🟨🟨⬜⬜⬜⬜⬜ 82 ported, 70 partly, 145 not yet.
+🟩🟩🟩🟨🟨⬜⬜⬜⬜⬜ 82 ported, 70 partly, 144 not yet.
 
 <details>
 <summary>Table by area</summary>
@@ -222,7 +222,7 @@ dead code or stubs in C. All 1729 C functions: `testdata/port-map/port-map.tsv`.
 
 | Area | Status | ported | partly | not yet | total |
 |:---|:---|---:|---:|---:|---:|
-| **All** | 🟩🟩🟩🟨🟨⬜⬜⬜⬜⬜ | 82 | 70 | 145 | 297 |
+| **All** | 🟩🟩🟩🟨🟨⬜⬜⬜⬜⬜ | 82 | 70 | 144 | 296 |
 | Atmosphere models | 🟩🟩🟩🟩🟩🟩🟩🟩⬜⬜ | 4 | 0 | 1 | 5 |
 | Broadcast orbits, almanac, TLE | 🟩🟩🟩🟩🟨🟨🟨⬜⬜⬜ | 4 | 4 | 4 | 12 |
 | Common utilities | 🟩🟩🟩🟨🟨⬜⬜⬜⬜⬜ | 13 | 8 | 22 | 43 |
@@ -247,7 +247,7 @@ dead code or stubs in C. All 1729 C functions: `testdata/port-map/port-map.tsv`.
 | SBAS | 🟩🟩🟩🟩🟨🟨⬜⬜⬜⬜ | 5 | 2 | 5 | 12 |
 | Satellites, signals, obs data | 🟩🟩🟩🟩🟩🟩🟩🟨🟨⬜ | 11 | 4 | 1 | 16 |
 | Single point positioning | 🟨🟨🟨🟨🟨🟨🟨🟨🟨🟨 | 0 | 3 | 0 | 3 |
-| Solution output | 🟨🟨🟨🟨⬜⬜⬜⬜⬜⬜ | 0 | 6 | 9 | 15 |
+| Solution output | 🟨🟨🟨🟨⬜⬜⬜⬜⬜⬜ | 0 | 6 | 8 | 14 |
 | Solution reading and export | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 12 | 12 |
 | Stream server (str2str) | 🟩🟩🟩🟩🟨🟨🟨🟨🟨🟨 | 2 | 3 | 0 | 5 |
 | Streams, NTRIP, downloads | 🟩🟨🟨🟨🟨🟨⬜⬜⬜⬜ | 1 | 8 | 7 | 16 |
@@ -259,13 +259,13 @@ dead code or stubs in C. All 1729 C functions: `testdata/port-map/port-map.tsv`.
 Public C API: each function that a line of `src/rtklib.h` starting with `EXPORT`
 declares, at its one definition in `src/` that is not `static` and not in a `LAPACK`
 block; column `api` is `yes` on its row. Callbacks that a program writes (`showmsg`,
-`settspan`, `settime`) are not in it. 334 functions in 42 files. Table counts 297 of
+`settspan`, `settime`) are not in it. 334 functions in 42 files. Table counts 296 of
 them, all but the left-out ones (last item below), and shows the 29 of 30 areas that
 have a counted function. Squares split by largest remainder; status above 0 gets one
 square at least. A test makes table and this text from the data file.
 
 Whole data file: 1729 C function definitions in 69 files, 30 areas: `Done` 337, `Partly`
-234, `Planned` 90, `New` 823, `Out` 245.
+235, `Planned` 90, `New` 821, `Out` 246.
 
 - Ported (82, `Done` in data file): Rust code in a library crate does the work of the C
   function. Named test (column `check`) checks result against output of C program built
@@ -275,11 +275,11 @@ Whole data file: 1729 C function definitions in 69 files, 30 areas: `Done` 337, 
   rustdoc in the file of the Rust item (column `rust`) names the known difference.
 - Partly ported (70, `Partly`): Rust code does part of the work, or all of it without
   named check. Column `note`: what is missing.
-- Not ported yet (145, `Planned`, `New` or `Out`): data file does not count the work as
+- Not ported yet (144, `Planned`, `New` or `Out`): data file does not count the work as
   ported. Rust code for a part can exist without check; column `note` says so where
   known. Its `Out` rows (16) wait for a decision whether the port needs them.
-- Left out (37, `Out`): port needs no Rust function of its own. Column `note` starts
-  with the reason: `replaced by Rust means:` (31; Rust or its standard library replaces
+- Left out (38, `Out`): port needs no Rust function of its own. Column `note` starts
+  with the reason: `replaced by Rust means:` (32; Rust or its standard library replaces
   it, for example `Drop`, `Vec`, `Mutex`), `dead code in C:` (4; C build does not use
   it), `stub in C:` (2; C has only a stub).
 
