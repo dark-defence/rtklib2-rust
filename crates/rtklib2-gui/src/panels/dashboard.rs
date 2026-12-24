@@ -4,12 +4,13 @@
 use std::time::Instant;
 
 use eframe::egui;
-use egui_plot::{Legend, Line, LineStyle, PlotTransform, Points, VLine};
+use egui_plot::{AxisHints, Legend, Line, LineStyle, PlotTransform, Points, VLine};
 use rtklib2_formats::ubx::Message;
 use rtklib2_formats::ubx::nav::NavPvt;
 use rtklib2_formats::ubx::nav_sat::NavSig;
 
 use super::fix::{HP_METRE_DECIMALS, PVT_METRE_DECIMALS};
+use super::plots::value_axis;
 use super::{STALE_COLOR, fixed_plot, value_label};
 use crate::compare::{Reference, local_points, statistics};
 use crate::history::{EpochSample, HISTORY_WINDOW, History};
@@ -355,7 +356,9 @@ pub(crate) fn time_plot(
     });
     let cuts: Vec<f64> = marks.iter().map(|mark| mark.x).collect();
     let stroke = egui::Stroke::new(MARK_WIDTH, ui.visuals().text_color());
-    let mut plot = fixed_plot(id.to_owned()).height(PLOT_HEIGHT);
+    let plot = fixed_plot(id.to_owned()).height(PLOT_HEIGHT);
+    // A value with no decimals is a count.
+    let mut plot = value_axis(plot, AxisHints::new_y(), decimals == 0);
     // A plot with several named lines needs a legend to tell them apart.
     if lines.len() > 1 {
         plot = plot.legend(Legend::default());
@@ -710,5 +713,46 @@ mod tests {
         );
         assert_eq!(newest_text(&data, 0, "").as_deref(), Some("42"));
         assert_eq!(newest_text(&LineData::default(), 1, "m"), None);
+    }
+
+    // A line between 0.90 and 1.10 keeps at least three values beside it, 0 among them.
+    #[test]
+    fn a_plot_over_time_has_values_that_can_be_read() {
+        let points = (0..60)
+            .map(|k| [-60.0 + f64::from(k), 1.0 + 0.1 * f64::from(k % 3 - 1)])
+            .collect();
+        let data = LineData {
+            points,
+            newest: None,
+            last_at: None,
+        };
+        let spec = PlotSpec {
+            id: "readable",
+            title: "Value",
+            decimals: 2,
+            unit: "m",
+            empty_text: "none",
+            marks: &[],
+        };
+        let ctx = egui::Context::default();
+        let mut found = Vec::new();
+        for _ in 0..3 {
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                let lines = [("", &data, egui::Color32::RED)];
+                time_plot(ui, &spec, &lines, Instant::now());
+            });
+            output.textures_delta.clear();
+            found = output
+                .shapes
+                .iter()
+                .filter_map(|clipped| match &clipped.shape {
+                    egui::Shape::Text(text) => Some(text.galley.text().to_owned()),
+                    _ => None,
+                })
+                .collect();
+        }
+        for label in ["0.0", "0.5", "1.0"] {
+            assert!(found.iter().any(|text| text == label), "{label}: {found:?}");
+        }
     }
 }

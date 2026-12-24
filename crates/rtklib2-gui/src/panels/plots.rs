@@ -154,7 +154,7 @@ fn value_step(least: f64) -> f64 {
 
 /// The label of `value` on an axis with marks `step` apart: with the decimals of the
 /// step, and zero without a sign.
-fn value_label(value: f64, step: f64) -> String {
+fn tick_label(value: f64, step: f64) -> String {
     let decimals = (-(step.log10() + LOG_SLACK).floor()).max(0.0) as usize;
     let value = if value.abs() < step / 2.0 { 0.0 } else { value };
     format!("{value:.decimals$}")
@@ -169,7 +169,7 @@ pub(crate) fn value_axis<'a>(plot: Plot<'a>, axis: AxisHints<'a>, whole: bool) -
     // A label is drawn in full from this distance on.
     let axis = axis
         .label_spacing(egui::Rangef::new(gap - 1.0, gap))
-        .formatter(|mark: GridMark, _| value_label(mark.value, mark.step_size));
+        .formatter(|mark: GridMark, _| tick_label(mark.value, mark.step_size));
     plot.custom_y_axes(vec![axis])
         .y_grid_spacer(move |input: GridInput| {
             let least = input.base_step_size * VALUE_LABEL_GAP_POINTS / GRID_SPACING_POINTS;

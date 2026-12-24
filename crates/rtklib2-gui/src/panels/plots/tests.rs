@@ -92,6 +92,6 @@ fn a_value_label_has_the_decimals_of_its_step_and_no_minus_zero() {
         (-0.001, 0.000_5, "-0.0010"),
         (-1_000_000.0, 200_000.0, "-1000000"),
     ] {
-        assert_eq!(value_label(value, step), label, "{value} {step}");
+        assert_eq!(tick_label(value, step), label, "{value} {step}");
     }
 }
