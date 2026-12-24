@@ -670,6 +670,9 @@ fn a_double_click_on_the_head_of_an_entry_goes_to_its_position() {
 /// are off.
 fn two_tracks_with_hidden(hidden: usize) -> App {
     let mut app = window_with_two_tracks();
+    // The map stands far from the tracks, so only a jump brings it to one.
+    app.map.camera = map_window(10.0, 0.0, 1_000.0).map.camera;
+    app.map.stay();
     app.view = View::Dashboard;
     map_frame(&mut app, Vec::new());
     let tracks = app.entry().model.tracks.tracks().iter();
