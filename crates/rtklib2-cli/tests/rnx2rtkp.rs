@@ -1,19 +1,19 @@
-//! Runs built `rtklib2 rnx2rtkp` against the files of the C program `rnx2rtkp` built
-//! from the reference commit. Commands of the stored files: `testdata/reference/commands.txt`,
-//! sections 6, 9, 37, 42 and 50. Files of runs that a stable covariance update changes
-//! are those of section 45.
+//! Runs built `rtklib2 rnx2rtkp` against the files of the C program `rnx2rtkp`
+//! built from the reference commit. Commands of the stored files:
+//! `testdata/reference/commands.txt`, sections 6, 9, 37, 42 and 50. Files of runs
+//! that a stable covariance update changes are those of section 45.
 //!
-//! In a release build on macOS ARM64 a whole file must equal the C file but for the
-//! program line. In every other build the header must be equal, and each solution line
-//! must have the time, Q and ns of C and positions and deviations within the bounds of
-//! the library tests.
+//! In a release build on macOS ARM64 a whole file must equal the C file but for
+//! the program line. In every other build the header must be equal, and each
+//! solution line must have the time, Q and ns of C and positions and deviations
+//! within the bounds of the library tests.
 //!
 //! The single point run of GPS is held within the bounds in every build: known
-//! difference K10 of `rtklib2_formats::pos` (RTKLIB-EX stores the covariance in single
-//! precision) changes the last digit of one value of that run.
+//! difference K10 of `rtklib2_formats::pos` (RTKLIB-EX stores the covariance in
+//! single precision) changes the last digit of one value of that run.
 //!
-//! Errors, messages and exit codes follow the known differences KD-RX1 to KD-RX6 of
-//! `../src/rnx2rtkp/mod.rs`.
+//! Errors, messages and exit codes follow the known differences KD-RX1 to KD-RX6
+//! of `../src/rnx2rtkp/mod.rs`.
 
 #[path = "../../rtklib2-formats/tests/common/mod.rs"]
 mod common;
@@ -128,7 +128,8 @@ fn assert_c_lines(context: &str, port: &str, c: &str) {
     for (index, (port, c)) in port.iter().zip(&c).enumerate() {
         let (port, c) = (words(port), words(c));
         let at = format!("{context}: line {index}");
-        // Two words of time, three of the position, Q, ns, six deviations, age, ratio.
+        // Two words of time, three of the position, Q, ns, six deviations, age,
+        // ratio.
         assert_eq!(port.len(), c.len(), "{at}: words");
         assert_eq!(port[..2], c[..2], "{at}: time");
         assert_eq!(port[5..7], c[5..7], "{at}: Q and ns");
@@ -158,8 +159,8 @@ fn assert_c_lines(context: &str, port: &str, c: &str) {
     }
 }
 
-/// Runs `args` from the workspace root with an output file and compares it with the C
-/// file `c_name`. Gives the last line of stderr.
+/// Runs `args` from the workspace root with an output file and compares it with
+/// the C file `c_name`. Gives the last line of stderr.
 fn check(test: &str, args: &[&str], c_name: &str) -> String {
     let folder = TempDir::new(test);
     let output = utf8(&folder.file("out.pos"));
@@ -295,8 +296,8 @@ fn an_option_on_the_command_line_stands_over_the_option_file() {
     );
 }
 
-/// The 16 files of RTKLIB-EX are not a limit: the only navigation file with records is
-/// the 17th.
+/// The 16 files of RTKLIB-EX are not a limit: the only navigation file with
+/// records is the 17th.
 #[test]
 fn the_seventeenth_input_file_is_used() {
     let folder = TempDir::new("seventeen");
@@ -318,8 +319,8 @@ fn the_seventeenth_input_file_is_used() {
     assert_c_lines("seventeen", &stdout, &c);
 }
 
-/// Without `-o` the text of the file goes to stdout, no file is made and the messages
-/// go to stderr.
+/// Without `-o` the text of the file goes to stdout, no file is made and the
+/// messages go to stderr.
 #[test]
 fn without_an_output_file_the_text_goes_to_standard_output() {
     let root = workspace();
@@ -431,8 +432,8 @@ fn contents(folder: &Path) -> Vec<(String, Vec<u8>)> {
     files
 }
 
-/// An output that names an input or the option file, also by another text or a link,
-/// is refused and no byte changes.
+/// An output that names an input or the option file, also by another text or a
+/// link, is refused and no byte changes.
 #[test]
 fn an_output_that_names_an_input_is_refused() {
     let folder = TempDir::new("alias");
@@ -457,8 +458,8 @@ fn an_output_that_names_an_input_is_refused() {
     }
 }
 
-/// An input or a folder that cannot be used: exit code 1, a text with its name and no
-/// file. A folder of the output that is not there is made, as RTKLIB-EX does.
+/// An input or a folder that cannot be used: exit code 1, a text with its name and
+/// no file. A folder of the output that is not there is made, as RTKLIB-EX does.
 #[test]
 fn a_file_that_cannot_be_used_is_named_and_no_file_is_made() {
     let folder = TempDir::new("unusable");
@@ -500,7 +501,8 @@ fn a_file_that_cannot_be_used_is_named_and_no_file_is_made() {
     }
 }
 
-/// With a mask above every satellite the file holds the header only; the run is done.
+/// With a mask above every satellite the file holds the header only; the run is
+/// done.
 #[test]
 fn a_run_with_no_solution_writes_the_header_only() {
     let folder = TempDir::new("mask");

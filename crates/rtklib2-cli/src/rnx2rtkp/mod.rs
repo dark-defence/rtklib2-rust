@@ -10,9 +10,9 @@
 //!   error: text after a number, a system letter that is not known or a list with
 //!   no comma, a frequency count outside 1 to 4, a date or a time of day that the
 //!   calendar does not have, an end of the span before its start and a step below
-//!   0. `-p` also takes the word of a mode, which RTKLIB-EX reads as 0. A `-te` date
-//!   with no day is the last day of its month; RTKLIB-EX takes day 31, so for a shorter
-//!   month the end falls in the next one.
+//!   0. `-p` also takes the word of a mode, which RTKLIB-EX reads as 0. A `-te`
+//!   date with no day is the last day of its month; RTKLIB-EX takes day 31, so for
+//!   a shorter month the end falls in the next one.
 //! - KD-RX2: a wrong command line ends with exit code 2 before any file is opened,
 //!   another error with exit code 1. RTKLIB-EX ends with exit code 0 after most
 //!   errors.
@@ -20,19 +20,20 @@
 //!   prints `rtklib2 <version>`. The help names the options of this program only.
 //!   An unknown option and an option with no value are option errors; RTKLIB-EX
 //!   prints the help and exits 0. The trace option `-x` is not supported.
-//! - KD-RX4: no status line for each epoch. Each note of the option file reader goes
-//!   to standard error as `<file>: <note>`, and one line at the end says how many
-//!   epochs have a solution: `solutions: <n> of <m> epochs`.
-//! - KD-RX5: `SIGINT` and `SIGTERM` stop a run cleanly once its inputs are read: the
-//!   solutions of the epochs before the stop are written, the last line is
-//!   `stopped: <n> of <m> epochs` and the exit code is 1. RTKLIB-EX has no handler: the
-//!   program ends at once and its file can end inside a line. Before the inputs are
-//!   read, a signal ends the program as in RTKLIB-EX. `SIGHUP` keeps its action.
+//! - KD-RX4: no status line for each epoch. Each note of the option file reader
+//!   goes to standard error as `<file>: <note>`, and one line at the end says how
+//!   many epochs have a solution: `solutions: <n> of <m> epochs`.
+//! - KD-RX5: `SIGINT` and `SIGTERM` stop a run cleanly once its inputs are read:
+//!   the solutions of the epochs before the stop are written, the last line is
+//!   `stopped: <n> of <m> epochs` and the exit code is 1. RTKLIB-EX has no
+//!   handler: the program ends at once and its file can end inside a line. Before
+//!   the inputs are read, a signal ends the program as in RTKLIB-EX. `SIGHUP`
+//!   keeps its action.
 //! - KD-RX6: all input files are used. RTKLIB-EX drops the files after the 16th
 //!   with no message.
 //!
-//! An output that names an input, and the other inputs that the run refuses, have their
-//! labels in `rtklib2_stream::post_files`.
+//! An output that names an input, and the other inputs that the run refuses, have
+//! their labels in `rtklib2_stream::post_files`.
 
 mod args;
 mod setup;
@@ -65,9 +66,9 @@ const EXIT_FAILURE: u8 = 1;
 /// The names of the receivers in a file name, which this command does not replace.
 const RECEIVER_KEYWORDS: [&str; 2] = ["%r", "%b"];
 
-/// Reads the arguments after the command name. Gives the arguments of a run, or the
-/// exit code of a program that is done: the help, the version or an error, with its
-/// text written to `messages`. A failed write is no error of the program.
+/// Reads the arguments after the command name. Gives the arguments of a run, or
+/// the exit code of a program that is done: the help, the version or an error,
+/// with its text written to `messages`. A failed write is no error of the program.
 pub(crate) fn front(args: &[String], messages: &mut dyn Write) -> Result<Box<Config>, u8> {
     match args::parse(args) {
         Ok(Command::Help) => {
@@ -94,14 +95,15 @@ pub(crate) fn front(args: &[String], messages: &mut dyn Write) -> Result<Box<Con
 struct Stop<'a> {
     /// Set when the run is to end.
     flag: Arc<AtomicBool>,
-    /// Called once, after the inputs are read and before an output is made: it sets
-    /// the flag on a signal.
+    /// Called once, after the inputs are read and before an output is made: it
+    /// sets the flag on a signal.
     listen: &'a mut dyn FnMut(&Arc<AtomicBool>) -> io::Result<()>,
     /// Called after each epoch with the count of epochs so far.
     epoch: &'a mut dyn FnMut(usize),
 }
 
-/// The option set of the run; the notes of the reader of each file go to `messages`.
+/// The option set of the run; the notes of the reader of each file go to
+/// `messages`.
 fn option_set(config: &Config, messages: &mut dyn Write) -> Result<OptionSet, OptionError> {
     config.option_set(|path| {
         let (set, notes) = read_options_file(path)
@@ -128,9 +130,9 @@ fn error_text(error: &PostError) -> String {
     }
 }
 
-/// Runs the parsed command: the options, the checks of the options and the run over
-/// the files. The `.pos` text goes to `out` when `-o` names no file. Gives the count of
-/// epochs that the observer saw and the report.
+/// Runs the parsed command: the options, the checks of the options and the run
+/// over the files. The `.pos` text goes to `out` when `-o` names no file. Gives
+/// the count of epochs that the observer saw and the report.
 ///
 /// # Errors
 ///
@@ -215,7 +217,8 @@ fn attempt(
     Ok((seen, report))
 }
 
-/// Runs the parsed command and gives the exit code; the last lines go to `messages`.
+/// Runs the parsed command and gives the exit code; the last lines go to
+/// `messages`.
 fn execute(config: &Config, out: &mut dyn Write, messages: &mut dyn Write, stop: Stop<'_>) -> u8 {
     let (text, code) = match attempt(config, out, messages, stop) {
         Ok((seen, report)) if report.stopped => (
@@ -235,9 +238,9 @@ fn execute(config: &Config, out: &mut dyn Write, messages: &mut dyn Write, stop:
     code
 }
 
-/// Runs the command with the arguments after its name. Gives exit code: 0 after a run,
-/// help or version, 1 for an error of the options, the files or the run and for a stop,
-/// 2 for a wrong command line.
+/// Runs the command with the arguments after its name. Gives exit code: 0 after a
+/// run, help or version, 1 for an error of the options, the files or the run and
+/// for a stop, 2 for a wrong command line.
 pub(crate) fn run(args: &[String]) -> ExitCode {
     let mut messages = io::stderr();
     let config = match front(args, &mut messages) {
