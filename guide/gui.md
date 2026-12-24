@@ -153,7 +153,8 @@ stands still because this position is not measured. The row then shows no distan
 their signals after each start, not from the memory of the receiver. This can take about a
 minute. The row says what it waits for, and until then the map shows only **Raw**.
 
-**Connect** starts new tracks of the receiver; open files stay. The tracks stay after a disconnect until the next
+**Connect** starts new tracks of the receiver; open files stay. The tracks stay after a
+disconnect until the next
 **Connect**. Each new run of **rtklib2 SPP** starts a new track of rtklib2, and so does a
 change of the box **Weight by signal strength**. A track keeps the newest 1,000,000 points,
 almost 28 hours at 10 points a second.
