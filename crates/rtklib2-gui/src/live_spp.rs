@@ -169,6 +169,20 @@ impl StoreSummary {
     }
 }
 
+/// A copy of the broadcast records of the session. `Debug` prints only how many records
+/// it holds: the satellites and times of records say roughly where a receiver is.
+#[derive(Clone, PartialEq)]
+pub(crate) struct RecordsCopy(pub(crate) Box<Navigation>);
+
+impl std::fmt::Debug for RecordsCopy {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let records = self.0.ephemerides().len()
+            + self.0.glonass_ephemerides().len()
+            + self.0.sbas_ephemerides().len();
+        write!(f, "RecordsCopy({records} records)")
+    }
+}
+
 /// What the I/O thread tells the window about the SPP session after one read.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct SppUpdate {
@@ -185,7 +199,7 @@ pub(crate) struct SppUpdate {
     pub(crate) arrived: Instant,
     /// A copy of the broadcast records of the session: in the first update, after a new
     /// record and once in [`RECORDS_PERIOD`].
-    pub(crate) records: Option<Box<Navigation>>,
+    pub(crate) records: Option<RecordsCopy>,
 }
 
 impl SppUpdate {
@@ -286,7 +300,7 @@ impl SppFeed {
         .then(|| {
             self.copied = Some(arrived);
             self.record_dropped = false;
-            Box::new(self.session.navigation().clone())
+            RecordsCopy(Box::new(self.session.navigation().clone()))
         });
         Some(SppUpdate {
             run: self.run,
@@ -952,6 +966,23 @@ pub(crate) mod tests {
         feed.events.push(other());
         let update = feed.take_update(at(65)).expect("C1 update");
         assert!(update.records.is_none(), "C1 only once");
+    }
+
+    // One record of each of two stored public lists. Each assert message of this test
+    // starts with C1.
+    #[test]
+    fn c1_the_debug_text_of_an_update_holds_only_the_number_of_records() {
+        let nav = read_nav_file(testdata("rinex").join("STR100AUS_R_20263000000_01D_MN.rnx"))
+            .expect("stored navigation file");
+        let mut two = Navigation::new(vec![nav.ephemerides()[0].clone()], None);
+        two.insert_glonass(nav.glonass_ephemerides()[0].clone());
+        let mut update = update(1, Vec::new(), Instant::now());
+        update.records = Some(RecordsCopy(Box::new(two)));
+        let text = format!("{update:?}");
+        assert!(
+            text.ends_with("records: Some(RecordsCopy(2 records)) }"),
+            "C1 {text}"
+        );
     }
 
     // One case for each state, and a stopped run without a port stays stopped.
