@@ -91,7 +91,9 @@ fn show(replay: &mut Replay, model: &mut Model, to: Time) {
     wish(replay, model, to);
     settle(replay, model);
     assert!(!replay.changed());
-    assert_eq!(replay.shown().expect("a moment").0, to);
+    // The times stay out of the text: they can be those of a local recording.
+    let there = replay.shown().is_some_and(|(time, _)| time == to);
+    assert!(there, "another moment is shown");
 }
 
 /// All that the views read of `seen` at `at`, with the samples of `whole`.
@@ -205,7 +207,7 @@ impl Opened {
 
 #[test]
 fn a_moment_is_what_one_run_up_to_it_gives() {
-    let mut opened = opened("j1", NEAR);
+    let mut opened = opened("one-run", NEAR);
     assert!(opened.replay.states.len() > 20);
     assert_eq!(opened.replay.states[0].intake.place(), 0);
     assert!(opened.replay.states[0].time().is_none());
@@ -235,7 +237,7 @@ fn a_moment_is_what_one_run_up_to_it_gives() {
 
 #[test]
 fn steps_of_play_give_the_same_moments() {
-    let mut opened = opened("j2", NEAR);
+    let mut opened = opened("steps", NEAR);
     for (step, first) in [(0.016, 10.0), (0.16, 60.0), (1.0, 30.0), (10.0, 0.0)] {
         for i in 0..20 {
             let to = opened.start + first + f64::from(i) * step;
@@ -248,7 +250,7 @@ fn steps_of_play_give_the_same_moments() {
 // bytes of the counters come out as in one run.
 #[test]
 fn a_kept_state_goes_on_at_its_place_in_the_file() {
-    let mut opened = opened("j3", NEAR);
+    let mut opened = opened("kept-place", NEAR);
     let times: Vec<Time> = opened
         .replay
         .states
@@ -273,14 +275,14 @@ fn the_count_of_kept_states_has_a_limit() {
     }
     assert_eq!(spacing(1_000_000), 256 * 1024);
     assert_eq!(spacing(250_000_000), 1_250_000);
-    let opened = opened("j4", spacing);
+    let opened = opened("kept-count", spacing);
     assert_eq!(opened.replay.states.len(), 1);
 }
 
 #[test]
 fn the_newest_wish_counts() {
     // One kept state: no wish goes over another.
-    let mut opened = opened("j5", spacing);
+    let mut opened = opened("newest-wish", spacing);
     let at = |s: f64| opened.start + s;
     let [one, two, three] = [at(20.0), at(40.0), at(60.0)];
     let replay = &mut opened.replay;
@@ -313,7 +315,7 @@ fn the_newest_wish_counts() {
 
 #[test]
 fn a_wish_over_a_kept_state_starts_at_once_and_the_end_comes_back() {
-    let mut opened = opened("j5b", NEAR);
+    let mut opened = opened("over-kept", NEAR);
     let (near, far) = (opened.start + 1.0, opened.start + 200.0);
     let hold = Arc::clone(&opened.replay.hold);
     let held = hold.lock().unwrap();
@@ -333,16 +335,16 @@ fn a_wish_over_a_kept_state_starts_at_once_and_the_end_comes_back() {
 fn a_file_that_changed_gives_no_more_moments() {
     type Change = fn(&Path, &[u8]);
     let changes: [(&str, Change); 3] = [
-        ("j6-cut", |path, bytes| {
+        ("cut", |path, bytes| {
             std::fs::write(path, &bytes[..bytes.len() / 2]).unwrap();
         }),
-        ("j6-replaced", |path, bytes| {
+        ("replaced", |path, bytes| {
             let file = std::fs::File::create(path).unwrap();
             std::io::Write::write_all(&mut &file, bytes).unwrap();
             let then = SystemTime::now() - Duration::from_secs(3600);
             file.set_modified(then).unwrap();
         }),
-        ("j6-removed", |path, _| std::fs::remove_file(path).unwrap()),
+        ("removed", |path, _| std::fs::remove_file(path).unwrap()),
     ];
     for (name, change) in changes {
         let mut opened = opened(name, NEAR);
@@ -381,9 +383,10 @@ fn logs(folder: &Path, found: &mut Vec<PathBuf>) {
 const LOCAL_MOMENTS: u32 = 8;
 
 /// The rules that the recordings below `folder` break, each as the number of the file
-/// and the id of the rule: L1, a recording holds what a connection of its bytes
-/// holds; J1, a moment is what one run up to it gives. A file without a time is left
-/// out, and L1 for one whose time jumps.
+/// and the words of the rule: "not as a connection", a recording holds other data
+/// than a connection that gets its bytes; "not as one run", a moment is not what one
+/// run up to it gives. A file without a time is left out, and one whose time jumps
+/// for the first rule.
 fn broken_rules(folder: &Path) -> (usize, Vec<(usize, &'static str)>) {
     let mut files = Vec::new();
     logs(folder, &mut files);
@@ -401,7 +404,7 @@ fn broken_rules(folder: &Path) -> (usize, Vec<(usize, &'static str)>) {
                 .iter()
                 .all(|&origin| points(&model, origin) == points(&connected, origin));
             if !same || history(&model) != history(&connected) {
-                broken.push((number, "L1"));
+                broken.push((number, "not as a connection"));
             }
         }
         let mut replay = pass.replay;
@@ -412,7 +415,7 @@ fn broken_rules(folder: &Path) -> (usize, Vec<(usize, &'static str)>) {
             let at = replay.shown().expect("a moment").1;
             let (seen, _) = one_run(&replay, to);
             if data(&model, &model, at, start)[..5] != data(&seen, &seen, at, start)[..5] {
-                broken.push((number, "J1"));
+                broken.push((number, "not as one run"));
                 break;
             }
         }
@@ -440,9 +443,9 @@ fn local_recordings_give_the_same_moments() {
 // is that of the stretch alone.
 #[test]
 fn a_moment_of_a_log_whose_time_jumps_is_of_the_shown_stretch() {
-    let alone = opened("j1-alone", NEAR);
+    let alone = opened("alone", NEAR);
     let bytes = [stretch(100, 3), mixed(), stretch(200, 3)].concat();
-    let file = LogFile::new("j1-jumps", &bytes);
+    let file = LogFile::new("jumps", &bytes);
     let pass = read(&file.path(), alone.base, NEAR).expect("read");
     assert_eq!(pass.facts.left_out, Some(6));
     assert_eq!((pass.facts.start, pass.facts.end), (alone.start, alone.end));
