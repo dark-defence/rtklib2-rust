@@ -84,10 +84,11 @@
 //! KD-PP15: RTKLIB-EX writes no line for a time mark when no epoch follows it, when the epoch
 //! behind it is the first one that the run solves, when its position is above the deviation
 //! limit, for output as east, north and up, and in a combined run for many epochs without a
-//! solution, and it writes no position line for a mark in a static run with one line. In a relative run in one direction with a fixed base and without
-//! `out-outsingle`, an epoch with a single point position but no relative solution takes away
-//! two more lines: that of a mark right before it, and that of a mark right before the next
-//! solved epoch. Here each mark of the input has one result, with a position or without one.
+//! solution, and it writes no position line for a mark in a static run with one line. In a
+//! relative run in one direction with a fixed base and without `out-outsingle`, an epoch
+//! with a single point position but no relative solution takes away two more lines: that of
+//! a mark right before it, and that of a mark right before the next solved epoch. Here each
+//! mark of the input has one result, with a position or without one.
 //!
 //! # Memory
 //!

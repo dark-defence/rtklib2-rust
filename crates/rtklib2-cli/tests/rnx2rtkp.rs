@@ -345,7 +345,7 @@ fn combined_runs_give_the_files_of_c() {
     assert_eq!(last, "solutions: 4 of 4 epochs");
 }
 
-/// A static run with `out-solstatic` `single` writes one line, and the end line counts it.
+/// `out-solstatic` `single` in a static run: one line, and the end line counts it.
 #[test]
 fn a_static_run_with_one_line_gives_the_file_of_c() {
     let words = [

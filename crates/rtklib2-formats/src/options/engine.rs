@@ -637,8 +637,8 @@ impl OptionSet {
     /// With `pos1-posmode` `single` the options are those of
     /// [`OptionSet::spp_options`] and the run is forward; `pos1-soltype` and
     /// `out-solstatic` then change nothing. `out-solstatic` `single` gives
-    /// [`PostOptions::one_solution`], which a run takes note of in a static mode only.
-    /// In each other case the options are those of
+    /// [`PostOptions::one_solution`], which a run takes note of in a static mode only. In
+    /// each other case the options are those of
     /// [`OptionSet::rtk_options`], and `forward`, `backward`, `combined` and
     /// `combined-nophasereset` of `pos1-soltype` give [`Direction::Forward`],
     /// [`Direction::Backward`], [`Direction::Combined`] and
