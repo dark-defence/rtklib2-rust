@@ -555,8 +555,8 @@ impl Pictures {
         for number in 1..=THREADS {
             let (shared, client, ctx) = (self.shared.clone(), client.clone(), self.ctx.clone());
             let thread = thread::Builder::new().name(format!("map {number}"));
-            // Without a thread the built-in map stays.
             let ask = move |source: &Source, tile| net::fetch(&client, &source.address_of(tile));
+            // Without a thread the built-in map stays.
             drop(thread.spawn(move || work(&shared, &ctx, ask)));
         }
     }

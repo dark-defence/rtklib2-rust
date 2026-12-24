@@ -29,6 +29,7 @@ use rtklib2_formats::ubx::{Message, ReaderStats};
 use rtklib2_stream::session::SessionEvent;
 
 use super::draw_tests::collect_text;
+use super::draw_tests::names::open_places;
 use super::*;
 use crate::config_model::tests::loaded_with;
 use crate::live_spp::tests::{ecef, pvt as test_pvt, solution, update};
@@ -39,6 +40,7 @@ use crate::map::source::{Source, TileId};
 use crate::message::Decoded;
 use crate::net::Answer;
 use crate::session::{StreamStats, TagIssuer};
+use crate::track::TrackStore;
 
 /// The variable that names the folder of the pictures.
 const OUTPUT_VARIABLE: &str = "RTKLIB2_GUIDE_IMAGES";
@@ -387,11 +389,13 @@ fn window_for(view: View) -> App {
     // `new` lists the ports of this computer and makes a name from the clock.
     app.connection = ConnectionPanel::with_texts(PORT, RECORD_FILE);
     app.view = view;
-    assert!(app.spp_switch.set(true, false).is_empty());
-    app.model.begin_connect(PORT, TagIssuer::default(), &[]);
-    app.model.config = configuration();
-    app.model.apply(Event::Opened);
-    app.model.spp.start(picture_run());
+    assert!(app.entry_mut().spp_switch.set(true, false).is_empty());
+    app.entry_mut()
+        .model
+        .begin_connect(PORT, TagIssuer::default(), &[]);
+    app.entry_mut().model.config = configuration();
+    app.entry_mut().model.apply(Event::Opened);
+    app.entry_mut().model.spp.start(picture_run());
     let start = Instant::now()
         .checked_sub(Duration::from_secs(u64::from(EPOCHS - 1)))
         .expect("the clock is older than the history window");
@@ -420,22 +424,23 @@ fn window_for(view: View) -> App {
         }
         for message in messages {
             frames += 1;
-            app.model.apply(Event::Message(message, at));
+            app.entry_mut().model.apply(Event::Message(message, at));
         }
-        app.model.apply(spp_event(k, itow, at));
+        app.entry_mut().model.apply(spp_event(k, itow, at));
     }
     let bytes = 412 * frames;
     let mut reader = ReaderStats::default();
     reader.frames = frames;
-    app.model.apply(Event::Stats(StreamStats {
+    app.entry_mut().model.apply(Event::Stats(StreamStats {
         bytes_read: bytes,
         reader,
         dropped_events: 0,
         recorded_bytes: bytes,
     }));
-    app.model
+    app.entry_mut()
+        .model
         .apply(Event::RecordingStarted(PathBuf::from(RECORD_FILE)));
-    app.model.recorded_bytes = bytes;
+    app.entry_mut().model.recorded_bytes = bytes;
     app
 }
 
@@ -692,7 +697,10 @@ fn picture_views_of_the_window() {
         // No view waits for data, and the status bar shows no port or file of this computer.
         assert!(!shot.text.contains(" yet"), "{name}: {}", shot.text);
         assert!(shot.text.contains(PORT), "{name}");
-        assert!(app.session.is_none(), "{name}: drawing opened a session");
+        assert!(
+            !app.entry().has_session(),
+            "{name}: drawing opened a session"
+        );
         let image = if whole {
             shot.image
         } else {
@@ -756,7 +764,10 @@ fn picture_map_views() {
             }
             let shot = shoot(&state, &mut app, theme, TOUR_SCREEN, 1.0);
             assert!(!shot.text.contains(" yet"), "{name}: {}", shot.text);
-            assert!(app.session.is_none(), "{name}: drawing opened a session");
+            assert!(
+                !app.entry().has_session(),
+                "{name}: drawing opened a session"
+            );
             write(
                 &folder,
                 &format!("map-{name}-{theme_name}.png"),
@@ -1056,7 +1067,61 @@ fn tile_answer(source: &'static Source, tile: TileId) -> Answer {
     tile_picture(source, tile)
 }
 
-// Pictures of the view Map near its receiver, for a look; the guide does not show them.
+/// The states that [`picture_receiver_map`] draws: a name, the target in degrees and the
+/// width of the view in metres.
+const NAME_PICTURES: [(&str, f64, f64, f64); 7] = [
+    ("near", LAT_DEG, LON_DEG, 30.0),
+    ("apart", LAT_DEG, LON_DEG, 6.0),
+    ("no-fix", LAT_DEG, LON_DEG, 30.0),
+    ("no-data", LAT_DEG, LON_DEG, 30.0),
+    ("not-connected", LAT_DEG, LON_DEG, 30.0),
+    ("far", 8.0, -5.0, 19_500_000.0),
+    ("crowded", LAT_DEG, LON_DEG, 4_000_000.0),
+];
+
+/// The window of one of the [`NAME_PICTURES`].
+fn window_of_names(name: &str) -> App {
+    let mut app = window_for(View::Map);
+    let now = Instant::now();
+    match name {
+        "no-fix" => {
+            let mut lost = pvt(EPOCHS - 1, LAST_ITOW_MS + 1000);
+            lost.gnss_fix_ok = false;
+            let message = Decoded::NavPvt(Box::new(lost));
+            app.entry_mut().model.apply(Event::Message(message, now));
+        }
+        "no-data" => {
+            let old = now.checked_sub(Duration::from_secs(12)).expect("a clock");
+            let tracks = app.entry().model.tracks.tracks().iter();
+            let points: Vec<_> = tracks
+                .flat_map(|track| track.points().map(|&point| (track.origin(), point)))
+                .collect();
+            app.entry_mut().model.tracks = TrackStore::default();
+            for (origin, point) in points {
+                app.entry_mut().model.tracks.push(origin, point, old);
+            }
+        }
+        "not-connected" => {
+            app.entry_mut()
+                .model
+                .apply(Event::Disconnected("Disconnected".to_owned()));
+        }
+        "far" => {
+            let places = [("lisbon.pos", 38.7, -9.1), ("cape.pos", -33.9, 18.4)];
+            open_places(&mut app, "picture-far", &places);
+        }
+        "crowded" => {
+            let names = ["a.pos", "b.pos", "c.pos", "d.pos", "e.pos", "f.pos"];
+            let places = names.map(|name| (name, LAT_DEG, LON_DEG + 0.1));
+            open_places(&mut app, "picture-crowded", &places);
+        }
+        _ => (),
+    }
+    app
+}
+
+// Pictures of the view Map with its receiver and the names on it, for a look; the guide
+// does not show them.
 #[test]
 #[ignore = "draws pictures for the guide"]
 fn picture_receiver_map() {
@@ -1071,22 +1136,25 @@ fn picture_receiver_map() {
     let state = renderer();
     for (theme, theme_name) in [(egui::Theme::Dark, "dark"), (egui::Theme::Light, "light")] {
         for screen in [egui::vec2(1280.0, 800.0), egui::vec2(800.0, 500.0)] {
-            let mut app = window_for(View::Map);
-            app.ground.base = Base::World;
-            app.map.camera = Some(Camera {
-                lat: LAT_DEG.to_radians(),
-                lon: LON_DEG.to_radians(),
-                width_m: 30.0,
-            });
-            app.map.stay();
-            let shot = shoot(&state, &mut app, theme, screen, 1.0);
-            assert!(!shot.text.contains(" yet"), "{}", shot.text);
-            assert!(app.session.is_none(), "drawing opened a session");
-            write(
-                &folder,
-                &format!("map-receiver-{}x{}-{theme_name}.png", screen.x, screen.y),
-                &shot.image,
-            );
+            for (name, lat, lon, width_m) in NAME_PICTURES {
+                let mut app = window_of_names(name);
+                app.ground.base = Base::World;
+                app.map.camera = Some(Camera {
+                    lat: lat.to_radians(),
+                    lon: lon.to_radians(),
+                    width_m,
+                });
+                app.map.stay();
+                let shot = shoot(&state, &mut app, theme, screen, 1.0);
+                assert!(!shot.text.contains(" yet"), "{}", shot.text);
+                assert!(!app.entry().has_session(), "drawing opened a session");
+                let size = format!("{}x{}", screen.x, screen.y);
+                write(
+                    &folder,
+                    &format!("map-{name}-{size}-{theme_name}.png"),
+                    &shot.image,
+                );
+            }
         }
     }
 }
@@ -1117,11 +1185,11 @@ fn picture_difference_marks() {
                 let click = now
                     .checked_sub(Duration::from_secs(age_s))
                     .expect("the clock is older than the history window");
-                app.model.history.mark_weight(click, on);
+                app.entry_mut().model.history.mark_weight(click, on);
             }
             let shot = shoot(&state, &mut app, theme, screen, 1.0);
             assert!(!shot.text.contains(" yet"), "{}", shot.text);
-            assert!(app.session.is_none(), "drawing opened a session");
+            assert!(!app.entry().has_session(), "drawing opened a session");
             write(
                 &folder,
                 &format!("marks-{}x{}-{theme_name}.png", screen.x, screen.y),

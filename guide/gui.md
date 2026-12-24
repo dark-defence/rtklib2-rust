@@ -109,10 +109,63 @@ A file of east, north and up values from a base station has a place on the map o
 the file names the base station; its plots work without it. A height above the geoid is
 used as if it were a height above the ellipsoid, and the row says so.
 
-The view **Plots** shows the east, north and up of each file against time, each file
-relative to its own mean. Times are in GPS time. Drag a plot or use the wheel to move
-along and to zoom the time axis; the three plots move together. A double click shows the
-whole time again.
+## Plots
+
+The view **Plots**, tab **Position**, shows the east, north and up of each file against
+time. Times are in GPS time. Drag a plot or use the wheel to move along and to zoom the
+time axis; the three plots move together. A double click shows the whole time again.
+
+Above the plots each shown file has a strip: for each moment on screen the worst kind of
+solution (other, single, corrected, float, fix, in this order). So one bad epoch among many
+good ones stays visible. A gap in time stays empty. With more than 12 files, the first 12
+have a strip.
+
+The list **Relative to** says from where the positions are measured. A value is a distance
+from that reference.
+
+- **mean of each file**, the choice at the start: each file about its own mean.
+- **mean**, **first point** or **last point of reference file**: the same place for all
+  files. With two files or more, the list **Reference file** picks the file; the first
+  shown one is the choice at the start.
+- **straight line of reference file**: a least squares line over time through its points,
+  all with the same weight. The reference moves with time.
+- **base station of reference file**: the base station that its header names.
+- **typed point**: latitude and longitude in degrees and height above the ellipsoid in
+  metres. The fields start with the mean of the reference file, without a height when its
+  heights are above the geoid. The program does not keep the point and writes it into no
+  file.
+
+The program does not change reference frames. It takes the positions as the files give
+them.
+
+Where only one of the file and the reference has heights above the geoid, there is no Up;
+east and north can then move by up to 2 cm for each km from the reference. A file of east,
+north and up values that names no base station has no known place: it shows only about
+itself. A line under the plots says which file lacks what.
+
+The list **Colour** colours the points **by file** or **by solution type**, with a grey line
+below them.
+
+The ground plot at the right shows east and north of the times on screen, with a cross at
+the reference. Its grid step stands in its upper left corner. At the start it shows 99.5 %
+of the distances of the whole files; a double click shows all, and the number of points
+outside stands below it. With colours by solution type, the marks of a file lie on each
+other in the order other, single, corrected, float, fix, the fixed ones on top; a file
+higher in the list lies over those below it.
+
+The table counts each whole file, not only the times on screen:
+
+| Row | Value |
+| --- | --- |
+| Epochs | the solution lines of the file that have a place |
+| Share of fix | the epochs with a fixed solution, in percent of all |
+| Mean E, N, U | the mean offset from the reference |
+| Std E, N, U | the spread about the mean, with the divisor n - 1 |
+| RMS E, N, U | the root of the mean square about the reference, with the divisor n |
+| Horizontal 95% | 95 of 100 epochs are no farther from the reference on the ground |
+
+In a narrow window the ground plot and the table stand below the plots, and the view
+scrolls. The wheel over a plot zooms time, so scroll with the bar at the right.
 
 ## Layers
 
@@ -128,8 +181,9 @@ rows grey.
 - **Processed** is the position that rtklib2 computes from the measurements of the
   receiver.
 
-Each of these two rows has the mark and the colour of its track, its name and a distance:
-95% of the points are at most this far from the mean place of the track, in the horizontal
+Each of these two rows has the mark and the colour of its track, its name and, at the
+right, a distance or words that stand in its place (see below). The distance says that 95%
+of the points are at most this far from the mean place of the track, in the horizontal
 plane. It says how much the points spread. It is not an error against a known place. Point
 at one of these rows to read the number of points, the times and the solution types. For a
 file with a place on the map, the distance shows when you point at its row.
@@ -145,6 +199,25 @@ The rows are there from **Connect**, before the first position. A double click o
 goes to its track. The menu of such a row goes to the track while it is shown, copies the
 latitude and longitude of its newest point to the clipboard, changes its colour and mark,
 and moves it up or down. The first track lies on top.
+
+The line over the two rows says **Receiver** and, at the right, where the position that the
+receiver reports stands. A position is in one of these states; when several fit, the first
+one counts:
+
+| State | Means |
+| --- | --- |
+| **off** | the calculation of rtklib2 is off |
+| **stopped** | the calculation has stopped; the view **rtklib2** says why |
+| **not connected** | no port is open |
+| **no fix** | the receiver says that it has no fix |
+| **no solution** | rtklib2 had a solution before, but its newest epoch has none |
+| **waiting** | no position since **Connect**, or since the calculation started again |
+| **no data for 12 s** | the newest position is older than 3 seconds; from two minutes on in whole minutes |
+| **base point** | the receiver is in base mode, see below |
+| **live** | new positions come |
+
+The row **Processed** says its own state in place of its distance when it is not **live**
+and differs from the line over the rows.
 
 When the row **Raw** says **base point**, the receiver is in base mode. It holds a fixed
 point, which was entered or found by its own survey, and computes only the time. The mark
@@ -228,14 +301,26 @@ Close to the ground there may be no closer picture. A grid in metres then takes 
 place, as it does for the built-in map below a width of about 100 km. The scale bar is
 true in the middle of the view.
 
+The receiver and each file is a thing on the map with a name: **Receiver**, or the name of
+the file. The newest position of the receiver carries the name, and its state in words when
+it is not **live**: **Receiver, no fix**. When the newest points of **Raw** and
+**Processed** are far apart on the screen, each has its own name, **Receiver, raw** and
+**Receiver, processed**. From far, where the tracks of a thing are too small to see, a ring
+with the name stands at its place. Things that are near each other share one ring, which
+lists up to four names, or three and **+ n more** for the rest. Names do not cover each
+other, the scale bar or the line of the sources. A name that has no room beside its point
+moves up or down, with a thin line to the point. When there is no room at all, the name is
+left out; the left panel still lists it.
+
 The tracks of the left panel lie on the map. When the view opens for the first time with a
 track, it goes there. **Show all** goes there again. Points that fall together on the
 screen share one mark, and a single far point always keeps its own. A line joins the points
 of a way. A track that stays in one place, or has very many points in view, gets no line.
-Very many marks are drawn as small squares. The newest point of a live track is larger, and
-it turns grey when no new point comes. All points are drawn on the ellipsoid, without their
-height. Distances in the left panel use the full position. Move the pointer over the globe
-to read its latitude and longitude.
+Very many marks are drawn as small squares. On a track of the receiver the newest point is
+larger. It keeps its colour while the position is **live** or a **base point**, and it is
+grey in every other state. All points are drawn on the ellipsoid, without their height.
+Distances in the left panel use the full position. Move the pointer over the globe to read
+its latitude and longitude.
 
 ## The live single point solution
 

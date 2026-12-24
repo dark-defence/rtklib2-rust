@@ -1,7 +1,11 @@
-//! The view Plots: east, north and up of each shown solution file over time, one plot
-//! below the other with one time axis. A file is drawn about the mean of its own points,
-//! so no place is needed. Positions are only drawn: no text of this view holds one.
+//! The view Plots, tab Position: east, north and up of each shown solution file over
+//! time, one plot below the other with one time axis, a strip of the solution types above
+//! them, and at the right a ground plot and a table of numbers. At the start a file is
+//! drawn about the mean of its own points, so no place is needed; the user can pick
+//! another origin. Positions are only drawn: no status, log or `Debug` of this view holds
+//! one.
 
+use std::fmt;
 use std::ops::RangeInclusive;
 
 use eframe::egui;
@@ -9,9 +13,20 @@ use egui_plot::{GridInput, GridMark, Line, MarkerShape, Plot, PlotBounds, PlotPo
 use egui_plot::{PlotUi, Points};
 use rtklib2_core::time::Time;
 
-use crate::layers::{Mark, OPEN_TEXT};
+use crate::layers::{Mark, OPEN_TEXT, kind_name};
 use crate::open::OpenFile;
-use crate::series::columns;
+use crate::panels::kind_color;
+use crate::series::{Series, columns, kind_points};
+use crate::track::SolutionKind;
+
+use position::{Position, Shade};
+use scatter::{Cloud, Marks};
+use strip::Strips;
+
+mod position;
+mod scatter;
+mod strip;
+mod table;
 
 #[cfg(all(test, debug_assertions))]
 mod draw_tests;
@@ -23,7 +38,6 @@ const AXES: [&str; 3] = ["East (m)", "North (m)", "Up (m)"];
 
 const EMPTY_TEXT: &str = "Open a solution file to see its plots.";
 const HIDDEN_TEXT: &str = "Show a file to see its plots.";
-const MEAN_TEXT: &str = "Relative to the mean of each file.";
 
 /// The least height of the area of one plot, in points; a lower view scrolls.
 const PLOT_HEIGHT_MIN: f32 = 90.0;
@@ -31,6 +45,16 @@ const PLOT_HEIGHT_MIN: f32 = 90.0;
 /// The room of the labels below a plot, and of the title of the time axis, in points.
 const LABELS_HEIGHT: f32 = 20.0;
 const TITLE_HEIGHT: f32 = 20.0;
+
+/// The width of the column of the ground plot and the table, the width of the window
+/// below which that column goes under the plots, and the largest side of the ground plot,
+/// in points.
+const SIDE_WIDTH: f32 = 320.0;
+const WIDE_MIN: f32 = 1_000.0;
+const SCATTER_SIDE: f32 = 300.0;
+
+/// Width of the grey line under the points of a file that are coloured by type.
+const TYPE_LINE_WIDTH: f32 = 0.5;
 
 /// The most points of all lines together.
 const LINE_POINTS_MAX: usize = 60_000;
@@ -46,6 +70,11 @@ const MARK_RADIUS: f32 = 1.5;
 
 /// Width left of each plot for its axis, so that the three time axes are in line.
 const Y_AXIS_WIDTH: f32 = 60.0;
+
+/// Radius of a mark in the ground plot, in points.
+fn marker_radius() -> f32 {
+    MARK_RADIUS
+}
 
 /// The room above and below the values, as a share of their range.
 const Y_MARGIN: f64 = 0.05;
@@ -134,14 +163,18 @@ pub(crate) struct PlotFile<'a> {
 struct Drawing {
     pieces: Vec<Vec<PlotPoint>>,
     marks: Vec<PlotPoint>,
+    /// The points of each kind, when they are coloured by type.
+    kinds: [Vec<PlotPoint>; SolutionKind::ALL.len()],
 }
 
 /// What the lines were made for.
 #[derive(PartialEq)]
 struct Key {
-    numbers: Vec<u64>,
+    /// The number of each file and of the values that are drawn of it.
+    numbers: Vec<(u64, Option<u64>)>,
     range: [f64; 2],
-    columns: usize,
+    width: usize,
+    by_type: bool,
 }
 
 /// The lines of the last frame: for each file one [`Drawing`] for each plot.
@@ -159,6 +192,16 @@ struct Axis {
     days: bool,
 }
 
+/// What the ground plot was made for.
+#[derive(PartialEq)]
+struct ScatterKey {
+    numbers: Vec<(u64, Option<u64>)>,
+    range: [f64; 2],
+    side: f32,
+    half: f64,
+    by_type: bool,
+}
+
 /// The state of the view Plots.
 #[derive(Default)]
 pub(crate) struct PlotsView {
@@ -166,6 +209,11 @@ pub(crate) struct PlotsView {
     range: Option<[f64; 2]>,
     origin: Option<Time>,
     kept: Option<Kept>,
+    position: Position,
+    strips: Strips,
+    scatter: Option<(ScatterKey, Marks)>,
+    /// What the ground plot shows all points of; else it starts near most of them.
+    all_points: Option<position::Key>,
     /// How often lines were made.
     #[cfg(test)]
     computed: usize,
@@ -175,6 +223,30 @@ pub(crate) struct PlotsView {
     /// The values that the plots of the last frame showed, after the input.
     #[cfg(test)]
     y_seen: [[f64; 2]; AXES.len()],
+}
+
+/// It says what the user chose, and no number of a file and no typed place.
+impl fmt::Debug for PlotsView {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PlotsView")
+            .field("relative", &self.position.relative)
+            .field("colour", &self.position.shade)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The kinds of solution that the files have, in the order of [`SolutionKind::ALL`].
+fn kinds_of(files: &[PlotFile<'_>]) -> Vec<SolutionKind> {
+    let mut found = [false; SolutionKind::ALL.len()];
+    for plotted in files {
+        for &kind in &plotted.file.series().kinds {
+            found[kind as usize] = true;
+        }
+    }
+    SolutionKind::ALL
+        .into_iter()
+        .filter(|&kind| found[kind as usize])
+        .collect()
 }
 
 impl PlotsView {
@@ -196,6 +268,8 @@ impl PlotsView {
             self.range = None;
             self.origin = None;
             self.kept = None;
+            self.scatter = None;
+            self.position.clear();
             if any_open {
                 ui.label(HIDDEN_TEXT);
                 return false;
@@ -215,50 +289,181 @@ impl PlotsView {
             origin,
             days: all[1] >= DAY_S,
         };
-        ui.label(MEAN_TEXT);
-        let spacing = ui.spacing().item_spacing.y;
-        let count = AXES.len() as f32;
-        // Each plot with its labels; the lowest one has the title of the time axis too.
-        let free = ui.available_height() - spacing * count - TITLE_HEIGHT;
-        let height = (free / count).max(PLOT_HEIGHT_MIN + LABELS_HEIGHT);
-        egui::ScrollArea::vertical()
-            .auto_shrink(false)
-            .show(ui, |ui| {
-                self.prepare(files, origin, range, ui.available_width());
-                for (index, name) in AXES.iter().enumerate() {
-                    self.plot(ui, files, (index, name), axis, range, height);
-                }
+        self.position.head(ui, files);
+        self.position.update(ui.ctx(), files);
+        if ui.ctx().content_rect().width() < WIDE_MIN {
+            let height = plot_height(ui.available_height(), ui, files.len());
+            egui::ScrollArea::vertical()
+                .id_salt("plots_narrow")
+                .auto_shrink(false)
+                .show(ui, |ui| {
+                    self.plots(ui, files, (axis, range, height));
+                    self.notes(ui, files);
+                    self.side(ui, files, range);
+                });
+        } else {
+            let left = ui.available_width() - SIDE_WIDTH - ui.spacing().item_spacing.x;
+            let size = egui::vec2(left, ui.available_height());
+            ui.horizontal_top(|ui| {
+                let down = egui::Layout::top_down(egui::Align::Min);
+                ui.allocate_ui_with_layout(size, down, |ui| {
+                    ui.set_width(left);
+                    if !self.position.notes(files).is_empty() {
+                        egui::Panel::bottom("plots_notes")
+                            .frame(egui::Frame::NONE)
+                            .show_separator_line(false)
+                            .show(ui, |ui| self.notes(ui, files));
+                    }
+                    let height = plot_height(ui.available_height(), ui, files.len());
+                    egui::ScrollArea::vertical()
+                        .id_salt("plots_left")
+                        .auto_shrink(false)
+                        .show(ui, |ui| self.plots(ui, files, (axis, range, height)));
+                });
+                egui::ScrollArea::vertical()
+                    .id_salt("plots_side")
+                    .auto_shrink(false)
+                    .show(ui, |ui| ui.vertical(|ui| self.side(ui, files, range)));
             });
+        }
         false
+    }
+
+    /// The strips of the solution types and the three plots below them.
+    fn plots(
+        &mut self,
+        ui: &mut egui::Ui,
+        files: &[PlotFile<'_>],
+        (axis, range, height): (Axis, [f64; 2], f32),
+    ) {
+        let size = egui::vec2(ui.available_width(), strip::height(files.len()));
+        let (strips, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+        self.prepare(files, axis.origin, range, ui.available_width());
+        let mut x = [strips.left() + Y_AXIS_WIDTH, strips.right()];
+        for (index, name) in AXES.iter().enumerate() {
+            let frame = self.plot(ui, files, (index, name), axis, range, height);
+            if let Some(frame) = frame.filter(|_| index == 0) {
+                x = [frame.left(), frame.right()];
+            }
+        }
+        self.strips
+            .paint(ui, files, (strips, x), axis.origin, range);
+    }
+
+    /// The ground plot, the names of the types, the table and what the values are about.
+    fn side(&mut self, ui: &mut egui::Ui, files: &[PlotFile<'_>], range: [f64; 2]) {
+        let side = ui.available_width().min(SCATTER_SIDE);
+        let by_type = self.position.shade == Shade::ByType;
+        if let Some((of, outcome)) = self.position.outcome() {
+            let all = self.all_points.as_ref() == Some(of);
+            let extent = outcome.extent[usize::from(all)];
+            let half = scatter::half_of(extent);
+            self.prepare_scatter(files, range, side, half);
+        }
+        if let Some((key, marks)) = &self.scatter {
+            if scatter::paint(ui, files, marks, key.half, side, by_type) {
+                self.all_points = self.position.outcome().map(|(of, _)| of.clone());
+                ui.ctx().request_repaint();
+            }
+            if marks.outside > 0 {
+                let points = if marks.outside == 1 {
+                    "point"
+                } else {
+                    "points"
+                };
+                ui.label(format!("{} {points} outside", marks.outside));
+            }
+        }
+        let dark = ui.visuals().dark_mode;
+        for row in KEY_ROWS {
+            ui.horizontal(|ui| key_row(ui, row, dark));
+        }
+        table::show(ui, files, &self.position);
+        ui.label(self.position.origin_text(files));
+    }
+
+    /// One line under the plots for each thing that a shown file lacks.
+    fn notes(&self, ui: &mut egui::Ui, files: &[PlotFile<'_>]) {
+        for line in self.position.notes(files) {
+            ui.label(line);
+        }
+    }
+
+    fn prepare_scatter(&mut self, files: &[PlotFile<'_>], range: [f64; 2], side: f32, half: f64) {
+        let Some(origin) = self.origin else {
+            return;
+        };
+        let by_type = self.position.shade == Shade::ByType;
+        let key = ScatterKey {
+            numbers: self.drawn_numbers(files),
+            range,
+            side,
+            half,
+            by_type,
+        };
+        if self.scatter.as_ref().is_some_and(|(of, _)| *of == key) {
+            return;
+        }
+        let clouds: Vec<Option<Cloud<'_>>> = files
+            .iter()
+            .map(|plotted| {
+                let series = plotted.file.series();
+                let ([east, north, _], _) = self.position.values(plotted.file.number(), series)?;
+                Some(Cloud {
+                    times: &series.times,
+                    east,
+                    north,
+                    kinds: &series.kinds,
+                    shift: series.midnight - origin,
+                })
+            })
+            .collect();
+        let marks = scatter::marks(&clouds, range, half, side, by_type);
+        self.scatter = Some((key, marks));
+    }
+
+    /// The number of each file and of the values that are drawn of it.
+    fn drawn_numbers(&self, files: &[PlotFile<'_>]) -> Vec<(u64, Option<u64>)> {
+        files
+            .iter()
+            .map(|plotted| {
+                let number = plotted.file.number();
+                let values = self.position.values(number, plotted.file.series());
+                (number, values.map(|(_, version)| version))
+            })
+            .collect()
     }
 
     /// Makes the lines of the files for `range`, when they are not the kept ones.
     fn prepare(&mut self, files: &[PlotFile<'_>], origin: Time, range: [f64; 2], width: f32) {
-        let lines = files.len() * AXES.len();
-        let most = (LINE_POINTS_MAX / (POINTS_PER_COLUMN * lines)).saturating_sub(2);
-        let count = (width as usize).min(most).max(1);
+        let by_type = self.position.shade == Shade::ByType;
         let key = Key {
-            numbers: files.iter().map(|f| f.file.number()).collect(),
+            numbers: self.drawn_numbers(files),
             range,
-            columns: count,
+            width: width as usize,
+            by_type,
         };
         if self.kept.as_ref().is_some_and(|kept| kept.key == key) {
             return;
         }
+        // With colours by type a line has its grey line and the points of each type.
+        let parts = if by_type {
+            kinds_of(files).len() + 1
+        } else {
+            1
+        };
+        let count = column_count(width, files.len(), parts);
         let drawings = files
             .iter()
             .map(|plotted| {
                 let series = plotted.file.series();
                 let shift = series.midnight - origin;
                 let own = range.map(|t| t - shift);
-                [&series.east, &series.north, &series.up].map(|values| {
-                    let mut pieces = columns(&series.times, values, own, count, &series.gaps);
-                    for point in pieces.iter_mut().flatten() {
-                        point.x += shift;
-                    }
-                    let marks = marks(&pieces, range, count);
-                    Drawing { pieces, marks }
-                })
+                match self.position.values(plotted.file.number(), series) {
+                    Some((values, _)) => values
+                        .map(|values| drawing(series, values, (shift, range, own), count, by_type)),
+                    None => Default::default(),
+                }
             })
             .collect();
         self.kept = Some(Kept {
@@ -280,10 +485,8 @@ impl PlotsView {
         axis: Axis,
         range: [f64; 2],
         height: f32,
-    ) {
-        let Some(kept) = &self.kept else {
-            return;
-        };
+    ) -> Option<egui::Rect> {
+        let kept = self.kept.as_ref()?;
         let lowest = index + 1 == AXES.len();
         let title = if lowest { TITLE_HEIGHT } else { 0.0 };
         let mut plot = Plot::new(("solution_plot", index))
@@ -317,7 +520,7 @@ impl PlotsView {
             zoom_with_wheel(plot_ui);
             // The first file of the list lies on top, as on the map.
             for (plotted, drawings) in files.iter().zip(&kept.files).rev() {
-                draw(plot_ui, plotted, &drawings[index]);
+                draw(plot_ui, plotted, &drawings[index], kept.key.by_type);
             }
         });
         #[cfg(test)]
@@ -335,6 +538,36 @@ impl PlotsView {
         } else if (seen[0] - range[0]).abs() > tolerance || (seen[1] - range[1]).abs() > tolerance {
             self.range = Some(seen);
             ui.ctx().request_repaint();
+        }
+        Some(*response.transform.frame())
+    }
+}
+
+/// The height of each plot, when the plots and the strips of `files` files fill `free`
+/// points.
+fn plot_height(free: f32, ui: &egui::Ui, files: usize) -> f32 {
+    let count = AXES.len() as f32;
+    // Each plot with its labels; the lowest one has the title of the time axis too.
+    let free = free - strip::height(files) - ui.spacing().item_spacing.y * count - TITLE_HEIGHT;
+    (free / count).max(PLOT_HEIGHT_MIN + LABELS_HEIGHT)
+}
+
+/// The types of the key, in the rows of the column.
+const KEY_ROWS: [&[SolutionKind]; 2] = [
+    &[SolutionKind::Fix, SolutionKind::Float, SolutionKind::Single],
+    &[SolutionKind::Corrected, SolutionKind::Other],
+];
+
+/// The colour and name of each type of `row`.
+fn key_row(ui: &mut egui::Ui, row: &[SolutionKind], dark: bool) {
+    for &kind in row {
+        let size = egui::Vec2::splat(10.0);
+        let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+        ui.painter().rect_filled(rect, 0.0, kind_color(kind, dark));
+        if kind == SolutionKind::Corrected {
+            ui.label(format!("{} (DGPS, SBAS, PPP)", kind_name(kind)));
+        } else {
+            ui.label(kind_name(kind));
         }
     }
 }
@@ -422,21 +655,68 @@ fn zoom_with_wheel(plot_ui: &mut PlotUi<'_>) {
     }
 }
 
+/// The pixel columns of each line of `files` files whose lines have `parts` parts, on a
+/// plot `width` points wide: all lines together have at most [`LINE_POINTS_MAX`] points.
+fn column_count(width: f32, files: usize, parts: usize) -> usize {
+    let lines = files * AXES.len() * parts;
+    let most = (LINE_POINTS_MAX / (POINTS_PER_COLUMN * lines).max(1)).saturating_sub(2);
+    (width as usize).min(most).max(1)
+}
+
+/// The lines, marks and points of one file in one plot. `times` holds the shift of the
+/// times of the series, the range on screen and that range in the times of the series.
+fn drawing(
+    series: &Series,
+    values: &[f64],
+    (shift, range, own): (f64, [f64; 2], [f64; 2]),
+    count: usize,
+    by_type: bool,
+) -> Drawing {
+    let shifted = |points: &mut Vec<PlotPoint>| {
+        for point in points {
+            point.x += shift;
+        }
+    };
+    let mut pieces = columns(&series.times, values, own, count, &series.gaps);
+    pieces.iter_mut().for_each(shifted);
+    let mut drawing = Drawing::default();
+    if by_type {
+        drawing.kinds = kind_points(&series.times, values, &series.kinds, own, count);
+        drawing.kinds.iter_mut().for_each(shifted);
+    } else {
+        drawing.marks = marks(&pieces, range, count);
+    }
+    drawing.pieces = pieces;
+    drawing
+}
+
 /// The lines and marks of one file.
-fn draw<'a>(plot_ui: &mut PlotUi<'a>, plotted: &PlotFile<'_>, drawing: &'a Drawing) {
+fn draw<'a>(plot_ui: &mut PlotUi<'a>, plotted: &PlotFile<'_>, drawing: &'a Drawing, by_type: bool) {
     let name = plotted.file.name();
+    let dark = plot_ui.ctx().theme() == egui::Theme::Dark;
     for piece in &drawing.pieces {
         let points = PlotPoints::Borrowed(piece.as_slice());
-        plot_ui.line(Line::new(name, points).color(plotted.color));
+        let mut line = Line::new(name, points).color(plotted.color);
+        if by_type {
+            line = line.color(egui::Color32::GRAY).width(TYPE_LINE_WIDTH);
+        }
+        plot_ui.line(line);
     }
-    if !drawing.marks.is_empty() {
-        let points = PlotPoints::Borrowed(drawing.marks.as_slice());
-        plot_ui.points(
-            Points::new(name, points)
-                .shape(marker(plotted.mark))
-                .radius(MARK_RADIUS)
-                .color(plotted.color),
-        );
+    let shape = marker(plotted.mark);
+    let mut marked = |marks: &'a [PlotPoint], color| {
+        if !marks.is_empty() {
+            let points = PlotPoints::Borrowed(marks);
+            plot_ui.points(
+                Points::new(name, points)
+                    .shape(shape)
+                    .radius(MARK_RADIUS)
+                    .color(color),
+            );
+        }
+    };
+    marked(&drawing.marks, plotted.color);
+    for (kind, points) in SolutionKind::ALL.into_iter().zip(&drawing.kinds) {
+        marked(points, kind_color(kind, dark));
     }
 }
 

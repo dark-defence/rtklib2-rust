@@ -220,7 +220,7 @@ fn the_status_bar_counts_the_open_files_and_their_points() {
     assert!(!all_text(&mut app).contains(" files, "));
     open(&mut app, &["rtk_gps_age", "rtk_gps_ar_cont"]);
     assert!(all_text(&mut app).contains("2 files, 230 points"));
-    assert_eq!(app.model.status, STATUS_NOT_CONNECTED);
+    assert_eq!(app.entry().model.status, STATUS_NOT_CONNECTED);
 }
 
 #[test]
@@ -230,7 +230,9 @@ fn a_connection_keeps_the_files_and_starts_the_tracks_anew() {
     app.connected("/dev/x", TagIssuer::default(), &[]);
     assert_eq!(app.files.open_files().count(), 1);
     all_text(&mut app);
-    let shown = app.layers.shown(&app.model.tracks, &app.files, true, true);
+    let shown = app
+        .layers
+        .shown(&app.entry().model.tracks, &app.files, true, true);
     assert_eq!(shown.len(), 1);
     assert_eq!(shown[0].name, "rtk_gps_age.pos");
 }
@@ -411,7 +413,9 @@ fn the_folder_of_a_file_is_in_no_text_of_the_window() {
     for part in [
         "Not a solution file.",
         "Cannot read the file: ",
-        "95% of the points",
+        // The spread of `rtk_gps_age.pos`, computed apart from its lines: 0.563 m.
+        "95% of the points are at most a horizontal distance of 0.56 m away from the mean \
+         place of the file.",
         "waiting",
     ] {
         assert!(texts.contains(part), "{part}: {texts}");
@@ -479,7 +483,9 @@ fn the_plots_and_the_tabs_fit_a_low_window() {
 
 /// The names of the shown tracks in the order of the list.
 fn shown_names(app: &App) -> Vec<String> {
-    let shown = app.layers.shown(&app.model.tracks, &app.files, false, true);
+    let shown = app
+        .layers
+        .shown(&app.entry().model.tracks, &app.files, false, true);
     shown.iter().map(|one| one.name.to_owned()).collect()
 }
 

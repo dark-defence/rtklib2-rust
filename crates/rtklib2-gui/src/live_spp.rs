@@ -41,6 +41,10 @@ use crate::history::{GeoPoint, SHORTEST_MEASUREMENT_PERIOD};
 use crate::message::{LiveData, STALE_LIMIT, is_stale};
 use crate::session::{MessageSet, Request};
 
+/// The longest time without a copy of the broadcast records in an update. The window
+/// drops updates while it does not run, so a record that it missed comes again.
+const RECORDS_PERIOD: Duration = Duration::from_secs(60);
+
 /// The most NAV-PVT fixes that wait for a solution (start value, `untested`).
 pub(crate) const FIX_BUFFER: usize = 16;
 
@@ -165,6 +169,20 @@ impl StoreSummary {
     }
 }
 
+/// A copy of the broadcast records of the session. `Debug` prints only how many records
+/// it holds: the satellites and times of records say roughly where a receiver is.
+#[derive(Clone, PartialEq)]
+pub(crate) struct RecordsCopy(pub(crate) Box<Navigation>);
+
+impl std::fmt::Debug for RecordsCopy {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let records = self.0.ephemerides().len()
+            + self.0.glonass_ephemerides().len()
+            + self.0.sbas_ephemerides().len();
+        write!(f, "RecordsCopy({records} records)")
+    }
+}
+
 /// What the I/O thread tells the window about the SPP session after one read.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct SppUpdate {
@@ -179,6 +197,9 @@ pub(crate) struct SppUpdate {
     pub(crate) stats: SessionStats,
     /// When the bytes of this update arrived.
     pub(crate) arrived: Instant,
+    /// A copy of the broadcast records of the session: in the first update, after a new
+    /// record and once in [`RECORDS_PERIOD`].
+    pub(crate) records: Option<RecordsCopy>,
 }
 
 impl SppUpdate {
@@ -197,6 +218,10 @@ pub(crate) struct SppFeed {
     events: Vec<SessionEvent>,
     /// The counters of the last update that was taken.
     last_stats: SessionStats,
+    /// When the last copy of the records went into an update.
+    copied: Option<Instant>,
+    /// A record came, and its event went before a copy was made.
+    record_dropped: bool,
     #[cfg(test)]
     stopped_by_test: bool,
 }
@@ -209,6 +234,8 @@ impl SppFeed {
             session: UbxSppSession::new(spp_options(run.is_weighted())),
             events: Vec::new(),
             last_stats: SessionStats::default(),
+            copied: None,
+            record_dropped: false,
             #[cfg(test)]
             stopped_by_test: false,
         }
@@ -218,8 +245,16 @@ impl SppFeed {
     /// events that were not taken go.
     pub(crate) fn change(&mut self, run: SppRun) {
         self.run = run;
+        self.record_dropped |= self.has_record_event();
         self.events.clear();
         self.session.set_options(spp_options(run.is_weighted()));
+    }
+
+    /// True when an event that was not taken tells of a new record.
+    fn has_record_event(&self) -> bool {
+        self.events
+            .iter()
+            .any(|event| matches!(event, SessionEvent::Ephemeris { .. }))
     }
 
     /// True when the calculation of the session has stopped.
@@ -257,12 +292,23 @@ impl SppFeed {
             return None;
         }
         self.last_stats = stats;
+        let records = (self.record_dropped
+            || self.has_record_event()
+            || self
+                .copied
+                .is_none_or(|at| arrived.saturating_duration_since(at) >= RECORDS_PERIOD))
+        .then(|| {
+            self.copied = Some(arrived);
+            self.record_dropped = false;
+            RecordsCopy(Box::new(self.session.navigation().clone()))
+        });
         Some(SppUpdate {
             run: self.run,
             events: std::mem::take(&mut self.events),
             store: StoreSummary::of(self.session.navigation()),
             stats,
             arrived,
+            records,
         })
     }
 }
@@ -761,6 +807,8 @@ fn pair_of(position: &EcefPosition, fix: &StoredFix, dt_s: f64) -> PairView {
 
 /// Made-up data for the tests of this module and of the panel, the model and the draw
 /// tests. No value of a real receiver.
+/// An assert message that starts with an id names its check; search the id in this file
+/// to find the check.
 #[cfg(test)]
 pub(crate) mod tests {
     use std::path::{Path, PathBuf};
@@ -820,6 +868,7 @@ pub(crate) mod tests {
             store: StoreSummary::default(),
             stats: SessionStats::default(),
             arrived,
+            records: None,
         }
     }
 
@@ -887,6 +936,55 @@ pub(crate) mod tests {
         let mut model = SppModel::new();
         model.start(SppRun::test(1));
         model
+    }
+
+    // The feed gets made-up events; the content of the copy is that of the session. Each
+    // assert message of this test starts with C1.
+    #[test]
+    fn c1_the_records_come_at_first_after_a_new_one_and_once_in_a_minute() {
+        let mut feed = SppFeed::new(SppRun::test(1));
+        let start = Instant::now();
+        let at = |seconds| start + Duration::from_secs(seconds);
+        let other = || SessionEvent::Klobuchar;
+        let record = || SessionEvent::Ephemeris {
+            satellite: Satellite::new(System::Gps, 1).unwrap(),
+        };
+        let mut copy_at = |event, seconds| {
+            feed.events.push(event);
+            let update = feed.take_update(at(seconds)).expect("C1 update");
+            update.records.is_some()
+        };
+        assert!(copy_at(other(), 0), "C1 first");
+        assert!(!copy_at(other(), 1), "C1 nothing new");
+        assert!(copy_at(record(), 2), "C1 new record");
+        assert!(!copy_at(other(), 61), "C1 after 59 s");
+        assert!(copy_at(other(), 62), "C1 after 60 s");
+        feed.events.push(record());
+        feed.change(SppRun::test(2));
+        assert!(feed.take_update(at(63)).is_none(), "C1 nothing to tell");
+        feed.events.push(other());
+        let update = feed.take_update(at(64)).expect("C1 update");
+        assert!(update.records.is_some(), "C1 record before the change");
+        feed.events.push(other());
+        let update = feed.take_update(at(65)).expect("C1 update");
+        assert!(update.records.is_none(), "C1 only once");
+    }
+
+    // One record of each of two stored public lists. Each assert message of this test
+    // starts with C1.
+    #[test]
+    fn c1_the_debug_text_of_an_update_holds_only_the_number_of_records() {
+        let nav = read_nav_file(testdata("rinex").join("STR100AUS_R_20263000000_01D_MN.rnx"))
+            .expect("stored navigation file");
+        let mut two = Navigation::new(vec![nav.ephemerides()[0].clone()], None);
+        two.insert_glonass(nav.glonass_ephemerides()[0].clone());
+        let mut update = update(1, Vec::new(), Instant::now());
+        update.records = Some(RecordsCopy(Box::new(two)));
+        let text = format!("{update:?}");
+        assert!(
+            text.ends_with("records: Some(RecordsCopy(2 records)) }"),
+            "C1 {text}"
+        );
     }
 
     // One case for each state, and a stopped run without a port stays stopped.

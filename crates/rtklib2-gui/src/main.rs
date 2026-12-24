@@ -11,10 +11,15 @@ mod layers;
 mod live_spp;
 mod map;
 mod message;
+mod model;
 mod net;
 mod open;
 mod panels;
+mod position;
+mod receivers;
 mod recorder;
+#[cfg_attr(not(test), expect(dead_code, reason = "no view draws these places"))]
+mod satellites;
 mod series;
 mod session;
 mod solution_file;

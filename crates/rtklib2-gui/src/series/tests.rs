@@ -238,3 +238,46 @@ fn a_gap_between_two_columns_ends_the_line() {
     values[3] = f64::NAN;
     assert_eq!(x(&values, &[]), [vec![1.0, 8.0], vec![18.0, 25.0]]);
 }
+
+/// Times of 10 points a second.
+fn tenths(count: usize) -> Vec<f64> {
+    (0..count).map(|i| i as f64 / 10.0).collect()
+}
+
+#[test]
+fn one_single_epoch_among_fixed_ones_stays_in_the_strip() {
+    let times = tenths(864_000);
+    let mut kinds = vec![SolutionKind::Fix; times.len()];
+    kinds[432_123] = SolutionKind::Single;
+    let columns = strip(&times, &kinds, [0.0, times[times.len() - 1]], 1_000, &[]);
+    let of = |kind| columns.iter().filter(|&&c| c == Some(kind)).count();
+    assert_eq!(of(SolutionKind::Single), 1);
+    assert_eq!(of(SolutionKind::Fix), 999);
+}
+
+#[test]
+fn a_gap_of_one_hour_leaves_columns_empty() {
+    // One point a second for an hour, an hour with nothing, one more hour.
+    let times: Vec<f64> = (0..3_600).chain(7_200..10_800).map(f64::from).collect();
+    let kinds = vec![SolutionKind::Fix; times.len()];
+    let columns = strip(&times, &kinds, [0.0, 10_800.0], 300, &[3_600]);
+    let empty: Vec<usize> = (0..300).filter(|&i| columns[i].is_none()).collect();
+    assert_eq!(empty, (100..200).collect::<Vec<usize>>());
+    // Sparse points without a gap leave no empty column between them.
+    let columns = strip(&[0.0, 50.0, 100.0], &kinds[..3], [0.0, 100.0], 10, &[]);
+    assert!(columns.iter().all(Option::is_some), "{columns:?}");
+}
+
+#[test]
+fn the_points_of_a_kind_are_at_most_four_for_each_column() {
+    let times = tenths(10_000);
+    let values: Vec<f64> = (0..times.len()).map(|i| (i % 13) as f64).collect();
+    let kinds: Vec<SolutionKind> = (0..times.len()).map(|i| SolutionKind::ALL[i % 5]).collect();
+    let points = kind_points(&times, &values, &kinds, [0.0, 999.9], 10);
+    for points in &points {
+        assert!(points.len() > 10 && points.len() <= 40, "{}", points.len());
+        assert!(points.windows(2).all(|p| p[0].x < p[1].x));
+    }
+    let none = kind_points(&times, &[f64::NAN; 10_000], &kinds, [0.0, 999.9], 10);
+    assert!(none.iter().all(Vec::is_empty));
+}

@@ -4,12 +4,15 @@
 
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
 use eframe::egui;
 use eframe::egui::epaint::{ClippedShape, ColorMode};
 use eframe::egui::{Color32, Shape};
 
+use super::position::Relative;
 use super::*;
+use crate::layers::LayerList;
 use crate::open::tests::{made, opened, settle, stored};
 use crate::open::{Files, Row};
 
@@ -90,12 +93,34 @@ fn frame(
     }
 }
 
-/// Two frames of a new view in a new context; the second one is given.
+/// Draws frames until the work of the view has ended, then two more; the last one is
+/// given.
+fn settled(
+    ctx: &egui::Context,
+    view: &mut PlotsView,
+    files: &[PlotFile<'_>],
+    any_open: bool,
+    size: egui::Vec2,
+) -> Frame {
+    let end = Instant::now() + Duration::from_secs(60);
+    loop {
+        frame(ctx, view, files, any_open, size, Vec::new());
+        if !view.position.computing() {
+            break;
+        }
+        assert!(Instant::now() < end, "the work goes on");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    frame(ctx, view, files, any_open, size, Vec::new());
+    frame(ctx, view, files, any_open, size, Vec::new())
+}
+
+/// The frames of a new view in a new context until its work has ended; the last one is
+/// given.
 fn drawn(files: &[PlotFile<'_>], any_open: bool, size: egui::Vec2) -> (PlotsView, Frame) {
     let ctx = egui::Context::default();
     let mut view = PlotsView::default();
-    frame(&ctx, &mut view, files, any_open, size, Vec::new());
-    let second = frame(&ctx, &mut view, files, any_open, size, Vec::new());
+    let second = settled(&ctx, &mut view, files, any_open, size);
     for clash in ID_CLASH_TEXTS {
         assert!(!second.text.contains(clash), "{}", second.text);
     }
@@ -217,10 +242,10 @@ fn each_plot_is_at_least_90_points_high() {
             view.heights
         );
     }
-    // A high window is filled.
+    // A high window is filled: the head and the strip take less than a sixth of it.
     let (view, _) = drawn(&plotted(&files), true, egui::vec2(1000.0, 700.0));
     assert!(
-        view.heights.iter().all(|&h| h > 200.0),
+        view.heights.iter().all(|&h| h > 190.0),
         "{:?}",
         view.heights
     );
@@ -467,6 +492,7 @@ fn the_values_of_the_plots_are_those_in_the_range_of_time() {
     let drawing = |points: &[(f64, f64)]| Drawing {
         pieces: vec![points.iter().map(|&(x, y)| PlotPoint::new(x, y)).collect()],
         marks: Vec::new(),
+        kinds: Default::default(),
     };
     let one = drawing(&[(0.0, 100.0), (1.0, 2.0), (2.0, 4.0), (3.0, -100.0)]);
     let y = |range| y_range([&one].into_iter(), range);
@@ -541,6 +567,402 @@ fn the_folder_of_a_file_is_in_no_text() {
     assert!(all.contains("good.pos") && all.contains("Not a solution file"));
     assert!(all.contains("Cannot read the file") && all.contains("Not a regular file."));
     assert!(!all.contains(FOLDER), "{all}");
+}
+
+/// A view that draws `files` about `relative` until its work has ended.
+fn about(
+    ctx: &egui::Context,
+    relative: Relative,
+    files: &[PlotFile<'_>],
+    size: egui::Vec2,
+) -> (PlotsView, Frame) {
+    let mut view = PlotsView::default();
+    // The typed place starts at the mean of the reference file of the work before.
+    settled(ctx, &mut view, files, true, size);
+    view.position.relative = relative;
+    let last = settled(ctx, &mut view, files, true, size);
+    (view, last)
+}
+
+const EVERY_ORIGIN: [Relative; 7] = [
+    Relative::EachMean,
+    Relative::ReferenceMean,
+    Relative::FirstPoint,
+    Relative::LastPoint,
+    Relative::Line,
+    Relative::BaseStation,
+    Relative::Typed,
+];
+
+const FIVE: [&str; 5] = [
+    "rtk_gps_ar_cont",
+    "rtk_gps_age",
+    "pos_form_geoid",
+    "pos_form_enu_nobase",
+    "pos_form_xyz",
+];
+
+#[test]
+fn each_origin_draws_in_both_themes_and_both_windows() {
+    let small = egui::vec2(800.0, 500.0);
+    for count in [1, 2, 5] {
+        let files = opened(&FIVE[..count]);
+        for theme in [egui::Theme::Dark, egui::Theme::Light] {
+            for size in [SCREEN, small] {
+                for relative in EVERY_ORIGIN {
+                    let ctx = egui::Context::default();
+                    ctx.set_theme(theme);
+                    let (_, last) = about(&ctx, relative, &plotted(&files), size);
+                    for clash in ID_CLASH_TEXTS {
+                        assert!(!last.text.contains(clash), "{}", last.text);
+                    }
+                    for text in ["Position", "Relative to", "Colour", "East (m)"] {
+                        assert!(last.text.contains(text), "{relative:?} {text}");
+                    }
+                    let needs =
+                        count > 1 && !matches!(relative, Relative::EachMean | Relative::Typed);
+                    assert_eq!(last.text.contains("Reference file"), needs, "{relative:?}");
+                    let typed = relative == Relative::Typed;
+                    assert_eq!(last.text.contains("Latitude (deg)"), typed);
+                    let frames = "The program does not change reference frames.";
+                    assert_eq!(last.text.contains(frames), typed);
+                }
+            }
+        }
+    }
+}
+
+// The numbers of `rtk_gps_ar_cont` about its own mean, with 4 decimals.
+#[test]
+fn the_table_and_the_key_stand_beside_the_plots() {
+    let files = opened(&["rtk_gps_ar_cont"]);
+    let (_, last) = drawn(&plotted(&files), true, SCREEN);
+    for text in [
+        "Epochs",
+        "115",
+        "Share of fix",
+        "96.5 %",
+        "0.0328",
+        "0.0129",
+        "0.0684",
+        "0.0326",
+        "0.0140",
+        "Horizontal 95%",
+        "Whole file, not only the times on screen.",
+        "Relative to the mean of each file.",
+        "Ground, grid",
+        "corrected (DGPS, SBAS, PPP)",
+        "rtk_gps_ar_cont.pos",
+    ] {
+        assert!(last.text.contains(text), "{text}: {}", last.text);
+    }
+}
+
+#[test]
+fn a_wrong_field_of_the_typed_place_says_why() {
+    let files = opened(&["rtk_gps_ar_cont"]);
+    let all = plotted(&files);
+    let ctx = egui::Context::default();
+    let (mut view, last) = about(&ctx, Relative::Typed, &all, SCREEN);
+    assert!(!last.text.contains("a number from"), "{}", last.text);
+    view.position.edited = true;
+    for wrong in ["200", ""] {
+        view.position.text[1] = wrong.to_owned();
+        let last = settled(&ctx, &mut view, &all, true, SCREEN);
+        let reason = "Longitude (deg): a number from -180 to 180.";
+        assert!(last.text.contains(reason), "{wrong:?}: {}", last.text);
+    }
+    // A reference file with no place leaves the fields empty.
+    let files = opened(&["pos_form_enu_nobase"]);
+    let (view, last) = about(
+        &egui::Context::default(),
+        Relative::Typed,
+        &plotted(&files),
+        SCREEN,
+    );
+    assert!(view.position.text.iter().all(String::is_empty));
+    assert!(
+        last.text.contains("its place is not known"),
+        "{}",
+        last.text
+    );
+}
+
+/// The colours of the filled shapes.
+fn fills(shape: &Shape, out: &mut HashSet<Color32>) {
+    match shape {
+        Shape::Circle(circle) => {
+            out.insert(circle.fill);
+        }
+        Shape::Rect(rect) => {
+            out.insert(rect.fill);
+        }
+        Shape::Path(path) => {
+            out.insert(path.fill);
+        }
+        Shape::Vec(shapes) => shapes.iter().for_each(|shape| fills(shape, out)),
+        _ => (),
+    }
+}
+
+fn filled(frame: &Frame) -> HashSet<Color32> {
+    let mut out = HashSet::new();
+    for clipped in &frame.shapes {
+        fills(&clipped.shape, &mut out);
+    }
+    out
+}
+
+#[test]
+fn the_plots_and_the_table_take_the_looks_of_the_list() {
+    let files = opened(&["rtk_gps_age", "rtk_gps_ar_cont"]);
+    let mut list = LayerList::default();
+    list.sync(&files, false);
+    for dark in [true, false] {
+        let ctx = egui::Context::default();
+        ctx.set_theme(if dark {
+            egui::Theme::Dark
+        } else {
+            egui::Theme::Light
+        });
+        let all = list.plot_files(&files, dark);
+        let mut view = PlotsView::default();
+        let last = settled(&ctx, &mut view, &all, true, SCREEN);
+        let mut stroked = HashSet::new();
+        for clipped in &last.shapes {
+            strokes(&clipped.shape, &mut stroked);
+        }
+        let filled = filled(&last);
+        assert_eq!(
+            (all.len(), all[0].mark, all[1].mark),
+            (2, Mark::Circle, Mark::Diamond)
+        );
+        for plotted in &all {
+            assert!(stroked.contains(&plotted.color), "a line, dark {dark}");
+            assert!(filled.contains(&plotted.color), "a mark, dark {dark}");
+            assert!(last.text.contains(plotted.file.name()));
+        }
+    }
+}
+
+/// The colours of the lines.
+fn strokes(shape: &Shape, out: &mut HashSet<Color32>) {
+    match shape {
+        Shape::Path(path) => {
+            if let ColorMode::Solid(color) = path.stroke.color {
+                out.insert(color);
+            }
+        }
+        Shape::LineSegment { stroke, .. } => {
+            out.insert(stroke.color);
+        }
+        Shape::Vec(shapes) => shapes.iter().for_each(|shape| strokes(shape, out)),
+        _ => (),
+    }
+}
+
+// `rtk_gps_ar_cont` has fixed and float epochs, and no other.
+#[test]
+fn the_strips_and_the_points_by_type_have_the_colours_of_the_types() {
+    let files = opened(&["rtk_gps_ar_cont"]);
+    let all = plotted(&files);
+    let ctx = egui::Context::default();
+    let mut view = PlotsView::default();
+    settled(&ctx, &mut view, &all, true, SCREEN);
+    assert_eq!(view.strips.lines.len(), 1);
+    let has = |kind| view.strips.lines[0].contains(&Some(kind));
+    assert!(has(SolutionKind::Fix) && has(SolutionKind::Float));
+    assert!(!has(SolutionKind::Single) && !has(SolutionKind::Other));
+    view.position.shade = Shade::ByType;
+    let last = settled(&ctx, &mut view, &all, true, SCREEN);
+    let dark = ctx.theme() == egui::Theme::Dark;
+    let filled = filled(&last);
+    assert!(filled.contains(&kind_color(SolutionKind::Fix, dark)));
+    assert!(filled.contains(&kind_color(SolutionKind::Float, dark)));
+    // The line of a file is grey, and no shape has its colour but the table mark.
+    assert_eq!(line_count(&last), 0);
+    let kept = view.kept.as_ref().expect("lines");
+    let points = &kept.files[0][0].kinds;
+    assert!(
+        !points[0].is_empty() && !points[1].is_empty(),
+        "fix and float"
+    );
+    assert!(points[2..].iter().all(Vec::is_empty));
+}
+
+#[test]
+fn colours_by_type_keep_the_limit_of_points() {
+    let count = 864_000;
+    let series = Series {
+        midnight: Time::from_gps_week(100, 0.0).expect("a time"),
+        times: (0..count).map(|i| i as f64 / 10.0).collect(),
+        east: (0..count).map(|i| (i % 7) as f64).collect(),
+        north: vec![0.0; count],
+        up: vec![0.0; count],
+        gaps: Vec::new(),
+        kinds: (0..count).map(|i| SolutionKind::ALL[i % 5]).collect(),
+    };
+    let range = [0.0, series.times[count - 1]];
+    let columns = column_count(10_000.0, 2, SolutionKind::ALL.len() + 1);
+    let mut points = 0;
+    for _ in 0..2 {
+        for values in [&series.east, &series.north, &series.up] {
+            let drawing = drawing(&series, values, (0.0, range, range), columns, true);
+            points += drawing.pieces.iter().map(Vec::len).sum::<usize>();
+            points += drawing.kinds.iter().map(Vec::len).sum::<usize>();
+        }
+    }
+    assert!(points <= 60_000 && points > 20_000, "{points}");
+}
+
+#[test]
+fn more_than_twelve_files_have_twelve_strips_and_a_line_of_text() {
+    let files = made(14, 20);
+    let (view, last) = drawn(&plotted_all(&files), true, SCREEN);
+    assert_eq!(view.strips.lines.len(), 12);
+    assert!(
+        last.text.contains("2 more files have no strip."),
+        "{}",
+        last.text
+    );
+}
+
+/// Every open file, each with the same look.
+fn plotted_all(files: &Files) -> Vec<PlotFile<'_>> {
+    files
+        .open_files()
+        .map(|file| PlotFile {
+            file,
+            mark: Mark::Square,
+            color: COLORS[0],
+        })
+        .collect()
+}
+
+#[test]
+fn a_typed_place_from_heights_above_the_geoid_asks_for_the_height() {
+    let files = opened(&["pos_form_geoid", "pos_form_llh"]);
+    let all = plotted(&files);
+    let ctx = egui::Context::default();
+    let mut view = PlotsView::default();
+    view.position.relative = Relative::Typed;
+    settled(&ctx, &mut view, &all, true, SCREEN);
+    let last = settled(&ctx, &mut view, &all, true, SCREEN);
+    assert_eq!(view.position.text[2], "");
+    let asks = "Height, ellipsoid (m): a number from -10000 to 100000.";
+    for text in [asks, "Type a latitude, a longitude and a height."] {
+        assert!(last.text.contains(text), "{text}: {}", last.text);
+    }
+}
+
+// In a narrow window each field of the typed point stands beside its name.
+#[test]
+fn the_fields_of_the_typed_point_stand_beside_their_names() {
+    let size = egui::vec2(800.0, 500.0);
+    let files = opened(&["pos_form_llh"]);
+    let all = plotted(&files);
+    let ctx = egui::Context::default();
+    let mut view = PlotsView::default();
+    view.position.relative = Relative::Typed;
+    settled(&ctx, &mut view, &all, true, size);
+    let last = settled(&ctx, &mut view, &all, true, size);
+    let mut found = Vec::new();
+    last.shapes.iter().for_each(|c| texts(&c.shape, &mut found));
+    let at = |wanted: &str| {
+        let text = found.iter().find(|(text, _)| text == wanted);
+        text.unwrap_or_else(|| panic!("no {wanted}: {}", last.text))
+            .1
+    };
+    let names = ["Latitude (deg)", "Longitude (deg)", "Height, ellipsoid (m)"];
+    for (name, value) in names.iter().zip(&view.position.text) {
+        let (name, value) = (at(name), at(value));
+        let apart = name.center().y - value.center().y;
+        assert!(apart.abs() < 4.0, "{name} {value}");
+        assert!(value.left() > name.right() && value.right() <= size.x);
+    }
+}
+
+#[test]
+fn a_double_click_on_the_ground_plot_shows_all_points() {
+    // 235 points: the rank of 99.5 % is 234 of them (233.8 rounded up), so one point
+    // is past the edge of the plot.
+    let files = opened(&["rtk_gps_kin", "rtk_gps_ar_cont"]);
+    let all = plotted(&files);
+    let ctx = egui::Context::default();
+    let mut view = PlotsView::default();
+    let last = settled(&ctx, &mut view, &all, true, SCREEN);
+    assert!(last.text.contains("1 point outside\n"), "{}", last.text);
+    let mut found = Vec::new();
+    last.shapes.iter().for_each(|c| texts(&c.shape, &mut found));
+    let title = found.iter().find(|(text, _)| text.starts_with("Ground"));
+    let pos = title.expect("the title").1.left_top() + egui::vec2(100.0, 100.0);
+    let click = |pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    let events = vec![
+        egui::Event::PointerMoved(pos),
+        click(true),
+        click(false),
+        click(true),
+        click(false),
+    ];
+    frame(&ctx, &mut view, &all, true, SCREEN, events);
+    assert!(view.all_points.is_some());
+    let last = settled(&ctx, &mut view, &all, true, SCREEN);
+    assert!(!last.text.contains("outside"), "{}", last.text);
+    // Another origin starts near the points again.
+    view.position.relative = Relative::FirstPoint;
+    settled(&ctx, &mut view, &all, true, SCREEN);
+    let last = settled(&ctx, &mut view, &all, true, SCREEN);
+    assert!(last.text.contains("outside"), "{}", last.text);
+}
+
+#[test]
+fn the_list_says_why_the_base_station_is_off() {
+    let files = opened(&["spp_multi_str1"]);
+    let all = plotted(&files);
+    let ctx = egui::Context::default();
+    let mut view = PlotsView::default();
+    let last = settled(&ctx, &mut view, &all, true, SCREEN);
+    let mut found = Vec::new();
+    last.shapes.iter().for_each(|c| texts(&c.shape, &mut found));
+    let list = found.iter().find(|(text, _)| text == "mean of each file");
+    let pos = list.expect("the list").1.center();
+    let click = |pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    let events = vec![egui::Event::PointerMoved(pos), click(true), click(false)];
+    frame(&ctx, &mut view, &all, true, SCREEN, events);
+    let open = settled(&ctx, &mut view, &all, true, SCREEN);
+    assert!(
+        open.text.contains("The file names no base station."),
+        "{}",
+        open.text
+    );
+    assert!(open.text.contains("base station of reference file"));
+}
+
+#[test]
+fn a_typed_place_is_in_no_debug_text() {
+    let files = opened(&["rtk_gps_ar_cont"]);
+    let all = plotted(&files);
+    let ctx = egui::Context::default();
+    let (mut view, _) = about(&ctx, Relative::Typed, &all, SCREEN);
+    view.position.edited = true;
+    view.position.text = ["12.3456789", "98.7654321", "4321.5"].map(str::to_owned);
+    let last = settled(&ctx, &mut view, &all, true, SCREEN);
+    assert!(last.text.contains("Relative to the typed point."));
+    let debug = format!("{view:?}");
+    assert!(debug.contains("Typed"), "{debug}");
+    for number in ["12.3456", "98.7654", "4321"] {
+        assert!(!debug.contains(number), "{debug}");
+    }
 }
 
 /// Drags from `from` by `by` and gives back the values that the plot of East showed in
@@ -628,3 +1050,5 @@ fn the_first_file_is_drawn_over_the_others() {
     let last = |color| order.iter().rposition(|&c| c == color).expect("a line");
     assert!(last(COLORS[0]) > last(COLORS[1]));
 }
+
+mod view;
