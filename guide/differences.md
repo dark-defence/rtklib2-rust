@@ -635,6 +635,19 @@ Each row below is complete on its own, with the C place at the reference commit.
 - Effect: None is known. The largest number seen with real data is 792 (1169 calls, up to 51
   ambiguities).
 
+### KD-AN4
+
+- Kind: design choice.
+- Defined in: `rtklib2_formats::antex` (file `crates/rtklib2-formats/src/antex.rs`).
+- C place: `src/rtkcmn.c`: function `decodef`, lines 2462-2472; function `readngspcv`,
+  lines 2490-2535; function `readantex`, lines 2560-2564.
+- C does: A value of an antenna file that is no number is 0, and the numbers that a row
+  of an NGS file does not have are 0. An entry that has no end is dropped with no word.
+- rtklib2 does: Leaves out an entry with a value that is not a finite number, with a
+  missing number or with no end, and names its line.
+- Effect: A damaged antenna file gives no values of zero. No stored file has such an
+  entry.
+
 ## Solution and text formats
 
 ### KD-KW2
