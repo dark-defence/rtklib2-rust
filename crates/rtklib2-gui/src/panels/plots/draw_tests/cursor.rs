@@ -198,3 +198,28 @@ fn the_cursor_stands_in_the_other_tabs_at_the_same_moment() {
     assert_eq!(cursor_lines(&last, color).len(), 3);
     assert!(last.text.contains("00:00:20.0 GPST"), "{}", last.text);
 }
+
+#[test]
+fn in_the_difference_the_pointer_snaps_to_the_epochs_of_its_two_files() {
+    let every = |step: usize| -> Vec<(usize, u8)> {
+        (0..=60).step_by(step).map(|second| (second, 1)).collect()
+    };
+    let files = files_at(&[
+        ("one", &every(10)),
+        ("two", &every(10)),
+        ("fast", &every(1)),
+    ]);
+    let all = plotted(&files);
+    let ctx = egui::Context::default();
+    let mut view = PlotsView::default();
+    // The edges of the plots are those of the tab Position, at the same times.
+    settled(&ctx, &mut view, &all, true, SCREEN);
+    let [left, right] = view.edges();
+    differ(&ctx, &mut view, &all, SCREEN);
+    let x = left + 24.0 / 60.0 * (right - left);
+    let moved = egui::Event::PointerMoved(egui::pos2(x, ON_A_PLOT.y));
+    frame(&ctx, &mut view, &all, true, SCREEN, vec![moved]);
+    let last = differ(&ctx, &mut view, &all, SCREEN);
+    assert_eq!(moment(&view, &all), 20.0);
+    assert!(last.text.contains("00:00:20.0 GPST"), "{}", last.text);
+}

@@ -388,9 +388,10 @@ impl PlotsView {
                     let at = pair
                         .map(|i| (shift + result.times[i], result.values[index][i]))
                         .filter(|at| at.1.is_finite());
+                    // The pointer snaps to the epochs of these two files only.
                     let frame = self.difference_plot(
                         ui,
-                        files,
+                        &strips,
                         (index, name, &title),
                         (axis, range, height),
                         (pointed.as_ref(), at),
