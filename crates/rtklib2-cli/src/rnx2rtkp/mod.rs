@@ -36,6 +36,8 @@
 
 mod args;
 mod setup;
+#[cfg(test)]
+mod tests;
 
 use std::io::{self, BufWriter, Write};
 use std::ops::ControlFlow;
