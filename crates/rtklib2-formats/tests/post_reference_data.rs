@@ -20,7 +20,7 @@ use std::collections::BTreeSet;
 
 /// The runs of section 42, part (b), in the order of the table, and then those of section 47:
 /// name, start option file and the changed keys as `key=value`, in the order of the table.
-const OPTION_FILES: [(&str, &str, &[&str]); 51] = [
+const OPTION_FILES: [(&str, &str, &[&str]); 53] = [
     ("back_float", "gps_nodyn", &["pos1-soltype=backward"]),
     ("back_fix", "gps_ar_cont", &["pos1-soltype=backward"]),
     ("back_intp", "gps_intp", &["pos1-soltype=backward"]),
@@ -288,6 +288,30 @@ const OPTION_FILES: [(&str, &str, &[&str]); 51] = [
         ],
     ),
     (
+        "mark_fore_bad",
+        "gps_nodyn",
+        &[
+            "ant2-pos1=-3869317",
+            "ant2-pos2=3436570",
+            "ant2-pos3=3717371",
+            "pos1-elmask=41.2",
+            "out-timeform=hms",
+            "out-timesys=utc",
+        ],
+    ),
+    (
+        "vel_xyz",
+        "gps_nodyn",
+        &[
+            "ant2-pos1=-3869317",
+            "ant2-pos2=3436570",
+            "ant2-pos3=3717371",
+            "pos1-dynamics=on",
+            "out-outvel=on",
+            "out-solformat=xyz",
+        ],
+    ),
+    (
         "comb_gap_fore",
         "multi_kin",
         &["pos1-soltype=forward", "pos1-elmask=43", "pos1-navsys=1"],
@@ -336,8 +360,8 @@ fn option_files_are_start_files_with_the_changes_of_the_table() {
 }
 
 /// Solution lines, lines with Q 1, with Q 2, with Q 4, with Q 5 and lines of the events file of
-/// each run of section 42, part (d), and of sections 47 and 50.
-const RESULTS: [(&str, [usize; 6]); 67] = [
+/// each run of section 42, part (d), and of sections 47, 50 and 61.
+const RESULTS: [(&str, [usize; 6]); 69] = [
     ("back_float", [115, 0, 115, 0, 0, 0]),
     ("back_fix", [115, 109, 6, 0, 0, 0]),
     ("back_intp", [115, 0, 115, 0, 0, 0]),
@@ -387,6 +411,8 @@ const RESULTS: [(&str, [usize; 6]); 67] = [
     ("mark_back", [24, 0, 24, 0, 0, 5]),
     ("mark_comb", [24, 0, 24, 0, 0, 5]),
     ("mark_comb_bad", [8, 0, 8, 0, 0, 4]),
+    ("mark_fore_bad", [8, 0, 8, 0, 0, 5]),
+    ("vel_xyz", [24, 0, 24, 0, 0, 5]),
     ("span", [5, 0, 5, 0, 0, 0]),
     ("start", [3, 0, 3, 0, 0, 0]),
     ("end", [5, 0, 5, 0, 0, 0]),
@@ -864,6 +890,7 @@ fn files_have_the_listed_sizes() {
         (49, "Run of rnx2rtkp"),
         (50, "Runs of rnx2rtkp"),
         (52, "Runs of rnx2rtkp"),
+        (61, "Runs of rnx2rtkp"),
     ] {
         let later = commands
             .split_once(&format!("\n{number}. {title}"))
@@ -892,7 +919,7 @@ fn files_have_the_listed_sizes() {
 }
 
 /// Number of files of the changed program for the post-processing runs.
-const STABLE_POST_FILES: usize = 33;
+const STABLE_POST_FILES: usize = 34;
 
 /// The file in which the covariance of the unchanged program collapses (variances of 0 and
 /// deviations of thousands of metres, with east, north, up positions): its deviations are no

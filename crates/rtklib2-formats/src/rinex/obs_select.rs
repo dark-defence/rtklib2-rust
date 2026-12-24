@@ -137,8 +137,12 @@ const LATE_MARK_FILE_PLACE: usize = 1;
 ///   file.
 /// - The marks of a file with no epoch go by their time: behind the joined epochs that are
 ///   earlier than the mark.
-/// - In a file behind another one with epochs, a mark that stands behind the first epoch
-///   of its file and has a time before that epoch goes to that epoch, as in RTKLIB-EX.
+/// - In a file behind another one with epochs, a mark that is earlier than the first epoch
+///   of its file goes to that epoch, also when it stands behind the first or the second
+///   epoch of the file.
+/// - KD-PP19: for such a mark behind the second epoch of its file RTKLIB-EX goes back by
+///   one epoch only. The position of the mark is then drawn back from the first two epochs
+///   of that file; here it lies between the last epoch before the file and its first one.
 ///
 /// One file is given back with its epochs sorted by time (stable).
 ///
@@ -184,8 +188,9 @@ pub fn join_obs(parts: Vec<RinexObs>) -> RinexObs {
         let behind = range.clone().filter_map(joined).max().map(|last| last + 1);
         for mark in part_marks {
             let inside = range.start.saturating_add(mark.epoch);
-            // A late mark behind the first epoch of a later file: that file kept one epoch
-            // only, but the files before it have some.
+            // The reader puts a mark behind the first epoch of its file when it stands there,
+            // or behind the second one with an earlier time. In a later file the files before
+            // it have epochs, so such a mark that is earlier than the first epoch goes there.
             let late = range.start > 0
                 && mark.epoch == LATE_MARK_FILE_PLACE
                 && start.is_some_and(|start| mark.time - start < 0.0);

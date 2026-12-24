@@ -26,7 +26,8 @@
 //! the geoid are not written.
 //!
 //! The header comes first, then the legend of two lines, then one line for each
-//! solution. The number formats follow the `printf` rule of C11 (7.21.6.1): the value
+//! solution. A file of time marks has the same header, and [`PosWriter::write_mark`]
+//! writes its lines. The number formats follow the `printf` rule of C11 (7.21.6.1): the value
 //! is rounded to the printed decimals from its exact value, half to even; Rust float
 //! formatting does the same. A negative value that rounds to zero keeps its sign in
 //! both (`-0.0000`).
@@ -285,6 +286,7 @@ pub use read::{PosDeviations, PosPosition, PosReader, PosRecord, PosVelocity};
 
 use crate::Error;
 use rtklib2_core::coord::{EcefPosition, covariance_roots};
+use rtklib2_core::post::MarkSolution;
 use rtklib2_core::spp::Solution;
 use rtklib2_core::time::Time;
 use std::io::Write;
@@ -308,6 +310,16 @@ const SEPARATOR: &str = " ";
 /// The separator text that stands for a tab: a backslash and `t`.
 /// RTKLIB-EX value.
 const TAB_WORD: &str = "\\t";
+
+/// The blanks of the line of a time mark that has no position: between week and time of
+/// week, and before [`NOT_VALID_MARK`].
+///
+/// RTKLIB-EX value.
+const MARK_GAP: &str = "   ";
+
+/// The words of the line of a time mark that has no position.
+/// RTKLIB-EX value.
+const NOT_VALID_MARK: &str = "Q=0, Time mark is not valid";
 
 /// Most decimals of the seconds of a solution line.
 /// RTKLIB-EX value.
@@ -497,6 +509,55 @@ impl<W: Write> PosWriter<W> {
         Ok(())
     }
 
+    /// Writes the line of one time mark of a run: the line that [`PosWriter::write`] writes
+    /// for its solution. A mark with no solution, and one whose solution is above
+    /// [`PosOptions::max_deviation`], gives the time of the mark and the words
+    /// `Q=0, Time mark is not valid`, so no mark is lost.
+    ///
+    /// The time of that line has the form, the time system and the decimals of the other
+    /// lines. Its separators are three blanks, also with another
+    /// [`PosOptions::separator`], and it ends with LF.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Io`] when the output cannot be written.
+    ///
+    /// ```
+    /// use core::ops::ControlFlow;
+    /// use rtklib2_core::ephemeris::Navigation;
+    /// use rtklib2_core::obs::TimeMark;
+    /// use rtklib2_core::post::{PostInput, PostOptions, process};
+    /// use rtklib2_core::spp::SppOptions;
+    /// use rtklib2_core::time::Time;
+    /// use rtklib2_formats::pos::{PosOptions, PosWriter};
+    ///
+    /// // A run with no epoch has no position for its mark.
+    /// let navigation = Navigation::new(Vec::new(), None);
+    /// let time = Time::from_gps_week(1481, 107_988.5)?;
+    /// let marks = [TimeMark { time, epoch: 0 }];
+    /// let mut input = PostInput::single(&[], &navigation);
+    /// input.marks = &marks;
+    /// let options = PostOptions::single(SppOptions::default());
+    /// let result = process(&input, &options, &mut |_| ControlFlow::Continue(()))?;
+    /// let mut writer = PosWriter::with_options(Vec::new(), None, &PosOptions::default())?;
+    /// writer.write_mark(&result.marks[0])?;
+    /// let text = String::from_utf8(writer.into_inner())?;
+    /// assert!(text.ends_with("\n1481   107988.500   Q=0, Time mark is not valid\n"));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn write_mark(&mut self, mark: &MarkSolution) -> Result<(), Error> {
+        let limit = self.options.max_deviation;
+        match &mark.solution {
+            Some(solution) if !above_limit(solution, limit) => self.write(solution),
+            _ => {
+                let time = time_text(mark.time, &self.options, MARK_GAP);
+                let line = format!("{time}{MARK_GAP}{NOT_VALID_MARK}{HEADER_LINE_END}");
+                self.out.write_all(line.as_bytes())?;
+                Ok(())
+            }
+        }
+    }
+
     /// Returns the output.
     pub fn into_inner(self) -> W {
         self.out
@@ -563,8 +624,8 @@ fn separator_of(text: &str) -> &str {
     }
 }
 
-/// The time of a solution line.
-fn time_text(time: Time, options: &PosOptions) -> String {
+/// The time of a solution line. `gap` stands between the week and the time of week.
+fn time_text(time: Time, options: &PosOptions, gap: &str) -> String {
     let decimals = options.time_decimals.min(MAX_TIME_DECIMALS);
     let (time, _) = in_system(time, options.time_system);
     match options.time_form {
@@ -576,10 +637,7 @@ fn time_text(time: Time, options: &PosOptions) -> String {
             } else {
                 TOW_DIGITS + decimals + 1
             };
-            format!(
-                "{week:WEEK_WIDTH$}{}{tow:width$.decimals$}",
-                separator_of(&options.separator)
-            )
+            format!("{week:WEEK_WIDTH$}{gap}{tow:width$.decimals$}")
         }
     }
 }
@@ -630,9 +688,10 @@ fn above_limit(solution: &Solution, limit: Option<f64>) -> bool {
 
 /// One solution line: the time, then the other fields.
 fn solution_text(solution: &Solution, options: &PosOptions) -> String {
-    let mut fields = vec![time_text(solution.time, options)];
+    let separator = separator_of(&options.separator);
+    let mut fields = vec![time_text(solution.time, options, separator)];
     fields.extend(columns::values(solution, options));
-    let mut text = fields.join(separator_of(&options.separator));
+    let mut text = fields.join(separator);
     text.push_str(SOLUTION_LINE_END);
     text
 }
@@ -640,9 +699,13 @@ fn solution_text(solution: &Solution, options: &PosOptions) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use core::ops::ControlFlow;
     use rtklib2_core::consts::RE_WGS84;
     use rtklib2_core::coord::{Geodetic, geodetic_to_ecef};
-    use rtklib2_core::spp::{SolutionStatus, Velocity};
+    use rtklib2_core::ephemeris::Navigation;
+    use rtklib2_core::obs::TimeMark;
+    use rtklib2_core::post::{PostInput, PostOptions, process};
+    use rtklib2_core::spp::{SolutionStatus, SppOptions, Velocity};
 
     fn header() -> PosHeader {
         PosHeader {
@@ -695,6 +758,57 @@ mod tests {
         let text = String::from_utf8(writer.into_inner()).unwrap();
         let values = "    2.00000    3.00000    1.00000   2.00000  3.00000  4.00000  0.50000  2.50000 -1.50000\r\n";
         assert!(last_line(&text).ends_with(values), "{:?}", last_line(&text));
+    }
+
+    /// The line of the mark at `seconds` of GPS week 1481 of a run with no epoch, which has
+    /// no position for it.
+    fn not_valid_line(seconds: f64, options: &PosOptions) -> String {
+        let navigation = Navigation::new(Vec::new(), None);
+        let time = Time::from_gps_week(1481, seconds).unwrap();
+        let marks = [TimeMark { time, epoch: 0 }];
+        let mut input = PostInput::single(&[], &navigation);
+        input.marks = &marks;
+        let run = PostOptions::single(SppOptions::default());
+        let result = process(&input, &run, &mut |_| ControlFlow::Continue(())).unwrap();
+        let mut writer = PosWriter::with_options(Vec::new(), None, options).unwrap();
+        let head = writer.out.len();
+        writer.write_mark(&result.marks[0]).unwrap();
+        String::from_utf8(writer.into_inner().split_off(head)).unwrap()
+    }
+
+    /// Source: the format of RTKLIB-EX, by hand. GPS week 1481 starts on 2008-05-25, UTC
+    /// is 14 s behind GPS time then, and JST 9 hours ahead of UTC. The separator of the
+    /// options does not count, and 0 decimals round half to even.
+    #[test]
+    fn a_mark_without_position_has_its_time_and_fixed_blanks() {
+        use PosTimeForm::Calendar;
+        use PosTimeSystem::{Jst, Utc};
+        type Change = fn(&mut PosOptions);
+        let cases: [(Change, &str); 8] = [
+            (|_| {}, "1481   107988.500"),
+            (|o| o.separator = "\\t".into(), "1481   107988.500"),
+            (|o| o.separator = ";".into(), "1481   107988.500"),
+            (|o| o.time_system = Utc, "1481   107974.500"),
+            (
+                |o| (o.time_system, o.time_form) = (Jst, Calendar),
+                "2008/05/26 14:59:34.500",
+            ),
+            (
+                |o| (o.time_system, o.time_form) = (Utc, Calendar),
+                "2008/05/26 05:59:34.500",
+            ),
+            (|o| o.time_decimals = 0, "1481   107988"),
+            (|o| o.time_decimals = 12, "1481   107988.500000000000"),
+        ];
+        for (change, time) in cases {
+            let mut options = PosOptions::default();
+            change(&mut options);
+            let expected = format!("{time}   Q=0, Time mark is not valid\n");
+            assert_eq!(not_valid_line(107_988.5, &options), expected);
+        }
+        // Half a print step or less before the week end: the next week (KD-PS13).
+        let line = not_valid_line(604_799.999_6, &PosOptions::default());
+        assert_eq!(line, "1482        0.000   Q=0, Time mark is not valid\n");
     }
 
     /// A point on the equator at longitude 0, 100 m above the ellipsoid. There the local
