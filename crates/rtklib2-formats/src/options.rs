@@ -7,9 +7,13 @@
 //! an [`OptionSet`], which holds the value of each of the 128 keys under its RTKLIB
 //! name, also of a key that this library does not use. [`OptionSet::get`] gives a
 //! value, [`OptionSet::set`] changes it, [`OptionSet::write`] writes all keys as a
-//! file again. The set does not go into the engines by itself: a program reads the
-//! values that it needs. A value keeps the unit of the file: an angle is in degrees,
-//! while the elevation masks of the engine options are in radians.
+//! file again. A value keeps the unit of the file: an angle is in degrees, while the
+//! elevation masks of the engine options are in radians.
+//!
+//! [`OptionSet::post_options`] gives the options of a run over whole files,
+//! [`OptionSet::rtk_options`] and [`OptionSet::spp_options`] those of one engine, and
+//! [`OptionSet::base_position`] the position of the base. Each method that gives options
+//! also gives a list of [`UnsupportedOption`]: the values that this library cannot do.
 //!
 //! The reader takes a value as RTKLIB-EX takes it. Where RTKLIB-EX guesses or ignores
 //! something with no word, it returns an [`OptionNote`] with the line number. The

@@ -569,3 +569,37 @@ impl OptionSet {
         }
     }
 }
+
+impl OptionSet {
+    /// Options of a run over whole files, for [`rtklib2_core::post::process`]: the engine
+    /// of `pos1-posmode` with its options, and the direction of `pos1-soltype`. With them
+    /// come the values that such a run cannot do.
+    ///
+    /// With `pos1-posmode` `single` the options are those of
+    /// [`OptionSet::spp_options`] and the run is forward; `pos1-soltype` and
+    /// `out-solstatic` then change nothing. In each other case the options are those of
+    /// [`OptionSet::rtk_options`]. A value of `pos1-soltype` that the library cannot do
+    /// is in the list, and the direction is forward.
+    pub fn post_options(&self) -> (PostOptions, Vec<UnsupportedOption>) {
+        if self.word("pos1-posmode") == "single" {
+            let (options, unsupported) = self.spp_options();
+            return (PostOptions::single(options), unsupported);
+        }
+        let mut options = PostOptions::relative(self.engine_options());
+        if self.word("pos1-soltype") == "backward" {
+            options.direction = Direction::Backward;
+        }
+        (options, self.listed(Run::Post, false))
+    }
+
+    /// All values that a run in the mode of the set cannot do: the list of
+    /// [`OptionSet::post_options`] and the keys of the solution file, in the order of an
+    /// option file.
+    pub fn unsupported(&self) -> Vec<UnsupportedOption> {
+        let run = match self.word("pos1-posmode") {
+            "single" => Run::Single,
+            _ => Run::Post,
+        };
+        self.listed(run, true)
+    }
+}
