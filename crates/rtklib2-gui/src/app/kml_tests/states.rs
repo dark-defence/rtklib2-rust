@@ -257,3 +257,96 @@ fn the_tracks_past_twenty_are_drawn_with_their_one_box() {
     click_tall(&mut app, tick);
     assert_eq!(shown(&app), 20);
 }
+
+/// The rectangles and texts of the left panel in a frame at `size` with the pointer on
+/// its scroll bar, which is then at its full width.
+fn panel_shapes(
+    app: &mut App,
+    size: egui::Vec2,
+    pointer: Pos2,
+    scroll: f32,
+) -> Vec<(String, egui::Rect)> {
+    let ctx = app.ctx.clone();
+    let mut shapes = Vec::new();
+    for frame in 0..30 {
+        let mut events = vec![egui::Event::PointerMoved(pointer)];
+        if frame == 2 && scroll != 0.0 {
+            events.push(egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0.0, scroll),
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Wheel,
+                modifiers: egui::Modifiers::NONE,
+            });
+        }
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, size)),
+            events,
+            ..egui::RawInput::default()
+        };
+        let mut output = ctx.run_ui(input, |ui| app.draw(ui));
+        output.textures_delta.clear();
+        shapes = output.shapes;
+    }
+    let drawn = shapes.into_iter().filter_map(|clipped| {
+        let (text, rect) = match &clipped.shape {
+            Shape::Text(text) => (text.galley.text().to_owned(), text.visual_bounding_rect()),
+            Shape::Rect(one) => (String::new(), one.rect),
+            _ => return None,
+        };
+        let seen = rect.intersect(clipped.clip_rect);
+        // The backgrounds of the panels are as high or as wide as the window.
+        let whole = seen.height() >= 0.6 * size.y || seen.width() >= 0.6 * size.x;
+        (seen.is_positive() && seen.left() < 250.0 && !whole).then_some((text, seen))
+    });
+    drawn.collect()
+}
+
+#[test]
+fn the_scroll_bar_of_the_left_panel_covers_no_button_and_no_count() {
+    let small = egui::vec2(800.0, 500.0);
+    let folders: String = (0..12)
+        .map(|i| format!("<Folder><name>F{i}</name>{}</Folder>", place(0.0, RED)))
+        .collect();
+    let mut app = kml_app("bar", &[("a.kml", folders)]);
+    let style = app.ctx.global_style();
+    let width = f32::from(egui::Frame::side_top_panel(&style).inner_margin.right);
+    let on_bar = egui::pos2(232.0, 300.0);
+    let mut rows = 0;
+    // At the top of the list, and at its end.
+    for scroll in [0.0, -2000.0] {
+        let shapes = panel_shapes(&mut app, small, on_bar, scroll);
+        let is_bar = |rect: &egui::Rect| (rect.width() - width).abs() < 0.5 && rect.height() > 30.0;
+        let bar = shapes.iter().find(|(_, rect)| is_bar(rect));
+        let bar = bar.expect("a scroll bar").1;
+        let ground = shapes.iter().find(|(text, _)| text == "Ground map");
+        // Below the heading of the ground map the list does not scroll.
+        let below = ground.expect("the ground map").1.top() - 8.0;
+        for (text, rect) in &shapes {
+            if is_bar(rect) || rect.left() >= bar.right() || rect.center().y >= below {
+                continue;
+            }
+            rows += usize::from(text == "1" || text == "...");
+            assert!(
+                rect.right() <= bar.left() + 0.5,
+                "{text:?} {rect:?} {bar:?}"
+            );
+        }
+    }
+    assert!(rows > 8, "{rows}");
+}
+
+#[test]
+fn the_rows_keep_their_width_when_the_scroll_bar_comes() {
+    let size = egui::vec2(1280.0, 800.0);
+    let menu = |count: usize| {
+        let folders: String = (0..count)
+            .map(|i| format!("<Folder><name>F{i}</name>{}</Folder>", place(0.0, RED)))
+            .collect();
+        let mut app = kml_app(&format!("width{count}"), &[("a.kml", folders)]);
+        let shapes = panel_shapes(&mut app, size, egui::pos2(100.0, 300.0), 0.0);
+        let menus = shapes.into_iter().filter(|(text, _)| text == "...");
+        menus.map(|(_, rect)| rect.right()).fold(0.0, f32::max)
+    };
+    assert_eq!(menu(2), menu(30));
+}

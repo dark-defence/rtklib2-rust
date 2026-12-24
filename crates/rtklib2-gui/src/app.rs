@@ -455,6 +455,7 @@ impl App {
             name: receiver.name().to_owned(),
         };
         egui::Panel::left("connection")
+            .frame(left::frame(ui.style()))
             .resizable(false)
             .show(ui, |ui| {
                 asked = left::show(
