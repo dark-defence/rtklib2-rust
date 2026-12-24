@@ -648,3 +648,18 @@ fn a_file_with_over_a_million_coordinates_is_refused() {
     assert_eq!(rows(&files), [row("failed", "a.kml", text)]);
     std::fs::remove_dir_all(&folder).expect("remove the folder");
 }
+
+#[test]
+fn a_kml_file_that_is_too_large_is_refused_before_it_is_read() {
+    let folder = folder("large");
+    let path = file_of(&folder, "large.kml", b"<kml>");
+    let file = std::fs::File::options().write(true).open(&path);
+    let file = file.expect("open the file");
+    file.set_len(TEXT_BYTES_MAX as u64 + 1)
+        .expect("grow the file");
+    let progress = Progress::default();
+    let result = read_file(&path, Limits::of_program(0), &progress);
+    assert!(matches!(result, Err(Failure::Message(text)) if text.ends_with("64 MB.")));
+    assert_eq!(progress.done(), 0, "bytes were read");
+    std::fs::remove_dir_all(&folder).expect("remove the folder");
+}

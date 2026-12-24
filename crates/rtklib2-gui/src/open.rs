@@ -465,6 +465,10 @@ pub(crate) fn read_file(path: &Path, limits: Limits, progress: &Progress) -> Loa
             read_kml(unpacked, limits, progress)
         }
         kmz::Content::Xml => {
+            // A file that is too large is refused before it is read into memory.
+            if file.metadata().map_err(failed)?.len() > kmz::TEXT_BYTES_MAX as u64 {
+                return Err(message(kmz::TOO_LARGE_TEXT));
+            }
             let input = Counting {
                 inner: file,
                 progress,
