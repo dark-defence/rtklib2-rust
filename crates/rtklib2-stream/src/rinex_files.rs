@@ -308,4 +308,17 @@ mod tests {
             assert_eq!(default_names(input, 304)[0].as_deref(), Some(expected));
         }
     }
+
+    #[test]
+    fn counts_follow_the_open_outputs() {
+        let mut counts = WriteCounts::default();
+        counts.observation = 5;
+        counts.navigation = vec![7, 9];
+        counts.sbas_log = 3;
+        let open = [true, true, false, false, false, true, false, false, true];
+        assert_eq!(
+            counts_by_output(&counts, &open),
+            [5, 7, 0, 0, 0, 9, 0, 0, 3]
+        );
+    }
 }
