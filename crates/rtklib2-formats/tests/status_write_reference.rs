@@ -22,8 +22,9 @@ use rtk_harness::{pair_options, read_rtk_run};
 use rtklib2_core::obs::ObsEpoch;
 use rtklib2_core::rtk::Rtk;
 use rtklib2_core::sat::Satellite;
-use rtklib2_core::spp::{Spp, SppOptions};
+use rtklib2_core::spp::{Spp, SppIonosphere, SppOptions, SppSatellite};
 use rtklib2_formats::options::read_options_file;
+use rtklib2_formats::rinex::read_obs_file;
 use rtklib2_formats::status::{StatusLevel, StatusWriter};
 use status_text::{
     STATUS_FOLDER, VIEW_RUN_LINES, WHOLE_FILE_RUN, changed_lines, check_status_text, check_writers,
@@ -289,6 +290,94 @@ fn the_status_text_of_a_single_point_run_is_that_of_c() {
     check_status_text(SINGLE_RUN, &residual, &expected, &[], &[]);
     let expected = without_satellite_lines(&expected);
     check_status_text(SINGLE_RUN, &state, &expected, &[], &[]);
+}
+
+/// One change of the single point options, or none.
+type OptionChange = (&'static str, fn(&mut SppOptions));
+
+/// The option sets of the comparison of the two solve entries.
+const OPTION_CHANGES: [OptionChange; 4] = [
+    ("default", |_| {}),
+    ("QZSS ionosphere", |options| {
+        options.ionosphere = SppIonosphere::BroadcastQzss;
+    }),
+    ("Doppler error", |options| options.doppler_error = 0.5),
+    ("RAIM", |options| options.raim = true),
+];
+
+/// The results of both entries over `epochs` are equal, and the entries of the list fit the
+/// solution and the epoch. Returns the text of the results and the number of epochs with a
+/// record that RAIM left out. The text of a number holds every bit of it.
+fn compare_entries(name: &str, options: &SppOptions, epochs: &[ObsEpoch]) -> (String, usize) {
+    let nav = str1_nav();
+    let mut plain = Spp::new(options.clone());
+    let mut with_list = Spp::new(options.clone());
+    let (mut text, mut excluded) = (String::new(), 0);
+    for (index, epoch) in epochs.iter().enumerate() {
+        let expected = plain.solve(epoch, &nav);
+        let detail = with_list.solve_with_satellites(epoch, &nav);
+        let result = detail
+            .as_ref()
+            .map(|(solution, _)| solution)
+            .map_err(Clone::clone);
+        let expected_text = format!("{:?}", expected.as_ref().map_err(Clone::clone));
+        assert_eq!(
+            format!("{result:?}"),
+            expected_text,
+            "{name}: epoch {index}"
+        );
+        text.push_str(&expected_text);
+        let Ok((solution, satellites)) = detail else {
+            continue;
+        };
+        let records: Vec<Satellite> = epoch
+            .satellites
+            .iter()
+            .map(|record| record.satellite)
+            .filter(|satellite| options.systems.contains(&satellite.system()))
+            .collect();
+        let listed: Vec<Satellite> = satellites.iter().map(|entry| entry.satellite).collect();
+        assert_eq!(listed, records, "{name}: epoch {index}: order");
+        let used = satellites.iter().filter(|entry| entry.used).count();
+        assert_eq!(used, solution.satellites, "{name}: epoch {index}: used");
+        for entry in &satellites {
+            assert_eq!(
+                entry.residual.is_some(),
+                entry.used,
+                "{name}: {index}: {entry:?}"
+            );
+        }
+        if let Some(dropped) = solution.raim_excluded {
+            let is_left = |entry: &SppSatellite| entry.satellite == dropped && !entry.used;
+            assert!(satellites.iter().any(is_left), "{name}: epoch {index}");
+            excluded += 1;
+        }
+    }
+    (text, excluded)
+}
+
+/// `solve_with_satellites` gives the result of `solve`, bit by bit, over the hour of STR1
+/// and over the fault file with RAIM. Each option that is switched on changes a result, so
+/// that the comparison covers it.
+#[test]
+fn solve_with_satellites_gives_the_result_of_solve() {
+    let clean = str1_epochs();
+    let fault = read_obs_file(testdata("rinex").join("str1_raim_fault.rnx"))
+        .expect("stored observation file")
+        .epochs;
+    let mut default_text = String::new();
+    for (name, change) in OPTION_CHANGES {
+        let mut options = single_options();
+        change(&mut options);
+        let epochs = if options.raim { &fault } else { &clean };
+        let (text, excluded) = compare_entries(name, &options, epochs);
+        if name == "default" {
+            default_text = text;
+        } else {
+            assert_ne!(text, default_text, "{name}: the option changes nothing");
+        }
+        assert_eq!(excluded > 0, options.raim, "{name}: {excluded} epochs");
+    }
 }
 
 /// The satellite lines come in the order of `Satellite`, also for an epoch whose records
