@@ -25,10 +25,10 @@ pub(crate) const BASE_TEXT: &str = "base point";
 pub(crate) enum PositionState {
     /// The calculation is off.
     Off,
-    /// No port is open.
-    NotConnected,
     /// The calculation has stopped by an error.
     Stopped,
+    /// No port is open.
+    NotConnected,
     /// The receiver sends that it has no fix.
     NoFix,
     /// The newest epoch of rtklib2 has no solution.
