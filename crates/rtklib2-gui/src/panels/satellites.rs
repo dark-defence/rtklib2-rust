@@ -2,7 +2,8 @@
 //! view Map, its row and key in the left panel, and what the status bar says of it.
 //!
 //! Privacy rule. The satellites and their angles give away roughly where the receiver
-//! is: what is kept here are counts only.
+//! is: what is kept here are counts and the chosen satellite, and no `Debug` text tells
+//! which one that is.
 
 use std::fmt;
 use std::time::Instant;

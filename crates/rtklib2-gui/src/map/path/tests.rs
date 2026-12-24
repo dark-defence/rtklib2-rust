@@ -27,7 +27,7 @@ fn halves(a: [f64; 2], b: [f64; 2]) -> f64 {
 // of the straight line lies at 107.5 W, and its latitude put on the ground along the
 // line through the middle of the Earth is atan(tan 30 / cos 27.5). The ECEF numbers
 // are that place on the ellipsoid. The angle between the two ends in the space of the
-// unit sphere is 0.823474 rad, so the line is 5,252.2 km of the equatorial radius and
+// unit sphere is 0.823516 rad, so the line is 5,252.5 km of the equatorial radius and
 // 5,253 pieces of 1 km, which are 5,254 points.
 #[test]
 fn a_line_takes_the_middle_through_the_earth() {
