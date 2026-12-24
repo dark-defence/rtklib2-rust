@@ -22,9 +22,11 @@ use rtklib2_core::ephemeris::Navigation;
 use rtklib2_core::post::{Direction, PostOptions};
 use rtklib2_core::spp::SppOptions;
 use rtklib2_core::time::{CalendarFields, Time};
+use rtklib2_formats::pos::PosForm;
 use rtklib2_formats::status::StatusLevel;
 use rtklib2_stream::post_files::{
     BasePosition, PostError, PostFiles, PostOutput, PostReport, PostSpan, run_to_files,
+    run_to_writer,
 };
 
 use common::{
@@ -541,4 +543,129 @@ fn an_input_that_cannot_be_used_is_named_and_no_file_is_made() {
     inputs.rover = inputs.navigation.clone();
     let error = failure(&temp, &inputs, &all.0, &all.1);
     assert!(matches!(error, PostError::FileKind { name } if name == GPS[2]));
+}
+
+#[test]
+fn the_arguments_are_sorted_by_the_kind_of_each_file() {
+    at_root();
+    let [rover, base, navigation] = GPS.map(str::to_string);
+    let arguments = [navigation.clone(), rover.clone(), base.clone()];
+    let sorted = PostFiles::from_arguments(&arguments).expect("inputs");
+    assert_eq!(sorted.rover, [rover.clone()]);
+    assert_eq!(sorted.base, [base]);
+    assert_eq!(sorted.navigation, [navigation]);
+    let third = PostFiles::from_arguments(&[rover.clone(), rover.clone(), rover.clone()]);
+    assert!(matches!(third, Err(PostError::ThirdReceiver { name }) if name == rover));
+    let other = PostFiles::from_arguments(&["testdata/station/stations.pos".to_string()]);
+    assert!(matches!(other, Err(PostError::FileKind { .. })));
+    // The header of a file lists the inputs in the order of the arguments.
+    let temp = Temp::new("order");
+    let name = temp.name("out.pos");
+    let (options, conf) = options("post_base_llh.conf");
+    run_to_files(
+        &sorted,
+        &span(None, None, 900.0),
+        &BasePosition::Given(base_position(&conf)),
+        &output(),
+        &name,
+        &mut |_, _| Ok(options.clone()),
+        &mut |_| ControlFlow::Continue(()),
+    )
+    .expect("run");
+    let text = std::fs::read_to_string(&name).expect("output");
+    let listed: Vec<&str> = text
+        .lines()
+        .filter_map(|line| line.strip_prefix("% inp file  : "))
+        .collect();
+    assert_eq!(listed, arguments);
+}
+
+#[test]
+fn a_run_without_data_or_with_bad_options_makes_no_file() {
+    at_root();
+    let temp = Temp::new("data");
+    std::fs::write(temp.name("out.pos"), "old").expect("old output");
+    let (all, plain) = (PostSpan::default(), output());
+    let late = span(Some(time(5.0, 0.0, 0.0)), None, 900.0);
+    let error = failure(&temp, &gps_lists(), &late, &plain);
+    assert!(matches!(error, PostError::NoRoverData), "{error}");
+    let mut inputs = gps_lists();
+    inputs.base.clear();
+    let error = failure(&temp, &inputs, &all, &plain);
+    assert!(matches!(error, PostError::NoBaseData), "{error}");
+    inputs = gps_lists();
+    inputs.navigation.clear();
+    let error = failure(&temp, &inputs, &all, &plain);
+    assert!(matches!(error, PostError::NoNavigationData), "{error}");
+
+    let name = temp.name("out.pos");
+    let [rover, _, navigation] = GPS;
+    let refused = |options: PostOptions, output: &PostOutput, base: BasePosition| {
+        run_to_files(
+            &files(&[rover, rover, navigation]),
+            &all,
+            &base,
+            output,
+            &name,
+            &mut |_, _| Ok(options.clone()),
+            &mut |_| panic!("no epoch is solved"),
+        )
+        .expect_err("a run that fails")
+    };
+    let (relative, _) = options("post_base_llh.conf");
+    let single = PostOptions::single(SppOptions::default());
+    let mut baseline = output();
+    baseline.pos.form = PosForm::Baseline;
+    let error = refused(single.clone(), &baseline, BasePosition::Header);
+    assert!(matches!(error, PostError::NoBaseForForm), "{error}");
+    let zero = BasePosition::Given(EcefPosition::from_raw([0.0; 3]));
+    let error = refused(relative.clone(), &baseline, zero);
+    assert!(matches!(error, PostError::NoBaseForForm), "{error}");
+    let error = refused(relative, &plain, BasePosition::Header);
+    assert!(
+        matches!(error, PostError::BasePositionNotSupported),
+        "{error}"
+    );
+    let mut status = output();
+    status.status = Some(StatusLevel::State);
+    let error = refused(single, &status, BasePosition::Header);
+    assert!(matches!(error, PostError::StatusNotSupported), "{error}");
+    assert_eq!(folder(&temp).len(), 1);
+    assert_eq!(std::fs::read(&name).expect("old output"), b"old");
+}
+
+#[test]
+fn a_run_that_prepare_refuses_changes_no_file_and_writes_nothing() {
+    at_root();
+    let temp = Temp::new("refused");
+    let name = temp.name("out.pos");
+    std::fs::write(&name, "old").expect("old output");
+    let refuse = |_: &_, _: &mut _| Err(PostError::Refused("text".to_string()));
+    let inputs = gps_lists();
+    let base = BasePosition::Header;
+    let error = run_to_files(
+        &inputs,
+        &PostSpan::default(),
+        &base,
+        &output(),
+        &name,
+        &mut { refuse },
+        &mut |_| ControlFlow::Continue(()),
+    )
+    .expect_err("refused");
+    assert_eq!(error.to_string(), "text");
+    assert_eq!(folder(&temp), [("out.pos".to_string(), b"old".to_vec())]);
+    let mut out = Vec::new();
+    let error = run_to_writer(
+        &inputs,
+        &PostSpan::default(),
+        &base,
+        &output(),
+        &mut out,
+        &mut { refuse },
+        &mut |_| ControlFlow::Continue(()),
+    )
+    .expect_err("refused");
+    assert_eq!(error.to_string(), "text");
+    assert!(out.is_empty());
 }
