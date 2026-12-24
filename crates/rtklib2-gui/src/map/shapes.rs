@@ -433,6 +433,15 @@ pub(crate) struct Wanted<'a> {
     pub(crate) shapes: &'a Shapes,
     /// Whether the names of its places are wanted.
     pub(crate) named: bool,
+    /// What a place without a name of its own is called.
+    pub(crate) unnamed: Option<&'a Arc<str>>,
+}
+
+/// Whether all of `parts` is one dot.
+pub(crate) fn is_one_dot(parts: &[&Shapes]) -> bool {
+    let mut items = parts.iter().flat_map(|shapes| &shapes.items);
+    let first = items.next().map(|item| &item.form);
+    matches!(first, Some(Form::Dot(_))) && items.next().is_none()
 }
 
 /// The name of a place whose dot the view shows.
@@ -750,8 +759,8 @@ fn sort_out<'a>(
     let items = wanted
         .iter()
         .rev()
-        .flat_map(|w| w.shapes.items.iter().rev().map(|item| (item, w.named)));
-    for (item, named) in items {
+        .flat_map(|w| w.shapes.items.iter().rev().map(move |item| (item, w)));
+    for (item, one) in items {
         // A dot reaches into the view from a place that is just beside it.
         let reach = match item.form {
             Form::Dot(_) => {
@@ -764,7 +773,8 @@ fn sort_out<'a>(
         }
         let (mark, into) = match &item.form {
             Form::Dot(p) => {
-                let name = item.name.as_ref().filter(|_| named);
+                let name = item.name.as_ref().or(one.unnamed);
+                let name = name.filter(|_| one.named);
                 places.add_at(projection, *p, color(item.look.icon, colours.own), name);
                 continue;
             }

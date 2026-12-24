@@ -13,19 +13,21 @@ use rtklib2_core::coord::{
     EcefVector, EnuVector, Geodetic, ecef_to_enu, enu_to_ecef, geodetic_to_ecef,
 };
 
-use crate::layers::{Shown, paint_mark};
+use crate::layers::{AllBox, AllBoxes, KmlShown, Position, Shown, paint_mark};
 use crate::map::ground::{self, Closer, Ground, Sheets};
 use crate::map::labels::{self, Newest, Wish};
 use crate::map::moves::{self, GO_TO_MIN_M, Moves, seen_at};
 use crate::map::orbits::{self, Colours, Object};
 use crate::map::pictures::Pictures;
 use crate::map::projection::{Camera, FREE_TURN_WIDTH_M, Projection, on_ground};
+use crate::map::shapes::Colours as ShapeColours;
+use crate::map::shapes::{self, Drawing, Name, Shapes, Wanted};
 use crate::map::source::Source;
 use crate::map::thin::{Kept as KeptTrack, Limits, Thinned};
 use crate::map::tiles;
 use crate::map::world::{self, Ball, Block, Chain, Piece, World};
 use crate::panels::satellites::{self, CardState, Choice, Counts, Sky, chosen_colour};
-use crate::panels::{STALE_COLOR, distance_text, keep_together, place_text};
+use crate::panels::{STALE_COLOR, distance_text, keep_group, place_text};
 use crate::position::PositionState;
 use crate::track::TrackOrigin;
 
@@ -130,6 +132,15 @@ const SOURCES_LABEL: &str = "Map sources";
 const LINK_GAP: f32 = 4.0;
 const SOURCES_WIDTH_MAX: f32 = 420.0;
 
+/// What is said when the view holds more of KML files than is drawn.
+const MISSING_TEXT: &str = "Zoom in to see all lines and areas.";
+
+/// The box around the dot of a place that no name covers (points).
+const PLACE_DOT_BOX: f32 = 10.0;
+
+/// The distance between a dot of a place and its name (points).
+const PLACE_NAME_KEEP: f32 = 9.0;
+
 /// The source of the built-in map, and what is said when the program can not read it.
 const BUILT_IN_SOURCE: &str = "Made with Natural Earth";
 const UNREADABLE_TEXT: &str = "The built-in map cannot be read.";
@@ -233,6 +244,13 @@ impl Palette {
     }
 }
 
+/// What a row asks the view to show.
+enum Target {
+    Track(TrackOrigin),
+    /// The box of these corners (ECEF, m).
+    Corners([[f64; 3]; 2]),
+}
+
 /// The state of the view. It stays when the user changes the view and when a connection
 /// starts or ends.
 #[derive(Default)]
@@ -252,13 +270,18 @@ pub(crate) struct MapView {
     placed: bool,
     /// The views to go back to.
     moves: Moves,
-    /// The track that a row of the list asked the view to go to.
-    wanted: Option<TrackOrigin>,
+    /// What a row of the list asked the view to go to.
+    wanted: Option<Target>,
     /// What the view asks of the map service.
     sheets: Sheets,
+    /// The shapes of the KML files of the last frame.
+    kml: Option<KeptKml>,
     /// How often the shapes of the globe were made.
     #[cfg(test)]
     pub(crate) made: usize,
+    /// How often the shapes of the KML files were made.
+    #[cfg(all(test, debug_assertions))]
+    pub(crate) kml_made: usize,
 }
 
 /// The ground under the tracks: what the user chose, the pictures and the look.
@@ -298,10 +321,24 @@ impl Ink {
 pub(crate) struct Tracks<'a> {
     /// In the order of the list: the first one lies on top.
     pub(crate) shown: &'a [Shown<'a>],
+    /// The KML files, in the order of the list: the first one lies on top.
+    pub(crate) kml: &'a [KmlShown<'a>],
     /// The program holds a track, shown or not.
     pub(crate) known: bool,
     /// The time of this frame.
     pub(crate) now: Instant,
+    /// The boxes of all receivers, with two receivers or more.
+    pub(crate) all: Option<AllBoxes>,
+}
+
+/// The shapes of the KML files, with what they were made for.
+struct KeptKml {
+    camera: Camera,
+    rect: egui::Rect,
+    dark: bool,
+    /// The number of each file and the state of its boxes.
+    files: Vec<(u64, Vec<bool>)>,
+    drawing: Drawing,
 }
 
 /// The shapes of the globe, with what they were made for.
@@ -339,6 +376,8 @@ struct Buttons {
     lines: bool,
     /// The button of the paths was clicked.
     paths: bool,
+    /// A box of all receivers was clicked: which one, and whether all go on.
+    all: Option<(Position, bool)>,
     /// The turn of an arrow key, in parts of the view, as a drag of the globe.
     turn: egui::Vec2,
 }
@@ -391,6 +430,7 @@ struct Offer {
     satellites: bool,
     /// The buttons of the layer of the satellites, while it is on.
     layer: Option<Toggles>,
+    all: Option<AllBoxes>,
 }
 
 /// The buttons of the layer of the satellites.
@@ -403,6 +443,50 @@ struct Toggles {
 
 /// Why the buttons of the layer of the satellites are off.
 const NEAR_HOVER: &str = "Zoom out or press Satellites to see them.";
+
+/// The word before the boxes of all receivers, and the words of the boxes.
+const ALL_TEXT: &str = "All receivers:";
+const ALL_RAW_TEXT: &str = "raw";
+const ALL_PROCESSED_TEXT: &str = "processed";
+
+/// What the box `processed` of all receivers would start: now for `count` connected
+/// receivers, and with `later` for one that is not connected. `None` for nothing.
+pub(crate) fn starts_text(count: usize, later: bool) -> Option<String> {
+    let receivers = if count == 1 { "receiver" } else { "receivers" };
+    let now = (count > 0).then(|| format!("Starts the calculation for {count} {receivers}."));
+    let later = later.then(|| LATER_TEXT.to_owned());
+    let lines: Vec<String> = now.into_iter().chain(later).collect();
+    (!lines.is_empty()).then(|| lines.join(" "))
+}
+
+const LATER_TEXT: &str = "A receiver that is not connected starts at its next Connect.";
+
+/// The word and the two boxes of all receivers. A click on a box that is off or mixed
+/// asks for all on, on one that is on for all off.
+fn all_boxes(ui: &mut egui::Ui, all: AllBoxes) -> Option<(Position, bool)> {
+    let mut asked = None;
+    keep_group(ui, "all receivers", |ui| {
+        let word = ui.add(egui::Label::new(ALL_TEXT).selectable(false));
+        let mut one = |ui: &mut egui::Ui, position, text, state| {
+            let mut on = state == AllBox::On;
+            let boxed = egui::Checkbox::new(&mut on, text).indeterminate(state == AllBox::Mixed);
+            let response = ui.add_enabled(all.rows, boxed);
+            if response.clicked() {
+                asked = Some((position, state != AllBox::On));
+            }
+            response
+        };
+        let raw = one(ui, Position::Raw, ALL_RAW_TEXT, all.raw);
+        let processed = one(ui, Position::Processed, ALL_PROCESSED_TEXT, all.processed);
+        let starts = starts_text(all.starts, all.later);
+        let processed = match starts.filter(|_| all.processed != AllBox::On) {
+            Some(text) => processed.on_hover_text(text),
+            None => processed,
+        };
+        [word, raw, processed]
+    });
+    asked
+}
 
 /// The row of buttons over the map. It wraps in a narrow window.
 fn buttons(ui: &mut egui::Ui, offer: &Offer) -> Buttons {
@@ -442,15 +526,15 @@ fn buttons(ui: &mut egui::Ui, offer: &Offer) -> Buttons {
         ui.separator();
         let closer = plain(ui, true, "+", "Zoom in (+)");
         let farther = plain(ui, true, "-", "Zoom out (-)");
+        let all = offer.all.and_then(|all| all_boxes(ui, all));
         let [lines, paths] = offer.layer.as_ref().map_or([false; 2], |layer| {
-            ui.separator();
             let toggle = |ui: &mut egui::Ui, on, text| {
                 let button = egui::Button::selectable(on, text);
                 let response = ui.add_enabled(layer.far_enough, button);
                 response.on_disabled_hover_text(NEAR_HOVER)
             };
             let mut lines = false;
-            keep_together(ui, "show", |ui| {
+            keep_group(ui, "show", |ui| {
                 let word = ui.add(egui::Label::new("Show").selectable(false));
                 let first = toggle(ui, layer.lines, "signal lines");
                 lines = first.clicked();
@@ -470,6 +554,7 @@ fn buttons(ui: &mut egui::Ui, offer: &Offer) -> Buttons {
             satellites,
             lines,
             paths,
+            all,
         }
     })
     .inner
@@ -516,7 +601,12 @@ impl MapView {
 
     /// Makes the next frame show the track of `origin`.
     pub(crate) fn go_to(&mut self, origin: TrackOrigin) {
-        self.wanted = Some(origin);
+        self.wanted = Some(Target::Track(origin));
+    }
+
+    /// Makes the next frame show the box of `corners`.
+    pub(crate) fn go_to_corners(&mut self, corners: [[f64; 3]; 2]) {
+        self.wanted = Some(Target::Corners(corners));
     }
 
     /// The camera after the moves that the program makes: once to the tracks, and then
@@ -526,11 +616,13 @@ impl MapView {
         mut camera: Camera,
         buttons: &Buttons,
         shown: &[Shown<'_>],
+        kml: &[KmlShown<'_>],
         size: egui::Vec2,
     ) -> Camera {
         // The first move to the tracks is no jump: there is no view to go back to.
-        if !self.placed && !shown.is_empty() {
-            camera = camera_on(camera, shown, size).unwrap_or(camera);
+        let everything = || ball_of(track_points(shown).chain(kml_points(kml)));
+        if !self.placed && (!shown.is_empty() || kml_points(kml).next().is_some()) {
+            camera = camera_at(camera, everything(), size).unwrap_or(camera);
             self.placed = true;
         }
         // Another move of the user ends the follow.
@@ -544,7 +636,7 @@ impl MapView {
             return before;
         }
         if buttons.show_all
-            && let Some(to) = camera_on(camera, shown, size)
+            && let Some(to) = camera_at(camera, everything(), size)
         {
             camera = self.jump(camera, to);
         }
@@ -556,10 +648,15 @@ impl MapView {
         {
             camera = self.jump(camera, moves::focus(camera, place));
         }
-        if let Some(origin) = self.wanted.take()
-            && let Some(one) = shown.iter().position(|s| s.track.origin() == origin)
-            && let Some(to) = camera_on(camera, &shown[one..=one], size)
-        {
+        let wanted = match self.wanted.take() {
+            Some(Target::Track(origin)) => shown
+                .iter()
+                .position(|s| s.track.origin() == origin)
+                .and_then(|one| camera_on(camera, &shown[one..=one], size)),
+            Some(Target::Corners(corners)) => camera_at(camera, ball_of(corners.into_iter()), size),
+            None => None,
+        };
+        if let Some(to) = wanted {
             camera = self.jump(camera, to);
         }
         camera
@@ -585,14 +682,15 @@ impl MapView {
         self.sheets.listings
     }
 
-    /// Draws the view in the rest of `ui` and does what the user asks for.
+    /// Draws the view in the rest of `ui` and does what the user asks for. Returns the
+    /// box of all receivers that the user clicked, which the caller does.
     pub(crate) fn show(
         &mut self,
         ui: &mut egui::Ui,
         tracks: Tracks<'_>,
         map: GroundMap<'_>,
         mut sky: Option<Sky<'_>>,
-    ) {
+    ) -> Option<(Position, bool)> {
         let any = sky
             .as_ref()
             .is_some_and(|sky| sky.placed().any(|(_, place)| place.is_some()));
@@ -617,8 +715,9 @@ impl MapView {
             receiver: receiver_place(tracks.shown).is_some(),
             follow: self.moves.follow,
             known: tracks.known,
-            any: !tracks.shown.is_empty(),
+            any: !tracks.shown.is_empty() || kml_points(tracks.kml).next().is_some(),
             back: self.moves.can_go_back(),
+            all: tracks.all,
         };
         let mut buttons = buttons(ui, &offer);
         keys(ui, &mut buttons);
@@ -638,7 +737,7 @@ impl MapView {
         }
         let size = ui.available_size();
         if size.x < 1.0 || size.y < 1.0 {
-            return;
+            return buttons.all;
         }
         let (response, painter) = ui.allocate_painter(size, egui::Sense::click_and_drag());
         let rect = response.rect;
@@ -646,7 +745,7 @@ impl MapView {
             let (lat, lon) = FIRST_TARGET_DEG;
             Camera::whole_earth(lat.to_radians(), lon.to_radians(), rect.size())
         });
-        camera = self.moves_of_program(camera, &buttons, tracks.shown, rect.size());
+        camera = self.moves_of_program(camera, &buttons, tracks.shown, tracks.kml, rect.size());
         let placed: Vec<_> = sky
             .as_ref()
             .filter(|sky| sky.view.shown)
@@ -731,6 +830,7 @@ impl MapView {
             },
         });
         painter.extend(globe.shapes);
+        let (missing, places) = self.draw_kml(&painter, camera, &projection, tracks.kml, dark);
         let over_pictures = !globe.drawn.is_empty();
         let ink = Ink::new(dark, over_pictures);
         let notice = orbits::notice(&projection, &objects);
@@ -753,6 +853,8 @@ impl MapView {
             .sheets
             .state_text(ground, pictures, tracks.now, over_pictures);
         repaint_after(ui, after);
+        // The text on what does not fit gives way to one on the pictures.
+        let state = state.or_else(|| (missing > 0).then(|| MISSING_TEXT.to_owned()));
         let mut taken = vec![scale.area];
         let top = top_texts(
             &painter,
@@ -780,10 +882,11 @@ impl MapView {
         }
         // The names of things give way to the texts above, and the cities to all.
         if let Some(layer) = &layer {
-            let shapes = layer.shapes(&painter, &projection, tracks.shown, &mut taken);
+            let shapes = layer.shapes(&painter, &projection, tracks, &mut taken);
             painter.set(over_tracks, egui::Shape::Vec(shapes));
         }
-        let used = names(&painter, &projection, tracks.shown, &newest, taken, dark);
+        let used = names(&painter, &projection, tracks, &newest, taken, dark);
+        let used = place_names(&painter, &projection, &places, used, dark);
         if !over_pictures && layer.is_none() {
             cities(&painter, &projection, &used, ink.colour);
         }
@@ -814,6 +917,7 @@ impl MapView {
                 ui.ctx().request_repaint();
             }
         }
+        buttons.all
     }
 
     /// The shapes of the globe: made again only when something of `wanted` changed.
@@ -844,6 +948,79 @@ impl MapView {
         let globe = kept.globe.clone();
         self.kept = Some(kept);
         globe
+    }
+
+    /// Draws the shapes of the KML files: all areas, then all lines, then all dots. They
+    /// are made again only when the view, the look of the map or a box changes. Returns
+    /// how much does not fit, and the names of the places that are dots.
+    fn draw_kml(
+        &mut self,
+        painter: &egui::Painter,
+        camera: Camera,
+        projection: &Projection,
+        files: &[KmlShown<'_>],
+        dark: bool,
+    ) -> (usize, Vec<Name>) {
+        if files.is_empty() {
+            self.kml = None;
+            return (0, Vec::new());
+        }
+        let rect = projection.rect();
+        let same =
+            |kept: &KeptKml| {
+                (kept.camera, kept.rect, kept.dark) == (camera, rect, dark)
+                    && kept.files.len() == files.len()
+                    && kept.files.iter().zip(files).all(|((number, boxes), file)| {
+                        (*number, boxes) == (file.number, &file.boxes)
+                    })
+            };
+        let kept = self.kml.take().filter(same).unwrap_or_else(|| {
+            #[cfg(all(test, debug_assertions))]
+            {
+                self.kml_made += 1;
+            }
+            let names: Vec<Arc<str>> = files.iter().map(|one| Arc::from(one.name)).collect();
+            // The first file of the list lies on top, so it is drawn last.
+            let wanted: Vec<Wanted<'_>> = files
+                .iter()
+                .zip(&names)
+                .rev()
+                .flat_map(|(file, name)| {
+                    // A file that shows as a ring has no names of places. A file that is
+                    // one dot never does: its dot carries a name.
+                    let one_dot = shapes::is_one_dot(&file.parts);
+                    let ball = ball_of(kml_points(std::slice::from_ref(file)));
+                    let named = one_dot || small_ball(projection, ball).is_none();
+                    let unnamed = one_dot.then_some(name);
+                    file.parts.iter().map(move |&shapes| Wanted {
+                        shapes,
+                        named,
+                        unnamed,
+                    })
+                })
+                .collect();
+            KeptKml {
+                camera,
+                rect,
+                dark,
+                files: files
+                    .iter()
+                    .map(|one| (one.number, one.boxes.clone()))
+                    .collect(),
+                drawing: shapes::draw(projection, &wanted, ShapeColours::of(dark)),
+            }
+        });
+        let drawing = &kept.drawing;
+        for shapes in [&drawing.areas, &drawing.lines, &drawing.dots] {
+            painter.extend(shapes.iter().cloned());
+        }
+        let names = drawing.names.iter().map(|one| Name {
+            at: one.at,
+            text: Arc::clone(&one.text),
+        });
+        let told = (drawing.missing, names.collect());
+        self.kml = Some(kept);
+        told
     }
 
     /// Draws the shown tracks: the last one of the list first, then the newest points.
@@ -994,22 +1171,24 @@ impl Layer {
         }
     }
 
-    /// The shapes over the tracks: a dot for each file and each other receiver, the mark
-    /// of the selected receiver, the marks of the satellites and their ids. No id
-    /// covers a box of `taken`, which gets the boxes of these shapes.
+    /// The shapes over the tracks: a dot for each file, a KML file among them, and each
+    /// other receiver, the mark of the selected receiver, the marks of the satellites
+    /// and their ids. No id covers a box of `taken`, which gets the boxes of these
+    /// shapes.
     fn shapes(
         &self,
         painter: &egui::Painter,
         projection: &Projection,
-        shown: &[Shown<'_>],
+        tracks: Tracks<'_>,
         taken: &mut Vec<egui::Rect>,
     ) -> Vec<egui::Shape> {
         let mut shapes = Vec::new();
         // The mark of the selected receiver is drawn below.
-        for other in shown.iter().filter(|one| !one.selected) {
-            let Some(ball) = ball_around(std::iter::once(other)) else {
-                continue;
-            };
+        let tracks_of_others = tracks.shown.iter().filter(|one| !one.selected);
+        let others = tracks_of_others.filter_map(|one| ball_around(std::iter::once(one)));
+        let kml = tracks.kml.iter();
+        let kml = kml.filter_map(|one| ball_of(kml_points(std::slice::from_ref(one))));
+        for ball in others.chain(kml) {
             let middle = geodetic_to_ecef(&on_ground(ball.middle)).into_array();
             if let Some(at) = seen_inside(projection, middle) {
                 shapes.push(egui::Shape::circle_filled(at, DOT_RADIUS, self.colours.ink));
@@ -1171,14 +1350,24 @@ fn seen_inside(projection: &Projection, place: [f64; 3]) -> Option<egui::Pos2> {
     seen_at(projection, place).filter(|&pos| rect.contains(pos))
 }
 
-/// The ball around the ground points of the shown tracks: around the box of the boxes of
-/// their blocks.
-fn ball_around<'a>(shown: impl Iterator<Item = &'a Shown<'a>>) -> Option<Ball> {
-    let mut corners = shown
-        .flat_map(|s| s.track.blocks())
-        .flat_map(|block| block.corners());
-    let first = corners.next()?;
-    let (low, high) = corners.fold((first, first), |(low, high), p| {
+/// The ground points around the shown tracks: the corners of their blocks.
+fn track_points<'a>(
+    shown: impl IntoIterator<Item = &'a Shown<'a>>,
+) -> impl Iterator<Item = [f64; 3]> {
+    let blocks = shown.into_iter().flat_map(|s| s.track.blocks());
+    blocks.flat_map(|block| block.corners())
+}
+
+/// The corners around the shapes of the KML files.
+fn kml_points<'a>(files: &'a [KmlShown<'a>]) -> impl Iterator<Item = [f64; 3]> + 'a {
+    let parts = files.iter().flat_map(|file| &file.parts);
+    parts.filter_map(|shapes| Shapes::corners(shapes)).flatten()
+}
+
+/// The ball around the box of `points`; `None` without a point.
+fn ball_of(mut points: impl Iterator<Item = [f64; 3]>) -> Option<Ball> {
+    let first = points.next()?;
+    let (low, high) = points.fold((first, first), |(low, high), p| {
         (
             [0, 1, 2].map(|i| low[i].min(p[i])),
             [0, 1, 2].map(|i| high[i].max(p[i])),
@@ -1187,11 +1376,21 @@ fn ball_around<'a>(shown: impl Iterator<Item = &'a Shown<'a>>) -> Option<Ball> {
     Some(Ball::around([low, high].into_iter()))
 }
 
-/// The camera that shows the tracks of `shown` in a view of `size` points, or `None`
-/// without a track. Tracks on both sides of the Earth give the whole Earth over the
-/// place of `camera`.
+/// The ball around the shown tracks.
+fn ball_around<'a>(shown: impl Iterator<Item = &'a Shown<'a>>) -> Option<Ball> {
+    ball_of(track_points(shown))
+}
+
+/// The camera that shows the tracks of `shown`, as [`camera_at`] does.
 fn camera_on(camera: Camera, shown: &[Shown<'_>], size: egui::Vec2) -> Option<Camera> {
-    let ball = ball_around(shown.iter())?;
+    camera_at(camera, ball_around(shown.iter()), size)
+}
+
+/// The camera that shows the things in `ball` in a view of `size` points, or `None`
+/// without a thing. Things on both sides of the Earth give the whole Earth over the place
+/// of `camera`.
+fn camera_at(camera: Camera, ball: Option<Ball>, size: egui::Vec2) -> Option<Camera> {
+    let ball = ball?;
     let whole = Camera::whole_earth(camera.lat, camera.lon, size);
     if ball.radius_m > GO_TO_WHOLE_EARTH_RADIUS {
         return Some(whole);
@@ -1213,7 +1412,12 @@ fn small<'a>(
     projection: &Projection,
     thing: impl Iterator<Item = &'a Shown<'a>>,
 ) -> Option<Option<egui::Pos2>> {
-    let ball = ball_around(thing)?;
+    small_ball(projection, ball_around(thing))
+}
+
+/// [`small`] for the things in `ball`.
+fn small_ball(projection: &Projection, ball: Option<Ball>) -> Option<Option<egui::Pos2>> {
+    let ball = ball?;
     if 2.0 * ball.radius_m / projection.metres_per_point() >= RING_BELOW_POINTS {
         return None;
     }
@@ -1238,19 +1442,21 @@ fn newest_of<'a>(
 }
 
 /// Draws the names of the things on the map: each receiver, with all its shown tracks,
-/// and each file. A thing that is small on the screen gets a ring, one for all that are
-/// near, with their names beside it; a receiver that is not small has names at its
+/// and each file, a KML file among them. A thing that is small on the screen gets a
+/// ring, one for all that are near, with their names beside it; a KML file that is one
+/// place gets none, its dot carries a name. A receiver that is not small has names at its
 /// newest points (`newest`, one for each track of `shown`). No name covers a mark, a
 /// ring, another name or a box of `taken`; one that finds no place is left out. Returns
 /// all boxes that are then taken.
 fn names(
     painter: &egui::Painter,
     projection: &Projection,
-    shown: &[Shown<'_>],
+    tracks: Tracks<'_>,
     newest: &[Option<egui::Pos2>],
     mut taken: Vec<egui::Rect>,
     dark: bool,
 ) -> Vec<egui::Rect> {
+    let shown = tracks.shown;
     let ink = Ink::new(dark, true);
     let square = |at, half: f32| egui::Rect::from_center_size(at, egui::Vec2::splat(2.0 * half));
     let marks = newest.iter().flatten();
@@ -1298,6 +1504,15 @@ fn names(
         let middle = small(projection, std::iter::once(file)).flatten();
         rings.extend(middle.map(|at| (at, file.name.to_owned())));
     }
+    let ringed = tracks
+        .kml
+        .iter()
+        .filter(|one| !shapes::is_one_dot(&one.parts));
+    for file in ringed {
+        let ball = ball_of(kml_points(std::slice::from_ref(file)));
+        let middle = small_ball(projection, ball).flatten();
+        rings.extend(middle.map(|at| (at, file.name.to_owned())));
+    }
 
     let middles: Vec<egui::Pos2> = rings.iter().map(|(at, _)| *at).collect();
     let stroke = egui::Stroke::new(LINE_WIDTH, ink.colour);
@@ -1335,6 +1550,50 @@ fn names(
             };
             painter.line_segment([wish.at, end], stroke);
         }
+        let at = placed.rect.shrink(PLATE_MARGIN);
+        plate(painter, at, ink);
+        painter.galley(at.min, galley, ink.colour);
+        taken.push(placed.rect);
+    }
+    taken
+}
+
+/// Draws the names of places beside their dots: right of a dot, else left of it, else
+/// not at all. The names are never moved and cover no box of `taken`, no dot that has a
+/// name and no other name; the first of `places` comes first. Returns all boxes that are
+/// then taken.
+fn place_names(
+    painter: &egui::Painter,
+    projection: &Projection,
+    places: &[Name],
+    mut taken: Vec<egui::Rect>,
+    dark: bool,
+) -> Vec<egui::Rect> {
+    let ink = Ink::new(dark, true);
+    let dot = egui::Vec2::splat(PLACE_DOT_BOX);
+    taken.extend(
+        places
+            .iter()
+            .map(|one| egui::Rect::from_center_size(one.at, dot)),
+    );
+    let galleys: Vec<_> = places
+        .iter()
+        .map(|one| layout(painter, &one.text, ink))
+        .collect();
+    let wishes: Vec<Wish> = places
+        .iter()
+        .zip(&galleys)
+        .map(|(one, galley)| Wish {
+            at: one.at,
+            keep: PLACE_NAME_KEEP,
+            size: galley.size() + egui::Vec2::splat(2.0 * PLATE_MARGIN),
+        })
+        .collect();
+    let placed = labels::level(projection.rect(), &taken, &wishes);
+    for (galley, placed) in galleys.into_iter().zip(placed) {
+        let Some(placed) = placed else {
+            continue;
+        };
         let at = placed.rect.shrink(PLATE_MARGIN);
         plate(painter, at, ink);
         painter.galley(at.min, galley, ink.colour);

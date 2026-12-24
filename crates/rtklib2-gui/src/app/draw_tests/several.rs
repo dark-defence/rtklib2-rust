@@ -1,7 +1,10 @@
 //! Tests of a window with several receivers. No port is opened: a connection is made of
 //! channels that the test holds.
 
+use std::collections::BTreeSet;
 use std::sync::mpsc;
+
+use eframe::egui::accesskit::Toggled;
 
 use rtklib2_formats::ubx::cfg::{AckOutcome, ValGet, ValGetResult};
 
@@ -10,6 +13,7 @@ use super::*;
 use crate::config_model::Group;
 use crate::layers::Source as ListSource;
 use crate::panels::connection::{Action, ConnectionPanel};
+use crate::panels::map::starts_text;
 use crate::receivers::{PortSystem, RECEIVERS_MAX, ReceiverId};
 use crate::session::{Request, RequestOutcome, RequestReport, SessionHandle};
 
@@ -347,6 +351,7 @@ fn map_order(app: &mut App) -> Vec<String> {
         .receivers
         .iter()
         .map(|one| ListSource {
+            connected: one.model.connected,
             id: one.id(),
             names: one.names(),
             tracks: &one.model.tracks,
@@ -397,7 +402,9 @@ fn every_count_of_receivers_draws_in_every_view_theme_and_size() {
                     }
                     // The status bar runs over the whole window.
                     let above = texts.iter().filter(|(_, rect)| rect.top() < size.y - 30.0);
-                    for (text, rect) in above.filter(|(_, rect)| rect.left() < 100.0) {
+                    // The field of the recording file cuts a long name itself.
+                    let left = above.filter(|(_, rect)| rect.left() < 100.0);
+                    for (text, rect) in left.filter(|(text, _)| !text.starts_with("ubx_")) {
                         assert!(rect.right() <= PANEL, "{title}: {text} {rect:?}");
                     }
                 }
@@ -836,6 +843,237 @@ fn a_long_name_is_cut_before_the_state_and_the_menu() {
     drop(ends);
 }
 
+/// Which of the rows of `raw` or `processed` of the receivers have their box ticked.
+fn ticked(app: &App, of: fn(ReceiverId) -> TrackOrigin) -> Vec<bool> {
+    let ids = ids(app).into_iter();
+    ids.map(|id| app.layers.is_shown(of(id))).collect()
+}
+
+/// A program on the view Map with three connected receivers, and their connections.
+fn three_on_the_map() -> (App, Vec<Ends>) {
+    let mut app = App::offline();
+    app.view = View::Map;
+    let mut ends = Vec::new();
+    for number in 0..3 {
+        if number > 0 {
+            app.receivers.add_selected();
+        }
+        ends.push(connect(&mut app, &format!("/dev/port{number}")));
+    }
+    map_frame(&mut app, Vec::new());
+    (app, ends)
+}
+
+#[test]
+fn the_box_of_all_receivers_takes_every_row() {
+    let (mut app, _ends) = three_on_the_map();
+    let second = ids(&app)[1];
+    app.layers.hide(TrackOrigin::Raw(second));
+    open_places(&mut app, "all-boxes", &[("kept.pos", 1.0, 1.0)]);
+    let shown_files = map_order(&mut app);
+    assert!(shown_files.contains(&"kept.pos".to_owned()));
+    map_frame(&mut app, Vec::new());
+    assert_eq!(toggled(&mut app, "raw"), Toggled::Mixed);
+    // Mixed: all on. Then on: all off. Then off: all on.
+    for on in [true, false, true] {
+        press_spoken(&mut app, "raw");
+        assert_eq!(ticked(&app, TrackOrigin::Raw), [on; 3]);
+        assert_eq!(map_order(&mut app), shown_files, "{on}");
+        let drawn = if on { Toggled::True } else { Toggled::False };
+        assert_eq!(toggled(&mut app, "raw"), drawn);
+    }
+}
+
+/// How the box that a screen reader calls `label` stands.
+fn toggled(app: &mut App, label: &str) -> Toggled {
+    app.ctx.enable_accesskit();
+    let ctx = app.ctx.clone();
+    let input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, SCREEN)),
+        ..egui::RawInput::default()
+    };
+    let mut output = ctx.run_ui(input, |ui| app.draw(ui));
+    output.textures_delta.clear();
+    let update = output.platform_output.accesskit_update.expect("an update");
+    let mut nodes = update.nodes.iter();
+    let node = nodes.find(|(_, node)| node.label() == Some(label));
+    node.and_then(|(_, node)| node.toggled()).expect("a box")
+}
+
+// Of two connected receivers one calculates already, and the third is not connected.
+#[test]
+fn processed_of_all_starts_the_calculation_where_it_is_off() {
+    let (mut app, mut ends) = three_on_the_map();
+    let [first, _, third] = [ids(&app)[0], ids(&app)[1], ids(&app)[2]];
+    app.receivers.start_calculation(first);
+    app.receivers.select(third);
+    // Without the sender of its events the connection of the third has ended.
+    let (commands, events) = ends.pop().expect("three");
+    drop(events);
+    let point = TrackPoint::new(None, [6_378_137.0, 0.0, 0.0], SolutionKind::Single);
+    app.entry_mut()
+        .model
+        .tracks
+        .push(TrackOrigin::RAW, point, test_now());
+    app.receivers.poll(app.options, test_now());
+    map_frame(&mut app, Vec::new());
+    for (commands, _) in &ends {
+        while commands.try_recv().is_ok() {}
+    }
+    // The handle that ended asked its thread to disconnect.
+    while commands.try_recv().is_ok() {}
+    let starts = |app: &mut App| {
+        let (sources, _) = app.receivers.for_map();
+        app.layers.all_boxes(&sources).expect("three").starts
+    };
+    assert_eq!(starts(&mut app), 1);
+    let on = |app: &App, id| app.receivers.get(id).expect("an entry").spp_switch.is_on();
+    assert!(!on(&app, third));
+    press_spoken(&mut app, "processed");
+    let sent =
+        |commands: &mpsc::Receiver<Command>| -> Vec<Command> { commands.try_iter().collect() };
+    assert_eq!(sent(&ends[0].0), []);
+    let started = sent(&ends[1].0);
+    assert!(
+        matches!(started[..], [Command::StartSpp(_), Command::Queue(..)]),
+        "{started:?}"
+    );
+    // The third one is switched on, and starts at its next connection.
+    assert!(on(&app, third));
+    assert_eq!(sent(&commands), []);
+    assert_eq!(starts(&mut app), 0);
+    // The second click hides only.
+    press_spoken(&mut app, "processed");
+    assert_eq!(ticked(&app, TrackOrigin::Processed), [false; 3]);
+    for (commands, _) in &ends {
+        assert_eq!(sent(commands), []);
+    }
+}
+
+#[test]
+fn the_hover_text_of_processed_of_all_says_what_starts() {
+    let later = "A receiver that is not connected starts at its next Connect.";
+    let two = "Starts the calculation for 2 receivers.";
+    assert_eq!(starts_text(0, false), None);
+    assert_eq!(starts_text(2, false).as_deref(), Some(two));
+    assert_eq!(starts_text(0, true).as_deref(), Some(later));
+    let one = format!("Starts the calculation for 1 receiver. {later}");
+    assert_eq!(starts_text(1, true), Some(one));
+}
+
+#[test]
+fn one_receiver_has_no_boxes_of_all() {
+    let mut app = with_receivers(1);
+    app.view = View::Map;
+    assert!(!says(&mut app, "All receivers:"));
+    app.receivers.add_selected();
+    assert!(says(&mut app, "All receivers:"));
+}
+
+#[test]
+fn the_head_of_the_map_wraps_and_keeps_every_button_whole() {
+    let size = egui::vec2(800.0, 500.0);
+    let window = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
+    for count in [2, RECEIVERS_MAX] {
+        for theme in [egui::Theme::Light, egui::Theme::Dark] {
+            let mut app = with_receivers(count);
+            app.ctx.set_theme(theme);
+            app.view = View::Map;
+            let _ends = connect(&mut app, MADE_UP_PORT);
+            let seen = Event::Message(Decoded::NavSat(sat()), test_now());
+            app.entry_mut().model.apply(seen);
+            clipped_of(&mut app, size, Vec::new());
+            let shapes = clipped_of(&mut app, size, Vec::new());
+            let texts = placed_texts(&shapes);
+            let head = [
+                "Go to receiver",
+                "Follow",
+                "Show all",
+                "Satellites",
+                "Whole Earth",
+                "Back",
+                "+",
+                "-",
+                "All receivers:",
+                "raw",
+                "processed",
+                "Show",
+                "signal lines",
+                "paths, 1 hour",
+            ];
+            let mut rows = BTreeSet::new();
+            for wanted in head {
+                assert_in_view(&texts, size, |text| text == wanted, wanted);
+                let (_, rect, _) = texts.iter().find(|one| one.0 == wanted).expect("drawn");
+                assert!(rect.right() <= window.right(), "{count} {wanted}");
+                rows.insert(rect.center().y.round() as i32);
+            }
+            assert!(rows.len() > 1, "{count}: the row does not wrap");
+        }
+    }
+}
+
+#[test]
+fn the_file_name_follows_the_name_of_the_receiver_until_it_is_edited() {
+    let mut app = with_receivers(1);
+    assert_eq!(app.connection.record_field(), "ubx_20260101_120000.ubx");
+    app.receivers.add_selected();
+    map_frame(&mut app, Vec::new());
+    assert!(app.connection.record_field().starts_with("ubx_"));
+    assert!(app.connection.record_field().ends_with("_Receiver_2.ubx"));
+    let second = ids(&app)[1];
+    app.receivers.rename(second, "Rover");
+    map_frame(&mut app, Vec::new());
+    assert!(app.connection.record_field().ends_with("_Rover.ubx"));
+    app.receivers.rename(second, "\u{411}\u{430}\u{437}\u{430}");
+    map_frame(&mut app, Vec::new());
+    assert!(app.connection.record_field().ends_with("_2.ubx"));
+    app.connection.edit_record_field("mine.ubx");
+    app.receivers.rename(second, "Base");
+    map_frame(&mut app, Vec::new());
+    assert_eq!(app.connection.record_field(), "mine.ubx");
+}
+
+// A line between two groups stands between two texts of one line of the head row,
+// never at its left edge.
+#[test]
+fn no_line_of_the_head_of_the_map_starts_with_a_separator() {
+    let size = egui::vec2(800.0, 500.0);
+    for count in [1, 2, RECEIVERS_MAX] {
+        let mut app = with_receivers(count);
+        app.view = View::Map;
+        let _ends = connect(&mut app, MADE_UP_PORT);
+        let seen = Event::Message(Decoded::NavSat(sat()), test_now());
+        app.entry_mut().model.apply(seen);
+        clipped_of(&mut app, size, Vec::new());
+        let shapes = clipped_of(&mut app, size, Vec::new());
+        let texts = placed_texts(&shapes);
+        let of = |wanted: &str| texts.iter().find(|one| one.0 == wanted).expect("drawn").1;
+        let head = of("Go to receiver").top()..of("paths, 1 hour").bottom();
+        // The left edge of the view: the text of its first button stands inside it.
+        let left = of("Go to receiver").left() - 16.0;
+        let lines: Vec<egui::Pos2> = shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::LineSegment { points, .. } if points[0].x == points[1].x => {
+                    Some(points[0].lerp(points[1], 0.5))
+                }
+                _ => None,
+            })
+            .filter(|middle| head.contains(&middle.y) && middle.x > left)
+            .collect();
+        assert!(!lines.is_empty(), "{count}");
+        for line in lines {
+            let before = texts.iter().any(|(_, rect, _)| {
+                rect.right() < line.x
+                    && (rect.center().y - line.y).abs() < 8.0
+                    && rect.left() >= of("Go to receiver").left()
+            });
+            assert!(before, "{count}: {line:?}");
+        }
+    }
+}
+
 /// A window with two connections, the second receiver selected and no command waiting.
 fn two_connected() -> (App, [Ends; 2]) {
     let mut app = with_receivers(2);
@@ -895,4 +1133,63 @@ fn the_box_of_rtklib2_of_another_receiver_starts_its_calculation() {
     let started = |command: &Command| matches!(command, Command::StartSpp(_));
     assert!(sent.iter().any(outputs) && sent.iter().any(started));
     assert!(of_second.0.try_recv().is_err());
+}
+
+/// An empty frame of `ctx`: what it says of the repaints of the frame before.
+fn next_frame(ctx: &egui::Context) -> (Vec<egui::RepaintCause>, Duration) {
+    let mut causes = Vec::new();
+    let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+        causes = ui.ctx().repaint_causes();
+    });
+    output.textures_delta.clear();
+    let delay = output.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+    (causes, delay)
+}
+
+// One frame calculates one spread, so the other row waits and the program asks for one
+// more frame.
+#[test]
+fn a_row_that_waits_for_its_spread_asks_for_another_frame() {
+    let mut app = with_receivers(2);
+    for id in ids(&app) {
+        app.receivers.select(id);
+        for lat in [47.4_f64, 47.400_01] {
+            let place = Geodetic::from_raw([lat.to_radians(), 8.5_f64.to_radians(), 0.0]);
+            let place = geodetic_to_ecef(&place).into_array();
+            let point = TrackPoint::new(None, place, SolutionKind::Single);
+            let tracks = &mut app.entry_mut().model.tracks;
+            tracks.push(TrackOrigin::Raw(id), point, test_now());
+        }
+    }
+    map_frame(&mut app, Vec::new());
+    let (causes, _) = next_frame(&app.ctx);
+    let own = causes.iter().any(|cause| cause.file.ends_with("app.rs"));
+    assert!(own, "{causes:?}");
+}
+
+// One poll takes at most one channel of events; the rest is taken at once, not after the
+// wait of a window that is at rest.
+#[test]
+fn events_that_still_wait_ask_for_a_frame_at_once() {
+    let mut app = App::offline();
+    let (session, _commands, events) = SessionHandle::fed_with(4_000);
+    app.receivers.selected_mut().attach(session, "/dev/x");
+    for _ in 0..3_000 {
+        events.send(Event::Opened).expect("room");
+    }
+    // A new context asks for frames of its own at the start.
+    let ctx = app.ctx.clone();
+    for _ in 0..3 {
+        next_frame(&ctx);
+    }
+    assert!(next_frame(&ctx).1 > Duration::ZERO);
+    let mut frame = eframe::Frame::_new_kittest();
+    let mut output = ctx.run_ui(egui::RawInput::default(), |_| {
+        eframe::App::logic(&mut app, &ctx, &mut frame);
+    });
+    output.textures_delta.clear();
+    let delay = output.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+    assert_eq!(delay, Duration::ZERO);
+    // The sender goes first: the end of a connection reads until its channel closes.
+    drop(events);
 }

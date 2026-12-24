@@ -4,7 +4,7 @@
 
 use super::super::Tab;
 use super::difference::differ;
-use super::view::{file_at, files_at, found, side_left};
+use super::view::{file_at, files_at, files_in_tenths, found, side_left};
 use super::*;
 
 /// Two files of 40 epochs one second apart; the second starts 10 s after the first.
@@ -222,6 +222,33 @@ fn in_the_difference_the_pointer_snaps_to_the_epochs_of_its_two_files() {
     let last = differ(&ctx, &mut view, &all, SCREEN);
     assert_eq!(moment(&view, &all), 20.0);
     assert!(last.text.contains("00:00:20.0 GPST"), "{}", last.text);
+}
+
+// The third file owns the moment of the cursor: the first file of the pair has no epoch
+// within the step of that file.
+#[test]
+fn a_faster_third_file_does_not_take_the_value_of_the_difference() {
+    // Latitude grows by 1e-6 degrees for each line of a file.
+    let every = |first: usize, step: usize, count: usize| -> Vec<(usize, u8)> {
+        (0..count).map(|i| (first + i * step, 1)).collect()
+    };
+    let files = files_in_tenths(&[
+        ("fast", every(0, 1, 401)),
+        ("first", every(0, 10, 41)),
+        ("second", every(53, 10, 35)),
+    ]);
+    let all = plotted(&files);
+    let ctx = egui::Context::default();
+    let mut view = PlotsView::default();
+    view.difference.picked = [1, 2].map(|at| Some(all[at].file.number()));
+    differ(&ctx, &mut view, &all, SCREEN);
+    let series = all[2].file.series();
+    view.cursor.keep(series.midnight + series.times[15]);
+    let last = differ(&ctx, &mut view, &all, SCREEN);
+    assert!(last.text.contains("00:00:20.3 GPST"), "{}", last.text);
+    // Line 20 of the first file minus line 15 of the second one: 5e-6 degrees north.
+    let north = found(&last).iter().filter(|(t, _)| t == "0.555").count();
+    assert_eq!(north, 1, "{}", last.text);
 }
 
 #[test]

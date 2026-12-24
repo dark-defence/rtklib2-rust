@@ -7,10 +7,10 @@ Pages: [library](library.md), [convbin](convbin.md), [rnx2rtkp](rnx2rtkp.md),
 [str2str](str2str.md), [limits and differences](differences.md),
 [fixed C defects](fixed-c-defects.md).
 
-`rtklib2-gui` is a desktop program for u-blox receivers and for solution files. It is a
-program, not part of the library, and it is not published on crates.io. It runs on Linux,
-macOS and Windows. It needs desktop graphics, and access to a serial port when a receiver
-is used. On macOS it needs macOS 11 or newer.
+`rtklib2-gui` is a desktop program for u-blox receivers, for solution files and for KML
+files. It is a program, not part of the library, and it is not published on crates.io. It
+runs on Linux, macOS and Windows. It needs desktop graphics, and access to a serial port
+when a receiver is used. On macOS it needs macOS 11 or newer.
 
 ## Start the program
 
@@ -90,6 +90,15 @@ the right headers.
 3. Choose **Record** to save the bytes that the program receives. Choose **Stop
    recording** to close the file.
 
+The program proposes a file name with the date and time (UTC). With two receivers or
+more, the name of the receiver stands behind them, such as
+`ubx_20260101_120000_Rover.ubx`: letters and digits of ASCII, `-` and `_` of the name
+stay, and each other character becomes `_`. A name with nothing but `_` left gives the
+number of the receiver. A name that you typed stays as it is. The field shows the start
+of a long name.
+
+Closing the program ends all connections and closes their recordings.
+
 ## Several receivers
 
 The block **Receivers** at the top of the left panel lists the receivers. The program
@@ -101,12 +110,12 @@ has a filled background.
 
 The menu **...** of a receiver renames it, shows it on the map, copies the latitude and
 longitude of its newest position, moves it up or down, and removes it. **Go to** and the
-double click take **Raw** when its box is on, else **Processed**; with both boxes off they
-do nothing. **Rename** turns the name into a field: Enter or a click elsewhere takes the
-new name, Escape keeps the old one. A name has at most 24 characters. A name that another
-receiver has gets a number, such as **Rover (2)**. A connected receiver cannot be removed:
-disconnect it first. The last one stays. Removing a receiver drops its tracks and its
-data; its recorded files stay.
+double click take **Raw** when its box is on, else **Processed**; with both boxes off the
+view does not change. **Rename** turns the name into a field: Enter or a click elsewhere
+takes the new name, Escape keeps the old one. A name has at most 24 characters. A name
+that another receiver has gets a number, such as **Rover (2)**. A connected receiver
+cannot be removed: disconnect it first. The last one stays. Removing a receiver drops its
+tracks and its data; its recorded files stay.
 
 Each receiver keeps its own port, baud rate, record file and data. **Connect** and
 **Record** work on the selected one. One port serves one receiver: the program refuses a
@@ -123,14 +132,25 @@ position that rtklib2 computes from its measurements. **Go to receiver** and **F
 take the selected receiver. The order of the list is the order on the map: the first lies
 on top.
 
+With two receivers or more, the head of the view **Map** has **All receivers:** with the
+boxes **raw** and **processed**. They show or hide that position of every receiver that
+has its rows. A box with a line stands for some on and some off; a click on it or on an
+empty box turns all on, a click on a ticked box turns all off. Turning **processed** on
+also starts the calculation of rtklib2 of each connected receiver where it is off, as the
+box of its row does. A receiver that has rows and is not connected starts at its next
+**Connect**. Turning it off only hides. Open files are not touched.
+
+The rows calculate their distances one after another, so with many tracks a number can
+follow a moment later.
+
 The names live until the program ends.
 
 Several receivers at the same time were tested with made-up connections only.
 
-## Open solution files
+## Open files
 
-The program reads the solution files (`.pos`) that rtklib2 and RTKLIB write. There are
-three ways to open them, and several files can be open side by side:
+The program reads solution files (`.pos`) and KML files (`.kml`, `.kmz`). There are three
+ways to open them, and several files can be open side by side:
 
 - the button **Open files...**, on the first card, in the left panel and in the view
   **Plots**;
@@ -141,14 +161,40 @@ On Linux the button needs `xdg-desktop-portal` with a backend for your desktop, 
 `zenity`. When no file comes back from the dialog, a line below the button says so.
 
 The program does not change a file and does not send it anywhere. It shows the name of the
-file, not its folder. A file that cannot be read stays in the list with the reason, and
-**Remove** takes it away. Lines that cannot be read are counted and named; the other lines
-are used. A file of time marks that have no position says so. All open files together hold
-at most 4,000,000 points.
+file, not its folder. What a file holds says how it is read, not its name. A file that
+cannot be read stays in the list with the reason, and **Remove** takes it away. All open
+files together hold at most 4,000,000 points; each coordinate of a KML file counts as one.
+
+### Solution files
+
+The program reads the solution files that rtklib2 and RTKLIB write. Lines that cannot be
+read are counted and named; the other lines are used. A file of time marks that have no
+position says so.
 
 A file of east, north and up values from a base station has a place on the map only when
 the file names the base station; its plots work without it. A height above the geoid is
 used as if it were a height above the ellipsoid, and the row says so.
+
+### KML files
+
+A KML or KMZ file shows on the view **Map**. It has no plots. Shown are places, lines and
+areas, with the colours and line widths of the file, the names of places, folders, and
+tracks. In a KMZ file the first file that ends in `.kml` is read; further ones are counted.
+
+The program does not show heights (the map is flat), pictures of icons, descriptions, the
+names of lines and areas, and times of a `TimeSpan` or `TimeStamp`. It counts network
+links, overlays, models and other things that it leaves out, and names them below the
+file. It opens no address that a file names and loads nothing for it. A shape with bad
+coordinates is left out and counted. A track without usable times is shown as a line. A
+track with a long stop can be drawn as one line across it. Some letters of some scripts
+show as boxes, because the font of the program lacks them.
+
+A border of an area is straight in longitude and latitude, and a line is the shortest way
+between its points. A file may hold at most 64 MB of text, 1,000,000 coordinates and 64
+levels of elements.
+
+The shapes lie on the ground map. When that map comes from a map service, the service sees
+the place of your file too: see [Map](#map).
 
 ## Plots
 
@@ -257,11 +303,11 @@ when the pointer leaves, also when you change the tab.
 ## Layers
 
 The left panel lists the two positions of each receiver under it, in the block
-**Receivers**, and the open files under **Layers**. A file row has a box that shows or
-hides the file on the map and in the view **Plots**, its mark and colour, the kinds of its
-solutions and a menu to change its look, to move it, to go to its track or to remove it. A
-double click on the row goes to its track. A file is added with the first mark and colour
-that no other row has, and after six rows grey.
+**Receivers**, and the open files under **Layers**. The row of a solution file has a box
+that shows or hides the file on the map and in the view **Plots**, its mark and colour,
+the kinds of its solutions and a menu to change its look, to move it, to go to its track
+or to remove it. A double click on the row goes to its track. A solution file is added
+with the first mark and colour that no other row has, and after six rows grey.
 
 - **Raw** is the position that the receiver reports (it needs both NAV-PVT and
   NAV-HPPOSLLH). These are not the raw measurements.
@@ -323,13 +369,24 @@ minute. The row says what it waits for, and until then the map shows only **Raw*
 **Connect** starts new tracks of the receiver; open files stay. The tracks stay after a
 disconnect until the next **Connect**. Each new run of **rtklib2 SPP** starts a new track
 of rtklib2, and so does a change of the box **Weight by signal strength**. A track keeps
-the newest 1,000,000 points, almost 28 hours at 10 points a second.
+the newest 1,000,000 points, almost 28 hours at 10 points a second. All tracks of the
+receivers together keep at most 4,000,000 points: with more than four tracks each keeps
+an equal part, for example 250,000 with 16 tracks. When a track comes, the others lose
+their oldest points at once, also those of a receiver that is not connected any more.
+
+A KML file has a box for the whole file and a menu to go to it, to move it or to remove it.
+Below stand rows with a box each: one for each folder, or for places, routes and areas when
+the file has one group, and one for each track. A row starts off when the file hides it.
+A double click on a row goes to its shapes while they are shown. A file shows at most 30
+rows of folders and 20 rows of tracks; one more row stands for the rest, with one box. The
+shapes have the colours of the file, and the colour of the program where it names none.
 
 ## Views
 
 The views are **Map**, **Plots**, **Fix and sky**, **Signals**, **Dashboard**, **Device**,
 **Configuration**, **Messages** and **rtklib2**. After the cards of the start, **Connect**
-shows **Fix and sky**, and opening a file shows **Plots** unless **Map** is shown.
+shows **Fix and sky**, and opening a file shows **Plots** unless **Map** is shown. Opening
+a file whose name ends in `.kml` or `.kmz` shows **Map**.
 
 - **Fix and sky**, **Signals**, **Dashboard**, **Device** and **Messages** show what the
   receiver sends.
@@ -348,7 +405,7 @@ the whole Earth to a width of half a metre.
 | --- | --- | --- |
 | **Go to receiver** | F | shows the newest position of the selected receiver, at most 500 m wide: **Raw** when its box is on, else **Processed** |
 | **Follow** | | stays with that position while it moves |
-| **Show all** | A | shows all tracks, also those of files |
+| **Show all** | A | shows all tracks and all files |
 | **Satellites** | | shows the Earth and all satellites of the receiver |
 | **Whole Earth** | | zooms out until the whole globe is visible |
 | **Back** | Backspace | returns to the view before a jump, up to 10 jumps back |
@@ -395,26 +452,34 @@ place, as it does for the built-in map below a width of about 100 km. The scale 
 true in the middle of the view.
 
 Each receiver and each file is a thing on the map with a name: the name of the receiver,
-or of the file. The newest position of a receiver carries the name, and its state in words
-when it is not **live**: **Receiver 1, no fix**. When the newest points of **Raw** and
-**Processed** are far apart on the screen, each has its own name, **Receiver 1, raw** and
-**Receiver 1, processed**. From far, where the tracks of a thing are too small to see, a
-ring with the name stands at its place. Things that are near each other share one ring,
-which lists up to four names, or three and **+ n more** for the rest. The selected
-receiver comes first. Names do not cover each other, the scale bar or the line of the
-sources. A name that has no room beside its point moves up or down, with a thin line to
-the point. When there is no room at all, the name is left out; the left panel still lists
-it.
+or of the file; a KML file of one place differs, see below. The newest position of a
+receiver carries the name, and its state in words when it is not **live**: **Receiver 1,
+no fix**. When the newest points of **Raw** and **Processed** are far apart on the screen,
+each has its own name, **Receiver 1, raw** and **Receiver 1, processed**. From far, where
+the tracks of a thing are too small to see, a ring with the name stands at its place.
+Things that are near each other share one ring, which lists up to four names, or three and
+**+ n more** for the rest. The selected receiver comes first. Names do not cover each
+other, the scale bar or the line of the sources. A name that has no room beside its point
+moves up or down, with a thin line to the point. When there is no room at all, the name is
+left out; the left panel still lists it.
+
+A KML file lies under the tracks: areas, then lines, then places. The first file of the
+list lies on top, and of places on one spot the upper one is shown. The name of a place
+stands right or left of its dot, and is left out when there is no room. A file that shows
+as a ring has no names of places. A file that is one place never shows as a ring: its dot
+carries the name of the place, or the name of the file when the place has none. The same
+holds when the list leaves one place of a file ticked. When a view holds more than the
+program draws, a line at the top says **Zoom in to see all lines and areas.**
 
 The tracks of the left panel lie on the map. When the view opens for the first time with a
-track, it goes there. **Show all** goes there again. Points that fall together on the
-screen share one mark, and a single far point always keeps its own. A line joins the points
-of a way. A track that stays in one place, or has very many points in view, gets no line.
-Very many marks are drawn as small squares. On a track of the receiver the newest point is
-larger. It keeps its colour while the position is **live** or a **base point**, and it is
-grey in every other state. All points are drawn on the ellipsoid, without their height.
-Distances in the left panel use the full position. Move the pointer over the globe to read
-its latitude and longitude.
+track or a KML file, it goes there. **Show all** goes there again. Points that fall
+together on the screen share one mark, and a single far point always keeps its own. A line
+joins the points of a way. A track that stays in one place, or has very many points in
+view, gets no line. Very many marks are drawn as small squares. On a track of the receiver
+the newest point is larger. It keeps its colour while the position is **live** or a **base
+point**, and it is grey in every other state. All points are drawn on the ellipsoid,
+without their height. Distances in the left panel use the full position. Move the pointer
+over the globe to read its latitude and longitude.
 
 ## Satellites
 

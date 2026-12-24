@@ -131,7 +131,7 @@ impl ReceiversPanel {
                     calculating,
                     spp: &one.model.spp,
                 };
-                if let Some(action) = layers.receiver_rows(ui, id, tracks, state, now) {
+                if let Some(action) = layers.receiver_rows(ui, id, tracks, state) {
                     asked.push(EntryAction::Row(id, action));
                 }
                 if id == selected {

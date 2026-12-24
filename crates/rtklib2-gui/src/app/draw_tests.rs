@@ -544,10 +544,7 @@ fn every_view_draws_before_any_data() {
     assert_eq!(app.entry().model.status, STATUS_NOT_CONNECTED);
     for (title, drawn) in &drawn {
         assert!(drawn.has("\nLayers\n"), "{title}");
-        assert!(
-            drawn.has("Open a solution file, or connect a receiver."),
-            "{title}"
-        );
+        assert!(drawn.has("Open a file, or connect a receiver."), "{title}");
     }
 }
 
@@ -693,11 +690,7 @@ fn a_low_window_scrolls_to_the_list_of_files() {
         }
         assert!(last.has("\nLayers\n"), "{}", last.text);
         assert!(last.has("\nGround map\n"), "{}", last.text);
-        assert!(
-            last.has("Open a solution file to see it here."),
-            "{}",
-            last.text
-        );
+        assert!(last.has("Open a file to see it here."), "{}", last.text);
     }
 }
 
@@ -3212,7 +3205,9 @@ impl Bench {
         let mut output = self.ctx.run_ui(input, |ui| {
             egui::CentralPanel::default().show(ui, |ui| {
                 let tracks = crate::panels::map::Tracks {
+                    all: None,
                     shown: &[],
+                    kml: &[],
                     known: false,
                     now: self.now,
                 };
