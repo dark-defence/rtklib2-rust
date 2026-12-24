@@ -9,6 +9,7 @@ use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::time::{CalendarFields, Time};
 use rtklib2_formats::convert::obstypes::{ObsKinds, SignalMask};
 use rtklib2_formats::convert::options::{ConvertOptions, InputFormat, add_comment};
+use rtklib2_stream::rinex_files::RINEX_FILES;
 
 use crate::options::{OptionError, number, value};
 
@@ -92,7 +93,7 @@ pub(crate) const HELP_TEXT: &str = "
 const OUTPUT_OPTIONS: [&str; OUTPUT_COUNT] = ["-o", "-n", "-g", "-h", "-q", "-l", "-b", "-i", "-s"];
 
 /// Number of the output files: observation, navigation (seven kinds) and SBAS log.
-pub(crate) const OUTPUT_COUNT: usize = 9;
+pub(crate) const OUTPUT_COUNT: usize = RINEX_FILES.len();
 
 /// The RINEX versions of `-v` that the converter writes, in hundredths.
 const VERSIONS_2: std::ops::RangeInclusive<i32> = 210..=212;
