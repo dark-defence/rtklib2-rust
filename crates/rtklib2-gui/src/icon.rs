@@ -110,6 +110,9 @@ mod tests {
             r#"x="6" y="6" width="244" height="244" rx="54""#,
             "translate(174 82) rotate(45)",
             r#"cx="64" cy="192" r="19""#,
+            "A56 56 0 0 1 121.1 100.2",
+            "A82 82 0 0 1 94.8 103.2",
+            "A108 108 0 0 1 68.4 104.5",
         ] {
             assert!(
                 drawing.contains(part),
