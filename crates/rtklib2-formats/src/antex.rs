@@ -57,6 +57,10 @@ use rtklib2_core::sat::Satellite;
 use crate::Error;
 use crate::rinex::{LABEL_COLUMN, Lines, field, header_label, label_has, parse_number};
 
+mod ngs;
+
+pub use ngs::read_ngs;
+
 /// Longest line that a reader keeps (bytes). The longest line of a calibration file is
 /// an azimuth row of ANTEX, far below this.
 const LINE_LIMIT: usize = 1024;
