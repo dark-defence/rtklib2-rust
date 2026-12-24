@@ -5,8 +5,8 @@ use proptest::prelude::*;
 use rtklib2_formats::antex::{AntennaFile, read_antex, read_ngs};
 use std::cell::Cell;
 
-/// Pieces of antenna files, so that the made-up input reaches more than the first check
-/// of a line.
+/// Pieces of antenna files, so that the made-up input reaches more than the first
+/// check of a line.
 const PIECES: [&str; 20] = [
     "                                                            START OF ANTENNA\n",
     "                                                            END OF ANTENNA\n",
