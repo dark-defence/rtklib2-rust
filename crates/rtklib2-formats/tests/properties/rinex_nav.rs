@@ -153,6 +153,11 @@ fn kepler_navigation_files_keep_exact_decimal_subset() {
                 let mut header = NavHeader::new(version, NavFileKind::Mixed);
                 header.systems = records.iter().map(|e| e.satellite.system()).collect();
                 header.ionosphere.gps = Some(ionosphere);
+                let qzss = Klobuchar {
+                    alpha: ionosphere.beta,
+                    beta: ionosphere.alpha,
+                };
+                header.ionosphere.qzss = Some(qzss);
                 let mut text = String::new();
                 assert!(write_nav_header(&mut text, &header).unwrap());
                 for record in &records {
@@ -161,6 +166,9 @@ fn kepler_navigation_files_keep_exact_decimal_subset() {
                 let output = read_nav(text.as_bytes()).unwrap();
                 assert_eq!(output.ephemerides().len(), records.len());
                 assert_eq!(output.klobuchar(), Some(&ionosphere));
+                // The lines of QZSS exist from RINEX 3.02 on.
+                let written = (version == 305).then_some(&qzss);
+                assert_eq!(output.qzss_klobuchar(), written);
                 for input in &records {
                     let record = output
                         .ephemerides()

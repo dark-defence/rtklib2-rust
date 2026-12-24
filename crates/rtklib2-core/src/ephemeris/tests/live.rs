@@ -613,6 +613,25 @@ fn live_rejects_bad_inputs_without_changing_ordinary_navigation() {
     );
 }
 
+/// A value of QZSS that is not finite is refused as one of GPS: the store keeps the
+/// old values and stops.
+#[test]
+fn a_qzss_value_that_is_not_finite_stops_the_store() {
+    for bad in [f64::NAN, f64::INFINITY] {
+        let mut live = LiveNavigation::new();
+        live.set_qzss_klobuchar(Klobuchar::DEFAULT).unwrap();
+        let mut values = Klobuchar::DEFAULT;
+        values.alpha[3] = bad;
+        let error = Err(LiveNavigationError::InvalidKlobuchar);
+        assert_eq!(live.set_qzss_klobuchar(values), error);
+        let kept = live.navigation().qzss_klobuchar();
+        assert_eq!(kept, Some(&Klobuchar::DEFAULT));
+        assert_eq!(live.navigation().klobuchar(), None);
+        assert_eq!(live.set_qzss_klobuchar(Klobuchar::DEFAULT), error);
+        assert_eq!(live.set_klobuchar(Klobuchar::DEFAULT), error);
+    }
+}
+
 #[test]
 fn satellite_identity_counts_match_documented_bound() {
     let systems = [

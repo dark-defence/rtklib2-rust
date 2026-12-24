@@ -783,6 +783,56 @@ fn screen_delete_bytes(layers_byte: u8, checksum: [u8; 2]) -> Vec<u8> {
     bytes
 }
 
+/// The 22 Key IDs of the library that the screen leaves out, after those of the screen
+/// in the order of the list (6.9.28 and 6.9.11), typed by hand.
+const OTHER_KEY_IDS: [u32; 22] = [
+    0x2003_0002,
+    0x4003_0003,
+    0x4003_0004,
+    0x4003_0005,
+    0x2003_0006,
+    0x2003_0007,
+    0x2003_0008,
+    0x4003_0009,
+    0x4003_000a,
+    0x4003_000b,
+    0x2003_000c,
+    0x2003_000d,
+    0x2003_000e,
+    0x4003_000f,
+    0x4003_0010,
+    0x4003_0011,
+    0x2091_02c0,
+    0x2091_0361,
+    0x2091_0366,
+    0x2091_036b,
+    0x2091_0370,
+    0x2091_0306,
+];
+
+/// A VALDEL of all 63 keys of the library, the most that one test sends: payload
+/// 4 + 63 * 4 = 256 (0x0100) bytes. `checksum` was worked out with a separate python
+/// script.
+fn all_delete_bytes(layers_byte: u8, checksum: [u8; 2]) -> Vec<u8> {
+    let mut bytes = vec![
+        0xb5,
+        0x62,
+        0x06,
+        0x8c,
+        0x00,
+        0x01,
+        0x00,
+        layers_byte,
+        0x00,
+        0x00,
+    ];
+    for id in SCREEN_KEY_IDS.iter().chain(&OTHER_KEY_IDS) {
+        bytes.extend_from_slice(&id.to_le_bytes());
+    }
+    bytes.extend_from_slice(&checksum);
+    bytes
+}
+
 /// The hand-written bytes of a request of the test cases. Every `match` over a kind
 /// has no catch-all arm, so a new kind does not compile until this test knows it. A
 /// value that no test case uses panics: the test then has no bytes for it.
@@ -821,6 +871,8 @@ fn hand_written_bytes(request: &Request) -> Vec<u8> {
                 (true, false, 2) => DELETE_BBR_TWO_KEYS_BYTES.to_vec(),
                 (true, false, 41) => screen_delete_bytes(0x02, [0xc2, 0x12]),
                 (false, true, 41) => screen_delete_bytes(0x04, [0xc4, 0x60]),
+                (true, false, 63) => all_delete_bytes(0x02, [0xa2, 0x1e]),
+                (false, true, 63) => all_delete_bytes(0x04, [0xa4, 0x1c]),
                 other => panic!("no hand-written bytes for the delete {other:?}"),
             },
             UserRequest::Reset(kind) => match kind {
@@ -917,6 +969,16 @@ fn s1_cases() -> Vec<Request> {
         Request::User(UserRequest::Delete {
             bbr: true,
             flash: false,
+            keys: SCREEN_KEY_IDS.map(KeyId::new).to_vec(),
+        }),
+        Request::User(UserRequest::Delete {
+            bbr: false,
+            flash: true,
+            keys: SCREEN_KEY_IDS.map(KeyId::new).to_vec(),
+        }),
+        Request::User(UserRequest::Delete {
+            bbr: true,
+            flash: false,
             keys: keys::ALL.iter().map(|info| info.id).collect(),
         }),
         Request::User(UserRequest::Delete {
@@ -944,7 +1006,7 @@ fn fletcher(body: &[u8]) -> [u8; 2] {
 #[test]
 fn s1_every_request_gives_its_hand_written_bytes_and_checksum() {
     let cases = s1_cases();
-    assert_eq!(cases.len(), 21);
+    assert_eq!(cases.len(), 23);
     for request in &cases {
         let expected = hand_written_bytes(request);
         let frame = request_frame(request).unwrap();
@@ -1903,9 +1965,15 @@ fn the_spp_feed_takes_the_options_of_the_run() {
     for weighted in [false, true] {
         let mut core = SessionCore::new();
         core.start_spp(SppRun::test_with(1, weighted));
-        assert_eq!(debug(core.spp.as_ref().unwrap().session()), new(weighted));
+        assert_eq!(
+            debug(core.intake.spp.as_ref().unwrap().session()),
+            new(weighted)
+        );
         core.change_spp(SppRun::test_with(2, !weighted));
-        assert_eq!(debug(core.spp.as_ref().unwrap().session()), new(!weighted));
+        assert_eq!(
+            debug(core.intake.spp.as_ref().unwrap().session()),
+            new(!weighted)
+        );
     }
 }
 
@@ -1942,7 +2010,7 @@ fn a_change_keeps_the_store_and_starts_a_run() {
     // The frame goes to the feed itself: the log ends inside a frame, so the reader
     // would wait for its rest. The week is after the week of the log.
     let epoch = rawx_frame(2 * SPP_TEST_WEEK, SPP_TEST_TOW);
-    core.spp.as_mut().unwrap().push_frame(&epoch);
+    core.intake.spp.as_mut().unwrap().push_frame(&epoch);
     let after = core.take_spp_update(arrived).expect("an update");
     assert_eq!(after.run, run);
     assert_eq!(after.store, before.store);
@@ -1959,9 +2027,12 @@ fn a_change_starts_a_session_when_none_runs() {
     core.push_bytes(&epoch, Duration::ZERO);
     let update = core.take_spp_update(arrived).expect("an update");
     assert_eq!(update.run, SppRun::test(1));
-    core.spp.as_mut().unwrap().stop_for_test();
+    core.intake.spp.as_mut().unwrap().stop_for_test();
     core.change_spp(SppRun::test(2));
-    assert!(!core.spp.as_ref().unwrap().is_stopped(), "a new session");
+    assert!(
+        !core.intake.spp.as_ref().unwrap().is_stopped(),
+        "a new session"
+    );
     core.push_bytes(&epoch, Duration::ZERO);
     let update = core.take_spp_update(arrived).expect("an update");
     assert_eq!(update.run, SppRun::test(2));

@@ -28,14 +28,27 @@ use rtklib2_formats::ubx::nav_sat::{NavSat, NavSig};
 use rtklib2_formats::ubx::{Message, ReaderStats};
 use rtklib2_stream::session::SessionEvent;
 
+use rtklib2_core::consts::OMGE;
+use rtklib2_core::coord::{Geodetic, geodetic_to_ecef};
+use rtklib2_core::ephemeris::Navigation;
+
 use super::draw_tests::collect_text;
+use super::draw_tests::names::open_places;
 use super::*;
 use crate::config_model::tests::loaded_with;
 use crate::live_spp::tests::{ecef, pvt as test_pvt, solution, update};
-use crate::live_spp::{SppRun, StoreSummary, WEIGHT_AT_START};
-use crate::map::projection::Camera;
+use crate::live_spp::{RecordsCopy, SppRun, StoreSummary, WEIGHT_AT_START};
+use crate::map::ground::Base;
+use crate::map::orbits;
+use crate::map::projection::{Camera, Projection, on_ground};
+use crate::map::source::{Source, TileId};
 use crate::message::Decoded;
+use crate::net::Answer;
+use crate::panels::satellites::receiver_position;
+use crate::satellites::tests::{day_records, ray_point};
+use crate::satellites::{SatelliteKey, entries, mean_radius};
 use crate::session::{StreamStats, TagIssuer};
+use crate::track::{SolutionKind, TrackPoint, TrackStore};
 
 /// The variable that names the folder of the pictures.
 const OUTPUT_VARIABLE: &str = "RTKLIB2_GUIDE_IMAGES";
@@ -380,16 +393,18 @@ fn spp_event(k: u32, itow: u32, at: Instant) -> Event {
 
 /// The window with ten minutes of data, the newest of them of now.
 fn window_for(view: View) -> App {
-    let mut app = App::new(egui::Context::default());
+    let mut app = App::offline();
     // `new` lists the ports of this computer and makes a name from the clock.
     app.connection = ConnectionPanel::with_texts(PORT, RECORD_FILE);
     app.view = view;
-    assert!(app.spp_switch.set(true, false).is_empty());
-    app.model.begin_connect(PORT, TagIssuer::default(), &[]);
-    app.model.config = configuration();
-    app.model.apply(Event::Opened);
-    app.model.spp.start(picture_run());
-    let start = Instant::now()
+    assert!(app.entry_mut().spp_switch.set(true, false).is_empty());
+    app.entry_mut()
+        .model
+        .begin_connect(PORT, TagIssuer::default(), &[]);
+    app.entry_mut().model.config = configuration();
+    app.entry_mut().model.apply(Event::Opened);
+    app.entry_mut().model.spp.start(picture_run());
+    let start = test_now()
         .checked_sub(Duration::from_secs(u64::from(EPOCHS - 1)))
         .expect("the clock is older than the history window");
     let mut frames = 0;
@@ -417,22 +432,23 @@ fn window_for(view: View) -> App {
         }
         for message in messages {
             frames += 1;
-            app.model.apply(Event::Message(message, at));
+            app.entry_mut().model.apply(Event::Message(message, at));
         }
-        app.model.apply(spp_event(k, itow, at));
+        app.entry_mut().model.apply(spp_event(k, itow, at));
     }
     let bytes = 412 * frames;
     let mut reader = ReaderStats::default();
     reader.frames = frames;
-    app.model.apply(Event::Stats(StreamStats {
+    app.entry_mut().model.apply(Event::Stats(StreamStats {
         bytes_read: bytes,
         reader,
         dropped_events: 0,
         recorded_bytes: bytes,
     }));
-    app.model
+    app.entry_mut()
+        .model
         .apply(Event::RecordingStarted(PathBuf::from(RECORD_FILE)));
-    app.model.recorded_bytes = bytes;
+    app.entry_mut().model.recorded_bytes = bytes;
     app
 }
 
@@ -495,6 +511,22 @@ fn shoot(
     screen_size: egui::Vec2,
     scale: f32,
 ) -> Shot {
+    shoot_frames(state, app, theme, screen_size, scale, FRAMES, |_, _| {
+        Vec::new()
+    })
+}
+
+/// [`shoot`] with `frames` frames. Before each frame `before` may change `app` and gives
+/// the events of the frame.
+fn shoot_frames(
+    state: &RenderState,
+    app: &mut App,
+    theme: egui::Theme,
+    screen_size: egui::Vec2,
+    scale: f32,
+    frames: u32,
+    mut before: impl FnMut(&mut App, u32) -> Vec<egui::Event>,
+) -> Shot {
     let ctx = app.ctx.clone();
     ctx.set_theme(theme);
     ctx.set_fonts(fonts());
@@ -513,8 +545,9 @@ fn shoot(
     let mut jobs = Vec::new();
     let mut central = egui::Rect::NOTHING;
     let mut text = String::new();
-    for frame in 0..FRAMES {
+    for frame in 0..frames {
         let mut input = egui::RawInput {
+            events: before(app, frame),
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, screen_size)),
             time: Some(f64::from(frame) * FRAME_STEP_S),
             ..egui::RawInput::default()
@@ -672,7 +705,10 @@ fn picture_views_of_the_window() {
         // No view waits for data, and the status bar shows no port or file of this computer.
         assert!(!shot.text.contains(" yet"), "{name}: {}", shot.text);
         assert!(shot.text.contains(PORT), "{name}");
-        assert!(app.session.is_none(), "{name}: drawing opened a session");
+        assert!(
+            !app.entry().has_session(),
+            "{name}: drawing opened a session"
+        );
         let image = if whole {
             shot.image
         } else {
@@ -724,6 +760,8 @@ fn picture_map_views() {
     for (theme, theme_name) in [(egui::Theme::Dark, "dark"), (egui::Theme::Light, "light")] {
         for (name, lat, lon, width_m) in MAP_PICTURES {
             let mut app = window_for(View::Map);
+            // These pictures show the built-in map.
+            app.ground.base = Base::World;
             if width_m > 0.0 {
                 app.map.camera = Some(Camera {
                     lat: lat.to_radians(),
@@ -734,12 +772,461 @@ fn picture_map_views() {
             }
             let shot = shoot(&state, &mut app, theme, TOUR_SCREEN, 1.0);
             assert!(!shot.text.contains(" yet"), "{name}: {}", shot.text);
-            assert!(app.session.is_none(), "{name}: drawing opened a session");
+            assert!(
+                !app.entry().has_session(),
+                "{name}: drawing opened a session"
+            );
             write(
                 &folder,
                 &format!("map-{name}-{theme_name}.png"),
                 &shot.image,
             );
+        }
+    }
+}
+
+/// The side of the picture of a tile in the pictures of the ground map (pixels).
+const TILE_SIDE: usize = 64;
+
+/// The frames of a picture of the ground map, enough to take all tiles.
+const GROUND_FRAMES: u32 = 100;
+
+/// The picture of a tile: patches for satellite pictures, a light ground with streets
+/// for the other maps, and small white strokes for names.
+fn tile_picture(source: &Source, tile: TileId) -> Answer {
+    let pixel = |x: usize, y: usize| {
+        let patch = (x / 16 * 7 + y / 16 * 13 + tile.x as usize * 5 + tile.y as usize * 3) % 5;
+        let step = patch as u8 * 14;
+        if source.name == "Names and borders" || source.name == "Roads" {
+            let stroke = (24..28).contains(&y) && (12..52).contains(&x);
+            if stroke {
+                egui::Color32::from_white_alpha(230)
+            } else {
+                egui::Color32::TRANSPARENT
+            }
+        } else if source.dark {
+            egui::Color32::from_rgb(22 + step, 45 + step, 35 + step / 2)
+        } else if x % 32 < 3 || y % 32 < 3 {
+            egui::Color32::WHITE
+        } else {
+            egui::Color32::from_rgb(232 - step / 3, 230 - step / 3, 222 - step / 3)
+        }
+    };
+    let pixels = (0..TILE_SIDE * TILE_SIDE)
+        .map(|i| pixel(i % TILE_SIDE, i / TILE_SIDE))
+        .collect();
+    Answer::Picture(egui::ColorImage::new([TILE_SIDE, TILE_SIDE], pixels))
+}
+
+/// The coast at Lisbon, degrees.
+const COAST: (f64, f64) = (38.72, -9.14);
+
+/// What the service of the test does in a picture of the ground map.
+#[derive(Clone, Copy)]
+enum Service {
+    All,
+    /// Answers only so many requests.
+    Some(u32),
+    Silent,
+    /// Answers all for the first half of the frames; then the view goes to a width of
+    /// so many metres and nothing more is answered.
+    Jump(f64),
+    /// As `Jump`, but the requests after the change get no answer.
+    FailsAt(f64),
+    /// Has no names finer than this level.
+    NamesTo(u8),
+}
+
+/// Where a screen reader finds the widget `label` in a window of `size` points.
+fn widget_place(app: &mut App, size: egui::Vec2, label: &str) -> egui::Pos2 {
+    app.ctx.enable_accesskit();
+    let ctx = app.ctx.clone();
+    let mut place = None;
+    for _ in 0..GROUND_FRAMES {
+        while app.pictures.serve(Instant::now(), tile_answer).is_some() {}
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+            ..egui::RawInput::default()
+        };
+        let mut output = ctx.run_ui(input, |ui| app.draw(ui));
+        output.textures_delta.clear();
+        let update = output.platform_output.accesskit_update.expect("an update");
+        let scale = f64::from(output.pixels_per_point);
+        place = update
+            .nodes
+            .iter()
+            .find(|(_, node)| node.label() == Some(label))
+            .and_then(|(_, node)| node.bounds())
+            .map(|b| {
+                egui::pos2(
+                    ((b.x0 + b.x1) / 2.0 / scale) as f32,
+                    ((b.y0 + b.y1) / 2.0 / scale) as f32,
+                )
+            });
+    }
+    place.unwrap_or_else(|| panic!("no widget {label}"))
+}
+
+/// The window of [`window_for`] on the view Map over its tracks.
+fn ground_window(base: Base, roads: bool, width_m: f64) -> App {
+    let mut app = window_for(View::Map);
+    app.ground.base = base;
+    app.ground.roads = roads;
+    app.map.camera = Some(Camera {
+        lat: LAT_DEG.to_radians(),
+        lon: LON_DEG.to_radians(),
+        width_m,
+    });
+    app.map.stay();
+    app
+}
+
+// Pictures of the view Map with the ground map of each kind, for a look at them; the
+// guide does not show them.
+#[test]
+#[ignore = "draws pictures for the guide"]
+fn picture_ground_maps() {
+    let folder = std::env::var_os(OUTPUT_VARIABLE)
+        .map(PathBuf::from)
+        .expect("RTKLIB2_GUIDE_IMAGES names the output folder");
+    assert!(
+        folder.is_absolute(),
+        "a relative folder is inside the crate"
+    );
+    std::fs::create_dir_all(&folder).expect("make the folder");
+    let state = renderer();
+    let wide = egui::vec2(1280.0, 800.0);
+    let low = egui::vec2(800.0, 500.0);
+    let cases = [
+        ("satellite", Base::Satellite, true, 60.0, Service::All, wide),
+        (
+            "satellite-low",
+            Base::Satellite,
+            true,
+            60.0,
+            Service::All,
+            low,
+        ),
+        ("streets", Base::Streets, false, 60.0, Service::All, wide),
+        (
+            "half",
+            Base::Satellite,
+            false,
+            60.0,
+            Service::Some(12),
+            wide,
+        ),
+        ("silent", Base::Satellite, true, 60.0, Service::Silent, wide),
+        (
+            "silent-streets",
+            Base::Streets,
+            false,
+            2_000_000.0,
+            Service::Silent,
+            low,
+        ),
+        (
+            "far",
+            Base::Satellite,
+            true,
+            17_000_000.0,
+            Service::All,
+            wide,
+        ),
+        (
+            "jump",
+            Base::Satellite,
+            false,
+            17_000_000.0,
+            Service::Jump(5.0),
+            wide,
+        ),
+        (
+            "fails-200-km",
+            Base::Satellite,
+            false,
+            17_000_000.0,
+            Service::FailsAt(200_000.0),
+            wide,
+        ),
+        (
+            "names-sharp",
+            Base::Satellite,
+            false,
+            100.0,
+            Service::All,
+            wide,
+        ),
+        (
+            "names-end",
+            Base::Satellite,
+            false,
+            100.0,
+            Service::NamesTo(17),
+            wide,
+        ),
+    ];
+    for theme in [egui::Theme::Dark, egui::Theme::Light] {
+        let theme_name = if theme == egui::Theme::Dark {
+            "dark"
+        } else {
+            "light"
+        };
+        for (name, base, roads, width_m, service, size) in cases {
+            let mut app = ground_window(base, roads, width_m);
+            let mut served = 0;
+            let shot = shoot_frames(
+                &state,
+                &mut app,
+                theme,
+                size,
+                1.0,
+                GROUND_FRAMES,
+                |app, frame| {
+                    // The line about loading comes after a second.
+                    if frame + 2 == GROUND_FRAMES && !matches!(service, Service::All) {
+                        std::thread::sleep(Duration::from_millis(1_100));
+                    }
+                    let later = frame >= GROUND_FRAMES / 2;
+                    if let Service::Jump(to) | Service::FailsAt(to) = service
+                        && frame == GROUND_FRAMES / 2
+                        && let Some(camera) = &mut app.map.camera
+                    {
+                        camera.width_m = to;
+                        // A coast, so that the built-in land is told from its sea.
+                        if matches!(service, Service::FailsAt(_)) {
+                            camera.lat = COAST.0.to_radians();
+                            camera.lon = COAST.1.to_radians();
+                        }
+                    }
+                    loop {
+                        if matches!(service, Service::Some(most) if served >= most)
+                            || matches!(service, Service::Jump(_) if later)
+                        {
+                            break;
+                        }
+                        let answer =
+                            app.pictures
+                                .serve(Instant::now(), |source, tile| match service {
+                                    Service::Silent => Answer::NoAnswer,
+                                    Service::FailsAt(_) if later => Answer::NoAnswer,
+                                    Service::NamesTo(last)
+                                        if source.name == "Names and borders" && tile.z > last =>
+                                    {
+                                        Answer::Missing
+                                    }
+                                    _ => tile_picture(source, tile),
+                                });
+                        if answer.is_none() {
+                            break;
+                        }
+                        served += 1;
+                    }
+                    Vec::new()
+                },
+            );
+            write(
+                &folder,
+                &format!("ground-{name}-{theme_name}.png"),
+                &shot.image,
+            );
+        }
+        // The menu of the ground map and the window with the texts of the sources.
+        for (name, label) in [
+            ("menu", "Choose ground map: Satellite pictures"),
+            ("sources", "Map sources"),
+        ] {
+            let mut app = ground_window(Base::Satellite, true, 60.0);
+            let mut served = ground_window(Base::Satellite, true, 60.0);
+            let at = widget_place(&mut served, low, label);
+            let shot = shoot_frames(
+                &state,
+                &mut app,
+                theme,
+                low,
+                1.0,
+                GROUND_FRAMES,
+                |app, frame| {
+                    while app.pictures.serve(Instant::now(), tile_answer).is_some() {}
+                    let button = |pressed| egui::Event::PointerButton {
+                        pos: at,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    };
+                    // A frame stands for a second, too long for a click over two frames.
+                    if frame + 5 == GROUND_FRAMES {
+                        vec![egui::Event::PointerMoved(at), button(true), button(false)]
+                    } else {
+                        Vec::new()
+                    }
+                },
+            );
+            write(
+                &folder,
+                &format!("ground-{name}-{theme_name}.png"),
+                &shot.image,
+            );
+        }
+    }
+}
+
+fn tile_answer(source: &'static Source, tile: TileId) -> Answer {
+    tile_picture(source, tile)
+}
+
+/// The states that [`picture_receiver_map`] draws: a name, the target in degrees and the
+/// width of the view in metres.
+const NAME_PICTURES: [(&str, f64, f64, f64); 7] = [
+    ("near", LAT_DEG, LON_DEG, 30.0),
+    ("apart", LAT_DEG, LON_DEG, 6.0),
+    ("no-fix", LAT_DEG, LON_DEG, 30.0),
+    ("no-data", LAT_DEG, LON_DEG, 30.0),
+    ("not-connected", LAT_DEG, LON_DEG, 30.0),
+    ("far", 8.0, -5.0, 19_500_000.0),
+    ("crowded", LAT_DEG, LON_DEG, 4_000_000.0),
+];
+
+/// The window of one of the [`NAME_PICTURES`].
+fn window_of_names(name: &str) -> App {
+    let mut app = window_for(View::Map);
+    let now = test_now();
+    match name {
+        "no-fix" => {
+            let mut lost = pvt(EPOCHS - 1, LAST_ITOW_MS + 1000);
+            lost.gnss_fix_ok = false;
+            let message = Decoded::NavPvt(Box::new(lost));
+            app.entry_mut().model.apply(Event::Message(message, now));
+        }
+        "no-data" => {
+            let old = now.checked_sub(Duration::from_secs(12)).expect("a clock");
+            let tracks = app.entry().model.tracks.tracks().iter();
+            let points: Vec<_> = tracks
+                .flat_map(|track| track.points().map(|&point| (track.origin(), point)))
+                .collect();
+            app.entry_mut().model.tracks = TrackStore::default();
+            for (origin, point) in points {
+                app.entry_mut().model.tracks.push(origin, point, old);
+            }
+        }
+        "not-connected" => {
+            app.entry_mut()
+                .model
+                .apply(Event::Disconnected("Disconnected".to_owned()));
+        }
+        "far" => {
+            let places = [("lisbon.pos", 38.7, -9.1), ("cape.pos", -33.9, 18.4)];
+            open_places(&mut app, "picture-far", &places);
+        }
+        "crowded" => {
+            let names = ["a.pos", "b.pos", "c.pos", "d.pos", "e.pos", "f.pos"];
+            let places = names.map(|name| (name, LAT_DEG, LON_DEG + 0.1));
+            open_places(&mut app, "picture-crowded", &places);
+        }
+        _ => (),
+    }
+    app
+}
+
+// Pictures of the view Map with its receiver and the names on it, for a look; the guide
+// does not show them.
+#[test]
+#[ignore = "draws pictures for the guide"]
+fn picture_receiver_map() {
+    let folder = std::env::var_os(OUTPUT_VARIABLE)
+        .map(PathBuf::from)
+        .expect("RTKLIB2_GUIDE_IMAGES names the output folder");
+    assert!(
+        folder.is_absolute(),
+        "a relative folder is inside the crate"
+    );
+    std::fs::create_dir_all(&folder).expect("make the folder");
+    let state = renderer();
+    for (theme, theme_name) in [(egui::Theme::Dark, "dark"), (egui::Theme::Light, "light")] {
+        for screen in [egui::vec2(1280.0, 800.0), egui::vec2(800.0, 500.0)] {
+            for (name, lat, lon, width_m) in NAME_PICTURES {
+                let mut app = window_of_names(name);
+                app.ground.base = Base::World;
+                app.map.camera = Some(Camera {
+                    lat: lat.to_radians(),
+                    lon: lon.to_radians(),
+                    width_m,
+                });
+                app.map.stay();
+                let shot = shoot(&state, &mut app, theme, screen, 1.0);
+                assert!(!shot.text.contains(" yet"), "{}", shot.text);
+                assert!(!app.entry().has_session(), "drawing opened a session");
+                let size = format!("{}x{}", screen.x, screen.y);
+                write(
+                    &folder,
+                    &format!("map-{name}-{size}-{theme_name}.png"),
+                    &shot.image,
+                );
+            }
+        }
+    }
+}
+
+/// The numbers of receivers in the pictures of [`picture_several_receivers`].
+const RECEIVER_COUNTS: [usize; 3] = [2, 4, 8];
+
+/// A window with `count` receivers, the first one selected. The first is the one of
+/// [`window_for`]; of the others some are not connected, some wait and some have a
+/// position beside it.
+fn window_of_receivers(count: usize) -> App {
+    let mut app = window_for(View::Map);
+    app.ground.base = Base::World;
+    let first = app.entry().id();
+    for number in 1..count {
+        let id = app.receivers.add_selected();
+        if number % 3 == 0 {
+            continue;
+        }
+        let model = &mut app.entry_mut().model;
+        model.begin_connect(PORT, TagIssuer::default(), &[]);
+        model.apply(Event::Opened);
+        model.spp.start(picture_run());
+        if number % 3 == 1 {
+            let step = number as f64 * 2e-4;
+            let place = Geodetic::from_raw([
+                (LAT_DEG + step).to_radians(),
+                (LON_DEG + step).to_radians(),
+                0.0,
+            ]);
+            let place = geodetic_to_ecef(&place).into_array();
+            let point = TrackPoint::new(None, place, SolutionKind::Single);
+            model.tracks.push(TrackOrigin::Raw(id), point, test_now());
+        }
+    }
+    app.receivers.select(first);
+    app
+}
+
+// Pictures of the block of the receivers for a look at it; the guide does not show them.
+#[test]
+#[ignore = "draws pictures for the guide"]
+fn picture_several_receivers() {
+    let folder = std::env::var_os(OUTPUT_VARIABLE)
+        .map(PathBuf::from)
+        .expect("RTKLIB2_GUIDE_IMAGES names the output folder");
+    assert!(
+        folder.is_absolute(),
+        "a relative folder is inside the crate"
+    );
+    std::fs::create_dir_all(&folder).expect("make the folder");
+    let state = renderer();
+    for (theme, theme_name) in [(egui::Theme::Dark, "dark"), (egui::Theme::Light, "light")] {
+        for screen in [egui::vec2(1280.0, 800.0), egui::vec2(800.0, 500.0)] {
+            for count in RECEIVER_COUNTS {
+                for (view, view_name) in [(View::Map, "map"), (View::Receiver, "fix")] {
+                    let mut app = window_of_receivers(count);
+                    app.view = view;
+                    let shot = shoot(&state, &mut app, theme, screen, 1.0);
+                    let size = format!("{}x{}", screen.x, screen.y);
+                    let name = format!("receivers-{count}-{view_name}-{size}-{theme_name}.png");
+                    write(&folder, &name, &shot.image);
+                }
+            }
         }
     }
 }
@@ -765,21 +1252,254 @@ fn picture_difference_marks() {
     for (theme, theme_name) in [(egui::Theme::Dark, "dark"), (egui::Theme::Light, "light")] {
         for screen in [egui::vec2(1280.0, 800.0), egui::vec2(800.0, 500.0)] {
             let mut app = window_for(View::Rtklib2);
-            let now = Instant::now();
+            let now = test_now();
             for (age_s, on) in MARK_PICTURE_CHANGES {
                 let click = now
                     .checked_sub(Duration::from_secs(age_s))
                     .expect("the clock is older than the history window");
-                app.model.history.mark_weight(click, on);
+                app.entry_mut().model.history.mark_weight(click, on);
             }
             let shot = shoot(&state, &mut app, theme, screen, 1.0);
             assert!(!shot.text.contains(" yet"), "{}", shot.text);
-            assert!(app.session.is_none(), "drawing opened a session");
+            assert!(!app.entry().has_session(), "drawing opened a session");
             write(
                 &folder,
                 &format!("marks-{}x{}-{theme_name}.png", screen.x, screen.y),
                 &shot.image,
             );
+        }
+    }
+}
+
+/// The number of satellites of each system in the pictures of the satellites: `gnssId`
+/// and count.
+const SKY_SYSTEMS: [(u8, u8); 7] = [(0, 8), (6, 5), (2, 6), (3, 6), (1, 2), (5, 2), (7, 1)];
+
+/// A NAV-SAT of 30 satellites of seven systems, spread over the sky.
+fn sky() -> NavSat {
+    let satellites = SKY_SYSTEMS
+        .into_iter()
+        .flat_map(|(gnss_id, count)| (1..=count).map(move |sv_id| (gnss_id, sv_id)));
+    let satellites: Vec<(u8, u8)> = satellites.collect();
+    let count = u8::try_from(satellites.len()).expect("few");
+    let mut payload = vec![0, 0, 0, 0, 1, count, 0, 0];
+    for (i, (gnss_id, sv_id)) in (0u16..).zip(satellites) {
+        // SBAS satellites are numbered from 120.
+        let sv_id = if gnss_id == 1 { sv_id + 122 } else { sv_id };
+        let cno = u8::try_from(15 + i * 11 % 36).expect("small");
+        let elevation = u8::try_from(8 + i * 13 % 75).expect("small");
+        let azimuth = i16::try_from(i * 47 % 360).expect("small");
+        payload.extend([gnss_id, sv_id, cno, elevation]);
+        payload.extend(azimuth.to_le_bytes());
+        payload.extend([0, 0]);
+        payload.extend((u32::from(cno > 25) << 3).to_le_bytes());
+    }
+    NavSat::from_payload(&payload).expect("a message")
+}
+
+/// The inclination of the orbits of the pictures of the satellites (rad).
+const INCLINATION_RAD: f64 = 55.0 * std::f64::consts::PI / 180.0;
+
+/// Circular orbits for the GPS and Galileo satellites of `sat`, each at `now` on the ray
+/// of its angles from `receiver`. A satellite that such an orbit cannot reach gets none.
+fn sky_orbits(sat: &NavSat, receiver: [f64; 3], now: Time) -> Navigation {
+    let stored = day_records();
+    let toes = now.to_gps_week().1;
+    let mut records = Vec::new();
+    for one in entries(sat) {
+        // A Galileo record holds only after its time: a short way back is drawn.
+        let age_s = match one.key.gnss_id {
+            0 => 0.0,
+            2 => 600.0,
+            _ => continue,
+        };
+        let (Some(satellite), Some((azimuth, elevation))) = (one.satellite, one.angles) else {
+            continue;
+        };
+        let radius = mean_radius(one.key).expect("a radius");
+        let [x, y, z] = ray_point(receiver, azimuth.into(), elevation.into(), radius);
+        let sine = z / (radius * INCLINATION_RAD.sin());
+        if sine.abs() > 1.0 {
+            continue;
+        }
+        let along = sine.asin();
+        let node = y.atan2(x) - (along.sin() * INCLINATION_RAD.cos()).atan2(along.cos());
+        let template = stored
+            .ephemerides()
+            .iter()
+            .find(|r| r.satellite.system() == satellite.system() && r.svh == 0);
+        let mut record = template.expect("a record").clone();
+        let toe = now - age_s;
+        let motion = (3.986_005e14 / radius.powi(3)).sqrt();
+        record.satellite = satellite;
+        record.toe = toe;
+        record.toc = toe;
+        record.toes = toes - age_s;
+        record.a = radius;
+        record.e = 0.0;
+        record.i0 = INCLINATION_RAD;
+        record.omg0 = node + OMGE * record.toes;
+        record.omg = 0.0;
+        record.m0 = along - motion * age_s;
+        (record.deln, record.omgd, record.idot) = (0.0, 0.0, 0.0);
+        (record.crc, record.crs, record.cuc) = (0.0, 0.0, 0.0);
+        (record.cus, record.cic, record.cis) = (0.0, 0.0, 0.0);
+        records.push(record);
+    }
+    Navigation::new(records, None)
+}
+
+/// A window on the view Map with these satellites, which arrived `age_s` ago.
+fn sky_window(base: Base, age_s: u64) -> App {
+    let mut app = window_for(View::Map);
+    app.ground.base = base;
+    let at = test_now()
+        .checked_sub(Duration::from_secs(age_s))
+        .expect("a clock");
+    let sky = sky();
+    let model = &app.entry().model;
+    let receiver = receiver_position(&model.tracks).expect("a position");
+    let time = model.satellites.time(test_now()).expect("a time");
+    let records = sky_orbits(&sky, receiver, time);
+    let message = Decoded::NavSat(sky);
+    app.entry_mut().model.apply(Event::Message(message, at));
+    let mut computed = update(1, Vec::new(), at);
+    computed.records = Some(RecordsCopy(Box::new(records)));
+    app.entry_mut().model.apply(Event::Spp(computed));
+    app.map.stay();
+    app
+}
+
+/// The camera of the button **Satellites** for a view of `size` points.
+fn sky_camera(app: &App, size: egui::Vec2) -> Camera {
+    let model = &app.entry().model;
+    let receiver = receiver_position(&model.tracks).expect("a position");
+    let sat = model.live.sat.as_ref().expect("a NAV-SAT");
+    let places: Vec<_> = entries(&sat.value)
+        .iter()
+        .filter_map(|one| model.satellites.place(one, Some(receiver), None))
+        .map(|place| place.ecef)
+        .collect();
+    let before = Camera {
+        lat: 0.0,
+        lon: 0.0,
+        width_m: 1.0,
+    };
+    orbits::camera(Some(receiver), &places, before, size).expect("places")
+}
+
+/// A shot of `app` with the pictures of the map service served.
+fn sky_shot(state: &RenderState, app: &mut App, theme: egui::Theme, size: egui::Vec2) -> Shot {
+    shoot_frames(state, app, theme, size, 1.0, GROUND_FRAMES, |app, _| {
+        while app.pictures.serve(Instant::now(), tile_answer).is_some() {}
+        Vec::new()
+    })
+}
+
+/// [`sky_shot`] with the pointer on the mark of one satellite, long enough for its text.
+fn hover_shot(state: &RenderState, app: &mut App, theme: egui::Theme, size: egui::Vec2) -> Shot {
+    shoot_frames(state, app, theme, size, 1.0, GROUND_FRAMES, |app, frame| {
+        while app.pictures.serve(Instant::now(), tile_answer).is_some() {}
+        let (Some(rect), Some(camera)) = (app.map.rect(), app.map.camera) else {
+            return Vec::new();
+        };
+        if frame != GROUND_FRAMES / 2 {
+            return Vec::new();
+        }
+        let model = &app.entry().model;
+        let time = model.satellites.time(test_now());
+        let sat = model.live.sat.as_ref().expect("a NAV-SAT");
+        let projection = Projection::new(camera, rect);
+        let pointed = entries(&sat.value)
+            .iter()
+            .filter(|one| one.key.gnss_id == 0)
+            .filter_map(|one| model.satellites.place(one, None, time))
+            .find(|place| !projection.hides(place.ecef))
+            .and_then(|place| projection.to_screen(place.ecef));
+        pointed.map(egui::Event::PointerMoved).into_iter().collect()
+    })
+}
+
+/// The states that [`picture_satellites`] draws: a name, the ground map, the age of the
+/// NAV-SAT in s, and how the view differs from that of the button.
+const SKY_PICTURES: [(&str, Base, u64, &str); 6] = [
+    ("view", Base::Satellite, 0, ""),
+    ("above", Base::Satellite, 0, "above"),
+    ("built-in", Base::World, 0, ""),
+    ("turned", Base::Satellite, 0, "turned"),
+    ("whole", Base::World, 0, "whole"),
+    ("grey", Base::Satellite, 10, ""),
+];
+
+// Pictures of the views "Fix and sky" and Signals with a chosen satellite, for a look.
+fn picture_choice(state: &RenderState, folder: &Path, theme: egui::Theme, theme_name: &str) {
+    for (name, view, sv_id) in [("sky", View::Receiver, 5), ("signals", View::Signals, 5)] {
+        let mut app = window_for(view);
+        app.satellites
+            .chosen
+            .set(SatelliteKey { gnss_id: 0, sv_id });
+        let shot = shoot(state, &mut app, theme, egui::vec2(1280.0, 800.0), 1.0);
+        let file = format!("satellites-{name}-{theme_name}.png");
+        write(folder, &file, &shot.image);
+    }
+}
+
+// Pictures of the satellites on the view Map, for a look; the guide does not show them.
+#[test]
+#[ignore = "draws pictures for the guide"]
+fn picture_satellites() {
+    let folder = std::env::var_os(OUTPUT_VARIABLE)
+        .map(PathBuf::from)
+        .expect("RTKLIB2_GUIDE_IMAGES names the output folder");
+    assert!(
+        folder.is_absolute(),
+        "a relative folder is inside the crate"
+    );
+    std::fs::create_dir_all(&folder).expect("make the folder");
+    let state = renderer();
+    for (theme, theme_name) in [(egui::Theme::Dark, "dark"), (egui::Theme::Light, "light")] {
+        picture_choice(&state, &folder, theme, theme_name);
+        for screen in [egui::vec2(1280.0, 800.0), egui::vec2(800.0, 500.0)] {
+            for (name, base, age_s, change) in SKY_PICTURES {
+                if screen.x < 1000.0 && name != "view" {
+                    continue;
+                }
+                let mut app = sky_window(base, age_s);
+                // The first shot gives the size of the view.
+                sky_shot(&state, &mut app, theme, screen);
+                let size = app.map.rect().expect("a map").size();
+                let mut camera = sky_camera(&app, size);
+                match change {
+                    "turned" => camera.lon += std::f64::consts::PI,
+                    "whole" => camera = Camera::whole_earth(camera.lat, camera.lon, size),
+                    "above" => {
+                        let model = &app.entry().model;
+                        let receiver = receiver_position(&model.tracks).expect("a position");
+                        let ground = on_ground(receiver);
+                        camera.lat = ground.latitude_rad();
+                        camera.lon = ground.longitude_rad();
+                    }
+                    _ => (),
+                }
+                app.map.camera = Some(camera);
+                // The second satellite of GPS is chosen, the first one is pointed at.
+                app.satellites.chosen.set(SatelliteKey {
+                    gnss_id: 0,
+                    sv_id: 3,
+                });
+                let shot = if change == "above" {
+                    hover_shot(&state, &mut app, theme, screen)
+                } else {
+                    sky_shot(&state, &mut app, theme, screen)
+                };
+                assert!(!app.entry().has_session(), "drawing opened a session");
+                let window = format!("{}x{}", screen.x, screen.y);
+                write(
+                    &folder,
+                    &format!("satellites-{name}-{window}-{theme_name}.png"),
+                    &shot.image,
+                );
+            }
         }
     }
 }

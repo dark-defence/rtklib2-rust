@@ -6,6 +6,8 @@ use rtklib2_core::sat::{Satellite, System};
 use rtklib2_formats::ubx::ids;
 use rtklib2_formats::ubx::nav_sat::{Health, SignalQuality};
 
+use crate::track::SolutionKind;
+
 pub(crate) mod config;
 pub(crate) mod connection;
 pub(crate) mod dashboard;
@@ -14,23 +16,95 @@ pub(crate) mod fix;
 pub(crate) mod left;
 pub(crate) mod map;
 pub(crate) mod messages;
+pub(crate) mod plots;
+pub(crate) mod receivers;
 #[cfg_attr(
     not(test),
     expect(dead_code, reason = "no view opens the window of RINEX files")
 )]
 pub(crate) mod rinex;
 pub(crate) mod rtklib2;
+
+pub(crate) mod satellites;
+
 pub(crate) mod signals;
 pub(crate) mod sky;
+pub(crate) mod start;
+pub(crate) mod status_bar;
 
-/// A plot that the user cannot move: zoom, drag, scroll and boxed zoom are off. All
-/// plots of the program start from it.
+/// A plot that the user cannot move: zoom, drag, scroll and boxed zoom are off. The
+/// plots of live values start from it.
 pub(crate) fn fixed_plot<'a>(id: impl egui::AsIdSalt) -> egui_plot::Plot<'a> {
     egui_plot::Plot::new(id)
         .allow_zoom(false)
         .allow_drag(false)
         .allow_scroll(false)
         .allow_boxed_zoom(false)
+}
+
+/// Draws a word and the box that belongs to it in a row that wraps, both in the
+/// same row: a new row starts before the word when the two do not fit beside what
+/// stands there. `add` draws them and gives the two responses; `salt` is unique in
+/// `ui`.
+pub(crate) fn keep_together<const N: usize>(
+    ui: &mut egui::Ui,
+    salt: &str,
+    add: impl FnOnce(&mut egui::Ui) -> [egui::Response; N],
+) {
+    kept(ui, salt, false, add);
+}
+
+/// The width of a separator, points: the default of `egui::Separator`.
+const SEPARATOR_WIDTH: f32 = 6.0;
+
+/// [`keep_together`] for a group that a separator sets off from the one before it.
+/// The separator is drawn only when the group stays in that line.
+pub(crate) fn keep_group<const N: usize>(
+    ui: &mut egui::Ui,
+    salt: &str,
+    add: impl FnOnce(&mut egui::Ui) -> [egui::Response; N],
+) {
+    kept(ui, salt, true, add);
+}
+
+fn kept<const N: usize>(
+    ui: &mut egui::Ui,
+    salt: &str,
+    separated: bool,
+    add: impl FnOnce(&mut egui::Ui) -> [egui::Response; N],
+) {
+    // The width of the parts is known from the frame before.
+    let id = ui.make_persistent_id(salt);
+    let known: Option<f32> = ui.data(|data| data.get_temp(id));
+    let at_start = ui.cursor().left() <= ui.max_rect().left() + 1.0;
+    let line = if separated {
+        SEPARATOR_WIDTH + ui.spacing().item_spacing.x
+    } else {
+        0.0
+    };
+    let room = ui.available_size_before_wrap().x;
+    if !at_start && known.is_some_and(|width| line + width > room) {
+        ui.end_row();
+        // The word stands in the middle of a row as high as the box.
+        ui.set_row_height(ui.spacing().interact_size.y);
+    } else if separated && !at_start {
+        ui.separator();
+    }
+    let parts = add(ui);
+    let gaps = ui.spacing().item_spacing.x * (N - 1) as f32;
+    let width = parts.iter().map(|part| part.rect.width()).sum::<f32>() + gaps;
+    if known != Some(width) {
+        ui.data_mut(|data| data.insert_temp(id, width));
+        ui.ctx().request_repaint();
+        // Parts that were drawn apart are laid out once more, before they are shown.
+        let row = parts[0].rect.y_range();
+        if parts
+            .iter()
+            .any(|part| !row.intersects(part.rect.y_range()))
+        {
+            ui.ctx().request_discard("a word apart from its box");
+        }
+    }
 }
 
 /// Colour of a value that is older than the stale limit.
@@ -79,6 +153,15 @@ const DISTANCE_ROWS: [DistanceRow; 5] = [
         below_m: f64::INFINITY,
     },
 ];
+
+/// `value` with `decimals` decimals; a value that rounds to zero has no sign.
+pub(crate) fn number_text(value: f64, decimals: usize) -> String {
+    let text = format!("{value:.decimals$}");
+    match text.strip_prefix('-') {
+        Some(rest) if rest.chars().all(|c| c == '0' || c == '.') => rest.to_owned(),
+        _ => text,
+    }
+}
 
 /// A place: latitude and longitude in degrees with `decimals` decimals.
 pub(crate) fn place_text(lat_deg: f64, lon_deg: f64, decimals: usize) -> String {
@@ -143,6 +226,19 @@ pub(crate) fn system_name(system: Option<System>) -> &'static str {
     }
 }
 
+/// The colour of a kind of solution, for the dark and the light theme.
+pub(crate) fn kind_color(kind: SolutionKind, dark: bool) -> egui::Color32 {
+    let (dark_color, light_color) = match kind {
+        SolutionKind::Fix => ((0x00, 0xa8, 0x88), (0x00, 0x8f, 0x78)),
+        SolutionKind::Float => ((0xfb, 0xb3, 0x15), (0xf2, 0xa6, 0x00)),
+        SolutionKind::Corrected => ((0x33, 0x8c, 0xed), (0x25, 0x7d, 0xe0)),
+        SolutionKind::Single => ((0xdc, 0x3c, 0x3d), (0xc4, 0x26, 0x2e)),
+        SolutionKind::Other => ((0x80, 0x80, 0x80), (0x80, 0x80, 0x80)),
+    };
+    let (r, g, b) = if dark { dark_color } else { light_color };
+    egui::Color32::from_rgb(r, g, b)
+}
+
 /// The colour of a system (start values, `untested`).
 pub(crate) fn system_color(system: Option<System>) -> egui::Color32 {
     match system {
@@ -182,9 +278,13 @@ pub(crate) fn health_text(health: Health) -> String {
 }
 
 /// A text label, grey when the value is stale.
-pub(crate) fn value_label(ui: &mut egui::Ui, text: impl Into<String>, stale: bool) {
+pub(crate) fn value_label(
+    ui: &mut egui::Ui,
+    text: impl Into<String>,
+    stale: bool,
+) -> egui::Response {
     let text = egui::RichText::new(text);
-    ui.label(if stale { text.color(STALE_COLOR) } else { text });
+    ui.label(if stale { text.color(STALE_COLOR) } else { text })
 }
 
 #[cfg(test)]
@@ -230,6 +330,20 @@ mod tests {
         assert_eq!(system_of(None, 4), None, "IMES has no system");
         let gps5 = Satellite::new(System::Gps, 5).unwrap();
         assert_eq!(system_of(Some(gps5), 0), Some(System::Gps));
+    }
+
+    #[test]
+    fn a_value_that_rounds_to_zero_has_no_sign() {
+        for (value, decimals, text) in [
+            (-0.0, 3, "0.000"),
+            (-1e-12, 3, "0.000"),
+            (-0.000_4, 3, "0.000"),
+            (-0.000_6, 3, "-0.001"),
+            (-0.4, 0, "0"),
+            (12.5, 1, "12.5"),
+        ] {
+            assert_eq!(number_text(value, decimals), text, "{value}");
+        }
     }
 
     // The values of each row, and the three values that round up to the next row.

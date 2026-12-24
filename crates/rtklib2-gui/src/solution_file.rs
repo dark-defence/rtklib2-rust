@@ -5,8 +5,9 @@
 use std::cell::Cell;
 use std::cmp::Ordering;
 use std::fs::File;
-use std::io::{self, BufRead, BufReader, Read};
-use std::path::Path;
+use std::io::{self, BufRead, Read};
+use std::path::{Component, Path};
+use std::sync::Arc;
 
 use rtklib2_core::coord::{EcefPosition, Geodetic, geodetic_to_ecef};
 use rtklib2_core::time::Time;
@@ -14,6 +15,7 @@ use rtklib2_formats::Error;
 use rtklib2_formats::pos::{PosPosition, PosReader, PosRecord};
 
 use crate::compare;
+use crate::estimate::Estimate;
 use crate::job::Progress;
 use crate::track::{Points, SolutionKind, TrackPoint};
 
@@ -39,6 +41,22 @@ const DIGIT_GROUP: usize = 3;
 const REASON_NOT_ON_EARTH: &str = "position is not near the Earth";
 const REASON_OTHER_FORM: &str = "position has another form than the first one";
 
+/// End of the line of a time mark that has no position: the events file of `rnx2rtkp` has
+/// such lines. RTKLIB-EX value.
+pub(crate) const NO_POSITION_MARK: &[u8] = b"Q=0, Time mark is not valid";
+
+/// The blanks and line end bytes that may follow [`NO_POSITION_MARK`].
+const MARK_BLANKS_MAX: usize = 8;
+
+/// The text for a file that holds no point.
+pub(crate) const NO_LINES_TEXT: &str = "No solution lines.";
+
+/// The name of a row for a path that has none.
+const NO_NAME: &str = "(no name)";
+
+/// The text for a file whose lines that were not read are all such time marks.
+const MARKS_ONLY_TEXT: &str = "The file holds time marks with no position, and no solution.";
+
 /// The most points that may be open, and the points that are.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Limits {
@@ -48,11 +66,20 @@ pub(crate) struct Limits {
 
 impl Limits {
     /// The limit of the program, with `open` points open.
+    #[cfg(test)]
     pub(crate) fn of_program(open: usize) -> Limits {
         Limits {
             points: POINTS_MAX,
             open,
         }
+    }
+
+    /// What is said of a file that would pass the limit.
+    pub(crate) fn too_many(self) -> Failure {
+        message(format!(
+            "Too many points: the limit for all open files is {}.",
+            grouped(self.points)
+        ))
     }
 }
 
@@ -93,7 +120,7 @@ impl BadLines {
 }
 
 /// `number` with a comma before each group of three digits.
-fn grouped(number: usize) -> String {
+pub(crate) fn grouped(number: usize) -> String {
     let digits = number.to_string();
     let mut text = String::new();
     for (place, digit) in digits.chars().enumerate() {
@@ -114,13 +141,13 @@ pub(crate) enum Failure {
     Message(String),
 }
 
-fn message(text: impl Into<String>) -> Failure {
+pub(crate) fn message(text: impl Into<String>) -> Failure {
     Failure::Message(text.into())
 }
 
 /// The text of a failed look at the file or of a failed read. A cancelled read fails too,
 /// and then there is nothing to say.
-fn unreadable(error: &io::Error, progress: &Progress) -> Failure {
+pub(crate) fn unreadable(error: &io::Error, progress: &Progress) -> Failure {
     if progress.is_cancelled() {
         Failure::Cancelled
     } else {
@@ -144,12 +171,15 @@ pub(crate) struct LocalPoint {
 }
 
 /// Where the points of a file are.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) enum Places {
     /// Places on Earth. With [`Heights::Geoid`] the positions are not exact in height.
-    Earth { points: Points, heights: Heights },
+    Earth {
+        points: Arc<Points>,
+        heights: Heights,
+    },
     /// Vectors from a base station that the file does not name.
-    FromBase(Vec<LocalPoint>),
+    FromBase(Arc<Vec<LocalPoint>>),
 }
 
 impl Places {
@@ -158,6 +188,16 @@ impl Places {
         match self {
             Places::Earth { points, .. } => points.len(),
             Places::FromBase(points) => points.len(),
+        }
+    }
+
+    /// The points of each kind, in the order of [`SolutionKind::ALL`].
+    pub(crate) fn kind_counts(&self) -> [usize; SolutionKind::ALL.len()] {
+        match self {
+            Places::Earth { points, .. } => SolutionKind::ALL.map(|kind| points.count(kind)),
+            Places::FromBase(points) => {
+                SolutionKind::ALL.map(|kind| points.iter().filter(|p| p.kind == kind).count())
+            }
         }
     }
 
@@ -193,6 +233,10 @@ impl Values {
 #[derive(Debug)]
 pub(crate) struct SolutionFile {
     /// The name of the file, without its folder.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "the list has a name of its own")
+    )]
     pub(crate) name: String,
     pub(crate) places: Places,
     /// One for each point, in the same order.
@@ -260,20 +304,28 @@ struct Collected {
 
 impl Collected {
     /// Adds a point; `false` when its form is not that of the first one.
-    fn push(&mut self, place: Place, time: Time, kind: SolutionKind, values: Values) -> bool {
+    fn push(
+        &mut self,
+        place: Place,
+        time: Time,
+        kind: SolutionKind,
+        estimate: Estimate,
+        values: Values,
+    ) -> bool {
         let places = self.places.get_or_insert_with(|| match place {
             Place::Earth(_, heights) => Places::Earth {
-                points: Points::default(),
+                points: Arc::default(),
                 heights,
             },
-            Place::FromBase(_) => Places::FromBase(Vec::new()),
+            Place::FromBase(_) => Places::FromBase(Arc::default()),
         });
         match (places, place) {
             (Places::Earth { points, heights }, Place::Earth(ecef, of)) if *heights == of => {
-                points.push(TrackPoint::new(Some(time), ecef, kind));
+                let point = TrackPoint::new(Some(time), ecef, kind).with_estimate(estimate);
+                Arc::make_mut(points).push(point);
             }
             (Places::FromBase(points), Place::FromBase(vector)) => {
-                points.push(LocalPoint { time, vector, kind });
+                Arc::make_mut(points).push(LocalPoint { time, vector, kind });
             }
             _ => return false,
         }
@@ -301,14 +353,16 @@ impl Collected {
                         .partial_cmp(&b.0.time())
                         .unwrap_or(Ordering::Equal)
                 });
-                *points = Points::default();
+                let mut sorted = Points::default();
                 self.values.clear();
                 for (point, values) in all {
-                    points.push(point);
+                    sorted.push(point);
                     self.values.push(values);
                 }
+                *points = Arc::new(sorted);
             }
             Places::FromBase(points) => {
+                let points = Arc::make_mut(points);
                 let mut all: Vec<(LocalPoint, Values)> =
                     points.drain(..).zip(self.values.drain(..)).collect();
                 all.sort_by(|a, b| by_time(a.0.time, b.0.time));
@@ -319,18 +373,20 @@ impl Collected {
 }
 
 /// The median of the time steps (s), of an even number the smaller middle one.
-fn median_step(times: impl Iterator<Item = Time>) -> Option<f64> {
+pub(crate) fn median_step(times: impl Iterator<Item = Time>) -> Option<f64> {
     let times: Vec<Time> = times.collect();
     let mut steps: Vec<f64> = times.windows(2).map(|pair| pair[1] - pair[0]).collect();
-    let middle = steps.len().checked_sub(1)? / 2;
-    let (_, step, _) = steps.select_nth_unstable_by(middle, f64::total_cmp);
-    Some(*step)
+    compare::rank_value(&mut steps, 1, 2)
 }
 
-/// Counts the lines that the reader took, to name the line of a record.
+/// Counts the lines that the reader took, to name the line of a record, and those of them
+/// that are time marks with no position.
 struct LineCount<'a, R> {
     inner: R,
     lines: &'a Cell<usize>,
+    marks: &'a Cell<usize>,
+    /// The last bytes of the line that is taken.
+    tail: Vec<u8>,
 }
 
 impl<R: BufRead> Read for LineCount<'_, R> {
@@ -347,19 +403,31 @@ impl<R: BufRead> BufRead for LineCount<'_, R> {
     }
 
     fn consume(&mut self, amount: usize) {
+        let kept = NO_POSITION_MARK.len() + MARK_BLANKS_MAX;
         // The bytes are still in the buffer, so this reads nothing.
         if let Ok(chunk) = self.inner.fill_buf() {
-            let ends = chunk.iter().take(amount).filter(|&&b| b == b'\n').count();
-            self.lines.set(self.lines.get() + ends);
+            let taken = &chunk[..amount.min(chunk.len())];
+            for piece in taken.split_inclusive(|&b| b == b'\n') {
+                let from = piece.len().saturating_sub(kept);
+                self.tail.extend_from_slice(&piece[from..]);
+                self.tail.drain(..self.tail.len().saturating_sub(kept));
+                if piece.ends_with(b"\n") {
+                    self.lines.set(self.lines.get() + 1);
+                    if self.tail.trim_ascii_end().ends_with(NO_POSITION_MARK) {
+                        self.marks.set(self.marks.get() + 1);
+                    }
+                    self.tail.clear();
+                }
+            }
         }
         self.inner.consume(amount);
     }
 }
 
 /// Counts the bytes of a file for [`Progress`], and fails when the work shall stop.
-struct Counting<'a, R> {
-    inner: R,
-    progress: &'a Progress,
+pub(crate) struct Counting<'a, R> {
+    pub(crate) inner: R,
+    pub(crate) progress: &'a Progress,
 }
 
 impl<R: Read> Read for Counting<'_, R> {
@@ -373,25 +441,44 @@ impl<R: Read> Read for Counting<'_, R> {
     }
 }
 
-/// Reads the `.pos` file at `path`. The path goes into no text of the result.
-pub(crate) fn open(
-    path: &Path,
-    limits: Limits,
-    progress: &Progress,
-) -> Result<SolutionFile, Failure> {
+/// The name of the file at `path`, without its folder. A path that ends in `.` or `..`
+/// gives that part, and one with no part to show gives [`NO_NAME`].
+pub(crate) fn file_name(path: &Path) -> String {
+    let last = path.file_name().or(match path.components().next_back() {
+        Some(part @ (Component::CurDir | Component::ParentDir)) => Some(part.as_os_str()),
+        _ => None,
+    });
+    last.map_or_else(
+        || NO_NAME.to_owned(),
+        |name| name.to_string_lossy().into_owned(),
+    )
+}
+
+/// Opens the file at `path` for a reader, when it is a regular one, and tells `progress`
+/// its size.
+pub(crate) fn regular_file(path: &Path, progress: &Progress) -> Result<File, Failure> {
     let failed = |error: io::Error| unreadable(&error, progress);
     let metadata = std::fs::metadata(path).map_err(failed)?;
     if !metadata.is_file() {
         return Err(message("Not a regular file."));
     }
     progress.set_total(metadata.len());
-    let inner = File::open(path).map_err(failed)?;
-    let name = path
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let input = BufReader::new(Counting { inner, progress });
-    read(name, input, limits, progress)
+    File::open(path).map_err(failed)
+}
+
+/// Reads the `.pos` file at `path`. The path goes into no text of the result.
+#[cfg(test)]
+pub(crate) fn open(
+    path: &Path,
+    limits: Limits,
+    progress: &Progress,
+) -> Result<SolutionFile, Failure> {
+    let file = regular_file(path, progress)?;
+    let input = io::BufReader::new(Counting {
+        inner: file,
+        progress,
+    });
+    read(file_name(path), input, limits, progress)
 }
 
 /// Reads the `.pos` text `input` of the file `name`.
@@ -405,10 +492,12 @@ pub(crate) fn read(
         Error::Io(error) => unreadable(&error, progress),
         other => message(format!("Cannot read the file: {other}")),
     };
-    let lines = Cell::new(0);
+    let (lines, marks) = (Cell::new(0), Cell::new(0));
     let counted = LineCount {
         inner: input,
         lines: &lines,
+        marks: &marks,
+        tail: Vec::new(),
     };
     let mut reader = PosReader::new(counted).map_err(failed)?;
     let mut base = reader.base_position();
@@ -434,14 +523,17 @@ pub(crate) fn read(
                         .status()
                         .map_or(SolutionKind::Other, SolutionKind::of);
                     let values = Values::of(&record);
-                    if !collected.push(place, record.time, kind, values) {
+                    let estimate = match place {
+                        Place::Earth(ecef, _) => {
+                            Estimate::of_line(&record.position, ecef, record.deviations)
+                        }
+                        Place::FromBase(_) => Estimate::None,
+                    };
+                    if !collected.push(place, record.time, kind, estimate, values) {
                         bad.add(lines.get(), REASON_OTHER_FORM);
                     }
                     if collected.values.len() + limits.open > limits.points {
-                        return Err(message(format!(
-                            "Too many points: the limit for all open files is {}.",
-                            grouped(limits.points)
-                        )));
+                        return Err(limits.too_many());
                     }
                 }
             }
@@ -459,10 +551,11 @@ pub(crate) fn read(
         }
     }
     collected.sort();
-    let Some(places) = collected.places else {
+    let Some(mut places) = collected.places else {
         return Err(match bad.first.first() {
+            Some(_) if marks.get() == bad.count => message(MARKS_ONLY_TEXT),
             Some(line) => message(format!("Not a solution file. Line {line}: {}", bad.reason)),
-            None => message("No solution lines."),
+            None => message(NO_LINES_TEXT),
         });
     };
     let spread_m = match &places {
@@ -472,9 +565,14 @@ pub(crate) fn read(
         }
         Places::FromBase(_) => None,
     };
+    // The points of a file have the usual step of all their times.
+    let step_s = median_step(places.times());
+    if let Places::Earth { points, .. } = &mut places {
+        Arc::make_mut(points).set_step(step_s);
+    }
     Ok(SolutionFile {
         name,
-        step_s: median_step(places.times()),
+        step_s,
         places,
         values: collected.values,
         base,

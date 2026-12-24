@@ -7,9 +7,9 @@ use crate::coord::{EcefPosition, ecef_to_geodetic, enu_rotation, norm, sum_produ
 use crate::math;
 use alloc::vec::Vec;
 
-/// Standard deviation of the Doppler measurement (Hz). Default of RTKLIB-EX. The option
-/// `stats-errdoppler` is not supported, so this value is fixed.
-pub(super) const DOPPLER_ERROR_HZ: f64 = 1.0;
+/// The standard deviation of a range rate (m/s) when the Doppler error is 0 or below.
+/// RTKLIB-EX value.
+const UNIT_DEVIATION: f64 = 1.0;
 
 /// The velocity iteration has converged when the norm of the update is below this value
 /// (m/s). RTKLIB-EX value.
@@ -23,13 +23,15 @@ const VELOCITY_STATES: usize = 4;
 /// each record that counts, both divided by the standard deviation of the range rate.
 ///
 /// `position` is the receiver position, `enu` the rotation matrix to the local frame at it
-/// (rows east, north, up) and `x` the velocity and the clock drift (m/s).
+/// (rows east, north, up), `x` the velocity and the clock drift (m/s) and `doppler_error` the
+/// option [`SppOptions::doppler_error`](super::SppOptions::doppler_error) (Hz).
 fn range_rate_rows(
     sats: &[SatData],
     used: &[UsedRecord],
     position: &[f64; 3],
     enu: &[[f64; 3]; 3],
     x: &[f64; VELOCITY_STATES],
+    doppler_error: f64,
 ) -> Vec<(Vec<f64>, f64)> {
     let mut rows = Vec::new();
     for record in used {
@@ -65,7 +67,12 @@ fn range_rate_rows(
             + OMGE / CLIGHT
                 * (sv[1] * position[0] + sp[1] * x[0] - sv[0] * position[1] - sp[0] * x[1]);
         // standard deviation of the range rate (m/s)
-        let sig = DOPPLER_ERROR_HZ * CLIGHT / freq;
+        // a NaN goes to the second branch: it gives no velocity
+        let sig = if doppler_error <= 0.0 {
+            UNIT_DEVIATION
+        } else {
+            doppler_error * CLIGHT / freq
+        };
         // range rate residual and design row
         let v = (-doppler * CLIGHT / freq - (rate + x[3] - CLIGHT * state.clock_drift)) / sig;
         let h = e.iter().map(|e| -e / sig).chain([1.0 / sig]).collect();
@@ -84,11 +91,13 @@ pub(super) fn estimate_velocity(
     position: &EcefPosition,
     sats: &[SatData],
     used: &[UsedRecord],
+    doppler_error: f64,
 ) -> Option<Velocity> {
     let enu = enu_rotation(&ecef_to_geodetic(position));
     let mut x = [0.0; VELOCITY_STATES];
     for _ in 0..MAX_ITERATIONS {
-        let rows = range_rate_rows(sats, used, position.as_array(), &enu, &x);
+        let position = position.as_array();
+        let rows = range_rate_rows(sats, used, position, &enu, &x, doppler_error);
         if rows.len() < VELOCITY_STATES {
             return None;
         }

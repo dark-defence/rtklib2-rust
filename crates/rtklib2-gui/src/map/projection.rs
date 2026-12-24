@@ -51,14 +51,29 @@ const SEARCH_DONE_POINTS: f64 = 0.01;
 /// The polar radius of WGS84 (m).
 const POLAR_RADIUS_M: f64 = RE_WGS84 * (1.0 - FE_WGS84);
 
+/// The line from the eye counts as cut only when it meets the ground before this part of
+/// its length, so that a point on the ground does not hide itself. At 100,000 km this is
+/// 100 m.
+const HIDDEN_BEFORE: f64 = 1.0 - 1e-6;
+
+/// The turn of the axis of [`Projection::at_edge`] off the direction of the eye (rad,
+/// start value, `untested`). Without it a point right behind the Earth, and a border
+/// that runs through it, has no side of the globe to go to.
+const AXIS_TURN_RAD: f64 = 7e-7;
+
 /// The dot product.
 fn dot(a: &[f64; 3], b: &[f64; 3]) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
 /// `p` in the space where the ellipsoid is the sphere of radius 1.
-fn unit_space(p: &[f64; 3]) -> [f64; 3] {
+pub(super) fn unit_space(p: &[f64; 3]) -> [f64; 3] {
     [p[0] / RE_WGS84, p[1] / RE_WGS84, p[2] / POLAR_RADIUS_M]
+}
+
+/// The point of the space of [`unit_space`] back in ECEF (m).
+pub(super) fn from_unit(q: [f64; 3]) -> [f64; 3] {
+    [q[0] * RE_WGS84, q[1] * RE_WGS84, q[2] * POLAR_RADIUS_M]
 }
 
 /// The smallest `t > 0` with `origin + t direction` on the ellipsoid, for an origin
@@ -274,7 +289,6 @@ impl Projection {
 
     /// The metres that one point of the view stands for at the ECEF point `p`, which
     /// lies in front of the eye. At the target this is [`Self::metres_per_point`].
-    #[cfg_attr(not(test), expect(dead_code, reason = "no view shows map tiles"))]
     pub(crate) fn metres_per_point_at(&self, p: [f64; 3]) -> f64 {
         let [_, _, up] = self.local(p);
         (self.height_m - up) / self.f
@@ -286,7 +300,6 @@ impl Projection {
     }
 
     /// The eye in ECEF (m).
-    #[cfg(test)]
     pub(crate) fn eye(&self) -> [f64; 3] {
         self.eye
     }
@@ -312,9 +325,13 @@ impl Projection {
 
     /// The screen place of the ECEF point `p`; see [`Self::plane`].
     pub(crate) fn to_screen(&self, p: [f64; 3]) -> Option<Pos2> {
-        let [x, y] = self.plane(p)?;
+        Some(self.screen(self.plane(p)?))
+    }
+
+    /// The screen place of a point of the plane of the view; see [`Self::plane`].
+    pub(crate) fn screen(&self, [x, y]: [f64; 2]) -> Pos2 {
         let middle = self.rect.center();
-        Some(Pos2::new(middle.x + x as f32, middle.y - y as f32))
+        Pos2::new(middle.x + x as f32, middle.y - y as f32)
     }
 
     /// For a point on the ellipsoid: above 0 when the eye sees it. The value is linear
@@ -353,9 +370,69 @@ impl Projection {
                 let q: [f64; 3] = std::array::from_fn(|k| {
                     eye[k] / square + radius * (across[k] * cos + third[k] * sin)
                 });
-                [q[0] * RE_WGS84, q[1] * RE_WGS84, q[2] * POLAR_RADIUS_M]
+                from_unit(q)
             })
             .collect()
+    }
+
+    /// The point of the edge of the globe that is nearest to the hidden point `p` of the
+    /// ellipsoid in angle, seen from the middle of the Earth in the space where the
+    /// ellipsoid is a sphere. The axis of that angle is the direction of the eye, turned
+    /// by [`AXIS_TURN_RAD`].
+    pub(crate) fn at_edge(&self, p: [f64; 3]) -> [f64; 3] {
+        let eye = unit_space(&self.eye);
+        let square = dot(&eye, &eye);
+        let (axis, turn) = self.turned_axis();
+        let v = unit_space(&p);
+        let along = dot(&v, &axis);
+        let across: [f64; 3] = std::array::from_fn(|i| v[i] - along * axis[i]);
+        let length = dot(&across, &across).sqrt();
+        // A point on the axis itself takes the side of the turn.
+        let across = if length > 0.0 {
+            across.map(|c| c / length)
+        } else {
+            turn
+        };
+        let radius = (1.0 - 1.0 / square).max(0.0).sqrt();
+        from_unit(std::array::from_fn(|i| {
+            eye[i] / square + radius * across[i]
+        }))
+    }
+
+    /// The place opposite to the camera, at height 0: where the axis of
+    /// [`Self::at_edge`] leaves the Earth at the far side.
+    pub(crate) fn behind(&self) -> Geodetic {
+        let (axis, _) = self.turned_axis();
+        on_ground(from_unit(axis.map(|c| -c)))
+    }
+
+    /// The direction of the eye in the space of [`unit_space`], turned by
+    /// [`AXIS_TURN_RAD`], and the direction of the turn. The turn goes mostly north and
+    /// partly east of the target, so that it follows neither a meridian nor a parallel.
+    fn turned_axis(&self) -> ([f64; 3], [f64; 3]) {
+        let eye = unit_space(&self.eye);
+        let length = dot(&eye, &eye).sqrt();
+        let [east, north, _] = self.frame;
+        let turn: [f64; 3] = std::array::from_fn(|i| 0.6 * east[i] + 0.8 * north[i]);
+        let axis: [f64; 3] = std::array::from_fn(|i| eye[i] / length + AXIS_TURN_RAD * turn[i]);
+        let size = dot(&axis, &axis).sqrt();
+        (axis.map(|c| c / size), turn)
+    }
+
+    /// Whether the Earth hides the ECEF point `p`, which may have any height: the
+    /// ellipsoid cuts the line from the eye to `p` before [`HIDDEN_BEFORE`] of it, so a
+    /// point on the ground does not hide itself.
+    pub(crate) fn hides(&self, p: [f64; 3]) -> bool {
+        let ray = std::array::from_fn(|i| p[i] - self.eye[i]);
+        first_ground(&self.eye, &ray).is_some_and(|t| t < HIDDEN_BEFORE)
+    }
+
+    /// Whether the disc of the Earth fits into the shorter side of the view.
+    pub(crate) fn sees_whole_earth(&self) -> bool {
+        let distance = dot(&self.eye, &self.eye).sqrt();
+        // The eye sees a sphere of this radius at this angle from its middle.
+        let radius = self.f * (RE_WGS84 / distance).asin().tan();
+        2.0 * radius <= f64::from(self.rect.width().min(self.rect.height()))
     }
 
     /// Whether a ball of `radius_m` around `middle` may show in the view: `false` when
@@ -529,10 +606,7 @@ pub(crate) mod tests {
         const ORBIT_M: f64 = 26_559_710.0;
         let projection = Projection::new(camera(0.0, 0.0, 92_000_000.0), view_rect());
         let eye = projection.eye();
-        let hidden = |p: [f64; 3]| {
-            let ray = std::array::from_fn(|i| p[i] - eye[i]);
-            first_ground(&eye, &ray).is_some_and(|t| t < 1.0)
-        };
+        let hidden = |p: [f64; 3]| projection.hides(p);
         assert!(!hidden([ORBIT_M, 0.0, 0.0]), "before the Earth");
         assert!(hidden([-ORBIT_M, 0.0, 0.0]), "behind, on the axis");
         assert!(
@@ -551,6 +625,24 @@ pub(crate) mod tests {
             projection.plane([-ORBIT_M, 0.0, 0.0]).is_some(),
             "behind the Earth"
         );
+    }
+
+    // A receiver on the ground, also below the ellipsoid or high above it and then put
+    // on it. The whole Earth is seen from above the receiver; the other eye looks 58
+    // degrees east of it, far inside its horizon.
+    #[test]
+    fn a_receiver_on_the_ground_does_not_hide_itself() {
+        for (lat, lon) in [(0.0, 0.0), (50.0, 10.0), (-65.0, -60.0), (90.0, 0.0)] {
+            let whole = Camera::whole_earth(f64::to_radians(lat), f64::to_radians(lon), SIZE);
+            for height in [-100.0, 0.0, 4_000.0] {
+                let ground = on_ground(ecef(lat, lon, height));
+                let place = geodetic_to_ecef(&ground).into_array();
+                for seen_from in [whole, camera(lat / 2.0, lon + 58.0, 98_000_000.0)] {
+                    let projection = Projection::new(seen_from, view_rect());
+                    assert!(!projection.hides(place), "{lat} {lon} {height}");
+                }
+            }
+        }
     }
 
     // The same test written out: the normal of the ellipsoid at P against eye - P.
@@ -572,6 +664,20 @@ pub(crate) mod tests {
             seen[usize::from(visible)] += 1;
         }
         assert!(seen[0] > 0 && seen[1] > 0, "{seen:?}");
+    }
+
+    // The camera of the whole Earth gives the disc nine tenths of the shorter side; at
+    // 5,000 km of width the disc is far larger than the view.
+    #[test]
+    fn the_whole_earth_fits_and_a_near_view_does_not() {
+        for size in [[1002.0, 619.0], [547.0, 380.0], [400.0, 700.0]] {
+            let size = Vec2::from(size);
+            let rect = Rect::from_min_size(Pos2::ZERO, size);
+            let whole = Camera::whole_earth(0.6, 0.2, size);
+            assert!(Projection::new(whole, rect).sees_whole_earth(), "{size:?}");
+            let near = camera(35.0, 10.0, 5_000_000.0);
+            assert!(!Projection::new(near, rect).sees_whole_earth(), "{size:?}");
+        }
     }
 
     /// The distance from the middle of the view to the edge of the globe along `step`.
@@ -623,10 +729,10 @@ pub(crate) mod tests {
     }
 
     /// A small made-up sequence of numbers from 0 to 1.
-    struct Random(u64);
+    pub(crate) struct Random(pub(crate) u64);
 
     impl Random {
-        fn next(&mut self) -> f32 {
+        pub(crate) fn next(&mut self) -> f32 {
             // The constants of the generator of Knuth (MMIX).
             self.0 = self
                 .0
@@ -794,6 +900,41 @@ pub(crate) mod tests {
             let q = unit_space(&p);
             assert!((dot(&q, &q) - 1.0).abs() < 1e-12);
         }
+    }
+
+    // Every point of the edge is at horizon value 0, up to the turn of the axis. The
+    // nearest one in angle is found here by a search over 3,600 points of the edge.
+    #[test]
+    fn a_hidden_point_is_pulled_to_the_nearest_point_of_the_edge() {
+        let projection = Projection::new(camera(20.0, 30.0, 40_000_000.0), view_rect());
+        let edge = projection.edge_of_globe(3_600);
+        let near = |a: &[f64; 3], b: &[f64; 3]| dot(&unit_space(a), &unit_space(b));
+        for (lat, lon) in [
+            (0.0, 150.0),
+            (-60.0, -90.0),
+            (50.0, -150.0),
+            (-19.0, -149.0),
+        ] {
+            let p = ecef(lat, lon, 0.0);
+            assert!(projection.horizon(p) < 0.0, "{lat} {lon}");
+            let pulled = projection.at_edge(p);
+            assert!(projection.horizon(pulled).abs() < 1e-5, "{lat} {lon}");
+            let best = edge.iter().map(|q| near(q, &p)).fold(-1.0, f64::max);
+            assert!(near(&pulled, &p) > best - 1e-5, "{lat} {lon}");
+        }
+    }
+
+    // The camera over 20 N, 30 E has 20 S, 150 W behind it; also the point right there
+    // gets a finite place on the edge.
+    #[test]
+    fn the_place_behind_is_opposite_to_the_camera() {
+        let projection = Projection::new(camera(20.0, 30.0, 40_000_000.0), view_rect());
+        let behind = projection.behind();
+        assert!((behind.latitude_rad().to_degrees() + 20.0).abs() < 0.5);
+        assert!((behind.longitude_rad().to_degrees() + 150.0).abs() < 0.5);
+        let far = geodetic_to_ecef(&behind).into_array();
+        assert!(projection.horizon(far) < -1.0);
+        assert!(projection.at_edge(far).iter().all(|c| c.is_finite()));
     }
 
     // A ball that holds a seen place is not dropped; the far side of the Earth and a

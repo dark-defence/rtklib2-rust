@@ -30,8 +30,8 @@ holds the label, or the source file of a private module, or the program. The tex
 row is complete on its own. Unless a row says so, it makes no claim that the case
 happens in real data. A row says when a stored run of the tests reaches the case.
 
-Areas of this page, in order: Time and coordinates (1); Navigation data (2); RTK (18);
-Solution and text formats (14); Option files (6); RINEX (8); RTCM 3 (17); UBX (11);
+Areas of this page, in order: Time and coordinates (1); Navigation data (2); RTK (20);
+Solution and text formats (18); Option files (6); RINEX (8); RTCM 3 (17); UBX (11);
 Converter (5); Streams and stream server (9); NTRIP (5); Programs (6).
 
 ## Time and coordinates
@@ -390,6 +390,38 @@ Converter (5); Streams and stream server (9); NTRIP (5); Programs (6).
 - Effect: A factor inside the range gives the same bits. This page does not claim that
   real data reaches a factor outside it.
 
+### KD-AN2
+
+- Kind: a field read from or written to the wrong place.
+- Defined in: `rtklib2_formats::antex` (file `crates/rtklib2-formats/src/antex.rs`).
+- C place: `src/rtkcmn.c`: function `readantex`, lines 2566-2571 and 2579-2595; function
+  `satid2no`, lines 475-501; function `searchpcv`, lines 2667-2687.
+- C does: Reads a serial number of 3 characters as a satellite number. For a receiver
+  antenna with the serial number `012` or `123` the north and east offsets change places,
+  and the sections of all systems are read, so the last one counts. A satellite above the
+  numbers of RTKLIB-EX stays in the list as a receiver antenna with no offset.
+- rtklib2 does: An entry is a satellite antenna only when this field is a system letter
+  and two digits, with any number. A receiver with such a serial number (for example
+  `G12`) is left out without a note.
+- Effect: An individual calibration with a numeric serial number keeps its GPS offsets.
+  The IGS file `igs14.atx` has 382 receiver antennas, none with a serial number, and 326
+  satellite antennas; 8 of these (`E51`, `E52`, `C56` to `C61`) are above the numbers of
+  RTKLIB-EX.
+
+### KD-AN3
+
+- Kind: a value computed from the wrong input.
+- Defined in: `rtklib2_formats::antex` (file `crates/rtklib2-formats/src/antex.rs`).
+- C place: `src/rtkcmn.c`: function `readantex`, lines 2597-2601; function `interpvar`,
+  lines 3902-3908.
+- C does: Does not read the zenith grid of an antenna (`ZEN1 / ZEN2 / DZEN`) and takes
+  the variation values as values at 0, 5, ... 90 degrees. With another step they apply
+  at wrong angles.
+- rtklib2 does: Leaves out a receiver antenna with a grid that does not start at 0 with a
+  step of 5 degrees, and names its line.
+- Effect: No correction with values at wrong angles. All 382 receiver antennas of the
+  IGS file `igs14.atx` start at 0 with a step of 5 degrees.
+
 ## Solution and text formats
 
 ### KD-PS1
@@ -589,6 +621,59 @@ Converter (5); Streams and stream server (9); NTRIP (5); Programs (6).
   looks for the whole separator, so it takes the next field as time of week; this and
   the write past the buffer are read from the C source. Not seen in real data.
 
+### KD-ST1
+
+- Kind: a printed value that cannot exist.
+- Defined in: `rtklib2_formats::status` (file `crates/rtklib2-formats/src/status.rs`).
+- C place: `src/rtkpos.c`: function `rtkoutstat`, line 230 and lines 239-312.
+- C does: A time less than half a print step before the end of a week prints as
+  `604800.000` of the old week. The solution file has `0.000` of the next week for the
+  same epoch.
+- rtklib2 does: Prints the week and the time of week of the solution file.
+- Effect: An epoch at the change of the week when the receiver clock is up to half a
+  millisecond ahead. A program that reads the file takes both forms as one time; a
+  comparison by text does not. Read from the C source, not measured. No stored file has
+  it.
+
+### KD-ST2
+
+- Kind: a value computed from the wrong input.
+- Defined in: `rtklib2_formats::status` (file `crates/rtklib2-formats/src/status.rs`).
+- C place: `src/pntpos.c`: function `rescode`, lines 311-329 and 361-367, and function
+  `estpos`, lines 413 and 443-449; `src/rtkpos.c`: function `rtkoutstat`, line 267.
+- C does: The clock line of the status file can show a number for a system that has no
+  used satellite. The tests of signal strength, ionosphere and frequency act from the
+  second iteration on, and the elevation mask has no effect at the first iteration without
+  a start position, so an early iteration can set the offset of a system that the later
+  ones do not use.
+- rtklib2 does: Prints 0.000 for such a system.
+- Effect: Only a system whose satellites are all left out after the first iteration,
+  mostly in the first epoch. Read from the C source, not measured. No stored status file
+  shows a difference.
+
+### KD-ST3
+
+- Kind: undefined behaviour, crash or hang.
+- Defined in: `rtklib2_formats::status` (file `crates/rtklib2-formats/src/status.rs`).
+- C place: `src/rtkpos.c`: function `outsolstat`, lines 359-363, with `MAXSOLMSG`,
+  `src/rtklib.h` line 288.
+- C does: The text of one epoch of the status file goes into a buffer of 32769 bytes with
+  no check. A longer text writes past the end of the buffer.
+- rtklib2 does: Has no length limit.
+- Effect: About 80 satellites with four frequencies at level `residual` (fewer with an
+  estimated ionosphere) pass the buffer. Read from the C source, not measured. Not seen in
+  real data.
+
+### KD-ST4
+
+- Kind: data loss or damage of a file.
+- Defined in: `rtklib2_formats::status` (file `crates/rtklib2-formats/src/status.rs`).
+- C place: `src/rtkpos.c`: function `outsolstat`, line 363.
+- C does: C does not look at the result of the write of the status file.
+- rtklib2 does: Returns the error to the caller.
+- Effect: On a full disk C leaves a cut file with no message. Read from the C source, not
+  measured.
+
 ## Option files
 
 ### KD-OF1
@@ -719,7 +804,9 @@ Converter (5); Streams and stream server (9); NTRIP (5); Programs (6).
   version is ignored, and a blank type name does not end the list.
 - Effect: A file with such records gives data that follows the documents. The two values
   of one code in the extra slot of RINEX 2.11 are not kept: only the first value is
-  read, as the positioning of C uses it.
+  read, as the positioning of C uses it. The last printed digit of a velocity from the
+  Doppler can differ. In each status file of three stored runs, 12 of 120 velocity lines
+  differ by 0.0001 m/s (measured on macOS on ARM64).
 
 ### D4
 
@@ -748,8 +835,8 @@ Converter (5); Streams and stream server (9); NTRIP (5); Programs (6).
 - Kind: undefined behaviour, crash or hang.
 - Defined in: `rtklib2_formats::rinex` (file `crates/rtklib2-formats/src/rinex/mod.rs`).
 - C place: `src/rtkcmn.c`: function `str2num`, lines 1576, 1583.
-- C place: `src/rinex.c`: function `decode_obsh`, lines 409-424 and 452-472; function
-  `readrnxh`, lines 728-732; function `decode_obsepoch`, lines 752, 756; function
+- C place: `src/rinex.c`: function `decode_obsh`, lines 395-402, 409-424 and 452-472;
+  function `readrnxh`, lines 728-732; function `decode_obsepoch`, lines 752, 756; function
   `decode_eph`, lines 1207 and 1226-1236; function `decode_geph`, lines 1317-1319 and
   1348-1356; function `decode_seph`, line 1394; function `readrnxnavb`, lines 1416-1450,
   1479.
@@ -772,7 +859,9 @@ Converter (5); Streams and stream server (9); NTRIP (5); Programs (6).
   is an empty `Navigation`. A blank line between records is skipped. The observation
   reader also gives `Error::Header` for a header with no observation type list, a RINEX
   2 type count of 0 or below, and a type count so large that the file ends in the
-  header.
+  header. The antenna delta of an observation header is the exception: a number that is
+  blank or does not parse reads as 0. C reads the start of such a text as far as it is a
+  number.
 - Effect: A valid file gives the same data. A damaged file is refused and does not give
   data that C invents or reads from old buffer bytes. The defect is the cast of a value
   outside `int`; the other points are design choices.

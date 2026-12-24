@@ -2,6 +2,9 @@
 //! window. It has no drawing code, so tests drive it with fixed times. The differences
 //! of the live solution stay when the signal strength weight changes during a run, and
 //! a mark keeps the time of the change. A start of the switch removes both.
+//!
+//! The history of a recording keeps the samples of the whole log, and its windows end
+//! at the view time.
 
 use rtklib2_core::coord::{Geodetic, geodetic_to_ecef};
 use std::collections::VecDeque;
@@ -25,44 +28,85 @@ pub(crate) const SHORTEST_MEASUREMENT_PERIOD: Duration = Duration::from_millis(2
 pub(crate) const MAX_SAMPLES: usize =
     (HISTORY_WINDOW.as_millis() / SHORTEST_MEASUREMENT_PERIOD.as_millis()) as usize;
 
-/// Samples in the order of their arrival. A sample leaves when it is older than the
-/// window, or when the series holds more than [`MAX_SAMPLES`].
+/// The most samples of one series of a recording (start value, `untested`): more than
+/// a day at 10 solutions a second.
+pub(crate) const WHOLE_SAMPLES_MAX: usize = 1_000_000;
+
+/// Which samples a series keeps.
+#[derive(Clone, Copy, Debug, Default)]
+enum Keep {
+    /// Live data: the samples of the window before the newest one, at most
+    /// [`MAX_SAMPLES`].
+    #[default]
+    Live,
+    /// A recording: every sample, the newest ones up to this many. A window ends at
+    /// the view time, because samples after it are there.
+    Whole(usize),
+}
+
+/// Samples in the order of their arrival. Which of them stay says [`Keep`].
 #[derive(Clone, Debug)]
 struct Series<T> {
     samples: VecDeque<(Instant, T)>,
+    keep: Keep,
 }
 
 impl<T> Default for Series<T> {
     fn default() -> Series<T> {
         Series {
             samples: VecDeque::new(),
+            keep: Keep::Live,
         }
     }
 }
 
 impl<T> Series<T> {
-    /// Adds a sample that arrived at `at`. First every sample that is older than the
-    /// window at `at` leaves (a sample that is exactly the window old stays, as in
-    /// `is_stale`), then the oldest ones while the series is too long.
+    /// A series of a recording with at most `limit` samples.
+    fn whole(limit: usize) -> Series<T> {
+        Series {
+            keep: Keep::Whole(limit),
+            ..Series::default()
+        }
+    }
+
+    /// Adds a sample that arrived at `at`. For live data first every sample that is
+    /// older than the window at `at` leaves (a sample that is exactly the window
+    /// old stays, as in `is_stale`). Then the oldest ones leave while the series is
+    /// too long.
     fn push(&mut self, at: Instant, value: T) {
         self.samples.push_back((at, value));
-        while let Some(&(first, _)) = self.samples.front() {
-            if at.saturating_duration_since(first) > HISTORY_WINDOW {
-                self.samples.pop_front();
-            } else {
-                break;
+        let limit = match self.keep {
+            Keep::Live => {
+                while let Some(&(first, _)) = self.samples.front() {
+                    if at.saturating_duration_since(first) > HISTORY_WINDOW {
+                        self.samples.pop_front();
+                    } else {
+                        break;
+                    }
+                }
+                MAX_SAMPLES
             }
-        }
-        while self.samples.len() > MAX_SAMPLES {
+            Keep::Whole(limit) => limit,
+        };
+        while self.samples.len() > limit {
             self.samples.pop_front();
         }
     }
 
     /// The samples that are inside the window at `view_time`, oldest first.
     fn window(&self, view_time: Instant) -> impl Iterator<Item = &(Instant, T)> {
+        let inside = move |at: Instant| view_time.saturating_duration_since(at) <= HISTORY_WINDOW;
+        // A recording can hold very many samples, so its ends are searched.
+        let (first, end) = match self.keep {
+            Keep::Live => (0, self.samples.len()),
+            Keep::Whole(_) => (
+                self.samples.partition_point(|&(at, _)| !inside(at)),
+                self.samples.partition_point(|&(at, _)| at <= view_time),
+            ),
+        };
         self.samples
-            .iter()
-            .filter(move |(at, _)| view_time.saturating_duration_since(*at) <= HISTORY_WINDOW)
+            .range(first.min(end)..end)
+            .filter(move |(at, _)| inside(*at))
     }
 }
 
@@ -129,6 +173,23 @@ pub(crate) struct History {
 }
 
 impl History {
+    /// The history of a recording: it keeps the samples of the whole log.
+    #[cfg_attr(not(test), expect(dead_code, reason = "no view opens a recording"))]
+    pub(crate) fn whole() -> History {
+        History::with_limit(WHOLE_SAMPLES_MAX)
+    }
+
+    /// The history of a recording with at most `limit` samples in each series.
+    fn with_limit(limit: usize) -> History {
+        History {
+            epochs: Series::whole(limit),
+            strengths: Series::whole(limit),
+            positions: Series::whole(limit),
+            differences: Series::whole(limit),
+            ..History::default()
+        }
+    }
+
     /// Takes the samples that the newest messages of `live` give. Call it after each
     /// message that `LiveData::take` kept; a second call for the same `iTOW` adds
     /// nothing. Returns the position sample that this call added.
@@ -247,9 +308,10 @@ impl History {
         view_time: Instant,
     ) -> impl Iterator<Item = &(Instant, bool)> {
         let first = self.differences.window(view_time).next().map(|s| s.0);
-        self.weight_marks
-            .iter()
-            .filter(move |mark| first.is_some_and(|first| first <= mark.0))
+        let whole = matches!(self.differences.keep, Keep::Whole(_));
+        self.weight_marks.iter().filter(move |mark| {
+            first.is_some_and(|first| first <= mark.0) && (!whole || mark.0 <= view_time)
+        })
     }
 
     /// The time of the newest change of the weight: a sample at or before it belongs to
@@ -261,7 +323,7 @@ impl History {
     /// Removes the difference samples and the marks of the weight: a new start of the
     /// live solution begins with an empty plot. The series of the receiver stay.
     pub(crate) fn clear_differences(&mut self) {
-        self.differences = Series::default();
+        self.differences.samples.clear();
         self.weight_marks.clear();
         self.weight_changed_at = None;
     }
@@ -671,5 +733,65 @@ mod tests {
         assert_eq!(history.differences(at(base, 1)).count(), 0);
         assert!(history.weight_marks.is_empty());
         assert_eq!(history.weight_changed_at(), None);
+    }
+
+    #[test]
+    fn a_window_of_a_recording_ends_at_the_view_time() {
+        let base = Instant::now();
+        let mut history = History::whole();
+        samples(&mut history, base, &[99, 100, 700]);
+        history.mark_weight(at(base, 750), false);
+        samples(&mut history, base, &[800]);
+        let times = |view: u64| -> Vec<Instant> {
+            history.differences(at(base, view)).map(|s| s.0).collect()
+        };
+        // The window of 700 s is 100 s to 700 s, with both ends.
+        assert_eq!(times(700), [at(base, 100), at(base, 700)]);
+        assert_eq!(times(699), [at(base, 99), at(base, 100)]);
+        assert_eq!(times(0), Vec::<Instant>::new());
+        assert_eq!(times(2000), Vec::<Instant>::new());
+        assert_eq!(marks(&history, at(base, 749)), []);
+        assert_eq!(marks(&history, at(base, 750)), [(at(base, 750), false)]);
+    }
+
+    #[test]
+    fn a_series_of_a_recording_keeps_the_newest_samples_up_to_its_limit() {
+        let base = Instant::now();
+        let mut history = History::with_limit(1000);
+        let seconds: Vec<u64> = (0..3000).collect();
+        samples(&mut history, base, &seconds);
+        let kept = &history.differences.samples;
+        assert_eq!(kept.len(), 1000);
+        assert_eq!(kept.front().map(|s| s.0), Some(at(base, 2000)));
+        assert_eq!(kept.back().map(|s| s.0), Some(at(base, 2999)));
+        let whole = History::whole();
+        assert!(matches!(whole.epochs.keep, Keep::Whole(1_000_000)));
+        assert!(matches!(whole.strengths.keep, Keep::Whole(1_000_000)));
+        assert!(matches!(whole.positions.keep, Keep::Whole(1_000_000)));
+    }
+
+    #[test]
+    fn a_recording_keeps_old_samples_after_clear_differences() {
+        let base = Instant::now();
+        let mut history = History::whole();
+        samples(&mut history, base, &[0]);
+        history.clear_differences();
+        samples(&mut history, base, &[0, 700]);
+        let times = |view: u64| -> Vec<Instant> {
+            history.differences(at(base, view)).map(|s| s.0).collect()
+        };
+        assert_eq!(times(0), [at(base, 0)]);
+        assert_eq!(times(700), [at(base, 700)]);
+    }
+
+    #[test]
+    fn a_live_window_shows_a_sample_after_the_view_time() {
+        let base = Instant::now();
+        let mut history = History::default();
+        samples(&mut history, base, &[0]);
+        history.mark_weight(at(base, 10), false);
+        samples(&mut history, base, &[20]);
+        assert_eq!(history.differences(at(base, 5)).count(), 2);
+        assert_eq!(marks(&history, at(base, 5)), [(at(base, 10), false)]);
     }
 }

@@ -4,6 +4,7 @@
 //! reader ([`rinex::read_obs`]), the RINEX 2 and RINEX 3 navigation reader
 //! ([`rinex::read_nav`]) and the writer of the `.pos` solution file ([`pos::PosWriter`]).
 //! The module [`pos`] also reads that file record by record ([`pos::PosReader`]).
+//! The module [`antex`] reads antenna calibration files (ANTEX and NGS).
 //! The module [`ubx`] has the frame codec of the u-blox UBX protocol.
 //! The module [`navmsg`] decodes the navigation messages of the satellites (GPS and QZSS
 //! LNAV, GLONASS, Galileo I/NAV, BeiDou D1/D2 and SBAS); all receiver formats share it.
@@ -13,6 +14,7 @@
 //! The module [`keywords`] replaces date, time and station keywords in file paths.
 //! The module [`ntrip`] builds and judges the NTRIP 1.0 texts and base64, with no I/O.
 //! The module [`options`] reads and writes the option files (`.conf`) of RTKLIB.
+//! The module [`status`] writes the solution status file (`.stat`) of RTK runs.
 //! Module [`rinex`] also writes RINEX 2 and RINEX 3 observation and navigation text
 //! ([`rinex::write_obs_header`], [`rinex::write_obs_epoch`], [`rinex::write_nav_header`],
 //! [`rinex::write_ephemeris`], [`rinex::write_glonass_ephemeris`],
@@ -68,6 +70,8 @@ pub(crate) const DTTOL: f64 = 0.025;
 mod angle;
 mod error;
 
+pub mod antex;
+
 pub mod pos;
 
 pub mod rtcm3;
@@ -91,5 +95,7 @@ pub mod options;
 pub mod raw;
 
 pub mod convert;
+
+pub mod status;
 
 pub use error::Error;

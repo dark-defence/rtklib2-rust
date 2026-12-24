@@ -4,9 +4,8 @@ use super::pseudorange::{
 };
 use super::raim::{RAIM_MIN_SATELLITES, RAIM_START_RMS, is_not_worse};
 use super::solution::signed_sqrt;
-use super::velocity::DOPPLER_ERROR_HZ;
 use super::*;
-use crate::atmos::{klobuchar_delay, saastamoinen_delay};
+use crate::atmos::{Klobuchar, klobuchar_delay, saastamoinen_delay};
 use crate::consts::{CLIGHT, FREQ1_GLO, FREQL1, OMGE};
 use crate::coord::{EcefPosition, Geodetic, geodetic_to_ecef};
 use crate::coord::{ecef_to_geodetic, norm};
@@ -15,6 +14,7 @@ use crate::ephemeris::GroupDelay;
 use crate::geometry::{azimuth_elevation, geometric_distance};
 use crate::math;
 use crate::obs::{SatObs, SignalObs};
+use crate::rtk::{Rtk, RtkOptions};
 use alloc::vec;
 use core::f64::consts::PI;
 
@@ -1634,7 +1634,7 @@ const GLONASS_TEST_CHANNEL: i32 = 5;
 const EARTH_ROTATION_FACTOR: f64 = 10.0;
 
 /// The offset (Hz) of the Doppler of a satellite with a zero velocity from its model Doppler
-/// in T4: well above `DOPPLER_ERROR_HZ`, and below `DOPPLER_BLUNDER_HZ`.
+/// in T4: well above the default Doppler error, and below `DOPPLER_BLUNDER_HZ`.
 const ZERO_VELOCITY_DOPPLER_OFFSET_HZ: f64 = 50.0;
 
 /// The satellite number of the record below the mask (it differs from the plan numbers).
@@ -1875,7 +1875,7 @@ fn t4_a_satellite_with_zero_velocity_is_not_used() {
     let at_zero = known_doppler(&sats[2]).doppler;
     let wrong = at_zero + ZERO_VELOCITY_DOPPLER_OFFSET_HZ;
     sats[2].doppler = Some(wrong);
-    assert!((wrong - at_zero).abs() > DOPPLER_ERROR_HZ);
+    assert!((wrong - at_zero).abs() > SppOptions::default().doppler_error);
     let solution = solve_velocity_sats(sats);
     assert_eq!(solution.satellites, MIXED_PLAN_7.len());
     assert_known_velocity(&solution);
@@ -2282,11 +2282,9 @@ fn the_record_of_the_last_kept_trial_keeps_the_angles_of_the_earlier_one() {
     assert!(look(&antipode(), &rs).2 < 0.0);
 }
 
-/// An epoch whose estimate converges: `solve_for_rtk` gives the result of `Spp::solve` on
-/// an engine in the same start state, and the estimate and the records are set. 24 GPS
-/// records with made-up orbits; the receiver is the grid point that sees most of them.
-#[test]
-fn solve_for_rtk_gives_the_result_of_solve_when_the_estimate_converges() {
+/// 24 made-up GPS orbits, an epoch with their exact ranges and the receiver position, where
+/// the most satellites are above 20 degrees.
+fn orbit_scene() -> (Navigation, ObsEpoch, [f64; 3]) {
     let orbit = |k: u8| {
         let angle = f64::from(k);
         Ephemeris {
@@ -2379,6 +2377,15 @@ fn solve_for_rtk_gives_the_result_of_solve_when_the_estimate_converges() {
         satellites,
         code_selection: None,
     };
+    (nav, epoch, rr)
+}
+
+/// An epoch whose estimate converges: `solve_for_rtk` gives the result of `Spp::solve` on
+/// an engine in the same start state, and the estimate and the records are set. 24 GPS
+/// records with made-up orbits; the receiver is the grid point that sees most of them.
+#[test]
+fn solve_for_rtk_gives_the_result_of_solve_when_the_estimate_converges() {
+    let (nav, epoch, rr) = orbit_scene();
     let solved = raim_engine(false, rr).solve(&epoch, &nav).unwrap();
     let out = raim_engine(false, [0.0; 3]).solve_for_rtk(rr, &epoch, &nav);
     assert_eq!(out.result.as_ref(), Ok(&solved));
@@ -2813,4 +2820,188 @@ fn an_excluded_satellite_leaves_the_epoch() {
     assert_eq!(used, [gps(5)]);
     let requested: Vec<Satellite> = spp.state_satellites(&epoch).collect();
     assert_eq!(requested, [gps(5)]);
+}
+
+// ---- the Doppler error ----
+
+/// Relative bound of a covariance element that is scaled by a ratio of weights.
+const COVARIANCE_SCALE_BOUND: f64 = 1e-9;
+
+/// A Doppler error of the option `stats-errdoppler` that is not the default (Hz).
+const LARGE_DOPPLER_ERROR: f64 = 10.0;
+
+/// The solution of an epoch of GPS records with a Doppler error. With `raim` the engine
+/// starts where the first solve of the records of T6 fails.
+fn solve_with_doppler_error(doppler_error: f64, sats: Vec<SatData>, raim: bool) -> Solution {
+    let mut spp = Spp::new(SppOptions {
+        doppler_error,
+        raim,
+        ..SppOptions::default()
+    });
+    if raim {
+        spp.position = antipode();
+    }
+    spp.solve_records(epoch_time(), sats, None).unwrap()
+}
+
+/// The velocity, its covariance and the clock drift of a solution as bits.
+fn velocity_bits(solution: &Solution) -> Vec<u64> {
+    let velocity = solution.velocity.expect("a velocity");
+    let covariance = velocity.covariance.into_iter().flatten();
+    let drift = velocity.clock_drift.expect("a clock drift");
+    let values = velocity.ecef.into_iter().chain(covariance).chain([drift]);
+    values.map(f64::to_bits).collect()
+}
+
+/// Each element of the velocity covariance is `ratio` times the element of `base`.
+fn assert_covariance_scaled(solution: &Solution, base: &Solution, ratio: f64) {
+    let got = solution.velocity.expect("a velocity").covariance;
+    let base = base.velocity.expect("a velocity").covariance;
+    for (got, base) in got.iter().flatten().zip(base.iter().flatten()) {
+        let want = ratio * base;
+        let error = (got - want).abs();
+        assert!(error <= COVARIANCE_SCALE_BOUND * want.abs(), "{got} {want}");
+    }
+}
+
+/// Above 0 the deviation of a range rate is the Doppler error times the wavelength, so the
+/// covariance goes with its square. At 0 it is 1 m/s, so against 1 Hz on GPS the covariance
+/// goes with the square of the inverse wavelength.
+#[test]
+fn the_doppler_error_scales_the_velocity_covariance() {
+    let solve = |error| solve_with_doppler_error(error, velocity_sats(&GPS_PLAN_6), false);
+    let one = solve(1.0);
+    let ten = solve(LARGE_DOPPLER_ERROR);
+    assert_covariance_scaled(&ten, &one, LARGE_DOPPLER_ERROR * LARGE_DOPPLER_ERROR);
+    let zero = solve(0.0);
+    assert_covariance_scaled(&zero, &one, sqr(FREQL1 / CLIGHT));
+}
+
+/// Every value of 0 or below gives the same result.
+#[test]
+fn a_doppler_error_of_zero_or_below_gives_one_result() {
+    let solve = |error| solve_with_doppler_error(error, velocity_sats(&GPS_PLAN_6), false);
+    let zero = velocity_bits(&solve(0.0));
+    for error in [-1.0, f64::NEG_INFINITY] {
+        assert_eq!(velocity_bits(&solve(error)), zero, "{error}");
+    }
+}
+
+/// A Doppler error that is not a number, or plus infinity, gives no velocity and does not
+/// change the position.
+#[test]
+fn a_doppler_error_that_is_not_finite_gives_no_velocity() {
+    let solve = |error| solve_with_doppler_error(error, velocity_sats(&GPS_PLAN_6), false);
+    let position = |solution: &Solution| solution.position.into_array().map(f64::to_bits);
+    let default = solve(SppOptions::default().doppler_error);
+    assert!(default.velocity.is_some());
+    for error in [f64::NAN, f64::INFINITY] {
+        let solution = solve(error);
+        assert_eq!(solution.velocity, None, "{error}");
+        assert_eq!(position(&solution), position(&default), "{error}");
+    }
+}
+
+/// A huge or a tiny finite Doppler error takes the squares of the weights out of the
+/// number range: it gives no velocity and does not change the position.
+#[test]
+fn a_huge_or_a_tiny_doppler_error_gives_no_velocity() {
+    let solve = |error| solve_with_doppler_error(error, velocity_sats(&GPS_PLAN_6), false);
+    let position = |solution: &Solution| solution.position.into_array().map(f64::to_bits);
+    let default = solve(SppOptions::default().doppler_error);
+    for error in [1e300, 1e-300] {
+        let solution = solve(error);
+        assert_eq!(solution.velocity, None, "{error}");
+        assert_eq!(position(&solution), position(&default), "{error}");
+    }
+}
+
+/// The velocity after RAIM takes the Doppler error too.
+#[test]
+fn a_kept_raim_trial_takes_the_doppler_error() {
+    let solve = |error| solve_with_doppler_error(error, t6_sats(), true);
+    let one = solve(1.0);
+    assert!(one.raim_excluded.is_some());
+    let ten = solve(LARGE_DOPPLER_ERROR);
+    assert_eq!(ten.raim_excluded, one.raim_excluded);
+    assert_covariance_scaled(&ten, &one, LARGE_DOPPLER_ERROR * LARGE_DOPPLER_ERROR);
+}
+
+// ---- the values of the ionosphere model ----
+
+/// Values of the ionosphere model that are not the default set.
+const SAMPLE_IONOSPHERE: Klobuchar = Klobuchar {
+    alpha: [4.0e-8, -1.0e-7, 6.0e-8, 4.0e-8],
+    beta: [1.9e5, -5.0e5, 6.5e5, -2.0e5],
+};
+
+/// The solution of the orbit scene with a choice of the ionosphere values and with the
+/// values of GPS and of QZSS in the store.
+fn solve_scene(
+    ionosphere: SppIonosphere,
+    gps: Option<Klobuchar>,
+    qzss: Option<Klobuchar>,
+) -> Solution {
+    let (scene, epoch, rr) = orbit_scene();
+    let mut nav = Navigation::new(scene.ephemerides().to_vec(), gps);
+    nav.set_qzss_klobuchar(qzss);
+    let mut spp = Spp::new(SppOptions {
+        ionosphere,
+        ..SppOptions::default()
+    });
+    spp.position = rr;
+    spp.solve(&epoch, &nav).unwrap()
+}
+
+#[test]
+fn the_values_of_qzss_act_as_the_same_values_of_gps() {
+    let values = Some(SAMPLE_IONOSPHERE);
+    let qzss = solve_scene(SppIonosphere::BroadcastQzss, None, values);
+    let gps = solve_scene(SppIonosphere::Broadcast, values, None);
+    assert_eq!(qzss, gps);
+    let other = solve_scene(SppIonosphere::BroadcastQzss, values, None);
+    assert_ne!(qzss, other);
+}
+
+/// Without values of QZSS, with eight zeros and with a NaN the result is one, and it is not
+/// the one with the default set of GPS.
+#[test]
+fn qzss_without_usable_values_takes_no_delay() {
+    let zeros = Klobuchar {
+        alpha: [0.0; 4],
+        beta: [0.0; 4],
+    };
+    let mut bad = SAMPLE_IONOSPHERE;
+    bad.alpha[0] = f64::NAN;
+    let gps = Some(SAMPLE_IONOSPHERE);
+    let none = solve_scene(SppIonosphere::BroadcastQzss, None, None);
+    for (gps, qzss) in [(gps, None), (None, Some(zeros)), (None, Some(bad))] {
+        let solution = solve_scene(SppIonosphere::BroadcastQzss, gps, qzss);
+        assert_eq!(solution, none, "{qzss:?}");
+    }
+    assert_ne!(none, solve_scene(SppIonosphere::Broadcast, None, None));
+}
+
+/// The default choice and the RTK engine do not read the values of QZSS.
+#[test]
+fn the_default_choice_ignores_the_values_of_qzss() {
+    let values = Some(SAMPLE_IONOSPHERE);
+    let without = solve_scene(SppIonosphere::Broadcast, None, None);
+    assert_eq!(solve_scene(SppIonosphere::Broadcast, None, values), without);
+    let rtk_position = |qzss: Option<Klobuchar>| {
+        let (mut nav, epoch, _) = orbit_scene();
+        nav.set_qzss_klobuchar(qzss);
+        let options = RtkOptions {
+            output_single: true,
+            ..RtkOptions::default()
+        };
+        let base = ObsEpoch {
+            satellites: Vec::new(),
+            ..epoch.clone()
+        };
+        let base_position = EcefPosition::from_raw([RE_WGS84, 0.0, 0.0]);
+        let mut rtk = Rtk::new(options).unwrap();
+        rtk.solve(&epoch, &base, &base_position, &nav).unwrap()
+    };
+    assert_eq!(rtk_position(values), rtk_position(None));
 }
