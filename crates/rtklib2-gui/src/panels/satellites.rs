@@ -1,5 +1,5 @@
 //! The satellites of the selected receiver in the window: the choices of the layer of the
-//! view Map and its row in the left panel.
+//! view Map, its row and key in the left panel, and what the status bar says of it.
 //!
 //! Privacy rule. The satellites and their angles give away roughly where the receiver
 //! is: what is kept here are counts only.
@@ -7,13 +7,33 @@
 use std::time::Instant;
 
 use eframe::egui;
+use rtklib2_core::sat::System;
 use rtklib2_formats::ubx::nav_sat::NavSat;
 
-use crate::map::orbits::Object;
+use crate::map::orbits::{self, LINE_OPACITIES, LINE_STEPS_DBHZ, LINE_WIDTHS, Object};
+use crate::map::projection::Projection;
 use crate::message::{Latest, STALE_LIMIT};
-use crate::panels::{STALE_COLOR, satellite_label, system_of};
-use crate::satellites::{Entry, Place, Satellites, entries};
+use crate::panels::{STALE_COLOR, satellite_label, system_color, system_name, system_of};
+use crate::satellites::{Entry, Place, PlaceFrom, Satellites, entries};
 use crate::track::TrackStore;
+
+/// The systems of the key, in their order; `None` is any other one.
+const SYSTEMS: [Option<System>; 8] = [
+    Some(System::Gps),
+    Some(System::Glonass),
+    Some(System::Galileo),
+    Some(System::BeiDou),
+    Some(System::Sbas),
+    Some(System::Qzss),
+    Some(System::Navic),
+    None,
+];
+
+/// The side of the space of a mark in the key (points).
+const KEY_MARK: f32 = 14.0;
+
+/// The length of the sample of a signal line in the key (points).
+const KEY_LINE: f32 = 28.0;
 
 /// The radius of the ring of the row (points).
 const RING_RADIUS: f32 = 4.0;
@@ -26,11 +46,87 @@ const ROW_HOVER: &str = "Used by the receiver, of all satellites with a signal."
 pub(crate) struct SatelliteView {
     /// The box of the layer.
     pub(crate) shown: bool,
+    /// The signal lines are drawn.
+    pub(crate) lines: bool,
+    /// What the last frame of the view Map counted; `None` while another view is open,
+    /// the box is off, the eye is too near or no satellite is seen.
+    pub(crate) counts: Option<Counts>,
 }
 
 impl Default for SatelliteView {
     fn default() -> SatelliteView {
-        SatelliteView { shown: true }
+        SatelliteView {
+            shown: true,
+            lines: true,
+            counts: None,
+        }
+    }
+}
+
+/// Counts of the satellites of one frame: no id, no angle and no place.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Counts {
+    seen: usize,
+    used: usize,
+    /// Near enough to be drawn but hidden by the Earth.
+    behind: usize,
+    /// Placed by the angles of the receiver.
+    by_angles: usize,
+    unplaced: usize,
+    /// Each seen system with how many of its satellites are used and seen.
+    systems: Vec<(Option<System>, usize, usize)>,
+}
+
+impl Counts {
+    /// The counts of `placed` as `projection` sees them.
+    pub(crate) fn of(placed: &[(Entry, Option<Place>)], projection: &Projection) -> Counts {
+        let mut counts = Counts {
+            seen: placed.len(),
+            used: placed.iter().filter(|(one, _)| one.used).count(),
+            ..Counts::default()
+        };
+        for (_, place) in placed {
+            let Some(place) = place else {
+                counts.unplaced += 1;
+                continue;
+            };
+            counts.by_angles += usize::from(place.from == PlaceFrom::Angles);
+            let near = orbits::strength(projection, place.ecef) > 0.0;
+            counts.behind += usize::from(near && projection.hides(place.ecef));
+        }
+        for system in SYSTEMS {
+            let of_it = placed.iter().filter(|(one, _)| {
+                let found = system_of(one.satellite, one.key.gnss_id);
+                SYSTEMS.contains(&found) && found == system
+                    || system.is_none() && !SYSTEMS.contains(&found)
+            });
+            let (mut used, mut seen) = (0, 0);
+            for (one, _) in of_it {
+                seen += 1;
+                used += usize::from(one.used);
+            }
+            if seen > 0 {
+                counts.systems.push((system, used, seen));
+            }
+        }
+        counts
+    }
+}
+
+impl SatelliteView {
+    /// The texts of the status bar: how many satellites are seen and used, and how many
+    /// the Earth hides.
+    pub(crate) fn status(&self) -> Vec<String> {
+        let Some(counts) = &self.counts else {
+            return Vec::new();
+        };
+        let ending = if counts.seen == 1 { "" } else { "s" };
+        let seen = format!(
+            "{} satellite{ending} seen, {} used",
+            counts.seen, counts.used
+        );
+        let behind = (counts.behind > 0).then(|| format!("{} behind the Earth", counts.behind));
+        std::iter::once(seen).chain(behind).collect()
     }
 }
 
@@ -98,14 +194,24 @@ fn used_of(all: &[Entry]) -> String {
     format!("{used} of {}", all.len())
 }
 
-/// The row of the layer in the left panel: the box, a ring, the name and how many of the
-/// satellites of `sat` the receiver uses.
-pub(crate) fn row(
+/// The row of the layer in the left panel and, while the view Map draws it, its key.
+pub(crate) fn rows(
     ui: &mut egui::Ui,
     view: &mut SatelliteView,
     sat: Option<&Latest<NavSat>>,
+    calculating: bool,
     now: Instant,
 ) {
+    row(ui, view, sat, now);
+    if view.shown
+        && let Some(counts) = &view.counts
+    {
+        key(ui, counts, calculating);
+    }
+}
+
+/// The box, a ring, the name and how many of the satellites of `sat` the receiver uses.
+fn row(ui: &mut egui::Ui, view: &mut SatelliteView, sat: Option<&Latest<NavSat>>, now: Instant) {
     let response = ui.horizontal(|ui| {
         let tick = ui.add(egui::Checkbox::without_text(&mut view.shown));
         let on = view.shown;
@@ -131,4 +237,63 @@ pub(crate) fn row(
         }
     });
     response.response.on_hover_text(ROW_HOVER);
+}
+
+/// A mark of the key, in a space of its own.
+fn key_mark(ui: &mut egui::Ui, system: Option<System>, used: bool, colour: egui::Color32) {
+    let size = egui::Vec2::splat(KEY_MARK);
+    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+    let sky = ui.visuals().panel_fill;
+    let shapes = orbits::mark_shapes(system, rect.center(), used, colour, sky);
+    ui.painter().extend(shapes);
+}
+
+fn plain(ui: &mut egui::Ui, text: impl Into<egui::WidgetText>) {
+    ui.add(egui::Label::new(text).selectable(false));
+}
+
+/// What the marks and lines mean, and what is missing.
+fn key(ui: &mut egui::Ui, counts: &Counts, calculating: bool) {
+    ui.separator();
+    for &(system, used, seen) in &counts.systems {
+        ui.horizontal(|ui| {
+            key_mark(ui, system, true, system_color(system));
+            plain(ui, system_name(system));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                plain(ui, format!("{used} of {seen}"));
+            });
+        });
+    }
+    let ink = ui.visuals().text_color();
+    ui.horizontal(|ui| {
+        key_mark(ui, None, true, ink);
+        plain(ui, "used in position");
+        key_mark(ui, None, false, ink);
+        plain(ui, "not used");
+    });
+    ui.horizontal(|ui| {
+        plain(ui, "weak");
+        for (width, opacity) in LINE_WIDTHS.into_iter().zip(LINE_OPACITIES) {
+            let size = egui::vec2(KEY_LINE, KEY_MARK);
+            let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+            let stroke = egui::Stroke::new(width, ink.gamma_multiply(opacity));
+            ui.painter()
+                .line_segment([rect.left_center(), rect.right_center()], stroke);
+        }
+        plain(ui, "strong");
+    });
+    let [a, b, c] = LINE_STEPS_DBHZ;
+    ui.weak(format!("Signal line: steps at {a}, {b}, {c} dB-Hz."));
+    if counts.by_angles > 0 {
+        ui.weak(format!(
+            "{} without orbit data yet: placed by receiver angles.",
+            counts.by_angles
+        ));
+        if !calculating {
+            ui.weak("Exact orbits: switch on rtklib2.");
+        }
+    }
+    if counts.unplaced > 0 {
+        ui.weak(format!("{} without a place yet.", counts.unplaced));
+    }
 }

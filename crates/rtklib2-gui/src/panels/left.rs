@@ -108,7 +108,7 @@ pub(crate) fn show(ui: &mut egui::Ui, input: LeftPanel<'_>) -> Asked {
             let layer = layers.show(ui, tracks, files, state, now);
             // The row is there when the rows of the receiver are.
             if listed || view.connected || !tracks.tracks().is_empty() {
-                satellites::row(ui, satellites, sat, now);
+                satellites::rows(ui, satellites, sat, calculating, now);
             }
             Asked {
                 connection: action,

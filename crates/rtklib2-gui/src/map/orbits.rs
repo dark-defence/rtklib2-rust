@@ -53,13 +53,13 @@ pub(crate) const MARK_EDGE: f32 = 1.5;
 const OUTLINE_WIDTH: f32 = 2.0;
 
 /// From these signal strengths on (dB-Hz) a signal line is one step stronger.
-const LINE_STEPS_DBHZ: [u8; 3] = [25, 35, 45];
+pub(crate) const LINE_STEPS_DBHZ: [u8; 3] = [25, 35, 45];
 
 /// The width of a signal line by its step (points).
-const LINE_WIDTHS: [f32; 4] = [0.7, 1.1, 1.8, 2.8];
+pub(crate) const LINE_WIDTHS: [f32; 4] = [0.7, 1.1, 1.8, 2.8];
 
 /// The opacity of a signal line by its step.
-const LINE_OPACITIES: [f32; 4] = [0.27, 0.40, 0.54, 0.70];
+pub(crate) const LINE_OPACITIES: [f32; 4] = [0.27, 0.40, 0.54, 0.70];
 
 /// The length of a dash and of the gap after it, in a line to a satellite that is not
 /// used (points).
@@ -173,11 +173,35 @@ fn mark_colour(system: Option<System>, stale: bool, strength: f32) -> Color32 {
 
 /// Where the mark of `object` is drawn: `None` when the eye is too near, when the Earth
 /// hides it and outside of the view. With its strength.
-fn mark_at(projection: &Projection, object: &Object) -> Option<(Pos2, f32)> {
+pub(crate) fn mark_at(projection: &Projection, object: &Object) -> Option<(Pos2, f32)> {
     let strength = strength(projection, object.place);
     let seen = strength > 0.0 && !projection.hides(object.place);
     let pos = seen.then(|| projection.to_screen(object.place)).flatten()?;
     projection.rect().contains(pos).then_some((pos, strength))
+}
+
+/// Said while the whole globe is in view and the eye is too near for the satellites.
+pub(crate) const FARTHER_TEXT: &str = "Satellites are farther than the eye. Zoom out to see them.";
+
+/// Said while the whole globe is in view and every satellite that the Earth does not
+/// hide lies beside the view.
+pub(crate) const OUTSIDE_TEXT: &str = "Satellites are outside the view. Zoom out to see them.";
+
+/// What the view says when it shows the whole globe and no mark of `objects`.
+pub(crate) fn notice(projection: &Projection, objects: &[Object]) -> Option<&'static str> {
+    if !projection.sees_whole_earth() || objects.is_empty() {
+        return None;
+    }
+    let faded = |one: &Object| strength(projection, one.place) <= 0.0;
+    if !in_range(projection) || objects.iter().all(faded) {
+        return Some(FARTHER_TEXT);
+    }
+    let beside = |one: &Object| {
+        let pos = projection.to_screen(one.place);
+        !projection.hides(one.place) && !pos.is_some_and(|p| projection.rect().contains(p))
+    };
+    let none_drawn = objects.iter().all(|one| mark_at(projection, one).is_none());
+    (none_drawn && objects.iter().any(beside)).then_some(OUTSIDE_TEXT)
 }
 
 /// The marks of `objects`, in their order, and the box of each.
