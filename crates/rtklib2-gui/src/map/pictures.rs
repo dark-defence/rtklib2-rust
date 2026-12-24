@@ -6,6 +6,7 @@
 //! the user looks at.
 
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::panic::{self, AssertUnwindSafe};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -288,16 +289,22 @@ impl Shared {
     }
 }
 
-/// Asks for one picture after the other until the queue is closed. No lock is held
-/// while a request runs.
-fn work(shared: &Shared, client: &ureq::Agent, ctx: &egui::Context) {
+/// The answer of `ask`. A panic in it, for example of a picture decoder, counts as
+/// an unusable picture: the thread goes on and the job ends.
+fn answer_of(ask: impl FnOnce() -> Answer) -> Answer {
+    panic::catch_unwind(AssertUnwindSafe(ask)).unwrap_or(Answer::Bad)
+}
+
+/// Asks `ask` for one picture after the other until the queue is closed. No lock is
+/// held while it runs.
+fn work(shared: &Shared, ctx: &egui::Context, ask: impl Fn(&Source, TileId) -> Answer) {
     let mut state = shared.lock();
     loop {
         let now = Instant::now();
         state = match state.queue.next(now) {
             Next::Job(job) => {
                 drop(state);
-                let answer = net::fetch(client, &job.source.address_of(job.tile));
+                let answer = answer_of(|| ask(job.source, job.tile));
                 let at = Instant::now();
                 let mut state = shared.lock();
                 state.queue.report(job, &answer, at);
@@ -549,7 +556,8 @@ impl Pictures {
             let (shared, client, ctx) = (self.shared.clone(), client.clone(), self.ctx.clone());
             let thread = thread::Builder::new().name(format!("map {number}"));
             // Without a thread the built-in map stays.
-            drop(thread.spawn(move || work(&shared, &client, &ctx)));
+            let ask = move |source: &Source, tile| net::fetch(&client, &source.address_of(tile));
+            drop(thread.spawn(move || work(&shared, &ctx, ask)));
         }
     }
 }
@@ -867,6 +875,59 @@ mod tests {
         let later = now + PAUSE_FIRST;
         assert!(pictures.serve(later, |_, _| picture()).is_some());
         assert_eq!(pictures.state(source, later), SourceState::Working);
+    }
+
+    #[test]
+    fn a_panic_while_asking_gives_a_bad_picture_and_the_thread_goes_on() {
+        let (source, other) = (silent("a"), silent("b"));
+        let now = Instant::now();
+        let shared = Arc::new(Shared::default());
+        {
+            let mut state = shared.lock();
+            // A pause that ran out: the job of `source` is its one probe.
+            let pause = Pause {
+                kind: SourceState::NoAnswer,
+                step: PAUSE_FIRST,
+                until: now,
+                probe: None,
+            };
+            state.queue.pauses.insert(source, pause);
+            state
+                .queue
+                .replace(vec![job(source, 4, 1), job(other, 4, 2)]);
+        }
+        let thread = thread::spawn({
+            let shared = shared.clone();
+            move || {
+                work(&shared, &egui::Context::default(), |_, tile| {
+                    assert!(tile.x != 1, "made-up panic");
+                    picture()
+                });
+            }
+        });
+        while shared.lock().arrived.len() < 2 {
+            assert!(now.elapsed() < seconds(5), "the thread is gone");
+            thread::sleep(Duration::from_millis(5));
+        }
+        let mut state = shared.lock();
+        let answers: Vec<(Job, bool)> = state
+            .arrived
+            .iter()
+            .map(|(job, answer, _)| (*job, *answer == Answer::Bad))
+            .collect();
+        assert_eq!(
+            answers,
+            [(job(source, 4, 1), true), (job(other, 4, 2), false)]
+        );
+        assert!(state.queue.running.is_empty());
+        // The pause goes on, and a new probe follows it.
+        let until = state.queue.pauses[source].until;
+        state.queue.replace(vec![job(source, 4, 3)]);
+        assert_eq!(taken(&mut state.queue, until), job(source, 4, 3));
+        state.queue.close();
+        drop(state);
+        shared.wake.notify_all();
+        thread.join().expect("the thread");
     }
 
     #[test]
