@@ -935,7 +935,7 @@ pub(crate) mod tests {
         model.apply(report(ram_tag, answer(Layer::Ram, pairs.clone())));
         assert_eq!(
             model.status,
-            "Checking what the receiver kept: acknowledged by the receiver"
+            "Reading the settings: acknowledged by the receiver"
         );
         assert!(model.config.has_ram_read());
         assert!(

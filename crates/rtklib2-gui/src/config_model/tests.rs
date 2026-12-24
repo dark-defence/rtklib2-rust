@@ -1355,7 +1355,7 @@ fn the_delete_notes_and_follow_ups_after_every_end() {
             ack(AckOutcome::Acked),
             true,
             format!(
-                "Deleted the settings kept by the backup battery. The factory values act after a restart.{CLAUSE}"
+                "Deleted the settings kept by the backup battery. The change acts after a restart.{CLAUSE}"
             ),
             true,
         ),
@@ -1401,7 +1401,7 @@ fn the_delete_dialog_names_the_settings() {
     assert_eq!(dialog.ok, "Delete 49 settings");
     assert_eq!(
         dialog.intro.as_deref(),
-        Some("These settings get their factory value at the next restart:")
+        Some("Values after the next restart:")
     );
     assert_eq!(dialog.rows.len(), 49);
     assert_eq!(
@@ -2136,6 +2136,27 @@ fn with_backup_battery_writes_ram_and_bbr() {
     assert_eq!(model.note(), "Writing 1 setting (with backup battery)");
 }
 
+// The words of a read-back that has no value.
+#[test]
+fn a_value_that_is_in_no_stored_layer_says_so() {
+    let status = |layer| ItemStatus {
+        state: ItemState::Differs { layer, read: None },
+        uncertain: false,
+        readback_failed: false,
+        answer_note: None,
+    };
+    assert_eq!(
+        status(Layer::Ram).text(&keys::RATE_MEAS),
+        "The receiver kept nothing stored."
+    );
+    for layer in [Layer::Bbr, Layer::Flash] {
+        assert_eq!(
+            status(layer).text(&keys::RATE_MEAS),
+            "The receiver stored nothing for after power off."
+        );
+    }
+}
+
 // The words of a read-back that differs, for RAM and for a stored layer.
 #[test]
 fn a_value_that_was_kept_says_where() {
@@ -2486,6 +2507,53 @@ fn an_empty_memory_cannot_be_ticked() {
     );
 }
 
+#[test]
+fn a_key_that_another_memory_holds_keeps_that_value() {
+    let moving = |value| vec![(keys::NAVSPG_DYNMODEL.id, raw(&keys::NAVSPG_DYNMODEL, value))];
+    let (mut model, _) = loaded_with(|layer| match layer {
+        Layer::Ram => ram_fixture(),
+        Layer::Bbr => moving(3),
+        Layer::Flash => moving(4),
+        _ => moving(0),
+    });
+    model.ask_defaults();
+    let row = |model: &ConfigModel| model.dialog().unwrap().rows[0].clone();
+    assert_eq!(row(&model), ["Kind of movement", "General use", "now Car"]);
+    model.set_defaults_layers(false, true);
+    let battery = "stays Walking: the backup battery holds it";
+    assert_eq!(row(&model), ["Kind of movement", battery, ""]);
+    model.set_defaults_layers(true, false);
+    let kept = "stays Car: the memory kept for good holds it";
+    assert_eq!(row(&model), ["Kind of movement", kept, ""]);
+}
+
+#[test]
+fn a_memory_that_cannot_be_read_and_stays_has_its_line() {
+    let battery = "The receiver does not show the values of its backup battery. An older value there would win after a restart.";
+    let good = "The receiver does not show the settings kept for good. A value there would act after a restart.";
+    for (unread, line) in [(Layer::Bbr, battery), (Layer::Flash, good)] {
+        let mut model = ConfigModel::new();
+        let mut tags = TagIssuer::default();
+        for (tag, request) in model.press_read(&mut tags) {
+            let Request::Read(read) = request else {
+                panic!("a poll");
+            };
+            let outcome = if read.layer == unread {
+                read_end(AckOutcome::Rejected)
+            } else {
+                answer(read.layer, lost_values(read.layer, true))
+            };
+            model.on_report(&mut tags, &report(tag, outcome, false));
+        }
+        model.ask_defaults();
+        let said = |model: &ConfigModel| model.dialog().unwrap().lines.iter().any(|l| l == line);
+        // The unread memory has its box off, the other one is ticked.
+        assert!(said(&model), "{line}");
+        model.set_defaults_layers(true, true);
+        assert!(!said(&model), "{line}");
+    }
+}
+
 // ---- keys that the receiver does not have ------------------------------------------
 
 /// A made-up receiver that refuses each poll with a key of `missing` (3.10.25) and
@@ -2613,4 +2681,72 @@ fn an_unknown_key_is_in_no_write_and_no_delete() {
         };
         assert_eq!(read.keys.len(), 62);
     }
+}
+
+#[test]
+fn a_new_read_ends_the_words_of_an_earlier_write() {
+    let dynmodel = keys::NAVSPG_DYNMODEL;
+    for (held, state) in [
+        (2, RowState::Nothing),
+        (4, RowState::Changed("Car".to_owned())),
+    ] {
+        let (mut model, mut tags, requests) = write_dynmodel(false, false);
+        let none = AckOutcome::NoAnswer;
+        let reads = answer_write(&mut model, &mut tags, requests[0].0, none, false);
+        let silent = report(reads[0].0, read_end(none), false);
+        model.on_report(&mut tags, &silent);
+        assert_eq!(
+            state_text(&model),
+            "No answer. Read again to see the value."
+        );
+        for (tag, request) in model.press_read(&mut tags) {
+            let Request::Read(read) = request else {
+                panic!("a poll");
+            };
+            let mut items = Vec::new();
+            if read.layer == Layer::Ram {
+                items = ram_fixture();
+                items.retain(|(id, _)| *id != dynmodel.id);
+                items.push((dynmodel.id, raw(&dynmodel, held)));
+            }
+            model.on_report(&mut tags, &report(tag, answer(read.layer, items), false));
+        }
+        assert_eq!(model.row_state(&dynmodel), state, "{held}");
+    }
+}
+
+#[test]
+fn a_field_that_is_typed_in_stays_beside_another_change() {
+    let (mut model, _) = loaded();
+    let rate = keys::RATE_MEAS.id;
+    model.set_number(rate, 0.2).unwrap();
+    model.set_only(true);
+    let angle = keys::NAVSPG_INFIL_MINELEV;
+    // The text of the value of now, as on the way to a longer number.
+    model.set_number_text(angle.id, "10").unwrap();
+    assert!(!model.is_changed(angle.id));
+    assert!(model.shows(entry(angle)));
+    // "Show" stays on while the field holds its text, also with no change left.
+    model.undo(rate);
+    model.end_empty_show();
+    assert!(model.only() && model.shows(entry(angle)));
+    model.leave_field(angle.id);
+    model.end_empty_show();
+    assert!(!model.only());
+}
+
+#[test]
+fn a_field_that_is_typed_in_stays_beside_the_lost_settings() {
+    let (mut model, _) = loaded_with(|layer| match layer {
+        Layer::Ram => ram_fixture(),
+        Layer::Flash => vec![(keys::RATE_MEAS.id, raw(&keys::RATE_MEAS, 200))],
+        _ => Vec::new(),
+    });
+    model.set_only(true);
+    let angle = keys::NAVSPG_INFIL_MINELEV;
+    model.set_number_text(angle.id, "10").unwrap();
+    assert!(model.bar().lost);
+    assert!(model.shows(entry(angle)));
+    model.leave_field(angle.id);
+    assert!(!model.shows(entry(angle)));
 }

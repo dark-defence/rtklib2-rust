@@ -31,7 +31,8 @@ Names of files that follow the program name are opened at the start, for example
 
 The program starts with two cards. **Look at files** has the button **Open files...**.
 **Use a receiver** has the port list, **Connect** and **Refresh**, the same as the left
-panel. The cards go away with a tab, with **Connect** or when a file is opened.
+panel. The cards go away with a tab, with **Connect** or when you open a file whose name
+does not end in `.ubx`.
 
 On Linux under Wayland the task bar shows a general icon in place of the one of the
 program: the program cannot set it there.
@@ -245,9 +246,11 @@ no data is not made, and an old file of that name then stays. The recording stay
 While the files are made, the program stays usable, and the other buttons **Make
 RINEX...** are grey. The work writes files that end in `.part-` and a number, and gives
 them their names when all of them are complete. **Cancel**, an error and the end of the
-program remove the part files and leave the old files as they are. A part file can stay
-after a crash; you can delete it. At the end the window lists the files with their counts
-and the first and last time of the observations.
+program remove the part files and leave the old files as they are. One case is different:
+when a complete file cannot get its name, files before it in the list can be new already,
+and the window names them. A part file can stay after a crash; you can delete it. At the
+end the window lists the files with their counts and the first and last time of the
+observations.
 
 The files are those of this command, run in the folder of the recording (with `-v 2.11`
 for that version):
@@ -614,8 +617,8 @@ change to another receiver. **Cancel** keeps your choice. The program asks for a
 confirmation before it writes for good and before it changes the receiver type, also
 until power off.
 
-**Keep for good...** beside the line of the lost settings writes their values of now to
-RAM, BBR and Flash, after a dialog that lists them. The same button in the details of a
+**Keep for good...** beside the line of the lost settings writes their values of now as
+**For good** does, after a dialog that lists them. The same button in the details of a
 setting does this for one setting. The messages to this computer are not part of it: the
 program switches them on at each Connect. On a base, a list that holds the receiver type
 or another setting of its card also takes the point or the survey that the card shows, so
@@ -629,9 +632,8 @@ read, its box is off, and switching it on deletes all settings of the view there
 setting that a memory with its box off also holds keeps that value, and its line says so.
 The stored base point stays in the receiver, unless you switch on **Delete the stored base
 point too**; that box is off each time the dialog opens. Deleted settings cannot be brought
-back. The factory values act after a restart.
-If the receiver gives no data after **Restart**, also after
-a new connection, take its USB cable out and put it back.
+back. The change acts after a restart. If the receiver gives no data after **Restart**,
+also after a new connection, take its USB cable out and put it back.
 
 In the ready programs of 0.1.0 and 0.1.1, this view shows the layer values of four rows
 below wrong headers: `CFG-RATE-MEAS`, `CFG-RATE-NAV`, `CFG-NAVSPG-INFIL_MINELEV` and

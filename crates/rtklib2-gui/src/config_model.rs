@@ -153,6 +153,9 @@ impl ItemStatus {
                 "The receiver refused this.".to_owned()
             }
             ItemState::Rejected => "The receiver refused this. Nothing was written.".to_owned(),
+            ItemState::Differs { layer, read } if read.is_none() && *layer != Layer::Ram => {
+                "The receiver stored nothing for after power off.".to_owned()
+            }
             ItemState::Differs { layer, read } => {
                 let read = read.map_or_else(
                     || NOT_SET_TEXT.to_owned(),
@@ -372,7 +375,7 @@ fn keep_of(also_bbr: bool, also_flash: bool) -> Keep {
 /// An open dialog. Only `confirm_ok` turns it into requests.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Confirm {
-    /// A write that includes Flash: the exact list.
+    /// A write that asks first: the exact list.
     Write {
         /// Also BBR.
         also_bbr: bool,
@@ -490,6 +493,10 @@ impl ConfigModel {
     pub(crate) fn press_read(&mut self, tags: &mut TagIssuer) -> Vec<(Tag, Request)> {
         self.auto_read_done = true;
         self.last_write = None;
+        // The read shows what became of an earlier write; an open write keeps its state.
+        if !self.busy() {
+            self.item_job.clear();
+        }
         self.unknown.clear();
         self.reread = [false; 4];
         let mut requests = Vec::new();
@@ -605,7 +612,11 @@ impl ConfigModel {
             } => {
                 follow_up = self.on_read(tags, layer, &asked, purpose, report);
                 follow_up.extend(self.reread_refused(tags));
-                "Checking what the receiver kept".to_owned()
+                match purpose {
+                    ReadPurpose::Column => "Reading the settings",
+                    ReadPurpose::ReadBack(_) => "Checking what the receiver kept",
+                }
+                .to_owned()
             }
             Job::Write(index) => {
                 follow_up = self.on_write_report(tags, index, report);
@@ -834,7 +845,7 @@ impl ConfigModel {
         let kept = config_text::kept_text(layer);
         match &report.outcome {
             RequestOutcome::Ack(AckOutcome::Acked) => {
-                self.note = format!("Deleted {kept}. The factory values act after a restart.");
+                self.note = format!("Deleted {kept}. The change acts after a restart.");
                 if report.uncertain {
                     self.note.push_str(UNCERTAIN_CLAUSE);
                 }
@@ -1243,10 +1254,10 @@ impl ConfigModel {
     }
 
     /// USER ACTION: the button Write changes. Builds the VALSET requests for RAM and the
-    /// chosen BBR when Flash is not chosen. With Flash chosen it builds nothing and opens
-    /// the confirm dialog; [`ConfigModel::confirm_ok`] builds the requests. The choice
-    /// of "Keep" stays until a write goes out; layers set one by one are off again after
-    /// the button.
+    /// chosen BBR when no question is needed. With Flash chosen, or with a change of the
+    /// receiver type, it builds nothing and opens the confirm dialog;
+    /// [`ConfigModel::confirm_ok`] builds the requests. The choice of "Keep" stays until
+    /// a write goes out; layers set one by one are off again after the button.
     pub(crate) fn press_write(&mut self, tags: &mut TagIssuer) -> Vec<(Tag, Request)> {
         let kept = self.keep;
         let (also_bbr, also_flash) = match kept {
@@ -1406,7 +1417,7 @@ impl ConfigModel {
     }
 
     /// USER ACTION: the OK of the open dialog. This builds the requests that the dialog
-    /// names: the Flash write, one delete for each chosen layer, or the reset.
+    /// names: the write, one delete for each chosen layer, or the reset.
     pub(crate) fn confirm_ok(&mut self, tags: &mut TagIssuer) -> Vec<(Tag, Request)> {
         if !self.confirm_ready() {
             return Vec::new();

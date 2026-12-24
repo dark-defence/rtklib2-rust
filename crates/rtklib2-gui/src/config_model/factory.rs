@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use rtklib2_formats::ubx::cfg::{KeyId, Layer, RawValue, keys};
 
-use super::screen::Dialog;
+use super::screen::{Dialog, bbr_wins_line};
 use super::{Column, ConfigModel, Confirm, NOT_SET_TEXT, POLL_REJECTED_TEXT, fields_of, info_of};
 use crate::config_text;
 
@@ -43,6 +43,10 @@ pub(crate) fn factory_keys(
         .filter(|id| base_point || !BASE_POINT_KEYS.contains(id))
         .collect()
 }
+
+/// Said when the settings kept for good cannot be read and stay.
+const FLASH_HIDDEN_LINE: &str = "The receiver does not show the settings kept for good. A value \
+    there would act after a restart.";
 
 /// What the dialog would delete, fixed when it opens. The lists hold the keys of the
 /// base point too; [`FactoryLists::keys`] leaves them out.
@@ -210,8 +214,7 @@ impl ConfigModel {
             dialog.lines.push(line.to_owned());
             return dialog;
         }
-        dialog.intro =
-            Some("These settings get their factory value at the next restart:".to_owned());
+        dialog.intro = Some("Values after the next restart:".to_owned());
         dialog.rows = ids
             .iter()
             .filter(|id| !BASE_POINT_KEYS.contains(id))
@@ -249,6 +252,13 @@ impl ConfigModel {
             line = format!("The stored base point stays in the receiver. {line}");
         }
         dialog.lines.push(line);
+        // A memory that cannot be read gets no row that could say what it holds.
+        if flash && !bbr && !lists.bbr_read {
+            dialog.lines.push(bbr_wins_line());
+        }
+        if bbr && !flash && !lists.flash_read {
+            dialog.lines.push(FLASH_HIDDEN_LINE.to_owned());
+        }
         let count = fields_of(ids.into_iter());
         dialog.ok = format!("Delete {}", config_text::settings_text(count));
         dialog

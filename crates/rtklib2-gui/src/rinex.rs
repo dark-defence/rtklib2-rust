@@ -6,7 +6,8 @@
 //!
 //! The work writes into part files (`<final name>.part-<process id>`) beside the final
 //! names and puts them in place only when all of them are complete. Every other way out
-//! removes the part files, so an old file stays as it is. A part file of a program that
+//! removes the part files, and the old files stay as they are. Only a rename that fails
+//! leaves the files before it new; its text names them. A part file of a program that
 //! crashed stays in the folder. Another program can change the folder between the last
 //! look at the final names and the rename.
 //!
@@ -443,7 +444,7 @@ enum Cause<'a> {
 }
 
 /// The failure for the user. `names` are the final names of the files.
-fn failure(cause: Cause<'_>, note: Option<&Note>, names: &[String; 9]) -> Failure {
+fn failure(cause: Cause<'_>, note: Option<&Note>, names: &[String; RINEX_FILES.len()]) -> Failure {
     let name = |file: usize| names.get(file).map_or("", String::as_str);
     let unreadable = match note {
         Some(Note::Cancelled) => return Failure::Cancelled,

@@ -167,15 +167,22 @@ impl Screen {
 
     /// A click in the middle of the text `wanted`.
     pub(super) fn click(&self, model: &mut ConfigModel, wanted: &str) -> Drawn {
-        let drawn = self.settle(model);
-        let rect = drawn.rect_of(wanted);
-        let place = rect.unwrap_or_else(|| panic!("no text {wanted}")).center();
-        self.click_at(model, place);
+        self.press(model, wanted);
         self.settle(model)
     }
 
-    fn click_at(&self, model: &mut ConfigModel, place: egui::Pos2) {
+    /// [`Screen::click_at`] in the middle of the text `wanted`.
+    fn press(&self, model: &mut ConfigModel, wanted: &str) -> Option<ConfigButton> {
+        let drawn = self.settle(model);
+        let rect = drawn.rect_of(wanted);
+        let place = rect.unwrap_or_else(|| panic!("no text {wanted}")).center();
+        self.click_at(model, place)
+    }
+
+    /// A click at `place`. Returns the button of the frame of the release.
+    fn click_at(&self, model: &mut ConfigModel, place: egui::Pos2) -> Option<ConfigButton> {
         self.frame(model, vec![egui::Event::PointerMoved(place)]);
+        let mut button = None;
         for pressed in [true, false] {
             let click = egui::Event::PointerButton {
                 pos: place,
@@ -183,9 +190,10 @@ impl Screen {
                 pressed,
                 modifiers: egui::Modifiers::NONE,
             };
-            self.frame(model, vec![click]);
+            button = self.frame(model, vec![click]).button;
         }
         self.frame(model, vec![egui::Event::PointerGone]);
+        button
     }
 
     fn key(&self, model: &mut ConfigModel, key: egui::Key) -> Drawn {
@@ -323,6 +331,7 @@ fn a_changed_value_shows_what_it_was_and_the_bar_counts_it() {
         assert!(drawn.has(text), "{text}");
     }
     assert!(drawn.has("Until power off"));
+    assert_eq!(screen.press(&mut model, "Write"), Some(ConfigButton::Write));
     let drawn = screen.click(&mut model, "Undo");
     assert!(model.changes().is_empty());
     assert!(!drawn.has("Changed, was"));
@@ -354,8 +363,7 @@ fn a_wrong_value_shows_its_error_and_write_is_off() {
     ] {
         assert!(drawn.has(text), "{text}");
     }
-    let drawn = screen.click(&mut model, "Write");
-    assert_eq!(drawn.button, None);
+    assert_eq!(screen.press(&mut model, "Write"), None);
     assert!(model.confirm().is_none());
 }
 
@@ -638,7 +646,7 @@ fn a_two_receiver_dialog_names_the_receiver() {
 
 /// The contrast of two colours, WCAG 2.1, "contrast ratio": (L1 + 0.05) / (L2 + 0.05)
 /// with the relative luminance L of the same document, L1 the lighter one.
-fn contrast(one: egui::Color32, other: egui::Color32) -> f32 {
+pub(crate) fn contrast(one: egui::Color32, other: egui::Color32) -> f32 {
     let luminance = |color: egui::Color32| {
         let linear = |value: u8| {
             let value = f32::from(value) / 255.0;
@@ -837,7 +845,10 @@ fn keep_for_good_in_the_bar_asks_and_writes_at_the_ok() {
         assert!(drawn.has(text), "{text}");
     }
     assert_eq!(drawn.focused_name(), Some("Cancel"));
-    assert_eq!(drawn.button, None);
+    assert_eq!(
+        screen.press(&mut model, "Keep 2 settings"),
+        Some(ConfigButton::ConfirmOk)
+    );
     assert!(!model.busy());
 }
 
@@ -871,7 +882,7 @@ fn the_factory_dialog_shows_its_boxes_and_counts() {
     for text in [
         flash,
         "Delete the settings kept by the backup battery: nothing stored",
-        "These settings get their factory value at the next restart:",
+        "Values after the next restart:",
         "now 1 per second",
         "The stored base point stays in the receiver. Deleted settings cannot be brought back.",
         "Delete 2 settings",
@@ -1034,4 +1045,17 @@ fn the_bottom_bar_with_its_longest_words_fits_800_by_500() {
             assert_bar_fits(&screen.settle(&mut model), &parts, &case);
         }
     }
+}
+
+#[test]
+fn read_again_is_off_while_a_request_is_open() {
+    let screen = Screen::new(SCREEN);
+    let (mut model, mut tags) = read_model();
+    assert_eq!(
+        screen.press(&mut model, "Read again"),
+        Some(ConfigButton::Read)
+    );
+    model.press_read(&mut tags);
+    assert!(model.busy());
+    assert_eq!(screen.press(&mut model, "Read again"), None);
 }

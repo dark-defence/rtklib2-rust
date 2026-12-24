@@ -17,7 +17,7 @@ mod search;
 mod switch;
 
 #[cfg(all(test, debug_assertions))]
-mod tests;
+pub(crate) mod tests;
 
 /// The buttons whose action needs tags and builds requests.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -215,7 +215,7 @@ pub(crate) fn show_for(
         ui.label(quiet_text(ui, model.note()));
     }
     if model.restart_hint() {
-        ui.label("To get the factory values, use Restart and reset.");
+        ui.label("To make the change act, use Restart and reset.");
     }
     if let Some(clause) = model.column_note(Layer::Ram) {
         ui.label(quiet_text(ui, format!("Values{clause}")));
@@ -272,7 +272,7 @@ fn top_line(
             menu_arrow(ui, &button);
         });
         if ui
-            .add_enabled(connected, egui::Button::new("Read again"))
+            .add_enabled(connected && !model.busy(), egui::Button::new("Read again"))
             .clicked()
         {
             *pressed = Some(ConfigButton::Read);

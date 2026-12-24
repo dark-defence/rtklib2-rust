@@ -2870,8 +2870,8 @@ impl Picture {
             .collect()
     }
 
-    /// The count of lines; without tracks and far net these are the lines of the grid.
-    /// The lines of the picture. A filled shape, as the arrow of a list, is closed.
+    /// The count of lines; without tracks and far net these are the lines of the grid. A
+    /// filled shape, as the arrow of a list, is closed and does not count.
     fn lines(&self) -> usize {
         let paths = |shape: &&egui::Shape| matches!(shape, egui::Shape::Path(p) if !p.closed);
         self.shapes.iter().filter(paths).count()

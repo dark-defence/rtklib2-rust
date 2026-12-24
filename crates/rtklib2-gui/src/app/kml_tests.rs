@@ -106,6 +106,11 @@ pub(super) fn add(app: &mut App, case: &str, files: &[(&str, String)]) {
 
 /// The shapes of one frame of the window, in their order.
 pub(super) fn shapes(app: &mut App) -> Vec<Shape> {
+    shapes_in(app, SCREEN)
+}
+
+/// The shapes of one frame in a window of `size` points, in their order.
+pub(super) fn shapes_in(app: &mut App, size: egui::Vec2) -> Vec<Shape> {
     fn walk(shape: Shape, out: &mut Vec<Shape>) {
         match shape {
             Shape::Vec(shapes) => shapes.into_iter().for_each(|one| walk(one, out)),
@@ -114,7 +119,7 @@ pub(super) fn shapes(app: &mut App) -> Vec<Shape> {
     }
     let ctx = app.ctx.clone();
     let input = egui::RawInput {
-        screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, SCREEN)),
+        screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, size)),
         ..egui::RawInput::default()
     };
     let mut output = ctx.run_ui(input, |ui| app.draw(ui));

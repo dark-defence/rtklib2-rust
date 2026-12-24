@@ -847,7 +847,7 @@ fn number_with_unit(key: &KeyInfo, raw: RawValue) -> String {
     }
 }
 
-/// The names of the two ways to start the receiver again and keep the port open, and of
+/// The names of the three ways to start the receiver again and keep the port open, and of
 /// the restart, with their help lines, in the order of the menu.
 pub(crate) const RESET_MENU: [(ResetKind, &str, &str); 4] = [
     (

@@ -12,6 +12,11 @@ use crate::session::ResetKind;
 pub(crate) const BBR_UNREADABLE_TEXT: &str =
     "The receiver does not show the values of its backup battery.";
 
+/// Said when the backup battery cannot be read and is left as it is.
+pub(super) fn bbr_wins_line() -> String {
+    format!("{BBR_UNREADABLE_TEXT} An older value there would win after a restart.")
+}
+
 /// The place of `query` in `text`, without regard to case. The texts of the view and
 /// the u-blox names are ASCII.
 pub(crate) fn hit(text: &str, query: &str) -> Option<std::ops::Range<usize>> {
@@ -409,10 +414,11 @@ impl ConfigModel {
         self.only || !self.search.trim().is_empty()
     }
 
-    /// "Show" ends when the bar has nothing that it could show.
+    /// "Show" ends when the bar has nothing that it could show and no field holds a
+    /// text.
     pub(crate) fn end_empty_show(&mut self) {
         let bar = self.bar();
-        self.only &= bar.edits || bar.lost;
+        self.only &= bar.edits || bar.lost || !self.drafts.is_empty();
     }
 
     /// True when the view shows the setting: the search is in its name, its help
@@ -424,7 +430,9 @@ impl ConfigModel {
                 .iter()
                 .any(|text| hit(text, query).is_some());
         let id = entry.key.id;
+        // A field with a text stays while the user types, also at the value of now.
         let listed = !self.only
+            || self.drafts.contains_key(&id)
             || if self.bar().edits {
                 self.is_changed(id) || self.refused(id).is_some() && self.is_editable(id)
             } else {
@@ -502,9 +510,7 @@ impl ConfigModel {
 
     /// The line of a write for good that leaves the backup battery out.
     fn without_bbr_line(&self) -> Option<String> {
-        self.confirm_without_bbr.then(|| {
-            format!("{BBR_UNREADABLE_TEXT} An older value there would win after a restart.")
-        })
+        self.confirm_without_bbr.then(bbr_wins_line)
     }
 
     /// True once after a dialog was opened.
