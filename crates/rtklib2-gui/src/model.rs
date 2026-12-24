@@ -15,6 +15,7 @@ use crate::live_spp::{NewPair, SppModel, SppRun};
 use crate::message::{Decoded, LiveData, MessageCounts};
 use crate::position::{Calculation, States, processed_state, raw_state};
 use crate::receivers::ReceiverId;
+use crate::satellites::Satellites;
 use crate::session::{
     Event, MessageSet, Request, RequestOutcome, RequestReport, StreamStats, Tag, TagIssuer,
     UNCERTAIN_CLAUSE,
@@ -63,6 +64,8 @@ pub(crate) struct Model {
     pub(crate) tracks: TrackStore,
     /// The live rtklib2 SPP solution and its pairs with NAV-PVT.
     pub(crate) spp: SppModel,
+    /// The broadcast records of the session, for the places of the satellites.
+    pub(crate) satellites: Satellites,
     /// When the connection ended; `None` while it lives or before the first one.
     ended_at: Option<Instant>,
     /// The tags of this connection.
@@ -98,6 +101,7 @@ impl Model {
             history: History::default(),
             tracks: TrackStore::default(),
             spp: SppModel::new(),
+            satellites: Satellites::new(),
             ended_at: None,
             tags: TagIssuer::default(),
             purposes: HashMap::new(),
@@ -302,7 +306,11 @@ impl Model {
             Event::Report(report) => self.on_report(&report),
             // The SPP path makes no status text: no position and no difference
             // ever goes into `status`.
-            Event::Spp(update) => {
+            Event::Spp(mut update) => {
+                // Records are what the receiver sent: they count for every run.
+                if let Some(records) = update.records.take() {
+                    self.satellites.on_records(*records.0);
+                }
                 // The same rule as `SppModel::on_update`: only the current run, and
                 // nothing after its stop.
                 if self.spp.run() == Some(update.run) && self.spp.stopped().is_none() {

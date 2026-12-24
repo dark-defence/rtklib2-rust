@@ -258,10 +258,12 @@ mod tests {
     use rtklib2_formats::ubx::cfg::{AckOutcome, ValGetResult};
 
     use super::*;
-    use crate::live_spp::SppRun;
     use crate::live_spp::tests::{ecef, pvt, solved, update};
+    use crate::live_spp::{RecordsCopy, SppRun};
     use crate::message::Decoded;
     use crate::model::tests::{hp, track_lengths, ver_decoded};
+    use crate::satellites::tests::{at_clock, day_records};
+    use crate::satellites::{Entry, SatelliteKey};
     use crate::session::{RequestOutcome, RequestReport, TagIssuer};
     use crate::track::{SolutionKind, TrackOrigin, TrackPoint};
 
@@ -295,20 +297,41 @@ mod tests {
         (commands, events)
     }
 
-    /// NAV-PVT, NAV-HPPOSLLH, a solution of rtklib2 and MON-VER of one epoch.
+    /// NAV-PVT, NAV-HPPOSLLH, a solution of rtklib2 with broadcast records, and MON-VER
+    /// of one epoch.
     fn epoch(at: Instant) -> Vec<Event> {
         let fix = pvt(1000, true, Some(0.0));
-        let solution = solved(1.0, ecef(1e-5, 0.0, 10.0));
+        let mut computed = update(1, vec![solved(1.0, ecef(1e-5, 0.0, 10.0))], at);
+        computed.records = Some(RecordsCopy(Box::new(day_records())));
         vec![
             Event::Message(Decoded::NavPvt(Box::new(fix)), at),
             Event::Message(Decoded::NavHpPosLlh(hp(1000, 0.0)), at),
-            Event::Spp(update(1, vec![solution], at)),
+            Event::Spp(computed),
             Event::Message(ver_decoded(), at),
         ]
     }
 
-    /// Messages, epochs, differences, tracks and whether the version came.
-    fn data(one: &Receiver, now: Instant) -> (u64, usize, usize, usize, bool) {
+    /// Whether the records of `one` give Galileo satellite 23 a place in the first hour
+    /// of the stored day.
+    fn has_records(one: &Receiver) -> bool {
+        let key = SatelliteKey {
+            gnss_id: 2,
+            sv_id: 23,
+        };
+        let satellite = Entry {
+            key,
+            satellite: rtklib2_formats::ubx::ids::satellite(key.gnss_id, key.sv_id),
+            cno_dbhz: 40,
+            used: true,
+            angles: None,
+        };
+        let time = Some(at_clock(0, 30, 0.0));
+        one.model.satellites.place(&satellite, None, time).is_some()
+    }
+
+    /// Messages, epochs, differences, tracks, whether the version came and whether
+    /// there are records.
+    fn data(one: &Receiver, now: Instant) -> (u64, usize, usize, usize, bool, bool) {
         let model = &one.model;
         (
             model.counts.total(),
@@ -316,6 +339,7 @@ mod tests {
             model.history.differences(now).count(),
             model.tracks.tracks().len(),
             model.mon_ver.is_some(),
+            has_records(one),
         )
     }
 
@@ -324,14 +348,20 @@ mod tests {
         let now = Instant::now();
         let (mut receivers, a, b) = two();
         let mut alone = Receivers::new();
-        for one in [entry(&mut receivers, a), alone.selected_mut()] {
+        let _ends = [entry(&mut receivers, a), alone.selected_mut()].map(|one| {
+            let ends = connect(one);
             one.model.start_spp(SppRun::test(1));
-            one.take(epoch(now), false, DeviceOptions::default());
-        }
+            for event in epoch(now) {
+                ends.1.send(event).expect("room");
+            }
+            ends
+        });
+        receivers.poll(DeviceOptions::default(), now);
+        alone.poll(DeviceOptions::default(), now);
         let one = data(alone.selected(), now);
-        assert_eq!(one, (3, 1, 1, 2, true), "r1 one receiver");
+        assert_eq!(one, (3, 1, 1, 2, true, true), "r1 one receiver");
         assert_eq!(data(entry(&mut receivers, a), now), one, "r1 A");
-        let none = (0, 0, 0, 0, false);
+        let none = (0, 0, 0, 0, false, false);
         assert_eq!(data(entry(&mut receivers, b), now), none, "r1 B");
         let of_a = [(TrackOrigin::Raw(a), 1), (TrackOrigin::Processed(a), 1)];
         assert_eq!(track_lengths(&entry(&mut receivers, a).model), of_a, "r1");
