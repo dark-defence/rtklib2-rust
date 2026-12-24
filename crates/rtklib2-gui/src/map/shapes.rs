@@ -452,7 +452,7 @@ pub(crate) struct Drawing {
     /// The lines and areas that are too much for the view: a small dot stands for one
     /// that is left out, and an area whose fill is too much keeps its outline.
     pub(crate) missing: usize,
-    /// The first names of the places that are dots, in the order of the sets.
+    /// Up to 200 names of the places that are dots, from the top one down.
     pub(crate) names: Vec<Name>,
 }
 
@@ -491,8 +491,8 @@ struct Dot<'a> {
     name: Option<&'a Arc<str>>,
 }
 
-/// The dots of a view: the first one of each cell and colour, in the order in which they
-/// come. While there are over [`DOTS_MAX`], a cell is doubled, up to the largest one.
+/// The dots of a view: the first one of each cell and colour. They come from the top
+/// one down, so the one that lies on top stays. While there are over [`DOTS_MAX`], a cell is doubled, up to the largest one.
 /// Then a cell has one dot for all colours, so the number of dots ends at the limit
 /// whatever the file says.
 struct Cells<'a> {
@@ -583,17 +583,18 @@ struct DotLook {
 }
 
 /// Adds the dots to `out`: circles, or one mesh of squares for many. All edges lie
-/// under all dots.
+/// under all dots, and the first dot of `dots` is painted last.
 fn push_dots(out: &mut Vec<Shape>, dots: &[Dot<'_>], look: DotLook) {
     if dots.len() <= DOT_CIRCLES_MAX {
         if let Some((radius, _, colour)) = look.edge {
             out.extend(
                 dots.iter()
+                    .rev()
                     .map(|d| Shape::circle_filled(d.at, radius, colour)),
             );
         }
         let circle = |d: &Dot| Shape::circle_filled(d.at, look.radius, d.colour);
-        out.extend(dots.iter().map(circle));
+        out.extend(dots.iter().rev().map(circle));
         return;
     }
     let mut mesh = Mesh::default();
@@ -601,9 +602,11 @@ fn push_dots(out: &mut Vec<Shape>, dots: &[Dot<'_>], look: DotLook) {
         mesh.add_colored_rect(Rect::from_center_size(dot.at, Vec2::splat(side)), colour);
     };
     if let Some((_, side, colour)) = look.edge {
-        dots.iter().for_each(|d| square(d, side, colour));
+        dots.iter().rev().for_each(|d| square(d, side, colour));
     }
-    dots.iter().for_each(|d| square(d, look.square, d.colour));
+    dots.iter()
+        .rev()
+        .for_each(|d| square(d, look.square, d.colour));
     out.push(Shape::mesh(mesh));
 }
 
@@ -726,8 +729,8 @@ struct Large<'a> {
     areas: Vec<(&'a Item, f64)>,
 }
 
-/// Sorts the shapes that may show: places and small shapes go to their dots, the others
-/// are given back.
+/// Sorts the shapes that may show, from the top one down: places and small shapes go to
+/// their dots, the others are given back.
 fn sort_out<'a>(
     projection: &Projection,
     wanted: &[Wanted<'a>],
@@ -738,7 +741,8 @@ fn sort_out<'a>(
     let mut large = Large::default();
     let items = wanted
         .iter()
-        .flat_map(|w| w.shapes.items.iter().map(|item| (item, w.named)));
+        .rev()
+        .flat_map(|w| w.shapes.items.iter().rev().map(|item| (item, w.named)));
     for (item, named) in items {
         // A dot reaches into the view from a place that is just beside it.
         let reach = match item.form {
@@ -783,8 +787,12 @@ fn sort_out<'a>(
     large
 }
 
-/// The egui shapes of the sets of `wanted`, the first set lowest. All edge lines lie
-/// under all lines, so lines that cross stay clean.
+/// The egui shapes of the sets of `wanted`, the first set lowest and in a set later
+/// shapes over earlier ones. All edge lines lie under all lines, so lines that cross
+/// stay clean.
+///
+/// What lies on top wins: the dot of a cell, the names, the [`Budget`] of the fills and
+/// the limits of lines and areas are given out from the top down.
 ///
 /// The cost of the view and what it draws are bounded: a shape that can not be seen is
 /// skipped, one under 3 points is a small dot, there are at most 20,000 points of lines,
@@ -809,7 +817,7 @@ pub(crate) fn draw<'a>(
         }
         _ => (0, None),
     });
-    for area in areas.into_iter().flatten() {
+    for area in areas.into_iter().flatten().rev() {
         drawing.missing += usize::from(area.unfilled);
         drawing.areas.extend(area.shapes);
     }
@@ -821,7 +829,7 @@ pub(crate) fn draw<'a>(
         (parts.iter().map(Vec::len).sum(), (item.look, parts))
     });
     let mut over = Vec::new();
-    for (look, parts) in lines {
+    for (look, parts) in lines.into_iter().rev() {
         for points in parts {
             let edge = Stroke::new(look.width + EDGE_WIDER_PT, colours.edge);
             drawing.lines.push(Shape::line(points.clone(), edge));
@@ -830,7 +838,8 @@ pub(crate) fn draw<'a>(
         }
     }
     drawing.lines.extend(over);
-    for item in areas_left.into_iter().chain(lines_left) {
+    // Lines lie over areas, so they come first here.
+    for item in lines_left.into_iter().chain(areas_left) {
         let mark = mark_colour(item.look, colours);
         small.add_at(projection, ground_under(&item.ball), mark, None);
         drawing.missing += 1;

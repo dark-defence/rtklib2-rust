@@ -526,7 +526,7 @@ fn squares(mesh: &Mesh) -> Vec<(Pos2, Color32)> {
 }
 
 // 86,400 places along 900 points of the equator, green but for one near the middle of
-// the file, which shares its cell with green places before it in the file.
+// the file, which shares its cell with green places over it, later in the file.
 #[test]
 fn one_dot_of_another_colour_is_not_lost() {
     let style =
@@ -616,7 +616,10 @@ fn dots_of_over_20000_colours_on_one_spot_are_one_dot() {
     let drawing = drawn(&near(), &placed(20_000, middle, style));
     assert_eq!(meshes(&drawing.dots)[0].vertices.len(), 20_000 * 8);
     let drawing = drawn(&near(), &placed(20_001, middle, style));
-    assert_eq!(circles(&drawing.dots).len(), 2);
+    let dots = circles(&drawing.dots);
+    assert_eq!(dots.len(), 2);
+    // The last place has the colour ff004e21: red 0x21, green 0x4e.
+    assert_eq!(dots[1].2, Color32::from_rgb(0x21, 0x4e, 0x00));
 }
 
 // 20,001 places of 167 columns and 120 rows. A view of 1,000 by 620 points with its
@@ -740,8 +743,8 @@ fn areas_past_the_limit_are_small_dots_and_the_others_keep_their_corners() {
 }
 
 // A star of 2,001 points drawn in one line crosses itself millions of times, more than
-// the fill takes on. Its outline is drawn though the file switches it off, and the
-// square after it is filled.
+// the fill takes on. It lies over a square, so it takes from the budget first. Its
+// outline is drawn though the file switches it off, and the square is filled.
 #[test]
 fn a_tangled_area_keeps_its_outline_and_the_next_one_is_filled() {
     let projection = view([0.0, 0.0], 2_000.0);
@@ -759,8 +762,8 @@ fn a_tangled_area_keeps_its_outline_and_the_next_one_is_filled() {
     let no_outline = "<Style><PolyStyle><outline>0</outline></PolyStyle></Style>";
     let body = format!(
         "{}{}",
-        placemark(&format!("{no_outline}{}", polygon(&star, &[]))),
         placemark(&polygon(&square, &[])),
+        placemark(&format!("{no_outline}{}", polygon(&star, &[]))),
     );
     let drawing = drawn(&projection, &prepared(&body));
     assert_eq!(drawing.missing, 1);
@@ -769,7 +772,7 @@ fn a_tangled_area_keeps_its_outline_and_the_next_one_is_filled() {
     assert_eq!(covering(&meshes, Pos2::new(41.0, 33.0)), 1);
     let outlines = paths(&drawing.areas);
     assert_eq!(outlines.len(), 2);
-    assert!(outlines[0].0.len() > 2_000, "{}", outlines[0].0.len());
+    assert!(outlines[1].0.len() > 2_000, "{}", outlines[1].0.len());
 }
 
 /// `count` places, each with its number as name, in rows of 30.
@@ -784,16 +787,27 @@ fn named_places(count: u32) -> Prepared {
     prepared(&body)
 }
 
+// The last place of the file lies on top. A place 3 points beside the view has a dot
+// that reaches into it, and no name.
 #[test]
-fn the_first_200_places_of_the_file_have_names() {
+fn the_top_200_places_have_names() {
     let projection = near();
     let prepared = named_places(300);
     let drawing = drawn(&projection, &prepared);
     let names: Vec<_> = drawing.names.iter().map(|n| n.text.to_string()).collect();
-    let expected: Vec<_> = (0..200).map(|i| i.to_string()).collect();
+    let expected: Vec<_> = (100..300).rev().map(|i| i.to_string()).collect();
     assert_eq!(names, expected);
     let dots = circles(&drawing.dots);
-    assert_eq!(drawing.names[0].at, dots[300].0);
+    assert_eq!(Some(drawing.names[0].at), dots.last().map(|d| d.0));
+    let beside = ground(&projection, [0.0, 310.0]);
+    // 3 points are 60 m, west of the first point of the view.
+    let beside = [beside[0] - 60.0 / 111_319.49, beside[1]];
+    let body = placemark(&format!("<name>out</name>{}", point(beside)));
+    let outside = drawn(&projection, &self::prepared(&body));
+    let dots = circles(&outside.dots);
+    assert_eq!(dots.len(), 2);
+    assert_at(dots[0].0, [-3.0, 310.0]);
+    assert!(outside.names.is_empty());
     let wanted = [Wanted {
         shapes: &prepared.groups[0].places,
         named: false,
@@ -871,4 +885,25 @@ fn edges_lie_under_lines_and_under_dots() {
     assert_eq!(widths, [3.5, 3.5, 1.5, 1.5]);
     let radii: Vec<_> = circles(&drawing.dots).iter().map(|c| c.1).collect();
     assert_eq!(radii, [5.0, 5.0, 3.6, 3.6]);
+}
+
+// Two folders with a place on one spot: the second set lies on top.
+#[test]
+fn of_two_dots_on_one_spot_the_upper_one_wins() {
+    let folder = |name: &str, colour: &str| {
+        let style = format!("<Style><IconStyle><color>{colour}</color></IconStyle></Style>");
+        let named = format!("<name>{name}</name>{style}{}", point([0.0, 0.0]));
+        format!("<Folder>{}</Folder>", placemark(&named))
+    };
+    let one = format!("{}{}", folder("A", "ff008800"), folder("B", "ff008800"));
+    let drawing = drawn(&near(), &prepared(&one));
+    assert_eq!(circles(&drawing.dots).len(), 2);
+    let names: Vec<_> = drawing.names.iter().map(|n| n.text.as_ref()).collect();
+    assert_eq!(names, ["B"]);
+    let two = format!("{}{}", folder("A", "ff008800"), folder("B", "ff0000ff"));
+    let drawing = drawn(&near(), &prepared(&two));
+    let colours: Vec<_> = circles(&drawing.dots).iter().map(|c| c.2).collect();
+    let green = Color32::from_rgb(0, 0x88, 0);
+    let red = Color32::from_rgb(0xff, 0, 0);
+    assert_eq!(colours, [COLOURS.edge, COLOURS.edge, green, red]);
 }
