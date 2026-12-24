@@ -2,15 +2,41 @@
 //! solution types, the button **Live** and the time of the moment. It moves the
 //! [`TimeCursor`] of the program over the times of the layers that the caller gives.
 
+use std::time::{Duration, Instant};
+
+use eframe::egui;
 use rtklib2_core::time::Time;
 
-use crate::cursor::Epochs;
+use crate::cursor::{self, Epochs, TimeCursor};
 use crate::series::{Series, rank};
 use crate::time_scale::TimeScale;
 use crate::track::{Gaps, SolutionKind, Track, TrackPoint};
 
 #[cfg(test)]
 mod tests;
+
+/// The height of the bar and of the slider with its strip, in points.
+const BAR_HEIGHT: f32 = 36.0;
+const SLIDER_HEIGHT: f32 = 26.0;
+
+/// The radius of the knob, the thickness of the rail and of the strip, and the places of
+/// the middle of the rail and of the top of the strip below the top of the slider.
+const KNOB_RADIUS: f32 = 7.0;
+const RAIL_HEIGHT: f32 = 6.0;
+const RAIL_MIDDLE: f32 = 9.0;
+const STRIP_TOP: f32 = 19.0;
+const STRIP_HEIGHT: f32 = 4.0;
+
+/// The room above and below the strip where the pointer names it, in points.
+const STRIP_REACH: f32 = 3.0;
+
+/// The widest time of the bar, which holds its width while the time changes.
+const WIDEST_TIME: &str = "0000-00-00 00:00:00.0 GPST";
+const WIDEST_TIME_OF_DAY: &str = "00:00:00.0 GPST";
+
+/// The longest time for which a strip of a track that grows stays, though the track or
+/// the scale changed. The value is not tested with users.
+const LIVE_STRIP_AGE: Duration = Duration::from_secs(1);
 
 /// The scale of the slider for `layers`; `None` when they hold fewer than two moments.
 pub(crate) fn range(layers: &[&dyn Epochs]) -> Option<TimeScale> {
@@ -59,6 +85,114 @@ pub(crate) enum StripSource<'a> {
         /// The track grows while a receiver is connected.
         live: bool,
     },
+}
+
+/// What a strip was made for.
+#[derive(Clone, PartialEq)]
+struct Key {
+    of: (bool, u64),
+    columns: usize,
+    revision: u64,
+    pieces: Vec<[Time; 2]>,
+}
+
+/// The strip of the last frame.
+struct Strip {
+    key: Key,
+    at: Instant,
+    /// The worst kind of each pixel column.
+    columns: Vec<Option<SolutionKind>>,
+}
+
+/// What one frame of the bar is drawn from.
+pub(crate) struct Bar<'a, 'l> {
+    /// The layers of the moments, the first one on top.
+    pub(crate) layers: &'l [&'a dyn Epochs],
+    pub(crate) scale: TimeScale,
+    pub(crate) strip: Option<StripSource<'a>>,
+    /// A connected receiver has a shown track: the button **Live** is there.
+    pub(crate) live: bool,
+    pub(crate) now: Instant,
+}
+
+/// The state of the bar.
+#[derive(Default)]
+pub(crate) struct TimeBar {
+    strip: Option<Strip>,
+    /// How often a strip was made.
+    #[cfg(test)]
+    pub(crate) made: usize,
+    /// The slider of the last frame that drew one.
+    #[cfg(test)]
+    pub(crate) slider: Option<egui::Response>,
+}
+
+impl TimeBar {
+    /// Draws the bar in its own panel at the bottom and moves `cursor`.
+    pub(crate) fn show(&mut self, ui: &mut egui::Ui, cursor: &mut TimeCursor, bar: &Bar<'_, '_>) {
+        egui::Panel::bottom("time_bar")
+            .exact_size(BAR_HEIGHT)
+            .show(ui, |ui| {
+                ui.horizontal_centered(|ui| self.row(ui, cursor, bar));
+            });
+    }
+
+    fn row(&mut self, ui: &mut egui::Ui, cursor: &mut TimeCursor, bar: &Bar<'_, '_>) {
+        let end = bar.layers.iter().filter_map(|layer| Some(layer.span()?[1]));
+        let Some(end) = end.max_by(|a, b| (*a - *b).total_cmp(&0.0)) else {
+            return;
+        };
+        let at = cursor.at();
+        let current = at.unwrap_or(end);
+        let before = cursor::step(bar.layers, current, false);
+        let after = at.and_then(|at| cursor::step(bar.layers, at, true));
+        for (text, to, hover) in [("<", before, "Previous epoch"), (">", after, "Next epoch")] {
+            let button = ui.add_enabled(to.is_some(), egui::Button::new(text));
+            if button.on_hover_text(hover).clicked()
+                && let Some(to) = to
+            {
+                cursor.keep(to);
+            }
+        }
+        let layout = egui::Layout::right_to_left(egui::Align::Center);
+        ui.with_layout(layout, |ui| {
+            let days = days(&bar.scale);
+            // Read again: a step of this frame shows at once.
+            let shown = cursor.at().unwrap_or(end);
+            let widest = if days {
+                WIDEST_TIME
+            } else {
+                WIDEST_TIME_OF_DAY
+            };
+            let font = egui::TextStyle::Body.resolve(ui.style());
+            let color = ui.visuals().text_color();
+            let width = ui
+                .painter()
+                .layout_no_wrap(widest.to_owned(), font, color)
+                .size()
+                .x;
+            let size = egui::vec2(width, ui.spacing().interact_size.y);
+            let text = format!("{} GPST", short_text(shown, days));
+            ui.add_sized(size, egui::Label::new(text).selectable(false))
+                .on_hover_text(full_text(shown));
+            if bar.live {
+                let live = egui::Button::selectable(cursor.at().is_none(), "Live");
+                if ui
+                    .add(live)
+                    .on_hover_text("Shows the newest data.")
+                    .clicked()
+                {
+                    cursor.live();
+                }
+            }
+            self.slider(ui, cursor, bar, end);
+        });
+    }
+
+    fn slider(&mut self, ui: &mut egui::Ui, cursor: &mut TimeCursor, bar: &Bar<'_, '_>, end: Time) {
+        let size = egui::vec2(ui.available_width().max(0.0), SLIDER_HEIGHT);
+        let _ = (ui.allocate_exact_size(size, egui::Sense::hover()), cursor, bar, end);
+    }
 }
 
 /// The worst kind of solution of each of `count` columns of the slider. A point covers
