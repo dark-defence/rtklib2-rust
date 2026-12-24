@@ -31,7 +31,7 @@ use crate::map::world::{self, Ball, Block, Chain, Piece, World};
 use crate::panels::satellites::{self, CardState, Choice, Counts, Sky, chosen_colour};
 use crate::panels::{STALE_COLOR, distance_text, keep_group, none_text, place_text};
 use crate::position::PositionState;
-use crate::track::{SolutionKind, TrackOrigin};
+use crate::track::{SolutionKind, TrackOrigin, TrackPoint};
 
 mod legend;
 
@@ -285,6 +285,9 @@ pub(crate) struct MapView {
     sheets: Sheets,
     /// The shapes of the KML files of the last frame.
     kml: Option<KeptKml>,
+    /// Where the large mark of each shown track was drawn in the last frame.
+    #[cfg(all(test, debug_assertions))]
+    pub(crate) large: Vec<Option<egui::Pos2>>,
     /// How often the shapes of the globe were made.
     #[cfg(test)]
     pub(crate) made: usize,
@@ -338,6 +341,31 @@ pub(crate) struct Tracks<'a> {
     pub(crate) now: Instant,
     /// The boxes of all receivers, with two receivers or more.
     pub(crate) all: Option<AllBoxes>,
+    /// The moment that the user looks at: the epoch of each track of `shown`, in its
+    /// order, and `None` for a track that has none. `None` shows the newest points.
+    pub(crate) moment: Option<&'a [Option<usize>]>,
+    /// The text at the top that says that a moment of a live track is shown.
+    pub(crate) shows: Option<&'a str>,
+}
+
+/// The point of `one` that gets the large mark: with a moment, `epoch` of it, else the
+/// newest one of a track that grows.
+fn large_point<'a>(one: &Shown<'a>, epoch: Option<Option<usize>>) -> Option<&'a TrackPoint> {
+    match epoch {
+        Some(epoch) => one.track.epochs().get(epoch?),
+        None => {
+            one.track.newest_at()?;
+            one.track.points().next_back()
+        }
+    }
+}
+
+impl Tracks<'_> {
+    /// The epoch of the track at `index` of `shown`; `None` without a moment.
+    fn epoch(&self, index: usize) -> Option<Option<usize>> {
+        let moment = self.moment?;
+        Some(moment.get(index).copied().flatten())
+    }
 }
 
 /// The shapes of the KML files, with what they were made for.
@@ -799,7 +827,7 @@ impl MapView {
             && !on_satellite
             && let Some(pos) = response.interact_pointer_pos()
         {
-            camera = self.double_click(camera, rect, pos, tracks.shown, around);
+            camera = self.double_click(camera, rect, pos, tracks, around);
         }
         if buttons.closer {
             camera.zoom(1.0 / BUTTON_FACTOR, around.unwrap_or(rect.center()), rect);
@@ -862,6 +890,10 @@ impl MapView {
         });
         let marks = layer.is_none();
         let newest = self.draw_tracks(&painter, camera, &projection, tracks, dark, marks);
+        #[cfg(all(test, debug_assertions))]
+        {
+            self.large.clone_from(&newest);
+        }
         let over_tracks = painter.add(egui::Shape::Noop);
         let note = grid_note(&projection, cover);
         let scale = scale_bar(&painter, &projection, note, ink);
@@ -875,7 +907,7 @@ impl MapView {
         let top = top_texts(
             &painter,
             &projection,
-            state,
+            [tracks.shows.map(str::to_owned), state],
             notice,
             Ink::new(dark, true),
             ink,
@@ -1048,8 +1080,8 @@ impl MapView {
         told
     }
 
-    /// Draws the shown tracks: the last one of the list first, then the newest points.
-    /// Returns where the newest point of each shown track is drawn, when it is.
+    /// Draws the shown tracks: the last one of the list first, then the large marks.
+    /// Returns where the large mark of each shown track is drawn, when it is.
     fn draw_tracks(
         &mut self,
         painter: &egui::Painter,
@@ -1086,21 +1118,23 @@ impl MapView {
         }
         let mut newest: Vec<_> = visible
             .iter()
+            .enumerate()
             .rev()
-            .map(|shown| {
+            .map(|(index, shown)| {
                 let ink = MarkInk {
                     colouring,
                     dark,
                     edge,
                 };
-                marks.then(|| newest_point(painter, projection, shown, ink))?
+                let epoch = tracks.epoch(index);
+                marks.then(|| large_mark(painter, projection, shown, epoch, ink))?
             })
             .collect();
         newest.reverse();
         newest
     }
 
-    /// The camera after a double click at `pos`: to the newest mark of a track near
+    /// The camera after a double click at `pos`: to the large mark of a track near
     /// there, else closer, around the followed place `around` or the pointer. Beside the
     /// globe nothing moves.
     fn double_click(
@@ -1108,16 +1142,16 @@ impl MapView {
         mut camera: Camera,
         rect: egui::Rect,
         pos: egui::Pos2,
-        shown: &[Shown<'_>],
+        tracks: Tracks<'_>,
         around: Option<egui::Pos2>,
     ) -> Camera {
         let projection = Projection::new(camera, rect);
+        let shown = tracks.shown;
         let mark = shown
             .iter()
-            .filter_map(|one| {
-                // A track of a file has no mark of a newest point.
-                one.track.newest_at()?;
-                let ground = one.track.points().next_back()?.ground();
+            .enumerate()
+            .filter_map(|(index, one)| {
+                let ground = large_point(one, tracks.epoch(index))?.ground();
                 let at = seen_at(&projection, ground).filter(|&at| rect.contains(at))?;
                 let away = at.distance(pos);
                 (away <= MARK_REACH_POINTS).then_some((away, one.track.origin(), ground))
@@ -1393,19 +1427,18 @@ fn edged_mark(
     paint_mark(painter, pos, radius, shown.mark, color);
 }
 
-/// The newest point of a track, larger; grey when its position is not live. Returns its
-/// place on the screen, when it is drawn.
-fn newest_point(
+/// The large mark of a track, at the point of [`large_point`]; the newest point is grey
+/// when its position is not live. Returns its place on the screen, when it is drawn.
+fn large_mark(
     painter: &egui::Painter,
     projection: &Projection,
     shown: &Shown<'_>,
+    epoch: Option<Option<usize>>,
     ink: MarkInk,
 ) -> Option<egui::Pos2> {
-    // A track of a file has no mark of a newest point.
-    shown.track.newest_at()?;
-    let point = shown.track.points().next_back()?;
+    let point = large_point(shown, epoch)?;
     let pos = seen_inside(projection, point.ground())?;
-    let grey = shown.state.is_some_and(|state| !state.is_current());
+    let grey = epoch.is_none() && shown.state.is_some_and(|state| !state.is_current());
     let color = if grey {
         STALE_COLOR
     } else {
@@ -1499,19 +1532,23 @@ fn small_ball(projection: &Projection, ball: Option<Ball>) -> Option<Option<egui
     Some(seen_inside(projection, middle))
 }
 
-/// The newest point of `one` as it is drawn: `newest` holds the place for each track of
-/// `shown`.
+/// The large mark of `one` as it is drawn: `newest` holds the place for each track of
+/// `shown`. A mark of a moment has no word of a state.
 fn newest_of<'a>(
-    shown: &[Shown<'_>],
+    tracks: Tracks<'_>,
     newest: &[Option<egui::Pos2>],
     one: Option<&Shown<'a>>,
 ) -> Option<Newest<'a>> {
     let one = one?;
+    let shown = tracks.shown;
     let index = shown.iter().position(|s| s.track.id() == one.track.id())?;
     Some(Newest {
         at: newest[index]?,
         name: one.name,
-        state: one.state.unwrap_or(PositionState::Live),
+        state: one
+            .state
+            .filter(|_| tracks.moment.is_none())
+            .unwrap_or(PositionState::Live),
     })
 }
 
@@ -1569,14 +1606,21 @@ fn names(
             }
             None => texts.extend(labels::receiver_names(
                 head.head,
-                newest_of(shown, newest, raw),
-                newest_of(shown, newest, processed),
+                newest_of(tracks, newest, raw),
+                newest_of(tracks, newest, processed),
             )),
         }
     }
     for file in shown.iter().filter(of_file) {
         let middle = small(projection, std::iter::once(file)).flatten();
         rings.extend(middle.map(|at| (at, file.name.to_owned())));
+    }
+    // With a moment, the mark of a track of a file has its name too.
+    if tracks.moment.is_some() {
+        let files = shown.iter().zip(newest);
+        let files = files.filter(|(one, _)| one.track.origin().receiver().is_none());
+        let large = files.filter(|(one, _)| small(projection, std::iter::once(*one)).is_none());
+        texts.extend(large.filter_map(|(one, &at)| Some((at?, one.name.to_owned()))));
     }
     let ringed = tracks.kml.iter().filter(|one| !one.is_one_dot());
     for file in ringed {
@@ -2326,19 +2370,19 @@ fn scale_bar(
     }
 }
 
-/// The line at the top about the pictures of the map service, and the message of a
-/// built-in map that can not be read. Returns their boxes.
+/// The lines at the top about the moment and the pictures of the map service, the
+/// notice of the satellites and the message of a built-in map that can not be read. Returns their boxes.
 fn top_texts(
     painter: &egui::Painter,
     projection: &Projection,
-    state: Option<String>,
+    states: [Option<String>; 2],
     notice: Option<&str>,
     state_ink: Ink,
     ink: Ink,
 ) -> Vec<egui::Rect> {
     let mut boxes = Vec::new();
     let mut top = projection.rect().center_top() + egui::vec2(0.0, MARGIN);
-    if let Some(state) = state {
+    for state in states.into_iter().flatten() {
         let around = label(painter, top, egui::Align2::CENTER_TOP, state, state_ink);
         boxes.push(around);
         top.y += LINE_HEIGHT + 2.0 * PLATE_MARGIN + TEXT_GAP;

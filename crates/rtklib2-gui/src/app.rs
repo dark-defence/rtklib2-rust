@@ -12,7 +12,7 @@ use rtklib2_formats::ubx::cfg::{KeyId, Layer};
 use crate::compare::Reference;
 #[cfg(all(test, debug_assertions))]
 use crate::config_model::ConfigModel;
-use crate::cursor::{Epochs, FileEpochs, TimeCursor};
+use crate::cursor::{self, Epochs, FileEpochs, TimeCursor};
 use crate::layers::{LayerAction, LayerList, Shown, Source, place_to_copy};
 #[cfg(all(test, debug_assertions))]
 use crate::live_spp::spp_outputs_request;
@@ -803,7 +803,17 @@ impl App {
         if scale.is_some() != barred {
             ui.ctx().request_repaint();
         }
+        let moment = self.cursor.at();
+        let moment = moment.and_then(|at| cursor::moment(&layers, at));
+        let shows = moment.as_ref().filter(|_| has_live(&shown, &sources));
+        let shows = shows.map(|moment| {
+            let days = scale.as_ref().is_some_and(time_bar::days);
+            let time = time_bar::short_text(moment.time, days);
+            format!("Shows {time}, not live")
+        });
         let tracks = Tracks {
+            moment: moment.as_ref().map(|moment| moment.epochs.as_slice()),
+            shows: shows.as_deref(),
             shown: &shown,
             kml: &kml,
             known: sources.iter().any(|one| !one.tracks.tracks().is_empty()),
