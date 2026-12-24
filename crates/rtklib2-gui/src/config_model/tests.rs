@@ -2750,3 +2750,22 @@ fn a_field_that_is_typed_in_stays_beside_the_lost_settings() {
     model.leave_field(angle.id);
     assert!(!model.shows(entry(angle)));
 }
+
+#[test]
+fn a_new_read_ends_the_words_of_a_write_of_the_card() {
+    let (mut model, mut tags) = super::card_tests::read(&super::card_tests::ram(2, 2, true));
+    let id = keys::TMODE_LAT.id;
+    model.set_field(id, "-11");
+    assert!(
+        model.press_write(&mut tags).is_empty(),
+        "the card asks first"
+    );
+    let write = model.confirm_ok(&mut tags);
+    let none = AckOutcome::NoAnswer;
+    for (tag, _) in answer_write(&mut model, &mut tags, write[0].0, none, false) {
+        model.on_report(&mut tags, &report(tag, read_end(none), false));
+    }
+    assert!(model.item_status(id).is_some());
+    model.press_read(&mut tags);
+    assert!(model.item_status(id).is_none());
+}

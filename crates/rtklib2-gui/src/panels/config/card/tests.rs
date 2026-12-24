@@ -129,6 +129,27 @@ fn the_factory_dialog_has_the_box_of_the_base_point() {
     assert!(drawn.has("Deleted settings cannot be brought back."));
 }
 
+// "Show" leaves a field in while its text is typed, also at the value of now. A field
+// keeps its text only while it has the focus, so the list is asked without a frame.
+#[test]
+fn a_field_of_the_card_that_is_typed_in_stays_under_show() {
+    let mut model = model(2, true);
+    model.set_number(keys::RATE_MEAS.id, 0.2).unwrap();
+    model.set_only(true);
+    let listed = |model: &ConfigModel| {
+        let fields = super::shown(model).map_or_else(Vec::new, |(_, fields)| fields);
+        fields
+            .iter()
+            .any(|entry| entry.key.id == keys::TMODE_LON.id)
+    };
+    assert!(!listed(&model));
+    model.set_field(keys::TMODE_LON.id, "-20.000000005");
+    assert!(!model.is_changed(keys::TMODE_LON.id));
+    assert!(listed(&model));
+    model.leave_field(keys::TMODE_LON.id);
+    assert!(!listed(&model));
+}
+
 #[test]
 fn a_draft_of_one_receiver_is_not_seen_in_another() {
     let screen = Screen::new(TALL);
