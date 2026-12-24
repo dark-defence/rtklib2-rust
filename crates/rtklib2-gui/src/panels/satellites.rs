@@ -9,9 +9,11 @@ use std::time::Instant;
 use eframe::egui;
 use rtklib2_formats::ubx::nav_sat::NavSat;
 
-use crate::message::Latest;
-use crate::panels::STALE_COLOR;
-use crate::satellites::{Entry, entries};
+use crate::map::orbits::Object;
+use crate::message::{Latest, STALE_LIMIT};
+use crate::panels::{STALE_COLOR, system_of};
+use crate::satellites::{Entry, Place, Satellites, entries};
+use crate::track::TrackStore;
 
 /// The radius of the ring of the row (points).
 const RING_RADIUS: f32 = 4.0;
@@ -30,6 +32,63 @@ impl Default for SatelliteView {
     fn default() -> SatelliteView {
         SatelliteView { shown: true }
     }
+}
+
+/// What the view Map takes of the selected receiver.
+pub(crate) struct Sky<'a> {
+    pub(crate) view: &'a mut SatelliteView,
+    pub(crate) satellites: &'a Satellites,
+    /// The newest NAV-SAT.
+    pub(crate) sat: Option<&'a Latest<NavSat>>,
+    /// The position of the receiver in ECEF (m).
+    pub(crate) receiver: Option<[f64; 3]>,
+    /// The time of this frame.
+    pub(crate) now: Instant,
+}
+
+impl Sky<'_> {
+    /// Each satellite of the newest NAV-SAT with its place. After [`STALE_LIMIT`] with
+    /// no new NAV-SAT the places stand still.
+    pub(crate) fn placed(&self) -> impl Iterator<Item = (Entry, Option<Place>)> {
+        let time = self
+            .sat
+            .and_then(|sat| self.satellites.time_until(self.now, sat.at + STALE_LIMIT));
+        let all = self.sat.into_iter().flat_map(|sat| entries(&sat.value));
+        all.map(move |one| (one, self.satellites.place(&one, self.receiver, time)))
+    }
+
+    /// The newest NAV-SAT is old.
+    pub(crate) fn is_stale(&self) -> bool {
+        self.sat.is_some_and(|sat| sat.is_stale(self.now))
+    }
+}
+
+/// The position of the receiver: the newest point that it reports, else the newest one
+/// of rtklib2, also while their boxes are off.
+pub(crate) fn receiver_position(tracks: &TrackStore) -> Option<[f64; 3]> {
+    let points = tracks.tracks().iter().filter_map(|track| {
+        track.origin().receiver()?;
+        Some((track.origin(), track.points().next_back()?.ecef()))
+    });
+    points.min_by_key(|&(origin, _)| origin).map(|(_, p)| p)
+}
+
+/// The satellites with a place, the weakest first: it is drawn first and lies under the
+/// stronger ones.
+pub(crate) fn objects(placed: &[(Entry, Option<Place>)]) -> Vec<Object> {
+    let mut objects: Vec<Object> = placed
+        .iter()
+        .filter_map(|(one, place)| {
+            Some(Object {
+                system: system_of(one.satellite, one.key.gnss_id),
+                place: place.as_ref()?.ecef,
+                cno_dbhz: one.cno_dbhz,
+                used: one.used,
+            })
+        })
+        .collect();
+    objects.sort_by_key(|object| object.cno_dbhz);
+    objects
 }
 
 /// `used of seen` for these satellites.
