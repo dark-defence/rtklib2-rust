@@ -228,8 +228,6 @@ fn keys_of_the_solution_file_are_listed_for_a_whole_run_only() {
         ("out-outvel", "on", true),
         ("out-maxsolstd", "1", true),
         ("out-height", "geodetic", true),
-        ("out-outstat", "state", false),
-        ("out-outstat", "residual", false),
     ] {
         check(&[(&[(key, value)], ["", "", "", key])]);
         let single = ("pos1-posmode", "single");
@@ -238,6 +236,8 @@ fn keys_of_the_solution_file_are_listed_for_a_whole_run_only() {
         assert_eq!(keys(&set_of(&[(key, value)]).pos_options().1), expected);
     }
     check_values("out-maxsolstd", &["-1"], ["", "", "", ""]);
+    // the library writes the status file, so no level of it is listed
+    check_values("out-outstat", &["state", "residual"], ["", "", "", ""]);
 }
 
 /// A value of a key of the solution file that the writer can do is not listed.
@@ -325,7 +325,7 @@ fn values_with_no_effect_are_not_listed() {
             values += 1;
         }
     }
-    assert_eq!(values, 33);
+    assert_eq!(values, 34);
 }
 
 /// The defaults of the file ask for `fix-and-hold`; the fields then hold the defaults

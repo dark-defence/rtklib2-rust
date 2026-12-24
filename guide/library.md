@@ -391,8 +391,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 - A key that the file does not have counts with its RTKLIB default. So a file without
   `pos2-armode` asks for `fix-and-hold`, which this library does not do.
-- `unsupported` is the list of a whole file: that of `post_options`, that of
-  `pos_options` and the solution status file.
+- `unsupported` is the list of a whole file: that of `post_options` and that of
+  `pos_options`.
 - `pos_options` leaves the base station and the option lines empty: the program sets
   them. A file of east, north and up needs the base station. RTKLIB writes the `ref pos`
   line for relative runs with a fixed base only, so leave the base empty for a single
@@ -447,8 +447,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ### Option values that are not supported
 
-The set keeps every value. The engines cannot do the values below; the methods that
-give options list them.
+The set keeps every value. The engines and the position writer cannot do the values
+below; the methods that give options list them.
 
 - `pos1-posmode`: `dgps`, `movingbase`, `fixed` and the three PPP modes (`rtk_options`
   also `single`).
@@ -470,7 +470,11 @@ give options list them.
 - A latitude or longitude out of range in a position, and a negative count.
 - Keys of the solution file: `out-solformat` `nmea`, `out-outopt` `on`, `out-outvel`
   `on`, `out-maxsolstd` above 0 and `out-height` `geodetic`. `pos_options` and
-  `unsupported` list them. `unsupported` also lists `out-outstat` other than `off`.
+  `unsupported` list them.
+
+The list does not name `out-outstat`, and no method takes it into options. A program that
+wants the status file of an RTK run reads the key with `get` and writes the file with
+`rtklib2::status::StatusWriter` (see [solution status files](#solution-status-files)).
 
 ## Choose weights and satellites
 

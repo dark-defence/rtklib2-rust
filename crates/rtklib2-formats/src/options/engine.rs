@@ -130,9 +130,6 @@ enum State {
     /// A key of the solution file: the rule says whether the position writer cannot do
     /// the value. Listed by `pos_options` and by the list of a whole file.
     Output(fn(&OptionSet) -> bool),
-    /// A key of another output of a run, which this library does not write: listed by
-    /// the list of a whole file only.
-    OtherOutput(fn(&OptionSet) -> bool),
     /// The value changes no result, for the given reason.
     NoEffect(#[allow(dead_code, reason = "states why; a test reads it")] &'static str),
 }
@@ -202,7 +199,7 @@ fn single_static(set: &OptionSet, run: Run) -> bool {
     run == Run::Post && fixed && set.word("out-solstatic") == "single"
 }
 
-use State::{Field, Judged, NoEffect, NoField, OtherOutput, Output};
+use State::{Field, Judged, NoEffect, NoField, Output};
 
 /// Every key of an option file with its state, in the order of the file.
 #[rustfmt::skip]
@@ -278,7 +275,7 @@ const STATES: [(&str, State); 128] = [
     ("out-solstatic", Judged(single_static)),
     ("out-nmeaintv1", NoEffect(REAL_TIME)),
     ("out-nmeaintv2", NoEffect(REAL_TIME)),
-    ("out-outstat", OtherOutput(|s| s.word("out-outstat") != "off")),
+    ("out-outstat", NoEffect(NO_SOLUTION)),
     ("stats-eratio1", Field),
     ("stats-eratio2", Field),
     ("stats-eratio5", Field),
@@ -343,7 +340,7 @@ impl OptionSet {
     fn listed(&self, run: Run, output: bool) -> Vec<UnsupportedOption> {
         self.values_where(|state| match state {
             Judged(rule) | NoField(rule) => rule(self, run),
-            Output(rule) | OtherOutput(rule) => output && rule(self),
+            Output(rule) => output && rule(self),
             Field | NoEffect(_) => false,
         })
     }
@@ -609,8 +606,8 @@ impl OptionSet {
     }
 
     /// All values that a run in the mode of the set cannot do: the lists of
-    /// [`OptionSet::post_options`] and [`OptionSet::pos_options`] and the solution status
-    /// file (`out-outstat`), in the order of an option file.
+    /// [`OptionSet::post_options`] and [`OptionSet::pos_options`], in the order of an
+    /// option file.
     pub fn unsupported(&self) -> Vec<UnsupportedOption> {
         let run = match self.word("pos1-posmode") {
             "single" => Run::Single,

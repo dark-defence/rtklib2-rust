@@ -16,8 +16,7 @@ impl OptionSet {
     /// writer.
     ///
     /// The list is not the whole list of the file: `out-outsingle` and `out-solstatic`
-    /// belong to the run (see [`OptionSet::post_options`]), and the solution status file
-    /// (`out-outstat`) is in [`OptionSet::unsupported`] only.
+    /// belong to the run (see [`OptionSet::post_options`]).
     ///
     /// ```
     /// use rtklib2_formats::options::OptionSet;
