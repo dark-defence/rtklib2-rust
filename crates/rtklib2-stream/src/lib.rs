@@ -15,6 +15,8 @@
 //! phases. Server sends fixed-position GGA requests to its input and converts UBX
 //! or RTCM 3 to RTCM 3 per output, with raw relay routes alongside.
 //!
+//! [`rinex_files`] writes the RINEX files and the SBAS message log of a conversion.
+//!
 //! [`clock`] has the clock of the streams: the time in UTC with an offset, and a
 //! tick in milliseconds.
 //!
@@ -84,5 +86,7 @@ pub mod clock;
 pub mod udp;
 
 pub mod command;
+
+pub mod rinex_files;
 
 pub use error::Error;
