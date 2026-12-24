@@ -71,14 +71,15 @@
 //! - Compute a single point position of each epoch with the pseudoranges of GPS,
 //!   GLONASS, Galileo, BeiDou and QZSS, with an optional RAIM check, and the receiver
 //!   velocity from the Doppler measurements ([`spp::Spp`]).
-//! - Compute a relative (RTK) position of each rover epoch against a base receiver from
-//!   the carrier phases and the pseudoranges ([`rtk::Rtk`]): forward in time, static,
-//!   kinematic or static start, with GPS, GLONASS, Galileo, BeiDou and QZSS on 1 to 3
-//!   frequencies. The solution is float; the integer ambiguity search (off by default,
-//!   continuous or instantaneous) can fix it, with BeiDou satellites left float unless
-//!   switched on. Options: the ionosphere (off, estimated, or the ionosphere-free
-//!   combination), the troposphere (model, estimated, with gradients), the slip checks,
-//!   a known baseline length and the time interpolation of the base.
+//! - Compute a relative (RTK) position of each rover epoch against a base receiver
+//!   from the carrier phases and the pseudoranges ([`rtk::Rtk`]): static, kinematic
+//!   or static start, with GPS, GLONASS, Galileo, BeiDou and QZSS on 1 to 3
+//!   frequencies. The solution is float; the integer ambiguity search (off by
+//!   default, continuous or instantaneous) can fix it, with BeiDou satellites left
+//!   float unless switched on. Options: the ionosphere (off, estimated, or the
+//!   ionosphere-free combination), the troposphere (model, estimated, with
+//!   gradients), the slip checks, a known baseline length and the time interpolation
+//!   of the base.
 //! - Run the single point or the relative engine over all epochs of a rover and a base
 //!   that are in memory ([`post::process`]): a relative run forward or backward, a single
 //!   point run always forward.

@@ -1,5 +1,5 @@
 //! Core of the Rust rewrite of RTKLIB: time, constants, models, ephemerides, the single
-//! point positioning engine and the RTK engine (float and fixed solutions, forward run).
+//! point positioning engine and the RTK engine (float and fixed solutions).
 //!
 //! This crate does no file or network input or output.
 //!

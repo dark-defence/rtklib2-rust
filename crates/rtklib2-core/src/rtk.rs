@@ -3,13 +3,13 @@
 //! Relative positioning (RTK) with a rover and a base station: the options, the public
 //! types, and the building blocks of the engine.
 //!
-//! This module is the forward path of RTK: the rover and base observations give
-//! zero-difference residuals, double differences, a time update of the states (with the
-//! cycle slip detection) and a Kalman filter measurement update. One epoch is: the single
-//! point position of the rover (not when the variance of the first position state is
-//! negative or NaN), the time update, the iterations of residuals, double differences and
-//! filter, then the post-fit double differences and the position validation. A solution is
-//! a float solution (`Float` or `Dgps` of [`crate::spp::SolutionStatus`]); with
+//! This module is the RTK engine: the rover and base observations give zero-difference
+//! residuals, double differences, a time update of the states (with the cycle slip
+//! detection) and a Kalman filter measurement update. One epoch is: the single point
+//! position of the rover (not when the variance of the first position state is negative or
+//! NaN), the time update, the iterations of residuals, double differences and filter, then
+//! the post-fit double differences and the position validation. A solution is a float
+//! solution (`Float` or `Dgps` of [`crate::spp::SolutionStatus`]); with
 //! [`RtkOptions::output_single`] it can be a single point solution when the relative step
 //! ends early or its iteration fails.
 //!
@@ -369,14 +369,15 @@ const DEFAULT_ACCELERATION_NOISE_HORIZONTAL: f64 = 1e-1;
 const DEFAULT_ACCELERATION_NOISE_VERTICAL: f64 = 1e-2;
 const DEFAULT_POSITION_VARIANCE_LIMIT: f64 = 0.25;
 
-/// The RTK engine: one rover and one base station, forward in time. The solution is float,
+/// The RTK engine: one rover and one base station. The solution is float,
 /// or fixed when [`RtkOptions::ambiguity`] is on and the integer search passes.
 ///
 /// Make it with [`Rtk::new`] and call [`Rtk::solve`] once for each rover epoch, in time
-/// order. The engine keeps the filter states, the satellite tracks, the last solution and,
-/// with [`RtkOptions::interpolate_base`], the two latest base epochs (RTKLIB-EX keeps one
-/// epoch, known difference KD-RK1) between the calls. The crate `rtklib2-formats` reads the
-/// observation and navigation files; this crate does no input or output.
+/// order or from the last epoch to the first. The engine keeps the filter states, the
+/// satellite tracks, the last solution and, with [`RtkOptions::interpolate_base`], the two
+/// latest base epochs (RTKLIB-EX keeps one epoch, known difference KD-RK1) between the
+/// calls. The crate `rtklib2-formats` reads the observation and navigation files; this
+/// crate does no input or output.
 ///
 /// In this version the engine takes the Saastamoinen model or the estimated troposphere
 /// (zenith wet delay, with or without gradients), the estimated ionosphere (one state for
