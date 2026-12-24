@@ -408,3 +408,115 @@ impl OptionSet {
         (options, self.listed(Run::Single, false))
     }
 }
+
+/// A whole number for a field without sign; a negative one gives the default.
+fn count(number: i32, default: u32) -> u32 {
+    u32::try_from(number).unwrap_or(default)
+}
+
+impl OptionSet {
+    /// Options of the RTK engine, and the values that it cannot do.
+    ///
+    /// An angle of the file is in degrees, the options hold radians. A key in the list
+    /// leaves its field, if it has one, at the default of the engine. The engine runs
+    /// forward, so each other `pos1-soltype` is in the list; see
+    /// [`OptionSet::post_options`] for a run over whole files. A value that the engine
+    /// refuses, as `pos2-niter` 0, is passed on: [`Rtk::new`] gives the error.
+    ///
+    /// [`Rtk::new`]: rtklib2_core::rtk::Rtk::new
+    pub fn rtk_options(&self) -> (RtkOptions, Vec<UnsupportedOption>) {
+        (self.engine_options(), self.listed(Run::Rtk, false))
+    }
+
+    fn engine_options(&self) -> RtkOptions {
+        let mut options = RtkOptions::default();
+        options.mode = match self.word("pos1-posmode") {
+            "static" => RtkMode::Static,
+            "static-start" => RtkMode::StaticStart,
+            _ => RtkMode::Kinematic,
+        };
+        // The number of the word is the number of frequencies.
+        options.frequencies = count(self.whole("pos1-frequency"), 0) as usize;
+        options.systems = self.systems();
+        options.elevation_mask = self.real("pos1-elmask").to_radians();
+        options.dynamics = self.on("pos1-dynamics");
+        options.ionosphere = match self.word("pos1-ionoopt") {
+            "dual-freq" => RtkIonosphere::IonoFree,
+            "est-stec" => RtkIonosphere::Estimate,
+            _ => RtkIonosphere::Off,
+        };
+        options.troposphere = match self.word("pos1-tropopt") {
+            "est-ztd" => RtkTroposphere::Estimate,
+            "est-ztdgrad" => RtkTroposphere::EstimateGradient,
+            _ => RtkTroposphere::Model,
+        };
+        options.raim = self.on("pos1-posopt5");
+        options.max_outage = count(self.whole("pos2-aroutcnt"), options.max_outage);
+        options.min_lock = self.whole("pos2-arlockcnt");
+        options.max_age = self.real("pos2-maxage");
+        options.slip_threshold_gf = Some(self.real("pos2-slipthres"));
+        options.slip_threshold_doppler = Some(self.real("pos2-dopthres")).filter(|&v| v > 0.0);
+        options.max_innovation_phase = self.real("pos2-rejphase");
+        options.max_innovation_code = self.real("pos2-rejcode");
+        options.iterations = count(self.whole("pos2-niter"), options.iterations);
+        options.output_single = self.on("out-outsingle");
+        options.interpolate_base = self.on("misc-timeinterp");
+        let length = self.real("pos2-baselen");
+        options.baseline =
+            (length > 0.0).then(|| BaselineConstraint::new(length, self.real("pos2-basesig")));
+        options.error_ratio = [
+            "stats-eratio1",
+            "stats-eratio2",
+            "stats-eratio5",
+            "stats-eratio6",
+        ]
+        .map(|key| self.real(key));
+        options.phase_error = self.real("stats-errphase");
+        options.phase_error_elevation = self.real("stats-errphaseel");
+        options.phase_error_baseline = self.real("stats-errphasebl");
+        options.snr_max = self.real("stats-snrmax");
+        options.snr_error = self.real("stats-errsnr");
+        options.snr_mask = self.snr_mask();
+        options.snr_mask_rover = self.on("pos1-snrmask_r");
+        options.snr_mask_base = self.on("pos1-snrmask_b");
+        (options.excluded_satellites, options.included_satellites) = self.satellite_lists();
+        options.receiver_error = self.real("stats-errrcv");
+        options.clock_stability = self.real("stats-clkstab");
+        options.bias_std = self.real("stats-stdbias");
+        options.ionosphere_std = self.real("stats-stdiono");
+        options.troposphere_std = self.real("stats-stdtrop");
+        options.bias_noise = self.real("stats-prnbias");
+        options.ionosphere_noise = self.real("stats-prniono");
+        options.troposphere_noise = self.real("stats-prntrop");
+        options.acceleration_noise_horizontal = self.real("stats-prnaccelh");
+        options.acceleration_noise_vertical = self.real("stats-prnaccelv");
+        options.position_variance_limit = self.real("pos2-arthres1");
+        self.set_ambiguity(&mut options);
+        options
+    }
+
+    fn set_ambiguity(&self, options: &mut RtkOptions) {
+        let ambiguity = &mut options.ambiguity;
+        ambiguity.mode = match self.word("pos2-armode") {
+            "continuous" => AmbiguityMode::Continuous,
+            "instantaneous" => AmbiguityMode::Instantaneous,
+            _ => AmbiguityMode::Off,
+        };
+        ambiguity.glonass = match self.word("pos2-gloarmode") {
+            "off" => GlonassAmbiguity::Off,
+            _ => GlonassAmbiguity::On,
+        };
+        ambiguity.beidou = self.on("pos2-bdsarmode");
+        ambiguity.filter_new_satellites = self.on("pos2-arfilter");
+        ambiguity.ratio_threshold = self.real("pos2-arthres");
+        ambiguity.ratio_threshold_min = self.real("pos2-arthresmin");
+        ambiguity.ratio_threshold_max = self.real("pos2-arthresmax");
+        ambiguity.elevation_mask = self.real("pos2-arelmask").to_radians();
+        let fixed = self.whole("pos2-minfixsats");
+        ambiguity.min_fixed_satellites = count(fixed, ambiguity.min_fixed_satellites);
+        let dropped = self.whole("pos2-mindropsats");
+        ambiguity.min_drop_pairs = count(dropped, ambiguity.min_drop_pairs);
+        let epochs = self.whole("pos2-arminfix");
+        ambiguity.min_fixed_epochs = count(epochs, ambiguity.min_fixed_epochs);
+    }
+}
