@@ -459,3 +459,112 @@ fn m5_a_file_that_appears_meanwhile_stays() {
     assert_eq!(folder.text("ubx_20080526.sbs"), OLD);
     assert_eq!(folder.names(), ["ubx_20080526.sbs", LOG]);
 }
+
+/// M6: a folder has the second final name.
+#[test]
+fn m6_a_failed_rename_names_what_is_new_already() {
+    let folder = Temp::new("m6");
+    let path = folder.put(LOG, log_bytes());
+    fs::create_dir(folder.file("ubx_20080526.nav")).expect("folder");
+    let plan = planned(&path, Choices::default());
+    let text = message(run(&plan, &Progress::default()));
+    let start = "ubx_20080526.nav cannot be put in place: ";
+    assert!(text.starts_with(start), "{text}");
+    assert!(text.ends_with(". Already new: ubx_20080526.obs."), "{text}");
+    assert_obs(&folder, "ubx_20080526_304.obs");
+    assert_eq!(
+        folder.names(),
+        ["ubx_20080526.nav", "ubx_20080526.obs", LOG]
+    );
+}
+
+/// M7: the recording grows after the run has taken its size. The bytes that come are
+/// the log again, so a run that read them would give other counts.
+#[test]
+fn m7_a_recording_that_grows_gives_the_files_of_its_size_at_the_start() {
+    let (folder, plan) = with_log("m7", Choices::default());
+    let path = folder.file(LOG);
+    let grown = Cell::new(false);
+    let result = run_with(&plan, &Progress::default(), &|source| {
+        if !grown.replace(true) {
+            let mut bytes = fs::read(&path)?;
+            bytes.extend(log_bytes());
+            fs::write(&path, bytes)?;
+        }
+        Ok(Box::new(File::open(source)?))
+    });
+    result.expect("files");
+    assert!(grown.get());
+    assert_files_304(&folder);
+}
+
+/// M8: the names beside recordings of several forms; the recording keeps its bytes.
+#[test]
+fn m8_no_file_gets_the_name_of_the_recording() {
+    for (recording, observation) in [
+        ("a.b.ubx", "a.b.obs"),
+        ("log", "log.obs"),
+        ("log.OBS", "log.obs_"),
+        ("log.obs", "log.obs_"),
+    ] {
+        let folder = Temp::new("m8");
+        let path = folder.put(recording, log_bytes());
+        let plan = planned(&path, Choices::default());
+        let first = plan.files().next().expect("a file");
+        assert_eq!((first.1, first.2), (observation, false), "{recording}");
+        let made = made(&plan);
+        assert_eq!(counts(&made)[0], (observation, Count::Records(242)));
+        assert_eq!(fs::read(&path).expect("recording"), log_bytes());
+    }
+}
+
+/// M8: `*` is a character of a file name on these systems only. The names are those of
+/// the library.
+#[cfg(unix)]
+#[test]
+fn m8_a_star_in_the_name() {
+    let folder = Temp::new("m8-star");
+    let path = folder.put("a*b.ubx", log_bytes());
+    let plan = planned(&path, Choices::default());
+    let names: Vec<_> = plan.files().map(|(_, name, _)| name.to_owned()).collect();
+    let library: Vec<_> = default_names("a*b.ubx", 304)
+        .into_iter()
+        .flatten()
+        .collect();
+    assert_eq!(names, library);
+    made(&plan);
+    assert_eq!(folder.names(), ["a*b.ubx", "a0b.nav", "a0b.obs", "a0b.sbs"]);
+}
+
+/// The frames of the log without its measurements (class 0x02, id 0x10).
+fn without_measurements(log: &[u8]) -> Vec<u8> {
+    let mut kept = Vec::new();
+    let mut at = 0;
+    while at + 8 <= log.len() {
+        if log[at..at + 2] != [0xb5, 0x62] {
+            at += 1;
+            continue;
+        }
+        let length = usize::from(u16::from_le_bytes([log[at + 4], log[at + 5]]));
+        let end = (at + 8 + length).min(log.len());
+        if log[at + 2..at + 4] != [0x02, 0x10] {
+            kept.extend_from_slice(&log[at..end]);
+        }
+        at = end;
+    }
+    kept
+}
+
+/// M9: a made-up recording with no measurement makes no file.
+#[test]
+fn m9_no_measurement_no_file() {
+    let folder = Temp::new("m9");
+    let bytes = without_measurements(&log_bytes());
+    assert!(!bytes.is_empty());
+    let plan = planned(&folder.put(LOG, bytes), Choices::default());
+    assert_eq!(
+        message(run(&plan, &Progress::default())),
+        text::NO_MEASUREMENTS
+    );
+    assert_eq!(folder.names(), [LOG]);
+}
