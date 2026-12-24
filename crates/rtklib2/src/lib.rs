@@ -86,8 +86,8 @@
 //!   that are in memory, forward or backward ([`post::process`]).
 //! - Write the positions as a `.pos` file in the format of RTKLIB: latitude and longitude
 //!   in degrees or in degrees, minutes and seconds, XYZ, or a baseline, with GPST, UTC or
-//!   JST times, with the velocity columns and a limit of the
-//!   standard deviation ([`pos::PosWriter`], [`pos::PosOptions`]).
+//!   JST times, with the velocity columns and a limit of the standard deviation
+//!   ([`pos::PosWriter`], [`pos::PosOptions`]).
 //! - Read a `.pos` solution file record by record ([`pos::PosReader`]).
 //! - Write RINEX 2 and RINEX 3 observation and navigation text
 //!   ([`rinex::write_obs_header`], [`rinex::write_obs_epoch`],

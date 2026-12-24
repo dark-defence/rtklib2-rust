@@ -307,9 +307,9 @@ fn every_stored_file_is_written_again_with_the_same_bytes() {
 }
 
 /// Baseline files with velocity names: RTKLIB-EX writes the names and no numbers, the
-/// writer writes both (known difference KD-PS16). So each header line is equal, and each
-/// line starts with the stored one and has nine fields more. The sign of a printed zero
-/// of a position field is lost in the text.
+/// writer writes both (known difference KD-PS16 of `rtklib2_formats::pos`). So each
+/// header line is equal, and each line starts with the stored one and has nine fields
+/// more. The sign of a printed zero of a position field is lost in the text.
 #[test]
 fn a_baseline_with_velocity_writes_the_stored_lines_and_nine_fields() {
     let mut dms = PosOptions::default();
@@ -349,10 +349,11 @@ fn a_baseline_with_velocity_writes_the_stored_lines_and_nine_fields() {
 /// written from the base of `post_form_vel_enu`, give its header, and their velocity
 /// is that of the run in degrees of the same data, whose base is 9 mm from the rover,
 /// so north, east, up are the same axes there. The position fields are not compared:
-/// the 4 decimals of the deviations in XYZ do not give those of east, north, up back. The columns of that run are vn, ve, vu,
-/// sdvn, sdve, sdvu, sdvne, sdveu, sdvun. The differences that are left come from the
-/// print rounding of the two files: one step of 0.00001 m/s for a velocity, two for a
-/// deviation, and 1e-5 m2/s2 for a covariance, the value times its size.
+/// the 4 decimals of the deviations in XYZ do not give those of east, north, up back.
+/// The columns of that run are vn, ve, vu, sdvn, sdve, sdvu, sdvne, sdveu, sdvun. The
+/// differences that are left come from the print rounding of the two files: one step
+/// of 0.00001 m/s for a velocity, two for a deviation, and 1e-5 m2/s2 for a
+/// covariance, the value times its size.
 #[test]
 fn the_velocity_of_a_baseline_is_that_of_the_run_in_degrees() {
     /// Field of the degree line for ve, vn, vu, sdve, sdvn, sdvu, sdven, sdvnu, sdvue.

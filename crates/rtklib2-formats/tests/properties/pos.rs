@@ -314,7 +314,7 @@ fn assert_velocity(
             let ([a, b, c], [d, e, f]) = covariance_roots(&velocity.covariance);
             (velocity.ecef, [a, b, c, d, e, f])
         }
-        // East, north, up of the base station, which is not the place of the solution.
+        // East, north, up of the base station, not of the place of the solution.
         Some(velocity) if options.form == PosForm::Baseline => {
             let place = ecef_to_geodetic(&options.base.unwrap());
             let enu = ecef_to_enu(&place, &EcefVector::from_raw(velocity.ecef));
