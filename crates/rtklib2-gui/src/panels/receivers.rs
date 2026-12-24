@@ -29,6 +29,9 @@ const UP_TEXT: &str = "Move up";
 const DOWN_TEXT: &str = "Move down";
 const REMOVE_TEXT: &str = "Remove";
 
+/// The room between the lines of a receiver and the edge of its background, in points.
+const HEAD_MARGIN: egui::Margin = egui::Margin::symmetric(4, 2);
+
 /// The word of a receiver whose connection records.
 const RECORDING_TEXT: &str = "recording";
 
@@ -153,16 +156,17 @@ impl ReceiversPanel {
         let area = ui.scope_builder(egui::UiBuilder::new().sense(egui::Sense::click()), |ui| {
             egui::Frame::NONE
                 .fill(fill)
+                .inner_margin(HEAD_MARGIN)
                 .corner_radius(4)
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     asked = self.name_line(ui, one, edges, now);
                     if let Some(text) = second_line(one) {
-                        let text = egui::RichText::new(text).weak().small();
+                        let text = egui::RichText::new(text).weak();
                         ui.add(egui::Label::new(text).selectable(false));
                     }
                     if let Some(error) = one.error() {
-                        let text = egui::RichText::new(error).weak().small();
+                        let text = egui::RichText::new(error).weak();
                         ui.add(egui::Label::new(text).selectable(false).truncate())
                             .on_hover_text(error);
                     }
