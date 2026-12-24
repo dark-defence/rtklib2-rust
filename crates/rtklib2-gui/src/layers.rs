@@ -1605,8 +1605,6 @@ mod tests {
         Mark::Cross,
     ];
 
-    // Six looks, then grey. A removed file gives its look to the next one, and the other
-    // files keep theirs.
     #[test]
     fn the_rows_of_a_second_receiver_take_the_next_two_looks() {
         let first = ReceiverId::FIRST;
@@ -1628,6 +1626,8 @@ mod tests {
         assert_eq!(looks, expected);
     }
 
+    // Six looks, then grey. A removed file gives its look to the next one, and the other
+    // files keep theirs.
     #[test]
     fn a_file_takes_the_first_free_look_and_keeps_it() {
         let (mut files, store) = (opened(&SEVEN), TrackStore::default());
