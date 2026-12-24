@@ -23,12 +23,28 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::path::{border, longitude_step, open_ring};
+use super::path::{border, longitude_step, open_ring, thinned};
+use super::projection::Projection;
 
 /// The most work of one sweep, counted as one for each edge in each band of heights
 /// (start value, `untested`). A simple area needs a small part of it. A border that
 /// crosses itself very often can need more; its area is then not filled.
 const SWEEP_WORK_MAX: usize = 2_000_000;
+
+/// The step of screen angle along the edge of the globe between two hidden points of a
+/// border (rad).
+const EDGE_STEP_RAD: f64 = std::f64::consts::PI / 180.0;
+
+/// The most points that one fill adds along the edge of the globe (start value,
+/// `untested`). A border that goes to and fro right behind the Earth can ask for more;
+/// its sides are then straight there.
+const EDGE_STEPS_MAX: usize = 100_000;
+
+/// The points of the ring of the edge of the globe.
+const EDGE_RING_POINTS: usize = 360;
+
+/// What the rings are cut at: the view, this many points larger to each side.
+const VIEW_MARGIN_PT: f64 = 2.0;
 
 /// Heights and places nearer than this count as equal in the sweep (points).
 const SWEEP_SLACK_PT: f64 = 1e-9;
@@ -215,6 +231,110 @@ fn sweep(rings: &[Vec<[f64; 2]>]) -> Vec<Slab> {
     let top = heights.last().copied().unwrap_or_default();
     slabs.extend(open.into_iter().map(|(pair, from)| slab(pair, from, top)));
     slabs
+}
+
+/// The trapezoids that fill `area` in the view of `projection`, in the points of its
+/// plane. Borders are thinned to points that are `step_pt` apart. Empty when the area
+/// does not show, or when its borders cross too often.
+pub(crate) fn fill(projection: &Projection, area: &Area, step_pt: f64) -> Vec<Slab> {
+    sweep(&screen_rings(projection, area, step_pt))
+}
+
+/// The rings in the plane of the view whose inside by the even-odd rule is the part of
+/// the area that shows.
+fn screen_rings(projection: &Projection, area: &Area, step_pt: f64) -> Vec<Vec<[f64; 2]>> {
+    let mut steps_left = EDGE_STEPS_MAX;
+    let mut rings: Vec<_> = area
+        .borders
+        .iter()
+        .map(|border| on_screen(projection, border, &mut steps_left))
+        .collect();
+    // When the area holds the place behind the Earth, it lies all around the globe: the
+    // edge of the globe is one more border of what shows of it.
+    let behind = projection.behind();
+    let behind = [behind.longitude_rad(), behind.latitude_rad()].map(f64::to_degrees);
+    if area.contains(behind) {
+        let edge = projection.edge_of_globe(EDGE_RING_POINTS);
+        rings.push(
+            edge.into_iter()
+                .filter_map(|p| projection.plane(p))
+                .collect(),
+        );
+    }
+    let half = projection.rect().size() / 2.0;
+    let half = [half.x, half.y].map(|h| f64::from(h) + VIEW_MARGIN_PT);
+    rings
+        .into_iter()
+        .map(|ring| cut(thinned(&ring, step_pt), half))
+        .filter(|ring| ring.len() >= 3)
+        .collect()
+}
+
+/// A closed border in the plane of the view. A point that the Earth hides is pulled to
+/// the edge of the globe. Between two such points the ring follows the edge the shorter
+/// way round, in steps of [`EDGE_STEP_RAD`], as long as `steps_left` allows.
+fn on_screen(
+    projection: &Projection,
+    border: &[[f64; 3]],
+    steps_left: &mut usize,
+) -> Vec<[f64; 2]> {
+    use std::f64::consts::{PI, TAU};
+    let mut out = Vec::new();
+    let mut hidden: Option<[f64; 2]> = None;
+    for &p in border.iter().chain(border.first()) {
+        if projection.horizon(p) > 0.0 {
+            out.extend(projection.plane(p));
+            hidden = None;
+            continue;
+        }
+        let Some(q) = projection.plane(projection.at_edge(p)) else {
+            continue;
+        };
+        if let Some(before) = hidden {
+            let [from, to] = [before, q].map(|[x, y]| y.atan2(x));
+            let turn = (to - from + PI).rem_euclid(TAU) - PI;
+            let [r0, r1] = [before, q].map(|[x, y]| x.hypot(y));
+            let steps = (turn.abs() / EDGE_STEP_RAD).ceil() as usize;
+            let added = steps.saturating_sub(1).min(*steps_left);
+            *steps_left -= added;
+            out.extend((1..=added).map(|i| {
+                let t = i as f64 / steps as f64;
+                let (sin, cos) = (from + turn * t).sin_cos();
+                let r = r0 + (r1 - r0) * t;
+                [r * cos, r * sin]
+            }));
+        }
+        out.push(q);
+        hidden = Some(q);
+    }
+    out
+}
+
+/// The part of a closed ring inside the rectangle of `half` width and height to each
+/// side of the middle, as one closed ring with the same inside there.
+fn cut(mut ring: Vec<[f64; 2]>, half: [f64; 2]) -> Vec<[f64; 2]> {
+    for (axis, side) in [(0, -1.0), (0, 1.0), (1, -1.0), (1, 1.0)] {
+        // Above 0 inside of this side of the rectangle.
+        let depth = |p: [f64; 2]| half[axis] - side * p[axis];
+        let Some(&last) = ring.last() else {
+            break;
+        };
+        let mut before = last;
+        let mut kept = Vec::new();
+        for &p in &ring {
+            let (a, b) = (depth(before), depth(p));
+            if (a >= 0.0) != (b >= 0.0) {
+                let t = a / (a - b);
+                kept.push(std::array::from_fn(|i| before[i] + (p[i] - before[i]) * t));
+            }
+            if b >= 0.0 {
+                kept.push(p);
+            }
+            before = p;
+        }
+        ring = kept;
+    }
+    ring
 }
 
 #[cfg(test)]
