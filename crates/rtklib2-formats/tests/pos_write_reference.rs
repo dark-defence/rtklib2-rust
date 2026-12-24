@@ -1,0 +1,337 @@
+//! [`PosWriter`] against the solution files of the RTKLIB-EX program `rnx2rtkp` that are
+//! stored under `testdata/reference/`; `testdata/reference/commands.txt` holds the runs.
+//!
+//! The files of the folder `stable` are those of the program with one changed function.
+//! Each file is read with [`PosReader`] and written again with the options of its run.
+//! The expected bytes are the bytes of the file, header included, so they come from
+//! RTKLIB-EX. The test proves the form, order, names, width and rounding of the text,
+//! not that the engines put a value into the right column.
+//!
+//! Each assert message starts with the name of the stored file.
+
+use rtklib2_core::coord::EcefPosition;
+use rtklib2_core::spp::Solution;
+use rtklib2_core::time::Time;
+use rtklib2_formats::Error;
+use rtklib2_formats::pos::{
+    PosAngleForm, PosForm, PosHeader, PosOptions, PosReader, PosTimeForm, PosTimeSystem, PosWriter,
+};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+/// Folder of the stored files, from the folder of this crate.
+const REFERENCE_DIR: &str = "../../testdata/reference";
+
+/// End of the line of a time mark that has no position. RTKLIB-EX value. The writer
+/// does not write these lines.
+const NO_POSITION_MARK: &str = "Q=0, Time mark is not valid";
+
+/// Stored files that the writer cannot write again as a whole, with the reason.
+const EXCLUDED: [(&str, &str); 4] = [
+    (
+        "pos_form_geoid.pos",
+        "heights above the geoid are not written",
+    ),
+    ("pos_form_enu_nobase.pos", "the file does not hold the base"),
+    ("pos_write_moving.pos", "the file does not hold the base"),
+    ("pos_write_long_sep.pos", "the separator is cut: own test"),
+];
+
+/// A file of the unchanged program, named from the reference folder (the file of the same name
+/// in `stable` is compared). Its filter lost the digits of the covariance (known difference
+/// KD-RK18 of `rtklib2_core::rtk`): it prints variances of 0 beside covariances that are not 0,
+/// which no solution can hold.
+const NO_COVARIANCE_RUN: &str = "rtk_multi_ar_dyn.pos";
+
+/// The file of a baseline run with no base station: it has a header and no line.
+const NO_BASE_RUN: &str = "pos_write_single_enu.pos";
+
+/// Names of the velocity columns. Files with them are not written here.
+const VELOCITY_NAMES: [&str; 3] = ["vn(m/s)", "ve(m/s)", "vx(m/s)"];
+
+/// The separator of the run with a long separator, and the part that RTKLIB-EX kept of
+/// it between the week and the time of week.
+const LONG_SEPARATOR: &str = "ABCDEFGHIJKLMNOPQRST";
+const CUT_PART: &str = "ABCDEFGHIJKLMNOP";
+
+/// Number of files and of lines that the test compares. A change of the stored files
+/// changes them.
+const FILES_COMPARED: usize = 199;
+const LINES_COMPARED: usize = 15876;
+
+/// The options of the runs that differ from the default. A file not named here is in
+/// degrees, GPS week and time of week with 3 decimals, with blanks.
+fn options_of(name: &str) -> PosOptions {
+    use PosAngleForm::DegreesMinutesSeconds as Dms;
+    use PosForm::{Baseline, Ecef};
+    use PosTimeForm::Calendar;
+    use PosTimeSystem::{Jst, Utc};
+    let mut o = PosOptions::default();
+    match name {
+        "pos_form_comma.pos" => o.separator = ",".into(),
+        "pos_form_tab.pos" => o.separator = "\\t".into(),
+        "pos_form_dms.pos" => o.angle_form = Dms,
+        "pos_form_dms_comma.pos" => (o.angle_form, o.separator) = (Dms, ",".into()),
+        "pos_form_enu.pos" | "post_comb_enu.pos" => o.form = Baseline,
+        "pos_form_enu_dms.pos" => (o.form, o.angle_form) = (Baseline, Dms),
+        "pos_form_hms.pos"
+        | "post_opt_ppk.pos"
+        | "post_opt_ppk_events.pos"
+        | "post_opt_unusual.pos" => o.time_form = Calendar,
+        "pos_form_jst.pos" => o.time_system = Jst,
+        "pos_form_jst_hms.pos" => (o.time_system, o.time_form) = (Jst, Calendar),
+        "pos_form_utc.pos" => o.time_system = Utc,
+        "pos_form_utc_hms.pos" | "post_mark_comb_bad.pos" | "post_mark_comb_bad_events.pos" => {
+            (o.time_system, o.time_form) = (Utc, Calendar);
+        }
+        "pos_form_xyz.pos" | "pos_write_systems.pos" | "pos_write_opts.pos" => o.form = Ecef,
+        "pos_write_dec20.pos" => o.time_decimals = 20,
+        "pos_write_dec20_hms.pos" => (o.time_form, o.time_decimals) = (Calendar, 20),
+        "pos_write_enu_jst.pos" => {
+            (o.form, o.time_system, o.time_decimals) = (Baseline, Jst, 0);
+            o.separator = "\\t".into();
+        }
+        "pos_write_xyz_utc.pos" => {
+            (o.form, o.time_system, o.time_form) = (Ecef, Utc, Calendar);
+            (o.time_decimals, o.separator) = (2, ",".into());
+        }
+        "post_flags.pos" => {
+            (o.time_system, o.time_form, o.time_decimals) = (Utc, Calendar, 1);
+            o.separator = ";".into();
+        }
+        "post_flags_over.pos" => o.angle_form = Dms,
+        "options_lists.pos" => {
+            (o.time_system, o.time_form, o.separator) = (Utc, Calendar, " ;".into());
+        }
+        "post_form_dec0.pos" => o.time_decimals = 0,
+        "post_form_dec12.pos" => (o.time_form, o.time_decimals) = (Calendar, 12),
+        _ => {}
+    }
+    o
+}
+
+/// The names that [`options_of`] gives other options than the default.
+const NAMED: [&str; 27] = [
+    "pos_form_comma.pos",
+    "pos_form_tab.pos",
+    "pos_form_dms.pos",
+    "pos_form_dms_comma.pos",
+    "pos_form_enu.pos",
+    "post_comb_enu.pos",
+    "pos_form_enu_dms.pos",
+    "pos_form_hms.pos",
+    "post_opt_ppk.pos",
+    "post_opt_ppk_events.pos",
+    "post_opt_unusual.pos",
+    "pos_form_jst.pos",
+    "pos_form_jst_hms.pos",
+    "pos_form_utc.pos",
+    "pos_form_utc_hms.pos",
+    "post_mark_comb_bad.pos",
+    "post_mark_comb_bad_events.pos",
+    "pos_form_xyz.pos",
+    "pos_write_systems.pos",
+    "pos_write_opts.pos",
+    "pos_write_dec20.pos",
+    "pos_write_dec20_hms.pos",
+    "pos_write_enu_jst.pos",
+    "pos_write_xyz_utc.pos",
+    "post_flags.pos",
+    "post_flags_over.pos",
+    "options_lists.pos",
+];
+
+fn reference() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join(REFERENCE_DIR)
+}
+
+fn stored_files(folder: &Path, out: &mut Vec<PathBuf>) {
+    for entry in fs::read_dir(folder).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            stored_files(&path, out);
+        } else if path.extension().is_some_and(|e| e == "pos") {
+            out.push(path);
+        }
+    }
+    out.sort();
+}
+
+/// The time of the line `obs start` or `obs end`, from its week and time of week.
+fn header_time(line: &str) -> Time {
+    let after = line.split("(week").nth(1).unwrap();
+    let mut words = after.trim_end_matches("s)").split_whitespace();
+    let week = words.next().unwrap().parse().unwrap();
+    let tow = words.next().unwrap().parse().unwrap();
+    Time::from_gps_week(week, tow).unwrap()
+}
+
+/// The header of a stored file, when it has one.
+fn header_of(text: &str) -> Option<PosHeader> {
+    let value = |line: &str, label: &str| line.strip_prefix(label).map(str::to_string);
+    let mut lines = text.split('\n');
+    let program = value(lines.next()?, "% program   : ")?;
+    let inputs = lines
+        .clone()
+        .filter_map(|line| value(line, "% inp file  : "))
+        .collect();
+    let time = |label: &str| header_time(text.split('\n').find(|l| l.starts_with(label)).unwrap());
+    Some(PosHeader {
+        program,
+        inputs,
+        first_epoch: time("% obs start :"),
+        last_epoch: time("% obs end   :"),
+    })
+}
+
+/// The option lines of a stored file: header lines with CR LF that are not the legend
+/// or the column line.
+fn option_lines_of(text: &str) -> Vec<String> {
+    text.split('\n')
+        .filter(|line| line.starts_with("% ") && !line.starts_with("% (") && line.ends_with('\r'))
+        .filter(|line| !line.starts_with("%  "))
+        .map(|line| line[2..].trim_end_matches('\r').to_string())
+        .collect()
+}
+
+/// The solutions of a stored file and its base station.
+fn read(path: &Path, text: &str) -> (Vec<Solution>, Option<EcefPosition>) {
+    let name = path.display();
+    let reader = PosReader::open(path).unwrap();
+    let base = reader.base_position();
+    let mut solutions = Vec::new();
+    let mut marks = 0;
+    for item in reader {
+        match item {
+            Ok(record) => solutions.push(record.to_solution().unwrap()),
+            Err(Error::Record { .. }) => marks += 1,
+            Err(error) => panic!("{name}: {error}"),
+        }
+    }
+    let expected = text
+        .lines()
+        .filter(|l| l.ends_with(NO_POSITION_MARK))
+        .count();
+    assert_eq!(marks, expected, "{name}");
+    (solutions, base)
+}
+
+/// The text that the writer gives for a header, options and solutions.
+fn written(header: Option<&PosHeader>, options: &PosOptions, solutions: &[Solution]) -> String {
+    let mut writer = PosWriter::with_options(Vec::new(), header, options).unwrap();
+    for solution in solutions {
+        writer.write(solution).unwrap();
+    }
+    String::from_utf8(writer.into_inner()).unwrap()
+}
+
+/// Whether two solution lines differ only in the sign of deviations that print as zero:
+/// `-0.0000` against ` 0.0000`. The sign of a covariance below the print step is lost
+/// in the text of the stored file. The six deviations stand before the age and the
+/// ratio.
+fn only_zero_signs_differ(ours: &str, theirs: &str, separator: &str) -> bool {
+    let plain = |line: &str| line.replace("-0.0000", " 0.0000");
+    if ours.len() != theirs.len() || plain(ours) != plain(theirs) {
+        return false;
+    }
+    let fields = |line: &str| -> Vec<String> {
+        let parts: Vec<&str> = match separator {
+            "" => line.split_whitespace().collect(),
+            "\\t" => line.split('\t').collect(),
+            separator => line.split(separator).collect(),
+        };
+        parts.iter().map(|part| part.trim().to_string()).collect()
+    };
+    let (ours, theirs) = (fields(ours), fields(theirs));
+    let deviations = ours.len().saturating_sub(8)..ours.len().saturating_sub(2);
+    ours.len() == theirs.len()
+        && (0..ours.len()).all(|i| ours[i] == theirs[i] || deviations.contains(&i))
+}
+
+#[test]
+fn every_stored_file_is_written_again_with_the_same_bytes() {
+    let mut files = Vec::new();
+    stored_files(&reference(), &mut files);
+    let names: Vec<&str> = files
+        .iter()
+        .map(|p| p.file_name().unwrap().to_str().unwrap())
+        .collect();
+    for name in NAMED.iter().chain(EXCLUDED.iter().map(|(name, _)| name)) {
+        assert!(names.contains(name), "{name}: not stored");
+    }
+    let (mut compared, mut lines, mut zero_signs) = (0, 0, 0);
+    for (path, name) in files.iter().zip(names) {
+        let text = fs::read_to_string(path).unwrap();
+        let column = text.lines().rfind(|l| l.starts_with("%  "));
+        let velocity = column.is_some_and(|l| VELOCITY_NAMES.iter().any(|n| l.contains(n)));
+        let no_covariance = *path == reference().join(NO_COVARIANCE_RUN);
+        if velocity
+            || no_covariance
+            || name == NO_BASE_RUN
+            || EXCLUDED.iter().any(|(n, _)| *n == name)
+        {
+            continue;
+        }
+        let (solutions, base) = read(path, &text);
+        let mut options = options_of(name);
+        options.base = base;
+        options.option_lines = option_lines_of(&text);
+        let ours = written(header_of(&text).as_ref(), &options, &solutions);
+        let expected: Vec<&str> = text
+            .split_inclusive('\n')
+            .filter(|l| !l.trim_end().ends_with(NO_POSITION_MARK))
+            .collect();
+        let ours: Vec<&str> = ours.split_inclusive('\n').collect();
+        assert_eq!(ours.len(), expected.len(), "{name}");
+        for (ours, theirs) in ours.iter().zip(&expected) {
+            if ours != theirs {
+                assert!(
+                    !theirs.starts_with('%')
+                        && only_zero_signs_differ(ours, theirs, &options.separator),
+                    "{name}:\nours   {ours:?}\ntheirs {theirs:?}"
+                );
+                zero_signs += 1;
+            }
+        }
+        compared += 1;
+        lines += expected.len();
+    }
+    println!("{compared} files, {lines} lines, {zero_signs} with another sign of a zero");
+    assert_eq!((compared, lines), (FILES_COMPARED, LINES_COMPARED));
+}
+
+#[test]
+fn a_long_separator_is_written_whole() {
+    let file = |name: &str| fs::read_to_string(reference().join(name)).unwrap();
+    let twin = file("pos_write_dec20.pos");
+    let (solutions, base) = read(&reference().join("pos_write_dec20.pos"), &twin);
+    let mut options = PosOptions::default();
+    options.separator = LONG_SEPARATOR.into();
+    options.base = base;
+    let text = file("pos_write_long_sep.pos");
+    let ours = written(header_of(&text).as_ref(), &options, &solutions);
+    let expected: String = text
+        .split_inclusive('\n')
+        .map(|line| {
+            if line.starts_with('%') {
+                return line.to_string();
+            }
+            assert!(line.contains(CUT_PART), "{line:?}");
+            line.replacen(CUT_PART, LONG_SEPARATOR, 1)
+        })
+        .collect();
+    assert_eq!(ours, expected, "pos_write_long_sep.pos");
+}
+
+#[test]
+fn a_baseline_run_with_no_base_station_gives_an_error() {
+    let text = fs::read_to_string(reference().join(NO_BASE_RUN)).unwrap();
+    let mut options = PosOptions::default();
+    options.form = PosForm::Baseline;
+    options.option_lines = option_lines_of(&text);
+    let result = PosWriter::with_options(Vec::new(), header_of(&text).as_ref(), &options);
+    assert!(
+        matches!(result, Err(Error::PosOptions { .. })),
+        "{NO_BASE_RUN}"
+    );
+}

@@ -4,7 +4,7 @@
 //! Source of every expected number: the C program `rnx2rtkp` built from the reference commit,
 //! run as `testdata/reference/commands.txt` says (section 42: option files, commands, counts,
 //! sizes; section 14: the soundness counts). The test reads stored files only; it does not run
-//! the engine.
+//! the engine. The expected parts of the input files are those of section 42, part (a).
 //!
 //! The folder `stable` holds the files of the same program with one changed function (the
 //! section "Runs of rnx2rtkp with a stable covariance update"). The files of the unchanged
@@ -324,6 +324,7 @@ fn option_files_are_start_files_with_the_changes_of_the_table() {
     }
     assert_eq!(post_files(".conf"), listed, "post_*.conf: files and rows");
 }
+
 /// Solution lines, lines with Q 1, with Q 2, with Q 4, with Q 5 and lines of the events file of
 /// each run of section 42, part (d).
 const RESULTS: [(&str, [usize; 6]); 60] = [
@@ -437,6 +438,7 @@ fn each_run_has_the_stored_counts() {
     stored.retain(|file| !file.ends_with("_events.pos"));
     assert_eq!(stored, listed, "post_*.pos: files and rows");
 }
+
 /// The kinds of the lines of the status files, in the order of `STATUS_FILES`.
 const STATUS_KINDS: [&str; 7] = [
     "$POS", "$VELACC", "$CLK", "$SAT", "$ION", "$TROP", "$HWBIAS",
@@ -494,8 +496,10 @@ fn status_files_have_the_stored_line_kinds_and_passes() {
         .collect();
     assert_eq!(post_files(".stat"), listed, "post_*.stat: files and rows");
 }
+
 /// The largest difference of position and of deviation between a combined line and the
-/// weighted mean of the printed forward and backward lines (m).
+/// weighted mean of the printed forward and backward lines (m). In `comb_fix` the two
+/// directions agree within 0.0001 m in position, so only the deviations show the mean there.
 const MEAN_TOLERANCE: f64 = 0.001;
 
 /// A 3x3 matrix in north, east and up.
@@ -593,6 +597,7 @@ fn check_combined_lines(read: fn(&str) -> String) {
         }
     }
 }
+
 /// The times of week (s) of the solution lines of a run.
 fn tows(name: &str) -> Vec<f64> {
     body(&format!("post_{name}.pos"))
@@ -632,6 +637,7 @@ fn runs_have_the_stored_epochs_and_ages() {
         assert_eq!(ages, expected.map(String::from).into(), "{file}: ages");
     }
 }
+
 /// The largest distance of a time mark from the straight line through the two printed epochs
 /// around it (m).
 const MARK_TOLERANCE: f64 = 0.0002;
@@ -665,6 +671,7 @@ fn marks_lie_between_their_epochs_and_marks_without_solution_say_so() {
         assert_eq!(invalid, expected, "{file}: marks without solution");
     }
 }
+
 #[test]
 fn base_position_runs_agree() {
     let llh = body("post_base_llh.pos");
@@ -684,6 +691,7 @@ fn base_position_runs_agree() {
         assert_eq!(steps, 40.0, "post_base_header_star.pos: time {}", a.tow);
     }
 }
+
 /// The print step of a deviation (m).
 const PRINT_STEP: f64 = 1e-4;
 
@@ -695,18 +703,13 @@ fn deviations_are_sound() {
         .map(|name| format!("stable/{name}"));
     for file in post_files(".pos").into_iter().chain(stable) {
         // These forms have no latitude and longitude in degrees.
-        if [
-            "comb_enu",
-            "form_vel_enu",
-            "flags.",
-            "flags_events",
-            "flags_over",
-        ]
-        .iter()
-        .any(|form| {
-            file.trim_start_matches("stable/")
-                .starts_with(&format!("post_{form}"))
-        }) {
+        if ["comb_enu", "form_vel_enu", "flags_over"]
+            .iter()
+            .any(|form| {
+                file.trim_start_matches("stable/")
+                    .starts_with(&format!("post_{form}"))
+            })
+        {
             continue;
         }
         for line in body(&file) {
@@ -732,6 +735,7 @@ fn deviations_are_sound() {
         }
     }
 }
+
 /// The text of a file under `testdata/`.
 fn text(relative: &str) -> String {
     std::fs::read_to_string(testdata(relative))

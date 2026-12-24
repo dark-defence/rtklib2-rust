@@ -1438,10 +1438,10 @@ fn rtk_without_rover_records_keeps_the_views() {
 
 /// Case: for each of the 20 runs, `PosWriter` writes the solution lines of the stored `.pos` file
 /// byte for byte when its input is built from the line itself (helpers `solution_from_pos_line`
-/// and `pos_solution_lines`). The header is not compared: the RTK header has the line `% ref pos`
-/// that `PosWriter` does not write. The round trip changes each value by about 1e-15 of its size,
-/// far below half a print step, so the text does not depend on the last bits of the math library;
-/// this is not a byte rule on the output of the engine. 2307 lines.
+/// and `pos_solution_lines`). The header is not compared: the RTK header has the line `% ref pos`,
+/// and the writer of this test has no base station set. The round trip changes each value by
+/// about 1e-15 of its size, far below half a print step, so the text does not depend on the last
+/// bits of the math library; this is not a byte rule on the output of the engine. 2307 lines.
 #[test]
 fn pos_writer_writes_every_c_line_of_the_rtk_runs() {
     let mut total = 0;

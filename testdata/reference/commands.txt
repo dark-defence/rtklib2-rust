@@ -9659,7 +9659,7 @@ section 4. Date of the runs: 2026-12-23. Platform: as section 3. The program is 
 section 14 (SHA-256 97d6283f52a5980da795fa72075d33f8e8126973a735a991f7099e5dc3d695d6,
 918984 bytes). The input files GPS_ROVER, GPS_BASE, GPS_NAV, STR1_OBS, STR2_OBS and STR_NAV
 are the ones of section 14. Each run asks for integer ambiguities (pos2-armode is not off).
-Section 43 has the files of these runs that a stable covariance update writes.
+Section 45 has the files of these runs that a stable covariance update writes.
 
 (a) Option files
 
@@ -10228,7 +10228,7 @@ The working folder is the repository root. <bin>, <out> and the line ends are as
 Date of the runs: 2026-12-23. Platform: as section 3. The program is the one of section 14
 (SHA-256 97d6283f52a5980da795fa72075d33f8e8126973a735a991f7099e5dc3d695d6, 918984 bytes). Each
 stored file of this section in testdata/reference has a name that starts with post_.
-Section 43 has the files of these runs that a stable covariance update writes.
+Section 45 has the files of these runs that a stable covariance update writes.
 
 (a) New input files
 
@@ -10240,8 +10240,10 @@ Section 43 has the files of these runs that a stable covariance update writes.
       an azimuth stay only in ASH701945C_M NONE; they are left out in the other blocks. No
       number is changed.
   testdata/antenna/ngs_abs_cut.pcv (cut) from data/ant/ngs_abs.pcv of the C repository: antenna
-      values of the National Geodetic Survey of the USA. The 12 header lines and the entries of
-      ASH701945C_M and TRM29659.00 with each radome (7 lines each).
+      values of the National Geodetic Survey of the USA. Lines 1 to 12 of the source and the
+      entries of ASH701945C_M and TRM29659.00 with each radome (7 lines each). Line 12 is the
+      first line of the entry NONE; its other 6 lines are left out, so the program reads no
+      antenna from it.
   testdata/station/igs20P2131_cut.snx (cut) from data/pos/igs20P2131_wocov.snx of the C
       repository: the weekly station solution of the IGS made by IGN. First and last line and
       the lines of four stations in the blocks SOLUTION/APRIORI and SOLUTION/ESTIMATE.
@@ -10249,6 +10251,8 @@ Section 43 has the files of these runs that a stable covariance update writes.
       position file of RTKLIB. The positions are round numbers or those of section 14.
   testdata/rinex/STR200AUS_60s_gps.rnx (changed copy) from STR2_OBS of section 14: the GPS lines
       of 11 epochs, one a minute from 00:00 to 00:10, with the count of satellites changed. The
+      header is not changed, so it still lists the other systems. License: the source is data of
+      Geoscience Australia, CC BY 4.0; the attribution of section 13, part (b), applies. The
       epoch times are whole seconds, so a rover epoch at 30 s is as far from the base epoch
       before it as from the one after it. (The times of 30400920_60s.05o are not.)
   testdata/options/f9p_ppk.conf: data/config/f9p_ppk.conf of the C repository, no byte changed.
@@ -10494,7 +10498,9 @@ Backward and combined runs:
   lines: P = inv(inv(Pf) + inv(Pb)), x = P (inv(Pf) xf + inv(Pb) xb) (smoother, src/rtkcmn.c
   line 1520). Computed from the printed lines of rtk_gps_nodyn.pos and post_back_float.pos, the
   115 lines of post_comb_float.pos agree within 0.0008 m in position and in deviation; the 105
-  such lines of comb_fix within 0.0001 m; the 115 of comb_intp within 0.0005 m.
+  such lines of comb_fix within 0.0001 m; the 115 of comb_intp within 0.0005 m. In these 105
+  lines of comb_fix the two directions agree within 0.0001 m in position, so there only the
+  deviations show the mean.
 * With unequal Q the better one is taken whole (order 1, 2, 3, 4, 5; src/postpos.c lines 576
   to 583): 10 lines of comb_fix, 60 of comb_mixed.
 * comb_valid: at 00:15:30 both directions are fixed and 0.052 m apart in north, more than four
@@ -10503,15 +10509,18 @@ Backward and combined runs:
 * comb_gap: the forward run has 87 epochs, the backward run 92, together 98. The combined run
   has 92: the six epochs 175860 to 176010 that only the forward run has are missing. The loop
   ends as soon as one direction has no epoch left (line 565).
+The runs of one direction that are not stored (both of comb_valid and comb_gap, the backward one
+of comb_mixed) come from the same option file with pos1-soltype=forward or backward.
 * comb_enu: the epochs 172800 and 172830 are missing. For a mean of both directions C does not
   set the base position (lines 584 to 637), so it keeps the one of an earlier line; at the start
   it is zero, and a line east/north/up with a zero base is not written (src/solution.c line
   1745). With the options of comb_float and out-solformat=enu the file has no solution line.
 * keep_float, keep_fix, keep_intp: with combined-nophasereset the backward pass starts from the
-  whole filter of the forward pass (lines 1195 to 1199): 115 of 115 lines differ from the runs
-  with combined. keep_float and keep_intp differ by up to 0.057 m in north, east or height;
-  keep_fix has the positions of comb_fix and differs in the deviations (up to 0.031 m) and in
-  the ratio.
+  whole filter of the forward pass (lines 1195 to 1199). Each was compared with the run that has
+  combined and else the same options: comb_float, comb_intp and, for keep_fix, a run that is not
+  stored (comb_fix has another pos2-armode). 115 of 115 lines differ. keep_float and keep_intp
+  differ by up to 0.057 m in north, east or height; keep_fix has equal positions and differs in
+  the deviations (up to 0.031 m) and, in 4 lines, in the ratio.
 * fore_tie, back_tie: of two base epochs at the same distance the forward run takes the one after
   the rover epoch (age -30.00), the backward run the one before it (age 30.00) (lines 290 and 337).
 * one_fore, one_back, one_comb: one line, with the earliest time of the run and the values of the
@@ -10541,6 +10550,12 @@ not valid", which ends with LF. mark_comb_bad has 4 of the 5 marks: a combined r
 one such line for each epoch (src/postpos.c line 652), and 05:59:22.600 is lost;
 05:59:33.500 comes after 05:59:46.500. form_vel_enu: no mark is written, because the base
 position is zero there too (line 495).
+One recording as rover and base: form_vel_enu, mark_back, mark_comb, mark_comb_bad, opt_ppk and
+flags_none take ubx_20080526_tm2_304.obs as rover and ubx_20080526_304.obs as base. Both come
+from the same log (sections 19 and 25): the 264 satellite lines of the 24 epochs have the same
+code and phase in both files. So the baseline is zero, and the position of these runs changes by
+less than 0.01 m. They show lines, marks and options, not an accuracy; only the marks of
+mark_single lie between epochs whose positions differ by more than that.
 Files: wild reads two files for the base (30 s and 60 s); equal records are dropped, and the
 solution lines are those of base_llh. Without %r in the output name the second rover writes over
 the file of the first one (measured, not stored).
@@ -10657,7 +10672,8 @@ mode single.
 (h) Soundness
 
 Counts (a) and (b) of section 14: 0 and 0 in each .pos file with latitude and longitude in
-degrees. comb_enu, form_vel_enu, flags and flags_over have another form and are not counted.
+degrees; in flags the separator ; was changed to a blank first. comb_enu and form_vel_enu
+(baseline) and flags_over (degrees, minutes, seconds) have another form and are not counted.
 
 (i) Size and SHA-256
 
@@ -10792,8 +10808,220 @@ b54add5e95b6de16512edac6cb27340c66de30992ae0314ea6377517e29cbd5f   27612 post_st
 
 Test: crates/rtklib2-formats/tests/post_reference_data.rs.
 
+43. Option files: reading and writing
+-------------------------------------
 
-43. Runs of rnx2rtkp with a stable covariance update
+The working folder is the repository root. The program is the one of section 14 (SHA-256
+97d6283f52a5980da795fa72075d33f8e8126973a735a991f7099e5dc3d695d6, 918984 bytes). Date of the
+runs: 2026-12-23 and 2026-12-24. Platform: as section 3.
+
+(a) Input files
+
+  testdata/options/lists.conf (made by hand): satellite lists, a mask and numbers in forms
+      that a person may write.
+  testdata/options/lists_written.conf: the values of lists.conf in the written form. Made with a
+      separate model of the writer in Python, not with the code under test. The program reads it
+      to the same output as lists.conf (run of (b)).
+  testdata/options/rtknavi_example.conf: data/config/rtknavi_example.conf of the C repository
+      at the reference commit, no byte changed. BSD 2-Clause license.
+  testdata/options/opts1.conf: app/consapp/rnx2rtkp/test/opts1.conf of the C repository at the
+      reference commit, no byte changed. BSD 2-Clause license.
+
+(b) The run of options_lists.pos
+
+  r=testdata/rinex
+  reference/bin/rnx2rtkp -k testdata/options/lists.conf -ti 300 -o options_lists.pos \
+    $r/STR100AUS_R_20263000000_01H_30S_MO.rnx $r/STR200AUS_R_20263000000_01H_30S_MO.rnx \
+    $r/STR100AUS_R_20263000000_01D_MN.rnx
+
+Stored as testdata/reference/options_lists.pos: 12 solution lines, one for each 300 s, time in
+UTC, fields separated by ";". Two runs gave equal bytes; exit code 0; stderr holds only the
+progress text. With lists_written.conf in place of lists.conf the bytes are the same.
+
+(c) The program reads the files that the library writes
+
+The test each_stored_file_is_read_back_from_its_written_form of
+crates/rtklib2-formats/tests/option_file_reference.rs writes each stored option file again and
+prints the folder of the written files. This script, stored here as compare_conf.sh, gives the
+program each stored file and the written one, in three runs:
+
+  # compare_conf.sh <rnx2rtkp> <folder of written option files> <empty work folder> <option file>...
+  # Working folder: the repository root. Run it with sh, not zsh.
+  # Each option file and the file of the same name in the folder give the same .pos text.
+  bin=$1; written=$2; work=$3; shift 3; r=testdata/rinex; bad=0; lines=0; pairs=0; none=0
+  GPS="$r/07590920.05o $r/30400920.05o $r/07590920.05n"
+  MULTI="$r/STR100AUS_R_20263000000_01H_30S_MO.rnx $r/STR200AUS_R_20263000000_01H_30S_MO.rnx $r/STR100AUS_R_20263000000_01D_MN.rnx"
+  one() { # <option file> <name> <arguments>
+    file=$1; name=$2; shift 2; rm -f "$work/out.pos" "$work/$name"
+    "$bin" -k "$file" "$@" -o "$work/out.pos" 2>/dev/null; echo "exit $?" > "$work/$name"
+    [ -f "$work/out.pos" ] && cat "$work/out.pos" >> "$work/$name"
+  }
+  for conf in "$@"; do
+    for run in "-ti 300 $GPS" "-ti 300 $MULTI" "-ti 300 -p 0 $MULTI"; do
+      one "$conf" a $run
+      one "$written/$(basename "$conf")" b $run
+      n=$(grep -c '^ *[0-9]' "$work/a"); pairs=$((pairs+1)); lines=$((lines+n))
+      [ "$n" = 0 ] && none=$((none+1))
+      cmp -s "$work/a" "$work/b" || { bad=$((bad+1)); echo "DIFFERENT $conf $run"; }
+    done
+  done
+  echo "pairs $pairs different $bad solution lines $lines pairs without a line $none"
+
+  sh compare_conf.sh <bin> <written folder> <empty work folder> \
+    testdata/options/*.conf testdata/reference/*.conf
+
+Result for the 118 stored files: "pairs 354 different 0 solution lines 2505 pairs without a
+line 140". Of these, the 13 files pos_write_*.conf of section 44 give 39 pairs, 147 solution
+lines and 26 pairs without a line. In a pair without a solution line the file and the data do
+not fit; only header and exit code are compared there. With the mask level 41 of the written
+lists.conf changed to 46, two of the three pairs of that file differ.
+
+The program uses some keys in none of these runs, so this check says nothing on their meaning:
+pos1-posopt1, pos1-posopt3 to pos1-posopt6, pos2-gainholdamb, pos2-armaxiter, pos2-syncsol,
+out-geoid, out-nmeaintv1, out-nmeaintv2, stats-prnpos, ant1-pos2, ant1-pos3, ant2-maxaveep,
+ant2-initrst, misc-sbasatsel, misc-pppopt and the file- keys but file-rcvantfile and
+file-staposfile. Their names, order, words and text forms are checked by the two files that
+RTKLIB programs wrote (testdata/options/f9p_ppk.conf, rtknavi_example.conf).
+
+(d) Size and SHA-256
+
+05946f96be998ea2a0feeee75e5ab991010bf4f6ddb238448c521215538b2e73     424 testdata/options/lists.conf
+21624500e5062129dc4e99d70d48fc26b137b11203aef6b9f2325387a48ab08e    5216 testdata/options/lists_written.conf
+57ddd493ed2bb95b2c2b4894323935cbad7f30dad5b651e5f11de206b450e7cf    5119 testdata/options/rtknavi_example.conf
+eb73ac7160033c6974d545566d1b08afe8def8db463c016250d3395615cd517c    3744 testdata/options/opts1.conf
+795bd658918778dd9cd9965944a93f622c7338fd2964107d70021ff0244e3cb5    2658 testdata/reference/options_lists.pos
+
+Test: crates/rtklib2-formats/tests/option_file_reference.rs.
+
+44. Runs of rnx2rtkp with further forms of the solution file
+
+The working folder is the repository root. <bin> and the line ends are as in section 4. Date of
+the runs: 2026-12-23. Platform: as section 3. The program is the one of section 14
+(SHA-256 97d6283f52a5980da795fa72075d33f8e8126973a735a991f7099e5dc3d695d6). Each stored file of
+this section in testdata/reference has a name that starts with pos_write_. They are source files
+of expected values for the writer of solution files. All inputs are public files that the
+repository holds (sections 2, 14, 39 and 42). Each run was done twice with equal bytes and exit
+code 0. The files _events.pos of these runs are not stored. Runs with 0 solutions prove header
+text only: C prints these words also for modes that find no solution here.
+
+(a) Option files
+
+This script makes the 13 files pos_write_*.conf:
+
+  # usage: python3 -I mkwrite.py <testdata/reference> <output folder>
+  # makes the option files pos_write_*.conf
+  import sys
+  src,out=sys.argv[1:3]
+  GPS='pos1-navsys=1,pos1-frequency=l1+l2'
+  BASE='ant2-postype=xyz,ant2-pos1=-3978242.4348,ant2-pos2=3382841.1715,ant2-pos3=3649902.7667'
+  SOUTH='ant2-postype=xyz,ant2-pos1=-4467075.2351,ant2-pos2=2683011.8470,ant2-pos3=-3667007.0409'
+  F={
+   'enu_dms':f'pos1-posmode=kinematic,{GPS},out-solformat=enu,out-degform=dms,out-outvel=on,out-timesys=jst,{BASE}',
+   'dms_south':f'pos1-posmode=static,pos1-navsys=45,pos1-frequency=l1+l2,out-degform=dms,out-fieldsep=;,out-outvel=on,out-timeform=tow,{SOUTH}',
+   'opts':f'pos1-posmode=kinematic,{GPS},pos1-tidecorr=1,out-solformat=xyz,out-timeform=tow,out-outhead=off,out-outopt=on,{BASE}',
+   'moving':f'pos1-posmode=movingbase,{GPS},pos1-tidecorr=7,pos2-baselen=3335.4,pos2-basesig=0.01,out-solformat=enu,out-timeform=tow,out-outopt=on',
+   'single_enu':f'pos1-posmode=single,{GPS},out-solformat=enu,out-timeform=tow,out-outopt=on',
+   'systems':f'pos1-posmode=static,pos1-frequency=l1+l2,pos1-elmask=10.25,pos1-ionoopt=off,pos1-navsys=127,out-solformat=xyz,out-timeform=tow,out-outopt=on,{SOUTH}',
+   'fixed':f'pos1-posmode=fixed,{GPS},pos1-tidecorr=3,pos1-ionoopt=sbas,pos1-tropopt=sbas,pos1-sateph=brdc+sbas,out-timeform=tow,out-outopt=on,{BASE}',
+   'ppp_kine':f'pos1-posmode=ppp-kine,{GPS},pos1-ionoopt=dual-freq,pos1-tropopt=off,pos1-sateph=precise,out-timeform=tow,out-outopt=on',
+   'ppp_static':f'pos1-posmode=ppp-static,{GPS},pos1-tidecorr=4,pos1-ionoopt=ionex-tec,pos1-sateph=brdc+ssrapc,out-timeform=tow,out-outopt=on',
+   'ppp_fixed':f'pos1-posmode=ppp-fixed,{GPS},pos1-ionoopt=qzs-brdc,pos1-tropopt=est-ztd,pos1-sateph=brdc+ssrcom,out-timeform=tow,out-outopt=on',
+  }
+  for n,v in F.items():
+      open(f'{out}/pos_write_{n}.conf','w',newline='').write(''.join('%-19s=%s\n'%tuple(kv.split('=',1)) for kv in v.split(',')))
+  # two more forms of the run post_form_vel_enu
+  t=open(f'{src}/post_form_vel_enu.conf',newline='').read()
+  assert t.count('=enu')==1
+  for form in ('llh','xyz'): open(f'{out}/pos_write_vel_{form}.conf','w',newline='').write(t.replace('=enu','='+form))
+  # the run no_limit with a limit of the deviation
+  t=open(f'{src}/rtk_gps_nodyn.conf',newline='').read()
+  L=t.split('\n'); i=[k for k,l in enumerate(L) if l.startswith('out-maxsolstd')]
+  line='%-19s=%s'%('out-maxsolstd','0.34')
+  if i: L[i[0]]=line
+  else: L.insert(len(L)-1,line)
+  open(f'{out}/pos_write_limit.conf','w',newline='').write('\n'.join(L))
+
+(b) Runs
+
+  # run_write.sh <rnx2rtkp> <folder of the option files> <output folder>
+  # working folder: the repository root. Run it with sh, not zsh.
+  bin=$1; conf=$2; out=$3; r=testdata/rinex; u=testdata/reference
+  GPS="$r/07590920.05o $r/30400920.05o $r/07590920.05n"
+  MULTI="$r/STR100AUS_R_20263000000_01H_30S_MO.rnx $r/STR200AUS_R_20263000000_01H_30S_MO.rnx $r/STR100AUS_R_20263000000_01D_MN.rnx"
+  UBXPAIR="$u/ubx_20080526_tm2_304.obs $u/ubx_20080526_304.obs $u/ubx_20080526_304.nav"
+  RTK="-p 2 -sys G -f 2 -r -3978242.4348 3382841.1715 3649902.7667"
+  w() { n=$1; shift; "$bin" "$@" -o "$out/pos_write_$n.pos" || echo "FAIL $n"; }
+  c() { n=$1; shift; w $n -k $conf/pos_write_$n.conf "$@"; }
+  w xyz_utc  $RTK -e -u -t -d 2 -s , -ti 1800 $GPS
+  w enu_jst  -k $u/pos_form_jst.conf $RTK -a -d 0 -s '\t' -ti 1800 $GPS
+  w dec20    $RTK -d 20 -ti 1800 $GPS
+  w dec20_hms $RTK -d 20 -t -ti 1800 $GPS
+  w long_sep $RTK -s ABCDEFGHIJKLMNOPQRST -ti 1800 $GPS
+  w no_limit -k $u/rtk_gps_nodyn.conf -ti 300 $GPS
+  c limit -ti 300 $GPS
+  for n in enu_dms opts moving single_enu fixed ppp_kine ppp_static ppp_fixed; do c $n -ti 1800 $GPS; done
+  for n in dms_south systems; do c $n -ti 1800 $MULTI; done
+  for n in vel_llh vel_xyz; do c $n $UBXPAIR; done
+
+(c) Table of the runs (all lines, solution lines)
+
+  xyz_utc        12    2  XYZ, UTC, calendar, comma, 2 decimals
+  enu_jst        12    2  east, north, up, JST, week, tab, 0 decimals
+  enu_dms        12    2  east, north, up, base in degrees, minutes and seconds, JST, velocity names
+  dms_south      12    2  degrees, minutes and seconds with -35, separator ;, velocity
+  dec20          12    2  20 decimals, week
+  dec20_hms      12    2  20 decimals asked, 12 printed, column name wide for 20
+  long_sep       12    2  separator of 20 characters, cut after the week only
+  opts           19    2  header off, option lines on, XYZ, base line, tide solid
+  no_limit       22   12  input of the next row and of post_form_maxstd
+  limit          17    7  limit 0.34 m; tells the XYZ rule from a north, east, up and a 3D rule
+  vel_xyz        34   24  data of post_form_vel_enu, XYZ with velocity
+  vel_llh        34   24  the same, velocity in north, east, up
+  single_enu     16    0  east, north, up with no base: header only; words of mode single
+  moving         26    2  words of moving base, tide solid otl spole, line baseline
+  systems        28    2  all seven system words; elevation mask 10.25 prints 10.2
+  fixed          24    0  words Fixed, SBAS, Broadcast+SBAS, solid otl
+  ppp_kine       20    0  words PPP Kinematic, Precise, troposphere OFF, one antenna line
+  ppp_static     20    0  words PPP Static, IONEX TEC, Broadcast+SSR APC, spole
+  ppp_fixed      20    0  words PPP Fixed, QZSS Broadcast, Estimate ZTD, Broadcast+SSR CoM
+
+(d) SHA-256, bytes and name of each stored file (39314 bytes in all)
+
+  196b50fa854e090f7cf955907f4fba78349f1099e18a3f13db8fae251004ad7d    905 pos_write_dec20_hms.pos
+  3ea8760b095e06f5cd1f1a174fe7609562cd614e528f91eb1f102d106c2caa12    897 pos_write_dec20.pos
+  39c5baf8292fcfbcfd3a4227e9d02e54b7b2ff30f56d53117425ad28fe01c25c   1198 pos_write_dms_south.pos
+  6b882181fdd91429d6cd04499312e28343f1257542fbe8e3cdc5c32705165414    958 pos_write_enu_dms.pos
+  36dec6f71274b14164a8daa1b95ace23e70e20f5e947f029d38fd9f9e0ebdc97    831 pos_write_enu_jst.pos
+  f9bb32bb95975a35dd31c5438edac6136eef3cc86b5af082964f31fed02b3ddb    974 pos_write_fixed.pos
+  f22c03b63dbfeee1975af1970201d5fc90bc08667ca18c03d409ab7fab2e81d5   1514 pos_write_limit.pos
+  312a284de649d5cec47f3da3045c58a8c33bfc06f2909bca71a5d7722e2296e3   1655 pos_write_long_sep.pos
+  ac046169883e8e07f767b7adfdd281810a298a6df16b8bc154d3c2fb9c2a79b2   1244 pos_write_moving.pos
+  abfed59a008fdded08ceab2918f942b69e8fe7e55017b7002e7eea03efd03eef   2184 pos_write_no_limit.pos
+  13a67b47064582a8d8b59b341dea594998c790976711b0cd88bbdcd5bad33f86    883 pos_write_opts.pos
+  c2adf71311b8b226035a5a17fb9eaef744832087d73b930d89baf9965d448d8e    825 pos_write_ppp_fixed.pos
+  951966da8b8d6eab12a84a939b352f8c0842632f7fa9254d8290476d7ee98eda    808 pos_write_ppp_kine.pos
+  1dbfc1aecb53e7a6a8fea3ccd7a437c1958472ae9aba2b7bf8387bf0008b2b08    827 pos_write_ppp_static.pos
+  4a66b2b41e4df5ef427fcd197e4f10e812cf17f800a7cea9b3590e3431dc0c49    672 pos_write_single_enu.pos
+  4dfd9af2c6c747948555801e9dd3ba7d38a1983d52bfa2c4832482e69147f098   1393 pos_write_systems.pos
+  6aa62fbc8abcfec9862bbeaeab38589e1a60330c295e8e76bf98328fc22665e6   6032 pos_write_vel_llh.pos
+  b101a3d80e5a896a0cb811fea7f338fe31e93420a34391bfd16a58603e77e7a3   6121 pos_write_vel_xyz.pos
+  7850f49184e529bef202a2c32cb4ea74f704b1feba16a1eb745f93ecce45eaa0    867 pos_write_xyz_utc.pos
+  f8c5743213a8d9e436a2f9932cc52f07a04fc821f235b2fd6f42c38ba5a79957    294 pos_write_dms_south.conf
+  282c06ee6b26ee40e0d9584c348a28fce9823687274dee7f4447d13fa45becbf    297 pos_write_enu_dms.conf
+  63af3d3f3503889affdc6a3eaf1624a2ac925cad5a566ea0064d2299619fce70    347 pos_write_fixed.conf
+  b63c81d2dee15f63e3b6b0729f7aa6b5534f23f6f40be998fd54a989a04ff52c   2010 pos_write_limit.conf
+  15df7d78505717a36bad9fc59c7a22657b37dfaff60a83e1dba97108ae36634b    224 pos_write_moving.conf
+  05e9a71c6e5874bd6792c1fd420dcf6f732e2d3aa10fd75e4a4598581faadcce    319 pos_write_opts.conf
+  46481e2a877f424da9ac56bc24197174e62b6ccb0edae3322c03dd28c23483a2    214 pos_write_ppp_fixed.conf
+  a1c76267937c854241aed3ce6e1fa6cc4bef1cbae432e46a81478d9d31812808    206 pos_write_ppp_kine.conf
+  df1005a94a53023a62654ec159371435a7b135161d36e45a1e3d11b6e1fb9e40    210 pos_write_ppp_static.conf
+  d818bc3b1560e75d84d526725095eca1c839b7dc109d4271d5c1ff6ad5cc36a2    146 pos_write_single_enu.conf
+  e15be62027cbc015a3c1b465cd694c369d053ecae3f11933b3dafcbe0866f1df    323 pos_write_systems.conf
+  8410d46c05ad41490e69b4ebd6d5a95cd0eb6aed7a72a9acc61f96a5c76cf24d   1968 pos_write_vel_llh.conf
+  ca13dd12dfa89b5c8d71ac0ecb476fc07597387f8889fe42f9efc91ad8244168   1968 pos_write_vel_xyz.conf
+
+
+45. Runs of rnx2rtkp with a stable covariance update
 
 The working folder is the repository root. <bin>, <out> and the line ends are as in section 4.
 Date of the runs: 2026-12-24. Platform: as section 3.

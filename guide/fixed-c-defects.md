@@ -31,7 +31,7 @@ row is complete on its own. Unless a row says so, it makes no claim that the cas
 happens in real data. A row says when a stored run of the tests reaches the case.
 
 Areas of this page, in order: Time and coordinates (1); Navigation data (2); RTK (18);
-Solution and text formats (12); RINEX (8); RTCM 3 (17); UBX (11); Converter (5); Streams
+Solution and text formats (14); Option files (6); RINEX (8); RTCM 3 (17); UBX (11); Converter (5); Streams
 and stream server (9); NTRIP (5); Programs (6).
 
 ## Time and coordinates
@@ -561,6 +561,106 @@ and stream server (9); NTRIP (5); Programs (6).
   does not say which heights it has: rtklib2 and C both take them as ellipsoidal heights.
   Read from the C source; the C reader was not run. An option of `rnx2rtkp` writes such a
   file. No published file of this form was seen.
+
+### KD-PS13
+
+- Kind: a printed value that cannot exist.
+- Defined in: `rtklib2_formats::pos` (file `crates/rtklib2-formats/src/pos.rs`).
+- C place: `src/solution.c`: function `outsols`, lines 1757-1761.
+- C does: C moves a time of week to the next week only when it is less than half a print
+  step before the week end. A time exactly half a step before it prints `604800` with the
+  old week.
+- rtklib2 does: Prints 0 of the next week.
+- Effect: Only with 0 decimals and a time that is exactly half a second before the week
+  end. Read from the C source, not measured. Not seen in real data.
+
+### KD-PS14
+
+- Kind: data loss or damage of a file.
+- Defined in: `rtklib2_formats::pos` (file `crates/rtklib2-formats/src/pos.rs`).
+- C place: `src/solution.c`: function `outsols`, lines 1732 and 1761.
+- C does: C writes at most 16 characters of the field separator between the week and the
+  time of week, into a text buffer of 40 bytes. With 20 decimals and a separator of 9 or
+  more characters it writes past the end of the buffer.
+- rtklib2 does: Writes the whole separator.
+- Effect: A separator of more than 16 characters. A stored run of the tests shows the
+  cut. The C reader looks for the whole separator, so it takes the next field as time of
+  week; this and the write past the buffer are read from the C source. Not seen in real
+  data.
+
+## Option files
+
+### KD-OF1
+
+- Kind: undefined behaviour, crash or hang.
+- Defined in: `rtklib2_formats::options` (file
+  `crates/rtklib2-formats/src/options.rs`).
+- C place: `src/options.c`: function `str2opt`, line 286.
+- C does: Copies a text value with `strcpy` into a buffer of fixed size, with no length
+  check: 64 bytes (separator, antenna type), 256 (receiver options, PPP options) or 1024
+  (other texts). In a run of the C program a separator of 100 characters wrote over the
+  program name of the header, and an antenna type of 300 characters or a mask text of
+  2000 characters ended the program.
+- rtklib2 does: Takes a text of up to 65,516 bytes. A longer value is not used and gives a
+  note.
+- Effect: A long value in a file does no harm. No file with such a value was seen.
+
+### KD-OF2
+
+- Kind: a value computed from the wrong input.
+- Defined in: `rtklib2_formats::options` (file
+  `crates/rtklib2-formats/src/options.rs`).
+- C place: `src/options.c`: function `resetsysopts`, lines 519-548.
+- C does: Does not clear the texts of the signal strength masks. With two option files in
+  one run of `rnx2rtkp`, the mask levels of the first file work with the second one.
+- rtklib2 does: Each read starts from the defaults.
+- Effect: A file gives the same options after any other file.
+
+### KD-OF3
+
+- Kind: a field read from or written to the wrong place.
+- Defined in: `rtklib2_formats::options` (file
+  `crates/rtklib2-formats/src/options.rs`).
+- C place: `src/options.c`: function `searchopt`, line 271.
+- C does: Finds an empty key in every name (`strstr` with an empty text), so a line such
+  as `=2` sets the first key, `pos1-posmode`.
+- rtklib2 does: Ignores the line and gives a note.
+- Effect: A line with no key changes no option.
+
+### KD-OF4
+
+- Kind: a field read from or written to the wrong place.
+- Defined in: `rtklib2_formats::options` (file
+  `crates/rtklib2-formats/src/options.rs`).
+- C place: `src/options.c`: function `loadopts`, line 353.
+- C does: Reads a line into 2048 bytes. The rest of a line above 2047 bytes is read as a
+  new line, and the line numbers after it are wrong.
+- rtklib2 does: Reads a line of up to 65,536 bytes whole and skips a longer line with a note.
+  A value of more than 65,516 bytes, counted as UTF-8, is not used.
+- Effect: The end of a long line is never read as an option.
+
+### KD-OF5
+
+- Kind: data loss or damage of a file.
+- Defined in: `rtklib2_formats::options` (file
+  `crates/rtklib2-formats/src/options.rs`).
+- C place: `src/options.c`: function `sysopts2buff`, line 505.
+- C does: Writes the levels of a signal strength mask as whole numbers (`%.0f`): a level
+  of 38.5 is saved as 38.
+- rtklib2 does: Writes each level with all its digits.
+- Effect: A mask stays as it is when a file is written.
+
+### KD-OF6
+
+- Kind: undefined behaviour, crash or hang.
+- Defined in: `rtklib2_formats::options` (file
+  `crates/rtklib2-formats/src/options.rs`).
+- C place: `src/options.c`: function `chop`, line 210.
+- C does: Cuts each byte at the end of a line that `isgraph` refuses, and calls it with a
+  negative number for a byte above 127, which has no defined result. In a run on macOS a
+  path or a separator that ends with such a byte lost it.
+- rtklib2 does: Cuts blanks and control characters only.
+- Effect: A text that ends with a letter outside ASCII stays whole.
 
 ## RINEX
 

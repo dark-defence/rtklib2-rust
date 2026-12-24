@@ -1,0 +1,20 @@
+% program   : RTKLIB ver.EX 2.5.1
+% inp file  : testdata/rinex/07590920.05o
+% inp file  : testdata/rinex/30400920.05o
+% inp file  : testdata/rinex/07590920.05n
+% obs start : 2005/04/02 00:00:00.0 GPST (week1316 518400.0s)
+% obs end   : 2005/04/02 00:30:00.0 GPST (week1316 520200.0s)
+% pos mode  : PPP Fixed
+% freqs     : L1+L2/E5b
+% solution  : Forward
+% elev mask : 15.0 deg
+% dynamics  : on
+% tidecorr  :
+% ionos opt : QZSS Broadcast
+% tropo opt : Estimate ZTD
+% ephemeris : Broadcast+SSR CoM
+% navi sys  : GPS
+% antenna1  :                       ( 0.0000  0.0000  0.0000)
+%
+% (lat/lon/height=WGS84/ellipsoidal,Q=1:fix,2:float,3:sbas,4:dgps,5:single,6:ppp,ns=# of satellites)
+%  GPST          latitude(deg) longitude(deg)  height(m)   Q  ns   sdn(m)   sde(m)   sdu(m)  sdne(m)  sdeu(m)  sdun(m) age(s)  ratio
