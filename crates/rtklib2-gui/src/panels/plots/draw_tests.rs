@@ -206,7 +206,7 @@ fn with_no_open_file_the_view_has_a_button() {
         assert!(
             frame
                 .text
-                .contains("Open a solution file to see its plots.")
+                .contains("Open a solution file or a recording to see its plots.")
         );
         assert!(!frame.pressed);
     }

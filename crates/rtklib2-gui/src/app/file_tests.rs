@@ -151,7 +151,7 @@ fn a_tab_leaves_the_start_view() {
     let at = place_of(&mut app, "Plots");
     click(&mut app, at);
     assert_eq!(app.view, View::Plots);
-    assert!(all_text(&mut app).contains("Open a solution file to see its plots."));
+    assert!(all_text(&mut app).contains("Open a solution file or a recording to see its plots."));
 }
 
 #[test]
