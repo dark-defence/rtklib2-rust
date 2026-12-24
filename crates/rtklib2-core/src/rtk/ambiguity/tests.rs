@@ -688,3 +688,69 @@ fn the_hold_waits_for_the_fixed_epochs_in_a_row() {
     assert_eq!(scene.step(&mut rtk), (fix, false));
     assert_eq!(scene.step(&mut rtk), (fix, true));
 }
+
+/// The mode continuous holds nothing.
+#[test]
+fn the_mode_continuous_holds_nothing() {
+    let scene = Scene::new();
+    let mut rtk = Scene::engine(AmbiguityMode::Continuous);
+    for _ in 0..5 {
+        assert_eq!(scene.step(&mut rtk), (SolutionStatus::Fix, false));
+    }
+    assert!(!rtk.ambiguity.held);
+    let held = rtk.satellites().iter().any(|satellite| {
+        let uses = &satellite.frequencies;
+        uses.iter().any(|f| f.ambiguity == AmbiguityUse::Held)
+    });
+    assert!(!held);
+}
+
+/// A hold does not change the solution of its epoch: it equals that of the same epoch of an
+/// engine in the mode continuous, whose earlier epochs were the same. The states after the
+/// hold differ.
+#[test]
+fn a_hold_leaves_the_solution_of_its_epoch() {
+    let scene = Scene::new();
+    let mut hold = Scene::engine(AmbiguityMode::FixAndHold);
+    let mut continuous = Scene::engine(AmbiguityMode::Continuous);
+    for _ in 0..3 {
+        assert_eq!(scene.solve(&mut hold), scene.solve(&mut continuous));
+    }
+    assert!(hold.events().iter().any(is_held));
+    assert_ne!(hold.states, continuous.states);
+}
+
+/// A filter step of the hold that fails gives the event, and the epoch stays fixed. The
+/// failure comes from a variance below 0, which [`Rtk::new`] refuses.
+#[test]
+fn a_hold_whose_filter_step_fails_keeps_the_fix() {
+    let scene = Scene::new();
+    let mut rtk = Scene::engine(AmbiguityMode::FixAndHold);
+    rtk.options.ambiguity.hold_variance = -1e9;
+    scene.step(&mut rtk);
+    scene.step(&mut rtk);
+    assert_eq!(scene.step(&mut rtk), (SolutionStatus::Fix, false));
+    assert!(rtk.events().contains(&RtkEvent::FilterError));
+    assert!(rtk.ambiguity.held);
+}
+
+/// Known difference D20: a call that ends with a value that is not finite gives back the
+/// state of before it, the hold flag too. The same call without that value holds.
+#[test]
+fn a_refused_call_takes_the_hold_back() {
+    let scene = Scene::new();
+    let mut rtk = Scene::engine(AmbiguityMode::FixAndHold);
+    scene.step(&mut rtk);
+    scene.step(&mut rtk);
+    assert!(scene.step(&mut rtk.clone()).1);
+    // a variance that no step of this run reads
+    let unused = StateKey::Ionosphere(gps(32));
+    rtk.states.init(unused, 1.0, f64::INFINITY);
+    rtk.states.set_zero(unused);
+    let before = rtk.clone();
+    assert_eq!(scene.solve(&mut rtk), Err(Error::NotFinite));
+    assert_eq!(rtk.events(), [RtkEvent::NotFinite]);
+    assert!(!rtk.ambiguity.held);
+    assert_eq!(rtk.states, before.states);
+    assert_eq!(rtk.ambiguity, before.ambiguity);
+}
