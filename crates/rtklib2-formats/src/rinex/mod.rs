@@ -66,7 +66,7 @@ const FILE_TYPE_COLUMN: usize = 20;
 const SYSTEM_COLUMN: usize = 40;
 
 /// Column of the header label.
-const LABEL_COLUMN: usize = 60;
+pub(crate) const LABEL_COLUMN: usize = 60;
 
 /// Width of the text of the six calendar numbers of an epoch line (the epoch time).
 pub(crate) const EPOCH_TIME_WIDTH: usize = 26;

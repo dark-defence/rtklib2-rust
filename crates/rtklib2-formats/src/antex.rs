@@ -12,8 +12,33 @@
 //! rms values and validity dates are not read.
 
 use std::fmt;
+use std::io::BufRead;
 
-use rtklib2_core::antenna::PhaseCenter;
+use rtklib2_core::antenna::{PhaseCenter, VARIATION_VALUES};
+use rtklib2_core::coord::EnuVector;
+use rtklib2_core::sat::Satellite;
+
+use crate::Error;
+use crate::rinex::{LABEL_COLUMN, Lines, field, header_label, label_has, parse_number};
+
+/// Longest line that a reader keeps (bytes). The longest line of a calibration file is
+/// an azimuth row of ANTEX, far below this.
+const LINE_LIMIT: usize = 1024;
+
+/// Metres of one millimetre, the unit of the calibration files.
+const MM_TO_M: f64 = 1e-3;
+
+/// Width of the antenna type and of the serial number of ANTEX (ANTEX 1.4).
+const TEXT_WIDTH: usize = 20;
+
+/// Column of the system letter of a frequency code such as `G01` (ANTEX 1.4).
+const SYSTEM_COLUMN: usize = 3;
+
+/// The frequency numbers of the slots 0, 1 and 2.
+const SLOT_FREQUENCIES: [u32; 3] = [1, 2, 5];
+
+/// Length of a serial field that RTKLIB-EX tries to read as a satellite.
+const SATELLITE_ID_LENGTH: usize = 3;
 
 /// One calibrated receiver antenna of a file.
 #[non_exhaustive]
@@ -67,4 +92,187 @@ impl fmt::Display for AntennaNote {
         };
         write!(f, "antenna entry left out at line {}: {reason}", self.line)
     }
+}
+
+/// Reads an ANTEX file. See the [module documentation](self) for what is read.
+///
+/// The only error is [`Error::Io`].
+pub fn read_antex<R: BufRead>(reader: R) -> Result<AntennaFile, Error> {
+    let mut lines = Lines::new(reader);
+    let mut buffer = Vec::new();
+    let mut file = AntennaFile::default();
+    let mut open: Option<Block> = None;
+    while lines.read_bounded(&mut buffer, LINE_LIMIT)?.is_some() {
+        let line = buffer.as_slice();
+        let label = header_label(line);
+        if line.len() < LABEL_COLUMN || label_has(label, "COMMENT") {
+            continue;
+        }
+        if label_has(label, "START OF ANTENNA") {
+            if let Some(block) = open.replace(Block::default()) {
+                block.unfinished(lines.number(), &mut file);
+            }
+        } else if label_has(label, "END OF ANTENNA") {
+            if let Some(block) = open.take() {
+                block.finish(&mut file);
+            }
+        } else if let Some(block) = &mut open {
+            block.read_line(line, lines.number());
+        }
+    }
+    if let Some(block) = open {
+        block.unfinished(lines.number(), &mut file);
+    }
+    Ok(file)
+}
+
+/// The entry between `START OF ANTENNA` and `END OF ANTENNA`.
+#[derive(Default)]
+struct Block {
+    name: String,
+    serial: String,
+    /// A satellite antenna, which is not kept.
+    satellite: bool,
+    /// A serial number that reads as a satellite number: north and east are swapped
+    /// and all systems count.
+    numbered: bool,
+    /// The slot of the frequency section that is open.
+    slot: Option<usize>,
+    phase_centers: Vec<PhaseCenter>,
+    /// The first reason to leave the entry out.
+    problem: Option<AntennaNote>,
+}
+
+impl Block {
+    fn read_line(&mut self, line: &[u8], number: usize) {
+        let label = header_label(line);
+        if label_has(label, "TYPE / SERIAL NO") {
+            self.name = text(field(line, 0, TEXT_WIDTH));
+            self.serial = text(field(line, TEXT_WIDTH, TEXT_WIDTH));
+            let id = self.serial.len() == SATELLITE_ID_LENGTH
+                && self.serial.parse::<Satellite>().is_ok();
+            let digit = self.serial.starts_with(|c: char| c.is_ascii_digit());
+            self.satellite = id && !digit;
+            self.numbered = id && digit;
+        } else if label_has(label, "START OF FREQUENCY") {
+            self.slot = frequency_slot(line, self.numbered);
+        } else if label_has(label, "END OF FREQUENCY") {
+            self.slot = None;
+        } else if let Some(slot) = self.slot
+            && label_has(label, "NORTH / EAST / UP")
+        {
+            self.read_offset(slot, field(line, 0, LABEL_COLUMN), number);
+        }
+    }
+
+    fn read_offset(&mut self, slot: usize, data: &[u8], number: usize) {
+        match numbers::<3>(data) {
+            Some([north, east, up]) => {
+                let (first, second) = if self.numbered {
+                    (north, east)
+                } else {
+                    (east, north)
+                };
+                self.center(slot).offset = EnuVector::from_raw([first, second, up]);
+            }
+            None => self.fail(number),
+        }
+    }
+
+    /// The phase center of a slot, made with zeros at its first use.
+    fn center(&mut self, slot: usize) -> &mut PhaseCenter {
+        let at = self
+            .phase_centers
+            .iter()
+            .position(|center| center.slot == slot);
+        let at = at.unwrap_or_else(|| {
+            self.phase_centers.push(empty_center(slot));
+            self.phase_centers.len() - 1
+        });
+        &mut self.phase_centers[at]
+    }
+
+    fn fail(&mut self, line: usize) {
+        self.problem.get_or_insert(AntennaNote {
+            line,
+            kind: AntennaNoteKind::NotANumber,
+        });
+    }
+
+    /// Keeps a complete entry, or its note.
+    fn finish(mut self, file: &mut AntennaFile) {
+        if self.satellite {
+            return;
+        }
+        if let Some(note) = self.problem {
+            file.notes.push(note);
+        } else {
+            self.phase_centers.shrink_to_fit();
+            file.antennas.push(CalibratedAntenna {
+                name: self.name,
+                serial: self.serial,
+                phase_centers: self.phase_centers,
+            });
+        }
+    }
+
+    /// The note of an entry that has no end.
+    fn unfinished(self, line: usize, file: &mut AntennaFile) {
+        if !self.satellite {
+            file.notes.push(self.problem.unwrap_or(AntennaNote {
+                line,
+                kind: AntennaNoteKind::Unfinished,
+            }));
+        }
+    }
+}
+
+/// A phase center with no offset and no variation.
+fn empty_center(slot: usize) -> PhaseCenter {
+    PhaseCenter {
+        slot,
+        offset: EnuVector::from_raw([0.0; 3]),
+        variation: [0.0; VARIATION_VALUES],
+    }
+}
+
+/// The slot of a `START OF FREQUENCY` line. `any_system` also takes the sections of
+/// systems other than GPS.
+fn frequency_slot(line: &[u8], any_system: bool) -> Option<usize> {
+    if !any_system && line.get(SYSTEM_COLUMN) != Some(&b'G') {
+        return None;
+    }
+    let text = field(line, SYSTEM_COLUMN + 1, LABEL_COLUMN - SYSTEM_COLUMN - 1);
+    let token = text
+        .split(u8::is_ascii_whitespace)
+        .find(|t| !t.is_empty())?;
+    let frequency: u32 = std::str::from_utf8(token).ok()?.parse().ok()?;
+    SLOT_FREQUENCIES.iter().position(|&f| f == frequency)
+}
+
+/// Text of a field, trailing blanks cut.
+fn text(bytes: &[u8]) -> String {
+    let end = bytes
+        .iter()
+        .rposition(|b| !matches!(b, b' ' | b'\t' | b'\r' | b'\n'))
+        .map_or(0, |last| last + 1);
+    String::from_utf8_lossy(bytes.get(..end).unwrap_or_default()).into_owned()
+}
+
+/// The tokens of a row in metres. A token that is no finite number is `None`.
+fn millimetres(data: &[u8]) -> impl Iterator<Item = Option<f64>> {
+    data.split(u8::is_ascii_whitespace)
+        .filter(|token| !token.is_empty())
+        .map(|token| parse_number(token).ok().flatten().map(|mm| mm * MM_TO_M))
+}
+
+/// The first `N` numbers of a row in metres. `None` when one of them is missing or is no
+/// finite number.
+fn numbers<const N: usize>(data: &[u8]) -> Option<[f64; N]> {
+    let mut tokens = millimetres(data);
+    let mut values = [0.0; N];
+    for value in &mut values {
+        *value = tokens.next()??;
+    }
+    Some(values)
 }
