@@ -8,6 +8,7 @@ use core::ops::ControlFlow;
 
 use super::pairs::Pairing;
 use super::*;
+use crate::rtk::RtkMode;
 use crate::time::Time;
 
 fn at(seconds: f64) -> Time {
@@ -157,12 +158,61 @@ fn a_break_stops_the_run() {
     assert!(result.stopped);
 }
 
+const COMBINED: [Direction; 2] = [Direction::Combined, Direction::CombinedKeepFilter];
+
+#[test]
+fn a_combined_run_shows_both_passes_to_the_observer() {
+    let forward = [0, 1, 2, 3].map(|i| (PostPass::Forward, i, false));
+    let backward = [3, 2, 1, 0].map(|i| (PostPass::Backward, i, false));
+    for direction in COMBINED {
+        let (calls, result) = observe(&ROVER, relative(), direction, None);
+        assert_eq!(calls, [forward, backward].concat());
+        assert!(result.solutions.is_empty() && !result.stopped);
+    }
+}
+
+/// A stop in either pass ends the run: no call after it, and no solution.
+#[test]
+fn a_break_stops_a_combined_run() {
+    for direction in COMBINED {
+        for stop in [2, 4, 6, 8] {
+            let (calls, result) = observe(&ROVER, relative(), direction, Some(stop));
+            assert_eq!(calls.len(), stop);
+            assert!(result.stopped && result.solutions.is_empty());
+        }
+    }
+}
+
+/// The check of fixed pairs is for the kinematic mode only, and the mean of velocities for a
+/// run with dynamics only.
+#[test]
+fn the_options_of_a_combination_follow_the_engine_options() {
+    for (mode, dynamics, check_fixed) in [
+        (RtkMode::Kinematic, false, true),
+        (RtkMode::Static, true, false),
+        (RtkMode::StaticStart, false, false),
+    ] {
+        let options = RtkOptions {
+            mode,
+            dynamics,
+            ..RtkOptions::default()
+        };
+        let expected = CombineOptions {
+            check_fixed,
+            velocity: dynamics,
+        };
+        assert_eq!(combine_options(&options), expected, "{mode:?}");
+    }
+}
+
 /// A single point run takes the epochs forward also when the options say backward.
 #[test]
 fn a_single_run_is_always_forward() {
     let method = PostMethod::Single(Box::default());
-    let (calls, _) = observe(&ROVER, method, Direction::Backward, None);
-    assert_eq!(calls, [0, 1, 2, 3].map(|i| (PostPass::Forward, i, false)));
+    for direction in [Direction::Backward, Direction::Combined] {
+        let (calls, _) = observe(&ROVER, method.clone(), direction, None);
+        assert_eq!(calls, [0, 1, 2, 3].map(|i| (PostPass::Forward, i, false)));
+    }
 }
 
 #[test]
