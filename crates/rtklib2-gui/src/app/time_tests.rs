@@ -9,6 +9,7 @@ use rtklib2_core::time::Time;
 
 use super::draw_tests::{collect_text, place_of};
 use super::*;
+use crate::map::projection::Projection;
 use crate::open::tests::settle;
 use crate::panels::time_bar::TimeBar;
 use crate::track::{SolutionKind, TrackPoint};
@@ -25,6 +26,11 @@ fn midnight() -> Time {
 /// Writes solution files, each with its name and the seconds of its epochs after
 /// [`midnight`], and opens them. Each file lies 0.0005 deg north of the one before.
 fn open_files(app: &mut App, made: &[(&str, &[f64])]) {
+    open_files_apart(app, made, 0.0005);
+}
+
+/// [`open_files`] with each file `north` degrees north of the one before.
+fn open_files_apart(app: &mut App, made: &[(&str, &[f64])], north: f64) {
     static MADE: AtomicUsize = AtomicUsize::new(0);
     let count = MADE.fetch_add(1, Ordering::Relaxed);
     let folder = std::env::temp_dir().join(format!("time-{}-{count}", std::process::id()));
@@ -40,7 +46,7 @@ fn open_files(app: &mut App, made: &[(&str, &[f64])]) {
             );
             for (i, &second) in epochs.iter().enumerate() {
                 let tow = 518_400.0 + second;
-                let latitude = 35.0 + 0.0005 * file as f64 + i as f64 * 2e-5;
+                let latitude = 35.0 + north * file as f64 + i as f64 * 2e-5;
                 writeln!(text, "1316 {tow:.3} {latitude:.9} 139.0 60.0 1 9").expect("a line");
             }
             let path = folder.join(format!("{name}.pos"));
@@ -193,6 +199,17 @@ fn the_slider_moves_the_marks_and_the_plots_to_one_epoch() {
     assert_eq!(app.map.large.len(), 2);
     let marks: Vec<egui::Pos2> = app.map.large.iter().copied().flatten().collect();
     assert_eq!(marks.len(), 2, "{:?}", app.map.large);
+    // Each mark stands where the epoch of 5 s of its file lies.
+    let camera = app.map.camera.expect("a camera");
+    let projection = Projection::new(camera, app.map.rect().expect("a map"));
+    for (file, mark) in marks.iter().enumerate() {
+        let latitude = 35.0 + 0.0005 * file as f64 + 5.0 * 2e-5;
+        let place = Geodetic::from_raw([latitude.to_radians(), 139.0_f64.to_radians(), 60.0]);
+        let ecef = geodetic_to_ecef(&place).into_array();
+        let ground = TrackPoint::new(None, ecef, SolutionKind::Fix).ground();
+        let wanted = projection.to_screen(ground).expect("seen");
+        assert!(mark.distance(wanted) < 0.5, "{mark:?} {wanted:?}");
+    }
     // Each mark has the name of its file beside it.
     let (_, shapes) = shown(&mut app, HIGH);
     for (name, mark) in ["a.pos", "b.pos"].into_iter().zip(marks) {
@@ -280,8 +297,11 @@ fn a_hidden_file_takes_its_moment_along() {
     assert_eq!(moment(&app), Some(101.0));
     let numbers: Vec<u64> = app.files.rows().map(|row| row.number()).collect();
     app.layers.hide(TrackOrigin::File(numbers[1]));
-    shown(&mut app, HIGH);
+    let (_, shapes) = shown(&mut app, HIGH);
     assert_eq!(moment(&app), Some(2.0));
+    let texts = texts_on_map(&shapes);
+    let named = |wanted: &str| texts.iter().any(|(text, _)| text == wanted);
+    assert!(named("a.pos") && !named("b.pos"), "{texts:?}");
     app.layers.hide(TrackOrigin::File(numbers[0]));
     shown(&mut app, HIGH);
     assert_eq!(moment(&app), None);
@@ -343,6 +363,22 @@ fn a_file_of_another_day_and_a_live_track_are_both_reachable() {
     assert_eq!(moment(&app), Some(200_010.0));
     shown(&mut app, HIGH);
     assert!(app.map.large[0].is_some() && app.map.large[1].is_none());
+}
+
+// A track without an epoch of the moment has no name on the map either.
+#[test]
+fn a_track_without_an_epoch_of_the_moment_has_no_name() {
+    let later: Vec<f64> = TEN.iter().map(|second| second + 100.0).collect();
+    let mut app = map_app();
+    open_files(&mut app, &[("a", &TEN), ("b", &later)]);
+    app.view = View::Map;
+    shown(&mut app, HIGH);
+    app.cursor.keep(midnight() + 5.0);
+    let (_, shapes) = shown(&mut app, HIGH);
+    assert!(app.map.large[0].is_some() && app.map.large[1].is_none());
+    let texts = texts_on_map(&shapes);
+    let named = |wanted: &str| texts.iter().any(|(text, _)| text == wanted);
+    assert!(named("a.pos") && !named("b.pos"), "{texts:?}");
 }
 
 // B7: there is no step past the ends.
@@ -434,6 +470,15 @@ fn the_bar_fits_a_small_window() {
         assert!(slider.width() > 200.0, "{slider:?}");
         assert!(text.contains("00:00:10.0 GPST"), "{text}");
         let time = texts_of(&shapes, "00:00:10.0 GPST").expect("the time");
+        // The status line stands below the bar, inside the window.
+        for text in ["Not connected", "8 files, 88 points"] {
+            let status = texts_of(&shapes, text).expect("the status line");
+            let inside = egui::Rect::from_min_size(egui::Pos2::ZERO, LOW);
+            assert!(
+                inside.contains_rect(status) && status.top() >= slider.bottom(),
+                "{status:?} {slider:?}"
+            );
+        }
         let window = egui::Rect::from_min_size(egui::Pos2::ZERO, LOW);
         assert!(
             window.contains_rect(time) && time.left() > slider.right(),
@@ -638,11 +683,43 @@ fn a_key_that_a_field_or_a_window_takes_does_not_play() {
     let field = place_of(&mut app, &baud.to_string());
     click_at(&mut app, field);
     assert!(app.ctx.text_edit_focused());
-    hit(&mut app, egui::Key::Space);
+    let typed = egui::Event::Text(" ".to_owned());
+    frame_sized(&mut app, HIGH, vec![key(egui::Key::Space, true), typed]);
+    frame_sized(&mut app, HIGH, vec![key(egui::Key::Space, false)]);
+    let (text, _) = shown(&mut app, HIGH);
     assert!(!app.cursor.playing());
+    let with_space = |line: &str| line.contains(' ') && line.replace(' ', "") == baud.to_string();
+    assert!(text.lines().any(with_space), "{text}");
     app.ctx.memory_mut(egui::Memory::stop_text_input);
     app.rinex.open(std::path::Path::new("made-up.ubx"));
     shown(&mut app, HIGH);
+    hit(&mut app, egui::Key::Space);
+    assert!(!app.cursor.playing());
+}
+
+// The space bar on the focused button clicks it: Play starts once and does not stop in
+// the same press.
+#[test]
+fn a_space_on_the_focused_play_button_plays_once() {
+    let mut app = map_app();
+    open_files(&mut app, &[("a", &hundred())]);
+    app.view = View::Map;
+    shown(&mut app, HIGH);
+    let play = place_of(&mut app, "Play");
+    let focused_on_play = |app: &App| {
+        let focused = app.ctx.memory(|memory| memory.focused());
+        let response = focused.and_then(|id| app.ctx.read_response(id));
+        response.is_some_and(|response| response.rect.contains(play))
+    };
+    for _ in 0..200 {
+        if focused_on_play(&app) {
+            break;
+        }
+        hit(&mut app, egui::Key::Tab);
+    }
+    assert!(focused_on_play(&app));
+    hit(&mut app, egui::Key::Space);
+    assert!(app.cursor.playing());
     hit(&mut app, egui::Key::Space);
     assert!(!app.cursor.playing());
 }
@@ -796,6 +873,37 @@ fn a_click_near_a_mark_keeps_its_time() {
     rest(&mut app);
     let other = mark_of(&app, 1, 6);
     click_at(&mut app, other + egui::vec2(30.0, 0.0));
+    assert_eq!(moment(&app), Some(3.0));
+}
+
+// Of two files with other times, the click takes the time of the file of the mark.
+#[test]
+fn a_click_takes_the_time_of_the_track_of_the_mark() {
+    let later: Vec<f64> = TEN.iter().map(|second| second + 100.0).collect();
+    let mut app = map_app();
+    open_files(&mut app, &[("a", &TEN), ("b", &later)]);
+    app.view = View::Map;
+    shown(&mut app, HIGH);
+    for (row, wanted) in [(1, 103.0), (0, 3.0)] {
+        app.cursor.live();
+        rest(&mut app);
+        let mark = mark_of(&app, row, 3);
+        click_at(&mut app, mark);
+        assert_eq!(moment(&app), Some(wanted), "row {row}");
+    }
+}
+
+// Two files at the same places: the mark of the top row of the list wins.
+#[test]
+fn of_two_marks_as_near_the_top_row_wins() {
+    let later: Vec<f64> = TEN.iter().map(|second| second + 100.0).collect();
+    let mut app = map_app();
+    open_files_apart(&mut app, &[("a", &TEN), ("b", &later)], 0.0);
+    app.view = View::Map;
+    shown(&mut app, HIGH);
+    let mark = mark_of(&app, 1, 3);
+    assert_eq!(mark, mark_of(&app, 0, 3), "one place");
+    click_at(&mut app, mark);
     assert_eq!(moment(&app), Some(3.0));
 }
 
