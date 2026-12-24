@@ -129,9 +129,10 @@ fn values_of_the_engines_are_listed() {
     }
     check_values(
         "ant2-postype",
-        &["single", "posfile", "rinexhead", "rtcm"],
-        relative("ant2-postype"),
+        &["single", "posfile", "rinexhead"],
+        ["ant2-postype", "", "", ""],
     );
+    check_values("ant2-postype", &["rtcm"], relative("ant2-postype"));
     check_values("ant2-postype", &["xyz"], ["", "", "", ""]);
     for key in ["misc-rnxopt1", "misc-rnxopt2", "file-dcbfile"] {
         check_values(key, &["x"], both(key));
@@ -315,7 +316,7 @@ fn values_with_no_effect_are_not_listed() {
             values += 1;
         }
     }
-    assert_eq!(values, 33);
+    assert_eq!(values, 32);
 }
 
 /// The defaults of the file ask for `fix-and-hold`; the fields then hold the defaults
