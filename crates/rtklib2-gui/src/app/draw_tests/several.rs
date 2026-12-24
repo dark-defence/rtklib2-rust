@@ -16,8 +16,7 @@ use crate::layers::Source as ListSource;
 use crate::panels::connection::{Action, ConnectionPanel};
 use crate::panels::map::starts_text;
 use crate::receivers::{PortSystem, RECEIVERS_MAX, ReceiverId};
-use crate::session::ResetKind;
-use crate::session::{Request, RequestOutcome, RequestReport, SessionHandle};
+use crate::session::{Request, RequestOutcome, RequestReport, ResetKind, SessionHandle};
 use rtklib2_formats::ubx::cfg::keys;
 
 /// The ends of a connection with no thread, as the test holds them.

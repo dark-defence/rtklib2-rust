@@ -411,7 +411,7 @@ fn keep_of(also_bbr: bool, also_flash: bool) -> Keep {
 /// An open dialog. Only `confirm_ok` turns it into requests.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Confirm {
-    /// A write that includes Flash: the exact list.
+    /// A write that asks first: the exact list.
     Write {
         /// Also BBR.
         also_bbr: bool,
@@ -1274,10 +1274,10 @@ impl ConfigModel {
     }
 
     /// USER ACTION: the button Write changes. Builds the VALSET requests for RAM and the
-    /// chosen BBR when Flash is not chosen. With Flash chosen it builds nothing and opens
-    /// the confirm dialog; [`ConfigModel::confirm_ok`] builds the requests. The choice
-    /// of "Keep" stays until a write goes out; layers set one by one are off again after
-    /// the button.
+    /// chosen BBR when no question is needed. With Flash chosen, or with a change of the
+    /// receiver type, it builds nothing and opens the confirm dialog;
+    /// [`ConfigModel::confirm_ok`] builds the requests. The choice of "Keep" stays until
+    /// a write goes out; layers set one by one are off again after the button.
     pub(crate) fn press_write(&mut self, tags: &mut TagIssuer) -> Vec<(Tag, Request)> {
         let kept = self.keep;
         let (also_bbr, also_flash) = match kept {
@@ -1408,7 +1408,7 @@ impl ConfigModel {
     }
 
     /// USER ACTION: the OK of the open dialog. This builds the requests that the dialog
-    /// names: the Flash write, one delete for each chosen layer, or the reset.
+    /// names: the write, one delete for each chosen layer, or the reset.
     pub(crate) fn confirm_ok(&mut self, tags: &mut TagIssuer) -> Vec<(Tag, Request)> {
         if !self.confirm_ready() {
             return Vec::new();
