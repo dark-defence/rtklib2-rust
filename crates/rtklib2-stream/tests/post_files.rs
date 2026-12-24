@@ -641,11 +641,9 @@ fn a_run_without_data_or_with_bad_options_makes_no_file() {
     let zero = BasePosition::Given(EcefPosition::from_raw([0.0; 3]));
     let error = refused(relative.clone(), &baseline, zero);
     assert!(matches!(error, PostError::NoBaseForForm), "{error}");
-    let error = refused(relative, &plain, BasePosition::Header);
-    assert!(
-        matches!(error, PostError::BasePositionNotSupported),
-        "{error}"
-    );
+    let missing = BasePosition::StationFile(temp.name("none.pos"));
+    let error = refused(relative, &plain, missing);
+    assert!(matches!(error, PostError::Open { .. }), "{error}");
     let mut status = output();
     status.status = Some(StatusLevel::State);
     let error = refused(single, &status, BasePosition::Header);
