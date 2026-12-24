@@ -1071,7 +1071,7 @@ fn a_run_without_marks_makes_no_events_file_and_names_an_earlier_one() {
         .into_iter()
         .map(|(name, _)| name)
         .collect();
-    assert_eq!(names, [output.clone()]);
+    assert_eq!(names, std::slice::from_ref(&output));
     assert!(!stderr.contains("events file"), "{stderr}");
     assert!(!stderr.contains("time marks"), "{stderr}");
 
