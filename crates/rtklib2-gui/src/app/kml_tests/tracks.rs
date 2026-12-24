@@ -2,9 +2,11 @@
 
 use rtklib2_core::time::Time;
 
+use super::states::{assert_not_cut, placed};
 use super::*;
-use crate::layers::Shown;
+use crate::layers::{Mark, Shown};
 use crate::map::shapes::Prepared;
+use crate::panels::kind_color;
 
 /// The time of the first point of the made-up tracks, and the GPS week and second that
 /// it is: GPS time was 15 s ahead of UTC on that day (IERS Bulletin C).
@@ -42,7 +44,7 @@ fn shown(app: &App) -> Vec<Shown<'_>> {
     app.layers.shown(tracks, &app.files, true, true)
 }
 
-fn parts(app: &App) -> Vec<(String, crate::layers::Mark)> {
+fn parts(app: &App) -> Vec<(String, Mark)> {
     let parts = shown(app)
         .into_iter()
         .filter(|one| matches!(one.track.origin(), TrackOrigin::Part { .. }));
@@ -184,4 +186,212 @@ fn the_box_of_a_track_and_that_of_its_file_take_it_from_the_map() {
     assert_eq!(lines(&mut app), Vec::<usize>::new());
     click(&mut app, file);
     assert_eq!(lines(&mut app), [2]);
+}
+
+/// A `.pos` file of `count` points at the height 0, one second apart, on a way east.
+fn pos_file(app: &mut App, case: &str, count: usize, step: f64) {
+    let folder = folder(case);
+    let path = folder.join("way.pos");
+    let lines: String = (0..count)
+        .map(|i| {
+            let (day, hour) = (2 + i / 86_400, i / 3_600 % 24);
+            let (minute, second) = (i / 60 % 60, i % 60);
+            let lon = LON - 0.0015 + i as f64 * step;
+            format!(
+                "2026/01/{day:02} {hour:02}:{minute:02}:{second:02}.000 {LAT:.9} {lon:.9} 0.0 5 8\n"
+            )
+        })
+        .collect();
+    let head = "%  GPST  latitude(deg) longitude(deg)  height(m)   Q  ns\n";
+    std::fs::write(&path, head.to_owned() + &lines).expect("write the file");
+    app.open(vec![path]);
+    settle(&mut app.files, &app.ctx);
+    app.view = View::Map;
+}
+
+#[test]
+fn a_track_takes_a_free_look_and_leaves_that_of_the_receiver() {
+    let mut app = map_window(LAT, LON, 1_000.0);
+    app.ground.base = Base::World;
+    with_receiver(&mut app);
+    shapes(&mut app);
+    let receiver = shown(&app)[0].mark;
+    pos_file(&mut app, "looks", 2, 0.001);
+    let body = track_of("north", LAT + 0.001, &[0, 1]) + &track_of("south", LAT - 0.001, &[0, 1]);
+    add(&mut app, "looks", &[("a.kml", body)]);
+    shapes(&mut app);
+    let looks: Vec<Mark> = shown(&app).iter().map(|one| one.mark).collect();
+    assert_eq!(looks.len(), 4);
+    assert_eq!(looks[0], receiver);
+    for (i, mark) in looks.iter().enumerate() {
+        assert!(!looks[..i].contains(mark), "{looks:?}");
+    }
+    let tracks_before = parts(&app);
+    let pos = app.files.open_files().next().expect("a file").number();
+    app.files.stop(pos);
+    shapes(&mut app);
+    assert_eq!(parts(&app), tracks_before);
+}
+
+#[test]
+fn a_removed_file_takes_its_tracks_and_their_drawings_with_it() {
+    let body = track_of("walk", LAT, &[0, 1, 2]);
+    let mut app = kml_app("remove-tracks", &[("a.kml", body)]);
+    shapes(&mut app);
+    let origin = shown(&app)[0].track.origin();
+    assert_eq!(app.map.marks_of(origin).len(), 3);
+    // The file of tracks alone has a place to go to.
+    move_away(&mut app);
+    double_click(&mut app, "a.kml");
+    assert!(near(middle(&app), (LAT, LON)), "{:?}", middle(&app));
+    let number = app.files.kml_files().next().expect("a file").number();
+    app.files.stop(number);
+    shapes(&mut app);
+    assert!(shown(&app).is_empty() && app.map.marks_of(origin).is_empty());
+    assert!(!window_text(&mut app).contains("walk"));
+}
+
+#[test]
+fn the_menu_of_a_track_changes_its_look_and_goes_to_it() {
+    let body = track_of("walk", LAT, &[0, 1]) + &place(40.0, RED);
+    let mut app = kml_app("track-menu", &[("a.kml", body)]);
+    let menu = spoken(&mut app, "Menu of walk");
+    click(&mut app, menu);
+    let text = window_text(&mut app);
+    assert!(
+        !text.contains("Move up") && !text.contains("Remove"),
+        "{text}"
+    );
+    // The list **Colour** of the view has the same word; the menu is below it.
+    let go_to = place_of(&mut app, "Go to");
+    let entries = placed(&mut app, SCREEN, Vec::new());
+    let colour = entries
+        .iter()
+        .find(|(text, rect, _)| text == "Colour" && rect.center().y > go_to.y)
+        .expect("the entry Colour");
+    click(&mut app, colour.1.center());
+    shapes(&mut app);
+    let cross = place_of(&mut app, "yellow cross");
+    click(&mut app, cross);
+    shapes(&mut app);
+    assert_eq!(parts(&app), [("walk".to_owned(), Mark::Cross)]);
+    move_away(&mut app);
+    double_click(&mut app, "walk");
+    assert!(near(middle(&app), (LAT, LON)), "{:?}", middle(&app));
+    move_away(&mut app);
+    let menu = spoken(&mut app, "Menu of walk");
+    click(&mut app, menu);
+    let go_to = place_of(&mut app, "Go to");
+    click(&mut app, go_to);
+    assert!(near(middle(&app), (LAT, LON)), "{:?}", middle(&app));
+}
+
+// The file is one thing: its places and its tracks share one ring and one name.
+#[test]
+fn a_small_file_with_tracks_has_one_ring_with_the_name_of_the_file() {
+    let track = track_of("walk", LAT, &[0, 1]);
+    for body in [track.clone(), place(0.3, RED) + &track] {
+        let mut app = kml_app("track-ring", &[("plan.kml", body)]);
+        shapes(&mut app);
+        app.map.camera = map_window(LAT, LON, 500_000.0).map.camera;
+        assert_eq!(rings(&mut app), 1);
+        let names: Vec<String> = shapes(&mut app)
+            .into_iter()
+            .filter_map(|shape| match shape {
+                Shape::Text(t) if t.pos.x > 250.0 => Some(t.galley.text().to_owned()),
+                _ => None,
+            })
+            .collect();
+        assert!(names.iter().any(|name| name == "plan.kml"), "{names:?}");
+        assert!(!names.iter().any(|name| name.contains("walk")), "{names:?}");
+    }
+}
+
+#[test]
+fn by_solution_type_a_track_has_the_colour_of_other() {
+    let body = track_of("walk", LAT, &[0, 1]);
+    let mut app = kml_app("track-type", &[("a.kml", body)]);
+    app.ctx.set_theme(egui::Theme::Dark);
+    for choice in ["by track", "by solution type"] {
+        let at = place_of(&mut app, choice);
+        click(&mut app, at);
+    }
+    let other = kind_color(SolutionKind::Other, true);
+    let drawn = shapes(&mut app);
+    let marks = drawn
+        .iter()
+        .filter(|shape| matches!(shape, Shape::Circle(c) if c.radius == 3.5 && c.fill == other));
+    assert_eq!(marks.count(), 2);
+    assert!(app.map.legend.is_some());
+    assert!(window_text(&mut app).contains("other"));
+}
+
+#[test]
+fn twenty_rows_of_tracks_fit_the_small_window_and_the_list_scrolls() {
+    let size = egui::vec2(800.0, 500.0);
+    for theme in [egui::Theme::Dark, egui::Theme::Light] {
+        let name = "a track with a very long name indeed, and then some";
+        let body: String = (0..20)
+            .map(|i| track_of(&format!("{i} {name}"), LAT, &[0, 1]))
+            .collect();
+        let mut app = kml_app("track-rows", &[("a.kml", body)]);
+        app.ctx.set_theme(theme);
+        for _ in 0..3 {
+            placed(&mut app, size, Vec::new());
+        }
+        let mut seen = 0;
+        for _ in 0..100 {
+            let wheel = vec![
+                egui::Event::PointerMoved(egui::pos2(100.0, 300.0)),
+                egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: egui::vec2(0.0, -100.0),
+                    phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Wheel,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ];
+            let texts = placed(&mut app, size, wheel);
+            seen += texts
+                .iter()
+                .filter(|(text, rect, clip)| text.starts_with("19 ") && clip.contains_rect(*rect))
+                .count();
+            assert_not_cut(&mut app, size);
+        }
+        assert!(seen > 0, "{theme:?}");
+    }
+}
+
+#[test]
+fn a_long_track_is_thinned_as_that_of_a_pos_file() {
+    const COUNT: usize = 100_000;
+    const STEP: f64 = 2e-8;
+    let marks = |app: &mut App| {
+        shapes(app);
+        let origin = shown(app)[0].track.origin();
+        app.map.marks_of(origin)
+    };
+    let mut app = map_window(LAT, LON, 1_000.0);
+    app.ground.base = Base::World;
+    pos_file(&mut app, "long-pos", COUNT, STEP);
+    let of_pos = marks(&mut app);
+    let whens: String = (0..COUNT)
+        .map(|i| {
+            let (day, hour) = (2 + i / 86_400, i / 3_600 % 24);
+            let (minute, second) = (i / 60 % 60, i % 60);
+            format!("<when>2026-01-{day:02}T{hour:02}:{minute:02}:{second:02}Z</when>")
+        })
+        .collect();
+    let coords: String = (0..COUNT)
+        .map(|i| {
+            let lon = LON - 0.0015 + i as f64 * STEP;
+            format!("<gx:coord>{lon:.9} {LAT:.9}</gx:coord>")
+        })
+        .collect();
+    let body =
+        format!("<Placemark><gx:Track xmlns:gx=\"g\">{whens}{coords}</gx:Track></Placemark>");
+    let mut app = kml_app("long-kml", &[("a.kml", body)]);
+    let of_kml = marks(&mut app);
+    assert!(!of_kml.is_empty() && of_kml.len() < COUNT / 10);
+    assert_eq!(of_kml, of_pos);
 }
