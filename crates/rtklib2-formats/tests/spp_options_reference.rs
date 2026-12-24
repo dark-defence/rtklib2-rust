@@ -11,19 +11,22 @@
 //! `testdata/reference/commands.txt`, sections 9, 37 and 41. The data is the station STR1
 //! and the systems of `-sys G,R,E,J,C`.
 //!
-//! The options are read from the stored option files.
+//! The options are read from the stored option files, by a reader of this test and by
+//! the option file module of this crate.
 
 mod common;
 
 use common::{
     DEVIATION_BOUND, Largest, POSITION_BOUND, assert_pos_values, conf_entries, parse_pos_lines,
     print_largest, read_reference_text, satellite_lists, snr_mask_row, str1_epochs, str1_nav,
+    testdata,
 };
 use rtklib2_core::coord::EcefPosition;
 use rtklib2_core::obs::ObsEpoch;
 use rtklib2_core::rtk::{Rtk, RtkOptions};
 use rtklib2_core::sat::System;
 use rtklib2_core::spp::{SnrMask, Solution, SolutionStatus, Spp, SppOptions};
+use rtklib2_formats::options::read_options_file;
 
 /// Number of epochs of the observation file.
 const EPOCHS: usize = 120;
@@ -86,6 +89,19 @@ fn options_of(conf: &str) -> SppOptions {
         options.snr_mask = Some(SnrMask::try_new(levels).expect("finite levels"));
     }
     options
+}
+
+/// The option file module gives the options that this test reads from each file, apart
+/// from the systems, which the command of each run names.
+#[test]
+fn option_set_gives_the_options_of_each_file() {
+    for (conf, _) in WEIGHT_RUNS.into_iter().chain(SELECTION_RUNS) {
+        let (set, _) = read_options_file(testdata("reference").join(conf)).unwrap();
+        let (mut options, unsupported) = set.spp_options();
+        assert_eq!(unsupported, [], "{conf}");
+        options.systems = SYSTEMS.to_vec();
+        assert_eq!(options, options_of(conf), "{conf}");
+    }
 }
 
 /// The solutions agree with every line of the `.pos` file: Q, `ns`, time, position and the
