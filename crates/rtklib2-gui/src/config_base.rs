@@ -323,3 +323,6 @@ pub(crate) fn point_error(point: Point) -> Option<&'static str> {
     let (low, high) = HEIGHT_RANGE_M;
     (!(low..=high).contains(&height)).then_some(HEIGHT_TEXT)
 }
+
+#[cfg(test)]
+mod tests;
