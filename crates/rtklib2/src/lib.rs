@@ -142,13 +142,12 @@
 //! `multi_dop`, the changed choice of reference satellite can alter deviation digits. In `gps_iflc`,
 //! the changed ionosphere-free variance and bias units move positions and deviations.
 //! The position check for this run allows 0.15 m per axis from C. Its deviations are
-//! only printed as information. See
-//! [`rtk`] for the known differences and `crates/rtklib2-formats/tests/rtk_reference.rs`
-//! for current checks and bounds. These tests check how closely the port agrees with
-//! C. They do not measure position accuracy. Matching-line counts in debug and on
-//! other targets are printed as information. No whole-line assertion applies there.
-//! See the feature `std` of `rtklib2-core` and the README for measured counts and
-//! dated platform comparisons.
+//! only printed as information. See [`rtk`] for the known differences and
+//! `crates/rtklib2-formats/tests/rtk_reference.rs` for current checks and bounds.
+//! These tests check how closely the port agrees with C. They do not measure position
+//! accuracy. Matching-line counts in debug and on other targets are printed as
+//! information. No whole-line assertion applies there. See the feature `std` of
+//! `rtklib2-core` and the README for measured counts and dated platform comparisons.
 //!
 //! # Errors
 //!

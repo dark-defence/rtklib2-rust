@@ -423,9 +423,8 @@ struct Above {
 }
 
 /// One value of the trace, printed by RTKLIB-EX with `decimals`. With `exact`, the text of
-/// `port` equals that of `c`. Elsewhere
-/// `worst` keeps the value with the largest part above half a print step, as a share of `bound`;
-/// the caller asserts it.
+/// `port` equals that of `c`. Elsewhere `worst` keeps the value with the largest part above
+/// half a print step, as a share of `bound`; the caller asserts it.
 fn check_printed(
     what: &str,
     port: f64,
