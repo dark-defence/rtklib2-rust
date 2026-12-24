@@ -97,9 +97,10 @@ fn a_value_label_has_the_decimals_of_its_step_and_no_minus_zero() {
     }
 }
 
-// Digits of 8 points and marks of 18 points at 0.001 m: labels as "-2.000" are 48 points
-// wide and 8 points apart, so they need 56 points, 0.0031 m: the step 0.005 m. Labels as
-// "-2000000" (64 and 8 points) at 1e5 m for 18 points need 4e5 m: the step 5e5 m.
+// Digits of 8 points and marks of 18 points at 0.001 m: labels as "-2.000" are 48
+// points wide and 8 points apart, so they need 56 points, 0.0031 m: the step 0.005 m.
+// Labels as "-2000000" (64 and 8 points) at 1e5 m for 18 points need 4e5 m: the step
+// 5e5 m.
 #[test]
 fn a_step_of_a_square_plot_holds_the_widest_label() {
     assert_eq!(square_step(0.001, 2.0, 8.0), 0.005);
