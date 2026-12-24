@@ -12,6 +12,8 @@ use super::draw_tests::{SCREEN, click, frame, map_window, place_of, spoken};
 use super::*;
 use crate::map::ground::Base;
 use crate::open::tests::settle;
+use crate::track::{SolutionKind, TrackOrigin, TrackPoint};
+use rtklib2_core::coord::{Geodetic, geodetic_to_ecef};
 
 /// The place in the middle of the view of the tests.
 const LAT: f64 = 47.4;
@@ -621,4 +623,43 @@ fn the_start_view_names_the_kml_files() {
     let mut app = App::offline();
     let text = window_text(&mut app);
     assert!(text.contains(".kml .kmz") && text.contains("Places, routes and areas: map"));
+}
+
+/// Gives the receiver a track of one point in the middle of the view.
+fn with_receiver(app: &mut App) {
+    let place = Geodetic::from_raw([LAT.to_radians(), LON.to_radians(), 0.0]);
+    let place = geodetic_to_ecef(&place).into_array();
+    let point = TrackPoint::new(None, place, SolutionKind::Single);
+    let now = app.set_now.expect("a fixed clock");
+    app.entry_mut()
+        .model
+        .tracks
+        .push(TrackOrigin::RAW, point, now);
+}
+
+#[test]
+fn a_receiver_and_a_kml_file_share_a_ring_and_the_name_of_the_receiver_stays() {
+    let body = named("Spring", 0.0) + &named("Well", 3.0);
+    let mut app = kml_app("m3r", &[("plan.kml", body)]);
+    with_receiver(&mut app);
+    shapes(&mut app);
+    app.map.camera = map_window(LAT, LON, 500_000.0).map.camera;
+    assert_eq!(rings(&mut app), 1);
+    let ring = shapes(&mut app).into_iter().any(|shape| {
+        matches!(shape, Shape::Text(t) if t.galley.text().contains("Receiver 1")
+            && t.galley.text().contains("plan.kml"))
+    });
+    assert!(ring);
+    // Close by, the name of the place gives way to that of the receiver.
+    app.map.camera = map_window(LAT, LON, 1_000.0).map.camera;
+    let receiver = shapes(&mut app).into_iter().find_map(|shape| match shape {
+        Shape::Text(t) if t.galley.text().starts_with("Receiver 1,") => {
+            Some(t.visual_bounding_rect())
+        }
+        _ => None,
+    });
+    let receiver = receiver.expect("the name of the receiver");
+    for place in texts(&mut app, "Spring") {
+        assert!(!place.intersects(receiver), "{place} {receiver}");
+    }
 }
