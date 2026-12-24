@@ -591,7 +591,7 @@ Converter (5); Streams and stream server (9); NTRIP (5); Programs (6).
 
 ### KD-PS16
 
-- Kind: output that breaks a rule of its format.
+- Kind: output that breaks the cited standard or the format rule.
 - Defined in: `rtklib2_formats::pos` (file `crates/rtklib2-formats/src/pos.rs`).
 - C place: `src/solution.c`: function `outenu`, lines 1279-1299; the column names in
   function `outsolheads`, lines 1700-1703.
