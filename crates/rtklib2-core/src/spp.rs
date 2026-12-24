@@ -532,9 +532,10 @@ impl Spp {
         sats
     }
 
-    /// [`Spp::solve`] for the RTK engine and [`Spp::solve_with_satellites`]: it sets the start position, runs the same solve
-    /// and also gives what RTKLIB-EX keeps for the solution (see [`SppForRtk`]). An epoch
-    /// without records of the systems gives [`Error::NoObservations`] and no records.
+    /// [`Spp::solve`] for the RTK engine and [`Spp::solve_with_satellites`]: it sets the
+    /// start position, runs the same solve and also gives what RTKLIB-EX keeps for the
+    /// solution (see [`SppForRtk`]). An epoch without records of the systems gives
+    /// [`Error::NoObservations`] and no records.
     pub(crate) fn solve_for_rtk(
         &mut self,
         start: [f64; 3],

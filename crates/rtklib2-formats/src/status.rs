@@ -6,9 +6,9 @@
 //! [`rtklib2_core::rtk::Rtk::solve`], or of single point positioning,
 //! [`rtklib2_core::spp::Spp::solve_with_satellites`]. The file holds what `rnx2rtkp` of
 //! RTKLIB-EX writes with its option `-y`. Two kinds of lines of that file are not written:
-//! the lines of PPP and the receiver bias lines (`$HWBIAS`). RTKLIB-EX writes those only
-//! when it estimates the GLONASS receiver bias (option `pos2-gloarmode=autocal`), and the
-//! engine has no such estimate.
+//! the lines of PPP and the receiver bias lines (`$HWBIAS`). RTKLIB-EX writes the
+//! `$HWBIAS` lines only when it estimates the GLONASS receiver bias (option
+//! `pos2-gloarmode=autocal`), and the engine has no such estimate.
 //!
 //! # Lines
 //!
