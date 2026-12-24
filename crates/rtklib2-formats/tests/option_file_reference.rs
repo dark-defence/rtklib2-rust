@@ -356,8 +356,8 @@ const FILE_LISTS: [FileLists; 15] = [
     ("reference/post_back_float.conf", "pos1-soltype", "", ""),
     ("reference/post_back_fix.conf", "pos1-soltype", "", ""),
     ("reference/post_comb_float.conf", "pos1-soltype", "", ""),
-    ("reference/post_one_fore.conf", "", "out-solstatic", "out-solstatic"),
-    ("reference/post_one_comb.conf", "pos1-soltype", "out-solstatic", "out-solstatic"),
+    ("reference/post_one_fore.conf", "", "", ""),
+    ("reference/post_one_comb.conf", "pos1-soltype", "", ""),
     ("reference/rtk_gps_nodyn.conf", "", "", ""),
     ("options/unusual.conf", "", "", "out-outopt"),
 ];
