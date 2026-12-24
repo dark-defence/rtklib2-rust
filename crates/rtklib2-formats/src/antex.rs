@@ -42,7 +42,8 @@
 //!
 //! # Search by name
 //!
-//! [`AntennaFile::find`] gives the entry of an antenna name.
+//! [`AntennaFile::find`] gives the entry of an antenna name, and [`set_up_antenna`] the
+//! antenna of one receiver.
 //!
 //! - KD-AN1: the antenna type and the radome are compared as whole words, the type and
 //!   the radome first, then the same type with another radome. An entry of another type
@@ -95,7 +96,7 @@ mod ngs;
 mod setup;
 
 pub use ngs::read_ngs;
-pub use setup::AntennaMatch;
+pub use setup::{AntennaMatch, AntennaSetup, set_up_antenna};
 
 /// Longest line that a reader keeps (bytes). The longest line of a calibration file is
 /// an azimuth row of ANTEX, far below this.

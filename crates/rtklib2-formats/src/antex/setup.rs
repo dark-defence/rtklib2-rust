@@ -1,8 +1,15 @@
 // Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu. BSD 2-Clause license, see LICENSE.
 
-//! Search of an antenna by name.
+//! Search of an antenna by name, and the antenna of one receiver.
+
+use rtklib2_core::antenna::ReceiverAntenna;
+use rtklib2_core::coord::EnuVector;
 
 use super::{AntennaFile, CalibratedAntenna, TEXT_WIDTH};
+use crate::rinex::ObsStation;
+
+/// The antenna name that takes the name and the delta of the observation header.
+const HEADER_ANTENNA: &str = "*";
 
 /// The radome of an antenna with no radome (ANTEX 1.4). A blank radome means the same.
 const NO_RADOME: &str = "NONE";
@@ -47,6 +54,69 @@ impl AntennaFile {
                     .next()
                     .map(|(antenna, _)| (antenna, AntennaMatch::OtherRadome))
             })
+    }
+}
+
+/// The antenna of one receiver, and what was found for it.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq)]
+pub struct AntennaSetup {
+    /// The delta and the phase centers, for the engines.
+    pub antenna: ReceiverAntenna,
+    /// The name that was looked for: the type of the header for the name `*`.
+    pub asked: String,
+    /// The name of the entry, the text of the file. Empty: nothing was found.
+    pub name: String,
+    /// How the entry agrees with `asked`. `None`: no calibration, the delta only.
+    pub matched: Option<AntennaMatch>,
+}
+
+/// Sets up the antenna of one receiver from an antenna name and a delta.
+///
+/// The name `*` takes the antenna type and the delta of `station`, the header of the
+/// observation file, and `delta` is not used, also when the header delta is zero. With
+/// every other name the header is not used. The entry is found as
+/// [`AntennaFile::find`] does. With no entry the antenna has its delta and no phase
+/// centers, and `matched` is `None`: the library prints no message.
+///
+/// ```
+/// use rtklib2_core::coord::EnuVector;
+/// use rtklib2_formats::antex::{AntennaFile, set_up_antenna};
+/// use rtklib2_formats::rinex::ObsStation;
+///
+/// let delta = EnuVector::try_new(0.0, 0.0, 1.5)?;
+/// let station = ObsStation::default();
+/// let setup = set_up_antenna("MYANTENNA", delta, &station, &AntennaFile::default());
+/// if setup.matched.is_none() {
+///     println!("no calibration of {}: only the antenna delta is used", setup.asked);
+/// }
+/// assert_eq!(setup.antenna.delta, delta);
+/// # Ok::<(), rtklib2_core::Error>(())
+/// ```
+pub fn set_up_antenna(
+    name: &str,
+    delta: EnuVector,
+    station: &ObsStation,
+    file: &AntennaFile,
+) -> AntennaSetup {
+    let (asked, delta) = if name == HEADER_ANTENNA {
+        (station.antenna_type.as_str(), station.antenna_delta)
+    } else {
+        (name, delta)
+    };
+    let found = file.find(asked);
+    AntennaSetup {
+        antenna: ReceiverAntenna {
+            delta,
+            phase_centers: found
+                .map(|(antenna, _)| antenna.phase_centers.clone())
+                .unwrap_or_default(),
+        },
+        asked: asked.to_owned(),
+        name: found
+            .map(|(antenna, _)| antenna.name.clone())
+            .unwrap_or_default(),
+        matched: found.map(|(_, matched)| matched),
     }
 }
 
