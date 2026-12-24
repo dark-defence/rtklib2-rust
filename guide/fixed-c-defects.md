@@ -32,7 +32,7 @@ row is complete on its own. Unless a row says so, it makes no claim that the cas
 happens in real data. A row says when a stored run of the tests reaches the case.
 
 Areas of this page, in order: Time and coordinates (1); Navigation data (2); RTK (23);
-Post-processing (3); Solution and text formats (19); Option files (6); RINEX (11);
+Post-processing (3); Solution and text formats (19); Option files (6); RINEX (12);
 RTCM 3 (17); UBX (11); Converter (5); Streams and stream server (9); NTRIP (5);
 Programs (8).
 
@@ -1074,6 +1074,20 @@ Programs (8).
 - rtklib2 does: Converts both.
 - Effect: A mark has the time system of the epochs. Read from the C source; no real file
   with such a mark was seen.
+
+### KD-PP17
+
+- Kind: a value computed from the wrong input.
+- Defined in: `rtklib2_formats::rinex::read_obs` (file
+  `crates/rtklib2-formats/src/rinex/obs.rs`).
+- C place: `src/rinex.c`: function `decode_obsdata`, lines 826-836; function
+  `readrnxobsb`, lines 1101-1127.
+- C does: A file ends inside the record of the last satellite of its last epoch. C keeps
+  the epoch and takes the start of a cut number as the number.
+- rtklib2 does: Drops that epoch, when the last line has no line end and stops inside the
+  satellite id or inside a value.
+- Effect: A solution can have one line less, the last one. Seen on files that were cut for
+  a test; no stored file is cut.
 
 ## RTCM 3
 

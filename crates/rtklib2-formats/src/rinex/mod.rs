@@ -285,6 +285,8 @@ pub(crate) struct Line {
     pub(crate) number: usize,
     /// The bytes of the line.
     pub(crate) bytes: Vec<u8>,
+    /// False for a last line that the file ends without a line end.
+    pub(crate) ended: bool,
 }
 
 /// How a line that [`Lines::read_bounded`] gives ends.
@@ -324,7 +326,8 @@ impl<R: BufRead> Lines<R> {
             return Ok(None);
         }
         self.number = self.number.saturating_add(1);
-        if bytes.last() == Some(&b'\n') {
+        let ended = bytes.last() == Some(&b'\n');
+        if ended {
             bytes.pop();
             if bytes.last() == Some(&b'\r') {
                 bytes.pop();
@@ -333,6 +336,7 @@ impl<R: BufRead> Lines<R> {
         Ok(Some(Line {
             number: self.number,
             bytes,
+            ended,
         }))
     }
 
@@ -619,6 +623,7 @@ mod tests {
         Line {
             number: 7,
             bytes: format!("{text:<60}RINEX VERSION / TYPE").into_bytes(),
+            ended: true,
         }
     }
 

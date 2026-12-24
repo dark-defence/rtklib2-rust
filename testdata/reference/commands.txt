@@ -11638,6 +11638,21 @@ c2d3136ff9a5dad322abb1c7a89b305fea16f26dcebdb5d3576b84edf3a4c171    1112  stable
 
 Tests: crates/rtklib2-formats/tests/post_reference_data.rs,
 crates/rtklib2-stream/tests/post_files.rs and crates/rtklib2-cli/tests/rnx2rtkp.rs.
+An observation file that is cut in its last record. Line 251 of $r/07590920.05o is the record
+of the last satellite of the epoch 00:12:30. The files are made in <out> and are not stored.
+
+  f=$r/07590920.05o
+  { head -n 250 $f; sed -n 251p $f | head -c <column>; } > <out>/cut.05o
+  rnx2rtkp -k $u/post_base_llh.conf -ti 150 -o <out>/cut.pos <out>/cut.05o $r/30400920.05o $r/07590920.05n
+
+The line of the column "text -" is 12 blanks and "-". Solution lines of cut.pos:
+
+  column 9, 13, text -    6 lines, the sixth with height 68.3915, 6 satellites
+  column 24, 25           5 lines
+  column 27               6 lines, the sixth with height 68.3847, 7 satellites
+  column 40               6 lines, the sixth with height 68.3850, 7 satellites
+  whole, no line end      6 lines, the sixth with height 68.3892, 7 satellites (also with CR)
+
 
 53. Run of rnx2rtkp with slips of GLONASS satellites that have a channel bias
 
