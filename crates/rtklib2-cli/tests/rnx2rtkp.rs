@@ -402,7 +402,6 @@ fn values_that_the_library_cannot_do_are_listed_and_change_nothing() {
         "pos2-gloarmode=fix-and-hold",
         "out-outopt=on",
         "out-outstat=residual",
-        "ant2-postype=rinexhead",
     ];
     let expected: String = expected
         .map(|key| format!("option not supported: {key}\n"))
@@ -653,4 +652,74 @@ fn the_help_says_that_some_options_are_refused() {
         ),
         "{help}"
     );
+}
+
+/// The base position from the header, a station file or the mean of the base: the files
+/// of RTKLIB-EX.
+#[test]
+fn runs_with_a_base_position_from_the_data_give_the_files_of_c() {
+    let swapped = [MULTI[1], MULTI[0], MULTI[2]];
+    let runs: [(&str, &[&str], [&str; 3]); 6] = [
+        ("base_file", &[], GPS),
+        ("base_prefix", &[], MULTI),
+        ("base_sinex", &[], MULTI),
+        ("base_single", &[], GPS),
+        ("base_header", &[], swapped),
+        // The mean takes the options of the run, here another elevation mask.
+        ("base_mask", &["-m", "20"], GPS),
+    ];
+    for (name, extra, files) in runs {
+        let conf = match name {
+            "base_mask" => "testdata/reference/post_base_single.conf".to_string(),
+            _ => format!("testdata/reference/post_{name}.conf"),
+        };
+        let args = join(&[&["-k", &conf], extra, &["-ti", "900"], &files]);
+        check(name, &args, &format!("post_{name}.pos"));
+    }
+}
+
+/// Without an option file the base position is the mean of its single point solutions.
+/// The header lines are those of RTKLIB-EX; its solution lines are of another ambiguity
+/// mode.
+#[test]
+fn a_plain_run_without_search_takes_the_mean_of_the_base() {
+    let folder = TempDir::new("plain");
+    let output = utf8(&folder.file("out.pos"));
+    let files = [
+        "testdata/reference/ubx_20080526_tm2_304.obs",
+        "testdata/reference/ubx_20080526_304.obs",
+        "testdata/reference/ubx_20080526_304.nav",
+    ];
+    let args = join(&[&["-i", "-o", &output], &files]);
+    let (code, _, stderr) = run_in(&workspace(), &args);
+    assert_eq!(code, Some(0), "{stderr}");
+    let c = read_stable_or_original_text("post_flags_none.pos");
+    let port = as_c_program(&text(&folder.file("out.pos")), &c);
+    assert_eq!(lines_of(&port, true), lines_of(&c, true));
+}
+
+/// A plain run and a base position of `rtcm` are refused; `posfile` without a station
+/// file is refused before the inputs are read.
+#[test]
+fn a_base_position_that_the_command_cannot_take_is_refused() {
+    let plain = refused("plain-refused", &GPS);
+    assert_eq!(plain, "option not supported: pos2-armode=fix-and-hold\n");
+    let folder = TempDir::new("base-conf");
+    let conf = utf8(&folder.file("o.conf"));
+    for (lines, inputs, expected) in [
+        (
+            "ant2-postype=rtcm",
+            GPS,
+            "option not supported: ant2-postype=rtcm\n",
+        ),
+        (
+            "ant2-postype=posfile",
+            ["gone.obs", "gone2.obs", "gone.nav"],
+            "no station file: file-staposfile is empty\n",
+        ),
+    ] {
+        std::fs::write(&conf, format!("pos2-armode=off\n{lines}\n")).unwrap();
+        let args = join(&[&["-k", &conf], &inputs]);
+        assert_eq!(refused("base-refused", &args), expected);
+    }
 }
