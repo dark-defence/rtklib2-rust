@@ -570,6 +570,64 @@ fn n2_a_click_on_a_box_of_another_receiver_takes_the_name_and_the_box() {
 }
 
 #[test]
+fn a_click_on_the_head_of_an_entry_selects_it() {
+    let mut app = with_receivers(2);
+    press(&mut app, "Receiver 2");
+    assert_eq!(selected_place(&app), 1);
+    assert_eq!(app.view, View::Start);
+}
+
+#[test]
+fn a_double_click_on_the_head_of_an_entry_goes_to_its_position() {
+    let mut app = window_with_two_tracks();
+    app.receivers.add_selected();
+    map_frame(&mut app, Vec::new());
+    let at = place_of(&mut app, "Receiver 1");
+    double_click(&mut app, at);
+    assert_eq!(app.view, View::Map);
+    assert_eq!(selected_place(&app), 0);
+    assert!(camera_of(&app).width_m < 100.0);
+}
+
+#[test]
+fn the_choice_of_a_receiver_view_selects_the_receiver() {
+    let mut app = with_receivers(2);
+    app.view = View::Dashboard;
+    map_frame(&mut app, Vec::new());
+    // The box of the view is below the head of the entry; its text is the later one.
+    let closed = texts_of(&mut app, SCREEN).into_iter();
+    let box_text = closed
+        .filter(|(text, _)| text == "Receiver 1")
+        .map(|(_, rect)| rect)
+        .max_by(|a, b| a.left().total_cmp(&b.left()))
+        .expect("the box of the view");
+    click(&mut app, box_text.center());
+    map_frame(&mut app, Vec::new());
+    let open = texts_of(&mut app, SCREEN).into_iter();
+    let choice = open
+        .filter(|(text, _)| text == "Receiver 2")
+        .map(|(_, rect)| rect)
+        .max_by(|a, b| a.left().total_cmp(&b.left()))
+        .expect("the choice in the list");
+    click(&mut app, choice.center());
+    map_frame(&mut app, Vec::new());
+    assert_eq!(selected_place(&app), 1);
+}
+
+#[test]
+fn a_new_entry_takes_the_two_boxes_of_the_selected_one() {
+    let mut app = with_receivers(1);
+    let switch = &mut app.entry_mut().spp_switch;
+    let boxes = (!switch.is_on(), !switch.is_weighted());
+    switch.set(boxes.0, false);
+    switch.set_weight(boxes.1, false);
+    press(&mut app, "Add");
+    assert_eq!(app.entry().name(), "Receiver 2");
+    let switch = &app.entry().spp_switch;
+    assert_eq!((switch.is_on(), switch.is_weighted()), boxes);
+}
+
+#[test]
 fn the_copy_of_a_row_speaks_at_the_status_of_its_receiver() {
     let mut app = window_with_two_tracks();
     app.receivers.add_selected();
