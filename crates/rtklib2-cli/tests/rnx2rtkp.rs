@@ -922,8 +922,8 @@ fn runs_with_antennas_give_the_files_of_c() {
 }
 
 /// A type with no entry in the antenna file is named for each receiver (known
-/// difference KD-RX7), the run goes on with the delta, and a file that cannot be
-/// read ends it.
+/// difference KD-RX7), with a control character of the name escaped, the run goes on with
+/// the delta, and a file that cannot be read ends it.
 #[test]
 fn an_antenna_that_is_not_in_the_file_is_named() {
     let folder = TempDir::new("no-antenna");
@@ -941,11 +941,12 @@ fn an_antenna_that_is_not_in_the_file_is_named() {
         assert_eq!(code, Some(i32::from(!base)), "{stderr}");
         stderr
     };
-    change("=*", "=NOSUCH");
+    change("=*", "=NO\u{1b}SUCH");
     let stderr = run(true);
     for receiver in ["rover", "base"] {
-        let line =
-            format!("{receiver}: no calibration of NOSUCH: only the antenna delta is used\n");
+        let line = format!(
+            "{receiver}: no calibration of NO\\u{{1b}}SUCH: only the antenna delta is used\n"
+        );
         assert!(stderr.contains(&line), "{stderr}");
     }
     change("igs14_cut.atx", "no_such.atx");

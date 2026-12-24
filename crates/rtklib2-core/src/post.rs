@@ -64,17 +64,21 @@
 //! solved before that one, when there is no epoch behind it, and when the two solutions have
 //! the same time.
 //!
-//! KD-PP15: RTKLIB-EX writes no line for a time mark when no epoch follows it, when its
-//! position is above the deviation limit, for output as east, north and up, and in a combined
-//! run for many epochs without a solution. Here each mark of the input has one result, with a
-//! position or without one.
+//! KD-PP15: RTKLIB-EX writes no line for a time mark when no epoch follows it, when the epoch
+//! behind it is the first one that the run solves, when its position is above the deviation
+//! limit, for output as east, north and up, and in a combined run for many epochs without a
+//! solution. In a relative run in one direction with a fixed base and without
+//! `out-outsingle`, an epoch with a single point position but no relative solution takes away
+//! two more lines: that of a mark right before it, and that of a mark right before the next
+//! solved epoch. Here each mark of the input has one result, with a position or without one.
 //!
 //! # Memory
 //!
 //! [`process`] does not copy the input lists. It reserves room for one [`Solution`] for
 //! each rover epoch, about 300 bytes each: about 26 MB for a day at 1 Hz, 0.9 MB at 30 s. A
 //! combined run holds the lists of both passes and the combined list, about three times
-//! that.
+//! that. Each solution also has the index of its epoch (8 bytes on a 64-bit target), and
+//! each time mark has a result of about the size of a solution.
 //!
 //! # Stop
 //!
@@ -246,7 +250,8 @@ pub struct PostInput<'a> {
     pub rover: &'a [ObsEpoch],
     /// The base epochs, in time order. Not used by [`PostMethod::Single`].
     pub base: &'a [ObsEpoch],
-    /// The ECEF position of the base antenna (m). Not used by [`PostMethod::Single`].
+    /// The ECEF position of the base (m): of its station mark when the options have an
+    /// antenna delta or a phase center for it. Not used by [`PostMethod::Single`].
     pub base_position: EcefPosition,
     /// The navigation data.
     pub navigation: &'a Navigation,

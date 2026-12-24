@@ -231,9 +231,6 @@ fn a_slot_without_a_carrier_frequency_has_no_residual() {
     assert_eq!(out[2].phase[1], None);
 }
 
-/// `L*CLIGHT/freq-r-dant` and `P-r-dant` with
-/// `r = distance - CLIGHT*clock_bias + mapfh*zhd`. The bits are equal: the test makes the
-/// operations in the same order with the owners of the single steps.
 /// Each receiver gets its own antenna: phase and code of each slot move by minus the
 /// correction of that antenna, the value of [`ReceiverAntenna::range_corrections`] for the
 /// look angles of the record. The third record slot has its own phase center.
@@ -287,6 +284,9 @@ fn each_receiver_gets_the_correction_of_its_antenna() {
     assert_ne!(run(&with)[0].phase[0], run(&plain)[0].phase[0]);
 }
 
+/// `L*CLIGHT/freq-r-dant` and `P-r-dant` with
+/// `r = distance - CLIGHT*clock_bias + mapfh*zhd`. The bits are equal: the test makes the
+/// operations in the same order with the owners of the single steps.
 #[test]
 fn residuals_follow_the_c_formula() {
     let rr = geodetic_to_ecef(&geodetic()).into_array();

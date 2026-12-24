@@ -139,7 +139,7 @@ const LATE_MARK_FILE_PLACE: usize = 1;
 ///   earlier than the mark.
 /// - In a file behind another one with epochs, a mark that is earlier than the first epoch
 ///   of its file goes to that epoch, also when it stands behind the first or the second
-///   epoch of the file.
+///   epoch of the file. Behind a later epoch it keeps the place that the reader gave it.
 /// - KD-PP19: for such a mark behind the second epoch of its file RTKLIB-EX goes back by
 ///   one epoch only. The position of the mark is then drawn back from the first two epochs
 ///   of that file; here it lies between the last epoch before the file and its first one.
