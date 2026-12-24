@@ -1229,8 +1229,8 @@ fn newest_of<'a>(
     })
 }
 
-/// Draws the names of the things on the map: each receiver, with all its shown tracks, and
-/// each file. A thing that is small on the screen gets a ring, one for all that are near,
+/// Draws the names of the things on the map: each receiver, with all its shown tracks,
+/// and each file. A thing that is small on the screen gets a ring, one for all that are near,
 /// with their names beside it; a receiver that is not small has names at its newest
 /// points (`newest`, one for each track of `shown`). No name covers a mark, a ring,
 /// another name or a box of `taken`; one that finds no place is left out. Returns all

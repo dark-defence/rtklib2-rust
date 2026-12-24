@@ -1,7 +1,7 @@
-//! The left panel: the receivers, the connection and the recording of the selected one,
-//! the two switches of the message outputs and the list of the files. It scrolls, so
-//! that a low window reaches all of it. The choice of the ground map stands below it and stays in
-//! view.
+//! The left panel: the receivers, the connection and the recording of the
+//! selected one, the two switches of the message outputs and the list of the
+//! files. It scrolls, so that a low window reaches all of it. The choice of the
+//! ground map stands below it and stays in view.
 
 use std::time::Instant;
 

@@ -47,8 +47,8 @@ pub(crate) fn show(
     show_for(ui, model, connected, None)
 }
 
-/// Draws the screen and the open dialog, whose title names the receiver `name`. Returns
-/// the button that the user pressed, if it needs tags.
+/// Draws the screen and the open dialog, whose title names the receiver `name`.
+/// Returns the button that the user pressed, if it needs tags.
 pub(crate) fn show_for(
     ui: &mut egui::Ui,
     model: &mut ConfigModel,

@@ -1,5 +1,5 @@
-//! The connection panel: port, baud rate, connect and recording. Each receiver has its
-//! own fields; the panel shows those of one of them.
+//! The connection panel: port, baud rate, connect and recording. Each receiver has
+//! its own fields; the panel shows those of one of them.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
