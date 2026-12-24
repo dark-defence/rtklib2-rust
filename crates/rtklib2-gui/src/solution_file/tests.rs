@@ -551,7 +551,7 @@ fn a_day_of_one_point_a_second_takes_338_blocks() {
     };
     assert_eq!((points.len(), points.blocks().len()), (86_400, 338));
     assert_eq!(file.step_s, Some(1.0));
-    assert!(size_of::<TrackPoint>() <= 80, "{}", size_of::<TrackPoint>());
+    assert!(size_of::<TrackPoint>() <= 96, "{}", size_of::<TrackPoint>());
     assert_eq!(size_of::<Values>(), 12);
 }
 

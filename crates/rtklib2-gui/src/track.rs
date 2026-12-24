@@ -13,6 +13,7 @@ use rtklib2_core::time::{CalendarFields, Time};
 use rtklib2_formats::ubx::nav::{CarrierSolution, FixType, NavPvt};
 use rtklib2_stream::session::SessionEvent;
 
+use crate::estimate::Estimate;
 use crate::history::GeoPoint;
 use crate::live_spp::SppUpdate;
 use crate::receivers::ReceiverId;
@@ -24,8 +25,8 @@ pub(crate) const BLOCK_POINTS: usize = 256;
 /// second.
 pub(crate) const LIVE_POINTS_MAX: usize = 1_000_000;
 
-/// The most points of all live tracks together (start value, `untested`): about 320 MB
-/// at 80 bytes a point.
+/// The most points of all live tracks together (start value, `untested`): about 384 MB
+/// at 96 bytes a point.
 pub(crate) const LIVE_POINTS_ALL: usize = 4_000_000;
 
 /// The most points of each live track when `tracks` of them share `all` points.
@@ -113,6 +114,7 @@ pub(crate) struct TrackPoint {
     ground: [f64; 3],
     kind: SolutionKind,
     base: bool,
+    estimate: Estimate,
 }
 
 impl TrackPoint {
@@ -126,7 +128,20 @@ impl TrackPoint {
             ground: geodetic_to_ecef(&flat).into_array(),
             kind,
             base: false,
+            estimate: Estimate::None,
         }
+    }
+
+    /// The point with what its source says about its error.
+    pub(crate) fn with_estimate(mut self, estimate: Estimate) -> TrackPoint {
+        self.estimate = estimate;
+        self
+    }
+
+    /// What the source of the point says about its error.
+    #[cfg_attr(not(test), expect(dead_code, reason = "no view draws an estimate"))]
+    pub(crate) fn estimate(&self) -> Estimate {
+        self.estimate
     }
 
     /// The point as one that the receiver holds as a base, when `base` is true.
@@ -243,10 +258,17 @@ pub(crate) fn receiver_time(pvt: &NavPvt) -> Option<Time> {
 }
 
 /// The point of a position of the receiver. `position` is the one of NAV-HPPOSLLH of the
-/// same epoch as `pvt`.
+/// same epoch as `pvt`; the reported accuracy is the one of `pvt`. A base position is not
+/// measured, so it has no estimate.
 pub(crate) fn receiver_point(pvt: &NavPvt, position: GeoPoint) -> TrackPoint {
     let point = TrackPoint::new(receiver_time(pvt), position.ecef(), receiver_kind(pvt));
-    point.with_base(pvt.fix_type == FixType::TimeOnly)
+    let base = pvt.fix_type == FixType::TimeOnly;
+    let estimate = if base {
+        Estimate::None
+    } else {
+        Estimate::reported(pvt.h_acc_m)
+    };
+    point.with_base(base).with_estimate(estimate)
 }
 
 /// The points of the solutions of an update, up to the first stop of the calculation.
@@ -259,11 +281,19 @@ pub(crate) fn solution_points(update: &SppUpdate) -> impl Iterator<Item = TrackP
             SessionEvent::Epoch {
                 result: Ok(solution),
                 ..
-            } => Some(TrackPoint::new(
-                Some(solution.time),
-                solution.position.into_array(),
-                SolutionKind::of(solution.status),
-            )),
+            } => {
+                let deviations = solution.enu_deviations();
+                let point = TrackPoint::new(
+                    Some(solution.time),
+                    solution.position.into_array(),
+                    SolutionKind::of(solution.status),
+                );
+                Some(point.with_estimate(Estimate::ellipse(
+                    deviations.east,
+                    deviations.north,
+                    deviations.north_east,
+                )))
+            }
             _ => None,
         })
 }
@@ -671,6 +701,44 @@ pub(crate) mod tests {
                 assert_eq!(point.kind, SolutionKind::Other);
             }
         }
+    }
+
+    // The accuracy of NAV-PVT is a radius. A base position is not measured.
+    #[test]
+    fn a_receiver_point_keeps_the_reported_radius_unless_it_is_a_base() {
+        let position = GeoPoint {
+            lat_deg: 0.0,
+            lon_deg: 0.0,
+            height_m: 0.0,
+        };
+        let estimate = |fix_type, h_acc_m| {
+            let mut pvt = pvt(0, true, None);
+            (pvt.fix_type, pvt.h_acc_m) = (fix_type, h_acc_m);
+            receiver_point(&pvt, position).estimate()
+        };
+        assert_eq!(estimate(FixType::Fix3D, 1.5), Estimate::Reported(1.5));
+        assert_eq!(estimate(FixType::TimeOnly, 1.5), Estimate::None);
+        assert_eq!(estimate(FixType::Fix3D, 0.0), Estimate::None);
+        assert_eq!(estimate(FixType::Fix3D, f64::NAN), Estimate::None);
+    }
+
+    // At latitude 0 and longitude 0 east is the Earth-fixed y axis, north is z and up
+    // is x. So east has 2 m, north 1 m, and their covariance is the term zy, 1 m^2.
+    #[test]
+    fn a_solution_point_has_the_ellipse_of_its_horizontal_covariance() {
+        let time = Time::from_gps_week(2399, 1.0).expect("a time");
+        let mut made = solution(time, [6_378_137.0, 0.0, 0.0]);
+        made.covariance = [[9.0, 0.0, 0.0], [0.0, 4.0, 1.0], [0.0, 1.0, 1.0]];
+        let events = vec![SessionEvent::Epoch {
+            time,
+            result: Ok(made),
+        }];
+        let points: Vec<TrackPoint> = solution_points(&update(1, events, Instant::now())).collect();
+        let Estimate::Ellipse { east, north, cross } = points[0].estimate() else {
+            panic!("no ellipse");
+        };
+        let off = [east - 2.0, north - 1.0, cross - 1.0];
+        assert!(off.iter().all(|v| v.abs() < 1e-6), "{off:?}");
     }
 
     // The rows of the table: the fix types without a position fix, then the carrier
