@@ -37,9 +37,9 @@ version agrees on those targets.
 - No PPP and no positioning with precise products. No antenna models.
 - RTK has no earth tide correction and no inter-channel bias of GLONASS and SBAS. Its
   ionosphere options are off, ionosphere-free combination and estimate only.
-- The single point solution uses the broadcast ionosphere and ephemeris and the
-  Saastamoinen troposphere, with no other choice. It has no code bias files, and its
-  Doppler error option is fixed at its default value.
+- The single point solution uses the broadcast ionosphere model with the values of GPS
+  or QZSS, the broadcast ephemeris and the Saastamoinen troposphere, with no other
+  choice. It has no code bias files.
 - The position writer has no velocity columns, no limit of the standard deviation, no
   NMEA sentences and no heights above the geoid. It does not make the lines of options of
   `out-outopt`; a program can give its own lines.
@@ -370,8 +370,8 @@ Each row below is complete on its own, with the C place at the reference commit.
   `IONOOPT_QZS`.
 - rtklib2 does: Gives no UTC values of a QZSS satellite, as for GPS. Subframe 4 or 5 of
   a QZSS satellite gives `NavEvent::QzssKlobuchar` when a slot holds the page with SV id
-  56. The slot of the subframe that came in is cleared after the try, as in C. The
-  library has no option `IONOOPT_QZS`.
+  56. The slot of the subframe that came in is cleared after the try, as in C. The single
+  point solution reads the ionosphere values only with `SppIonosphere::BroadcastQzss`.
 - Effect: The UTC values of a QZSS satellite are not given to the caller.
 
 ### KQ3

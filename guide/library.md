@@ -438,10 +438,8 @@ give options list them.
 - Precise ephemerides and SBAS or SSR corrections (`pos1-sateph`), tide corrections
   (`pos1-tidecorr`), receiver options (`misc-rnxopt1`, `misc-rnxopt2`) and code bias
   files (`file-dcbfile`).
-- `stats-errdoppler` other than 1, when a single point solution is made; 0 or below in
-  each run.
-- For the single point solution: an ionosphere other than `brdc`, and the troposphere
-  `off` and `sbas`.
+- For the single point solution: an ionosphere other than `brdc` and `qzs-brdc`, and
+  the troposphere `off` and `sbas`.
 - A latitude or longitude out of range in a position, and a negative count.
 - Keys of the solution file: `out-solformat` `nmea`, `out-outopt` `on`, `out-outvel`
   `on`, `out-maxsolstd` above 0 and `out-height` `geodetic`. `pos_options` and
@@ -467,6 +465,13 @@ receiver error term, the SNR mask and both satellite lists are off.
 | `pos1-snrmask_L1` to `_L6` | `snr_mask` (only `_L1` used) | `snr_mask` | dB-Hz | all 0 |
 | `pos1-exclsats` (ids) | `excluded_satellites` | `excluded_satellites` | none | empty |
 | `pos1-exclsats` (ids with `+`) | `included_satellites` | `included_satellites` | none | empty |
+| `stats-errdoppler` | `doppler_error` | `doppler_error` | Hz | 1 |
+| `pos1-ionoopt` `qzs-brdc` | `ionosphere` is `BroadcastQzss` | no field | none | off |
+
+The Doppler error weights the velocity estimate. The RTK engine uses it for the single
+point position of the rover. With 0 or below each range rate has the same deviation,
+1 m/s. With `BroadcastQzss` the single point solution takes the ionosphere values that
+QZSS sends; without QZSS values the ionosphere delay counts as 0.
 
 The RTK engine uses the weight, the receiver error term, the mask of the rover and both
 lists also for the single point position of the rover. It has one mask table for both
