@@ -7,7 +7,10 @@
 //! # Known differences from C
 //!
 //! - KD-RX1: an option value that RTKLIB-EX cuts, guesses or skips is an option
-//!   error.
+//!   error: text after a number, a system letter that is not known or a list with
+//!   no comma, a frequency count outside 1 to 4, a date or a time of day that the
+//!   calendar does not have, an end of the span before its start and a step below
+//!   0. `-p` also takes the word of a mode, which RTKLIB-EX reads as 0.
 //! - KD-RX2: a wrong command line ends with exit code 2 before any file is opened,
 //!   another error with exit code 1. RTKLIB-EX ends with exit code 0 after most
 //!   errors.
