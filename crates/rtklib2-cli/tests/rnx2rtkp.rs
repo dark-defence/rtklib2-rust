@@ -8,9 +8,12 @@
 //! solution line must have the time, Q and ns of C and positions and deviations
 //! within the bounds of the library tests.
 //!
-//! Two single point runs are held within the bounds in every build: known
-//! difference K10 of `rtklib2_formats::pos` (RTKLIB-EX stores the covariance in
-//! single precision) changes the last digit of a few deviations of those runs.
+//! Two single point runs are not compared as whole text: known difference K10 of
+//! `rtklib2_formats::pos` (RTKLIB-EX stores the covariance in single precision)
+//! changes the last digit of a few deviations of those runs. In a release build on
+//! macOS ARM64 their header and every column of their solution lines but the six
+//! deviations must equal the text of the C file, so one step in the last digit of
+//! a position fails. The deviations are held within their bound.
 //!
 //! Errors, messages and exit codes follow the known differences KD-RX1 to KD-RX6
 //! of `../src/rnx2rtkp/mod.rs`.
@@ -19,6 +22,7 @@
 mod common;
 mod shared;
 
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
@@ -110,6 +114,9 @@ fn number(word: &str) -> f64 {
 /// The stored files that known difference K10 reaches.
 const K10_FILES: [&str; 2] = ["spp_gps_0759.pos", "spp_qzss_str1.pos"];
 
+/// The words of a solution line that are the six standard deviations.
+const DEVIATION_WORDS: Range<usize> = 7..13;
+
 /// The rule of a whole file, see the module documentation.
 fn assert_c_file(context: &str, port: &str, c: &str, whole: bool) {
     if whole && STORED_OUTPUT_HOST && !cfg!(debug_assertions) {
@@ -120,7 +127,9 @@ fn assert_c_file(context: &str, port: &str, c: &str, whole: bool) {
     assert_c_lines(context, port, c);
 }
 
-/// The solution lines of `port` against those of `c`, within the bounds.
+/// The solution lines of `port` against those of `c`, within the bounds. In a
+/// release build on the host of the stored files every word but a deviation must
+/// also equal that of `c`.
 fn assert_c_lines(context: &str, port: &str, c: &str) {
     let degrees = c.contains("latitude(deg)");
     let (port, c) = (lines_of(port, false), lines_of(c, false));
@@ -131,6 +140,11 @@ fn assert_c_lines(context: &str, port: &str, c: &str) {
         // Two words of time, three of the position, Q, ns, six deviations, age,
         // ratio.
         assert_eq!(port.len(), c.len(), "{at}: words");
+        if STORED_OUTPUT_HOST && !cfg!(debug_assertions) {
+            for column in (0..c.len()).filter(|column| !DEVIATION_WORDS.contains(column)) {
+                assert_eq!(port[column], c[column], "{at}: word {column}");
+            }
+        }
         assert_eq!(port[..2], c[..2], "{at}: time");
         assert_eq!(port[5..7], c[5..7], "{at}: Q and ns");
         let latitude = number(c[2]).to_radians();
@@ -149,7 +163,7 @@ fn assert_c_lines(context: &str, port: &str, c: &str) {
         } else {
             DEVIATION_BOUND
         };
-        for column in 7..13 {
+        for column in DEVIATION_WORDS {
             let difference = (number(port[column]) - number(c[column])).abs();
             assert!(difference <= bound, "{at}: deviation {column}");
         }
