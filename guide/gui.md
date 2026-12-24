@@ -178,13 +178,14 @@ sent to a receiver, and nothing can be sent from such an entry. The program read
 recording at a time and shows a bar with **Cancel** while it does; others wait. Receivers
 and recordings together are at most eight.
 
-The views show the recording at its end. The entry has the rows **Raw** (the position that
-the receiver reported) and **Processed** (the position that rtklib2 computes when the file
-is read, with weight by signal strength on). A position with no point says **no position**.
-Processed needs raw measurements in the recording. To have them, turn on **raw
-measurements in RAM** before you record. Below the list, the block **Recording** shows the
-first and last time (GPS time), the size, the number of positions, **Make RINEX...** and
-**Close**. Close takes the entry away; the file stays.
+The views show the recording at its end. **Configuration** shows no settings for it: a
+recording has no receiver to write to. The entry has the rows **Raw** (the position that
+the receiver reported) and **Processed** (the position that rtklib2 computes when the
+file is read, with weight by signal strength on). A position with no point says **no
+position**. Processed needs raw measurements in the recording. To have them, turn on
+**raw measurements in RAM** before you record. Below the list, the block **Recording**
+shows the first and last time (GPS time), the size, the number of positions, **Make
+RINEX...** and **Close**. Close takes the entry away; the file stays.
 
 When the time in a file jumps, the program shows the longest stretch and says how many
 epochs it left out. A file without a time of a week cannot be shown; it can still be made
@@ -225,9 +226,8 @@ the place of your file too: see [Map](#map).
 ## Make RINEX files
 
 The button **Make RINEX...** turns a recording into RINEX files. It stands at **Last
-recording** of a receiver and in the block **Recording** of a recording that you opened.
-It opens the
-window **Make RINEX files**:
+recording** of a receiver and in the block **Recording** of a recording that you
+opened. It opens the window **Make RINEX files**:
 
 - **Version** 3.04 or 2.11;
 - the boxes **Signal strength** and **Doppler**, both on at first. The weight by signal
