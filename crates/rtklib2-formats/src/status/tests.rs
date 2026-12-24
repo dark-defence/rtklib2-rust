@@ -82,6 +82,80 @@ fn the_atmosphere_lines_print_the_receiver_and_the_satellite() {
     );
 }
 
+/// A row of satellite `name` with values that round to another digit when the rule is
+/// other than that of C.
+fn row(name: &str, frequency: usize) -> SatelliteRow {
+    SatelliteRow {
+        satellite: name.parse().expect("a satellite"),
+        frequency,
+        look: [Some(0.1), Some(0.5)],
+        residuals: [Some(-0.123_44), Some(0.0021)],
+        valid: true,
+        snr: Some(44.5),
+        ambiguity: 2,
+        slip: 3,
+        lock: -5,
+        outage: 2,
+        slips: 7,
+        rejects: u32::MAX,
+        bias: [Some(-12.346), Some(0.000_001_4)],
+    }
+}
+
+fn line_of(row: &SatelliteRow) -> String {
+    let mut text = String::new();
+    satellite_line(&mut text, 2442, 172_800.0, row);
+    text
+}
+
+#[test]
+fn a_satellite_line_has_the_formats_of_c() {
+    assert_eq!(
+        line_of(&row("R14", 2)),
+        "$SAT,2442,172800.000,R14,2,5.7,28.6,-0.1234,0.0021,1,44,2,3,-5,2,7,4294967295,\
+         -12.35,0.000001,0.00000\n"
+    );
+}
+
+#[test]
+fn a_satellite_line_without_values_prints_zeros() {
+    let empty = SatelliteRow {
+        look: [None; 2],
+        residuals: [None; 2],
+        valid: false,
+        snr: None,
+        ambiguity: 0,
+        slip: 0,
+        lock: 0,
+        outage: 0,
+        slips: 0,
+        rejects: 0,
+        bias: [None; 2],
+        ..row("G05", 1)
+    };
+    assert_eq!(
+        line_of(&empty),
+        "$SAT,2442,172800.000,G05,1,0.0,0.0,0.0000,0.0000,0,0,0,0,0,0,0,0,0.00,0.000000,\
+         0.00000\n"
+    );
+}
+
+#[test]
+fn satellite_ids_and_frequencies_are_printed() {
+    let id = |name: &str, frequency| {
+        let line = line_of(&row(name, frequency));
+        line.split(',')
+            .skip(3)
+            .take(2)
+            .collect::<Vec<_>>()
+            .join(",")
+    };
+    assert_eq!(id("120", 1), "120,1");
+    assert_eq!(id("J01", 2), "J01,2");
+    assert_eq!(id("I05", 3), "I05,3");
+    assert_eq!(id("E01", 4), "E01,4");
+}
+
 #[test]
 fn a_value_that_is_not_finite_is_printed() {
     let mut text = String::new();
