@@ -2,6 +2,7 @@
 //! the world map that lies in the program.
 
 pub(crate) mod ground;
+pub(crate) mod labels;
 pub(crate) mod moves;
 pub(crate) mod pictures;
 pub(crate) mod projection;
