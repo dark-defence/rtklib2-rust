@@ -417,6 +417,7 @@ impl App {
         self.open(dropped);
         let now = self.now();
         self.follow_receivers(now);
+        self.update_spreads(ui, now);
         let receiver = self.receivers.selected();
         // From two receivers on, texts say which one they are about.
         let name = (self.receivers.len() > 1).then(|| receiver.name().to_owned());
@@ -575,6 +576,22 @@ impl App {
         self.connection.set_in_use(self.receivers.ports_in_use());
         self.connection
             .look_at(self.receivers.selected().id(), &ids);
+    }
+
+    /// Calculates the next spread of the rows of the receivers. While a row waits for
+    /// its turn, the window is painted again.
+    fn update_spreads(&mut self, ui: &egui::Ui, now: Instant) {
+        let busy = ui.input(|i| {
+            i.pointer.any_down()
+                || i.smooth_scroll_delta() != egui::Vec2::ZERO
+                || i.zoom_delta() != 1.0
+        });
+        let frame = ui.ctx().cumulative_frame_nr();
+        let entries = self.receivers.iter();
+        let stores = entries.map(|one| (&one.model.tracks, one.model.connected));
+        if self.layers.update_spreads(stores, busy, now, frame) {
+            ui.ctx().request_repaint();
+        }
     }
 
     /// Draws the view Map: every receiver and every file.

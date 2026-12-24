@@ -517,6 +517,13 @@ fn receiver_index(origin: TrackOrigin) -> Option<usize> {
 pub(crate) struct LayerList {
     /// One place for each origin of each receiver, see [`receiver_index`].
     spreads: Vec<Option<Spread>>,
+    /// The rows whose spread is due, each with the first frame that found it so.
+    waiting: BTreeMap<TrackOrigin, u64>,
+    /// The last frame that calculated a spread.
+    spread_frame: Option<u64>,
+    /// The row of each calculation, in order.
+    #[cfg(test)]
+    calculated: Vec<TrackOrigin>,
     /// Two rows for each receiver, and one for each file of the list.
     rows: Vec<(TrackOrigin, RowState)>,
     /// The receivers whose rows are on the screen, so their looks are taken.
@@ -529,6 +536,10 @@ impl Default for LayerList {
     fn default() -> LayerList {
         let mut list = LayerList {
             spreads: vec![None; 2],
+            waiting: BTreeMap::new(),
+            spread_frame: None,
+            #[cfg(test)]
+            calculated: Vec::new(),
             rows: Vec::new(),
             listed: BTreeSet::new(),
             states: BTreeMap::new(),
@@ -693,42 +704,97 @@ impl LayerList {
         found.map(|(_, state)| state)
     }
 
-    /// The spread of `track`. A sort of all points costs time, so a track that grows
-    /// while `connected` gets a new value only after [`SPREAD_PERIOD`] for each started
-    /// [`SPREAD_STEP_POINTS`] points, and a track with more than that many points gets
-    /// none while the user is `busy` with the pointer or the wheel. The first value
-    /// comes at once.
+    /// The spread that was calculated last for `track`; `None` for a base point.
+    fn spread_of(&self, track: &Track) -> Option<f64> {
+        let index = receiver_index(track.origin())?;
+        let spread = self.spreads.get(index).copied().flatten()?;
+        let kept = spread.id == track.id() && !is_base(track);
+        spread.value.filter(|_| kept)
+    }
+
+    /// True when the spread of `track` is to be calculated again. A sort of all points
+    /// costs time, so a track that grows while `connected` gets a new value only after
+    /// [`SPREAD_PERIOD`] for each started [`SPREAD_STEP_POINTS`] points, and a track
+    /// with more than that many points gets none while the user is `busy` with the
+    /// pointer or the wheel. The first value comes at once. A base point has no spread.
+    fn spread_is_due(&self, track: &Track, connected: bool, busy: bool, now: Instant) -> bool {
+        let Some(index) = receiver_index(track.origin()) else {
+            return false;
+        };
+        let old = self.spreads.get(index).copied().flatten();
+        !is_base(track)
+            && old.is_none_or(|old| {
+                let steps = track.len().div_ceil(SPREAD_STEP_POINTS) as u32;
+                old.id != track.id()
+                    || old.revision != track.revision()
+                        && !(busy && track.len() > SPREAD_STEP_POINTS)
+                        && (!connected
+                            || old.value.is_none()
+                            || now.saturating_duration_since(old.at) >= SPREAD_PERIOD * steps)
+            })
+    }
+
+    /// Calculates the spread of `track` when it is due, and gives it.
     fn spread(&mut self, track: &Track, connected: bool, busy: bool, now: Instant) -> Option<f64> {
         let index = receiver_index(track.origin())?;
         if index >= self.spreads.len() {
             self.spreads.resize(index + 1, None);
         }
-        let slot = &mut self.spreads[index];
         // A row of a base point has no spread, and base points never count in one.
         if is_base(track) {
-            *slot = None;
-            return None;
+            self.spreads[index] = None;
         }
-        let due = slot.is_none_or(|old| {
-            let steps = track.len().div_ceil(SPREAD_STEP_POINTS) as u32;
-            old.id != track.id()
-                || old.revision != track.revision()
-                    && !(busy && track.len() > SPREAD_STEP_POINTS)
-                    && (!connected
-                        || old.value.is_none()
-                        || now.saturating_duration_since(old.at) >= SPREAD_PERIOD * steps)
-        });
-        if due {
+        if self.spread_is_due(track, connected, busy, now) {
             let measured = track.points().filter(|point| !point.is_base());
             let points: Vec<[f64; 3]> = measured.map(TrackPoint::ecef).collect();
-            *slot = Some(Spread {
+            self.spreads[index] = Some(Spread {
                 value: horizontal_95(&points),
                 id: track.id(),
                 revision: track.revision(),
                 at: now,
             });
+            #[cfg(test)]
+            self.calculated.push(track.origin());
         }
-        slot.and_then(|spread| spread.value)
+        self.spread_of(track)
+    }
+
+    /// Calculates at most one spread in the frame `frame`: of the rows that are due, the
+    /// one that waits longest. `stores`: the tracks of each receiver, each with whether
+    /// it is connected. True when another row still waits for its turn.
+    pub(crate) fn update_spreads<'a>(
+        &mut self,
+        stores: impl Iterator<Item = (&'a TrackStore, bool)>,
+        busy: bool,
+        now: Instant,
+        frame: u64,
+    ) -> bool {
+        let mut due = Vec::new();
+        for (store, connected) in stores {
+            for track in store.tracks() {
+                let origin = track.origin();
+                if is_base(track) {
+                    // Calculates nothing and takes the old number away.
+                    self.spread(track, connected, busy, now);
+                }
+                if self.spread_is_due(track, connected, busy, now) {
+                    let since = *self.waiting.entry(origin).or_insert(frame);
+                    due.push((since, origin, track, connected));
+                }
+            }
+        }
+        self.waiting
+            .retain(|origin, _| due.iter().any(|one| one.1 == *origin));
+        // A frame that is drawn twice calculates once.
+        if self.spread_frame != Some(frame)
+            && let Some(&(_, origin, track, connected)) =
+                due.iter().min_by_key(|one| (one.0, one.1))
+        {
+            self.spread_frame = Some(frame);
+            self.spread(track, connected, busy, now);
+            self.waiting.remove(&origin);
+        }
+        !self.waiting.is_empty()
     }
 
     /// [`LayerList::shown_all`] with the first receiver alone, which is selected.
@@ -915,16 +981,10 @@ impl LayerList {
         id: ReceiverId,
         tracks: &TrackStore,
         state: ListState<'_>,
-        now: Instant,
     ) -> Option<LayerAction> {
         if !(state.listed || state.connected || !tracks.tracks().is_empty()) {
             return None;
         }
-        let busy = ui.input(|i| {
-            i.pointer.any_down()
-                || i.smooth_scroll_delta() != egui::Vec2::ZERO
-                || i.zoom_delta() != 1.0
-        });
         let dark = ui.visuals().dark_mode;
         let group = self.group(TrackOrigin::Raw(id));
         let order: Vec<TrackOrigin> = group.iter().map(|&i| self.rows[i].0).collect();
@@ -932,12 +992,7 @@ impl LayerList {
         let mut change = None;
         for origin in order {
             let track = tracks.tracks().iter().find(|t| t.origin() == origin);
-            if track.is_none()
-                && let Some(slot) = receiver_index(origin).and_then(|i| self.spreads.get_mut(i))
-            {
-                *slot = None;
-            }
-            let spread = track.and_then(|t| self.spread(t, state.connected, busy, now));
+            let spread = track.and_then(|t| self.spread_of(t));
             let Some(mut look) = self.row_look(origin, state.off(origin), dark) else {
                 continue;
             };
@@ -1494,6 +1549,50 @@ mod tests {
             Some("reason in view rtklib2".to_owned()),
         );
         assert_eq!(row(&spp, None, None), stopped);
+    }
+
+    // Sixteen rows are due at once: each frame calculates one, and each row once. Then
+    // the row that became due first goes first.
+    #[test]
+    fn one_frame_calculates_one_spread_and_the_longest_wait_goes_first() {
+        let now = Instant::now();
+        let mut list = LayerList::default();
+        let mut stores: Vec<TrackStore> = (0..8).map(|_| TrackStore::default()).collect();
+        let mut receivers = crate::receivers::Receivers::new();
+        while receivers.len() < 8 {
+            receivers.add_selected();
+        }
+        let ids: Vec<ReceiverId> = receivers.iter().map(|one| one.id()).collect();
+        let add = |store: &mut TrackStore, origin| {
+            let made = TrackPoint::new(None, [RE_WGS84, 1.0, 0.0], SolutionKind::Single);
+            store.push(origin, made, now);
+        };
+        for (store, &id) in stores.iter_mut().zip(&ids) {
+            add(store, TrackOrigin::Raw(id));
+            add(store, TrackOrigin::Processed(id));
+        }
+        let frame = |list: &mut LayerList, stores: &[TrackStore], number| {
+            let all = stores.iter().map(|store| (store, false));
+            list.update_spreads(all, false, now, number)
+        };
+        for number in 1..=16 {
+            let more = frame(&mut list, &stores, number);
+            assert_eq!(list.calculated.len(), number as usize);
+            assert_eq!(more, number < 16, "{number}");
+            // The same frame again calculates nothing.
+            frame(&mut list, &stores, number);
+            assert_eq!(list.calculated.len(), number as usize);
+        }
+        let done: BTreeSet<TrackOrigin> = list.calculated.iter().copied().collect();
+        assert_eq!(done.len(), 16);
+        // The last raw row grows first, then the first one.
+        add(&mut stores[7], TrackOrigin::Raw(ids[7]));
+        add(&mut stores[6], TrackOrigin::Raw(ids[6]));
+        frame(&mut list, &stores, 17);
+        assert_eq!(list.calculated.last(), Some(&TrackOrigin::Raw(ids[6])));
+        add(&mut stores[0], TrackOrigin::Raw(ids[0]));
+        frame(&mut list, &stores, 18);
+        assert_eq!(list.calculated.last(), Some(&TrackOrigin::Raw(ids[7])));
     }
 
     /// The spread that the list shows `ms` after `base`.
