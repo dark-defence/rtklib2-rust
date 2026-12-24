@@ -156,6 +156,9 @@ fn names_stay_with_the_numbers_while_a_swap_or_a_removal_is_computed() {
     );
     let after = differ(&ctx, &mut view, &left, SCREEN);
     assert!(!after.text.contains("rtk_gps_ar_cont"), "{}", after.text);
+    // The second side keeps its file; the first one takes another file, not the same.
+    let left_title = "East (m), rtk_gps_mask.pos minus rtk_gps_age.pos";
+    assert!(after.text.contains(left_title), "{}", after.text);
 }
 
 #[test]
