@@ -243,3 +243,140 @@ fn values_with_no_effect_are_not_listed() {
     }
     assert_eq!(values, 33);
 }
+
+/// The defaults of the file ask for `fix-and-hold`; the fields then hold the defaults
+/// of the engine.
+#[test]
+fn defaults_of_the_file_ask_for_an_integer_search() {
+    use AmbiguityMode::{Continuous, Instantaneous, Off};
+    let cases: [(&[(&str, &str)], &str, AmbiguityMode, GlonassAmbiguity); 8] = [
+        (&[], "pos2-armode pos2-gloarmode", Off, GlonassAmbiguity::On),
+        (
+            &[("pos1-navsys", "1")],
+            "pos2-armode",
+            Off,
+            GlonassAmbiguity::On,
+        ),
+        (&[("pos2-armode", "off")], "", Off, GlonassAmbiguity::On),
+        (
+            &[("pos2-armode", "continuous")],
+            "pos2-gloarmode",
+            Continuous,
+            GlonassAmbiguity::On,
+        ),
+        (
+            &[("pos2-armode", "instantaneous")],
+            "pos2-gloarmode",
+            Instantaneous,
+            GlonassAmbiguity::On,
+        ),
+        (
+            &[("pos2-armode", "off"), ("pos2-gloarmode", "autocal")],
+            "pos2-gloarmode",
+            Off,
+            GlonassAmbiguity::On,
+        ),
+        (
+            &[
+                ("pos2-armode", "off"),
+                ("pos2-gloarmode", "autocal"),
+                ("pos1-navsys", "1"),
+            ],
+            "",
+            Off,
+            GlonassAmbiguity::On,
+        ),
+        (
+            &[("pos2-gloarmode", "off")],
+            "pos2-armode",
+            Off,
+            GlonassAmbiguity::Off,
+        ),
+    ];
+    for (values, expected, mode, glonass) in cases {
+        let set = set_of(values);
+        let (options, list) = set.rtk_options();
+        let expected: Vec<&str> = expected.split_whitespace().collect();
+        assert_eq!(keys(&list), expected, "{values:?}");
+        assert_eq!(keys(&set.post_options().1), expected, "{values:?}");
+        assert_eq!(
+            (options.ambiguity.mode, options.ambiguity.glonass),
+            (mode, glonass)
+        );
+    }
+}
+
+/// Each key with a field has a value of its own here, so a field that takes the value of
+/// another key differs.
+#[test]
+fn values_without_a_field_keep_the_default_of_the_engine() {
+    let set = set_of(&[
+        ("pos1-posmode", "dgps"),
+        ("pos2-aroutcnt", "-1"),
+        ("pos2-niter", "-1"),
+        ("pos2-minfixsats", "-1"),
+        ("pos2-mindropsats", "-1"),
+        ("pos2-arminfix", "-1"),
+    ]);
+    let (options, _) = set.rtk_options();
+    let default = RtkOptions::default();
+    assert_eq!(options.mode, RtkMode::Kinematic);
+    assert_eq!(options.max_outage, default.max_outage);
+    assert_eq!(options.iterations, default.iterations);
+    assert_eq!(options.ambiguity, default.ambiguity);
+    let off = set_of(&[("pos2-dopthres", "-1"), ("pos2-baselen", "-1")])
+        .rtk_options()
+        .0;
+    assert_eq!((off.slip_threshold_doppler, off.baseline), (None, None));
+    let none = set_of(&[("pos2-slipthres", "0"), ("pos2-niter", "0")])
+        .rtk_options()
+        .0;
+    assert_eq!((none.slip_threshold_gf, none.iterations), (Some(0.0), 0));
+}
+
+#[test]
+fn positions_come_from_their_form() {
+    for (antenna, position) in [
+        ("ant1", OptionSet::rover_position as fn(&OptionSet) -> _),
+        ("ant2", OptionSet::base_position),
+    ] {
+        let of = |form: &str, numbers: [&str; 3]| {
+            let keys = [1, 2, 3].map(|n| format!("{antenna}-pos{n}"));
+            let form_key = format!("{antenna}-postype");
+            let mut values = vec![(form_key.as_str(), form)];
+            values.extend(keys.iter().map(String::as_str).zip(numbers));
+            position(&set_of(&values))
+        };
+        let xyz = EcefPosition::from_raw([1.5, -2.0, 3.0]);
+        assert_eq!(of("xyz", ["1.5", "-2", "3"]), Some(xyz));
+        // On the equator at 90 degrees east the point is on the y axis, at the WGS84
+        // radius of the equator plus the height.
+        let [x, y, z] = of("llh", ["0", "90", "10"]).unwrap().into_array();
+        assert!(x.abs() < 1e-6 && (y - 6_378_147.0).abs() < 1e-6 && z == 0.0);
+        assert_eq!(of("xyz", ["0", "0", "0"]), None);
+        assert_eq!(of("llh", ["0", "0", "0"]), None);
+        assert_eq!(of("llh", ["91", "0", "0"]), None);
+        assert_eq!(of("llh", ["0", "181", "0"]), None);
+        for form in ["single", "posfile", "rinexhead", "rtcm"] {
+            assert_eq!(of(form, ["1", "2", "3"]), None, "{form}");
+        }
+    }
+}
+
+#[test]
+fn a_value_that_cannot_be_printed_is_escaped() {
+    for (value, printed) in [
+        ("a\u{1b}[31mb", "a\\u{1b}[31mb"),
+        ("a\tb", "a\\tb"),
+        ("a\u{85}", "a\\u{85}"),
+        ("C:\\ant\\igs14.atx", "C:\\ant\\igs14.atx"),
+        ("'a' \"b\"", "'a' \"b\""),
+    ] {
+        let list = set_of(&[("misc-rnxopt1", value), ("pos2-armode", "off")])
+            .rtk_options()
+            .1;
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].value, value);
+        assert_eq!(list[0].to_string(), format!("misc-rnxopt1={printed}"));
+    }
+}
