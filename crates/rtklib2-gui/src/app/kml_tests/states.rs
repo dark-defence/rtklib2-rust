@@ -250,7 +250,10 @@ fn the_tracks_past_twenty_are_drawn_with_their_one_box() {
     let body: String = (0..21).map(track).collect();
     let mut app = kml_app("r7", &[("a.kml", body)]);
     shapes(&mut app);
-    let shown = app.layers.kml_shown(&app.files);
-    assert_eq!(shown[0].parts.len(), 21);
-    assert!(window_text(&mut app).contains("Track 20"));
+    let shown = |app: &App| app.layers.kml_shown(&app.files)[0].parts.len();
+    assert_eq!(shown(&app), 21);
+    // The row of the rest lies below the window of the usual height.
+    let tick = spoken_tall(&mut app, "Show 1 more track of a.kml");
+    click_tall(&mut app, tick);
+    assert_eq!(shown(&app), 20);
 }
