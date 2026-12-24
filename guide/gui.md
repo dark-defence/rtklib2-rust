@@ -165,6 +165,35 @@ The table counts each whole file, not only the times on screen:
 In a narrow window the ground plot and the table stand below the plots, and the view
 scrolls. The wheel over a plot zooms time, so scroll with the bar at the right.
 
+### Difference
+
+The tab **Difference** shows the first file minus the second one. Pick the two files in the
+lists **First** and **Second**; **Swap** changes their order. Three plots show east, north
+and up, the ground plot and a table stand beside them.
+
+The files are compared at the same moment only: two epochs belong together when they are
+at most 0.5 s apart, and at most half of the usual time step of either file. No value is
+made between two epochs. A line below the plots says how many moments both files have and
+the largest time distance among them.
+
+East, north and up are taken at the place of the second file. Two files of positions from a
+base station are subtracted as they stand: both must then have the same base station, and
+the files do not name it. One file of each kind has no common place.
+
+### Satellites and ratio
+
+The tab **Satellites, ratio** shows the number of satellites, the age of the differential
+data and the ratio of the fix of each shown file. A value that a file does not have gives
+no line.
+
+### Cursor
+
+Point at a time plot to set the cursor. It stands at the epoch that is nearest to the
+pointer, so in a gap of all files it stands at the edge of the gap. All plots of a tab show
+the line, the value of each file at that moment and a mark; the ground plot shows the point.
+The time and the type of solution of each file stand below the plots. The cursor stays
+when the pointer leaves, also when you change the tab.
+
 ## Layers
 
 The left panel lists the open files and the two positions of the receiver under
