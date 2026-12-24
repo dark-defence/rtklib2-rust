@@ -109,8 +109,8 @@ has a filled background.
 
 The menu **...** of a receiver renames it, shows it on the map, copies the latitude and
 longitude of its newest position, moves it up or down, and removes it. **Go to** and the
-double click take **Raw** when its box is on, else **Processed**; with both boxes off they
-do nothing. **Rename** turns the name into a field: Enter or a click elsewhere takes the
+double click take **Raw** when its box is on, else **Processed**; with both boxes off the
+view does not change. **Rename** turns the name into a field: Enter or a click elsewhere takes the
 new name, Escape keeps the old one. A name has at most 24 characters. A name that another
 receiver has gets a number, such as **Rover (2)**. A connected receiver cannot be removed:
 disconnect it first. The last one stays. Removing a receiver drops its tracks and its
@@ -191,6 +191,9 @@ show as boxes, because the font of the program lacks them.
 A border of an area is straight in longitude and latitude, and a line is the shortest way
 between its points. A file may hold at most 64 MB of text, 1,000,000 coordinates and 64
 levels of elements.
+
+The shapes lie on the ground map. When that map comes from a map service, the service sees
+the place of your file too: see [Map](#map).
 
 ## Plots
 

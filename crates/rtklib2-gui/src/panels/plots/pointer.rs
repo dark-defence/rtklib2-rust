@@ -111,7 +111,7 @@ impl PlotsView {
     }
 
     /// Takes what the user did with a time plot: the range of time and the moment under
-    /// the pointer, which becomes the nearest epoch of the shown files.
+    /// the pointer, which becomes the nearest epoch of `files`.
     pub(super) fn take(&mut self, ctx: &egui::Context, shown: &Shown, files: &[PlotFile<'_>]) {
         if let Some(range) = shown.range {
             self.range = range;
