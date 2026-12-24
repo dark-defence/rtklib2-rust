@@ -67,6 +67,7 @@ crates/rtklib2-formats/src/navmsg/sbas.rs	99	measured
 crates/rtklib2-formats/src/nmea.rs	97	measured
 crates/rtklib2-formats/src/ntrip.rs	98	measured
 crates/rtklib2-formats/src/options.rs	none	new
+crates/rtklib2-formats/src/options/engine.rs	none	new
 crates/rtklib2-formats/src/options/read.rs	none	new
 crates/rtklib2-formats/src/options/table.rs	none	new
 crates/rtklib2-formats/src/options/value.rs	none	new

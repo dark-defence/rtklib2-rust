@@ -70,6 +70,7 @@
 //!   RTKLIB-EX writes 15 digits, so a value with 16 or 17 digits changes in its last
 //!   place. Up to 15 digits the text is the same.
 
+mod engine;
 mod read;
 mod table;
 mod value;
@@ -78,6 +79,7 @@ mod write;
 #[cfg(test)]
 mod tests;
 
+pub use engine::UnsupportedOption;
 pub use read::{OptionNote, OptionNoteKind, read_options, read_options_file};
 
 use crate::Error;
