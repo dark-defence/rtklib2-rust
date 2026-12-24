@@ -1095,7 +1095,8 @@ pub struct RtkOptions {
     /// With a delta, the solution is the position of the mark, and so must be the base
     /// position. The single point position of the rover has no antenna term: it is the
     /// position of the antenna phase center, as in the lines of `out-outsingle`. A
-    /// frequency slot with no phase center gets the delta only.
+    /// frequency slot with no phase center gets the delta only. One phase center per
+    /// slot serves all systems, with no values that depend on the azimuth.
     pub antenna_rover: ReceiverAntenna,
     /// Antenna of the base, as [`RtkOptions::antenna_rover`]. RTKLIB-EX options
     /// `ant2-anttype` and `ant2-antdele`, `-antdeln`, `-antdelu`.
