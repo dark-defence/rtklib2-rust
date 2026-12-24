@@ -33,6 +33,9 @@ mod pos;
 #[path = "properties/position.rs"]
 mod position;
 
+#[path = "properties/options.rs"]
+mod options;
+
 #[path = "properties/rinex_obs.rs"]
 mod rinex_obs;
 

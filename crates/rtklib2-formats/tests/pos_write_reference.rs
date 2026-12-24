@@ -49,8 +49,8 @@ const CUT_PART: &str = "ABCDEFGHIJKLMNOP";
 
 /// Number of files and of lines that the test compares. A change of the stored files
 /// changes them.
-const FILES_COMPARED: usize = 142;
-const LINES_COMPARED: usize = 10300;
+const FILES_COMPARED: usize = 143;
+const LINES_COMPARED: usize = 10328;
 
 /// The options of the runs that differ from the default. A file not named here is in
 /// degrees, GPS week and time of week with 3 decimals, with blanks.
@@ -93,6 +93,9 @@ fn options_of(name: &str) -> PosOptions {
             o.separator = ";".into();
         }
         "post_flags_over.pos" => o.angle_form = Dms,
+        "options_lists.pos" => {
+            (o.time_system, o.time_form, o.separator) = (Utc, Calendar, " ;".into());
+        }
         "post_form_dec0.pos" => o.time_decimals = 0,
         "post_form_dec12.pos" => (o.time_form, o.time_decimals) = (Calendar, 12),
         _ => {}
@@ -101,7 +104,7 @@ fn options_of(name: &str) -> PosOptions {
 }
 
 /// The names that [`options_of`] gives other options than the default.
-const NAMED: [&str; 26] = [
+const NAMED: [&str; 27] = [
     "pos_form_comma.pos",
     "pos_form_tab.pos",
     "pos_form_dms.pos",
@@ -128,6 +131,7 @@ const NAMED: [&str; 26] = [
     "pos_write_xyz_utc.pos",
     "post_flags.pos",
     "post_flags_over.pos",
+    "options_lists.pos",
 ];
 
 fn reference() -> PathBuf {
