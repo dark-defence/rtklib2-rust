@@ -145,7 +145,7 @@ impl Receiver {
         self.id
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, debug_assertions))]
     pub(crate) fn names(&self) -> &Names {
         &self.names
     }

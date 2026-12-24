@@ -373,7 +373,7 @@ impl Track {
     }
 
     /// A handle on the points that does not keep them.
-    #[cfg(test)]
+    #[cfg(all(test, debug_assertions))]
     pub(crate) fn weak_points(&self) -> std::sync::Weak<Points> {
         Arc::downgrade(&self.points)
     }
