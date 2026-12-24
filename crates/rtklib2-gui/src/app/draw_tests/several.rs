@@ -733,3 +733,65 @@ fn a_copy_is_said_for_five_seconds_and_changes_no_status() {
         assert_eq!(status(&app), before, "{menu}");
     }
 }
+
+/// The boxes of the name, the state word and the button of the menu in the first line
+/// of the only head.
+fn first_line_of(app: &mut App, name: &str, state: &str) -> [egui::Rect; 3] {
+    let texts = texts_of(app, SCREEN);
+    let line = |wanted: &str| {
+        let found = texts.iter().filter(|(text, _)| text == wanted);
+        let upper = found.map(|(_, rect)| *rect);
+        upper.min_by(|a, b| a.top().total_cmp(&b.top()))
+    };
+    [name, state, "..."].map(|text| line(text).unwrap_or_else(|| panic!("{text}")))
+}
+
+#[test]
+fn a_long_name_is_cut_before_the_state_and_the_menu() {
+    let name = "W".repeat(24);
+    let mut app = with_receivers(1);
+    let id = ids(&app)[0];
+    app.receivers.rename(id, &name);
+    let check = |app: &mut App, state: &str| {
+        let [of_name, of_state, menu] = first_line_of(app, &name, state);
+        assert!(of_name.right() <= of_state.left(), "{state}: {of_name:?}");
+        assert!(of_state.right() <= menu.left(), "{state}: {of_state:?}");
+        assert!(menu.right() <= PANEL, "{state}: {menu:?}");
+        assert!(
+            (of_name.center().y - of_state.center().y).abs() < 3.0,
+            "{state}"
+        );
+    };
+    check(&mut app, "not connected");
+    let ends = connect(&mut app, MADE_UP_PORT);
+    check(&mut app, "waiting");
+    let message = |pvt| Event::Message(Decoded::NavPvt(Box::new(pvt)), test_now());
+    for message in [
+        message(pvt(1000, 0.0)),
+        Event::Message(Decoded::NavHpPosLlh(hp(1000, 0.0)), test_now()),
+    ] {
+        app.entry_mut().model.apply(message);
+    }
+    check(&mut app, "live");
+    let mut lost = pvt(3000, 0.0);
+    lost.gnss_fix_ok = false;
+    app.entry_mut().model.apply(message(lost));
+    check(&mut app, "no fix");
+    app.set_now = Some(test_now() + Duration::from_secs(600));
+    check(&mut app, "no data for 10 min");
+    app.ctx.all_styles_mut(|style| {
+        style.interaction.tooltip_delay = 0.0;
+        style.interaction.show_tooltips_only_when_still = false;
+    });
+    let at = first_line_of(&mut app, &name, "no data for 10 min")[0].center();
+    let shapes = clipped_of(&mut app, SCREEN, vec![egui::Event::PointerMoved(at)]);
+    let later = clipped_of(&mut app, SCREEN, Vec::new());
+    let shown = placed_texts(&shapes)
+        .into_iter()
+        .chain(placed_texts(&later));
+    assert!(
+        shown.filter(|(text, ..)| *text == name).count() > 2,
+        "hover"
+    );
+    drop(ends);
+}

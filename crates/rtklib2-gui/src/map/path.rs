@@ -194,7 +194,7 @@ pub(crate) fn line(points: &[[f64; 2]], piece_m: f64) -> Vec<Vec<[f64; 3]>> {
     parts
 }
 
-/// How many points [`line`] or [`border`] makes of `points`, without making them.
+/// How many points [`line()`] or [`border`] makes of `points`, without making them.
 ///
 /// The number grows with the length, so a caller with a limit makes `piece_m` larger
 /// until the number fits. There is a floor that no `piece_m` goes under: each pair of

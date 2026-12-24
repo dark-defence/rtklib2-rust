@@ -117,7 +117,7 @@ receiver. The order of the list is the order on the map: the first lies on top.
 
 The names live until the program ends.
 
-Tested with made-up connections and one receiver.
+Several receivers at the same time were tested with made-up connections only.
 
 ## Open solution files
 
