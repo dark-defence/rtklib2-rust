@@ -7,6 +7,7 @@
 mod convbin;
 mod options;
 mod rnx2rtkp;
+mod signals;
 mod str2str;
 
 use std::io::Write;
