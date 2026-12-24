@@ -783,6 +783,56 @@ fn screen_delete_bytes(layers_byte: u8, checksum: [u8; 2]) -> Vec<u8> {
     bytes
 }
 
+/// The 22 Key IDs of the library that the screen leaves out, after those of the screen
+/// in the order of the list (6.9.28 and 6.9.11), typed by hand.
+const OTHER_KEY_IDS: [u32; 22] = [
+    0x2003_0002,
+    0x4003_0003,
+    0x4003_0004,
+    0x4003_0005,
+    0x2003_0006,
+    0x2003_0007,
+    0x2003_0008,
+    0x4003_0009,
+    0x4003_000a,
+    0x4003_000b,
+    0x2003_000c,
+    0x2003_000d,
+    0x2003_000e,
+    0x4003_000f,
+    0x4003_0010,
+    0x4003_0011,
+    0x2091_02c0,
+    0x2091_0361,
+    0x2091_0366,
+    0x2091_036b,
+    0x2091_0370,
+    0x2091_0306,
+];
+
+/// A VALDEL of all 63 keys of the library, the most that one test sends: payload
+/// 4 + 63 * 4 = 256 (0x0100) bytes. `checksum` was worked out with a separate python
+/// script.
+fn all_delete_bytes(layers_byte: u8, checksum: [u8; 2]) -> Vec<u8> {
+    let mut bytes = vec![
+        0xb5,
+        0x62,
+        0x06,
+        0x8c,
+        0x00,
+        0x01,
+        0x00,
+        layers_byte,
+        0x00,
+        0x00,
+    ];
+    for id in SCREEN_KEY_IDS.iter().chain(&OTHER_KEY_IDS) {
+        bytes.extend_from_slice(&id.to_le_bytes());
+    }
+    bytes.extend_from_slice(&checksum);
+    bytes
+}
+
 /// The hand-written bytes of a request of the test cases. Every `match` over a kind
 /// has no catch-all arm, so a new kind does not compile until this test knows it. A
 /// value that no test case uses panics: the test then has no bytes for it.
@@ -821,6 +871,8 @@ fn hand_written_bytes(request: &Request) -> Vec<u8> {
                 (true, false, 2) => DELETE_BBR_TWO_KEYS_BYTES.to_vec(),
                 (true, false, 41) => screen_delete_bytes(0x02, [0xc2, 0x12]),
                 (false, true, 41) => screen_delete_bytes(0x04, [0xc4, 0x60]),
+                (true, false, 63) => all_delete_bytes(0x02, [0xa2, 0x1e]),
+                (false, true, 63) => all_delete_bytes(0x04, [0xa4, 0x1c]),
                 other => panic!("no hand-written bytes for the delete {other:?}"),
             },
             UserRequest::Reset(kind) => match kind {

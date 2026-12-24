@@ -501,7 +501,9 @@ fn key_id_fields() {
 // eight). The table is the doc text, the check is every key of `keys`.
 #[test]
 fn every_key_has_size_bits_that_fit_its_kind() {
-    assert_eq!(keys::ALL.len(), 41);
+    assert_eq!(keys::ALL.len(), 63);
+    // One message of a poll, write or delete holds them all.
+    assert!(keys::ALL.len() <= MAX_ITEMS);
     for info in keys::ALL {
         assert_eq!(info.id.size(), Some(info.kind.size()), "{}", info.name);
     }

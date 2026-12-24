@@ -140,9 +140,41 @@ fn report(tag: Tag, outcome: RequestOutcome, uncertain: bool) -> RequestReport {
     }
 }
 
-/// The keys that the screen reads and deletes, in the order of the list.
+/// The Key IDs of the library that the screen has no row for, typed by hand: the
+/// base point and survey keys of CFG-TMODE (6.9.28) and the six RTCM 3 message
+/// outputs on USB (6.9.11).
+const NOT_ON_SCREEN: [u32; 22] = [
+    0x2003_0002,
+    0x4003_0003,
+    0x4003_0004,
+    0x4003_0005,
+    0x2003_0006,
+    0x2003_0007,
+    0x2003_0008,
+    0x4003_0009,
+    0x4003_000a,
+    0x4003_000b,
+    0x2003_000c,
+    0x2003_000d,
+    0x2003_000e,
+    0x4003_000f,
+    0x4003_0010,
+    0x4003_0011,
+    0x2091_02c0,
+    0x2091_0361,
+    0x2091_0366,
+    0x2091_036b,
+    0x2091_0370,
+    0x2091_0306,
+];
+
+/// The keys that the screen reads and deletes: all others, in the order of the list.
 fn screen_ids() -> Vec<KeyId> {
-    keys::ALL.iter().map(|info| info.id).collect()
+    keys::ALL
+        .iter()
+        .map(|info| info.id)
+        .filter(|id| !NOT_ON_SCREEN.contains(&id.value()))
+        .collect()
 }
 
 /// A model that has read all four layers: RAM holds the fixture, the others hold
