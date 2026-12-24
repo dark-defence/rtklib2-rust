@@ -491,8 +491,8 @@ mod tests {
         let text = format!("socks5://127.0.0.1:{}", proxy.port());
         run_child(test, &target.port().to_string(), &[("ALL_PROXY", &text)]);
         assert_eq!(proxy.matched(), 1);
-        // The server takes connections in order. So when the head of this one is
-        // there, every connection before it is counted.
+        // The server takes connections in order. So when the head of this one
+        // is there, every connection before it is counted.
         let mut own = TcpStream::connect(("127.0.0.1", target.port())).expect("connect");
         own.write_all(b"own\r\n\r\n").expect("write");
         let start = Instant::now();
