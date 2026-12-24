@@ -5,7 +5,9 @@
 //! another origin. Positions are only drawn: no status, log or `Debug` of this view holds
 //! one.
 
+use std::cell::Cell;
 use std::fmt;
+use std::rc::Rc;
 
 use eframe::egui;
 use egui_plot::{AxisHints, GridInput, GridMark, Line, MarkerShape, Plot, PlotPoint, PlotPoints};
@@ -118,6 +120,12 @@ const STEPS_S: [f64; 20] = [
 /// the height of a label.
 const VALUE_LABEL_GAP_POINTS: f64 = 18.0;
 
+/// The free room between two labels of a horizontal axis, in points.
+const X_LABEL_MARGIN_POINTS: f64 = 8.0;
+
+/// Half the height of a label and a little more, in points.
+const CORNER_POINTS: f64 = 9.0;
+
 /// The steps of a value axis within one power of ten; the last one is the first step of
 /// the next power.
 const VALUE_STEPS: [f64; 4] = [1.0, 2.0, 5.0, 10.0];
@@ -160,21 +168,83 @@ fn tick_label(value: f64, step: f64) -> String {
     format!("{value:.decimals$}")
 }
 
+/// `axis` with its labels in full strength, with the decimals of the step.
+fn readable(axis: AxisHints<'_>) -> AxisHints<'_> {
+    let gap = VALUE_LABEL_GAP_POINTS as f32;
+    // A label is drawn in full from this distance on.
+    axis.label_spacing(egui::Rangef::new(gap - 1.0, gap))
+        .formatter(|mark: GridMark, _| tick_label(mark.value, mark.step_size))
+}
+
 /// Gives the plot a value axis that can be read: a grid line and a label at each step of
 /// [`value_step`], as close as the labels may stand. `axis` holds the text and the width
 /// of the axis; `whole` allows whole numbers only.
 pub(crate) fn value_axis<'a>(plot: Plot<'a>, axis: AxisHints<'a>, whole: bool) -> Plot<'a> {
     let least_step = if whole { 1.0 } else { 0.0 };
-    let gap = VALUE_LABEL_GAP_POINTS as f32;
-    // A label is drawn in full from this distance on.
-    let axis = axis
-        .label_spacing(egui::Rangef::new(gap - 1.0, gap))
-        .formatter(|mark: GridMark, _| tick_label(mark.value, mark.step_size));
+    let axis = readable(axis);
     plot.custom_y_axes(vec![axis])
         .y_grid_spacer(move |input: GridInput| {
             let least = input.base_step_size * VALUE_LABEL_GAP_POINTS / GRID_SPACING_POINTS;
             time_marks(input.bounds, value_step(least).max(least_step))
         })
+}
+
+/// The step of both axes of a plot with one scale: the step of [`value_step`] for labels
+/// that stand next to each other too. `least` is the step of [`VALUE_LABEL_GAP_POINTS`],
+/// `reach` the largest value that a label has to hold and `digit` the width of a digit.
+fn square_step(least: f64, reach: f64, digit: f64) -> f64 {
+    let mut step = value_step(least);
+    loop {
+        // The sign makes the widest label.
+        let width = tick_label(-reach, step).len() as f64 * digit + X_LABEL_MARGIN_POINTS;
+        let points = width.max(VALUE_LABEL_GAP_POINTS);
+        let next = value_step(least * points / VALUE_LABEL_GAP_POINTS);
+        if next <= step {
+            return step;
+        }
+        step = next;
+    }
+}
+
+/// Gives a plot with one scale for both axes, a square grid, labels that can be read
+/// along both. `reach` is the largest distance of a point from zero.
+pub(crate) fn square_axes<'a>(
+    plot: Plot<'a>,
+    ui: &egui::Ui,
+    reach: f64,
+    [x, y]: [&'a str; 2],
+) -> Plot<'a> {
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let ten = ui
+        .painter()
+        .layout_no_wrap("0000000000".to_owned(), font, egui::Color32::WHITE);
+    let digit = f64::from(ten.size().x) / 10.0;
+    // The room beside the points can be wider than the points are from zero.
+    let reach = 2.0 * reach.max(1.0);
+    // The value of the gap of labels, known from the first call of a spacer on.
+    let gap_value = Rc::new(Cell::new(0.0));
+    let seen = Rc::clone(&gap_value);
+    let step_of = move |input: &GridInput| {
+        let least = input.base_step_size * VALUE_LABEL_GAP_POINTS / GRID_SPACING_POINTS;
+        seen.set(least);
+        square_step(least, reach, digit)
+    };
+    let beside_x = step_of.clone();
+    let x_axis = readable(AxisHints::new_x().label(x));
+    // A label of the upright axis at the lower end would be written over the first label
+    // of the other axis.
+    let y_axis = readable(AxisHints::new_y().label(y)).formatter(move |mark: GridMark, range| {
+        let corner = gap_value.get() * CORNER_POINTS / VALUE_LABEL_GAP_POINTS;
+        if mark.value - range.start() < corner {
+            String::new()
+        } else {
+            tick_label(mark.value, mark.step_size)
+        }
+    });
+    plot.custom_x_axes(vec![x_axis])
+        .custom_y_axes(vec![y_axis])
+        .x_grid_spacer(move |input| time_marks(input.bounds, beside_x(&input)))
+        .y_grid_spacer(move |input| time_marks(input.bounds, step_of(&input)))
 }
 
 /// The marks of an axis at the multiples of `step` in `bounds`.

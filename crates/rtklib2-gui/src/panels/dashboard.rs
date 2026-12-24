@@ -10,7 +10,7 @@ use rtklib2_formats::ubx::nav::NavPvt;
 use rtklib2_formats::ubx::nav_sat::NavSig;
 
 use super::fix::{HP_METRE_DECIMALS, PVT_METRE_DECIMALS};
-use super::plots::value_axis;
+use super::plots::{square_axes, value_axis};
 use super::{STALE_COLOR, fixed_plot, value_label};
 use crate::compare::{Reference, local_points, statistics};
 use crate::history::{EpochSample, HISTORY_WINDOW, History};
@@ -424,18 +424,20 @@ fn scatter(
     }
     let color = if grey { STALE_COLOR } else { POINT_COLOR };
     let points: Vec<[f64; 2]> = local.iter().map(|p| [p[0], p[1]]).collect();
-    fixed_plot("dashboard_scatter")
+    let reach = points
+        .iter()
+        .flatten()
+        .fold(0.0_f64, |most, v| most.max(v.abs()));
+    let plot = fixed_plot("dashboard_scatter")
         .height(SCATTER_HEIGHT)
-        .data_aspect(SCATTER_DATA_ASPECT)
-        .x_axis_label("east (m)")
-        .y_axis_label("north (m)")
-        .show(ui, move |plot_ui| {
-            plot_ui.points(
-                Points::new("position", points)
-                    .color(color)
-                    .radius(POINT_RADIUS),
-            );
-        });
+        .data_aspect(SCATTER_DATA_ASPECT);
+    square_axes(plot, ui, reach, ["east (m)", "north (m)"]).show(ui, move |plot_ui| {
+        plot_ui.points(
+            Points::new("position", points)
+                .color(color)
+                .radius(POINT_RADIUS),
+        );
+    });
     let stats = statistics(&local);
     egui::Grid::new("dashboard_statistics")
         .striped(true)
