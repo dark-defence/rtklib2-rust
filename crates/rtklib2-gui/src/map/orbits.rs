@@ -1,9 +1,9 @@
-//! The satellites on the globe: how strong they are drawn and the parts of a line that
-//! the Earth does not hide.
+//! The satellites on the globe: how strong they are drawn, the parts of a line that the
+//! Earth does not hide, and the camera that shows the whole set.
 
-use eframe::egui::Pos2;
+use eframe::egui::{Pos2, Rect, Vec2};
 
-use super::projection::Projection;
+use super::projection::{Camera, Projection, WIDTH_MAX_M, WIDTH_MIN_M, on_ground};
 use crate::satellites::GLONASS_RADIUS_M;
 
 /// A satellite is not drawn while the eye is at most this many times as far from the
@@ -19,6 +19,23 @@ const SPLIT_M: f64 = 1_000_000.0;
 
 /// The halvings that find where a line goes behind the Earth.
 const CUT_HALVINGS: u8 = 8;
+
+/// The longitude of the target of the camera, east of the receiver (rad): the receiver
+/// and the lines to the satellites are then seen from the side.
+const TARGET_EAST_RAD: f64 = 58.0 * std::f64::consts::PI / 180.0;
+
+/// The eye of the camera is at least this many times as far from the middle of the Earth
+/// as the farthest satellite.
+const EYE_PAST_FARTHEST: f64 = 1.35;
+
+/// The free room of the camera left and right of the satellites (points).
+const SIDE_MARGIN: f64 = 38.0;
+
+/// The free room of the camera above and below the satellites (points).
+const TOP_MARGIN: f64 = 32.0;
+
+/// The halvings of the search for the width of the camera.
+const WIDTH_HALVINGS: u8 = 40;
 
 /// The distance of an ECEF point from the middle of the Earth (m).
 fn from_centre(p: [f64; 3]) -> f64 {
@@ -95,13 +112,62 @@ pub(crate) fn pieces(projection: &Projection, points: &[[f64; 3]]) -> Vec<Vec<Po
     all
 }
 
+/// The camera that shows all `places` (ECEF) in a view of `size` points: its target is
+/// east of the receiver at half of its latitude, or without a receiver the target of
+/// `before`. Its width is the smallest one with the eye [`EYE_PAST_FARTHEST`] times as
+/// far as the farthest place and each place in view, but never over [`WIDTH_MAX_M`].
+/// `None` without places.
+pub(crate) fn camera(
+    receiver: Option<[f64; 3]>,
+    places: &[[f64; 3]],
+    before: Camera,
+    size: Vec2,
+) -> Option<Camera> {
+    let farthest = places.iter().map(|&p| from_centre(p)).reduce(f64::max)?;
+    let (lat, lon) = match receiver {
+        None => (before.lat, before.lon),
+        Some(receiver) => {
+            use std::f64::consts::{PI, TAU};
+            let place = on_ground(receiver);
+            let east = place.longitude_rad() + TARGET_EAST_RAD;
+            (place.latitude_rad() / 2.0, (east + PI).rem_euclid(TAU) - PI)
+        }
+    };
+    let rect = Rect::from_min_size(Pos2::ZERO, size);
+    let half = [
+        f64::from(size.x) / 2.0 - SIDE_MARGIN,
+        f64::from(size.y) / 2.0 - TOP_MARGIN,
+    ];
+    let fits = |width_m: f64| {
+        let projection = Projection::new(Camera { lat, lon, width_m }, rect);
+        from_centre(projection.eye()) >= EYE_PAST_FARTHEST * farthest
+            && places.iter().all(|&p| {
+                let plane = projection.plane(p);
+                plane.is_some_and(|[x, y]| x.abs() <= half[0] && y.abs() <= half[1])
+            })
+    };
+    let (mut narrow, mut wide) = (WIDTH_MIN_M, WIDTH_MAX_M);
+    for _ in 0..WIDTH_HALVINGS {
+        let middle = (narrow * wide).sqrt();
+        if fits(middle) {
+            wide = middle;
+        } else {
+            narrow = middle;
+        }
+    }
+    Some(Camera {
+        lat,
+        lon,
+        width_m: wide,
+    })
+}
+
 #[cfg(test)]
 mod tests {
-    use eframe::egui::{Rect, Vec2};
+    use rtklib2_core::coord::{Geodetic, geodetic_to_ecef};
 
-    use super::super::projection::Camera;
     use super::*;
-    use crate::satellites::tests::{satellite_of, traced};
+    use crate::satellites::tests::{ray_point, satellite_of, traced};
 
     /// The size of the made-up view of most tests (points).
     const SIZE: Vec2 = Vec2::new(1002.0, 619.0);
@@ -171,6 +237,78 @@ mod tests {
             let found = strength(&projection, p);
             assert!((found - expected).abs() < 1e-5, "B4 {ratio}: {found}");
         }
+    }
+
+    /// Made-up satellites around a receiver: 24 directions at two radii.
+    fn around(receiver: [f64; 3]) -> Vec<[f64; 3]> {
+        let mut places = Vec::new();
+        for radius in [25_510_000.0, 42_164_000.0] {
+            for azimuth in (0..360u16).step_by(45) {
+                for elevation in [10.0, 40.0, 80.0] {
+                    let az = f64::from(azimuth);
+                    places.push(ray_point(receiver, az, elevation, radius));
+                }
+            }
+        }
+        places
+    }
+
+    // The bounds of the width come from a separate computation over these cases, with 1 %
+    // of room.
+    #[test]
+    fn b5_the_camera_shows_all_satellites_and_the_receiver() {
+        let before = Camera {
+            lat: 0.1,
+            lon: 0.2,
+            width_m: 1_000.0,
+        };
+        let receivers = [
+            (0.0, 0.0),
+            (50.0, 10.0),
+            (-65.0, -60.0),
+            (90.0, 0.0),
+            (20.0, 180.0),
+        ];
+        for (lat, lon) in receivers {
+            let place = [f64::to_radians(lat), f64::to_radians(lon), 0.0];
+            let receiver = geodetic_to_ecef(&Geodetic::from_raw(place)).into_array();
+            let places = around(receiver);
+            assert_eq!(places.len(), 48, "B5 count");
+            let farthest = places.iter().map(|&p| from_centre(p)).fold(0.0, f64::max);
+            for size in [SIZE, Vec2::new(547.0, 380.0), Vec2::new(400.0, 700.0)] {
+                let case = format!("B5 {lat} {lon} {size:?}");
+                let found = camera(Some(receiver), &places, before, size).expect("B5");
+                let shows_all = |width_m: f64| {
+                    let rect = Rect::from_min_size(Pos2::ZERO, size);
+                    let projection = Projection::new(Camera { width_m, ..found }, rect);
+                    let inside = rect.shrink2(Vec2::new(37.9, 31.9));
+                    from_centre(projection.eye()) >= 1.35 * farthest
+                        && places
+                            .iter()
+                            .all(|&p| projection.to_screen(p).is_some_and(|s| inside.contains(s)))
+                };
+                assert!(shows_all(found.width_m * 1.000_001), "{case}");
+                assert!(!shows_all(found.width_m * 0.9), "{case}: too wide");
+                let rect = Rect::from_min_size(Pos2::ZERO, size);
+                assert!(!Projection::new(found, rect).hides(receiver), "{case}");
+                assert!((found.lat.to_degrees() - lat / 2.0).abs() < 1e-6, "{case}");
+                let east = (found.lon.to_degrees() - lon - 58.0).rem_euclid(360.0);
+                assert!(east.min(360.0 - east) < 1e-6, "{case}: {east}");
+                let width = found.width_m;
+                assert!(
+                    (97_000_000.0..152_600_000.0).contains(&width),
+                    "{case} {width}"
+                );
+            }
+        }
+        let only = [[0.0, 30_000_000.0, 0.0]];
+        let without = camera(None, &only, before, SIZE).expect("B5");
+        assert_eq!(
+            (without.lat, without.lon),
+            (before.lat, before.lon),
+            "B5 target"
+        );
+        assert_eq!(camera(None, &[], before, SIZE), None, "B5 no places");
     }
 
     // With the whole Earth in a view that is wider than high the eye is 23,364 km from
