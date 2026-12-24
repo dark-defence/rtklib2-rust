@@ -185,7 +185,7 @@ mod tests {
 
     // The lines of the table of states, the first that fits wins.
     #[test]
-    fn s1_the_state_of_the_position_of_the_receiver() {
+    fn the_state_of_the_position_of_the_receiver() {
         let base = Instant::now();
         let text = |connected, no_fix, point, ms| {
             raw_state(connected, no_fix, point, after(base, ms)).text()
@@ -206,7 +206,7 @@ mod tests {
     }
 
     #[test]
-    fn s1_the_state_of_the_position_of_rtklib2() {
+    fn the_state_of_the_position_of_rtklib2() {
         use SppState::{NoSolution, NotStarted, Off, Solution, Stopped};
         let base = Instant::now();
         let text = |solution, solved, fresh, connected, point, ms| {

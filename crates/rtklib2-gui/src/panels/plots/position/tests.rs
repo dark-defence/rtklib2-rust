@@ -40,7 +40,7 @@ fn settled(position: &mut Position, files: &Files) {
 }
 
 #[test]
-fn n3_the_95_percent_distance_of_the_own_mean_is_the_spread_of_the_file() {
+fn the_95_percent_distance_of_the_own_mean_is_the_spread_of_the_file() {
     let files = opened(&["rtk_gps_age", "spp_multi_str1", "pos_form_geoid"]);
     let mut position = Position::default();
     settled(&mut position, &files);
@@ -83,7 +83,7 @@ fn the_table_says_the_numbers_with_four_decimals() {
 }
 
 #[test]
-fn n4_a_file_above_the_geoid_says_why_it_has_no_up() {
+fn a_file_above_the_geoid_says_why_it_has_no_up() {
     let files = opened(&["pos_form_llh", "pos_form_geoid"]);
     let shown = plotted(&files);
     let mut position = Position {
@@ -105,7 +105,7 @@ fn n4_a_file_above_the_geoid_says_why_it_has_no_up() {
 }
 
 #[test]
-fn n5_a_file_with_no_base_station_says_why_it_shows_nothing() {
+fn a_file_with_no_base_station_says_why_it_shows_nothing() {
     let files = opened(&["pos_form_llh", "pos_form_enu_nobase"]);
     let shown = plotted(&files);
     let mut position = Position {

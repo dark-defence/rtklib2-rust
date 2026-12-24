@@ -16,7 +16,7 @@ fn many() -> (Vec<f64>, Vec<f64>, Vec<f64>, Vec<SolutionKind>) {
 }
 
 #[test]
-fn c1_four_million_points_give_few_marks_and_the_far_point_has_one() {
+fn four_million_points_give_few_marks_and_the_far_point_has_one() {
     let (times, east, north, kinds) = many();
     let clouds: Vec<Option<Cloud<'_>>> = (0..4)
         .map(|_| {

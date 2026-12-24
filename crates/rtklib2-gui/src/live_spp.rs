@@ -809,6 +809,9 @@ fn pair_of(position: &EcefPosition, fix: &StoredFix, dt_s: f64) -> PairView {
 /// tests. No value of a real receiver.
 #[cfg(test)]
 pub(crate) mod tests {
+    //! An assert message that starts with an id names its check; search the id in this
+    //! file to find the check.
+
     use std::path::{Path, PathBuf};
     use std::time::Duration;
 

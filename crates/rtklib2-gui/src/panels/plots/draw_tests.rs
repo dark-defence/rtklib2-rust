@@ -603,7 +603,7 @@ const FIVE: [&str; 5] = [
 ];
 
 #[test]
-fn d1_each_origin_draws_in_both_themes_and_both_windows() {
+fn each_origin_draws_in_both_themes_and_both_windows() {
     let small = egui::vec2(800.0, 500.0);
     for count in [1, 2, 5] {
         let files = opened(&FIVE[..count]);
@@ -634,7 +634,7 @@ fn d1_each_origin_draws_in_both_themes_and_both_windows() {
 
 // The numbers of `rtk_gps_ar_cont` about its own mean, with 4 decimals.
 #[test]
-fn d1_the_table_and_the_key_stand_beside_the_plots() {
+fn the_table_and_the_key_stand_beside_the_plots() {
     let files = opened(&["rtk_gps_ar_cont"]);
     let (_, last) = drawn(&plotted(&files), true, SCREEN);
     for text in [
@@ -659,7 +659,7 @@ fn d1_the_table_and_the_key_stand_beside_the_plots() {
 }
 
 #[test]
-fn d1_a_wrong_field_of_the_typed_place_says_why() {
+fn a_wrong_field_of_the_typed_place_says_why() {
     let files = opened(&["rtk_gps_ar_cont"]);
     let all = plotted(&files);
     let ctx = egui::Context::default();
@@ -714,7 +714,7 @@ fn filled(frame: &Frame) -> HashSet<Color32> {
 }
 
 #[test]
-fn d2_the_plots_and_the_table_take_the_looks_of_the_list() {
+fn the_plots_and_the_table_take_the_looks_of_the_list() {
     let files = opened(&["rtk_gps_age", "rtk_gps_ar_cont"]);
     let mut list = LayerList::default();
     list.sync(&files, false);
@@ -791,7 +791,7 @@ fn the_strips_and_the_points_by_type_have_the_colours_of_the_types() {
 }
 
 #[test]
-fn t3_colours_by_type_keep_the_limit_of_points() {
+fn colours_by_type_keep_the_limit_of_points() {
     let count = 864_000;
     let series = Series {
         midnight: Time::from_gps_week(100, 0.0).expect("a time"),
@@ -949,7 +949,7 @@ fn the_list_says_why_the_base_station_is_off() {
 }
 
 #[test]
-fn d3_a_typed_place_is_in_no_debug_text() {
+fn a_typed_place_is_in_no_debug_text() {
     let files = opened(&["rtk_gps_ar_cont"]);
     let all = plotted(&files);
     let ctx = egui::Context::default();
