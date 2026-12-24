@@ -527,7 +527,7 @@ fn squares(mesh: &Mesh) -> Vec<(Pos2, Color32)> {
 }
 
 // 86,400 places along 900 points of the equator, green but for one near the middle of
-// the file, which shares its cell with green places over it, later in the file.
+// the file, which shares its cell with green places over it, after it in the file.
 #[test]
 fn one_dot_of_another_colour_is_not_lost() {
     let style =
