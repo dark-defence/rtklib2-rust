@@ -24,6 +24,15 @@ pub(crate) const BLOCK_POINTS: usize = 256;
 /// second.
 pub(crate) const LIVE_POINTS_MAX: usize = 1_000_000;
 
+/// The most points of all live tracks together (start value, `untested`): about 320 MB
+/// at 80 bytes a point.
+pub(crate) const LIVE_POINTS_ALL: usize = 4_000_000;
+
+/// The most points of each live track when `tracks` of them share `all` points.
+pub(crate) fn live_limit(all: usize, tracks: usize) -> usize {
+    LIVE_POINTS_MAX.min(all / tracks.max(1))
+}
+
 /// Where the points of a track come from. The list shows the receiver first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum TrackOrigin {
@@ -356,6 +365,8 @@ pub(crate) struct Track {
     points: Arc<Points>,
     revision: u64,
     dropped: u64,
+    /// The most points that the track was last allowed to hold.
+    limit: usize,
     /// `None` for a track of a file.
     newest_at: Option<Instant>,
 }
@@ -368,6 +379,7 @@ impl Track {
             points: Arc::default(),
             revision: 0,
             dropped: 0,
+            limit: LIVE_POINTS_MAX,
             newest_at: Some(at),
         }
     }
@@ -387,21 +399,38 @@ impl Track {
             points,
             revision: 0,
             dropped: 0,
+            limit: LIVE_POINTS_MAX,
             newest_at: None,
         }
     }
 
-    /// Adds a point. When the track then holds more than [`LIVE_POINTS_MAX`] points, the
-    /// oldest whole block leaves.
-    fn push(&mut self, point: TrackPoint, at: Instant) {
+    /// Adds a point. When the track then holds more than `limit` points, the oldest
+    /// whole blocks leave.
+    fn push(&mut self, point: TrackPoint, at: Instant, limit: usize) {
         // A live track gives its points to nobody, so this copies nothing.
-        let points = Arc::make_mut(&mut self.points);
-        points.push(point);
+        Arc::make_mut(&mut self.points).push(point);
         self.newest_at = Some(at);
         self.revision += 1;
-        if points.len() > LIVE_POINTS_MAX {
-            self.dropped += points.drop_oldest_block() as u64;
+        self.keep(limit);
+    }
+
+    /// Lets the oldest whole blocks leave until at most `limit` points stay. The newest
+    /// block always stays.
+    fn keep(&mut self, limit: usize) {
+        self.limit = limit;
+        if self.points.len() <= limit {
+            return;
         }
+        let points = Arc::make_mut(&mut self.points);
+        while points.len() > limit && points.blocks().len() > 1 {
+            self.dropped += points.drop_oldest_block() as u64;
+            self.revision += 1;
+        }
+    }
+
+    /// The most points that the track holds now.
+    pub(crate) fn limit(&self) -> usize {
+        self.limit
     }
 
     /// Where the points come from.
@@ -440,7 +469,8 @@ impl Track {
         self.points.count(kind)
     }
 
-    /// Grows by 1 with each point, so that a reader knows that the track changed.
+    /// Grows with each point and when old points leave, so that a reader knows that the
+    /// track changed.
     /// Compare it only between two looks at a track with the same [`Self::id`].
     pub(crate) fn revision(&self) -> u64 {
         self.revision
@@ -453,10 +483,21 @@ impl Track {
 }
 
 /// The tracks of one connection.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(crate) struct TrackStore {
     /// In the order of [`TrackOrigin`]; no track is empty.
     tracks: Vec<Track>,
+    /// The most points of each track.
+    limit: usize,
+}
+
+impl Default for TrackStore {
+    fn default() -> TrackStore {
+        TrackStore {
+            tracks: Vec::new(),
+            limit: LIVE_POINTS_MAX,
+        }
+    }
 }
 
 impl TrackStore {
@@ -470,7 +511,16 @@ impl TrackStore {
                 index
             }
         };
-        self.tracks[index].push(point, at);
+        self.tracks[index].push(point, at, self.limit);
+    }
+
+    /// Sets the most points of each track. A track that holds more loses its oldest
+    /// blocks at once, also one that gets no points any more.
+    pub(crate) fn limit_to(&mut self, limit: usize) {
+        self.limit = limit;
+        for track in &mut self.tracks {
+            track.keep(limit);
+        }
     }
 
     /// Removes the track of `origin`.
@@ -526,6 +576,39 @@ pub(crate) mod tests {
         assert_eq!(track.count(SolutionKind::Fix), 44);
         let sum: usize = SolutionKind::ALL.iter().map(|&k| track.count(k)).sum();
         assert_eq!(sum, track.len());
+    }
+
+    #[test]
+    fn the_limit_of_each_track_is_its_share() {
+        for (tracks, limit) in [
+            (1, 1_000_000),
+            (4, 1_000_000),
+            (5, 800_000),
+            (6, 666_666),
+            (16, 250_000),
+        ] {
+            assert_eq!(live_limit(LIVE_POINTS_ALL, tracks), limit, "{tracks}");
+        }
+    }
+
+    // Blocks of 256 leave whole, so at most 255 points under the limit are lost.
+    #[test]
+    fn a_lower_limit_takes_the_oldest_blocks() {
+        let mut store = TrackStore::default();
+        let push = |store: &mut TrackStore, i: u32| {
+            let made = point(f64::from(i), SolutionKind::Single);
+            store.push(TrackOrigin::RAW, made, Instant::now());
+        };
+        (0..3_000).for_each(|i| push(&mut store, i));
+        let before = store.tracks()[0].revision();
+        store.limit_to(1_000);
+        assert!(store.tracks()[0].revision() > before);
+        push(&mut store, 3_000);
+        let track = &store.tracks()[0];
+        assert!(track.len() <= 1_000 && track.len() > 1_000 - 256);
+        assert_eq!(track.dropped() as usize + track.len(), 3_001);
+        assert_eq!(track.points().next_back().map(|p| p.ecef[0]), Some(3_000.0));
+        assert_eq!(track.limit(), 1_000);
     }
 
     #[test]

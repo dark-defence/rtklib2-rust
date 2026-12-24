@@ -16,7 +16,7 @@ use crate::panels::plots::PlotFile;
 use crate::position::{Names, PositionState, States};
 use crate::receivers::ReceiverId;
 use crate::solution_file::{Heights, Places};
-use crate::track::{LIVE_POINTS_MAX, SolutionKind, Track, TrackOrigin, TrackPoint, TrackStore};
+use crate::track::{SolutionKind, Track, TrackOrigin, TrackPoint, TrackStore};
 
 /// The heading of the list.
 const HEADING: &str = "Layers";
@@ -303,8 +303,9 @@ pub(crate) fn row_texts(track: &Track, spread: Option<f64>) -> RowTexts {
     lines.push(kinds.join(", "));
     if track.dropped() > 0 {
         lines.push(format!(
-            "{} oldest points removed, limit {LIVE_POINTS_MAX} points",
-            track.dropped()
+            "{} oldest points removed, limit {} points",
+            track.dropped(),
+            track.limit()
         ));
     }
     RowTexts {
@@ -1295,6 +1296,7 @@ fn row_menu(ui: &mut egui::Ui, name: &str, look: &RowLook) -> Option<RowChange> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::track::LIVE_POINTS_MAX;
     use rtklib2_core::consts::RE_WGS84;
     use rtklib2_core::time::Time;
 

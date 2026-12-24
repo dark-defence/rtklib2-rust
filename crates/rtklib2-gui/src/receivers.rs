@@ -15,6 +15,7 @@ use crate::panels::config::ConfigButton;
 use crate::position::{Names, RECEIVER_NAME};
 use crate::satellites::Satellites;
 use crate::session::{Command, DISCONNECTED_TEXT, Event, Request, SessionHandle, Tag};
+use crate::track::{LIVE_POINTS_ALL, live_limit};
 
 /// The number of an entry of the list. A counter gives it, so that it is never used
 /// twice.
@@ -328,6 +329,8 @@ pub(crate) struct Receivers {
     list: Vec<Receiver>,
     selected: ReceiverId,
     next: u64,
+    /// The most points of the tracks of all entries together.
+    points_all: usize,
 }
 
 impl Receivers {
@@ -337,6 +340,7 @@ impl Receivers {
             list: Vec::new(),
             selected: ReceiverId::FIRST,
             next: 0,
+            points_all: LIVE_POINTS_ALL,
         };
         receivers.selected = receivers.add();
         receivers
@@ -511,7 +515,18 @@ impl Receivers {
     /// again without input for one of them.
     pub(crate) fn poll(&mut self, options: DeviceOptions, now: Instant) -> bool {
         let polled = self.list.iter_mut().map(|one| one.poll(options, now));
-        polled.fold(false, |any, this| any | this)
+        let again = polled.fold(false, |any, this| any | this);
+        self.share_points();
+        again
+    }
+
+    /// Gives every live track its share of [`Receivers::points_all`].
+    fn share_points(&mut self) {
+        let stores = self.list.iter().map(|one| one.model.tracks.tracks().len());
+        let limit = live_limit(self.points_all, stores.sum());
+        for one in &mut self.list {
+            one.model.tracks.limit_to(limit);
+        }
     }
 }
 
@@ -831,6 +846,35 @@ mod tests {
             assert!(other.model.has_ended(), "{fresh}");
         }
         assert!(!Receivers::new().poll(DeviceOptions::default(), now));
+    }
+
+    // Sixteen tracks of 8 receivers share a small number of points in place of
+    // [`LIVE_POINTS_ALL`]: together they hold no more, also without a connection.
+    #[test]
+    fn the_tracks_of_all_receivers_share_the_points() {
+        let mut receivers = Receivers::new();
+        while receivers.len() < RECEIVERS_MAX {
+            receivers.add_selected();
+        }
+        receivers.points_all = 16_000;
+        let now = Instant::now();
+        for round in 0..2 {
+            for one in &mut receivers.list {
+                for origin in [TrackOrigin::Raw(one.id), TrackOrigin::Processed(one.id)] {
+                    for i in 0..2_000 {
+                        let made =
+                            TrackPoint::new(None, [f64::from(i), 0.0, 0.0], SolutionKind::Fix);
+                        one.model.tracks.push(origin, made, now);
+                    }
+                }
+            }
+            receivers.poll(DeviceOptions::default(), now);
+            let tracks = receivers.iter().flat_map(|one| one.model.tracks.tracks());
+            let lengths: Vec<usize> = tracks.map(|track| track.points().count()).collect();
+            assert_eq!(lengths.len(), 16);
+            assert!(lengths.iter().all(|&n| n <= 1_000), "{round}: {lengths:?}");
+            assert!(lengths.iter().sum::<usize>() <= 16_000, "{round}");
+        }
     }
 
     #[test]
