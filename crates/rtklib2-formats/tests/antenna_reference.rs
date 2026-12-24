@@ -135,9 +135,9 @@ fn range_corrections_of_the_stored_antennas() {
     }
 }
 
-// Expected values: the corrections of the slots 0 and 1 that the C program prints
-// (trace level 4, lines `antmodel: azel=` and `dant=`) in the run `post_ant_pcv`. The
-// bound is half a print step of 1 mm and the angles with one decimal.
+// Expected values: the corrections of the slots 0 and 1 that the C program prints at
+// trace level 4 in the run `post_ant_pcv` of `commands.txt`, with angles of one
+// decimal. The bound is half a print step of 1 mm and half a step of the angles.
 #[test]
 fn range_corrections_agree_with_the_c_program() {
     let file = antex();
