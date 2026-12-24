@@ -481,7 +481,7 @@ fn option_files() -> Result<(), rtklib2::FormatsError> {
     let (options, unsupported): (rtklib2::post::PostOptions, Vec<UnsupportedOption>) =
         set.post_options();
     assert_eq!(options.direction, rtklib2::post::Direction::Forward);
-    assert_eq!(unsupported[0].to_string(), "pos2-armode=fix-and-hold");
+    assert_eq!(unsupported[0].to_string(), "pos2-gloarmode=fix-and-hold");
     let mut file = Vec::new();
     set.write(&mut file, "")?;
     assert_eq!(read_options(&file[..])?.0, set);
