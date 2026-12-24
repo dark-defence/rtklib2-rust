@@ -66,49 +66,8 @@ Even when both boxes are clear and the switch is off, a connection sends a poll 
 version message MON-VER to the receiver. The program does not promise a passive
 connection.
 
-The view **Configuration** is different: you choose what it writes. It shows the
-settings with plain names. **?** opens the long text of a setting, its value in each
-memory of the receiver and its u-blox name. When you open the view after a connect, it
-reads the settings by itself; **Read again** reads them once more. A setting that the
-receiver does not have shows **not in this receiver**; the program finds these by reading
-again in smaller parts.
-
-**Search a setting** looks in the names, the help lines and the u-blox names; Escape
-clears it. The line at the bottom says how many changes wait, or how many settings are
-lost at power off. **Show** lists only the changed settings, or else only the lost ones,
-and **Show all** brings back the others.
-
-A change does nothing until you press **Write**. The list **Keep** says how long the
-receiver keeps the values:
-
-- **Until power off** writes RAM only.
-- **With backup battery** writes RAM and BBR.
-- **For good** writes RAM, BBR and Flash. If the receiver does not show its BBR values,
-  it writes RAM and Flash, and the dialog says so.
-
-The list is back on **Until power off** when a write went to the receiver, and when you
-change to another receiver. **Cancel** keeps your choice. The program asks for a
-confirmation before it writes for good and before it changes the receiver type, also
-until power off.
-
-**Keep for good...** beside the line of the lost settings writes their values of now to
-RAM, BBR and Flash, after a dialog that lists them. The same button in the details of a
-setting does this for one setting. The messages to this computer are not part of it: the
-program switches them on at each Connect.
-
-The menu **Restart and reset** restarts the receiver or deletes the kept settings; each
-entry opens a confirmation dialog. **Back to factory settings...** lists what would be
-deleted. You choose the settings kept for good, those of the backup battery, or both.
-Only settings that the receiver holds in that memory are deleted. When a memory cannot be
-read, its box is off, and switching it on deletes all settings of the view there. The
-stored base point stays in the receiver. The factory values act after a restart.
-If the receiver gives no data after **Restart**, also after
-a new connection, take its USB cable out and put it back.
-
-In the ready programs of 0.1.0 and 0.1.1, this view shows the layer values of four rows
-below wrong headers: `CFG-RATE-MEAS`, `CFG-RATE-NAV`, `CFG-NAVSPG-INFIL_MINELEV` and
-`CFG-NAVSPG-INFIL_MINCNO`. A program built from the source of this page shows them below
-the right headers.
+The view **Configuration** writes only what you choose: see
+[Configuration](#configuration).
 
 ## Connect and record
 
@@ -186,8 +145,8 @@ Several receivers at the same time were tested with made-up connections only.
 ## Open files
 
 The program reads solution files (`.pos`), KML files (`.kml`, `.kmz`) and recordings of a
-u-blox receiver (`.ubx`). There are three
-ways to open them, and several files can be open side by side:
+u-blox receiver (`.ubx`). There are three ways to open them, and several files can be
+open side by side:
 
 - the button **Open files...**, on the first card, in the left panel and in the view
   **Plots**;
@@ -198,9 +157,10 @@ On Linux the button needs `xdg-desktop-portal` with a backend for your desktop, 
 `zenity`. When no file comes back from the dialog, a line below the button says so.
 
 Opening a file does not change it, and the program does not send it anywhere. It shows the
-name of the file, not its folder. What a file holds says how it is read, not its name. A file that
-cannot be read stays in the list with the reason, and **Remove** takes it away. All open
-files together hold at most 4,000,000 points; each coordinate of a KML file counts as one.
+name of the file, not its folder. What a file holds says how it is read, not its name. A
+file that cannot be read stays in the list with the reason, and **Remove** takes it away.
+All open files together hold at most 4,000,000 points; each coordinate of a KML file
+counts as one.
 
 ### Recordings
 
@@ -277,110 +237,6 @@ The command writes neither Doppler nor signal strength without `-od` and `-os`, 
 are the two boxes. A time span, a choice of systems and the other options need
 [the command](convbin.md). The recording must hold raw measurements (RXM-RAWX): see
 **Turn on raw measurements in RAM** above. A recording with no measurements makes no file.
-
-## Plots
-
-The view **Plots**, tab **Position**, shows the east, north and up of each file against
-time. Times are in GPS time. Drag a plot or use the wheel to move along and to zoom the
-time axis; the three plots move together. A double click shows the whole time again.
-
-Above the plots each shown file has a strip: for each moment on screen the worst kind of
-solution (other, single, corrected, float, fix, in this order). So one bad epoch among many
-good ones stays visible. A gap in time stays empty. With more than 12 files, the first 12
-have a strip.
-
-The list **Relative to** says from where the positions are measured. A value is a distance
-from that reference.
-
-- **mean of each file**, the choice at the start: each file about its own mean.
-- **mean**, **first point** or **last point of reference file**: the same place for all
-  files. With two files or more, the list **Reference file** picks the file; the first
-  shown one is the choice at the start.
-- **straight line of reference file**: a least squares line over time through its points,
-  all with the same weight. The reference moves with time.
-- **base station of reference file**: the base station that its header names.
-- **typed point**: latitude and longitude in degrees and height above the ellipsoid in
-  metres. The fields start with the mean of the reference file, without a height when its
-  heights are above the geoid. The program does not keep the point and writes it into no
-  file.
-
-The program does not change reference frames. It takes the positions as the files give
-them.
-
-Where only one of the file and the reference has heights above the geoid, there is no Up;
-east and north can then move by up to 2 cm for each km from the reference. A file of east,
-north and up values that names no base station has no known place: it shows only about
-itself. A line under the plots says which file lacks what.
-
-The list **Colour** colours the points **by file** or **by solution type**, with a grey line
-below them.
-
-The ground plot at the right shows east and north of the times on screen, with a cross at
-the reference. Its grid step stands in its upper left corner. At the start it shows 99.5 %
-of the distances of the whole files; a double click shows all, and the number of points
-outside stands below it. With colours by solution type, the marks of a file lie on each
-other in the order other, single, corrected, float, fix, the fixed ones on top; a file
-higher in the list lies over those below it.
-
-The table counts each whole file, not only the times on screen:
-
-| Row | Value |
-| --- | --- |
-| Epochs | the solution lines of the file that have a place |
-| Share of fix | the epochs with a fixed solution, in percent of all |
-| Mean E, N, U | the mean offset from the reference |
-| Std E, N, U | the spread about the mean, with the divisor n - 1 |
-| RMS E, N, U | the root of the mean square about the reference, with the divisor n |
-| Horizontal 95% | 95 of 100 epochs are no farther from the reference on the ground |
-
-In a narrow window the ground plot and the table stand below the plots, and the view
-scrolls. The wheel over a plot zooms time, so scroll with the bar at the right.
-
-### Difference
-
-The tab **Difference** shows the first file minus the second one. Pick the two files in
-the lists **First** and **Second**; **Swap** changes their order. Three plots show east,
-north and up, the ground plot and a table stand beside them. The table counts the pairs of
-epochs; its other rows, from **Mean E** on, are those of the tab **Position**, for the
-difference.
-
-The files are compared at the same moment only: two epochs belong together when they are
-at most 0.5 s apart, and at most half of the usual time step of either file. No value is
-made between two epochs. A line below the plots says how many moments both files have and
-the largest time distance among them.
-
-East, north and up are taken at the place of the second file. Two files of positions from a
-base station are subtracted as they stand: both must then have the same base station, and
-the files do not name it. One file of each kind has no common place.
-
-The list **Relative to** says what is subtracted:
-
-- **none**, the choice at the start: first minus second, as above.
-- **mean of each file**: the first file about the mean of all its points, minus the second
-  one about its own mean. This is the difference of the two lines of the tab **Position**
-  with the same choice. A constant offset between the files does not show. It needs no
-  common place, so every form of file works, with Up.
-
-The choice is one of this tab only; the tab **Position** has its own list.
-
-### Satellites and ratio
-
-The tab **Satellites, ratio** shows the number of satellites, the age of the differential
-data and the ratio of the fix of each shown file. A value that a file does not have gives
-no line.
-
-### Cursor
-
-Point at a time plot to set the cursor. It stands at the epoch that is nearest to the
-pointer, so in a gap of all files it stands at the edge of the gap. All plots of a tab
-show the line. A file that has an epoch of that moment, by the rule of **Difference**, has
-its value at the top right of each plot and a mark on its line and in the ground plot,
-where the tab has one. A file without such an epoch has neither: beside a file of 10
-epochs a second, a file of one epoch a second has a value at one of ten places. In the tab
-**Difference** the value is the difference, at the moments that both files have, and the
-pointer goes to the epochs of its two files only. The time, and the type of solution of
-each shown file that has an epoch of that moment, stand below the plots. The cursor stays
-when the pointer leaves, also when you change the tab.
 
 ## Layers
 
@@ -467,8 +323,8 @@ shapes have the colours of the file, and the colour of the program where it name
 
 The views are **Map**, **Plots**, **Fix and sky**, **Signals**, **Dashboard**, **Device**,
 **Configuration**, **Messages** and **rtklib2**. After the cards of the start, **Connect**
-shows **Fix and sky**, and opening a file shows **Plots** unless **Map** is shown. Opening
-a file whose name ends in `.kml` or `.kmz` shows **Map**.
+shows **Fix and sky**, and opening a solution file shows **Plots** unless **Map** is
+shown. Opening a file whose name ends in `.kml` or `.kmz` shows **Map**.
 
 - **Fix and sky**, **Signals**, **Dashboard**, **Device** and **Messages** show what the
   receiver sends.
@@ -604,6 +460,155 @@ satellites, to end that.
 The box **Satellites** in the left panel shows or hides them. The numbers beside it, such
 as **24 of 26**, are the satellites that the receiver uses and all from which it has a
 signal.
+
+## Plots
+
+The view **Plots**, tab **Position**, shows the east, north and up of each file against
+time. Times are in GPS time. Drag a plot or use the wheel to move along and to zoom the
+time axis; the three plots move together. A double click shows the whole time again.
+
+Above the plots each shown file has a strip: for each moment on screen the worst kind of
+solution (other, single, corrected, float, fix, in this order). So one bad epoch among many
+good ones stays visible. A gap in time stays empty. With more than 12 files, the first 12
+have a strip.
+
+The list **Relative to** says from where the positions are measured. A value is a distance
+from that reference.
+
+- **mean of each file**, the choice at the start: each file about its own mean.
+- **mean**, **first point** or **last point of reference file**: the same place for all
+  files. With two files or more, the list **Reference file** picks the file; the first
+  shown one is the choice at the start.
+- **straight line of reference file**: a least squares line over time through its points,
+  all with the same weight. The reference moves with time.
+- **base station of reference file**: the base station that its header names.
+- **typed point**: latitude and longitude in degrees and height above the ellipsoid in
+  metres. The fields start with the mean of the reference file, without a height when its
+  heights are above the geoid. The program does not keep the point and writes it into no
+  file.
+
+The program does not change reference frames. It takes the positions as the files give
+them.
+
+Where only one of the file and the reference has heights above the geoid, there is no Up;
+east and north can then move by up to 2 cm for each km from the reference. A file of east,
+north and up values that names no base station has no known place: it shows only about
+itself. A line under the plots says which file lacks what.
+
+The list **Colour** colours the points **by file** or **by solution type**, with a grey line
+below them.
+
+The ground plot at the right shows east and north of the times on screen, with a cross at
+the reference. Its grid step stands in its upper left corner. At the start it shows 99.5 %
+of the distances of the whole files; a double click shows all, and the number of points
+outside stands below it. With colours by solution type, the marks of a file lie on each
+other in the order other, single, corrected, float, fix, the fixed ones on top; a file
+higher in the list lies over those below it.
+
+The table counts each whole file, not only the times on screen:
+
+| Row | Value |
+| --- | --- |
+| Epochs | the solution lines of the file that have a place |
+| Share of fix | the epochs with a fixed solution, in percent of all |
+| Mean E, N, U | the mean offset from the reference |
+| Std E, N, U | the spread about the mean, with the divisor n - 1 |
+| RMS E, N, U | the root of the mean square about the reference, with the divisor n |
+| Horizontal 95% | 95 of 100 epochs are no farther from the reference on the ground |
+
+In a narrow window the ground plot and the table stand below the plots, and the view
+scrolls. The wheel over a plot zooms time, so scroll with the bar at the right.
+
+### Difference
+
+The tab **Difference** shows the first file minus the second one. Pick the two files in
+the lists **First** and **Second**; **Swap** changes their order. Three plots show east,
+north and up, the ground plot and a table stand beside them. The table counts the pairs of
+epochs; its other rows, from **Mean E** on, are those of the tab **Position**, for the
+difference.
+
+The files are compared at the same moment only: two epochs belong together when they are
+at most 0.5 s apart, and at most half of the usual time step of either file. No value is
+made between two epochs. A line below the plots says how many moments both files have and
+the largest time distance among them.
+
+East, north and up are taken at the place of the second file. Two files of positions from a
+base station are subtracted as they stand: both must then have the same base station, and
+the files do not name it. One file of each kind has no common place.
+
+The list **Relative to** says what is subtracted:
+
+- **none**, the choice at the start: first minus second, as above.
+- **mean of each file**: the first file about the mean of all its points, minus the second
+  one about its own mean. This is the difference of the two lines of the tab **Position**
+  with the same choice. A constant offset between the files does not show. It needs no
+  common place, so every form of file works, with Up.
+
+The choice is one of this tab only; the tab **Position** has its own list.
+
+### Satellites and ratio
+
+The tab **Satellites, ratio** shows the number of satellites, the age of the differential
+data and the ratio of the fix of each shown file. A value that a file does not have gives
+no line.
+
+### Cursor
+
+Point at a time plot to set the cursor. It stands at the epoch that is nearest to the
+pointer, so in a gap of all files it stands at the edge of the gap. All plots of a tab
+show the line. A file that has an epoch of that moment, by the rule of **Difference**, has
+its value at the top right of each plot and a mark on its line and in the ground plot,
+where the tab has one. A file without such an epoch has neither: beside a file of 10
+epochs a second, a file of one epoch a second has a value at one of ten places. In the tab
+**Difference** the value is the difference, at the moments that both files have, and the
+pointer goes to the epochs of its two files only. The time, and the type of solution of
+each shown file that has an epoch of that moment, stand below the plots. The cursor stays
+when the pointer leaves, also when you change the tab.
+
+## Configuration
+
+In the view **Configuration** you choose what the program writes to the receiver. **?**
+opens the long text of a setting, its value in each memory of the receiver and its u-blox
+name. When you open the view after a connect, it reads the settings by itself; **Read
+again** reads them once more. A setting that the receiver does not have shows **not in
+this receiver**; the program finds these by reading again in smaller parts.
+
+**Search a setting** looks in the names, the help lines and the u-blox names; Escape
+clears it. The line at the bottom says how many changes wait, or how many settings are
+lost at power off. **Show** lists only the changed settings, or else only the lost ones,
+and **Show all** brings back the others.
+
+A change does nothing until you press **Write**. The list **Keep** says how long the
+receiver keeps the values:
+
+- **Until power off** writes RAM only.
+- **With backup battery** writes RAM and BBR.
+- **For good** writes RAM, BBR and Flash. If the receiver does not show its BBR values,
+  it writes RAM and Flash, and the dialog says so.
+
+The list is back on **Until power off** when a write went to the receiver, and when you
+change to another receiver. **Cancel** keeps your choice. The program asks for a
+confirmation before it writes for good and before it changes the receiver type, also
+until power off.
+
+**Keep for good...** beside the line of the lost settings writes their values of now to
+RAM, BBR and Flash, after a dialog that lists them. The same button in the details of a
+setting does this for one setting. The messages to this computer are not part of it: the
+program switches them on at each Connect.
+
+The menu **Restart and reset** restarts the receiver or deletes the kept settings; each
+entry opens a confirmation dialog. **Back to factory settings...** lists what would be
+deleted. You choose the settings kept for good, those of the backup battery, or both.
+Only settings that the receiver holds in that memory are deleted. When a memory cannot be
+read, its box is off, and switching it on deletes all settings of the view there. The
+stored base point stays in the receiver. The factory values act after a restart.
+If the receiver gives no data after **Restart**, also after
+a new connection, take its USB cable out and put it back.
+
+In the ready programs of 0.1.0 and 0.1.1, this view shows the layer values of four rows
+below wrong headers: `CFG-RATE-MEAS`, `CFG-RATE-NAV`, `CFG-NAVSPG-INFIL_MINELEV` and
+`CFG-NAVSPG-INFIL_MINCNO`. A program built from the source of this page shows them below
+the right headers.
 
 ## The live single point solution
 
