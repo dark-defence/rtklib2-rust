@@ -2,7 +2,7 @@
 
 //! The options of the positioning engines as values of an option set.
 
-use super::{BASE, MASK_KEYS, NAVSYS_BITS, OptionSet, STATES, State};
+use super::{BASE, BASE_ANTENNA, MASK_KEYS, NAVSYS_BITS, OptionSet, ROVER_ANTENNA, STATES, State};
 use crate::options::table::TABLE;
 use crate::options::{row_of, slot, value};
 use rtklib2_core::coord::EcefPosition;
@@ -119,8 +119,8 @@ impl OptionSet {
     ///
     /// Each key that has a field gets the value of the field. A key with no field that
     /// decides what an engine can do gets the value that stands for the engine:
-    /// `pos1-soltype` `forward`, `pos1-sateph` `brdc`, `pos1-tidecorr` 0, and empty or
-    /// 0 antenna types and offsets, receiver options and code bias file. All other keys
+    /// `pos1-soltype` `forward`, `pos1-sateph` `brdc`, `pos1-tidecorr` 0, and empty
+    /// antenna types, receiver options and code bias file. All other keys
     /// stay: those of the solution file, the positions, those of precise point
     /// positioning.
     ///
@@ -128,6 +128,8 @@ impl OptionSet {
     /// keys of the positions only, with these limits:
     ///
     /// - The file holds angles in degrees: an angle can differ in its last bit.
+    /// - The phase centers of the antennas have no place in a file, which holds the
+    ///   name of an antenna type: the deltas are written, the types stay empty.
     /// - The order of systems and satellites, and repeated ones, are not kept. A
     ///   satellite in both lists is excluded.
     /// - Values that do the same become one: `slip_threshold_gf` `None` is read as
@@ -174,6 +176,15 @@ impl OptionSet {
         self.put("pos1-elmask", degrees(options.elevation_mask));
         self.switch("pos1-dynamics", options.dynamics);
         self.switch("pos1-posopt5", options.raim);
+        self.switch("pos1-posopt2", options.antenna_variation);
+        for (keys, antenna) in [
+            (&ROVER_ANTENNA, &options.antenna_rover),
+            (&BASE_ANTENNA, &options.antenna_base),
+        ] {
+            for (key, delta) in keys.delta.into_iter().zip(antenna.delta.into_array()) {
+                self.put(key, delta);
+            }
+        }
         self.put("pos2-aroutcnt", options.max_outage);
         self.put("pos2-arlockcnt", options.min_lock);
         self.put("pos2-maxage", options.max_age);

@@ -12,11 +12,13 @@
 mod common;
 mod rtk_harness;
 
-use common::{DEVIATION_BOUND, parse_pos_lines, read_stable_or_original_text};
+use common::{DEVIATION_BOUND, parse_pos_lines, read_stable_or_original_text, testdata};
 use rtk_harness::{
     RtkRun, check_post_lines, pair_options, read_post_run, read_rtk_run, solve_post_run,
 };
 use rtklib2_core::rtk::{DoubleDifference, DoubleDifferencePass, ResidualKind, Rtk};
+use rtklib2_formats::antex::{AntennaMatch, read_antenna_file};
+use rtklib2_formats::options::read_options_file;
 
 const GPS: [&str; 3] = [
     "rinex/07590920.05o",
@@ -153,4 +155,56 @@ fn ionosphere_free_rows_move_by_the_combined_corrections() {
         );
     }
     assert_eq!(kinds, [6, 6], "phase and code rows");
+}
+
+/// The option files of the five runs: `rtk_options_with_antennas` gives the options of the
+/// harness, and lists no key of an antenna.
+#[test]
+fn option_files_give_the_options_of_the_runs() {
+    for (name, inputs) in [
+        ("ant_offset", MULTI),
+        ("ant_pcv", MULTI),
+        ("ant_star", MULTI),
+        ("ant_name", MULTI),
+        ("ant_ngs", GPS),
+    ] {
+        let path = testdata(&format!("reference/post_{name}.conf"));
+        let (set, _) = read_options_file(path).expect("option file");
+        let file = set.get("file-rcvantfile").expect("a key").to_string();
+        let file = testdata(file.strip_prefix("testdata/").expect("testdata"));
+        let file = read_antenna_file(file).expect("antenna file");
+        let (run, _) = read_post_run(name, inputs, None);
+        let (options, setups, unsupported) =
+            set.rtk_options_with_antennas(&run.stations[0], &run.stations[1], &file);
+        assert_eq!(options, pair_options(&run), "{name}");
+        let antennas = |key: &str| {
+            key.starts_with("ant") && !key.contains("-pos")
+                || ["pos1-posopt2", "file-rcvantfile"].contains(&key)
+        };
+        assert!(
+            !unsupported.iter().any(|value| antennas(value.key)),
+            "{name}: {unsupported:?}"
+        );
+        if name == "ant_name" {
+            let found: Vec<_> = setups
+                .iter()
+                .map(|setup| (setup.asked.as_str(), setup.name.as_str(), setup.matched))
+                .collect();
+            assert_eq!(
+                found,
+                [
+                    (
+                        "CNTAT340        NONE",
+                        "CNTAT340        NONE",
+                        Some(AntennaMatch::Exact)
+                    ),
+                    (
+                        "ASH701945C_M    OLGA",
+                        "ASH701945C_M    NONE",
+                        Some(AntennaMatch::OtherRadome)
+                    ),
+                ]
+            );
+        }
+    }
 }
