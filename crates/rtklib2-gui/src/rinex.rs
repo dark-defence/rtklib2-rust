@@ -276,3 +276,82 @@ fn words(error: &io::Error) -> String {
         ),
     }
 }
+
+/// Whether something, also a link with no target, has this path.
+fn taken(path: &str) -> bool {
+    std::fs::symlink_metadata(path).is_ok()
+}
+
+/// The plan for the recording at `path`. A relative path is made absolute, so a later
+/// change of the working folder does not matter.
+pub(crate) fn plan(path: &Path, choices: Choices) -> Result<Plan, Failure> {
+    let not_utf8 = || Failure::Message(text::NOT_UTF8.to_owned());
+    let input = std::path::absolute(path)
+        .map_err(|error| Failure::Message(text::unreadable(&words(&error))))?;
+    let name = input.file_name().and_then(|name| name.to_str());
+    let name = name.ok_or_else(not_utf8)?.to_owned();
+    let folder: PathBuf = input.parent().map(Path::to_path_buf).unwrap_or_default();
+    let input = input.to_str().ok_or_else(not_utf8)?.to_owned();
+    let names = default_names(&name, choices.version.number()).map(|file| {
+        file.map_or_else(String::new, |file| {
+            // The names differ from the recording only in the extension, so this is
+            // the one way to hit it.
+            if file.eq_ignore_ascii_case(&name) {
+                format!("{file}_")
+            } else {
+                file
+            }
+        })
+    });
+    let mut finals: [String; RINEX_FILES.len()] = Default::default();
+    for (path, file) in finals.iter_mut().zip(&names) {
+        if !file.is_empty() {
+            folder
+                .join(file)
+                .to_str()
+                .ok_or_else(not_utf8)?
+                .clone_into(path);
+        }
+    }
+    let existing = finals
+        .each_ref()
+        .map(|path| !path.is_empty() && taken(path));
+    Ok(Plan {
+        input,
+        name,
+        choices,
+        names,
+        finals,
+        existing,
+    })
+}
+
+/// What became of one file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Count {
+    /// The file is new, with this many records.
+    Records(usize),
+    /// No record, and no file of this name.
+    NoData,
+    /// No record, so the file that was there stays.
+    OldStays,
+}
+
+/// One row of the result.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Row {
+    pub(crate) name: String,
+    pub(crate) file: RinexFile,
+    pub(crate) count: Count,
+}
+
+/// The result of a run.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Made {
+    pub(crate) rows: Vec<Row>,
+    pub(crate) time_marks: usize,
+    /// The first and the last time of the observations.
+    pub(crate) span: Option<(Time, Time)>,
+    /// The names of the part files that could not be removed.
+    pub(crate) left: Vec<String>,
+}
