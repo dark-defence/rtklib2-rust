@@ -808,15 +808,16 @@ const STATUS_RUNS: [(&str, usize, usize, usize, usize); 19] = [
 /// status epochs are the `Ok` epochs, in order). The text of `StatusWriter` at both levels is
 /// compared with the whole status file (`check_writers`). Each Doppler is cast to `f32` first,
 /// because RTKLIB-EX holds it so (known difference K8 of `rtklib2_formats::rinex::obs`); the
-/// real path of the Doppler is checked in `status_write_reference.rs`. Source of the expected values: the
-/// stored `rtk_<run>.pos.stat` with the lines of the changed C program (`status_text`), the state identities of C, and the bounds of `tests/common/mod.rs` (one
+/// real path of the Doppler is checked in `status_write_reference.rs`. Source of the expected
+/// values: the stored `rtk_<run>.pos.stat` with the lines of the changed C program
+/// (`status_text`), the state identities of C, and the bounds of `tests/common/mod.rs` (one
 /// print step of each C format). The fields are those of `assert_status_pairing` and
 /// `assert_status_views`. The test also asserts the counts of [`STATUS_RUNS`], so that the
 /// comparison is not empty for the target cases: `gps_age` has 42 `Single` solutions and
 /// `gps_reject` has 78 `Dgps` solutions and 764 `$SAT` entries with a reject count of 2 or more.
 /// The field "$SAT variance" is a rule for the eighteen runs other than `gps_iflc`, within
-/// `STAT_VARIANCE_BOUND` (one print step of `%.6f`); every other field is a rule for all nineteen runs,
-/// except the fields of `STATUS_INFORMATION`. The test checks every run (helper
+/// `STAT_VARIANCE_BOUND` (one print step of `%.6f`); every other field is a rule for all
+/// nineteen runs, except the fields of `STATUS_INFORMATION`. The test checks every run (helper
 /// `check_status_run`), prints the largest difference of each field with its epoch (information;
 /// for a run that fails, only up to its first failure), and then fails once with the list of the
 /// runs that failed; the message of each failure is printed before that list. For `gps_iflc` the
