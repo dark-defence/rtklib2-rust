@@ -2,6 +2,7 @@
 //! the work in a thread that takes each file about that origin and counts its numbers.
 //! A typed place is only drawn: it goes into no status, log, file or `Debug`.
 
+use crate::panels::keep_together;
 use std::sync::Arc;
 
 use eframe::egui;
@@ -420,44 +421,53 @@ impl Position {
         });
         ui.horizontal_wrapped(|ui| {
             super::tabs(ui, tab);
-            ui.label("Relative to");
             let chosen = CHOICES.iter().find(|(of, _)| *of == self.relative);
-            egui::ComboBox::from_id_salt("plots_relative")
-                .selected_text(chosen.map_or("", |(_, text)| text))
-                .show_ui(ui, |ui| {
-                    for (choice, text) in CHOICES {
-                        let off = choice == Relative::BaseStation && no_base;
-                        ui.add_enabled_ui(!off, |ui| {
-                            ui.selectable_value(&mut self.relative, choice, text);
-                        });
-                        if off {
-                            ui.weak(NO_BASE_TEXT);
-                        }
-                    }
-                });
-            ui.label("Colour");
-            let shade = SHADES.iter().find(|(of, _)| *of == self.shade);
-            egui::ComboBox::from_id_salt("plots_colour")
-                .selected_text(shade.map_or("", |(_, text)| text))
-                .show_ui(ui, |ui| {
-                    for (shade, text) in SHADES {
-                        ui.selectable_value(&mut self.shade, shade, text);
-                    }
-                });
-            let needs = !matches!(self.relative, Relative::EachMean | Relative::Typed);
-            if needs && files.len() > 1 {
-                ui.label("Reference file");
-                egui::ComboBox::from_id_salt("plots_reference")
-                    .selected_text(named.map_or("", |f| f.file.name()))
+            keep_together(ui, "relative", |ui| {
+                let word = ui.label("Relative to");
+                let list = egui::ComboBox::from_id_salt("plots_relative")
+                    .selected_text(chosen.map_or("", |(_, text)| text))
                     .show_ui(ui, |ui| {
-                        for plotted in files {
-                            let number = plotted.file.number();
-                            let picked = number == reference;
-                            if ui.selectable_label(picked, plotted.file.name()).clicked() {
-                                self.reference = Some(number);
+                        for (choice, text) in CHOICES {
+                            let off = choice == Relative::BaseStation && no_base;
+                            ui.add_enabled_ui(!off, |ui| {
+                                ui.selectable_value(&mut self.relative, choice, text);
+                            });
+                            if off {
+                                ui.weak(NO_BASE_TEXT);
                             }
                         }
                     });
+                [word, list.response]
+            });
+            let shade = SHADES.iter().find(|(of, _)| *of == self.shade);
+            keep_together(ui, "colour", |ui| {
+                let word = ui.label("Colour");
+                let list = egui::ComboBox::from_id_salt("plots_colour")
+                    .selected_text(shade.map_or("", |(_, text)| text))
+                    .show_ui(ui, |ui| {
+                        for (shade, text) in SHADES {
+                            ui.selectable_value(&mut self.shade, shade, text);
+                        }
+                    });
+                [word, list.response]
+            });
+            let needs = !matches!(self.relative, Relative::EachMean | Relative::Typed);
+            if needs && files.len() > 1 {
+                keep_together(ui, "reference", |ui| {
+                    let word = ui.label("Reference file");
+                    let list = egui::ComboBox::from_id_salt("plots_reference")
+                        .selected_text(named.map_or("", |f| f.file.name()))
+                        .show_ui(ui, |ui| {
+                            for plotted in files {
+                                let number = plotted.file.number();
+                                let picked = number == reference;
+                                if ui.selectable_label(picked, plotted.file.name()).clicked() {
+                                    self.reference = Some(number);
+                                }
+                            }
+                        });
+                    [word, list.response]
+                });
             }
             if self.computing() {
                 ui.weak(COMPUTING_TEXT);
@@ -474,18 +484,21 @@ impl Position {
     fn typed_fields(&mut self, ui: &mut egui::Ui) {
         ui.horizontal_wrapped(|ui| {
             for (i, (name, _, _)) in FIELDS.iter().enumerate() {
-                ui.label(*name);
-                let bad = parsed(&self.text[i], i).is_none();
-                let field = ui.scope(|ui| {
-                    if bad {
-                        let visuals = ui.visuals_mut();
-                        visuals.text_edit_bg_color =
-                            Some(visuals.error_fg_color.gamma_multiply(0.3));
-                    }
-                    let field = egui::TextEdit::singleline(&mut self.text[i]);
-                    ui.add(field.desired_width(100.0).id_salt(("plots_place", i)))
+                keep_together(ui, name, |ui| {
+                    let word = ui.label(*name);
+                    let bad = parsed(&self.text[i], i).is_none();
+                    let field = ui.scope(|ui| {
+                        if bad {
+                            let visuals = ui.visuals_mut();
+                            visuals.text_edit_bg_color =
+                                Some(visuals.error_fg_color.gamma_multiply(0.3));
+                        }
+                        let field = egui::TextEdit::singleline(&mut self.text[i]);
+                        ui.add(field.desired_width(100.0).id_salt(("plots_place", i)))
+                    });
+                    self.edited |= field.inner.changed();
+                    [word, field.response]
                 });
-                self.edited |= field.inner.changed();
             }
         });
         for (i, (name, low, high)) in FIELDS.iter().enumerate() {

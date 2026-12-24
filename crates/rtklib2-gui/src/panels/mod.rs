@@ -36,6 +36,31 @@ pub(crate) fn fixed_plot<'a>(id: impl egui::AsIdSalt) -> egui_plot::Plot<'a> {
         .allow_boxed_zoom(false)
 }
 
+/// Draws a word and the box that belongs to it in a row that wraps, both in the same row:
+/// a new row starts before the word when the two do not fit beside what stands there.
+/// `add` draws them and gives the two responses; `salt` is unique in `ui`.
+pub(crate) fn keep_together(
+    ui: &mut egui::Ui,
+    salt: &str,
+    add: impl FnOnce(&mut egui::Ui) -> [egui::Response; 2],
+) {
+    // The width of the two is known from the frame before.
+    let id = ui.make_persistent_id(salt);
+    let known: Option<f32> = ui.data(|data| data.get_temp(id));
+    let at_start = ui.cursor().left() <= ui.max_rect().left() + 1.0;
+    if !at_start && known.is_some_and(|width| width > ui.available_size_before_wrap().x) {
+        ui.end_row();
+    }
+    let [word, boxed] = add(ui);
+    let width = word.rect.width() + ui.spacing().item_spacing.x + boxed.rect.width();
+    if known != Some(width) {
+        ui.data_mut(|data| data.insert_temp(id, width));
+        // The row is laid out once more with the width, before it is shown.
+        ui.ctx()
+            .request_discard("a new width of a word and its box");
+    }
+}
+
 /// Colour of a value that is older than the stale limit.
 pub(crate) const STALE_COLOR: egui::Color32 = egui::Color32::GRAY;
 
