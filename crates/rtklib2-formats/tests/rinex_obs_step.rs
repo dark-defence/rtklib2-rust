@@ -159,6 +159,7 @@ fn the_step_of_900_seconds_gives_the_positions_of_c() {
         nav: read_nav_file(testdata(NAVIGATION)).unwrap(),
         base_position,
         pairs,
+        stations: Default::default(),
     };
     let solutions: Vec<_> = run_engine(&run, pair_options(&run))
         .results

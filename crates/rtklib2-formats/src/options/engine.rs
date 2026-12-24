@@ -5,7 +5,9 @@
 
 use super::value::MASK_LEVELS;
 use super::{OptionSet, OptionValue};
-use rtklib2_core::coord::{EcefPosition, Geodetic, geodetic_to_ecef};
+use crate::antex::{AntennaFile, AntennaSetup, set_up_antenna};
+use crate::rinex::ObsStation;
+use rtklib2_core::coord::{EcefPosition, EnuVector, Geodetic, geodetic_to_ecef};
 use rtklib2_core::post::{Direction, PostOptions};
 use rtklib2_core::rtk::{
     AmbiguityMode, BaselineConstraint, GlonassAmbiguity, RtkIonosphere, RtkMode, RtkOptions,
@@ -137,16 +139,12 @@ enum State {
 const NOT_READ: &str = "RTKLIB-EX does not read it";
 const REAL_TIME: &str = "for real time programs only";
 const PPP: &str = "precise point positioning and tides only: the mode or pos1-tidecorr is listed";
-const ANTENNA: &str = "acts with an antenna type only, which is listed";
+const ANTENNA_FILE: &str = "the file of the antenna types: rtk_options_with_antennas takes it read";
 const BEHIND: &str = "acts only with a value of another key that is listed";
 const NO_SOLUTION: &str = "no effect on a solution";
 
 fn relative_text(set: &OptionSet, run: Run, key: &str) -> bool {
     run != Run::Single && !set.text(key).is_empty()
-}
-
-fn relative_offset(set: &OptionSet, run: Run, key: &str) -> bool {
-    run != Run::Single && set.real(key) != 0.0
 }
 
 fn relative_negative(set: &OptionSet, run: Run, key: &str) -> bool {
@@ -215,7 +213,7 @@ const STATES: [(&str, State); 128] = [
     ("pos1-tropopt", Judged(|s, r| r == Run::Single && ["off", "sbas"].contains(&s.word("pos1-tropopt")))),
     ("pos1-sateph", NoField(|s, _| s.word("pos1-sateph") != "brdc")),
     ("pos1-posopt1", NoEffect(PPP)),
-    ("pos1-posopt2", NoEffect(ANTENNA)),
+    ("pos1-posopt2", Field),
     ("pos1-posopt3", NoEffect(PPP)),
     ("pos1-posopt4", NoEffect(PPP)),
     ("pos1-posopt5", Field),
@@ -297,17 +295,17 @@ const STATES: [(&str, State); 128] = [
     ("ant1-pos2", Judged(|s, r| bad_angle(s, r, "ant1-postype", "ant1-pos2", false))),
     ("ant1-pos3", Field),
     ("ant1-anttype", NoField(|s, r| relative_text(s, r, "ant1-anttype"))),
-    ("ant1-antdele", NoField(|s, r| relative_offset(s, r, "ant1-antdele"))),
-    ("ant1-antdeln", NoField(|s, r| relative_offset(s, r, "ant1-antdeln"))),
-    ("ant1-antdelu", NoField(|s, r| relative_offset(s, r, "ant1-antdelu"))),
+    ("ant1-antdele", Field),
+    ("ant1-antdeln", Field),
+    ("ant1-antdelu", Field),
     ("ant2-postype", Judged(base_position_type)),
     ("ant2-pos1", Judged(|s, r| bad_angle(s, r, "ant2-postype", "ant2-pos1", true))),
     ("ant2-pos2", Judged(|s, r| bad_angle(s, r, "ant2-postype", "ant2-pos2", false))),
     ("ant2-pos3", Field),
     ("ant2-anttype", NoField(|s, r| relative_text(s, r, "ant2-anttype"))),
-    ("ant2-antdele", NoField(|s, r| relative_offset(s, r, "ant2-antdele"))),
-    ("ant2-antdeln", NoField(|s, r| relative_offset(s, r, "ant2-antdeln"))),
-    ("ant2-antdelu", NoField(|s, r| relative_offset(s, r, "ant2-antdelu"))),
+    ("ant2-antdele", Field),
+    ("ant2-antdeln", Field),
+    ("ant2-antdelu", Field),
     ("ant2-maxaveep", NoEffect(REAL_TIME)),
     ("ant2-initrst", NoEffect(REAL_TIME)),
     ("misc-timeinterp", Field),
@@ -316,7 +314,7 @@ const STATES: [(&str, State); 128] = [
     ("misc-rnxopt2", NoField(|s, _| !s.text("misc-rnxopt2").is_empty())),
     ("misc-pppopt", NoEffect(PPP)),
     ("file-satantfile", NoEffect(BEHIND)),
-    ("file-rcvantfile", NoEffect(ANTENNA)),
+    ("file-rcvantfile", NoEffect(ANTENNA_FILE)),
     ("file-staposfile", Field),
     ("file-geoidfile", NoEffect(BEHIND)),
     ("file-ionofile", NoEffect(BEHIND)),
@@ -435,6 +433,37 @@ impl OptionSet {
         (self.engine_options(), self.listed(Run::Rtk, false))
     }
 
+    /// [`OptionSet::rtk_options`] with both antennas set up: the types of `ant1-anttype`
+    /// and `ant2-anttype` are looked for in `file`, which is the file of
+    /// `file-rcvantfile` as [`read_antenna_file`] gives it ([`AntennaFile::default`]
+    /// with no file). The type `*` takes the type and the delta of the observation
+    /// header `rover` or `base` ([`set_up_antenna`]).
+    ///
+    /// The set-ups, rover then base, say what was found: an antenna with
+    /// `matched` `None` has its delta only. The list does not name the two types.
+    ///
+    /// [`read_antenna_file`]: crate::antex::read_antenna_file
+    pub fn rtk_options_with_antennas(
+        &self,
+        rover: &ObsStation,
+        base: &ObsStation,
+        file: &AntennaFile,
+    ) -> (RtkOptions, [AntennaSetup; 2], Vec<UnsupportedOption>) {
+        let (mut options, mut unsupported) = self.rtk_options();
+        let setups = [(&ROVER_ANTENNA, rover), (&BASE_ANTENNA, base)].map(|(keys, station)| {
+            let name = self.text(keys.name);
+            set_up_antenna(name, self.antenna_delta(keys), station, file)
+        });
+        [options.antenna_rover, options.antenna_base] =
+            [&setups[0], &setups[1]].map(|setup| setup.antenna.clone());
+        unsupported.retain(|value| ![ROVER_ANTENNA.name, BASE_ANTENNA.name].contains(&value.key));
+        (options, setups, unsupported)
+    }
+
+    fn antenna_delta(&self, keys: &AntennaKeys) -> EnuVector {
+        EnuVector::from_raw(keys.delta.map(|key| self.real(key)))
+    }
+
     fn engine_options(&self) -> RtkOptions {
         let mut options = RtkOptions::default();
         options.mode = match self.word("pos1-posmode") {
@@ -458,6 +487,9 @@ impl OptionSet {
             _ => RtkTroposphere::Model,
         };
         options.raim = self.on("pos1-posopt5");
+        options.antenna_variation = self.on("pos1-posopt2");
+        options.antenna_rover.delta = self.antenna_delta(&ROVER_ANTENNA);
+        options.antenna_base.delta = self.antenna_delta(&BASE_ANTENNA);
         options.max_outage = count(self.whole("pos2-aroutcnt"), options.max_outage);
         options.min_lock = self.whole("pos2-arlockcnt");
         options.max_age = self.real("pos2-maxage");
@@ -539,6 +571,22 @@ impl OptionSet {
         ambiguity.glonass_bias_noise = self.real("pos2-arthres4");
     }
 }
+
+/// The keys of one antenna: the type and the delta to the east, north and up.
+struct AntennaKeys {
+    name: &'static str,
+    delta: [&'static str; 3],
+}
+
+const ROVER_ANTENNA: AntennaKeys = AntennaKeys {
+    name: "ant1-anttype",
+    delta: ["ant1-antdele", "ant1-antdeln", "ant1-antdelu"],
+};
+
+const BASE_ANTENNA: AntennaKeys = AntennaKeys {
+    name: "ant2-anttype",
+    delta: ["ant2-antdele", "ant2-antdeln", "ant2-antdelu"],
+};
 
 /// The keys of the position of one antenna: the form and the three numbers.
 struct PositionKeys {

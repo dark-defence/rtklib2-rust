@@ -3,10 +3,13 @@
 
 //! From an option set to the values that the run over files takes.
 
+use std::io::Write;
 use std::path::Path;
 
+use rtklib2_core::post::{PostMethod, PostOptions};
+use rtklib2_formats::antex::{AntennaFile, read_antenna_file};
 use rtklib2_formats::options::{OptionSet, OptionValue};
-use rtklib2_stream::post_files::{BasePosition, PostOutput};
+use rtklib2_stream::post_files::{BasePosition, PostData, PostOutput};
 
 use super::args::Config;
 use crate::version_text;
@@ -23,6 +26,9 @@ const DATA_FILE_KEYS: [&str; 8] = [
     "file-eopfile",
     "file-blqfile",
 ];
+
+/// The keys of the antenna types, rover then base.
+pub(super) const ANTENNA_TYPE_KEYS: [&str; 2] = ["ant1-anttype", "ant2-anttype"];
 
 /// The text of a key that holds a text or one word of a list.
 fn word<'a>(set: &'a OptionSet, key: &str) -> &'a str {
@@ -78,4 +84,70 @@ pub(super) fn protected(config: &Config, set: &OptionSet) -> Vec<String> {
         .filter(|path| !path.is_empty() && Path::new(path).exists())
         .map(str::to_owned);
     config.option_files.iter().cloned().chain(named).collect()
+}
+
+/// The antennas of `file-rcvantfile` for a run that names an antenna type. `None`:
+/// the run names none, and the file is not read. With no file name the list is
+/// empty. The notes of the reader go to `messages`.
+///
+/// # Errors
+///
+/// A file that cannot be read.
+pub(super) fn antenna_file(
+    set: &OptionSet,
+    messages: &mut dyn Write,
+) -> Result<Option<AntennaFile>, String> {
+    if ANTENNA_TYPE_KEYS
+        .iter()
+        .all(|key| word(set, key).is_empty())
+    {
+        return Ok(None);
+    }
+    let path = word(set, "file-rcvantfile");
+    if path.is_empty() {
+        return Ok(Some(AntennaFile::default()));
+    }
+    let file =
+        read_antenna_file(path).map_err(|error| format!("file open error: {path}: {error}"))?;
+    for note in &file.notes {
+        let _ = writeln!(messages, "{path}: {note}");
+    }
+    Ok(Some(file))
+}
+
+/// Puts the antennas of the types into the options of a relative run, with the
+/// headers of the observation files for the type `*`, and says which type has no
+/// calibration.
+pub(super) fn set_antennas(
+    set: &OptionSet,
+    data: &PostData,
+    file: &AntennaFile,
+    options: &mut PostOptions,
+    messages: &mut dyn Write,
+) {
+    let PostMethod::Relative(rtk) = &mut options.method else {
+        return;
+    };
+    let (with, setups, _) =
+        set.rtk_options_with_antennas(&data.rover_station, &data.base_station, file);
+    rtk.antenna_rover = with.antenna_rover;
+    rtk.antenna_base = with.antenna_base;
+    for (key, setup) in ANTENNA_TYPE_KEYS.iter().zip(setups) {
+        if setup.matched.is_some() || word(set, key).is_empty() {
+            continue;
+        }
+        let receiver = if key.starts_with("ant1") {
+            "rover"
+        } else {
+            "base"
+        };
+        let asked = match setup.asked.as_str() {
+            "" => "the antenna (the header names none)",
+            asked => asked,
+        };
+        let _ = writeln!(
+            messages,
+            "{receiver}: no calibration of {asked}: only the antenna delta is used"
+        );
+    }
 }

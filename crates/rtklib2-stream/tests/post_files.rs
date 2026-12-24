@@ -115,6 +115,7 @@ fn options(name: &str) -> (PostOptions, Vec<(String, String)>) {
         nav: Navigation::new(Vec::new(), None),
         base_position: EcefPosition::from_raw([0.0; 3]),
         pairs: Vec::new(),
+        stations: Default::default(),
     };
     let mut options = PostOptions::relative(pair_options(&run));
     options.direction = direction;

@@ -4,9 +4,10 @@
 //! (`reference_variances`, `satellite_variances`).
 
 use super::*;
+use crate::antenna::{PhaseCenter, ReceiverAntenna, VARIATION_VALUES};
 use crate::atmos::ionospheric_mapping;
 use crate::consts::{FREQL1, FREQL2, FREQL5, RE_WGS84};
-use crate::coord::{EcefPosition, Geodetic, enu_rotation, geodetic_to_ecef};
+use crate::coord::{EcefPosition, EnuVector, Geodetic, enu_rotation, geodetic_to_ecef};
 use crate::ephemeris::GroupDelay;
 use crate::rtk::atmosphere::tests::c_prectrop;
 use crate::rtk::slip::tests::{c_cycle_length, c_iono_free};
@@ -233,6 +234,59 @@ fn a_slot_without_a_carrier_frequency_has_no_residual() {
 /// `L*CLIGHT/freq-r-dant` and `P-r-dant` with
 /// `r = distance - CLIGHT*clock_bias + mapfh*zhd`. The bits are equal: the test makes the
 /// operations in the same order with the owners of the single steps.
+/// Each receiver gets its own antenna: phase and code of each slot move by minus the
+/// correction of that antenna, the value of [`ReceiverAntenna::range_corrections`] for the
+/// look angles of the record. The third record slot has its own phase center.
+#[test]
+fn each_receiver_gets_the_correction_of_its_antenna() {
+    let rr = geodetic_to_ecef(&geodetic());
+    let records = [three_slot_record()];
+    let states = [Some(state(point(rr.as_array(), 0.6, 0.8), 1e-4, 0))];
+    let antenna = |up: f64| ReceiverAntenna {
+        delta: EnuVector::from_raw([0.0, 0.0, up]),
+        phase_centers: (0..3)
+            .map(|slot| PhaseCenter {
+                slot,
+                offset: EnuVector::from_raw([0.1 * slot as f64, 0.0, 0.05]),
+                variation: [0.001 * (slot + 1) as f64; VARIATION_VALUES],
+            })
+            .collect(),
+    };
+    let mut with = RtkOptions {
+        frequencies: 3,
+        antenna_variation: true,
+        antenna_rover: antenna(1.5),
+        antenna_base: antenna(-0.7),
+        ..options()
+    };
+    let plain = RtkOptions {
+        frequencies: 3,
+        ..options()
+    };
+    for (receiver, own) in [(Receiver::Rover, 1.5), (Receiver::Base, -0.7)] {
+        let run = |options: &RtkOptions| {
+            zero_difference(receiver, &records, &states, &rr, options, &nav())
+                .unwrap()
+                .remove(0)
+        };
+        let (before, after) = (run(&plain), run(&with));
+        let look = after.look.unwrap();
+        let dant = antenna(own).range_corrections(look.azimuth, look.elevation, true);
+        for (slot, want) in dant.into_iter().enumerate().take(3) {
+            for code in [false, true] {
+                let moved =
+                    before.residual(code, slot).unwrap() - after.residual(code, slot).unwrap();
+                assert!((moved - want).abs() < 1e-8, "{receiver:?} {slot} {code}");
+            }
+        }
+    }
+    with.antenna_variation = false;
+    let run = |options: &RtkOptions| {
+        zero_difference(Receiver::Rover, &records, &states, &rr, options, &nav()).unwrap()
+    };
+    assert_ne!(run(&with)[0].phase[0], run(&plain)[0].phase[0]);
+}
+
 #[test]
 fn residuals_follow_the_c_formula() {
     let rr = geodetic_to_ecef(&geodetic()).into_array();

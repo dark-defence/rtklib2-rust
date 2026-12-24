@@ -93,6 +93,30 @@ pub struct AntennaSetup {
 /// assert_eq!(setup.antenna.delta, delta);
 /// # Ok::<(), rtklib2_core::Error>(())
 /// ```
+///
+/// Both antennas of an RTK run, from an antenna file and the two observation headers:
+///
+/// ```no_run
+/// use rtklib2_core::coord::EnuVector;
+/// use rtklib2_core::rtk::RtkOptions;
+/// use rtklib2_formats::antex::{read_antenna_file, set_up_antenna};
+/// use rtklib2_formats::rinex::read_obs_file;
+///
+/// let file = read_antenna_file("igs14.atx")?;
+/// let rover = read_obs_file("rover.obs")?.station;
+/// let base = read_obs_file("base.obs")?.station;
+/// let delta = EnuVector::try_new(0.0, 0.0, 0.0)?;
+/// let setups = [rover, base].map(|station| set_up_antenna("*", delta, &station, &file));
+/// for setup in &setups {
+///     if setup.matched.is_none() {
+///         println!("no calibration of {}: only the antenna delta is used", setup.asked);
+///     }
+/// }
+/// let mut options = RtkOptions::default();
+/// options.antenna_variation = true;
+/// [options.antenna_rover, options.antenna_base] = setups.map(|setup| setup.antenna);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 pub fn set_up_antenna(
     name: &str,
     delta: EnuVector,

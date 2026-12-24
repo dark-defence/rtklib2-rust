@@ -109,18 +109,20 @@ fn values_of_the_engines_are_listed() {
         &["est-ztd", "est-ztdgrad"],
         ["", "", "", ""],
     );
+    for key in ["ant1-anttype", "ant2-anttype"] {
+        check_values(key, &["1"], relative(key));
+    }
     for key in [
-        "ant1-anttype",
         "ant1-antdele",
         "ant1-antdeln",
         "ant1-antdelu",
-        "ant2-anttype",
         "ant2-antdele",
         "ant2-antdeln",
         "ant2-antdelu",
     ] {
-        check_values(key, &["1"], relative(key));
+        check_values(key, &["1"], ["", "", "", ""]);
     }
+    check_values("pos1-posopt2", &["on"], ["", "", "", ""]);
     check_values(
         "ant2-postype",
         &["single", "posfile", "rinexhead"],
@@ -334,7 +336,7 @@ fn values_with_no_effect_are_not_listed() {
             values += 1;
         }
     }
-    assert_eq!(values, 26);
+    assert_eq!(values, 25);
 }
 
 /// The defaults of the file ask for `fix-and-hold` for both keys, and the engine has
@@ -637,4 +639,27 @@ fn a_value_that_cannot_be_printed_is_escaped() {
         assert_eq!(list[0].value, value);
         assert_eq!(list[0].to_string(), format!("misc-rnxopt1={printed}"));
     }
+}
+
+/// Without an antenna file the options take the deltas and the variation switch; the
+/// types are listed.
+#[test]
+fn deltas_and_the_variation_switch_go_into_the_options() {
+    let set = set_of(&[
+        ("pos1-posopt2", "on"),
+        ("ant1-anttype", "A"),
+        ("ant1-antdele", "1"),
+        ("ant1-antdeln", "2"),
+        ("ant1-antdelu", "3"),
+        ("ant2-antdele", "4"),
+        ("ant2-antdeln", "5"),
+        ("ant2-antdelu", "6"),
+    ]);
+    let (options, unsupported) = set.rtk_options();
+    assert!(options.antenna_variation);
+    assert_eq!(options.antenna_rover.delta.into_array(), [1.0, 2.0, 3.0]);
+    assert_eq!(options.antenna_base.delta.into_array(), [4.0, 5.0, 6.0]);
+    assert!(options.antenna_rover.phase_centers.is_empty());
+    let keys: Vec<_> = unsupported.iter().map(|value| value.key).collect();
+    assert_eq!(keys, ["ant1-anttype"]);
 }

@@ -11755,3 +11755,30 @@ are above 100 degrees and all latitudes above 10 degrees, so no number is padded
 
 Test: crates/rtklib2-gui/src/kml/tests/real.rs and the test of the open files in
 crates/rtklib2-gui/src/open/tests.rs.
+
+60. Antenna corrections of the ionosphere-free combination in the trace
+
+The working folder is the repository root. <bin> is as in section 2 and <out> as in section 4.
+Date of the run: 2026-12-24. Platform: as section 3. The program is the one of section 14 (SHA-256
+97d6283f52a5980da795fa72075d33f8e8126973a735a991f7099e5dc3d695d6). Two option files in <out>:
+without.conf is testdata/reference/rtk_gps_iflc.conf; with.conf is the same file with these
+values: pos1-posopt2=on, ant1-anttype=TRM29659.00     SCIS, ant2-anttype=TRM29659.00     SCIS,
+ant1-antdele=0.01, ant1-antdeln=-0.02, ant1-antdelu=0.3,
+file-rcvantfile=testdata/antenna/igs14_cut.atx.
+
+Commands (sh), for <n> without and with:
+
+  r=testdata/rinex
+  <bin>/rnx2rtkp -k <out>/<n>.conf -x 4 -te 2005/4/2 0:00:10 -o <out>/<n>.pos $r/07590920.05o $r/30400920.05o $r/07590920.05n
+
+The trace files are not stored. In each trace the first two matrices after a line "3 y=" are
+those of the base and of the rover: row 1 the phase, row 2 the code, one column for each
+satellite of that receiver (base: G03 G07 G08 G11 G19 G20 G24 G27 G28; rover: without G27).
+A column of 0 is a satellite without residual. Values without antennas minus values with
+them (m), the phase row; the code row differs by 0.001 at most:
+
+  satellite    G07     G08     G11     G19     G20     G24     G28
+  base      -0.010  -0.016  -0.044  -0.034  -0.043  -0.034  -0.043
+  rover     -0.076  -0.120  -0.320  -0.200  -0.272  -0.204  -0.250
+
+Test: crates/rtklib2-formats/tests/rtk_antenna_reference.rs.
