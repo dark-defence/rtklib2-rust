@@ -9,6 +9,9 @@
 //!
 //! Each assert message starts with the name of the stored file.
 
+mod common;
+
+use common::{NO_POSITION_MARK, stored_pos_files, testdata};
 use rtklib2_core::coord::EcefPosition;
 use rtklib2_core::spp::Solution;
 use rtklib2_core::time::Time;
@@ -17,14 +20,7 @@ use rtklib2_formats::pos::{
     PosAngleForm, PosForm, PosHeader, PosOptions, PosReader, PosTimeForm, PosTimeSystem, PosWriter,
 };
 use std::fs;
-use std::path::{Path, PathBuf};
-
-/// Folder of the stored files, from the folder of this crate.
-const REFERENCE_DIR: &str = "../../testdata/reference";
-
-/// End of the line of a time mark that has no position. RTKLIB-EX value. The writer
-/// does not write these lines.
-const NO_POSITION_MARK: &str = "Q=0, Time mark is not valid";
+use std::path::Path;
 
 /// Stored files that the writer cannot write again as a whole, with the reason.
 const EXCLUDED: [(&str, &str); 4] = [
@@ -111,7 +107,7 @@ fn options_of(name: &str) -> PosOptions {
 }
 
 /// The names that [`options_of`] gives other options than the default.
-const NAMED: [&str; 27] = [
+const NAMED: [&str; 29] = [
     "pos_form_comma.pos",
     "pos_form_tab.pos",
     "pos_form_dms.pos",
@@ -139,23 +135,9 @@ const NAMED: [&str; 27] = [
     "post_flags.pos",
     "post_flags_over.pos",
     "options_lists.pos",
+    "post_form_dec0.pos",
+    "post_form_dec12.pos",
 ];
-
-fn reference() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join(REFERENCE_DIR)
-}
-
-fn stored_files(folder: &Path, out: &mut Vec<PathBuf>) {
-    for entry in fs::read_dir(folder).unwrap() {
-        let path = entry.unwrap().path();
-        if path.is_dir() {
-            stored_files(&path, out);
-        } else if path.extension().is_some_and(|e| e == "pos") {
-            out.push(path);
-        }
-    }
-    out.sort();
-}
 
 /// The time of the line `obs start` or `obs end`, from its week and time of week.
 fn header_time(line: &str) -> Time {
@@ -227,8 +209,8 @@ fn written(header: Option<&PosHeader>, options: &PosOptions, solutions: &[Soluti
 
 /// Whether two solution lines differ only in the sign of deviations that print as zero:
 /// `-0.0000` against ` 0.0000`. The sign of a covariance below the print step is lost
-/// in the text of the stored file. The six deviations stand before the age and the
-/// ratio.
+/// in the text of the stored file. Only the three covariances may differ: they stand
+/// before the age and the ratio.
 fn only_zero_signs_differ(ours: &str, theirs: &str, separator: &str) -> bool {
     let plain = |line: &str| line.replace("-0.0000", " 0.0000");
     if ours.len() != theirs.len() || plain(ours) != plain(theirs) {
@@ -243,7 +225,7 @@ fn only_zero_signs_differ(ours: &str, theirs: &str, separator: &str) -> bool {
         parts.iter().map(|part| part.trim().to_string()).collect()
     };
     let (ours, theirs) = (fields(ours), fields(theirs));
-    let deviations = ours.len().saturating_sub(8)..ours.len().saturating_sub(2);
+    let deviations = ours.len().saturating_sub(5)..ours.len().saturating_sub(2);
     ours.len() == theirs.len()
         && (0..ours.len()).all(|i| ours[i] == theirs[i] || deviations.contains(&i))
 }
@@ -264,7 +246,7 @@ fn holds_no_covariance(line: &str) -> bool {
 #[test]
 fn every_stored_file_is_written_again_with_the_same_bytes() {
     let mut files = Vec::new();
-    stored_files(&reference(), &mut files);
+    stored_pos_files(&testdata("reference"), &mut files);
     let names: Vec<&str> = files
         .iter()
         .map(|p| p.file_name().unwrap().to_str().unwrap())
@@ -272,7 +254,7 @@ fn every_stored_file_is_written_again_with_the_same_bytes() {
     for name in NAMED.iter().chain(EXCLUDED.iter().map(|(name, _)| name)) {
         assert!(names.contains(name), "{name}: not stored");
     }
-    let left_out = fs::read_to_string(reference().join(NO_COVARIANCE_RUN)).unwrap();
+    let left_out = fs::read_to_string(testdata("reference").join(NO_COVARIANCE_RUN)).unwrap();
     assert!(
         left_out.lines().any(holds_no_covariance),
         "{NO_COVARIANCE_RUN}: no line that is no covariance, so compare the file"
@@ -282,7 +264,7 @@ fn every_stored_file_is_written_again_with_the_same_bytes() {
         let text = fs::read_to_string(path).unwrap();
         let column = text.lines().rfind(|l| l.starts_with("%  "));
         let velocity = column.is_some_and(|l| VELOCITY_NAMES.iter().any(|n| l.contains(n)));
-        let no_covariance = *path == reference().join(NO_COVARIANCE_RUN);
+        let no_covariance = *path == testdata("reference").join(NO_COVARIANCE_RUN);
         if velocity
             || no_covariance
             || name == NO_BASE_RUN
@@ -318,11 +300,40 @@ fn every_stored_file_is_written_again_with_the_same_bytes() {
     assert_eq!((compared, lines), (FILES_COMPARED, LINES_COMPARED));
 }
 
+/// Files with velocity names: each line starts with the line of the writer, which has no
+/// such columns. The latitude of the first file is negative.
+#[test]
+fn the_fields_before_the_velocity_are_those_of_the_stored_files() {
+    use PosAngleForm::DegreesMinutesSeconds as Dms;
+    let mut south = PosOptions::default();
+    (south.angle_form, south.separator) = (Dms, ";".into());
+    let mut baseline = PosOptions::default();
+    (baseline.form, baseline.angle_form) = (PosForm::Baseline, Dms);
+    (baseline.time_system, baseline.time_form) = (PosTimeSystem::Jst, PosTimeForm::Calendar);
+    for (name, mut options) in [
+        ("pos_write_dms_south.pos", south),
+        ("pos_write_enu_dms.pos", baseline),
+    ] {
+        let path = testdata("reference").join(name);
+        let text = fs::read_to_string(&path).unwrap();
+        let (solutions, base) = read(&path, &text);
+        options.base = base;
+        let ours = written(header_of(&text).as_ref(), &options, &solutions);
+        assert_eq!(ours.lines().count(), text.lines().count(), "{name}");
+        for (ours, theirs) in ours.lines().zip(text.lines()) {
+            assert!(
+                theirs.starts_with(ours),
+                "{name}:\nours   {ours:?}\ntheirs {theirs:?}"
+            );
+        }
+    }
+}
+
 #[test]
 fn a_long_separator_is_written_whole() {
-    let file = |name: &str| fs::read_to_string(reference().join(name)).unwrap();
+    let file = |name: &str| fs::read_to_string(testdata("reference").join(name)).unwrap();
     let twin = file("pos_write_dec20.pos");
-    let (solutions, base) = read(&reference().join("pos_write_dec20.pos"), &twin);
+    let (solutions, base) = read(&testdata("reference").join("pos_write_dec20.pos"), &twin);
     let mut options = PosOptions::default();
     options.separator = LONG_SEPARATOR.into();
     options.base = base;
@@ -343,7 +354,7 @@ fn a_long_separator_is_written_whole() {
 
 #[test]
 fn a_baseline_run_with_no_base_station_gives_an_error() {
-    let text = fs::read_to_string(reference().join(NO_BASE_RUN)).unwrap();
+    let text = fs::read_to_string(testdata("reference").join(NO_BASE_RUN)).unwrap();
     let mut options = PosOptions::default();
     options.form = PosForm::Baseline;
     options.option_lines = option_lines_of(&text);

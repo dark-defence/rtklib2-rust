@@ -20,6 +20,23 @@ use rtklib2_formats::rtcm3::{Rtcm3Decoder, Rtcm3Frame, Rtcm3Options, Rtcm3Reader
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
+/// End of the line of a time mark that has no position in a stored `.pos` file.
+/// RTKLIB-EX value. The writer does not write these lines.
+pub const NO_POSITION_MARK: &str = "Q=0, Time mark is not valid";
+
+/// The `.pos` files below `folder`, sorted.
+pub fn stored_pos_files(folder: &std::path::Path, out: &mut Vec<PathBuf>) {
+    for entry in std::fs::read_dir(folder).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            stored_pos_files(&path, out);
+        } else if path.extension().is_some_and(|e| e == "pos") {
+            out.push(path);
+        }
+    }
+    out.sort();
+}
+
 /// The path of a file in the folder `testdata/` of the workspace root.
 pub fn testdata(relative: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
