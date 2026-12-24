@@ -137,8 +137,11 @@ The integer ambiguity search of RTK is off by default. To turn it on, set
   epoch, and each epoch searches their integers.
 - `AmbiguityMode::Instantaneous`: the ambiguities start new in each epoch, from the data
   of that epoch alone.
+- `AmbiguityMode::FixAndHold`: as continuous, and after
+  `options.ambiguity.min_fixed_epochs` fixed epochs in a row the integers go back into the
+  filter and reach the later epochs. A wrong integer is held in the same way.
 
-With either mode the engine does not hold a fixed solution for later epochs. With
+With
 `RtkMode::StaticStart` in `options.mode` the rover is static until
 `options.ambiguity.min_fixed_epochs` epochs in a row are fixed, and kinematic after that.
 More than 300 s without rover data lead back to the static phase. `Rtk::mode` gives the
@@ -390,7 +393,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 ```
 
 - A key that the file does not have counts with its RTKLIB default. So a file without
-  `pos2-armode` asks for `fix-and-hold`, which this library does not do.
+  `pos2-gloarmode` asks for `fix-and-hold`, which this library does not do.
 - `unsupported` is the list of a whole file: that of `post_options` and that of
   `pos_options`.
 - `pos_options` leaves the base station and the option lines empty: the program sets
@@ -455,10 +458,8 @@ below; the methods that give options list them.
 - `pos1-soltype`: the combined solutions. `rtk_options` also lists `backward`, because
   the engine alone runs forward; `post_options` runs backward.
 - `out-solstatic` `single` in a static run.
-- `pos2-armode` `fix-and-hold`, and with GLONASS `pos2-gloarmode` `autocal` and
-  `fix-and-hold`. To run such a file, set `pos2-armode` to `continuous` and
-  `pos2-gloarmode` to `on`. The results then differ from those of RTKLIB-EX with
-  `fix-and-hold`.
+- With GLONASS `pos2-gloarmode` `autocal` and `fix-and-hold`. To run such a file, set
+  `pos2-gloarmode` to `on`. The results then differ from those of RTKLIB-EX.
 - Antenna types and antenna offsets (`ant1-` and `ant2-`).
 - A base position that comes from a single point solution, a position file, the RINEX
   header or RTCM (`ant2-postype`).

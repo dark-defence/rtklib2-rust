@@ -31,9 +31,9 @@ version agrees on those targets.
 ## What this version does not have
 
 - No combined processing (one result from a forward and a backward run), no moving base.
-- RTK searches the integer ambiguities anew in each epoch (modes continuous and
-  instantaneous). It does not hold them for later epochs (RTKLIB-EX mode `fix-and-hold`,
-  its default), and with the ionosphere-free combination it stays float.
+- RTK has the integer modes continuous, instantaneous and `fix-and-hold`. It does not
+  have the GLONASS modes `autocal` and `fix-and-hold` of RTKLIB-EX, and with the
+  ionosphere-free combination it stays float.
 - No PPP and no positioning with precise products. The engines apply no antenna
   corrections.
 - RTK has no earth tide correction and no inter-channel bias of GLONASS and SBAS. Its

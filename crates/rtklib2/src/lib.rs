@@ -78,8 +78,8 @@
 //!   from the carrier phases and the pseudoranges ([`rtk::Rtk`]): static, kinematic
 //!   or static start, with GPS, GLONASS, Galileo, BeiDou and QZSS on 1 to 3
 //!   frequencies. The solution is float; the integer ambiguity search (off by
-//!   default, continuous or instantaneous) can fix it, with BeiDou satellites left
-//!   float unless switched on. Options: the ionosphere (off, estimated, or the
+//!   default; continuous, instantaneous or fix-and-hold) can fix it, with BeiDou
+//!   satellites left float unless switched on. Options: the ionosphere (off, estimated, or the
 //!   ionosphere-free combination), the troposphere (model, estimated, with
 //!   gradients), the slip checks, a known baseline length and the time interpolation
 //!   of the base.
@@ -127,11 +127,12 @@
 //! (known difference KD-RK18 of [`rtk`]), the expected text is that of RTKLIB-EX with
 //! this one function changed. NavIC follows the rules of the C program, but no stored
 //! data set checks it. The module [`rtk`] names the known differences of the RTK
-//! engine from C. The RTK engine does not hold fixed integers and has no combined run,
-//! no moving base and applies no antenna corrections. Nine stored runs with the
-//! integer search are compared too: on macOS ARM64 in release all their 951 solution
-//! lines must equal the C text, and on every target each search of eight runs has the
-//! satellite pairs, integers and verdict of the C trace. Results can differ in the
+//! engine from C. The RTK engine has no combined run, no moving base and applies no
+//! antenna corrections; its hold of fixed integers moves no inter-channel bias of
+//! GLONASS or SBAS. Eleven stored runs with the integer search are compared too: on
+//! macOS ARM64 in release all their 1186 solution lines must equal the C text, and on
+//! every target each search of ten runs has the satellite pairs, integers and verdict
+//! of the C trace. Results can differ in the
 //! last bits between targets and, on macOS and iOS, between a debug and a release
 //! build. With default `std` math on macOS ARM64, release tests require every
 //! solution line of all stored RTK float runs but two to equal the whole stored C
