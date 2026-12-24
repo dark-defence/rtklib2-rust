@@ -937,6 +937,19 @@ fn strokes(shapes: &[Shape]) -> Vec<(f32, Color32)> {
     strokes.collect()
 }
 
+/// The points of the lines and the centres of the circles of the frame.
+fn spots(shapes: &[Shape]) -> Vec<Pos2> {
+    let mut all = Vec::new();
+    flat(shapes, &mut all);
+    let spots = all.into_iter().flat_map(|shape| match shape {
+        Shape::Path(p) => p.points.clone(),
+        Shape::LineSegment { points, .. } => points.to_vec(),
+        Shape::Circle(c) => vec![c.center],
+        _ => Vec::new(),
+    });
+    spots.collect()
+}
+
 /// Opens a made-up solution file of two points, 5 degrees apart, for each name, so that
 /// its track has a line on a view of the whole Earth.
 fn open_lines(app: &mut App, places: &[(&str, f64, f64)]) {
@@ -1037,7 +1050,7 @@ fn w18_without_a_drawn_layer_the_map_is_as_before() {
         assert!(!city_names(&app, &shapes).is_empty(), "w18 cities");
         let drawn = strokes(&shapes);
         assert!(drawn.iter().any(|&(width, _)| width == 1.5), "w18 lines");
-        shown.push((words(&shapes), fills(&shapes), drawn));
+        shown.push((words(&shapes), fills(&shapes), drawn, spots(&shapes)));
     }
     assert_eq!(shown[0], shown[1], "w18 no receiver");
     // A receiver with the box off: the same as above, but its own row.
@@ -1149,6 +1162,34 @@ fn x2_the_line_behind_passes_the_earlier_place() {
     let off = segments.map(|pair| off_line(expected, pair[0], pair[1]));
     let off = off.fold(f32::INFINITY, f32::min);
     assert!(off < 1.0, "x2 {off}");
+}
+
+#[test]
+fn x2_the_paths_of_a_lost_receiver_are_grey_and_fade_with_age() {
+    let mut app = g05_bench(6_000);
+    let lost = Instant::now().checked_sub(Duration::from_millis(3_100));
+    feed(&mut app, &stored_keys(), lost.expect("a clock"));
+    // Only NAV-SAT is lost: the time of the receiver goes on.
+    let time = Event::Message(time_message(6_000), Instant::now());
+    app.entry_mut().model.apply(time);
+    let shapes = drawn(&mut app, WIDE);
+    // From the oldest part, drawn first, to the one at the satellite.
+    let opacities = [0.13, 0.264, 0.398, 0.532, 0.666, 0.8];
+    let expected: Vec<(f32, Color32)> = opacities
+        .iter()
+        .map(|&o| (PAST_WIDTH, STALE_COLOR.gamma_multiply(o)))
+        .collect();
+    let mut all = Vec::new();
+    flat(&shapes, &mut all);
+    let past = all.into_iter().filter_map(|shape| match shape {
+        Shape::Path(p) if !p.closed && p.stroke.width == PAST_WIDTH => match p.stroke.color {
+            egui::epaint::ColorMode::Solid(colour) => Some((p.stroke.width, colour)),
+            egui::epaint::ColorMode::UV(_) => None,
+        },
+        _ => None,
+    });
+    let past: Vec<(f32, Color32)> = past.collect();
+    assert_eq!(past, expected, "x2 stale");
 }
 
 // The record of R15 with the time of ephemeris 00:15 UTC holds 1,800 s on both sides.
@@ -1369,12 +1410,23 @@ fn rest_at(app: &mut App, at: Pos2) -> Vec<Shape> {
 fn x7_the_pointer_tells_signal_and_direction() {
     let mut app = bench(true);
     press(&mut app, WIDE, "Satellites");
+    // The eye stands over G05, so the ground lies under its mark and a place could be
+    // told there.
+    let g05 = EcefPosition::from_raw(traced("00:07:30")[&key_of("G05")].rs);
+    let under = ecef_to_geodetic(&g05);
+    let (lat, lon) = (under.latitude_rad(), under.longitude_rad());
+    look_from(&mut app, WIDE, lat.to_degrees(), lon.to_degrees(), 1.0e8);
     let place = stored_keys().iter().position(|&k| k == key_of("G05"));
     let cno = signal(place.expect("x7"));
     let (azimuth, elevation) = c_angles()[&key_of("G05")];
     let at = mark_of(&app, "G05");
+    let ground = at + vec2(0.0, 40.0);
+    for point in [at, ground] {
+        assert!(projection(&app).ground_at(point).is_some(), "x7 ground");
+    }
     let shapes = rest_at(&mut app, at);
     let text = words(&shapes);
+    assert!(!text.contains(PLACE_PART), "x7 place {text}");
     let first = format!("G05, {cno} dB-Hz\n");
     let second = format!(
         "elevation {} deg, azimuth {} deg",
@@ -1383,9 +1435,14 @@ fn x7_the_pointer_tells_signal_and_direction() {
     );
     assert!(text.contains(&(first + &second)), "x7 {text}");
     // The place under the pointer is not told over a satellite.
-    let beside = rest_at(&mut app, at + vec2(0.0, 40.0));
-    assert!(!words(&beside).contains("G05, "), "x7 beside");
+    let beside = rest_at(&mut app, ground);
+    let text = words(&beside);
+    assert!(!text.contains("G05, "), "x7 beside");
+    assert!(text.contains(PLACE_PART), "x7 beside place {text}");
 }
+
+/// A part of the text of a place on the ground.
+const PLACE_PART: &str = " deg, lon ";
 
 /// A click at `at`, long after the click before.
 fn single_click(app: &mut App, at: Pos2) {
@@ -1509,8 +1566,12 @@ fn x9_the_card_tells_direction_height_and_distance() {
     press(&mut app, WIDE, "Satellites");
     let text = choose(&mut app, "G05");
     assert!(text.contains("G05, GPS"), "x9 {text}");
-    let (azimuth, elevation) = c_angles()[&key_of("G05")];
+    // 21624.6 km and 20207.3 km, worked out from the stored record by IS-GPS-200, to
+    // 10 km.
     let value = |app: &mut App, name| value_of(app, name).expect("x9 row");
+    assert_eq!(value(&mut app, "Distance"), "21620 km", "x9 tens");
+    assert_eq!(value(&mut app, "Height"), "20210 km", "x9 tens");
+    let (azimuth, elevation) = c_angles()[&key_of("G05")];
     let deg = |angle: f64| format!("{} deg", angle.round());
     assert_eq!(value(&mut app, "Elevation"), deg(elevation), "x9");
     assert_eq!(value(&mut app, "Azimuth"), deg(azimuth), "x9");
@@ -1612,6 +1673,45 @@ fn x13_the_card_stands_whole_in_the_window() {
     }
 }
 
+#[test]
+fn x11_the_chosen_satellite_has_the_colour_of_the_theme() {
+    let dark = Color32::from_rgb(0x7f, 0xd0, 0xff);
+    let light = Color32::from_rgb(0x00, 0x73, 0xad);
+    for (theme, colour) in [(egui::Theme::Dark, dark), (egui::Theme::Light, light)] {
+        let mut app = bench(true);
+        app.ctx.set_theme(theme);
+        // A ground that follows the theme: a satellite picture is dark in both.
+        app.ground.base = Base::World;
+        press(&mut app, WIDE, "Satellites");
+        app.satellites.chosen.set(key_of("G05"));
+        let shapes = drawn(&mut app, WIDE);
+        assert_eq!(ring_colours(&shapes, 11.0), [colour], "x11 {theme:?} ring");
+        let chosen = strokes(&shapes).into_iter().filter(|&(_, c)| c == colour);
+        let widths: Vec<f32> = chosen.map(|(width, _)| width).collect();
+        // The signal line is wider by a quarter than the widths of the other ones.
+        let signal = |w: &&f32| WIDTHS.iter().any(|&other| **w == other * 1.25);
+        assert_eq!(
+            widths.iter().filter(signal).count(),
+            1,
+            "x11 {theme:?} line"
+        );
+        app.view = View::Receiver;
+        let shapes = drawn(&mut app, TALL);
+        assert_eq!(ring_colours(&shapes, 10.0), [colour], "x11 {theme:?} sky");
+    }
+}
+
+/// The colours of the rings of this radius.
+fn ring_colours(shapes: &[Shape], radius: f32) -> Vec<Color32> {
+    let mut all = Vec::new();
+    flat(shapes, &mut all);
+    let rings = all.into_iter().filter_map(|shape| match shape {
+        Shape::Circle(c) if c.radius == radius => Some(c.stroke.color),
+        _ => None,
+    });
+    rings.collect()
+}
+
 /// A NAV-SIG with one signal of each satellite of `keys`, all used, from
 /// [`SIGNAL_DBHZ`].
 fn nav_sig(keys: &[SatelliteKey]) -> NavSig {
@@ -1651,15 +1751,29 @@ fn bars(shapes: &[Shape]) -> Vec<(Rect, Color32, f32)> {
     found.collect()
 }
 
-fn selected_rows(app: &App, shapes: &[Shape]) -> usize {
+/// The backgrounds of the selection in a frame.
+fn selections(app: &App, shapes: &[Shape]) -> Vec<Rect> {
     let selection = app.ctx.global_style().visuals.selection.bg_fill;
     let mut all = Vec::new();
     flat(shapes, &mut all);
-    let rows = all
-        .into_iter()
-        .filter(|shape| matches!(shape, Shape::Rect(r) if r.fill == selection));
+    let rows = all.into_iter().filter_map(|shape| match shape {
+        Shape::Rect(r) if r.fill == selection => Some(r.rect),
+        _ => None,
+    });
+    rows.collect()
+}
+
+fn selected_rows(app: &App, shapes: &[Shape]) -> usize {
     // The tab of the open view has the same background.
-    rows.count() - 1
+    selections(app, shapes).len() - 1
+}
+
+/// Whether the text of this id in the table lies on the background of the selection.
+fn is_marked(app: &App, shapes: &[Shape], name: &str) -> bool {
+    let all = texts(shapes);
+    let at = all.iter().find(|(t, _)| t == name).expect("in the table").1;
+    let rows = selections(app, shapes);
+    rows.iter().any(|row| row.y_range().contains(at.center().y))
 }
 
 #[test]
@@ -1691,10 +1805,17 @@ fn x11_one_choice_holds_in_the_three_views() {
         ring.len() == 1 && ring[0].distance(at) < 0.5,
         "x11 {ring:?}"
     );
+    // A second click on the mark ends the choice, a third one makes it again.
+    single_click_in(&mut app, TALL, at);
+    assert_eq!(app.satellites.chosen, Choice::default(), "x11 sky ends");
+    single_click_in(&mut app, TALL, at);
+    assert!(app.satellites.chosen.holds(g05), "x11 sky again");
     // Signals: the row and the bar of G05 are marked; the row ends the choice.
     app.view = View::Signals;
     let shapes = drawn(&mut app, TALL);
     assert_eq!(selected_rows(&app, &shapes), 1, "x11 row");
+    let marked = ["G05", "E23", "C19"].map(|name| is_marked(&app, &shapes, name));
+    assert_eq!(marked, [true, false, false], "x11 which row");
     let bar = bars(&shapes);
     assert_eq!(bar.len(), 1, "x11 one GPS bar");
     assert_eq!(bar[0].2, 2.0, "x11 outline");
