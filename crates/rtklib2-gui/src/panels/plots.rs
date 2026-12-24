@@ -18,6 +18,7 @@ use crate::cursor::TimeCursor;
 use crate::layers::{Mark, OPEN_TEXT, kind_name};
 use crate::open::OpenFile;
 use crate::panels::{kind_color, number_text};
+use crate::recording::same_file;
 use crate::series::{Series, columns, kind_points};
 use crate::track::SolutionKind;
 
@@ -472,6 +473,13 @@ impl fmt::Debug for PlotsView {
             .field("colour", &self.position.shade)
             .finish_non_exhaustive()
     }
+}
+
+/// The number that the file `picked` has now among the shown `files`; `None` when it is
+/// not shown.
+fn number_now(files: &[PlotFile<'_>], picked: u64) -> Option<u64> {
+    let mut numbers = files.iter().map(|plotted| plotted.file.number());
+    numbers.find(|&number| same_file(number, picked))
 }
 
 /// The kinds of solution that the files have, in the order of [`SolutionKind::ALL`].
