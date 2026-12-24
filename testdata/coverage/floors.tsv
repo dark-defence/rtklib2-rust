@@ -21,6 +21,7 @@ crates/rtklib2-core/src/lib.rs	none	no lines
 crates/rtklib2-core/src/math.rs	99	measured
 crates/rtklib2-core/src/obs.rs	98	measured
 crates/rtklib2-core/src/post.rs	none	new
+crates/rtklib2-core/src/post/combine.rs	none	new
 crates/rtklib2-core/src/post/pairs.rs	none	new
 crates/rtklib2-core/src/rtk.rs	99	measured
 crates/rtklib2-core/src/rtk/ambiguity.rs	none	new
