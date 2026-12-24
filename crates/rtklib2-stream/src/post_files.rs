@@ -25,9 +25,10 @@
 //!
 //! # Memory
 //!
-//! Both receivers are in memory for the whole run. For a station with all systems this is
-//! about 60 MB for a day at 30 s and about 1.8 GB for a day at 1 Hz (from the layout of the
-//! types, not measured). Use a step or a time span for long data at a high rate.
+//! Both receivers are in memory for the whole run. One receiver of a station with all
+//! systems takes about 60 MB for a day at 30 s and about 1.8 GB for a day at 1 Hz (from
+//! the layout of the types, not measured). Use a step or a time span for long data at a
+//! high rate.
 //!
 //! # Limits
 //!
