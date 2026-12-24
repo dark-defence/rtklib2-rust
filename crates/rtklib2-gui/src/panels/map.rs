@@ -556,7 +556,7 @@ impl MapView {
     }
 
     /// How often the lists of the tiles were made.
-    #[cfg(test)]
+    #[cfg(all(test, debug_assertions))]
     pub(crate) fn listings(&self) -> usize {
         self.sheets.listings
     }

@@ -139,7 +139,7 @@ impl Kept {
     }
 
     /// The marks of the last call.
-    #[cfg(test)]
+    #[cfg(all(test, debug_assertions))]
     pub(crate) fn marks(&self) -> &[eframe::egui::Pos2] {
         &self.thinned.marks
     }
