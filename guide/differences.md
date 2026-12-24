@@ -44,10 +44,7 @@ version agrees on those targets.
 - The position writer has no NMEA sentences and no heights above the geoid. It does not
   make the lines of options of `out-outopt`; a program can give its own lines.
 - The solution status file is written for RTK and single point runs: it has no lines of
-  PPP, and there is no reader of it. It also has no receiver bias lines (`$HWBIAS`), which
-  RTKLIB writes with `pos2-gloarmode=autocal`: the engine estimates the GLONASS receiver
-  bias (`RtkStates::glonass_bias`), the writer does not write it. It writes 0 as the channel
-  bias of each satellite.
+  PPP, and there is no reader of it.
 - The command `rtklib2 rnx2rtkp` does not do every run of the program `rnx2rtkp`: it
   refuses the values named in this list that the engines cannot do, a solution status
   file, NMEA output, receiver names (`--rover`, `--base`), key words in names, wildcards
@@ -2732,8 +2729,8 @@ These behaviors of the C code are kept on purpose.
 - C place: `src/rtkpos.c`: function `rtkoutstat`, lines 217-323; function `rtkpos`,
   lines 2412-2415; function `relpos`, lines 2000-2007 and 2031-2034; `src/pntpos.c`:
   function `pntpos`, lines 670-676 and 699-711.
-- C does: The position, ionosphere and troposphere lines, and with dynamics the velocity
-  line, print the states of the filter also when the status of the epoch is single
+- C does: The position, ionosphere, troposphere and receiver bias lines, and with dynamics the
+  velocity line, print the states of the filter also when the status of the epoch is single
   point. The fields of the fixed states keep the last fix in the float epochs after it.
   The ambiguity number of a satellite stays until the next integer search. In an epoch
   with the status single point, the satellite lines can keep the slip, lock, outage and

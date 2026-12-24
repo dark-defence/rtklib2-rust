@@ -5,6 +5,9 @@
 //! function (`testdata/reference/stable_status/`), described in
 //! `testdata/reference/commands.txt`, sections 14, 45 and 46. The single point run is
 //! `post_stat_single.pos.stat` with the options of `post_stat_single.conf` (section 42).
+//! The run of level `state` with receiver bias lines is `post_stat_state.pos.stat` with
+//! the options of `post_stat_state.conf` (section 42); the C program with the changed
+//! lines of section 45 writes the same bytes.
 
 mod common;
 
@@ -15,18 +18,24 @@ mod rtk_harness;
 mod status_text;
 
 use std::collections::BTreeSet;
+use std::fs::File;
+use std::io::BufReader;
 
-use common::{read_original_run_file, read_reference_text, str1_epochs, str1_nav, testdata};
+use common::{
+    conf_entries, conf_value, read_original_run_file, read_reference_text, str1_epochs, str1_nav,
+    testdata,
+};
 use float_doppler::cast_dopplers;
 use rtk_harness::{pair_options, read_rtk_run};
 use rtklib2_core::atmos::Klobuchar;
+use rtklib2_core::coord::EcefPosition;
 use rtklib2_core::ephemeris::Navigation;
 use rtklib2_core::obs::ObsEpoch;
 use rtklib2_core::rtk::Rtk;
 use rtklib2_core::sat::Satellite;
 use rtklib2_core::spp::{Spp, SppIonosphere, SppOptions, SppSatellite};
 use rtklib2_formats::options::read_options_file;
-use rtklib2_formats::rinex::{read_nav_file, read_obs_file};
+use rtklib2_formats::rinex::{ObsReadOptions, read_nav_file, read_obs_file, read_obs_with};
 use rtklib2_formats::status::{StatusLevel, StatusWriter};
 use status_text::{
     STATUS_FOLDER, VIEW_RUN_LINES, WHOLE_FILE_RUN, changed_lines, check_status_text, check_writers,
@@ -292,6 +301,57 @@ fn the_status_text_of_a_single_point_run_is_that_of_c() {
     check_status_text(SINGLE_RUN, &residual, &expected, &[], &[]);
     let expected = without_satellite_lines(&expected);
     check_status_text(SINGLE_RUN, &state, &expected, &[], &[]);
+}
+
+/// The run of RTK with a stored status file of level `state`: static with dynamics, the
+/// ionosphere and the troposphere gradients estimated, GLONASS auto calibration.
+const STATE_RUN: &str = "post_stat_state";
+
+/// The interval (s) of the epochs of [`STATE_RUN`]: its option `-ti`.
+const STATE_INTERVAL: f64 = 300.0;
+
+/// The status text of level `state` of a run over files is that of C, with every line kind
+/// of that level: the receiver bias lines and the fixed fields of the atmosphere too.
+#[test]
+fn the_status_text_of_a_run_of_level_state_is_that_of_c() {
+    let conf = conf_entries(&read_reference_text(&format!("{STATE_RUN}.conf")));
+    let base_position =
+        EcefPosition::from_raw(["ant2-pos1", "ant2-pos2", "ant2-pos3"].map(|key| {
+            let value = conf_value(&conf, key).trim().parse();
+            value.expect("a coordinate")
+        }));
+    let path = testdata("reference").join(format!("{STATE_RUN}.conf"));
+    let (set, notes) = read_options_file(path).expect("option file");
+    assert!(notes.is_empty(), "{notes:?}");
+    let (options, unsupported) = set.rtk_options();
+    assert!(unsupported.is_empty(), "{unsupported:?}");
+
+    // the reader with a step keeps the slip flags of the epochs that it leaves out
+    let mut read = ObsReadOptions::default();
+    read.interval = Some(STATE_INTERVAL);
+    let [rover, base] = ["STR100", "STR200"].map(|station| {
+        let name = format!("{station}AUS_R_20263000000_01H_30S_MO.rnx");
+        let file = File::open(testdata("rinex").join(name)).expect("observation file");
+        let observations = read_obs_with(BufReader::new(file), &read);
+        observations.expect("observation file").epochs
+    });
+    assert_eq!(rover.len(), base.len());
+
+    let nav = str1_nav();
+    let mut rtk = Rtk::new(options).expect("valid options");
+    let mut writer = StatusWriter::new(Vec::new(), StatusLevel::State);
+    for (rover, base) in rover.iter().zip(&base) {
+        assert_eq!(rover.time, base.time);
+        let solution = rtk
+            .solve(rover, base, &base_position, &nav)
+            .expect("a solution");
+        writer.write_rtk(&solution, &rtk).expect("written");
+    }
+    let written = String::from_utf8(writer.into_inner()).expect("text");
+    let expected = read_reference_text(&format!("{STATE_RUN}.pos.stat"));
+    let biases = expected.lines().filter(|line| line.starts_with("$HWBIAS,"));
+    assert_eq!((expected.lines().count(), biases.count()), (507, 24));
+    check_status_text(STATE_RUN, &written, &expected, &[], &[]);
 }
 
 /// One change of the single point options, or none.

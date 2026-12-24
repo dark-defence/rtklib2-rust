@@ -183,8 +183,9 @@ for epoch in &epochs {
 The [documentation of the module](../crates/rtklib2-formats/src/status.rs) lists each
 line with its fields and units.
 
-The file has no receiver bias lines (`$HWBIAS`) and writes 0 as the channel bias of each
-satellite, also with the GLONASS modes auto calibration and fix-and-hold.
+With the GLONASS mode auto calibration the file has the receiver bias lines (`$HWBIAS`),
+and with the mode fix-and-hold each satellite line has the channel bias that the holds
+learned.
 
 ## Fixed ambiguities
 

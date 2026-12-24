@@ -21,7 +21,7 @@ use common::{
     vector_errors,
 };
 mod status_text;
-use status_text::expected_status;
+use status_text::{check_writers, expected_status, information_of, writers};
 
 use rtk_harness::{
     FieldLargest, WHOLE_C_TEXT_RULE, ambiguity_options, assert_status_views, check_whole_c_text,
@@ -35,6 +35,7 @@ use rtklib2_core::rtk::{
 };
 use rtklib2_core::sat::System;
 use rtklib2_core::spp::{Solution, SolutionStatus};
+use rtklib2_formats::status::{StatusLevel, StatusWriter};
 
 /// Each epoch of the run `name` gives the stored line: week, time, Q, ns, age, ratio,
 /// position and deviations within their bounds, and the whole text where rule RT holds.
@@ -267,7 +268,8 @@ fn multi_ar_slip_agrees_with_the_stored_c_run() {
 
 /// The channel bias of each satellite and frequency of each epoch of the run `multi_ar_slip`
 /// against the extract of the status file of the C program: the same rows that are not 0,
-/// each within `STAT_CHANNEL_BIAS_BOUND`.
+/// each within `STAT_CHANNEL_BIAS_BOUND`. The rows that the status writer prints are those of
+/// the extract too, with the bias at most one unit of its last decimal apart.
 #[test]
 fn multi_ar_slip_has_the_channel_biases_of_the_c_program() {
     let run = read_rtk_run("multi_ar_slip");
@@ -289,11 +291,13 @@ fn multi_ar_slip_has_the_channel_biases_of_the_c_program() {
     });
     let mut rtk = Rtk::new(pair_options(&run)).expect("valid options");
     let (mut rows, mut slipped, mut largest) = (0, 0, 0.0_f64);
+    let mut writer = StatusWriter::new(Vec::new(), StatusLevel::Residual);
     for (index, epoch) in run.rover.iter().enumerate() {
         let base = run.engine_base(index);
         let Ok(solution) = rtk.solve(epoch, &base, &run.base_position, &run.nav) else {
             continue;
         };
+        writer.write_rtk(&solution, &rtk).expect("written");
         let time = format!("{:.3}", solution.time.to_gps_week().1);
         for view in rtk.satellites().iter().filter(|view| view.spp_valid) {
             for (f, status) in view.frequencies.iter().enumerate() {
@@ -323,6 +327,40 @@ fn multi_ar_slip_has_the_channel_biases_of_the_c_program() {
     println!("multi_ar_slip: largest channel bias difference {largest:.1e} cycles");
     assert_eq!(wanted.next(), None);
     assert_eq!((rows, slipped), (818, 48));
+    let text = String::from_utf8(writer.into_inner()).expect("text");
+    assert_channel_bias_lines("multi_ar_slip", &text, &extract);
+}
+
+/// The satellite lines of `status` with a channel bias that is not 0 against `extract`: time
+/// of week, satellite, frequency, slip flags and bias (5 decimals) of the C program. Each
+/// field is equal as text, the bias at most one unit of its last decimal apart.
+fn assert_channel_bias_lines(run: &str, status: &str, extract: &str) {
+    let split = |line: &str| -> (String, i64) {
+        let (key, bias) = line.rsplit_once(',').expect("fields");
+        let units = bias.replace('.', "").parse().expect("5 decimals");
+        (key.to_string(), units)
+    };
+    let written: Vec<(String, i64)> = status
+        .lines()
+        .filter(|line| line.starts_with("$SAT,"))
+        .map(|line| {
+            let fields: Vec<&str> = line.split(',').collect();
+            split(&[2, 3, 4, 12, 19].map(|at| fields[at]).join(","))
+        })
+        .filter(|(_, units)| *units != 0)
+        .collect();
+    assert_eq!(written.len(), extract.lines().count(), "{run}: rows");
+    let mut equal = 0;
+    for ((key, units), line) in written.iter().zip(extract.lines()) {
+        let (c_key, c_units) = split(line);
+        assert_eq!(key, &c_key, "{run}: {line}");
+        assert!(units.abs_diff(c_units) <= 1, "{run}: {line}: {units}");
+        equal += usize::from(*units == c_units);
+    }
+    println!(
+        "{run}: channel bias lines with the C digits: {equal} of {}",
+        written.len()
+    );
 }
 
 #[test]
@@ -591,11 +629,12 @@ fn assert_events(what: &str, events: &[RtkEvent], c: &FixTraceEpoch) {
 /// The satellites, the states and the fixed values of each epoch of the run `name` against
 /// the status file of the C program. `wanted`: epochs and rows of `$SAT` by the flag (not
 /// used, left out, used, held).
-fn check_status_file(name: &str, epochs_wanted: usize, wanted: [usize; 4]) {
+fn check_status_file(name: &str, epochs_wanted: usize, lines_wanted: usize, wanted: [usize; 4]) {
     let run = read_rtk_run(name);
     let stat = parse_stat(&expected_status(name));
     let mut rtk = Rtk::new(pair_options(&run)).expect("valid options");
     let mut largest = FieldLargest::default();
+    let mut writers = writers();
     let mut epochs = stat.iter();
     // rows of `$SAT` by the flag: not used, left out, used, held
     let mut flags = [0_usize; 4];
@@ -615,6 +654,9 @@ fn check_status_file(name: &str, epochs_wanted: usize, wanted: [usize; 4]) {
             &mut largest,
             STAT_VARIANCE_BOUND,
         );
+        for writer in &mut writers {
+            writer.write_rtk(&solution, &rtk).expect("written");
+        }
         for view in rtk.satellites().iter().filter(|view| view.spp_valid) {
             for status in &view.frequencies {
                 let at = match status.ambiguity {
@@ -631,6 +673,8 @@ fn check_status_file(name: &str, epochs_wanted: usize, wanted: [usize; 4]) {
     assert_eq!(count, epochs_wanted, "{name}");
     assert_eq!(flags, wanted, "{name}");
     largest.print(name);
+    let lines = check_writers(name, writers, information_of(name));
+    assert_eq!(lines, lines_wanted, "{name}: status lines");
 }
 
 /// The positions of the first `AUTO_EPOCHS` epochs of `multi_ar_auto` with the integer search
@@ -695,22 +739,22 @@ fn multi_ar_auto_agrees_with_the_stored_c_run() {
 
 #[test]
 fn multi_ar_auto_agrees_with_the_c_status_file() {
-    check_status_file("multi_ar_auto", 120, [1731, 145, 490, 6098]);
+    check_status_file("multi_ar_auto", 120, 9064, [1731, 145, 490, 6098]);
 }
 
 #[test]
 fn gps_ar_cont_agrees_with_the_c_status_file() {
-    check_status_file("gps_ar_cont", 115, [56, 0, 1394, 0]);
+    check_status_file("gps_ar_cont", 115, 1795, [56, 0, 1394, 0]);
 }
 
 #[test]
 fn gps_ar_gap_agrees_with_the_c_status_file() {
-    check_status_file("gps_ar_gap", 11, [14, 0, 126, 0]);
+    check_status_file("gps_ar_gap", 11, 173, [14, 0, 126, 0]);
 }
 
 #[test]
 fn gps_ar_hold_agrees_with_the_c_status_file() {
-    check_status_file("gps_ar_hold", 115, [56, 0, 266, 1128]);
+    check_status_file("gps_ar_hold", 115, 1795, [56, 0, 266, 1128]);
 }
 
 /// With the mode off the engine searches nothing: no ratio, no attempt, no fixed state and
