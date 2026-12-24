@@ -729,8 +729,8 @@ at 0 for them.
 - `read_obs_with` reads an observation file with a time span, a step or only the signals
   of the engines, and `join_obs` joins the files of one receiver.
 - The new module `rtklib2::stream::post_files` runs post-processing over files and writes
-  the `.pos` file, the status file and the events file of time marks. The new function `rinex::read_file_type` gives the
-  kind of a RINEX file.
+  the `.pos` file, the status file and the events file of time marks. The new function
+  `rinex::read_file_type` gives the kind of a RINEX file.
 
 ## Changes for code written against source before version 0.1.0
 
