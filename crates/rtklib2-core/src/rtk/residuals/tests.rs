@@ -2445,3 +2445,61 @@ fn an_auto_calibration_bias_reduces_phase_and_code_rows() {
         assert!(plain.rows[k].h.iter().all(|(held, _)| *held != key));
     }
 }
+
+/// With the ionosphere-free combination the combined phase and code rows of a GLONASS pair
+/// take the bias of the first frequency, with the channel difference of that frequency, as
+/// in RTKLIB-EX. The satellites are on the channels 4 and 0: G1 `1.602e9 + 0.5625e6 * k` Hz.
+#[test]
+fn an_auto_calibration_bias_reduces_the_ionosphere_free_rows() {
+    use crate::ephemeris::GlonassEphemeris;
+    let glonass = |prn| Satellite::new(System::Glonass, prn).unwrap();
+    let (reference, other) = (glonass(1), glonass(2));
+    let residuals = |mode| {
+        let mut case = Case::new(&[(reference, 60.0), (other, 30.0)]);
+        case.options.frequencies = 2;
+        case.options.ionosphere = RtkIonosphere::IonoFree;
+        case.options.systems = vec![System::Glonass];
+        case.options.ambiguity.glonass = mode;
+        for (satellite, channel) in [(reference, 4), (other, 0)] {
+            case.nav.insert_glonass(GlonassEphemeris {
+                satellite,
+                iode: 1,
+                channel,
+                svh: 0,
+                sva: None,
+                age: 0,
+                flags: None,
+                toe: epoch(),
+                tof: epoch(),
+                position: EcefPosition::from_raw([0.0; 3]),
+                velocity: [0.0; 3],
+                acceleration: [0.0; 3],
+                taun: 0.0,
+                gamn: 0.0,
+                dtaun: None,
+            });
+        }
+        for record in case.records.iter_mut().chain(&mut case.base_records) {
+            record.code = [Some(Code::L1C), Some(Code::L2P), None, None];
+        }
+        for (receiver, frequency) in case
+            .rover
+            .iter_mut()
+            .zip([1_604_250_000.0, 1_602_000_000.0])
+        {
+            receiver.frequency[0] = Some(frequency);
+        }
+        case.states.init(StateKey::GlonassBias(0), 0.25, 1.0);
+        case.run(true)
+    };
+    let (plain, auto) = (
+        residuals(GlonassAmbiguity::On),
+        residuals(GlonassAmbiguity::AutoCalibration),
+    );
+    assert_eq!(auto.trace.len(), 2);
+    for (k, row) in auto.rows.iter().enumerate() {
+        let change = auto.trace[k].residual - plain.trace[k].residual;
+        assert!((change + 4.0 * 0.25).abs() < 1e-6, "row {k}: {change}");
+        assert!(row.h.contains(&(StateKey::GlonassBias(0), 4.0)), "row {k}");
+    }
+}
