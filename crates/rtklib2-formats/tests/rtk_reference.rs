@@ -34,9 +34,10 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use common::{
     DEVIATION_BOUND, Largest, POSITION_BOUND, PointErrorMessage, PosDifference,
-    RTK_KINEMATIC_DEVIATION_BOUND, RTK_RUNS, RtkMessage, RtkTraceEpoch, RtkTraceLine, StatEpoch,
-    TIME_BOUND, TRACE_STATE_BOUND, assert_rtk_pos_line, compare_pos_line, parse_pos_lines,
-    parse_rtk_trace_extract, parse_stat, print_largest, read_rtk_run_file, satellite_of_c_number,
+    RTK_KINEMATIC_DEVIATION_BOUND, RTK_RUNS, RtkMessage, RtkTraceEpoch, RtkTraceLine,
+    STAT_BIAS_VARIANCE_BOUND, StatEpoch, TIME_BOUND, TRACE_STATE_BOUND, assert_rtk_pos_line,
+    compare_pos_line, parse_pos_lines, parse_rtk_trace_extract, parse_stat, print_largest,
+    read_original_run_file, read_rtk_run_file, satellite_of_c_number,
 };
 use rtk_harness::{
     FieldLargest, RtkRun, assert_baseline_residuals, assert_double_differences, assert_events,
@@ -709,15 +710,17 @@ fn rtk_multi_l3_agrees_with_the_c_program() {
 }
 
 /// Source: the 120 lines of the stored `rtk_gps_kin.pos` (kinematic, dynamics on), and the first
-/// epoch of `rtk_gps_kin.pos.stat` and of `rtk_gps_kin_trace.txt`. Rules: epoch 0 is `Ok` and its
+/// epoch of `rtk_gps_kin.pos.stat` and of `rtk_gps_kin_trace.txt` of the unchanged C program
+/// (`read_original_run_file`). Rules: epoch 0 is `Ok` and its
 /// line passes the checks of `check_pair_run` with `DEVIATION_BOUND`; at epoch 0 the solution pairs
 /// with the first status epoch (`assert_status_pairing`: week, time of week within `TIME_BOUND`,
 /// status) and the views agree with it (`assert_status_views`), the 48 double differences (24 of
 /// `Iteration(0)`, 24 of `PostFit`) agree with the `3 sat=` lines of epoch 0
 /// (`assert_double_differences`), and the engine has no event, as the trace has no message line
-/// (`assert_events`). Why only epoch 0: with dynamics on and 30 s between the epochs the C filter
-/// of this run is ill-conditioned (condition number 2e13 at epoch 2), 69 of its 120 lines print a
-/// deviation 0.0000 (a negative variance), and a last bit of the input changes the later epochs.
+/// (`assert_events`). Why the views, the double differences and the events at epoch 0 only: the
+/// trace of the changed C program holds the messages only, and the status file is of the
+/// unchanged program, which loses the digits of its covariance after this epoch (known
+/// difference KD-RK18 of the module documentation of `rtklib2_core::rtk`).
 /// Information (printed, not asserted): the number of `Ok` and `Err` epochs with the kinds of
 /// error, the first epoch with a value outside the bounds, the largest difference of each column
 /// over the `Ok` epochs 1 to 119 with its epoch, and the event counts. Rule RT (module doc) holds
@@ -726,7 +729,7 @@ fn rtk_multi_l3_agrees_with_the_c_program() {
 fn rtk_gps_kin_agrees_at_the_first_epoch() {
     let run = read_rtk_run("gps_kin");
     let lines = parse_pos_lines(&read_rtk_run_file("gps_kin", ".pos"));
-    let trace = parse_rtk_trace_extract(&read_rtk_run_file("gps_kin", "_trace.txt"));
+    let trace = parse_rtk_trace_extract(&read_original_run_file("gps_kin", "_trace.txt"));
     assert_eq!(lines.len(), EPOCHS);
     assert_eq!(run.rover.len(), EPOCHS);
     let options = pair_options(&run);
@@ -787,7 +790,7 @@ fn rtk_gps_kin_agrees_at_the_first_epoch() {
     let oks: Vec<&Solution> = outcome.results.iter().flatten().collect();
     check_whole_c_text("gps_kin", &oks);
     // the views, the double differences and the events of epoch 0
-    let stat = parse_stat(&read_rtk_run_file("gps_kin", ".pos.stat"));
+    let stat = parse_stat(&read_original_run_file("gps_kin", ".pos.stat"));
     let mut rtk = Rtk::new(pair_options(&run)).expect("valid options");
     let base = run.base_epoch(0).expect("a base epoch");
     let solution = rtk
@@ -802,7 +805,7 @@ fn rtk_gps_kin_agrees_at_the_first_epoch() {
         &solution,
         &stat[0],
         &mut largest,
-        true,
+        Some(STAT_BIAS_VARIANCE_BOUND),
     );
     let iterations = rtk.options().iterations;
     assert_eq!(iterations, 1);
@@ -940,7 +943,8 @@ const STATUS_RUNS: [(&str, usize, usize, usize, usize); 19] = [
 /// `gps_reject` has 78 `Dgps` solutions and 764 `$SAT` entries with a reject count of 2 or more.
 /// The field "$SAT variance" is a rule for the sixteen sound runs other than `gps_iflc`, within
 /// `STAT_BIAS_VARIANCE_BOUND` (one print step of `%.6f` on macOS ARM64, the host of the stored C
-/// output, and of `%.3f` on another target), and information for `multi_kin` and `multi_l3`
+/// output, and of `%.3f` on another target; `multi_static` has
+/// `MULTI_STATIC_BIAS_VARIANCE_BOUND`), and information for `multi_kin` and `multi_l3`
 /// (`UNSOUND_RUNS`: their C covariance is not a covariance); every other field is a rule for all
 /// nineteen runs, except the fields of `STATUS_INFORMATION`. The test checks every run (helper
 /// `check_status_run`), prints the largest difference of each field with its epoch (information;
@@ -992,7 +996,11 @@ fn check_status_run(
     let stat = parse_stat(&read_rtk_run_file(name, ".pos.stat"));
     assert_eq!(stat.len(), epochs, "{name}: status epochs");
     let mut rtk = Rtk::new(pair_options(&run)).expect("valid options");
-    let covariance_rule = !UNSOUND_RUNS.contains(&name);
+    let variance_bound = match name {
+        _ if UNSOUND_RUNS.contains(&name) => None,
+        "multi_static" => Some(MULTI_STATIC_BIAS_VARIANCE_BOUND),
+        _ => Some(STAT_BIAS_VARIANCE_BOUND),
+    };
     let mut next = 0;
     let (mut single_count, mut dgps_count, mut reject_count) = (0, 0, 0);
     for (index, rover) in run.rover.iter().enumerate() {
@@ -1012,7 +1020,7 @@ fn check_status_run(
             &solution,
             c,
             largest,
-            covariance_rule,
+            variance_bound,
         );
         single_count += usize::from(solution.status == SolutionStatus::Single);
         dgps_count += usize::from(solution.status == SolutionStatus::Dgps);
@@ -1032,6 +1040,11 @@ fn check_status_run(
         "{name}: entries with 2 or more rejects"
     );
 }
+
+/// Bound of the `$SAT` variance of `multi_static` (m^2). Its status file is of the unchanged C
+/// program (the folder `stable` has none), which lost digits at epoch 1: the largest
+/// difference, 4.689e-6 m^2, measured on macOS ARM64. The bound is two times that, rounded.
+const MULTI_STATIC_BIAS_VARIANCE_BOUND: f64 = 1e-5;
 
 /// The run of the stored check of known difference KD-RK16 of the module documentation of
 /// `rtklib2_core::rtk` in `rtk_double_differences_agree_with_the_c_trace`, and its number of
@@ -1358,7 +1371,7 @@ fn rtk_with_one_common_satellite_gives_too_few_double_differences() {
 /// The `3 sat=` lines of the epoch 0 of `rtk_gps_kin_trace.txt` as (reference, satellite, code,
 /// frequency from 1), in the file order.
 fn first_pass_keys() -> Vec<(u8, u8, bool, u8)> {
-    let trace = parse_rtk_trace_extract(&read_rtk_run_file("gps_kin", "_trace.txt"));
+    let trace = parse_rtk_trace_extract(&read_original_run_file("gps_kin", "_trace.txt"));
     trace[0]
         .lines
         .iter()

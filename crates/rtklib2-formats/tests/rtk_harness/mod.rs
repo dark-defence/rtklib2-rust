@@ -19,11 +19,11 @@ use std::collections::BTreeMap;
 use crate::common::{
     NANO, POSITION_BOUND, PointErrorMessage, PosLine, RTK_FIX_RUNS, RTK_OPTION_RUNS, RTK_RUNS,
     RtkMessage, RtkTraceEpoch, RtkTraceLine, SNR_MASK_KEYS, STAT_ACCELERATION_BOUND,
-    STAT_ANGLE_BOUND, STAT_ATMOSPHERE_BOUND, STAT_BIAS_BOUND, STAT_BIAS_VARIANCE_BOUND,
-    STAT_CLOCK_BOUND, STAT_POSITION_BOUND, STAT_RESIDUAL_BOUND, STAT_VELOCITY_BOUND,
-    STORED_OUTPUT_HOST, StatEpoch, TRACE_DOPPLER_BOUND, TRACE_INTERVAL_BOUND, TRACE_RESIDUAL_BOUND,
-    TRACE_STATE_BOUND, TRACE_VARIANCE_BOUND, conf_entries, conf_value, read_rtk_run_file,
-    satellite_lists, satellite_of_c_number, snr_mask_row, testdata,
+    STAT_ANGLE_BOUND, STAT_ATMOSPHERE_BOUND, STAT_BIAS_BOUND, STAT_CLOCK_BOUND,
+    STAT_POSITION_BOUND, STAT_RESIDUAL_BOUND, STAT_VELOCITY_BOUND, STORED_OUTPUT_HOST, StatEpoch,
+    TRACE_DOPPLER_BOUND, TRACE_INTERVAL_BOUND, TRACE_RESIDUAL_BOUND, TRACE_STATE_BOUND,
+    TRACE_VARIANCE_BOUND, conf_entries, conf_value, read_rtk_run_file, satellite_lists,
+    satellite_of_c_number, snr_mask_row, testdata,
 };
 use rtklib2_core::Error;
 use rtklib2_core::coord::{covariance_to_ecef, ecef_to_enu, ecef_to_geodetic, geodetic_to_ecef};
@@ -354,11 +354,9 @@ const CLOCK_OFFSET_SYSTEMS: [System; 5] = [
 /// that C prints as the constant 0.0 (bullets c, g and h), and within the `STAT_*` bounds for
 /// the other printed numbers. Panics on a difference; `largest` gets every difference.
 ///
-/// `covariance_rule`: with `false` the field "$SAT variance" is information only (it goes to
-/// `largest` and is not asserted), for a run that is not sound, whose C covariance is not a
-/// covariance (`UNSOUND_RUNS`); every other field stays a rule. With `true` the field is
-/// within `STAT_BIAS_VARIANCE_BOUND`: one print step of `%.6f` on the host of the stored C
-/// output (macOS on ARM64), one print step of `%.3f` on another target.
+/// `variance_bound`: the bound of the field "$SAT variance" (m^2). With `None` the field is
+/// information only (it goes to `largest` and is not asserted), for a run that is not sound,
+/// whose C covariance is not a covariance (`UNSOUND_RUNS`); every other field stays a rule.
 ///
 /// Limit: with dynamics on, the velocity identity (`states.velocity` is the velocity of the
 /// solution) holds only for a solution that passed the state update of C; the `Single`
@@ -399,7 +397,7 @@ pub fn assert_status_views(
     solution: &Solution,
     c: &StatEpoch,
     largest: &mut FieldLargest,
-    covariance_rule: bool,
+    variance_bound: Option<f64>,
 ) {
     let place = (context, index);
     let options = rtk.options();
@@ -709,16 +707,9 @@ pub fn assert_status_views(
             assert_optional(place, field, port, wanted, bound, largest);
         }
         let field = "$SAT variance";
-        if covariance_rule {
+        if let Some(bound) = variance_bound {
             let variance = (status.bias_variance, c.bias_variance);
-            assert_optional(
-                place,
-                field,
-                variance.0,
-                variance.1,
-                STAT_BIAS_VARIANCE_BOUND,
-                largest,
-            );
+            assert_optional(place, field, variance.0, variance.1, bound, largest);
         } else {
             let difference = optional_difference(status.bias_variance, c.bias_variance);
             largest.add(field, index, difference);

@@ -11,9 +11,9 @@ mod rtk_harness;
 
 use common::{
     FixTraceEpoch, Largest, POSITION_BOUND, RTK_FIX_RUNS, RTK_FIXED_DEVIATION_BOUND,
-    RTK_KINEMATIC_DEVIATION_BOUND, RTK_RATIO_BOUND, assert_pos_values, conf_entries,
-    parse_fix_trace_extract, parse_pos_lines, parse_stat, print_largest, read_rtk_run_file,
-    satellite_of_c_number,
+    RTK_KINEMATIC_DEVIATION_BOUND, RTK_RATIO_BOUND, STAT_BIAS_VARIANCE_BOUND, assert_pos_values,
+    conf_entries, parse_fix_trace_extract, parse_pos_lines, parse_stat, print_largest,
+    read_rtk_run_file, satellite_of_c_number,
 };
 use rtk_harness::{
     FieldLargest, WHOLE_C_TEXT_RULE, ambiguity_options, assert_status_views, check_whole_c_text,
@@ -488,7 +488,7 @@ fn check_status_file(name: &str, epochs_wanted: usize, wanted: [usize; 3]) {
             &solution,
             c,
             &mut largest,
-            true,
+            Some(STAT_BIAS_VARIANCE_BOUND),
         );
         for view in rtk.satellites().iter().filter(|view| view.spp_valid) {
             for status in &view.frequencies {
