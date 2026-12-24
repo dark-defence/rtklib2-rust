@@ -160,3 +160,98 @@ pub(crate) fn processed_state(
         SppState::NoSolution | SppState::Solution => by_age(newest, now),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn after(base: Instant, ms: u64) -> Instant {
+        base + Duration::from_millis(ms)
+    }
+
+    // The lines of the table of states, the first that fits wins.
+    #[test]
+    fn s1_the_state_of_the_position_of_the_receiver() {
+        let base = Instant::now();
+        let text = |connected, no_fix, point, ms| {
+            raw_state(connected, no_fix, point, after(base, ms)).text()
+        };
+        let point = Some((base, false));
+        let station = Some((base, true));
+        assert_eq!(text(false, true, station, 0), "not connected");
+        assert_eq!(text(true, true, None, 0), "no fix");
+        assert_eq!(text(true, true, point, 60_000), "no fix");
+        assert_eq!(text(true, false, None, 0), "waiting");
+        assert_eq!(text(true, false, point, 2_900), "live");
+        assert_eq!(text(true, false, point, 3_100), "no data for 3 s");
+        assert_eq!(text(true, false, point, 119_000), "no data for 119 s");
+        assert_eq!(text(true, false, point, 120_000), "no data for 2 min");
+        assert_eq!(text(true, false, point, 3_600_000), "no data for 60 min");
+        assert_eq!(text(true, false, station, 2_900), "base point");
+        assert_eq!(text(true, false, station, 3_100), "no data for 3 s");
+    }
+
+    #[test]
+    fn s1_the_state_of_the_position_of_rtklib2() {
+        use SppState::{NoSolution, NotStarted, Off, Solution, Stopped};
+        let base = Instant::now();
+        let text = |solution, solved, fresh, connected, point, ms| {
+            let calculation = Calculation {
+                solution,
+                solved,
+                fresh,
+            };
+            processed_state(calculation, connected, point, after(base, ms)).text()
+        };
+        let point = Some(base);
+        assert_eq!(text(Off, true, true, false, point, 0), "off");
+        assert_eq!(text(Stopped, true, true, false, point, 0), "stopped");
+        assert_eq!(
+            text(NotStarted, false, false, false, point, 0),
+            "not connected"
+        );
+        assert_eq!(text(NotStarted, false, false, true, None, 0), "waiting");
+        let waits = SppState::WaitsForMeasurements;
+        assert_eq!(text(waits, false, false, true, None, 0), "waiting");
+        let waits = SppState::WaitsForOrbits;
+        assert_eq!(text(waits, false, true, true, None, 0), "waiting");
+        assert_eq!(text(NoSolution, false, true, true, None, 0), "waiting");
+        assert_eq!(
+            text(NoSolution, true, true, true, point, 60_000),
+            "no solution"
+        );
+        assert_eq!(
+            text(NoSolution, true, false, true, point, 3_100),
+            "no data for 3 s"
+        );
+        assert_eq!(text(Solution, true, true, true, None, 0), "waiting");
+        assert_eq!(text(Solution, true, true, true, point, 2_900), "live");
+        assert_eq!(
+            text(Solution, true, false, true, point, 3_100),
+            "no data for 3 s"
+        );
+        assert_eq!(
+            text(Solution, true, false, true, point, 119_000),
+            "no data for 119 s"
+        );
+        assert_eq!(
+            text(Solution, true, false, true, point, 120_000),
+            "no data for 2 min"
+        );
+        assert_eq!(
+            text(Solution, true, false, true, point, 3_600_000),
+            "no data for 60 min"
+        );
+    }
+
+    #[test]
+    fn a_name_takes_the_state_when_the_position_is_not_live() {
+        let after = |state: PositionState, name| state.after_name(name);
+        assert_eq!(after(PositionState::Live, "Receiver"), "Receiver");
+        assert_eq!(after(PositionState::NoFix, "Receiver"), "Receiver, no fix");
+        let base = PositionState::BasePoint;
+        assert_eq!(after(base, "Receiver"), "Receiver, base point");
+        assert_eq!(after(base, "Receiver, base point"), "Receiver, base point");
+        assert!(base.is_current() && !PositionState::NoFix.is_current());
+    }
+}
