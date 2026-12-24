@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Color32, Pos2, Rect, Shape, pos2, vec2};
-use rtklib2_core::coord::geodetic_to_ecef;
+use rtklib2_core::coord::{EcefPosition, ecef_to_geodetic, geodetic_to_ecef};
 use rtklib2_core::ephemeris::Navigation;
 use rtklib2_core::sat::System;
 use rtklib2_formats::ubx::Message;
@@ -1287,10 +1287,15 @@ fn x7_the_pointer_tells_signal_and_direction() {
 
 /// A click at `at`, long after the click before.
 fn single_click(app: &mut App, at: Pos2) {
+    single_click_in(app, WIDE, at);
+}
+
+/// [`single_click`] in a window of `size`.
+fn single_click_in(app: &mut App, size: egui::Vec2, at: Pos2) {
     for _ in 0..30 {
-        one(app, WIDE, Vec::new());
+        one(app, size, Vec::new());
     }
-    click_at(app, WIDE, at);
+    click_at(app, size, at);
 }
 
 fn button_at(at: Pos2, pressed: bool) -> egui::Event {
@@ -1368,4 +1373,139 @@ fn x8_a_click_chooses_and_a_second_one_ends_it() {
     app.satellites.shown = false;
     single_click(&mut app, beside);
     assert!(chosen(&app), "x8 box off");
+}
+
+/// Chooses the satellite of this name by a click on its mark, and draws the card.
+fn choose(app: &mut App, name: &str) -> String {
+    let at = mark_of(app, name);
+    single_click(app, at);
+    let shapes = drawn(app, WIDE);
+    words(&shapes)
+}
+
+/// The value beside `name` on the card: the next text of the same line.
+fn value_of(app: &mut App, name: &str) -> Option<String> {
+    let shapes = drawn(app, WIDE);
+    let all = texts(&shapes);
+    let (_, row) = all.iter().find(|(text, _)| text == name)?;
+    let beside = all
+        .iter()
+        .filter(|(_, r)| r.left() > row.right() && (r.center().y - row.center().y).abs() < 4.0);
+    let first = beside.min_by(|a, b| a.1.left().total_cmp(&b.1.left()));
+    first.map(|(text, _)| text.clone())
+}
+
+/// The number of kilometres of a text of the card.
+fn kilometres(text: &str) -> f64 {
+    let number = text.trim_start_matches("about ").trim_end_matches(" km");
+    number.parse().expect("kilometres")
+}
+
+#[test]
+fn x9_the_card_tells_direction_height_and_distance() {
+    let mut app = bench(true);
+    press(&mut app, WIDE, "Satellites");
+    let text = choose(&mut app, "G05");
+    assert!(text.contains("G05, GPS"), "x9 {text}");
+    let (azimuth, elevation) = c_angles()[&key_of("G05")];
+    let value = |app: &mut App, name| value_of(app, name).expect("x9 row");
+    let deg = |angle: f64| format!("{} deg", angle.round());
+    assert_eq!(value(&mut app, "Elevation"), deg(elevation), "x9");
+    assert_eq!(value(&mut app, "Azimuth"), deg(azimuth), "x9");
+    let rs = traced("00:07:30")[&key_of("G05")].rs;
+    let apart = distance(rs, receiver()) / 1000.0;
+    let far = kilometres(&value(&mut app, "Distance"));
+    assert!((far - apart).abs() < 10.0, "x9 {far} {apart}");
+    let height = ecef_to_geodetic(&EcefPosition::from_raw(rs)).height_m() / 1000.0;
+    let high = kilometres(&value(&mut app, "Height"));
+    assert!((high - height).abs() < 10.0, "x9 {high} {height}");
+    assert_eq!(value(&mut app, "Position from"), "broadcast orbit", "x9");
+    assert_eq!(value(&mut app, "Used by receiver"), "yes", "x9");
+    assert!(text.contains(PATH_NOTE), "x9 {text}");
+    press(&mut app, WIDE, "paths, 1 hour");
+    let shapes = drawn(&mut app, WIDE);
+    assert!(!words(&shapes).contains(PATH_NOTE), "x9 paths off");
+}
+
+const PATH_NOTE: &str = "Line behind: past hour. Dots: next hour.";
+const ANGLES_NOTE: &str = "No orbit data: direction from the receiver, mean distance, no path.";
+
+#[test]
+fn x10_the_card_follows_what_is_known() {
+    let mut app = bench(false);
+    press(&mut app, WIDE, "Satellites");
+    let text = choose(&mut app, "G05");
+    assert!(text.contains(ANGLES_NOTE), "x10 {text}");
+    for name in ["Height", "Distance"] {
+        let value = value_of(&mut app, name).expect("x10 row");
+        assert!(value.starts_with("about "), "x10 {name} {value}");
+    }
+    let from = value_of(&mut app, "Position from");
+    assert_eq!(from.as_deref(), Some("receiver angles"), "x10");
+    // Lost: no card, and the choice stays for the time it comes back.
+    let without: Vec<SatelliteKey> = stored_keys()
+        .into_iter()
+        .filter(|&key| key != key_of("G05"))
+        .collect();
+    let lost = Event::Message(Decoded::NavSat(nav_sat(&without)), Instant::now());
+    app.entry_mut().model.apply(lost);
+    let shapes = drawn(&mut app, WIDE);
+    assert!(!words(&shapes).contains("Position from"), "x10 lost");
+    assert!(app.satellites.chosen.holds(key_of("G05")), "x10 kept");
+    feed(&mut app, &stored_keys(), Instant::now());
+    let shapes = drawn(&mut app, WIDE);
+    assert!(words(&shapes).contains("Position from"), "x10 back");
+
+    // Without angles, with an orbit; without a receiver position.
+    let mut app = App::offline();
+    app.view = View::Map;
+    feed(&mut app, &stored_keys(), Instant::now());
+    feed_records(&mut app, day_records());
+    let mut blind = nav_sat(&stored_keys());
+    for info in &mut blind.satellites {
+        (info.azimuth_deg, info.elevation_deg) = (None, None);
+    }
+    let message = Event::Message(Decoded::NavSat(blind), Instant::now());
+    app.entry_mut().model.apply(message);
+    press(&mut app, WIDE, "Satellites");
+    choose(&mut app, "G05");
+    for name in ["Elevation", "Azimuth"] {
+        let value = value_of(&mut app, name);
+        assert_eq!(value.as_deref(), Some("unknown"), "x10 {name}");
+    }
+    assert_eq!(value_of(&mut app, "Distance"), None, "x10 no receiver");
+    assert!(value_of(&mut app, "Height").is_some(), "x10 height");
+}
+
+#[test]
+fn x13_the_card_stands_whole_in_the_window() {
+    for theme in [egui::Theme::Dark, egui::Theme::Light] {
+        for size in [WIDE, LOW] {
+            let mut app = bench(true);
+            app.ctx.set_theme(theme);
+            app.ctx.enable_accesskit();
+            press(&mut app, size, "Satellites");
+            app.satellites.chosen.set(key_of("G05"));
+            let shapes = drawn(&mut app, size);
+            let text = words(&shapes);
+            for clash in ["Double use of", "First use of", "Second use of"] {
+                assert!(!text.contains(clash), "x13 {size:?}");
+            }
+            let map = app.map.rect().expect("a map");
+            let all = texts(&shapes);
+            let ends = [PATH_NOTE, "Signal", "broadcast orbit"].map(|part| {
+                let found = all.iter().find(|(t, _)| t == part);
+                found.unwrap_or_else(|| panic!("x13 {part}")).1
+            });
+            for rect in ends {
+                assert!(map.contains_rect(rect), "x13 {size:?} {rect:?} {map:?}");
+            }
+            // A click on the card is not a click on the map beside all satellites.
+            let at = ends[1].center();
+            single_click_in(&mut app, size, at);
+            assert!(app.satellites.chosen.holds(key_of("G05")), "x13 click");
+            assert!(!app.entry().has_session(), "x13");
+            assert!(app.entry_mut().model.take_outbox().is_empty(), "x13");
+        }
+    }
 }
