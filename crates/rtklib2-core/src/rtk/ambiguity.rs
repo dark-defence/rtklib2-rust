@@ -43,6 +43,8 @@ const RATIO_CAP: f64 = 999.9;
 const SMALLEST_RATIO_THRESHOLD: f64 = 1.0;
 /// RTKLIB-EX default of the variance of one held integer (cycles^2).
 const DEFAULT_HOLD_VARIANCE: f64 = 0.1;
+/// RTKLIB-EX default of the part of a fraction that a hold moves into a channel bias.
+const DEFAULT_HOLD_GAIN: f64 = 0.01;
 /// RTKLIB-EX default of the least number of pairs of a hold.
 const DEFAULT_MIN_HOLD_PAIRS: u32 = 5;
 /// RTKLIB-EX default of the elevation below which a satellite is not held (rad).
@@ -222,6 +224,14 @@ pub enum GlonassAmbiguity {
     /// type mostly have.
     #[default]
     On,
+    /// GLONASS satellites are searched after a first hold, for a rover and a base receiver
+    /// of different types.
+    ///
+    /// Until the engine has held integers once, the search leaves GLONASS and, with GLONASS
+    /// in [`RtkOptions::systems`](super::RtkOptions::systems), SBAS satellites out. So
+    /// without [`AmbiguityMode::FixAndHold`] GLONASS never takes part. When a search with
+    /// them fails its ratio test, one more search without them follows.
+    FixAndHold,
 }
 
 /// The options of the integer ambiguity resolution. The defaults are those of `rnx2rtkp`,
@@ -277,6 +287,10 @@ pub struct AmbiguityOptions {
     /// ambiguities come to the integers. Not below 0. RTKLIB-EX option `pos2-varholdamb`,
     /// default 0.1.
     pub hold_variance: f64,
+    /// The part of the fraction of a bias that each hold moves into the channel bias of a
+    /// GLONASS or SBAS satellite, with [`GlonassAmbiguity::FixAndHold`] (no unit). Not below
+    /// 0. RTKLIB-EX option `pos2-gainholdamb`, default 0.01.
+    pub hold_gain: f64,
     /// Least number of pairs of a hold. It counts pairs of one reference and one other
     /// satellite on one frequency, not satellites. With fewer pairs the filter does not
     /// change and [`RtkEvent::TooFewToHold`](super::RtkEvent::TooFewToHold) is given.
@@ -302,6 +316,7 @@ impl Default for AmbiguityOptions {
             min_drop_pairs: DEFAULT_MIN_DROP_PAIRS,
             min_fixed_epochs: DEFAULT_MIN_FIXED_EPOCHS,
             hold_variance: DEFAULT_HOLD_VARIANCE,
+            hold_gain: DEFAULT_HOLD_GAIN,
             min_hold_pairs: DEFAULT_MIN_HOLD_PAIRS,
             hold_elevation_mask: DEFAULT_HOLD_ELEVATION_MASK,
         }
@@ -440,8 +455,11 @@ pub(super) fn resolve(search: &mut Search) -> Resolution {
         search.state.pair_count = 0;
         return Resolution::default();
     }
-    let glonass =
-        options.systems.contains(&System::Glonass) && ambiguity.glonass != GlonassAmbiguity::Off;
+    // in the mode that learns the channel biases, GLONASS waits for the first hold
+    let learns = ambiguity.glonass == GlonassAmbiguity::FixAndHold;
+    let glonass = options.systems.contains(&System::Glonass)
+        && ambiguity.glonass != GlonassAmbiguity::Off
+        && (!learns || search.state.held);
     let sbas = if options.systems.contains(&System::Glonass) {
         glonass
     } else {
@@ -453,6 +471,14 @@ pub(super) fn resolve(search: &mut Search) -> Resolution {
     let first = resolution.ratio.unwrap_or(0.0);
     if ambiguity.filter_new_satellites && much_worse(search, first) && delay_new(search) {
         resolution = attempt(search, systems);
+    }
+    // a failed search with GLONASS: one more without GLONASS and SBAS
+    if glonass && learns && resolution.ratio.unwrap_or(0.0) < last_threshold(search) {
+        let without = Systems {
+            glonass: false,
+            sbas: false,
+        };
+        resolution = attempt(search, without);
     }
     let last = resolution.ratio.unwrap_or(0.0);
     if let Some((satellite, locks)) = left_out {

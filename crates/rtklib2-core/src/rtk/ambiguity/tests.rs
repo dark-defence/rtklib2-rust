@@ -174,6 +174,62 @@ fn an_sbas_satellite_follows_the_glonass_switch() {
     }
 }
 
+fn glonass(prn: u8) -> Satellite {
+    Satellite::new(System::Glonass, prn).unwrap()
+}
+
+/// Two GPS, two GLONASS and one SBAS satellite of all three systems, the GLONASS mode
+/// fix-and-hold; `gps2` is the bias (cycles) of the second GPS satellite, `hold` says
+/// whether the engine has held integers.
+fn learning_parts(gps2: f64, hold: bool) -> Parts {
+    let sbas = Satellite::new(System::Sbas, 129).unwrap();
+    let systems = [System::Gps, System::Glonass, System::Sbas];
+    let biases = [
+        (gps(1), 10.0),
+        (gps(2), gps2),
+        (sbas, 5.0),
+        (glonass(1), 4.0),
+        (glonass(2), 1.0),
+    ];
+    let mut parts = Parts::new(&systems, &biases);
+    parts.options.ambiguity.glonass = GlonassAmbiguity::FixAndHold;
+    parts.state.held = hold;
+    parts
+}
+
+/// Before the first hold neither GLONASS nor SBAS takes part, so there is one search of the
+/// GPS pair. After it both take part.
+#[test]
+fn glonass_waits_for_the_first_hold() {
+    let sbas = Satellite::new(System::Sbas, 129).unwrap();
+    for (hold, others) in [
+        (false, vec![gps(2)]),
+        (true, vec![gps(2), sbas, glonass(2)]),
+    ] {
+        // near integers, not on them: a best squared norm of 0 would give the ratio 0
+        let mut parts = learning_parts(6.999, hold);
+        parts.resolve();
+        assert_eq!(parts.attempts.len(), 1, "{hold}");
+        assert_eq!(parts.others(), others, "{hold}");
+    }
+}
+
+/// A search with GLONASS that fails its ratio test is followed by one without GLONASS and
+/// without SBAS. The bias of the second GPS satellite is half a cycle from an integer, so
+/// both searches fail.
+#[test]
+fn a_failed_search_with_glonass_is_repeated_without_it() {
+    let mut parts = learning_parts(7.5, true);
+    parts.resolve();
+    let pairs: Vec<Vec<Satellite>> = parts
+        .attempts
+        .iter()
+        .map(|attempt| attempt.pairs.iter().map(|pair| pair.satellite).collect())
+        .collect();
+    let sbas = Satellite::new(System::Sbas, 129).unwrap();
+    assert_eq!(pairs, [vec![gps(2), sbas, glonass(2)], vec![gps(2)]]);
+}
+
 /// The ratio of a solution is at most 999.9.
 #[test]
 fn the_ratio_is_at_most_999_9() {

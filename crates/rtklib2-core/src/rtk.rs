@@ -1173,6 +1173,7 @@ impl RtkOptions {
             self.receiver_error, self.ambiguity.ratio_threshold,
             self.ambiguity.ratio_threshold_min, self.ambiguity.ratio_threshold_max,
             self.ambiguity.hold_variance,
+            self.ambiguity.hold_gain,
         ];
         non_negative.extend(self.error_ratio);
         non_negative.extend(self.slip_threshold_gf);
