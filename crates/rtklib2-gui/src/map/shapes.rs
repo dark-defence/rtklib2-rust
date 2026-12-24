@@ -751,6 +751,12 @@ fn sort_out<'a>(
 
 /// The egui shapes of the sets of `wanted`, the first set lowest. All edge lines lie
 /// under all lines, so lines that cross stay clean.
+///
+/// The cost of the view and what it draws are bounded: a shape that can not be seen is
+/// skipped, one under 3 points is a small dot, there are at most 20,000 points of lines,
+/// 20,000 trapezoids and outline points of areas, 20,000 dots of each sort and 200
+/// names, and the fills share a [`Budget`]. [`Drawing::missing`] counts what does not
+/// fit.
 pub(crate) fn draw<'a>(
     projection: &Projection,
     wanted: &[Wanted<'a>],
