@@ -15,10 +15,10 @@ mod rtk_harness;
 
 use common::{
     DEVIATION_BOUND, FixTraceEpoch, Largest, POSITION_BOUND, PosLine, RTK_DEFAULT_RUN,
-    RTK_DYNAMICS_RUN, RTK_FIX_RUNS, RTK_RATIO_BOUND, STAT_CHANNEL_BIAS_BOUND, STAT_VARIANCE_BOUND,
-    assert_pos_values, conf_entries, conf_value, parse_fix_trace_extract, parse_pos_lines,
-    parse_stat, print_largest, read_original_run_file, read_rtk_run_file, satellite_of_c_number,
-    soundness_counts, vector_errors,
+    RTK_DYNAMICS_RUN, RTK_FIX_RUNS, RTK_MOVE_RUN, RTK_RATIO_BOUND, STAT_CHANNEL_BIAS_BOUND,
+    STAT_VARIANCE_BOUND, assert_pos_values, conf_entries, conf_value, parse_fix_trace_extract,
+    parse_pos_lines, parse_stat, print_largest, read_original_run_file, read_rtk_run_file,
+    satellite_of_c_number, soundness_counts, vector_errors,
 };
 mod status_text;
 use status_text::expected_status;
@@ -61,8 +61,15 @@ fn check_lines(
         .collect();
     assert_eq!(lines.len(), lines_wanted, "{name}");
     assert_eq!(solutions.len(), lines_wanted, "{name}");
+    check_values(name, &solutions, &lines, fixed_wanted);
+    check_whole_c_text(name, &solutions);
+}
+
+/// Each solution against its line: week, time, Q, ns, age, ratio, position and deviations
+/// within their bounds, and `fixed_wanted` fixed epochs.
+fn check_values(name: &str, solutions: &[&Solution], lines: &[PosLine], fixed_wanted: usize) {
     let (mut fixed, mut largest, mut largest_ratio) = (0, Largest::default(), 0.0_f64);
-    for (index, (solution, line)) in solutions.iter().zip(&lines).enumerate() {
+    for (index, (solution, line)) in solutions.iter().zip(lines).enumerate() {
         let is_fixed = solution.status == SolutionStatus::Fix;
         fixed += usize::from(is_fixed);
         assert_pos_values(
@@ -91,7 +98,6 @@ fn check_lines(
     print_largest(&largest);
     println!("{name}: largest ratio difference {largest_ratio:.3}");
     assert_eq!(fixed, fixed_wanted, "{name}: fixed epochs");
-    check_whole_c_text(name, &solutions);
 }
 
 /// Every search, verdict and event of each epoch of the run `name` against the trace of the C
@@ -347,6 +353,107 @@ fn multi_ar_kin_agrees_with_the_stored_c_run() {
 fn the_default_options_give_the_lines_of_the_stored_c_run() {
     let run = read_rtk_run(RTK_DEFAULT_RUN);
     check_lines(RTK_DEFAULT_RUN, &run, RtkOptions::default(), 120, 116);
+}
+
+/// What the integer search does in a run: fixed epochs, searches, searches with too few
+/// pairs, delayed, left out, given back, failed ratio tests, search errors, holds and holds
+/// with too few pairs.
+#[derive(Debug, Default, PartialEq)]
+struct SearchCounts {
+    lines: usize,
+    fixed: usize,
+    searches: usize,
+    too_few_pairs: usize,
+    delayed: usize,
+    excluded: usize,
+    restored: usize,
+    failed: usize,
+    errors: usize,
+    holds: usize,
+    too_few_to_hold: usize,
+}
+
+/// The counts of the whole run of the moving receiver: the trace of the C program on the same
+/// files.
+const MOVE_COUNTS: SearchCounts = SearchCounts {
+    lines: 300,
+    fixed: 89,
+    searches: 527,
+    too_few_pairs: 2,
+    delayed: 181,
+    excluded: 195,
+    restored: 189,
+    failed: 428,
+    errors: 8,
+    holds: 70,
+    too_few_to_hold: 0,
+};
+
+/// The counts of the first epochs of the same run, for a build with debug assertions, where
+/// the whole run takes too long.
+const MOVE_DEBUG_COUNTS: SearchCounts = SearchCounts {
+    lines: 45,
+    fixed: 4,
+    searches: 41,
+    too_few_pairs: 0,
+    delayed: 2,
+    excluded: 34,
+    restored: 33,
+    failed: 37,
+    errors: 0,
+    holds: 0,
+    too_few_to_hold: 0,
+};
+
+/// A moving receiver, one epoch each second, with the default options: the lines of the C
+/// program and its counts of searches and holds. The option file of the run holds the default
+/// values. No true track is known, so the run says nothing about accuracy.
+#[test]
+fn the_default_options_give_the_lines_of_the_c_program_on_a_moving_receiver() {
+    let run = read_rtk_run(RTK_MOVE_RUN);
+    assert_eq!(pair_options(&run), RtkOptions::default(), "option file");
+    let wanted = if cfg!(debug_assertions) {
+        MOVE_DEBUG_COUNTS
+    } else {
+        MOVE_COUNTS
+    };
+    let mut lines = parse_pos_lines(&read_rtk_run_file(RTK_MOVE_RUN, ".pos"));
+    assert_eq!(
+        (lines.len(), run.rover.len()),
+        (MOVE_COUNTS.lines, MOVE_COUNTS.lines)
+    );
+    lines.truncate(wanted.lines);
+    let mut rtk = Rtk::new(RtkOptions::default()).expect("valid options");
+    let (mut counts, mut solutions) = (SearchCounts::default(), Vec::new());
+    for (index, epoch) in run.rover.iter().take(wanted.lines).enumerate() {
+        let solution = rtk.solve(epoch, &run.engine_base(index), &run.base_position, &run.nav);
+        solutions.push(solution.unwrap_or_else(|error| panic!("epoch {index}: {error}")));
+        for attempt in rtk.ambiguity_attempts() {
+            counts.searches += 1;
+            counts.too_few_pairs += usize::from(attempt.outcome == AmbiguityOutcome::TooFewPairs);
+        }
+        for event in rtk.events() {
+            match event {
+                RtkEvent::AmbiguityDelayed { .. } => counts.delayed += 1,
+                RtkEvent::AmbiguityExcluded { .. } => counts.excluded += 1,
+                RtkEvent::AmbiguityRestored { .. } => counts.restored += 1,
+                RtkEvent::AmbiguityValidationFailed { .. } => counts.failed += 1,
+                RtkEvent::AmbiguitySearchFailed { .. } => counts.errors += 1,
+                RtkEvent::AmbiguitiesHeld { .. } => counts.holds += 1,
+                RtkEvent::TooFewToHold { .. } => counts.too_few_to_hold += 1,
+                _ => {}
+            }
+        }
+    }
+    let solutions: Vec<&Solution> = solutions.iter().collect();
+    let is_fixed = |s: &&&Solution| s.status == SolutionStatus::Fix;
+    counts.lines = solutions.len();
+    counts.fixed = solutions.iter().filter(is_fixed).count();
+    assert_eq!(counts, wanted);
+    check_values(RTK_MOVE_RUN, &solutions, &lines, wanted.fixed);
+    if !cfg!(debug_assertions) {
+        check_whole_c_text(RTK_MOVE_RUN, &solutions);
+    }
 }
 
 /// The default options of the integer search are those of the option file of the run
