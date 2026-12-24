@@ -983,6 +983,71 @@ fn a_drag_moves_time_and_leaves_the_values_to_the_data() {
     assert_same_values(seen, wanted);
 }
 
+// The right button would draw a box to zoom into, on the axis of values too.
+#[test]
+fn a_drag_with_the_right_button_changes_nothing() {
+    let files = opened(&["rtk_gps_age"]);
+    let shown = plotted(&files);
+    let ctx = egui::Context::default();
+    let mut view = PlotsView::default();
+    frame(&ctx, &mut view, &shown, true, SCREEN, Vec::new());
+    frame(&ctx, &mut view, &shown, true, SCREEN, Vec::new());
+    let kept = view.kept.as_ref().expect("lines");
+    let drawings = kept.files.iter().map(|drawings| &drawings[0]);
+    let wanted = y_range(drawings, kept.key.range).expect("points");
+    let button = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Secondary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    let to = ON_A_PLOT + egui::vec2(150.0, 50.0);
+    for events in [
+        vec![egui::Event::PointerMoved(ON_A_PLOT)],
+        vec![button(ON_A_PLOT, true)],
+        // The box starts where the pointer is when egui takes the press for a drag.
+        vec![egui::Event::PointerMoved(
+            ON_A_PLOT + egui::vec2(20.0, 10.0),
+        )],
+        vec![egui::Event::PointerMoved(to)],
+        vec![button(to, false)],
+    ] {
+        frame(&ctx, &mut view, &shown, true, SCREEN, events);
+    }
+    // The frame of the release.
+    assert_same_values(view.y_seen[0], wanted);
+    assert_eq!(view.range, None);
+    frame(&ctx, &mut view, &shown, true, SCREEN, Vec::new());
+    assert_same_values(view.y_seen[0], wanted);
+    assert_eq!(view.range, None);
+}
+
+// A double click shows the whole time again, and its frame has the values of the data.
+#[test]
+fn a_double_click_keeps_the_values_of_the_data() {
+    let files = opened(&["rtk_gps_age"]);
+    let shown = plotted(&files);
+    let ctx = egui::Context::default();
+    let mut view = PlotsView::default();
+    frame(&ctx, &mut view, &shown, true, SCREEN, Vec::new());
+    drag(&ctx, &mut view, &shown, ON_A_PLOT, egui::vec2(80.0, 0.0));
+    frame(&ctx, &mut view, &shown, true, SCREEN, Vec::new());
+    assert!(view.range.is_some());
+    let kept = view.kept.as_ref().expect("lines");
+    let drawings = kept.files.iter().map(|drawings| &drawings[0]);
+    let wanted = y_range(drawings, kept.key.range).expect("points");
+    let click = |pressed| egui::Event::PointerButton {
+        pos: ON_A_PLOT,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    let twice = vec![click(true), click(false), click(true), click(false)];
+    frame(&ctx, &mut view, &shown, true, SCREEN, twice);
+    assert_same_values(view.y_seen[0], wanted);
+    assert_eq!(view.range, None);
+}
+
 // The first file of the list lies on top, as on the map: it is drawn last.
 #[test]
 fn the_first_file_is_drawn_over_the_others() {

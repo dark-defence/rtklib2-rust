@@ -66,6 +66,7 @@ pub(super) fn show<'a>(
         .allow_drag([true, false])
         .allow_axis_zoom_drag([true, false])
         .allow_scroll(false)
+        .allow_boxed_zoom(false)
         .show_x(false)
         .show_y(false)
         .label_formatter(|_| None)
