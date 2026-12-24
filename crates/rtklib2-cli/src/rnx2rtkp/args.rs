@@ -5,7 +5,55 @@
 //! is opened here. The known differences have their text in the module
 //! documentation of `rnx2rtkp/mod.rs`.
 
-use crate::options::{OptionError, value};
+use rtklib2_formats::options::OptionSet;
+
+use crate::options::{OptionError, number, value};
+
+/// The options that set a key of the option file to their value.
+const VALUE_OPTIONS: [(&str, &str); 4] = [
+    ("-p", "pos1-posmode"),
+    ("-m", "pos1-elmask"),
+    ("-v", "pos2-arthres"),
+    ("-d", "out-timendec"),
+];
+
+/// The options with no value: the key that they set and its word.
+const FLAG_OPTIONS: [(&str, &str, &str); 10] = [
+    ("-b", "pos1-soltype", "backward"),
+    ("-c", "pos1-soltype", "combined"),
+    ("-i", "pos2-armode", "instantaneous"),
+    ("-h", "pos2-armode", "fix-and-hold"),
+    ("-e", "out-solformat", "xyz"),
+    ("-a", "out-solformat", "enu"),
+    ("-n", "out-solformat", "nmea"),
+    ("-g", "out-degform", "dms"),
+    ("-t", "out-timeform", "hms"),
+    ("-u", "out-timesys", "utc"),
+];
+
+/// The values of `pos1-navsys` that the letters of `-sys` add.
+const SYSTEM_LETTERS: [(&str, i32); 6] = [
+    ("G", 1),
+    ("R", 4),
+    ("E", 8),
+    ("J", 16),
+    ("C", 32),
+    ("I", 64),
+];
+
+/// The frequency counts that `-f` takes.
+const FREQUENCIES: std::ops::RangeInclusive<u8> = 1..=4;
+
+/// The keys that the command sets without `-k`: the mode is the kinematic one of
+/// the option file, the base position is the mean of its single point solutions,
+/// GLONASS ambiguities are fixed, the time is week and seconds and the systems are
+/// GPS, GLONASS, Galileo and BeiDou (RTKLIB-EX values).
+const START_KEYS: [(&str, &str); 4] = [
+    ("ant2-postype", "single"),
+    ("pos2-gloarmode", "on"),
+    ("out-timeform", "tow"),
+    ("pos1-navsys", "45"),
+];
 
 /// Help text of the command.
 pub(crate) const HELP_TEXT: &str = "
@@ -71,10 +119,62 @@ pub(crate) enum Command {
 pub(crate) struct Config {
     /// The option files of `-k`, in order.
     pub(crate) option_files: Vec<String>,
+    /// The keys of the option file that the other options set, with their text, in
+    /// order.
+    pub(crate) changes: Vec<(&'static str, String)>,
+    /// The field separator of `-s`, as typed.
+    pub(crate) separator: Option<String>,
     /// The output file of `-o`; `None` for standard output.
     pub(crate) output: Option<String>,
     /// The input files, in order.
     pub(crate) inputs: Vec<String>,
+}
+
+/// The options of a run without `-k`, before any option of the command line.
+pub(crate) fn start_set() -> Result<OptionSet, OptionError> {
+    let mut set = OptionSet::default();
+    for (key, text) in START_KEYS {
+        set.set(key, text)
+            .map_err(|error| OptionError(error.to_string()))?;
+    }
+    Ok(set)
+}
+
+impl Config {
+    /// Adds the key and text that the option `name` with the value `typed` asks
+    /// for. A set of start values judges the text, so that a bad value is found
+    /// before a file is opened.
+    fn change(
+        &mut self,
+        name: &str,
+        key: &'static str,
+        text: &str,
+        typed: &str,
+    ) -> Result<(), OptionError> {
+        start_set()?.set(key, text).map_err(|error| {
+            let reason = match error {
+                rtklib2_formats::Error::OptionFile { key, reason } => {
+                    format!("option {key}: {reason}")
+                }
+                other => other.to_string(),
+            };
+            OptionError(format!("value of {name} is not usable: {typed} ({reason})"))
+        })?;
+        self.changes.push((key, text.to_owned()));
+        Ok(())
+    }
+}
+
+/// The value of `pos1-navsys` for the letters of `-sys`, split at commas.
+fn systems(text: &str) -> Result<i32, OptionError> {
+    text.split(',').try_fold(0, |sum, letter| {
+        match SYSTEM_LETTERS.iter().find(|(known, _)| *known == letter) {
+            Some((_, system)) => Ok(sum | system),
+            None => Err(OptionError(format!(
+                "value of -sys is not a list of systems (G,R,E,J,C,I): {text}"
+            ))),
+        }
+    })
 }
 
 /// Reads the arguments after the command name, in order.
@@ -86,7 +186,33 @@ pub(crate) fn parse(args: &[String]) -> Result<Command, OptionError> {
     let mut index = 0;
     while index < args.len() {
         let name = args[index].as_str();
+        if let Some((_, key, word)) = FLAG_OPTIONS.iter().find(|(flag, ..)| *flag == name) {
+            config.change(name, key, word, word)?;
+            index += 1;
+            continue;
+        }
+        if let Some((_, key)) = VALUE_OPTIONS.iter().find(|(option, _)| *option == name) {
+            let text = value(args, &mut index)?;
+            config.change(name, key, text, text)?;
+            index += 1;
+            continue;
+        }
         match name {
+            "-sys" => {
+                let text = value(args, &mut index)?;
+                let sum = systems(text)?.to_string();
+                config.change(name, "pos1-navsys", &sum, text)?;
+            }
+            "-f" => {
+                let text = value(args, &mut index)?;
+                let count: u8 = number(name, text)?;
+                if !FREQUENCIES.contains(&count) {
+                    return Err(OptionError(format!("value of -f is out of range: {text}")));
+                }
+                // The key takes the number of the word of its list.
+                config.change(name, "pos1-frequency", &count.to_string(), text)?;
+            }
+            "-s" => config.separator = Some(value(args, &mut index)?.to_owned()),
             "-?" | "--help" => return Ok(Command::Help),
             "--version" => return Ok(Command::Version),
             "-k" => config
