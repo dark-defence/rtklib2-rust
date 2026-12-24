@@ -315,8 +315,9 @@ The expected text of the RTK tests is the output of RTKLIB-EX at the named commi
 the runs where the covariance form of the filter changes that output (known difference
 KD-RK18), it is the output of RTKLIB-EX with this one function changed; the patch is in
 `testdata/reference/stable/`, and the output of the unchanged program stays beside it.
-With the changed function, the C text of Linux ARM64 differs from the macOS text in 13
-of 4333 solution lines; with the unchanged one, in 1538. See
+In one trial run on Linux ARM64 (GCC), with 38 of the option files, the C text of the
+changed function differed from the macOS text in 13 of 4333 solution lines; with the
+unchanged one, in 1538. The output of that run is not stored. See
 `testdata/reference/commands.txt`.
 
 Historical runs on 2026-12-07 support the reading that the last bits of the system math

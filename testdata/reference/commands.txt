@@ -11218,7 +11218,8 @@ longitude in degrees.
 Both programs were built and run on Linux ARM64 (gcc 13.3.0, glibc 2.39) with 38 option files of
 rtk_*.conf, 4333 solution lines. The text of the unchanged program differs from its macOS text
 in 1538 lines (29 files), the text of the changed program in 13 lines (9 files). The files of
-the post-processing runs of the changed program were not made on Linux.
+the post-processing runs of the changed program were not made on Linux. One run; its output is
+not stored and it was not repeated with the files of this section.
 
 (h) Size and SHA-256
 306d1df12a34931c0c356de1a9e7d785fb7f8983598143542fb65e6b87170c70    2438 stable/filter_update.patch
