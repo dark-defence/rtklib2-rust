@@ -6,14 +6,17 @@
 use std::time::Instant;
 
 use eframe::egui;
+use rtklib2_formats::ubx::nav_sat::NavSat;
 
 use crate::app::{DeviceOptions, OUTPUTS_STAY_TEXT};
 use crate::layers::{LayerAction, LayerList, ListState};
 use crate::live_spp::SppModel;
 use crate::map::ground::{self, Base, Ground};
 use crate::map::source::{NAMES, ROADS};
+use crate::message::Latest;
 use crate::open::Files;
 use crate::panels::connection::{Action, ConnectionPanel, ConnectionView, FIELD_WIDTH};
+use crate::panels::satellites::{self, SatelliteView};
 use crate::track::TrackStore;
 
 /// The parts of the program that the left panel shows or changes.
@@ -36,6 +39,10 @@ pub(crate) struct LeftPanel<'a> {
     pub(crate) calculating: bool,
     /// What is known about the live solution.
     pub(crate) spp: &'a SppModel,
+    /// The layer of the satellites.
+    pub(crate) satellites: &'a mut SatelliteView,
+    /// The satellites of the receiver.
+    pub(crate) sat: Option<&'a Latest<NavSat>>,
     /// The choice of the ground map.
     pub(crate) ground: &'a mut Ground,
     /// The time of this frame.
@@ -63,6 +70,8 @@ pub(crate) fn show(ui: &mut egui::Ui, input: LeftPanel<'_>) -> Asked {
         listed,
         calculating,
         spp,
+        satellites,
+        sat,
         ground,
         now,
     } = input;
@@ -90,20 +99,20 @@ pub(crate) fn show(ui: &mut egui::Ui, input: LeftPanel<'_>) -> Asked {
             )
             .on_hover_text(format!("Used when a recording starts. {OUTPUTS_STAY_TEXT}"));
             ui.separator();
+            let state = ListState {
+                connected: view.connected,
+                listed,
+                calculating,
+                spp,
+            };
+            let layer = layers.show(ui, tracks, files, state, now);
+            // The row is there when the rows of the receiver are.
+            if listed || view.connected || !tracks.tracks().is_empty() {
+                satellites::row(ui, satellites, sat, now);
+            }
             Asked {
                 connection: action,
-                layer: layers.show(
-                    ui,
-                    tracks,
-                    files,
-                    ListState {
-                        connected: view.connected,
-                        listed,
-                        calculating,
-                        spp,
-                    },
-                    now,
-                ),
+                layer,
             }
         })
         .inner

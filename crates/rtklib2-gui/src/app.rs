@@ -30,6 +30,7 @@ use crate::panels::left::{self, Asked, LeftPanel};
 use crate::panels::map::{GroundMap, MapView, Tracks};
 use crate::panels::plots::PlotsView;
 use crate::panels::rtklib2::SwitchChange;
+use crate::panels::satellites::SatelliteView;
 use crate::panels::{device, fix, messages, rtklib2, signals, sky, start};
 #[cfg(test)]
 use crate::receivers::Receiver;
@@ -216,6 +217,8 @@ pub(crate) struct App {
     ground: Ground,
     /// The view Map: its camera stays across connections.
     map: MapView,
+    /// The layer of the satellites of the view Map.
+    satellites: SatelliteView,
     /// The pictures of the map service. Those used last are kept, in memory only.
     pictures: Pictures,
     /// Every receiver: its data, its connection and its calculation.
@@ -243,6 +246,7 @@ impl App {
             dialog_wish: false,
             ground: Ground::default(),
             map: MapView::default(),
+            satellites: SatelliteView::default(),
             pictures,
             receivers: Receivers::new(),
         }
@@ -414,6 +418,8 @@ impl App {
                         listed: receiver.has_session() || model.has_ended(),
                         calculating: receiver.spp_switch.is_on(),
                         spp: &model.spp,
+                        satellites: &mut self.satellites,
+                        sat: model.live.sat.as_ref(),
                         ground: &mut self.ground,
                         now,
                     },
