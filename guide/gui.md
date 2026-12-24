@@ -144,6 +144,25 @@ goes to its track. The menu of a row goes to the track while it is shown, copies
 latitude and longitude of its newest point to the clipboard, changes its colour and mark,
 and moves it up or down. The first track lies on top.
 
+The line over the two rows says **Receiver** and, at the right, where the position that the
+receiver reports stands. A position is in one of these states; when several fit, the first
+one counts:
+
+| State | Means |
+| --- | --- |
+| **off** | the calculation of rtklib2 is off |
+| **not connected** | no port is open |
+| **stopped** | the calculation has stopped; the view **rtklib2** says why |
+| **no fix** | the receiver says that it has no fix |
+| **no solution** | the newest epoch of rtklib2 has no solution |
+| **waiting** | no position since **Connect** |
+| **no data for 12 s** | the newest position is older than 3 seconds; from two minutes on in whole minutes |
+| **base point** | the receiver is in base mode, see below |
+| **live** | new positions come |
+
+The row **Processed** says its own state in place of its distance when it is not **live**
+and differs from the line over the rows.
+
 When the row **Raw** says **base point**, the receiver is in base mode. It holds a fixed
 point, which was entered or found by its own survey, and computes only the time. The mark
 stands still because this position is not measured. The row then shows no distance. The view
@@ -227,12 +246,23 @@ Close to the ground there may be no closer picture. A grid in metres then takes 
 place, as it does for the built-in map below a width of about 100 km. The scale bar is
 true in the middle of the view.
 
+The receiver and each file is a thing on the map with a name: **Receiver**, or the name of
+the file. The newest position of the receiver carries the name, and its state in words when
+it is not **live**: **Receiver, no fix**. When the newest points of **Raw** and
+**Processed** are far apart on the screen, each has its own name, **Receiver, raw** and
+**Receiver, processed**. From far, where the tracks of a thing are too small to see, a ring
+with the name stands at its place. Things that are near each other share one ring, which
+lists up to four names, or three and **+ n more** for the rest. Names do not cover each
+other, the scale bar or the line of the sources. A name that has no room beside its point
+moves up or down, with a thin line to the point. When there is no room at all, the name is
+left out; the left panel still lists it.
+
 The tracks of the left panel lie on the map. When the view opens for the first time with a
 track, it goes there. **Show all** goes there again. Points that fall together on the
 screen share one mark, and a single far point always keeps its own. A line joins the points
 of a way. A track that stays in one place, or has very many points in view, gets no line.
 Very many marks are drawn as small squares. The newest point of a live track is larger, and
-it turns grey when no new point comes. All points are drawn on the ellipsoid, without their
+it turns grey when its position is not **live**. All points are drawn on the ellipsoid, without their
 height. Distances in the left panel use the full position. Move the pointer over the globe
 to read its latitude and longitude.
 
