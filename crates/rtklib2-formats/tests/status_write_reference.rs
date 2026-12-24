@@ -19,12 +19,14 @@ use std::collections::BTreeSet;
 use common::{read_original_run_file, read_reference_text, str1_epochs, str1_nav, testdata};
 use float_doppler::cast_dopplers;
 use rtk_harness::{pair_options, read_rtk_run};
+use rtklib2_core::atmos::Klobuchar;
+use rtklib2_core::ephemeris::Navigation;
 use rtklib2_core::obs::ObsEpoch;
 use rtklib2_core::rtk::Rtk;
 use rtklib2_core::sat::Satellite;
 use rtklib2_core::spp::{Spp, SppIonosphere, SppOptions, SppSatellite};
 use rtklib2_formats::options::read_options_file;
-use rtklib2_formats::rinex::read_obs_file;
+use rtklib2_formats::rinex::{read_nav_file, read_obs_file};
 use rtklib2_formats::status::{StatusLevel, StatusWriter};
 use status_text::{
     STATUS_FOLDER, VIEW_RUN_LINES, WHOLE_FILE_RUN, changed_lines, check_status_text, check_writers,
@@ -308,14 +310,18 @@ const OPTION_CHANGES: [OptionChange; 4] = [
 /// The results of both entries over `epochs` are equal, and the entries of the list fit the
 /// solution and the epoch. Returns the text of the results and the number of epochs with a
 /// record that RAIM left out. The text of a number holds every bit of it.
-fn compare_entries(name: &str, options: &SppOptions, epochs: &[ObsEpoch]) -> (String, usize) {
-    let nav = str1_nav();
+fn compare_entries(
+    name: &str,
+    options: &SppOptions,
+    epochs: &[ObsEpoch],
+    nav: &Navigation,
+) -> (String, usize) {
     let mut plain = Spp::new(options.clone());
     let mut with_list = Spp::new(options.clone());
     let (mut text, mut excluded) = (String::new(), 0);
     for (index, epoch) in epochs.iter().enumerate() {
-        let expected = plain.solve(epoch, &nav);
-        let detail = with_list.solve_with_satellites(epoch, &nav);
+        let expected = plain.solve(epoch, nav);
+        let detail = with_list.solve_with_satellites(epoch, nav);
         let result = detail
             .as_ref()
             .map(|(solution, _)| solution)
@@ -370,13 +376,39 @@ fn solve_with_satellites_gives_the_result_of_solve() {
         let mut options = single_options();
         change(&mut options);
         let epochs = if options.raim { &fault } else { &clean };
-        let (text, excluded) = compare_entries(name, &options, epochs);
+        let (text, excluded) = compare_entries(name, &options, epochs, &str1_nav());
         if name == "default" {
             default_text = text;
         } else {
             assert_ne!(text, default_text, "{name}: the option changes nothing");
         }
         assert_eq!(excluded > 0, options.raim, "{name}: {excluded} epochs");
+    }
+}
+
+/// The two solve entries take the same ionosphere values when the values of GPS and those
+/// of QZSS differ: with no values of QZSS, and with both sets. The values of GPS are the
+/// default ones of RTKLIB-EX, those of QZSS come from a stored navigation header.
+#[test]
+fn solve_with_satellites_takes_the_ionosphere_of_the_option() {
+    let epochs = str1_epochs();
+    let mut broadcast = single_options();
+    broadcast.ionosphere = SppIonosphere::Broadcast;
+    let mut quasi_zenith = single_options();
+    quasi_zenith.ionosphere = SppIonosphere::BroadcastQzss;
+    for with_qzss in [false, true] {
+        let mut nav = str1_nav();
+        nav.merge(Navigation::new(Vec::new(), Some(Klobuchar::DEFAULT)));
+        if with_qzss {
+            let header = testdata("rinex").join("brdc3050_header.12q");
+            nav.merge(read_nav_file(header).expect("stored header"));
+        }
+        assert_eq!(nav.qzss_klobuchar().is_some(), with_qzss);
+        assert_ne!(nav.klobuchar(), nav.qzss_klobuchar());
+        let name = format!("QZSS values: {with_qzss}");
+        let (gps_text, _) = compare_entries(&name, &broadcast, &epochs, &nav);
+        let (text, _) = compare_entries(&name, &quasi_zenith, &epochs, &nav);
+        assert_ne!(text, gps_text, "{name}: the option changes nothing");
     }
 }
 
