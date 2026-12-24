@@ -11033,8 +11033,11 @@ P - K H' P, with the gain K from a matrix inverse (src/rtkcmn.c, filter_, lines 
 With variances before the update that are far above those of the measurements, as with
 receiver dynamics and 30 s epochs, rounding removes the digits of the result: variances become
 zero or negative, a state leaves the filter and later positions jump. The files of this section
-are the output of the same program with this one function changed. All other code is the one of
-the reference commit. The files of the unchanged program (sections 13, 14, 38 and 42) stay as
+are the output of the same program with this one function changed. One line more is changed: with
+the GLONASS mode auto calibration the program divides the code rows of the first frequency by the
+channel step of the second frequency (src/rtkpos.c, ddres, line 1340); the changed program takes
+the step of the frequency of the row. Only the run multi_ar_auto reaches this line. All other
+code is the one of the reference commit. The files of the unchanged program (sections 13, 14, 38 and 42) stay as
 they are, as the base line.
 
 The changed function takes the gain from the factors L D L' of Q = R + H' P H (lower triangle,
@@ -11049,16 +11052,21 @@ the repository root; <ref2> and <bin> are new folders under reference/:
 
   git -C reference/RTKLIB-EX archive 62d4677ed8425a4e2748c6d390b500d1afb493fc | tar -x -C <ref2>
   patch -d <ref2> -p1 < testdata/reference/stable/filter_update.patch
+  patch -d <ref2> -p1 < testdata/reference/stable/channel_step.patch
+
+testdata/reference/stable/channel_step.patch holds the change of the one line of src/rtkpos.c
+(511 bytes, SHA-256 26d1c777686f55c7dfae2fc2cc52bfb4a02897d714c705e308f64ff244541365).
 
 Then the build command of section 2 with <ref2> as <ref>. SHA-256 of src/rtkcmn.c after the
-patch: 07dc715c1c31e8443b5f54d5c2f08bc3f59377a922bcba75c85eb5d20dd6251e. The program has
-918984 bytes; its own bytes depend on the folder of the sources.
+patch: 07dc715c1c31e8443b5f54d5c2f08bc3f59377a922bcba75c85eb5d20dd6251e, of src/rtkpos.c
+5e39b97e95be0751d45e6c791d3f87cbea740fd3ffd1dd71f5ea00c07aa349d7. The program with the first
+patch alone has 918984 bytes; its own bytes depend on the folder of the sources.
 
 (b) Commands
 
 Two shell scripts (sh), both with the working folder at the repository root. Their arguments
 are <bin>, the folder of the changed program, and <out>, a new empty folder. Run both into the
-same <out>: 72 files are left, the ones of stable/ without the patch. A script keeps a file
+same <out>: 72 files are left, the ones of stable/ without the patches. A script keeps a file
 only when it differs from the file of the unchanged program in testdata/reference/.
 
 The first script makes the files of the RTK runs (option files rtk_*.conf):
@@ -11144,7 +11152,7 @@ are not among the lines of the file of the unchanged program (the line of the sa
   gps_outage       115     0   115      0      52
   gps_ztd          115     0   115      0      34
   gps_ztdgrad      115     0   115      0      51
-  multi_ar_auto    120   118     2      0       4
+  multi_ar_auto    120   118     2      0       6
   multi_ar_cont    120   118     2      0       2
   multi_ar_dyn     120   118     2      0     119
   multi_ar_glo     120    97    23      0       5
@@ -11210,7 +11218,7 @@ longitude in degrees.
 
 (g) Another system
 
-Both programs were built and run on Linux ARM64 (gcc 13.3.0, glibc 2.39) with 38 option files of
+The unchanged program and the program with the first patch alone were built and run on Linux ARM64 (gcc 13.3.0, glibc 2.39) with 38 option files of
 rtk_*.conf, 4333 solution lines. The text of the unchanged program differs from its macOS text
 in 1538 lines (29 files), the text of the changed program in 13 lines (9 files). The files of
 the post-processing runs of the changed program were not made on Linux. One run; its output is
@@ -11218,6 +11226,7 @@ not stored and it was not repeated with the files of this section.
 
 (h) Size and SHA-256
 306d1df12a34931c0c356de1a9e7d785fb7f8983598143542fb65e6b87170c70    2438 stable/filter_update.patch
+26d1c777686f55c7dfae2fc2cc52bfb4a02897d714c705e308f64ff244541365     511 stable/channel_step.patch
 97740239dd8782069de5c8ce3079e064921e5e07be878b86d0234265e865c7bc   16730 stable/post_ant_pcv.pos
 7fd2b1fc5bb483a748a5c06f40ef96cb0ebf94bdfbdff308da3f2737d90f2a4e   15986 stable/post_back_fix.pos
 f701a4716ea5846efaabca5f15f8a2ad622083d8b7d8f807f965d0d45a177c4b   15986 stable/post_back_float.pos
@@ -11273,8 +11282,8 @@ ae36c7d2634548e4bd39b55b9234356ff2524528e0d4feac704ff259b2e565cc   12904 stable/
 930ff4e38d1e00c5da1d87ff98d94c9253bc01ed0b792c890d76c2c0a2707ab0   15986 stable/rtk_gps_outage.pos
 1f0351b9c6cdb7c3f4cc8bae24642b4e580facf442ec653ad7134d5445877bf1   15986 stable/rtk_gps_ztd.pos
 e6d594a24dc64dd351c18952ac7c641fbe69d7a4d01ef3ed2f698bded69155ac   15986 stable/rtk_gps_ztdgrad.pos
-975c7a7bf53a6fff0dbe26c6222638e6248885577404aad9143994d22d52abd7   16730 stable/rtk_multi_ar_auto.pos
-60cc02cc41f5efd4e5b3a783d02f778fec4de75d05774ee3f141b6e384e1ea45  370289 stable/rtk_multi_ar_auto_trace.txt
+a2dab21f3f576c70ca77ac3b8af170d17c2f716253b7eff9976fd855e09e0195   16730 stable/rtk_multi_ar_auto.pos
+0e02690f99e5666a0147974b6fb4fb77f756d907760ca5741f4a30904b3fc63b  370289 stable/rtk_multi_ar_auto_trace.txt
 23509c0723792e1279b1b9248686a8546edc8696b9d07d29d54d31cb4a8a2bdf   16730 stable/rtk_multi_ar_cont.pos
 c5ab165ca19e7006a4b9e5f1fe17a42030098d92c6f39bc91b74615e2c0da28a  383410 stable/rtk_multi_ar_cont_trace.txt
 9372c60d0ed9cff2672e013ffceef147344451321481fcf439efb0e4dae43164   16730 stable/rtk_multi_ar_dyn.pos
@@ -11357,7 +11366,7 @@ file. A run that is not listed has the same status file with both programs.
   gps_niter          1795      23    2309  75b56d50332bf40655a94082830b694d3f53cc247ab002682145eb87a9f148d5
   gps_static         1860       9     924  66302f4f7bc77d09d7e03cb41ce0bfa87b4e713b2bc36983d5e91cc29ae72d0f
   gps_ztdgrad        2025       1      87  c651c993103afd5718162d02b44834b144045d436fa8f765c8cc9a5ea337007e
-  multi_ar_auto      9064     129   12772  b3bbf209fed932e09a93fe639023a2b12e95aade203962fc44fe7a6d7f0189b5
+  multi_ar_auto      9064    3406  339767  81afe6c5387315bf5eda9903e4ab881852c6d01ce5170eb6599e01f0d0c7b29a
   multi_dop          8824      16    1573  a4047e52e5b05dc5f6b286d10d88fb3e5fd6a8dc391d80cc1df2927d3e5d1f37
   multi_kin          8824       1      98  192cf4b3ac4eb1930ff84094f4806603e4620a124da68e9681b8cd06d4b9f608
   multi_static       8824      61    6027  7e55bf3f982aa601cfdc73121c0ad15d5b69e49bce7b94f4b65a93d622af58f1
