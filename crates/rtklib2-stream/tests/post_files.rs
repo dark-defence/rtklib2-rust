@@ -1004,6 +1004,51 @@ fn assert_single_status(port: &str, c: &str) {
     }
 }
 
+/// The status file of a combined run holds the lines of both passes, forward first.
+#[test]
+fn a_combined_run_with_a_status_file_gives_both_files_of_c() {
+    at_root();
+    let temp = Temp::new("combined-status");
+    let name = temp.name("out.pos");
+    let path = testdata("reference").join("post_stat_comb.conf");
+    let (set, _) = read_options_file(path).expect("option file");
+    let (options, unsupported) = set.post_options();
+    assert_eq!(unsupported, []);
+    let base = set.base_position().expect("a base position");
+    let mut output = output();
+    output.status = Some(StatusLevel::Residual);
+    let report = run_to_files(
+        &files(&GPS),
+        &span(None, None, 300.0),
+        &BasePosition::Given(base),
+        &output,
+        &name,
+        &mut |_, _| Ok(options.clone()),
+        &mut |_| ControlFlow::Continue(()),
+    )
+    .expect("run");
+    let status_name = format!("{name}.stat");
+    assert_eq!(report.files, [name.clone(), status_name.clone()]);
+    let text = std::fs::read_to_string(&name).expect("output");
+    assert_file(
+        "stat_comb",
+        &text,
+        &read_stable_or_original_text("post_stat_comb.pos"),
+    );
+    assert_eq!(parse_pos_lines(&text).len(), 12);
+    let status = std::fs::read_to_string(&status_name).expect("status file");
+    let c = read_reference_text("post_stat_comb.pos.stat");
+    if WHOLE_C_TEXT_RULE {
+        assert_eq!(status, c);
+    } else {
+        assert_eq!(status_keys(&status), status_keys(&c));
+    }
+    let count = |kind: &str| status.lines().filter(|line| line.starts_with(kind)).count();
+    let counts = ["$POS", "$VELACC", "$CLK", "$SAT"].map(count);
+    assert_eq!(counts, [24, 24, 24, 304]);
+    assert_eq!(status.lines().count(), 376);
+}
+
 /// A single point run writes the status file of RTKLIB-EX.
 #[test]
 fn a_single_point_run_with_a_status_file_gives_both_files_of_c() {
