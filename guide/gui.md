@@ -6,8 +6,8 @@ branch `release/<version>` of the repository.
 Pages: [library](library.md), [convbin](convbin.md), [str2str](str2str.md),
 [limits and differences](differences.md), [fixed C defects](fixed-c-defects.md).
 
-`rtklib2-gui` is a desktop program for u-blox receivers and for solution files. It is a
-program, not part of the library, and it is not published on crates.io. It runs on Linux,
+`rtklib2-gui` is a desktop program for u-blox receivers, for solution files and for KML
+files. It is a program, not part of the library, and it is not published on crates.io. It runs on Linux,
 macOS and Windows. It needs desktop graphics, and access to a serial port when a receiver
 is used. On macOS it needs macOS 11 or newer.
 
@@ -139,10 +139,10 @@ The names live until the program ends.
 
 Several receivers at the same time were tested with made-up connections only.
 
-## Open solution files
+## Open files
 
-The program reads the solution files (`.pos`) that rtklib2 and RTKLIB write. There are
-three ways to open them, and several files can be open side by side:
+The program reads solution files (`.pos`) and KML files (`.kml`, `.kmz`). There are three
+ways to open them, and several files can be open side by side:
 
 - the button **Open files...**, on the first card, in the left panel and in the view
   **Plots**;
@@ -153,14 +153,37 @@ On Linux the button needs `xdg-desktop-portal` with a backend for your desktop, 
 `zenity`. When no file comes back from the dialog, a line below the button says so.
 
 The program does not change a file and does not send it anywhere. It shows the name of the
-file, not its folder. A file that cannot be read stays in the list with the reason, and
-**Remove** takes it away. Lines that cannot be read are counted and named; the other lines
-are used. A file of time marks that have no position says so. All open files together hold
-at most 4,000,000 points.
+file, not its folder. What a file holds says how it is read, not its name. A file that
+cannot be read stays in the list with the reason, and **Remove** takes it away. All open
+files together hold at most 4,000,000 points; each coordinate of a KML file counts as one.
+
+### Solution files
+
+The program reads the solution files that rtklib2 and RTKLIB write. Lines that cannot be
+read are counted and named; the other lines are used. A file of time marks that have no
+position says so.
 
 A file of east, north and up values from a base station has a place on the map only when
 the file names the base station; its plots work without it. A height above the geoid is
 used as if it were a height above the ellipsoid, and the row says so.
+
+### KML files
+
+A KML or KMZ file shows on the view **Map**. It has no plots. Shown are places, lines and
+areas, with the colours and line widths of the file, the names of places, folders, and
+tracks. In a KMZ file the first file that ends in `.kml` is read; further ones are counted.
+
+The program does not show heights (the map is flat), pictures of icons, descriptions, the
+names of lines and areas, and times of a `TimeSpan` or `TimeStamp`. It counts network
+links, overlays, models and other things that it leaves out, and names them below the
+file. It opens no address that a file names and loads nothing for it. A shape with bad
+coordinates is left out and counted. A track without usable times is shown as a line. A
+track with a long stop can be drawn as one line across it. Some letters of some scripts
+show as boxes, because the font of the program lacks them.
+
+A border of an area is straight in longitude and latitude, and a line is the shortest way
+between its points. A file may hold at most 64 MB of text, 1,000,000 coordinates and 64
+levels of elements.
 
 ## Plots
 
@@ -265,8 +288,15 @@ The left panel lists the two positions of each receiver under it, in the block
 **Receivers**, and the open files under **Layers**. A file row has a box that shows or
 hides the file on the map and in the view **Plots**, its mark and colour, the kinds of its
 solutions and a menu to change its look, to move it, to go to its track or to remove it. A
-double click on the row goes to its track. A file is added with the first mark and colour
-that no other row has, and after six rows grey.
+double click on the row goes to its track. A solution file is added with the first mark
+and colour that no other row has, and after six rows grey.
+
+A KML file has a box for the whole file and a menu to go to it, to move it or to remove it.
+Below stand rows with a box each: one for each folder, or for places, routes and areas when
+the file has one group, and one for each track. A row starts off when the file hides it.
+A double click on a row goes to its shapes while they are shown. A file shows at most 30
+rows of folders and 20 rows of tracks; one more row stands for the rest, with one box. The
+shapes have the colours of the file, and the colour of the program where it names none.
 
 - **Raw** is the position that the receiver reports (it needs both NAV-PVT and
   NAV-HPPOSLLH). These are not the raw measurements.
@@ -337,7 +367,8 @@ their oldest points at once, also those of a receiver that is not connected any 
 
 The views are **Map**, **Plots**, **Fix and sky**, **Signals**, **Dashboard**, **Device**,
 **Configuration**, **Messages** and **rtklib2**. After the cards of the start, **Connect**
-shows **Fix and sky**, and opening a file shows **Plots** unless **Map** is shown.
+shows **Fix and sky**, and opening a file shows **Plots** unless **Map** is shown. Opening
+a file whose name ends in `.kml` or `.kmz` shows **Map**.
 
 - **Fix and sky**, **Signals**, **Dashboard**, **Device** and **Messages** show what the
   receiver sends.
@@ -413,8 +444,15 @@ other, the scale bar or the line of the sources. A name that has no room beside 
 moves up or down, with a thin line to the point. When there is no room at all, the name is
 left out; the left panel still lists it.
 
+A KML file lies under the tracks: areas, then lines, then places. The first file of the
+list lies on top, and of places on one spot the upper one is shown. The name of a place
+stands right or left of its dot, and is left out when there is no room. A file that shows
+as a ring has no names of places; so a file with one place shows the name of the file.
+When a view holds more than the program draws, a line at the top says **Zoom in to see
+all lines and areas.**
+
 The tracks of the left panel lie on the map. When the view opens for the first time with a
-track, it goes there. **Show all** goes there again. Points that fall together on the
+track or a KML file, it goes there. **Show all** goes there again. Points that fall together on the
 screen share one mark, and a single far point always keeps its own. A line joins the points
 of a way. A track that stays in one place, or has very many points in view, gets no line.
 Very many marks are drawn as small squares. On a track of the receiver the newest point is
