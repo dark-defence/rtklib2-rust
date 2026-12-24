@@ -29,6 +29,7 @@ use rtklib2_formats::ubx::{Message, ReaderStats};
 use rtklib2_stream::session::SessionEvent;
 
 use rtklib2_core::consts::OMGE;
+use rtklib2_core::coord::{Geodetic, geodetic_to_ecef};
 use rtklib2_core::ephemeris::Navigation;
 
 use super::draw_tests::collect_text;
@@ -47,7 +48,7 @@ use crate::panels::satellites::receiver_position;
 use crate::satellites::tests::{day_records, ray_point};
 use crate::satellites::{SatelliteKey, entries, mean_radius};
 use crate::session::{StreamStats, TagIssuer};
-use crate::track::TrackStore;
+use crate::track::{SolutionKind, TrackPoint, TrackStore};
 
 /// The variable that names the folder of the pictures.
 const OUTPUT_VARIABLE: &str = "RTKLIB2_GUIDE_IMAGES";
@@ -1161,6 +1162,72 @@ fn picture_receiver_map() {
                     &format!("map-{name}-{size}-{theme_name}.png"),
                     &shot.image,
                 );
+            }
+        }
+    }
+}
+
+/// The numbers of receivers in the pictures of [`picture_several_receivers`].
+const RECEIVER_COUNTS: [usize; 3] = [2, 4, 8];
+
+/// A window with `count` receivers, the first one selected. The first is the one of
+/// [`window_for`]; of the others some are not connected, some wait and some have a
+/// position beside it.
+fn window_of_receivers(count: usize) -> App {
+    let mut app = window_for(View::Map);
+    app.ground.base = Base::World;
+    let first = app.entry().id();
+    for number in 1..count {
+        let id = app.receivers.add_selected();
+        if number % 3 == 0 {
+            continue;
+        }
+        let model = &mut app.entry_mut().model;
+        model.begin_connect(PORT, TagIssuer::default(), &[]);
+        model.apply(Event::Opened);
+        model.spp.start(picture_run());
+        if number % 3 == 1 {
+            let step = number as f64 * 2e-4;
+            let place = Geodetic::from_raw([
+                (LAT_DEG + step).to_radians(),
+                (LON_DEG + step).to_radians(),
+                0.0,
+            ]);
+            let place = geodetic_to_ecef(&place).into_array();
+            let point = TrackPoint::new(None, place, SolutionKind::Single);
+            model
+                .tracks
+                .push(TrackOrigin::Raw(id), point, Instant::now());
+        }
+    }
+    app.receivers.select(first);
+    app
+}
+
+// Pictures of the block of the receivers for a look at it; the guide does not show them.
+#[test]
+#[ignore = "draws pictures for the guide"]
+fn picture_several_receivers() {
+    let folder = std::env::var_os(OUTPUT_VARIABLE)
+        .map(PathBuf::from)
+        .expect("RTKLIB2_GUIDE_IMAGES names the output folder");
+    assert!(
+        folder.is_absolute(),
+        "a relative folder is inside the crate"
+    );
+    std::fs::create_dir_all(&folder).expect("make the folder");
+    let state = renderer();
+    for (theme, theme_name) in [(egui::Theme::Dark, "dark"), (egui::Theme::Light, "light")] {
+        for screen in [egui::vec2(1280.0, 800.0), egui::vec2(800.0, 500.0)] {
+            for count in RECEIVER_COUNTS {
+                for (view, view_name) in [(View::Map, "map"), (View::Receiver, "fix")] {
+                    let mut app = window_of_receivers(count);
+                    app.view = view;
+                    let shot = shoot(&state, &mut app, theme, screen, 1.0);
+                    let size = format!("{}x{}", screen.x, screen.y);
+                    let name = format!("receivers-{count}-{view_name}-{size}-{theme_name}.png");
+                    write(&folder, &name, &shot.image);
+                }
             }
         }
     }
