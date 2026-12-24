@@ -86,6 +86,15 @@ the right headers.
 3. Choose **Record** to save the bytes that the program receives. Choose **Stop
    recording** to close the file.
 
+The program proposes a file name with the date and time (UTC). With two receivers or
+more, the name of the receiver stands behind them, such as
+`ubx_20260101_120000_Rover.ubx`: letters and digits of ASCII, `-` and `_` of the name
+stay, and each other character becomes `_`. A name with nothing but `_` left gives the
+number of the receiver. A name that you typed stays as it is. The field shows the start
+of a long name.
+
+Closing the program ends all connections and closes their recordings.
+
 ## Several receivers
 
 The block **Receivers** at the top of the left panel lists the receivers. There is always
@@ -114,6 +123,16 @@ for all of them. The map shows each receiver with its own name and at most two t
 **Raw**, the position that the receiver reports, and **Processed**, the position that
 rtklib2 computes from its measurements. **Go to receiver** and **Follow** take the selected
 receiver. The order of the list is the order on the map: the first lies on top.
+
+With two receivers or more, the head of the view **Map** has **All receivers:** with the
+boxes **raw** and **processed**. They show or hide that position of every receiver that
+has its rows. A box with a line stands for some on and some off; a click on it or on an
+empty box turns all on, a click on a ticked box turns all off. Turning **processed** on
+also starts the calculation of rtklib2 of each connected receiver where it is off, as the
+box of its row does. Turning it off only hides. Open files are not touched.
+
+The rows calculate their distances one after another, so with many tracks a number can
+follow a moment later.
 
 The names live until the program ends.
 
@@ -308,7 +327,10 @@ minute. The row says what it waits for, and until then the map shows only **Raw*
 **Connect** starts new tracks of the receiver; open files stay. The tracks stay after a
 disconnect until the next **Connect**. Each new run of **rtklib2 SPP** starts a new track
 of rtklib2, and so does a change of the box **Weight by signal strength**. A track keeps
-the newest 1,000,000 points, almost 28 hours at 10 points a second.
+the newest 1,000,000 points, almost 28 hours at 10 points a second. All tracks of the
+receivers together keep at most 4,000,000 points: with more than four tracks each keeps
+an equal part, for example 250,000 with 16 tracks. When a track comes, the others lose
+their oldest points at once, also those of a receiver that is not connected any more.
 
 ## Views
 
