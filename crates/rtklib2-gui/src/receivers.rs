@@ -14,7 +14,9 @@ use crate::model::Model;
 use crate::panels::config::ConfigButton;
 use crate::position::{Names, RECEIVER_NAME};
 use crate::satellites::Satellites;
-use crate::session::{Command, DISCONNECTED_TEXT, Event, Request, SessionHandle, Tag};
+use crate::session::{
+    Command, DISCONNECTED_TEXT, EVENT_CHANNEL_SIZE, Event, Request, SessionHandle, Tag,
+};
 use crate::track::{LIVE_POINTS_ALL, live_limit};
 
 /// The number of an entry of the list. A counter gives it, so that it is never used
@@ -254,11 +256,12 @@ impl Receiver {
         self.queue_all(requests);
     }
 
-    /// The events that wait, and whether the thread has ended.
+    /// The events that wait, at most [`EVENT_CHANNEL_SIZE`] so that a fast
+    /// connection does not hold back the others, and whether the thread has ended.
     fn drain(&self) -> (Vec<Event>, bool) {
         let mut events = Vec::new();
         if let Some(session) = &self.session {
-            loop {
+            while events.len() < EVENT_CHANNEL_SIZE {
                 match session.try_recv() {
                     Ok(event) => events.push(event),
                     Err(TryRecvError::Empty) => break,
@@ -308,14 +311,24 @@ impl Receiver {
         }
     }
 
-    /// Takes what the connection has to give. True when the window must be painted
-    /// again without input.
-    pub(crate) fn poll(&mut self, options: DeviceOptions, now: Instant) -> bool {
+    /// Takes what the connection has to give.
+    pub(crate) fn poll(&mut self, options: DeviceOptions, now: Instant) -> Polled {
         let (events, thread_gone) = self.drain();
+        let more = events.len() == EVENT_CHANNEL_SIZE;
         self.take(events, thread_gone, options, now);
-        wants_idle_repaint(self.session.is_some(), &self.model.live, now)
-            || self.model.spp.any_fresh(now)
+        let idle = wants_idle_repaint(self.session.is_some(), &self.model.live, now)
+            || self.model.spp.any_fresh(now);
+        Polled { idle, more }
     }
+}
+
+/// What one look at the connections leaves to do.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Polled {
+    /// The window must be painted again after a while without input.
+    pub(crate) idle: bool,
+    /// Events still wait, so the window must be painted again at once.
+    pub(crate) more: bool,
 }
 
 /// What the map takes of the selected receiver besides its tracks.
@@ -511,13 +524,15 @@ impl Receivers {
         }
     }
 
-    /// Takes what each connection has to give. True when the window must be painted
-    /// again without input for one of them.
-    pub(crate) fn poll(&mut self, options: DeviceOptions, now: Instant) -> bool {
+    /// Takes what each connection has to give.
+    pub(crate) fn poll(&mut self, options: DeviceOptions, now: Instant) -> Polled {
         let polled = self.list.iter_mut().map(|one| one.poll(options, now));
-        let again = polled.fold(false, |any, this| any | this);
+        let all = polled.fold(Polled::default(), |all, one| Polled {
+            idle: all.idle | one.idle,
+            more: all.more | one.more,
+        });
         self.share_points();
-        again
+        all
     }
 
     /// Gives every live track its share of [`Receivers::points_all`].
@@ -831,6 +846,33 @@ mod tests {
 
     // A value of one receiver that is not stale asks for the next frame; the others are
     // polled all the same.
+    // 3,000 events wait in A and one in B: A gives 1,024 in each of two frames and the
+    // rest in the third, and B is taken in the first one.
+    #[test]
+    fn one_frame_takes_at_most_one_channel_of_events_of_each_receiver() {
+        let now = Instant::now();
+        let (mut receivers, a, b) = two();
+        let _ends = [(a, 3_000), (b, 1)].map(|(id, count)| {
+            let (session, commands, events) = SessionHandle::fed_with(4_000);
+            let receiver = entry(&mut receivers, id);
+            receiver.set_session(session);
+            receiver
+                .model
+                .begin_connect("/dev/x", TagIssuer::default(), &[]);
+            for _ in 0..count {
+                let event = Event::Message(ver_decoded(), now);
+                events.send(event).expect("room");
+            }
+            (commands, events)
+        });
+        for (taken, more) in [(1_024, true), (2_048, true), (3_000, false)] {
+            let polled = receivers.poll(DeviceOptions::default(), now);
+            assert_eq!(messages(&receivers, a), taken);
+            assert_eq!(messages(&receivers, b), 1);
+            assert_eq!(polled.more, more, "{taken}");
+        }
+    }
+
     #[test]
     fn a_fresh_value_of_any_receiver_asks_for_a_new_frame() {
         let now = Instant::now();
@@ -841,11 +883,14 @@ mod tests {
             let message = Event::Message(Decoded::from_frame(&dop), now);
             entry(&mut receivers, ids[fresh]).model.apply(message);
             drop(connect(entry(&mut receivers, ids[1 - fresh])).1);
-            assert!(receivers.poll(DeviceOptions::default(), now), "{fresh}");
+            assert!(
+                receivers.poll(DeviceOptions::default(), now).idle,
+                "{fresh}"
+            );
             let other = entry(&mut receivers, ids[1 - fresh]);
             assert!(other.model.has_ended(), "{fresh}");
         }
-        assert!(!Receivers::new().poll(DeviceOptions::default(), now));
+        assert!(!Receivers::new().poll(DeviceOptions::default(), now).idle);
     }
 
     // Sixteen tracks of 8 receivers share a small number of points in place of

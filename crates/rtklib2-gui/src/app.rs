@@ -382,7 +382,10 @@ impl App {
 impl eframe::App for App {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         let now = self.now();
-        if self.receivers.poll(self.options, now) {
+        let polled = self.receivers.poll(self.options, now);
+        if polled.more {
+            ctx.request_repaint();
+        } else if polled.idle {
             ctx.request_repaint_after(IDLE_REPAINT);
         }
         self.poll_files(ctx);

@@ -1080,8 +1080,14 @@ impl SessionHandle {
     /// reads events until the channel is closed.
     #[cfg(test)]
     pub(crate) fn fed() -> (SessionHandle, Receiver<Command>, SyncSender<Event>) {
+        SessionHandle::fed_with(EVENT_CHANNEL_SIZE)
+    }
+
+    /// [`SessionHandle::fed`] with room for `slots` events.
+    #[cfg(test)]
+    pub(crate) fn fed_with(slots: usize) -> (SessionHandle, Receiver<Command>, SyncSender<Event>) {
         let (commands, command_receiver) = mpsc::channel();
-        let (sender, events) = mpsc::sync_channel(EVENT_CHANNEL_SIZE);
+        let (sender, events) = mpsc::sync_channel(slots);
         let handle = SessionHandle {
             commands,
             events,
