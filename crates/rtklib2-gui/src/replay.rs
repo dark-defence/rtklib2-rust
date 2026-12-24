@@ -25,6 +25,9 @@ use crate::recording_clock::{RecordingClock, Step};
 use crate::session::{Event, StreamStats};
 use crate::solution_file;
 
+#[cfg(test)]
+mod tests;
+
 /// The fewest bytes of the file between two kept states (start value, `untested`).
 const SPACING_LEAST: u64 = 256 * 1024;
 

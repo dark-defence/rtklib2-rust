@@ -109,7 +109,7 @@ fn pass(test: &str, bytes: &[u8]) -> Result<Pass, Unread> {
 }
 
 /// The same bytes through a connection, in reads of 512 bytes, into a model.
-fn live(bytes: &[u8]) -> Box<Model> {
+pub(crate) fn live(bytes: &[u8]) -> Box<Model> {
     let reads: VecDeque<Vec<u8>> = bytes.chunks(512).map(<[u8]>::to_vec).collect();
     let steps = reads.len();
     let (event_sender, events) = mpsc::sync_channel(4096);
@@ -131,9 +131,9 @@ fn live(bytes: &[u8]) -> Box<Model> {
     model
 }
 
-type Points = Vec<(Option<Time>, [u64; 3], crate::track::SolutionKind)>;
+pub(crate) type Points = Vec<(Option<Time>, [u64; 3], crate::track::SolutionKind)>;
 
-fn points(model: &Model, origin: TrackOrigin) -> Points {
+pub(crate) fn points(model: &Model, origin: TrackOrigin) -> Points {
     let track = model.tracks.tracks().iter().find(|t| t.origin() == origin);
     let points = track.into_iter().flat_map(|track| track.points());
     points.map(point_of).collect()
@@ -144,7 +144,7 @@ fn point_of(point: &TrackPoint) -> (Option<Time>, [u64; 3], crate::track::Soluti
 }
 
 /// What the plots over time take, without the instants.
-fn history(model: &Model) -> String {
+pub(crate) fn history(model: &Model) -> String {
     let history = &model.history;
     let view = Instant::now() + Duration::from_secs(1);
     let view = model.view_time(view);
@@ -156,7 +156,7 @@ fn history(model: &Model) -> String {
 }
 
 /// The places of the GPS satellites at five times, from the records of the model.
-fn places(model: &Model, start: Time) -> String {
+pub(crate) fn places(model: &Model, start: Time) -> String {
     let mut all = String::new();
     for minutes in 0..5 {
         for sv_id in 1..=32 {
