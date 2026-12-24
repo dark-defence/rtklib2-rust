@@ -205,7 +205,7 @@ fn span_text(made: &Made) -> String {
 /// (`O=242 N=22`) and u5 (`S=482`).
 #[test]
 fn version_304_equals_the_stored_files() {
-    let (folder, plan) = with_log("m1", Choices::default());
+    let (folder, plan) = with_log("version-304", Choices::default());
     let made = made(&plan);
     assert_files_304(&folder);
     assert_eq!(
@@ -233,7 +233,7 @@ fn version_304_equals_the_stored_files() {
 /// (`O=242 N=18 H=4 S=482`).
 #[test]
 fn version_211_equals_the_stored_files() {
-    let (folder, plan) = with_log("m2", version(Version::V211));
+    let (folder, plan) = with_log("version-211", version(Version::V211));
     let made = made(&plan);
     assert_obs(&folder, "ubx_20080526_211.obs");
     assert_nav(&folder, "ubx_20080526.nav", "ubx_20080526_211.nav");
@@ -307,7 +307,7 @@ fn options_follow_the_choices() {
                 strength,
                 ..version(chosen)
             };
-            let (folder, plan) = with_log("m3", choices);
+            let (folder, plan) = with_log("options", choices);
             made(&plan);
             let header = folder.text("ubx_20080526.obs");
             let header = header.split("END OF HEADER").next().expect("a header");
@@ -341,7 +341,7 @@ fn assert_old_files(folder: &Temp, names: &[String]) {
 /// A run that ends well replaces the old files.
 #[test]
 fn a_done_run_replaces_the_old_files() {
-    let (folder, plan) = with_old_files("m4-done");
+    let (folder, plan) = with_old_files("done");
     assert_eq!(plan.replaced(), 3);
     let names = folder.names();
     let made = made(&plan);
@@ -354,7 +354,7 @@ fn a_done_run_replaces_the_old_files() {
 #[test]
 fn a_cancelled_run_changes_nothing() {
     let len = log_bytes().len() as u64;
-    let (folder, plan) = with_old_files("m4-cancel");
+    let (folder, plan) = with_old_files("cancel");
     let names = folder.names();
 
     let progress = Progress::default();
@@ -387,7 +387,7 @@ fn a_cancelled_run_changes_nothing() {
 /// An error of the reader in each pass, also as a panic.
 #[test]
 fn a_failed_read_changes_nothing() {
-    let (folder, plan) = with_old_files("m4-read");
+    let (folder, plan) = with_old_files("read");
     let names = folder.names();
     for pass in 0..3 {
         let hook: Hook = Rc::new(move |now, _| {
@@ -421,7 +421,7 @@ fn a_failed_read_changes_nothing() {
 /// allow, so the files cannot be made.
 #[test]
 fn a_part_name_that_is_too_long_leaves_no_file() {
-    let folder = Temp::new("m4-long");
+    let folder = Temp::new("long");
     // `<stem>.obs.part-<id>` has 255 bytes, `<stem>.gnav.part-<id>` one more.
     let digits = std::process::id().to_string().len();
     let stem = "a".repeat(255 - ".obs.part-".len() - digits);
@@ -435,7 +435,7 @@ fn a_part_name_that_is_too_long_leaves_no_file() {
 /// The guard alone removes each part file that is there.
 #[test]
 fn the_guard_removes_its_files() {
-    let folder = Temp::new("m4-guard");
+    let folder = Temp::new("guard");
     let mut paths: [String; 9] = Default::default();
     for (path, name) in paths.iter_mut().zip(["a", "b", "c"]) {
         folder.file(name).to_str().expect("text").clone_into(path);
@@ -450,7 +450,7 @@ fn the_guard_removes_its_files() {
 /// A file of a final name that is made after the plan stays.
 #[test]
 fn a_file_that_appears_meanwhile_stays() {
-    let (folder, plan) = with_log("m5", Choices::default());
+    let (folder, plan) = with_log("appeared", Choices::default());
     folder.put("ubx_20080526.sbs", OLD);
     assert_eq!(
         message(run(&plan, &Progress::default())),
@@ -463,7 +463,7 @@ fn a_file_that_appears_meanwhile_stays() {
 /// A folder has the second final name.
 #[test]
 fn a_failed_rename_names_what_is_new_already() {
-    let folder = Temp::new("m6");
+    let folder = Temp::new("rename");
     let path = folder.put(LOG, log_bytes());
     fs::create_dir(folder.file("ubx_20080526.nav")).expect("folder");
     let plan = planned(&path, Choices::default());
@@ -482,7 +482,7 @@ fn a_failed_rename_names_what_is_new_already() {
 /// the log again, so a run that read them would give other counts.
 #[test]
 fn a_recording_that_grows_gives_the_files_of_its_size_at_the_start() {
-    let (folder, plan) = with_log("m7", Choices::default());
+    let (folder, plan) = with_log("grows", Choices::default());
     let path = folder.file(LOG);
     let grown = Cell::new(false);
     let result = run_with(&plan, &Progress::default(), &|source| {
@@ -507,7 +507,7 @@ fn no_file_gets_the_name_of_the_recording() {
         ("log.OBS", "log.obs_"),
         ("log.obs", "log.obs_"),
     ] {
-        let folder = Temp::new("m8");
+        let folder = Temp::new("names");
         let path = folder.put(recording, log_bytes());
         let plan = planned(&path, Choices::default());
         let first = plan.files().next().expect("a file");
@@ -523,7 +523,7 @@ fn no_file_gets_the_name_of_the_recording() {
 #[cfg(unix)]
 #[test]
 fn a_star_in_the_name() {
-    let folder = Temp::new("m8-star");
+    let folder = Temp::new("star");
     let path = folder.put("a*b.ubx", log_bytes());
     let plan = planned(&path, Choices::default());
     let names: Vec<_> = plan.files().map(|(_, name, _)| name.to_owned()).collect();
@@ -558,7 +558,7 @@ fn without_measurements(log: &[u8]) -> Vec<u8> {
 /// A made-up recording with no measurement makes no file.
 #[test]
 fn no_measurement_no_file() {
-    let folder = Temp::new("m9");
+    let folder = Temp::new("navigation-only");
     let bytes = without_measurements(&log_bytes());
     assert!(!bytes.is_empty());
     let plan = planned(&folder.put(LOG, bytes), Choices::default());
@@ -572,7 +572,7 @@ fn no_measurement_no_file() {
 /// An old file whose new run has no record stays, and its row says so.
 #[test]
 fn an_old_file_with_no_new_data_stays() {
-    let folder = Temp::new("m10");
+    let folder = Temp::new("old-stays");
     let path = folder.put(LOG, log_bytes());
     folder.put("ubx_20080526.gnav", OLD);
     let plan = planned(&path, version(Version::V211));
@@ -585,7 +585,7 @@ fn an_old_file_with_no_new_data_stays() {
 #[test]
 fn progress_rises_to_three_times_the_size() {
     let len = log_bytes().len() as u64;
-    let (_folder, plan) = with_log("m11", Choices::default());
+    let (_folder, plan) = with_log("progress", Choices::default());
     let progress = Rc::new(Progress::default());
     let watched = Rc::clone(&progress);
     let seen = Rc::new(RefCell::new(Vec::new()));
@@ -611,7 +611,7 @@ fn progress_rises_to_three_times_the_size() {
 #[test]
 fn no_folder_in_a_text() {
     const SECRET: &str = "secret_folder";
-    let folder = Temp::new("m12");
+    let folder = Temp::new("folder");
     let inside = folder.file(SECRET);
     fs::create_dir(&inside).expect("folder");
     let path = inside.join(LOG);
@@ -686,7 +686,7 @@ fn no_folder_in_a_text() {
 /// when it goes on.
 #[test]
 fn stop_returns_and_the_part_files_go() {
-    let (folder, plan) = with_log("m13", Choices::default());
+    let (folder, plan) = with_log("stop", Choices::default());
     let (reading, held) = channel::<()>();
     let (go, wait) = channel::<()>();
     let mut job = Job::start(
@@ -764,7 +764,7 @@ fn the_paths_of_a_plan_are_absolute() {
 /// A file that has a part name is not ours.
 #[test]
 fn a_file_with_a_part_name_stays() {
-    let (folder, plan) = with_log("m16", Choices::default());
+    let (folder, plan) = with_log("part-name", Choices::default());
     let id = std::process::id();
     let mine = format!("ubx_20080526.obs.part-{id}");
     folder.put(&mine, OLD);
