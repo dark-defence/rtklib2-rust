@@ -623,6 +623,15 @@ impl Drop for Recorded {
     }
 }
 
+#[test]
+fn the_card_of_files_names_recordings() {
+    let mut app = App::offline();
+    let text = all_text(&mut app);
+    for part in [".ubx", "recording of a u-blox receiver: make RINEX files"] {
+        assert!(text.contains(part), "{part}: {text}");
+    }
+}
+
 // A recording alone leaves the view as it is. Its row has its size and the button of
 // the window, and it is not counted as an open file.
 #[test]
