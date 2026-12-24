@@ -90,28 +90,34 @@ pub(super) fn show<'a>(
     if lowest {
         plot = plot.x_axis_label(time_title(axis));
     }
-    let response = plot.show(ui, move |plot_ui| {
-        match y {
-            Some(y) => plot_ui
-                .set_plot_bounds(PlotBounds::from_min_max([range[0], y[0]], [range[1], y[1]])),
-            None => plot_ui.set_plot_bounds_x(range[0]..=range[1]),
-        }
-        zoom_with_wheel(plot_ui);
-        let pointer = plot_ui
-            .pointer_coordinate()
-            .filter(|_| plot_ui.response().contains_pointer())
-            .map(|at| at.x);
-        draw(plot_ui);
-        if let Some(at) = cursor {
-            let color = plot_ui
-                .ctx()
-                .style_of(plot_ui.ctx().theme())
-                .visuals
-                .weak_text_color();
-            plot_ui.vline(VLine::new("", at).color(color).width(1.0));
-        }
-        pointer
+    // A place of its own in the tree of ids: else the id of the plot changes when the
+    // text of the cursor appears below the plots, and the first drag is lost.
+    let own = egui::UiBuilder::new().scope_id(egui::Id::unique(spec.id));
+    let scope = ui.scope_builder(own, |ui| {
+        plot.show(ui, move |plot_ui| {
+            match y {
+                Some(y) => plot_ui
+                    .set_plot_bounds(PlotBounds::from_min_max([range[0], y[0]], [range[1], y[1]])),
+                None => plot_ui.set_plot_bounds_x(range[0]..=range[1]),
+            }
+            zoom_with_wheel(plot_ui);
+            let pointer = plot_ui
+                .pointer_coordinate()
+                .filter(|_| plot_ui.response().contains_pointer())
+                .map(|at| at.x);
+            draw(plot_ui);
+            if let Some(at) = cursor {
+                let color = plot_ui
+                    .ctx()
+                    .style_of(plot_ui.ctx().theme())
+                    .visuals
+                    .weak_text_color();
+                plot_ui.vline(VLine::new("", at).color(color).width(1.0));
+            }
+            pointer
+        })
     });
+    let response = scope.inner;
     let bounds = response.transform.bounds();
     let seen = [bounds.min()[0], bounds.max()[0]];
     let tolerance = SAME_RANGE * (range[1] - range[0]);
