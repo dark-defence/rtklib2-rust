@@ -691,3 +691,78 @@ pub(crate) const FACTORY_MENU: (&str, &str) = (
     "Back to factory settings...",
     "Deletes the kept settings. Asks what to delete.",
 );
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+
+    use super::*;
+
+    /// The keys of the library that the view shows, typed by their groups: every key
+    /// but those of the base point, of its survey and of the correction messages.
+    fn shown_keys() -> Vec<KeyId> {
+        keys::ALL
+            .iter()
+            .filter(|key| {
+                let base = key.name.starts_with("CFG-TMODE-") && key.name != "CFG-TMODE-MODE";
+                !base && !key.name.starts_with("CFG-MSGOUT-RTCM")
+            })
+            .map(|key| key.id)
+            .collect()
+    }
+
+    #[test]
+    fn every_key_of_the_screen_has_one_entry_with_all_texts() {
+        let keys = shown_keys();
+        assert_eq!(keys.len(), ENTRIES.len());
+        for id in keys {
+            let found = ENTRIES.iter().filter(|entry| entry.key.id == id).count();
+            assert_eq!(found, 1, "{id:?}");
+        }
+        for entry in ENTRIES {
+            for text in [entry.name, entry.help, entry.info] {
+                assert!(!text.trim().is_empty(), "{}", entry.key.name);
+            }
+        }
+    }
+
+    #[test]
+    fn names_of_a_group_are_unique() {
+        for group in Group::LISTED {
+            let entries = ENTRIES.iter().filter(|entry| entry.group == group);
+            let mut seen = HashSet::new();
+            for entry in entries {
+                assert!(seen.insert(entry.name), "{} twice", entry.name);
+            }
+        }
+    }
+
+    #[test]
+    fn texts_hold_no_key_name_and_no_empty_help() {
+        for entry in ENTRIES {
+            for text in [entry.name, entry.help, entry.info] {
+                assert!(!text.contains("CFG-"), "{text}");
+                assert!(!text.contains('_'), "{text}");
+            }
+            assert!(entry.help.ends_with('.'), "{}", entry.name);
+        }
+    }
+
+    #[test]
+    fn limits_of_a_field_are_named_with_their_unit() {
+        let text = |key: &KeyInfo, number| limit_text(key, number);
+        assert_eq!(
+            text(&keys::NAVSPG_INFIL_MINELEV, 95.0).as_deref(),
+            Some("From -90 to 90 deg.")
+        );
+        assert_eq!(
+            text(&keys::RATE_MEAS, 0.01).as_deref(),
+            Some("At least 0.025 s: 40 measurements per second.")
+        );
+        assert_eq!(
+            text(&keys::RATE_MEAS, 66.0).as_deref(),
+            Some("At most 65.535 s.")
+        );
+        assert_eq!(text(&keys::RATE_MEAS, 0.025), None);
+    }
+}

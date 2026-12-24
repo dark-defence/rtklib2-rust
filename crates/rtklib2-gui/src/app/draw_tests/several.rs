@@ -13,6 +13,7 @@ use crate::panels::connection::{Action, ConnectionPanel};
 use crate::receivers::{PortSystem, RECEIVERS_MAX, ReceiverId};
 use crate::session::ResetKind;
 use crate::session::{Request, RequestOutcome, RequestReport, SessionHandle};
+use rtklib2_formats::ubx::cfg::keys;
 
 /// The ends of a connection with no thread, as the test holds them.
 type Ends = (mpsc::Receiver<Command>, mpsc::SyncSender<Event>);
@@ -900,4 +901,28 @@ fn the_box_of_rtklib2_of_another_receiver_starts_its_calculation() {
     let started = |command: &Command| matches!(command, Command::StartSpp(_));
     assert!(sent.iter().any(outputs) && sent.iter().any(started));
     assert!(of_second.0.try_recv().is_err());
+}
+
+#[test]
+fn a_typed_value_of_one_receiver_never_goes_to_another() {
+    let mut app = with_receivers(2);
+    let [first, second] = [ids(&app)[0], ids(&app)[1]];
+    for id in [first, second] {
+        app.receivers.select(id);
+        app.entry_mut().model.config = loaded().0;
+    }
+    app.view = View::Configuration;
+    app.receivers.select(first);
+    let rate = keys::RATE_NAV.id;
+    let typed = app.entry_mut().model.config.set_number_text(rate, "95x");
+    assert!(typed.is_err());
+    map_frame(&mut app, Vec::new());
+    app.receivers.select(second);
+    for _ in 0..3 {
+        map_frame(&mut app, Vec::new());
+    }
+    let config = &app.entry().model.config;
+    assert!(config.changes().is_empty());
+    assert_eq!(config.refused(rate), None);
+    assert_eq!(config.edit_text(&keys::RATE_NAV), "1");
 }

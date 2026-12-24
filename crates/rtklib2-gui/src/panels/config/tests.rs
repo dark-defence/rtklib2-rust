@@ -310,13 +310,14 @@ fn a_wrong_value_shows_its_error_and_write_is_off() {
             .set_number_text(keys::NAVSPG_INFIL_MINCNO.id, "1,5")
             .is_err()
     );
+    model.set_named(keys::NAVSPG_DYNMODEL.id, 2).unwrap();
     screen.settle(&mut model);
     screen.open_groups(&mut model);
     let drawn = screen.settle(&mut model);
     for text in [
         "From -90 to 90 deg.",
         "Use a point, not a comma.",
-        "2 changes, 2 wrong",
+        "3 changes, 2 wrong",
         "95",
     ] {
         assert!(drawn.has(text), "{text}");

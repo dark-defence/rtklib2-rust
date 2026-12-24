@@ -537,6 +537,12 @@ fn a_wrong_text_stays_and_blocks_the_write() {
         model.press_write(&mut tags).is_empty(),
         "Write builds no request"
     );
+    // Another right edit does not let the write through.
+    model.set_named(keys::NAVSPG_DYNMODEL.id, 2).unwrap();
+    assert!(model.press_write(&mut tags).is_empty());
+    assert!(model.confirm().is_none());
+    assert_eq!(model.note(), "Correct the wrong value first.");
+    model.undo(keys::NAVSPG_DYNMODEL.id);
     // A text that is not a number does the same.
     model.set_number_text(id, "3").unwrap();
     assert!(model.set_number_text(id, "3x").is_err());
