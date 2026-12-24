@@ -8,7 +8,9 @@ use rtklib2_core::time::{CalendarFields, Time};
 
 use crate::compare;
 use crate::solution_file::Places;
-use crate::track::{Gaps, TrackPoint};
+use crate::track::{Gaps, SolutionKind, TrackPoint};
+
+pub(crate) mod origin;
 
 /// East, north and up (m) of the points of a file about their mean, in the order of time.
 #[derive(Debug)]
@@ -22,6 +24,8 @@ pub(crate) struct Series {
     pub(crate) up: Vec<f64>,
     /// The points to which no line leads from the point before, in rising order.
     pub(crate) gaps: Vec<usize>,
+    /// The kind of solution of each point.
+    pub(crate) kinds: Vec<SolutionKind>,
 }
 
 impl Series {
@@ -42,6 +46,10 @@ impl Series {
             north: offsets.iter().map(|o| o[1]).collect(),
             up: offsets.iter().map(|o| o[2]).collect(),
             gaps,
+            kinds: match places {
+                Places::Earth { points, .. } => points.points().map(TrackPoint::kind).collect(),
+                Places::FromBase(points) => points.iter().map(|point| point.kind).collect(),
+            },
         })
     }
 }
