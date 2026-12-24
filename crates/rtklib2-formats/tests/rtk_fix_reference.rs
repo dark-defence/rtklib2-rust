@@ -5,7 +5,8 @@
 //! `testdata/reference` (option file, `.pos` file, trace extract, status file), described in
 //! `testdata/reference/commands.txt`, section 38, and the input files of section 14; the
 //! folder `stable` has the files of the C program with one changed function, where they
-//! differ. The run with dynamics and 30 s epochs is also checked against the surveyed marks
+//! differ, and for the run `multi_ar_auto` also with one changed line, the channel step of
+//! known difference KD-RK20 of `rtklib2_core::rtk`. The run with dynamics and 30 s epochs is also checked against the surveyed marks
 //! of `testdata/station/igs20P2131_cut.snx`.
 
 mod common;
@@ -24,7 +25,7 @@ use status_text::expected_status;
 
 use rtk_harness::{
     FieldLargest, WHOLE_C_TEXT_RULE, ambiguity_options, assert_status_views, check_whole_c_text,
-    known_difference, pair_options, pos_solution_lines, read_rtk_run, run_engine,
+    pair_options, pos_solution_lines, read_rtk_run, run_engine,
 };
 use rtklib2_core::Error;
 use rtklib2_core::coord::EcefPosition;
@@ -58,7 +59,7 @@ fn check_run(name: &str, lines_wanted: usize, fixed_wanted: usize) {
             solution,
             line,
             &mut largest,
-            known_difference(name).map_or(POSITION_BOUND, |known| known.position_bound),
+            POSITION_BOUND,
             DEVIATION_BOUND,
         );
         let age = solution.age.expect("an age");
@@ -90,20 +91,13 @@ fn check_searches(name: &str, wanted: [usize; 6]) {
     assert_eq!(trace.len(), run.rover.len(), "{name}");
     let mut rtk = Rtk::new(pair_options(&run)).expect("valid options");
     let (mut counts, mut skips, mut above) = ([0_usize; 6], 0, Above::default());
-    let known = known_difference(name).is_some();
-    let bounds = if known {
-        &AUTO_TRACE_BOUNDS
-    } else {
-        &TRACE_BOUNDS
-    };
-    let exact = WHOLE_C_TEXT_RULE && !known;
     for (index, (epoch, c)) in run.rover.iter().zip(&trace).enumerate() {
         let what = format!("{name}: epoch {index}");
         let _ = rtk.solve(epoch, &run.engine_base(index), &run.base_position, &run.nav);
         let attempts = rtk.ambiguity_attempts();
         assert_eq!(attempts.len(), c.searches.len(), "{what}: searches");
         for (port, c) in attempts.iter().zip(&c.searches) {
-            assert_search(&what, port, c, (bounds, exact), &mut above);
+            assert_search(&what, port, c, &mut above);
         }
         assert_events(&what, rtk.events(), c);
         counts[0] += attempts.len();
@@ -382,8 +376,6 @@ fn harness_refuses_a_mode_that_the_engine_does_not_have() {
 /// The other last digits come from the math library (`testdata/reference/commands.txt`,
 /// section 38, part (i)).
 struct TraceBounds {
-    /// Of a float value (cycles).
-    float: f64,
     /// Of a variance, as a share of the value.
     variance: f64,
     /// Of a squared norm and of the ratio, as a share of the value.
@@ -392,21 +384,12 @@ struct TraceBounds {
 
 /// The bounds of every run.
 const TRACE_BOUNDS: TraceBounds = TraceBounds {
-    float: 3e-5,
     variance: 1e-6,
     norm: 3e-5,
 };
 
-/// The bounds of the run `multi_ar_auto`, which the known difference KD-RK20 of
-/// `rtklib2_core::rtk` reaches: its values are not those of C on any target. Largest
-/// differences from C, debug and release on macOS ARM64: a float value 0.001 cycles above
-/// half a print step, a variance 0.000053 of its value, a squared norm or ratio 0.0005 of
-/// its value.
-const AUTO_TRACE_BOUNDS: TraceBounds = TraceBounds {
-    float: 2e-3,
-    variance: 1e-4,
-    norm: 1e-3,
-};
+/// The bound of a float value (cycles), as the bounds of [`TraceBounds`].
+const FLOAT_BOUND: f64 = 3e-5;
 
 /// The value of one kind with the largest share of its bound above half a print step.
 #[derive(Default)]
@@ -423,19 +406,11 @@ struct Above {
     ratio: Worst,
 }
 
-/// One value of the trace, printed by RTKLIB-EX with `decimals`. With `exact`, the text of
-/// `port` equals that of `c`. Elsewhere `worst` keeps the value with the largest part above
-/// half a print step, as a share of `bound`; the caller asserts it.
-fn check_printed(
-    what: &str,
-    port: f64,
-    c: f64,
-    decimals: usize,
-    bound: f64,
-    exact: bool,
-    worst: &mut Worst,
-) {
-    if exact {
+/// One value of the trace, printed by RTKLIB-EX with `decimals`. Where `WHOLE_C_TEXT_RULE`
+/// holds, the text of `port` equals that of `c`. Elsewhere `worst` keeps the value with the
+/// largest part above half a print step, as a share of `bound`; the caller asserts it.
+fn check_printed(what: &str, port: f64, c: f64, decimals: usize, bound: f64, worst: &mut Worst) {
+    if WHOLE_C_TEXT_RULE {
         assert_eq!(
             format!("{port:.decimals$}"),
             format!("{c:.decimals$}"),
@@ -457,7 +432,6 @@ fn assert_search(
     what: &str,
     port: &AmbiguityAttempt,
     c: &common::FixTraceAttempt,
-    (bounds, exact): (&TraceBounds, bool),
     above: &mut Above,
 ) {
     let satellites = |numbers: &[u8]| -> Vec<_> {
@@ -483,8 +457,7 @@ fn assert_search(
             pair.value,
             c.float[i],
             2,
-            bounds.float,
-            exact,
+            FLOAT_BOUND,
             &mut above.float,
         );
         check_printed(
@@ -492,8 +465,7 @@ fn assert_search(
             pair.variance * 1000.0,
             c.variance[i],
             4,
-            bounds.variance * c.variance[i],
-            exact,
+            TRACE_BOUNDS.variance * c.variance[i],
             &mut above.variance,
         );
         let integer = pair.integer.expect("an integer");
@@ -513,7 +485,7 @@ fn assert_search(
     );
     let norms = port.squared_norms.expect("norms");
     for (port, c) in norms.iter().zip(&verdict.norms) {
-        check_printed(what, *port, *c, 2, bounds.norm * c, exact, &mut above.ratio);
+        check_printed(what, *port, *c, 2, TRACE_BOUNDS.norm * c, &mut above.ratio);
     }
     let ratio = norms[1] / norms[0];
     check_printed(
@@ -521,8 +493,7 @@ fn assert_search(
         ratio,
         verdict.ratio,
         2,
-        bounds.norm * verdict.ratio,
-        exact,
+        TRACE_BOUNDS.norm * verdict.ratio,
         &mut above.ratio,
     );
 }
@@ -617,17 +588,6 @@ fn assert_events(what: &str, events: &[RtkEvent], c: &FixTraceEpoch) {
     assert_eq!(delayed, wanted, "{what}: delayed");
 }
 
-/// The bounds of the status fields of `multi_ar_auto` that the known difference KD-RK20 of
-/// `rtklib2_core::rtk` moves: the position (m), the code residual (m), the phase bias
-/// (cycles) and its variance (cycles^2). Largest differences from C: 0.0017 m, 0.021 m,
-/// 0.051 cycles and 0.00023 cycles^2.
-const AUTO_STATUS_BOUNDS: [(&str, f64); 4] = [
-    ("$POS", 2e-3),
-    ("$SAT resp", 3e-2),
-    ("$SAT bias", 6e-2),
-    ("$SAT variance", 3e-4),
-];
-
 /// The satellites, the states and the fixed values of each epoch of the run `name` against
 /// the status file of the C program. `wanted`: epochs and rows of `$SAT` by the flag (not
 /// used, left out, used, held).
@@ -635,8 +595,7 @@ fn check_status_file(name: &str, epochs_wanted: usize, wanted: [usize; 4]) {
     let run = read_rtk_run(name);
     let stat = parse_stat(&expected_status(name));
     let mut rtk = Rtk::new(pair_options(&run)).expect("valid options");
-    let wider = known_difference(name).map_or(&[][..], |_| &AUTO_STATUS_BOUNDS[..]);
-    let mut largest = FieldLargest::with_wider_bounds(wider);
+    let mut largest = FieldLargest::default();
     let mut epochs = stat.iter();
     // rows of `$SAT` by the flag: not used, left out, used, held
     let mut flags = [0_usize; 4];
@@ -672,6 +631,60 @@ fn check_status_file(name: &str, epochs_wanted: usize, wanted: [usize; 4]) {
     assert_eq!(count, epochs_wanted, "{name}");
     assert_eq!(flags, wanted, "{name}");
     largest.print(name);
+}
+
+/// The positions of the first `AUTO_EPOCHS` epochs of `multi_ar_auto` with the integer search
+/// off and the GLONASS mode `glonass`, and the first GLONASS receiver bias after each.
+fn auto_positions(
+    ionosphere: Option<RtkIonosphere>,
+    glonass: GlonassAmbiguity,
+) -> Vec<([f64; 3], Option<f64>)> {
+    let run = read_rtk_run("multi_ar_auto");
+    let mut options = pair_options(&run);
+    options.ionosphere = ionosphere.unwrap_or(options.ionosphere);
+    options.ambiguity.mode = AmbiguityMode::Off;
+    options.ambiguity.glonass = glonass;
+    options.ambiguity.glonass_bias = AUTO_BIAS;
+    options.ambiguity.glonass_bias_variance = AUTO_BIAS_VARIANCE;
+    let mut rtk = Rtk::new(options).expect("valid options");
+    run.rover
+        .iter()
+        .take(AUTO_EPOCHS)
+        .enumerate()
+        .map(|(index, epoch)| {
+            let base = run.engine_base(index);
+            let solution = rtk
+                .solve(epoch, &base, &run.base_position, &run.nav)
+                .expect("a solution");
+            (solution.position.into_array(), rtk.states().glonass_bias[0])
+        })
+        .collect()
+}
+
+/// Epochs of `auto_positions`, and the start value (m) and start variance (m^2) of the bias.
+const AUTO_EPOCHS: usize = 20;
+const AUTO_BIAS: f64 = 0.05;
+const AUTO_BIAS_VARIANCE: f64 = 0.01;
+
+/// With the ionosphere-free combination auto calibration changes no position and the bias
+/// keeps its start value plus 0.000001, as in RTKLIB-EX (`testdata/reference/commands.txt`
+/// states the changed program of the run). Without the combination, with the ionosphere of
+/// the option file, every position differs.
+#[test]
+fn auto_calibration_changes_nothing_with_the_ionosphere_free_combination() {
+    let iono_free = Some(RtkIonosphere::IonoFree);
+    let on = auto_positions(iono_free, GlonassAmbiguity::On);
+    let auto = auto_positions(iono_free, GlonassAmbiguity::AutoCalibration);
+    assert_eq!(auto.len(), AUTO_EPOCHS);
+    for (index, (on, auto)) in on.iter().zip(&auto).enumerate() {
+        assert_eq!(auto.0, on.0, "epoch {index}: position");
+        assert_eq!(auto.1, Some(AUTO_BIAS + 1e-6), "epoch {index}: bias");
+    }
+    let on = auto_positions(None, GlonassAmbiguity::On);
+    let auto = auto_positions(None, GlonassAmbiguity::AutoCalibration);
+    for (index, (on, auto)) in on.iter().zip(&auto).enumerate() {
+        assert_ne!(auto.0, on.0, "epoch {index}: position of the control");
+    }
 }
 
 #[test]

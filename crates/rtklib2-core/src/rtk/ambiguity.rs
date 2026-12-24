@@ -242,9 +242,9 @@ pub enum GlonassAmbiguity {
     /// the channel number), for a rover and a base receiver of different types. The residuals
     /// of phase and code of a pair of GLONASS satellites use it, and
     /// [`RtkStates::glonass_bias`](super::RtkStates::glonass_bias) shows it. It is
-    /// estimated in every [`AmbiguityMode`], also off, and with
-    /// [`RtkIonosphere::IonoFree`](super::RtkIonosphere::IonoFree) too: there the combined
-    /// rows use the bias of the first frequency, as in RTKLIB-EX.
+    /// estimated in every [`AmbiguityMode`], also off. With
+    /// [`RtkIonosphere::IonoFree`](super::RtkIonosphere::IonoFree) it changes no result and
+    /// keeps its start value, as in RTKLIB-EX.
     ///
     /// The start value is [`AmbiguityOptions::glonass_bias`], the start variance
     /// [`AmbiguityOptions::glonass_bias_variance`], and from
