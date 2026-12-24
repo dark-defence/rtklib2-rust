@@ -969,6 +969,12 @@ impl LayerList {
         shown
     }
 
+    /// Whether the box of the row of `origin` is ticked.
+    #[cfg(all(test, debug_assertions))]
+    pub(crate) fn box_on(&self, origin: TrackOrigin) -> bool {
+        self.state(origin).is_some_and(|state| state.shown)
+    }
+
     /// Hides the track of `origin`, as the box of its row does.
     #[cfg(all(test, debug_assertions))]
     pub(crate) fn hide(&mut self, origin: TrackOrigin) {
