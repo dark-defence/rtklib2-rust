@@ -283,9 +283,9 @@ fn printed(options: &PosOptions, solution: &Solution) -> ([f64; 3], [f64; 6], [f
     }
 }
 
-/// The writer and the reader of this crate agree in every form: the time within half
-/// a step, or 1 ns when that is more. This does not show that their values are those
-/// of RTKLIB-EX.
+/// The writer and the reader of this crate agree in every form: the time within
+/// half a step, or 1 ns when that is more. This does not show that their values
+/// are those of RTKLIB-EX.
 #[test]
 fn every_form_is_read_back_within_half_a_step() {
     let strategy = (
