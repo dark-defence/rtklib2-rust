@@ -1005,3 +1005,133 @@ fn an_antenna_that_is_not_in_the_file_is_named() {
         "{stderr}"
     );
 }
+
+/// Rover with time marks (made up), base and navigation files of one recording.
+const MARKED: [&str; 3] = [
+    "testdata/reference/ubx_20080526_tm2_304.obs",
+    "testdata/reference/ubx_20080526_304.obs",
+    "testdata/reference/ubx_20080526_304.nav",
+];
+
+/// The line of the mark behind the last epoch, which RTKLIB-EX does not write (known
+/// difference KD-PP15 of `rtklib2_core::post`).
+const NOT_VALID_LAST: &str = "1481   107988.500   Q=0, Time mark is not valid\n";
+
+/// The lines of an events file against the lines of C and the added line, which is first
+/// in a backward run.
+fn assert_events(test: &str, port: &str, c_name: &str, backward: bool) {
+    let c = read_stable_or_original_text(c_name);
+    let mut expected: Vec<&str> = c.split_inclusive('\n').collect();
+    let header = lines_of(&c, true).len();
+    let at = if backward { header } else { expected.len() };
+    expected.insert(at, NOT_VALID_LAST);
+    let port = as_c_program(port, &c);
+    if STORED_OUTPUT_HOST && !cfg!(debug_assertions) {
+        assert_eq!(port, expected.concat(), "{test}");
+        return;
+    }
+    assert_eq!(lines_of(&port, true), lines_of(&c, true), "{test}: header");
+    let mut lines = lines_of(&port, false);
+    assert!(at - header < lines.len(), "{test}: lines {lines:#?}");
+    assert_eq!(lines.remove(at - header), NOT_VALID_LAST, "{test}");
+    assert_c_lines(test, &lines.concat(), &c);
+}
+
+/// A run with time marks writes the events file beside its output: the plain run, a
+/// combined run and a backward run.
+#[test]
+fn a_run_with_time_marks_writes_the_events_file_of_c() {
+    let comb = ["-k", "testdata/reference/post_mark_comb.conf"];
+    let back = ["-k", "testdata/reference/post_mark_back.conf"];
+    for (test, options, c_name, backward) in [
+        ("marks-plain", &[][..], "post_flags_none_events.pos", false),
+        ("marks-comb", &comb[..], "post_mark_comb_events.pos", false),
+        ("marks-back", &back[..], "post_mark_back_events.pos", true),
+    ] {
+        let folder = TempDir::new(test);
+        let output = utf8(&folder.file("x.pos"));
+        let args = join(&[&["-o", output.as_str()], options, &MARKED]);
+        let (code, stdout, stderr) = run_in(&workspace(), &args);
+        assert_eq!((code, stdout.as_str()), (Some(0), ""), "{test}: {stderr}");
+        let last: Vec<&str> = stderr.lines().rev().take(2).collect();
+        assert_eq!(last[0], "time marks: 6", "{test}");
+        assert!(last[1].starts_with("solutions: "), "{test}: {stderr}");
+        assert_events(test, &text(&folder.file("x_events.pos")), c_name, backward);
+    }
+}
+
+#[test]
+fn a_run_without_marks_makes_no_events_file_and_names_an_earlier_one() {
+    let folder = TempDir::new("no-marks");
+    let output = utf8(&folder.file("out.pos"));
+    let args = join(&[&["-o", output.as_str()], &SINGLE, &[GPS[0], GPS[2]]]);
+    let (code, _, stderr) = run_in(&workspace(), &args);
+    assert_eq!(code, Some(0), "{stderr}");
+    let names: Vec<String> = contents(&folder.file(""))
+        .into_iter()
+        .map(|(name, _)| name)
+        .collect();
+    assert_eq!(names, [output.clone()]);
+    assert!(!stderr.contains("events file"), "{stderr}");
+    assert!(!stderr.contains("time marks"), "{stderr}");
+
+    let events = folder.file("out_events.pos");
+    std::fs::write(&events, "old").expect("an earlier events file");
+    let (code, _, stderr) = run_in(&workspace(), &args);
+    assert_eq!(code, Some(0), "{stderr}");
+    assert_eq!(text(&events), "old");
+    let note = format!(
+        "events file of an earlier run, not changed: {}",
+        utf8(&events)
+    );
+    assert!(stderr.lines().any(|line| line == note), "{stderr}");
+}
+
+#[test]
+fn an_input_at_the_name_of_the_events_file_is_refused() {
+    let workspace = workspace();
+    let marked = MARKED.map(|name| utf8(&workspace.join(name)));
+    let [rover, base, navigation] = marked.each_ref().map(String::as_str);
+    // The navigation file has the name itself; on Unix links lead to it too.
+    let kinds: &[&str] = if cfg!(unix) {
+        &["name", "symbolic", "hard"]
+    } else {
+        &["name"]
+    };
+    for kind in kinds {
+        let folder = TempDir::new(&format!("events-input-{kind}"));
+        let events = folder.file("out_events.pos");
+        let copy = match *kind {
+            "name" => events.clone(),
+            _ => folder.file("copy.nav"),
+        };
+        std::fs::copy(navigation, &copy).expect("copy");
+        #[cfg(unix)]
+        match *kind {
+            "symbolic" => std::os::unix::fs::symlink(&copy, &events).expect("link"),
+            "hard" => std::fs::hard_link(&copy, &events).expect("link"),
+            _ => {}
+        }
+        let before = contents(&folder.file(""));
+        let copy = utf8(&copy);
+        let args = ["-o", "out.pos", rover, base, &copy];
+        let (code, stdout, stderr) = run_in(&folder.file(""), &args);
+        assert_eq!((code, stdout.as_str()), (Some(1), ""), "{kind}: {stderr}");
+        let last = stderr.lines().last().unwrap_or_default();
+        assert_eq!(last, "output names an input file: out_events.pos", "{kind}");
+        assert_eq!(contents(&folder.file("")), before, "{kind}");
+    }
+}
+
+#[test]
+fn standard_output_gets_no_events_file_and_the_count_of_marks() {
+    let workspace = workspace();
+    let marked = MARKED.map(|name| utf8(&workspace.join(name)));
+    let folder = TempDir::new("marks-stdout");
+    let args = marked.each_ref().map(String::as_str);
+    let (code, stdout, stderr) = run_in(&folder.file(""), &args);
+    assert_eq!(code, Some(0), "{stderr}");
+    assert_eq!(stderr.lines().last(), Some("time marks: 6"));
+    assert!(!stdout.contains("Time mark"), "{stdout}");
+    assert_eq!(contents(&folder.file("")), []);
+}
