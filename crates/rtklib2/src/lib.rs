@@ -137,9 +137,8 @@
 //! receivers of different types it estimates one bias between the channels of each
 //! frequency (auto calibration), or learns a channel bias of each GLONASS and SBAS
 //! satellite at a hold of fixed integers (GLONASS mode fix-and-hold). Fifteen
-//! stored runs with the integer search are compared
-//! too: on macOS ARM64 in release all their 1666 solution lines must
-//! equal the C text, and on every target each search of thirteen runs has the
+//! stored runs with the integer search are compared too: on
+//! macOS ARM64 in release all their 1666 solution lines must equal the C text, and on every target each search of thirteen runs has the
 //! satellite pairs, integers and verdict of the C trace. Results can differ in the
 //! last bits between targets and, on macOS and iOS, between a debug and a release
 //! build. With default `std` math on macOS ARM64, release tests require every
