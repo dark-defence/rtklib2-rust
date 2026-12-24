@@ -158,3 +158,40 @@ fn the_words_of_the_port_need_a_message_and_a_port_that_is_off() {
         assert_eq!(model.usb_sends_no_corrections(), said, "{port_value:?}");
     }
 }
+
+// The position of now changes the point, so the whole point goes into each chosen
+// memory, also the fine parts that are zero as they were read.
+#[test]
+fn the_position_of_now_goes_whole_into_each_chosen_memory() {
+    let (mut model, mut tags) = read(&ram(1, 2, false));
+    model.take_position(&place());
+    model.choose_bbr(true);
+    model.choose_flash(true);
+    let mut requests = model.press_write(&mut tags);
+    requests.extend(model.confirm_ok(&mut tags));
+    let mut written = Vec::new();
+    for (_, request) in requests {
+        let Request::User(UserRequest::Write {
+            also_bbr,
+            also_flash,
+            items,
+        }) = request
+        else {
+            panic!("not a write");
+        };
+        assert!(also_bbr && also_flash);
+        written.extend(items.into_iter().map(|item| item.0));
+    }
+    for key in [
+        keys::TMODE_POS_TYPE,
+        keys::TMODE_LAT,
+        keys::TMODE_LAT_HP,
+        keys::TMODE_LON,
+        keys::TMODE_LON_HP,
+        keys::TMODE_HEIGHT,
+        keys::TMODE_HEIGHT_HP,
+        keys::TMODE_FIXED_POS_ACC,
+    ] {
+        assert!(written.contains(&key.id), "{}", key.name);
+    }
+}
