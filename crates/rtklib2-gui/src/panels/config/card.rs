@@ -20,7 +20,7 @@ const CORRECTIONS_NAME: &str = "Send corrections on USB";
 const CORRECTIONS_HELP: &str =
     "The six messages that a rover needs. See \"Corrections for rovers\".";
 const CORRECTIONS_INFO: &str = "On sends all six messages with every position. Off stops them. \
-     The corrections go out on the USB port only. This program or another one must bring them to \
+     The corrections go out on the USB port only. Another program must bring them to \
      the rover.";
 
 /// The parts of the card that the search and "Show" leave in: the entry of the

@@ -88,14 +88,11 @@ impl ConfigModel {
             .is_some_and(|point| point.value != [0; 3])
     }
 
-    /// True when the receiver holds no point: every number of it and its accuracy
-    /// are zero. The fields of a point then start empty.
+    /// True when the receiver holds no point: every coordinate of it is zero. The
+    /// fields of a point then start empty.
     fn no_point(&self) -> bool {
-        let accuracy = self.ram_value(keys::TMODE_FIXED_POS_ACC.id);
-        accuracy.is_some_and(|raw| raw.bits() == 0)
-            && self
-                .stored_point()
-                .is_some_and(|point| point.value == [0; 3])
+        self.stored_point()
+            .is_some_and(|point| point.value == [0; 3])
     }
 
     /// True for a field of the point that nobody has given a number.
@@ -104,7 +101,8 @@ impl ConfigModel {
             return false;
         }
         if id == keys::TMODE_FIXED_POS_ACC.id {
-            return !self.edited.contains_key(&id);
+            let zero = self.ram_value(id).is_some_and(|raw| raw.bits() == 0);
+            return zero && !self.edited.contains_key(&id);
         }
         let axis = self.form().keys().iter().position(|key| *key == id);
         axis.is_some_and(|axis| !self.card.entered[axis])
@@ -213,9 +211,13 @@ impl ConfigModel {
         }
     }
 
-    /// Removes the edits that the switch made and brings back what was there.
+    /// Removes the edits that the switch made and brings back what was there. An
+    /// edit whose value the receiver holds by now was written: it stays.
     fn take_back_switch(&mut self) {
-        for (id, (_, before)) in std::mem::take(&mut self.card.made) {
+        for (id, (set, before)) in std::mem::take(&mut self.card.made) {
+            if self.ram_value(id) == Some(set) {
+                continue;
+            }
             self.drafts.remove(&id);
             self.item_job.remove(&id);
             match before {
@@ -482,8 +484,10 @@ impl ConfigModel {
     }
 
     /// The point or the survey that a write beyond power off takes with a base
-    /// besides its changes `items`, and the chosen memories that get it: those that
-    /// are a base after the write. A key goes only when one of them is not known to
+    /// besides its changes `items`, and the chosen memories that get it. A change of
+    /// the point or the survey itself takes it whole into each chosen memory, also
+    /// into one that stays a rover. Without such a change the memories that are a
+    /// base after the write get it. A key goes only when one of them is not known to
     /// hold it with the value of after the write. A rover has none.
     pub(super) fn kept_with(
         &self,
@@ -494,9 +498,10 @@ impl ConfigModel {
         let Some(mode) = self.mode() else {
             return WithBase::default();
         };
-        // A mode in the write goes into every chosen memory. Else the memory keeps
-        // its own; one that is not known counts as a base.
-        let written = items.iter().any(|item| item.0 == keys::TMODE_MODE.id);
+        // A change of the card goes into every chosen memory, and the rest of the
+        // point or the survey goes with it. Else the memory keeps its own type;
+        // one that is not known counts as a base.
+        let written = items.iter().any(|item| of_card(item.0));
         let base = |layer| {
             if written {
                 mode != ROVER

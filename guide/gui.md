@@ -126,12 +126,12 @@ lost its connection says why under its name until its next **Connect**.
 With two receivers or more, the views **Fix and sky**, **Signals**, **Dashboard**,
 **Device**, **Configuration**, **Messages** and **rtklib2** start with the line
 **Receiver** that names the one shown and lets you choose another. The status bar and the
-dialogs of **Configuration** name the receiver too. The view **Map** shows all receivers,
-the view **Plots** shows files only. The map shows each receiver with its own name and at
-most two tracks: **Raw**, the position that the receiver reports, and **Processed**, the
-position that rtklib2 computes from its measurements. **Go to receiver** and **Follow**
-take the selected receiver. The order of the list is the order on the map: the first lies
-on top.
+dialogs of **Configuration** name the receiver too. The view **Map** shows all receivers;
+the view **Plots** shows solution files and [recordings](#recordings), not a connected
+receiver. The map shows each receiver with its own name and at most two tracks: **Raw**,
+the position that the receiver reports, and **Processed**, the position that rtklib2
+computes from its measurements. **Go to receiver** and **Follow** take the selected
+receiver. The order of the list is the order on the map: the first lies on top.
 
 With two receivers or more, the head of the view **Map** has **All receivers:** with the
 boxes **raw** and **processed**. They show or hide that position of every receiver that
@@ -175,10 +175,12 @@ also when its name has another ending. A file that ends in `.ubx`, holds no such
 and is no other file that the program reads says so in its row under **Layers**.
 
 A recording opens as an entry in the list **Receivers**, with the name of the file, and is
-selected. It goes to the view **Map**; from **Map** or **Plots** the view stays. Nothing is
-sent to a receiver, and nothing can be sent from such an entry. The program reads one
-recording at a time and shows a bar with **Cancel** while it does; others wait. Receivers
-and recordings together are at most eight.
+selected. It goes to the view **Map**; from **Map** or **Plots** the view stays. **Plots**
+shows its two positions beside the solution files, as **log.ubx, raw** and **log.ubx,
+processed** for a file **log.ubx**. Nothing is sent to a receiver, and nothing can be sent
+from such an entry. The program reads one recording at a time and shows a bar with
+**Cancel** while it does; others wait. Receivers and recordings together are at most
+eight.
 
 The views show the recording at its end. **Configuration** shows no settings for it: a
 recording has no receiver to write to. The time axis of the plots in **Dashboard** and
@@ -216,7 +218,8 @@ links, overlays, models and other things that it leaves out, and names them belo
 file. It opens no address that a file names and loads nothing for it. A shape with bad
 coordinates is left out and counted. Coordinates with no blanks between the places are
 read three numbers at a time, as one place each, and the program says so. A track without
-usable times is shown as a line. Some letters of some scripts show as boxes, because the font of the program lacks them.
+usable times is shown as a line. Some letters of some scripts show as boxes, because the
+font of the program lacks them.
 
 A track with a time at every place is drawn as the tracks of a receiver and of a solution
 file are: with a mark and a colour of the program, not the colour of the file. Shape and
@@ -438,13 +441,14 @@ other, the scale bar or the line of the sources. A name that has no room beside 
 moves up or down, with a thin line to the point. When there is no room at all, the name is
 left out; the left panel still lists it.
 
-A KML file lies under the tracks: areas, then lines, then places. The first file of the
-list lies on top, and of places on one spot the upper one is shown. The name of a place
-stands right or left of its dot, and is left out when there is no room. A file that shows
-as a ring has no names of places. A file that is one place never shows as a ring: its dot
-carries the name of the place, or the name of the file when the place has none. The same
-holds when the list leaves one place of a file ticked. When a view holds more than the
-program draws, a line at the top says **Zoom in to see all lines and areas.**
+The shapes of a KML file lie under the tracks: areas, then lines, then places. Its tracks
+with times lie with the tracks of solution files. The first file of the list lies on top,
+and of places on one spot the upper one is shown. The name of a place stands right or left
+of its dot, and is left out when there is no room. A file that shows as a ring has no
+names of places. A file that is one place never shows as a ring: its dot carries the name
+of the place, or the name of the file when the place has none. The same holds when the
+list leaves one place of a file ticked. When a view holds more than the program draws, a
+line at the top says **Zoom in to see all lines and areas.**
 
 The tracks of the left panel lie on the map. When the view opens for the first time with a
 track or a KML file, it goes there. **Show all** goes there again. Points that fall
@@ -452,9 +456,10 @@ together on the screen share one mark, and a single far point always keeps its o
 joins the points of a way. A track that stays in one place, or has very many points in
 view, gets no line. Very many marks are drawn as small squares. On a track of the receiver
 the newest point is larger. It keeps its colour while the position is **live** or a **base
-point**, and it is grey in every other state. All points are drawn on the ellipsoid,
-without their height. Distances in the left panel use the full position. Move the pointer
-over the globe to read its latitude and longitude.
+point**, and it is grey in every other state. The newest point of a recording keeps its
+colour too. All points are drawn on the ellipsoid, without their height. Distances in the
+left panel use the full position. Move the pointer over the globe to read its latitude and
+longitude.
 
 The list **Colour** above the map chooses what the colours of the tracks tell. **by
 track**, the choice at the start, gives each track its own colour. **by solution type**
@@ -465,8 +470,9 @@ many marks are drawn as small squares, which do not tell the track. Where severa
 of one track share a mark, it shows the type that comes first in the order other, single,
 corrected, float, fix, and marks of those types lie on top. So a short bad stretch does
 not disappear in a long good track. The marks of the left panel keep the colours of the
-tracks, and KML files keep their own colours. While the satellites are drawn, the tracks
-have no marks and there is no legend.
+tracks, and the shapes of KML files keep their own colours. A track with times of a KML
+file has the type **other**. While the satellites are drawn, the tracks have no marks and
+there is no legend.
 
 ## Satellites
 
@@ -543,9 +549,10 @@ a live track is shown, a line at the top says that the map does not show the new
 
 ## Plots
 
-The view **Plots**, tab **Position**, shows the east, north and up of each file against
-time. Times are in GPS time. Drag a plot or use the wheel to move along and to zoom the
-time axis; the three plots move together. A double click shows the whole time again.
+The view **Plots**, tab **Position**, shows the east, north and up of each solution file,
+and of each position of a recording, against time. Times are in GPS time. Drag a plot or
+use the wheel to move along and to zoom the time axis; the three plots move together. A
+double click shows the whole time again.
 
 Above the plots each shown file has a strip: for each moment on screen the worst kind of
 solution (other, single, corrected, float, fix, in this order). So one bad epoch among many
@@ -669,15 +676,15 @@ receiver keeps the values:
 
 The list is back on **Until power off** when a write went to the receiver, and when you
 change to another receiver. **Cancel** keeps your choice. The program asks for a
-confirmation before it writes for good and before it changes the receiver type, also
-until power off.
+confirmation before it writes for good, and before it changes a setting of the first card
+or a correction message, also until power off.
 
 **Keep for good...** beside the line of the lost settings writes their values of now as
 **For good** does, after a dialog that lists them. The same button in the details of a
 setting does this for one setting. The messages to this computer are not part of it: the
 program switches them on at each Connect. On a base, a list that holds the receiver type
-or another setting of its card also takes the point or the survey that the card shows, so
-that the receiver does not start as a base without its point.
+or another setting of its card also takes the point or the survey that the receiver uses
+now, so that the receiver does not start as a base without its point.
 
 The menu **Restart and reset** restarts the receiver or deletes the kept settings; each
 entry opens a confirmation dialog. **Back to factory settings...** lists what would be
@@ -713,8 +720,8 @@ For a base you choose where its point comes from:
   receiver holds no point, these fields are empty and each of them needs its number.
 
 **Send corrections on USB** turns on the six messages that a rover needs. A change to
-Base turns them on when all six are off, and the dialog lists them. The corrections go
-out on the USB port only; this program or another one must bring them to the rover.
+Base turns them on when all six are off, and the dialog says so. The corrections go out
+on the USB port only. Another program must bring them to the rover.
 **Corrections for rovers** lists the six messages one by one. A choice between **Measure
 the point** and **Known point** changes only the type of the base: what you set by hand
 stays.
@@ -722,7 +729,10 @@ stays.
 **Write** on a base with **With backup battery** or **For good** also writes the point, or
 the settings of the survey, into each chosen memory that is a base after this write, or
 whose receiver type cannot be read, when it is not known to hold them. A memory that
-stays a rover gets neither. The dialog says when the point or the survey is written.
+stays a rover gets neither, unless you changed a number of them: then it gets all of them,
+so that no memory holds a part of a point. The dialog says when the point or the survey is
+written. When it says that the receiver is a rover after a restart, the point is kept but
+the type of the base is kept until power off only.
 
 A change to Rover sets the time mode off. It also sets **Kind of movement** to general
 use if it was "Not moving". The stored base point stays in the receiver, and a change back

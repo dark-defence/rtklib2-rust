@@ -15,7 +15,7 @@ use super::scatter::{self, Cloud, Marks};
 use super::time_plot::{self, Spec};
 use super::{
     AXES, Axis, MARK_RADIUS, Part, PlotFile, PlotsView, SCATTER_SIDE, Tab, column_count, layout,
-    marks, table, tabs, y_range,
+    marks, number_now, table, tabs, y_range,
 };
 use crate::compare;
 use crate::cursor;
@@ -155,13 +155,14 @@ impl DifferenceTab {
     /// The numbers of the first and second file among the shown `files`: the picked ones
     /// while they are shown, else the first shown ones that are not the other side;
     /// `None` for fewer than two.
-    fn selected(&self, files: &[PlotFile<'_>]) -> Option<[u64; 2]> {
+    pub(super) fn selected(&self, files: &[PlotFile<'_>]) -> Option<[u64; 2]> {
         if files.len() < 2 {
             return None;
         }
-        let shown = |number: &u64| files.iter().any(|f| f.file.number() == *number);
         let numbers = || files.iter().map(|f| f.file.number());
-        let [first, second] = self.picked.map(|pick| pick.filter(shown));
+        let [first, second] = self
+            .picked
+            .map(|pick| pick.and_then(|picked| number_now(files, picked)));
         // An empty side takes the first shown file that is not the other side.
         let first = first.or_else(|| numbers().find(|&n| Some(n) != second))?;
         let second = second.or_else(|| numbers().find(|&n| n != first))?;
@@ -182,6 +183,15 @@ impl DifferenceTab {
                 Polled::Failed => {
                     self.failed = Some(*of);
                     self.job = None;
+                }
+            }
+        }
+        // A file can get another name while its number stays.
+        if let Some(((numbers, _), outcome)) = &mut self.outcome {
+            for (number, name) in numbers.iter().zip(&mut outcome.names) {
+                let shown = files.iter().find(|f| f.file.number() == *number);
+                if let Some(shown) = shown {
+                    shown.file.name().clone_into(name);
                 }
             }
         }

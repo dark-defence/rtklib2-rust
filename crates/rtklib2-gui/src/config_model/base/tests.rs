@@ -280,16 +280,19 @@ fn hidden_fields_are_not_written() {
     model.set_mode(SURVEY);
     model.set_field(keys::TMODE_SVIN_MIN_DUR.id, "90");
     model.set_mode(KNOWN);
-    model.set_field(keys::TMODE_LON.id, "-20");
+    let [lat, lon, height] = model.form().keys();
+    for (id, text) in [(lat, "-10"), (lon, "-20"), (height, "20")] {
+        model.set_field(id, text);
+    }
     model.set_field(keys::TMODE_FIXED_POS_ACC.id, "1");
     let items = written(&press(&mut model, &mut tags));
+    assert!(names(&items).contains(&"CFG-TMODE-LON"));
     assert!(names(&items).iter().all(|name| !name.contains("SVIN")));
     model.set_mode(ROVER);
-    assert!(
-        names(&model.changes())
-            .iter()
-            .all(|name| !name.starts_with("CFG-TMODE-"))
-    );
+    model.set_number(keys::RATE_MEAS.id, 0.2).unwrap();
+    let changed = names(&model.changes());
+    assert!(changed.contains(&"CFG-RATE-MEAS"));
+    assert!(changed.iter().all(|name| !name.starts_with("CFG-TMODE-")));
 }
 
 #[test]
@@ -710,13 +713,12 @@ const POINT_ITEMS: [&[u8]; 8] = [
 ];
 
 /// A write for good after `edit`, on `receiver`, with memories that hold what
-/// `held` gives and cannot be read where it gives nothing. Returns the rows of the
-/// dialog and the requests.
-fn for_good(
+/// `held` gives and cannot be read where it gives nothing. The dialog is open.
+fn asked_for_good(
     receiver: &Ram,
     held: impl Fn(Layer) -> Option<Ram>,
     edit: impl Fn(&mut ConfigModel),
-) -> (Vec<[String; 3]>, Vec<Request>) {
+) -> (ConfigModel, TagIssuer) {
     let mut model = ConfigModel::new();
     let mut tags = TagIssuer::default();
     for (tag, request) in model.press_read(&mut tags) {
@@ -744,6 +746,16 @@ fn for_good(
     edit(&mut model);
     model.set_keep(Keep::ForGood);
     model.press_write(&mut tags);
+    (model, tags)
+}
+
+/// [`asked_for_good`] with its OK: the rows of the dialog and the requests.
+fn for_good(
+    receiver: &Ram,
+    held: impl Fn(Layer) -> Option<Ram>,
+    edit: impl Fn(&mut ConfigModel),
+) -> (Vec<[String; 3]>, Vec<Request>) {
+    let (mut model, mut tags) = asked_for_good(receiver, held, edit);
     let rows = model.dialog().map_or_else(Vec::new, |dialog| dialog.rows);
     let requests = model.confirm_ok(&mut tags);
     (rows, requests.into_iter().map(|one| one.1).collect())
@@ -755,7 +767,7 @@ fn base_for_good(receiver: &Ram, held: impl Fn(Layer) -> Option<Ram>) -> Vec<Req
 }
 
 /// The write of the measurement rate 200 ms to RAM, the backup battery and the
-/// memory kept for good, by hand (CFG-RATE-MEAS, 6.9.21).
+/// memory kept for good, by hand (CFG-RATE-MEAS, 6.9.18).
 const RATE_FOR_GOOD: [u8; 18] = [
     0xb5, 0x62, 0x06, 0x8a, 0x0a, 0x00, 0x00, 0x07, 0x00, 0x00, 0x01, 0x00, 0x21, 0x30, 0xc8, 0x00,
     0xbb, 0xb7,
@@ -782,7 +794,7 @@ fn a_memory_that_stays_a_rover_gets_no_point() {
         _ => Some(ram(0, 0, false)),
     };
     let (rows, requests) = for_good(&receiver, rover, faster);
-    assert!(!names_the_point(&rows));
+    assert!(!rows.is_empty() && !names_the_point(&rows));
     assert_eq!(requests.len(), 1);
     let bytes = request_frame(&requests[0]).unwrap().to_bytes();
     assert_eq!(bytes, RATE_FOR_GOOD);
@@ -824,6 +836,152 @@ fn the_point_of_one_base_memory_does_not_go_into_a_rover_memory() {
     assert!(holds(&requests[1..], POINT_ITEMS[1]));
 }
 
+/// Every memory is a rover with no point.
+fn rover_flash(layer: Layer) -> Option<Ram> {
+    match layer {
+        Layer::Bbr => Some(Ram::new()),
+        _ => Some(ram(0, 0, false)),
+    }
+}
+
+/// What each memory besides RAM holds.
+type Memories = fn(Layer) -> Option<Ram>;
+
+/// The places in [`POINT_ITEMS`] that `requests` hold.
+fn point_items(requests: &[Request]) -> Vec<usize> {
+    (0..POINT_ITEMS.len())
+        .filter(|at| holds(requests, POINT_ITEMS[*at]))
+        .collect()
+}
+
+#[test]
+fn a_changed_height_takes_the_whole_point_into_each_memory() {
+    let receiver = ram(2, 2, true);
+    let base_in_bbr = |layer| match layer {
+        Layer::Bbr => Some(ram(2, 2, false)),
+        _ => Some(ram(0, 0, false)),
+    };
+    let height = |model: &mut ConfigModel| model.set_field(keys::TMODE_HEIGHT.id, "21");
+    // With an empty backup battery the form is written too; where both memories
+    // hold it, it is left out.
+    let cases: [(Memories, &[usize]); 2] = [
+        (rover_flash, &[0, 1, 2, 4, 5, 7]),
+        (base_in_bbr, &[1, 2, 4, 5, 7]),
+    ];
+    for (held, expected) in cases {
+        let (rows, requests) = for_good(&receiver, held, height);
+        assert!(names_the_point(&rows));
+        assert_eq!(requests.len(), 1);
+        assert_eq!(memories(&requests[0]), 0x07);
+        // All but the two parts of the old height, which the new ones replace.
+        assert_eq!(point_items(&requests), expected);
+        assert!(names(&written(&requests)).contains(&"CFG-TMODE-HEIGHT"));
+    }
+}
+
+#[test]
+fn a_changed_accuracy_takes_the_whole_point_into_each_memory() {
+    let receiver = ram(2, 2, true);
+    let accuracy = |model: &mut ConfigModel| model.set_field(keys::TMODE_FIXED_POS_ACC.id, "1");
+    let (rows, requests) = for_good(&receiver, rover_flash, accuracy);
+    assert!(names_the_point(&rows));
+    assert_eq!(memories(&requests[0]), 0x07);
+    assert_eq!(point_items(&requests), [0, 1, 2, 3, 4, 5, 6]);
+}
+
+#[test]
+fn a_changed_form_takes_the_accuracy_into_each_memory() {
+    // Stored in degrees, written as ECEF.
+    let receiver = ram(2, 2, true);
+    let ecef = |model: &mut ConfigModel| model.set_form(Form::Ecef);
+    let (_, requests) = for_good(&receiver, rover_flash, ecef);
+    assert_eq!(memories(&requests[0]), 0x07);
+    assert!(holds(&requests, POINT_ITEMS[7]), "the accuracy");
+    // Stored as ECEF, written in degrees.
+    let mut receiver = ram(2, 2, false);
+    receiver.extend([
+        value(&keys::TMODE_POS_TYPE, 0),
+        value(&keys::TMODE_ECEF_Y, 637_813_700),
+        value(&keys::TMODE_FIXED_POS_ACC, 200),
+    ]);
+    let degrees = |model: &mut ConfigModel| model.set_form(Form::Llh);
+    let (_, requests) = for_good(&receiver, rover_flash, degrees);
+    assert_eq!(memories(&requests[0]), 0x07);
+    assert!(holds(&requests, POINT_ITEMS[7]), "the accuracy");
+}
+
+#[test]
+fn a_changed_survey_number_takes_the_whole_survey_into_each_memory() {
+    let mut receiver = ram(1, 2, false);
+    receiver.extend([
+        value(&keys::TMODE_SVIN_MIN_DUR, 60),
+        value(&keys::TMODE_SVIN_ACC_LIMIT, 50_000),
+    ]);
+    let time = |model: &mut ConfigModel| model.set_field(keys::TMODE_SVIN_MIN_DUR.id, "90");
+    let (rows, requests) = for_good(&receiver, rover_flash, time);
+    assert!(rows.iter().any(|row| row[0] == "Settings of the survey"));
+    assert_eq!(requests.len(), 1);
+    assert_eq!(memories(&requests[0]), 0x07);
+    assert_eq!(
+        names(&written(&requests)),
+        ["CFG-TMODE-SVIN_MIN_DUR", "CFG-TMODE-SVIN_ACC_LIMIT"]
+    );
+}
+
+#[test]
+fn a_point_of_zeros_with_an_accuracy_is_no_point() {
+    let mut receiver = ram(0, 0, false);
+    receiver.extend([value(&keys::TMODE_FIXED_POS_ACC, 200)]);
+    let (mut model, mut tags) = read(&receiver);
+    model.set_mode(KNOWN);
+    let [_, lon, _] = model.form().keys();
+    model.set_field(lon, "-20");
+    assert_eq!(model.wrong_count(), 2, "latitude and height");
+    assert!(model.press_write(&mut tags).is_empty() && model.dialog().is_none());
+    assert_ne!(model.field_text(keys::TMODE_FIXED_POS_ACC.id), "");
+}
+
+#[test]
+fn a_refused_write_of_a_base_leaves_the_switch_back_clean() {
+    let (mut model, mut tags) = read(&ram(0, 0, false));
+    model.set_mode(SURVEY);
+    model.press_write(&mut tags);
+    for (tag, _) in model.confirm_ok(&mut tags) {
+        let report = RequestReport {
+            tag,
+            class_id: None,
+            outcome: RequestOutcome::Ack(AckOutcome::Rejected),
+            uncertain: false,
+        };
+        model.on_report(&mut tags, &report);
+    }
+    assert!(!model.changes().is_empty());
+    model.set_mode(ROVER);
+    assert_eq!(model.changes(), []);
+}
+
+#[test]
+fn a_rover_memory_of_a_base_with_a_new_point_is_said_in_the_dialog() {
+    const SAID: &str = "After a restart the receiver is a rover: its type is kept until power \
+        off only. To keep the type too, use \"Keep for good...\" in the details of Receiver \
+        type.";
+    let receiver = ram(2, 2, true);
+    let says = |receiver: &Ram, held: fn(Layer) -> Option<Ram>, edit: fn(&mut ConfigModel)| {
+        let (model, _) = asked_for_good(receiver, held, edit);
+        let lines = model.dialog().expect("a dialog").lines;
+        lines.iter().any(|line| line.contains(SAID))
+    };
+    let height: fn(&mut ConfigModel) = |model| model.set_field(keys::TMODE_HEIGHT.id, "21");
+    assert!(says(&receiver, rover_flash, height));
+    // A kept memory is a base: the type stays.
+    assert!(!says(&receiver, |_| Some(ram(2, 2, false)), height));
+    // No change of the point.
+    assert!(!says(&receiver, rover_flash, faster));
+    // The type is in the write.
+    let base: fn(&mut ConfigModel) = |model| model.set_mode(KNOWN);
+    assert!(!says(&ram(0, 0, true), rover_flash, base));
+}
+
 fn holds(requests: &[Request], item: &[u8]) -> bool {
     requests.iter().any(|request| {
         let bytes = request_frame(request).unwrap().to_bytes();
@@ -840,6 +998,7 @@ fn a_write_beyond_power_off_takes_the_point_of_the_base() {
     }
     // Both memories hold the point already: it is not written again.
     let requests = base_for_good(&receiver, |_| Some(receiver.clone()));
+    assert!(!requests.is_empty());
     assert!(!POINT_ITEMS.iter().any(|item| holds(&requests, item)));
     // A memory that cannot be read is not known to hold it.
     let requests = base_for_good(&receiver, |layer| {
@@ -881,6 +1040,7 @@ fn a_rover_never_takes_a_point_with_a_write_for_good() {
     model.set_mode(ROVER);
     model.set_keep(Keep::ForGood);
     let items = written(&press(&mut model, &mut tags));
+    assert!(items.contains(&value(&keys::TMODE_MODE, 0)));
     assert!(
         names(&items)
             .iter()
@@ -934,7 +1094,7 @@ fn a_correction_that_is_taken_out_is_not_in_the_write() {
     model.set_mode(SURVEY);
     model.undo(keys::MSGOUT_RTCM_3X_TYPE1230_USB.id);
     let requests = press(&mut model, &mut tags);
-    // CFG-MSGOUT-RTCM_3X_TYPE1230_USB and TYPE1005_USB, on (6.9.9).
+    // CFG-MSGOUT-RTCM_3X_TYPE1230_USB and TYPE1005_USB, on (6.9.11).
     assert!(!holds(&requests, &[0x06, 0x03, 0x91, 0x20]));
     assert!(holds(&requests, &[0xc0, 0x02, 0x91, 0x20, 0x01]));
 }

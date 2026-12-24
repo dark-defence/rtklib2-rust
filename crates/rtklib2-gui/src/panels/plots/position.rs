@@ -7,7 +7,7 @@ use crate::panels::keep_together;
 use eframe::egui;
 use rtklib2_core::coord::Geodetic;
 
-use super::{PlotFile, Tab};
+use super::{PlotFile, Tab, number_now};
 use crate::compare::{Summary, rank_value, summary};
 use crate::job::{Job, Polled, Progress};
 use crate::series::Series;
@@ -239,9 +239,8 @@ impl Position {
     /// The number of the reference file: the picked one while it is shown, else the first
     /// shown file.
     pub(crate) fn reference_of(&self, files: &[PlotFile<'_>]) -> u64 {
-        let shown = |number| files.iter().any(|f| f.file.number() == number);
         self.reference
-            .filter(|&number| shown(number))
+            .and_then(|picked| number_now(files, picked))
             .or_else(|| files.first().map(|f| f.file.number()))
             .unwrap_or_default()
     }
@@ -356,6 +355,13 @@ impl Position {
                     self.failed = Some(key.clone());
                     self.job = None;
                 }
+            }
+        }
+        // A file can get another name while its number stays.
+        if let Some((key, outcome)) = &mut self.outcome {
+            let name = name_of(files, key.reference);
+            if !name.is_empty() {
+                name.clone_into(&mut outcome.reference_name);
             }
         }
         let reference = self.reference_of(files);

@@ -104,6 +104,7 @@ fn the_rover_card_shows_no_coordinates() {
     drawn.push(dialog);
     assert!(drawn[0].has("A base point is stored in the receiver."));
     for drawn in drawn {
+        assert!(!drawn.texts.is_empty());
         let nodes = drawn
             .nodes
             .iter()
@@ -127,6 +128,19 @@ fn the_factory_dialog_has_the_box_of_the_base_point() {
     let drawn = screen.click(&mut model, "Delete the stored base point too");
     assert_eq!(model.factory_point().map(|(on, _)| on), Some(true));
     assert!(drawn.has("Deleted settings cannot be brought back."));
+}
+
+#[test]
+fn an_empty_field_that_must_be_filled_is_listed_under_show() {
+    let mut model = model(0, false);
+    model.set_mode(KNOWN);
+    model.set_only(true);
+    let fields = super::shown(&model).map_or_else(Vec::new, |(_, fields)| fields);
+    assert!(
+        fields
+            .iter()
+            .any(|entry| entry.key.id == keys::TMODE_LAT.id)
+    );
 }
 
 // "Show" leaves a field in while its text is typed, also at the value of now. A field

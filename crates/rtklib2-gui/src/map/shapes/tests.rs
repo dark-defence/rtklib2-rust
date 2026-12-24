@@ -2,6 +2,7 @@
 //! Expected values come from distances on the WGS84 ellipsoid and counts of pieces by
 //! hand.
 
+use crate::map::path::LINES_HERE;
 use eframe::egui::{Rect, Vec2};
 
 use super::*;
@@ -209,6 +210,30 @@ fn long_lines_get_longer_pieces_and_a_note_above_4_km() {
             "{count}"
         );
     }
+}
+
+// A track with times is drawn as a track, not as a shape: no line is made of it. Made,
+// these 100 steps of 170 degrees would be some 1.9 million points.
+#[test]
+fn no_line_is_made_of_a_track_with_times() {
+    let places: Vec<_> = (0..=100)
+        .map(|i| [if i % 2 == 0 { 0.0 } else { 170.0 }, 0.0])
+        .collect();
+    let whens: String = (0..places.len())
+        .map(|i| format!("<when>2026-05-03T10:{:02}:{:02}Z</when>", i / 60, i % 60))
+        .collect();
+    let coords: String = places
+        .iter()
+        .map(|[x, y]| format!("<gx:coord>{x} {y}</gx:coord>"))
+        .collect();
+    let body = placemark(&format!("<gx:Track>{whens}{coords}</gx:Track>"));
+    let before = LINES_HERE.get();
+    let prepared = prepared(&body);
+    assert_eq!(LINES_HERE.get(), before);
+    assert_eq!(prepared.tracks.len(), 1);
+    assert!(prepared.tracks[0].timed.is_some());
+    assert_eq!(prepared.tracks[0].shapes.len(), 0);
+    assert!(!prepared.notes.iter().any(|note| note == LONG_LINES_TEXT));
 }
 
 /// A ring whose longitude goes to and fro between 90 W and 90 E, its latitude by
