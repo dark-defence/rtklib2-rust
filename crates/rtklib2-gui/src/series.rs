@@ -95,6 +95,40 @@ struct Column {
     last: usize,
 }
 
+impl Column {
+    fn new(at: i64, i: usize) -> Column {
+        Column {
+            at,
+            first: i,
+            low: i,
+            high: i,
+            last: i,
+        }
+    }
+
+    /// Takes point `i` of the column.
+    fn take(&mut self, i: usize, values: &[f64]) {
+        if values[i] < values[self.low] {
+            self.low = i;
+        }
+        if values[i] > values[self.high] {
+            self.high = i;
+        }
+        self.last = i;
+    }
+
+    /// Puts the points that the column keeps at the end of `out`, in their order.
+    fn keep(self, times: &[f64], values: &[f64], out: &mut Vec<PlotPoint>) {
+        let mut kept = [self.first, self.low, self.high, self.last];
+        kept.sort_unstable();
+        for (place, &i) in kept.iter().enumerate() {
+            if place == 0 || kept[place - 1] != i {
+                out.push(PlotPoint::new(times[i], values[i]));
+            }
+        }
+    }
+}
+
 /// The line pieces of `values` over `times` (rising) for a plot of the times `range` that
 /// is `columns` pixel columns wide. Each column keeps at most 4 points of a piece: the
 /// first, the smallest, the largest and the last one, so no peak is lost. One point on
@@ -130,15 +164,8 @@ pub(crate) fn columns(
         }
     };
     let keep = |column: Option<Column>, piece: &mut Vec<PlotPoint>| {
-        let Some(column) = column else {
-            return;
-        };
-        let mut kept = [column.first, column.low, column.high, column.last];
-        kept.sort_unstable();
-        for (place, &i) in kept.iter().enumerate() {
-            if place == 0 || kept[place - 1] != i {
-                piece.push(PlotPoint::new(times[i], values[i]));
-            }
+        if let Some(column) = column {
+            column.keep(times, values, piece);
         }
     };
     let first = from.saturating_sub(1);
@@ -167,25 +194,8 @@ pub(crate) fn columns(
             }
         }
         match &mut open {
-            Some(column) if column.at == at => {
-                if value < values[column.low] {
-                    column.low = i;
-                }
-                if value > values[column.high] {
-                    column.high = i;
-                }
-                column.last = i;
-            }
-            _ => {
-                let new = Column {
-                    at,
-                    first: i,
-                    low: i,
-                    high: i,
-                    last: i,
-                };
-                keep(open.replace(new), &mut piece);
-            }
+            Some(column) if column.at == at => column.take(i, values),
+            _ => keep(open.replace(Column::new(at, i)), &mut piece),
         }
     }
     keep(open, &mut piece);
@@ -193,6 +203,107 @@ pub(crate) fn columns(
         pieces.push(piece);
     }
     pieces
+}
+
+/// How bad a kind of solution is: the smaller, the worse.
+fn rank(kind: SolutionKind) -> u8 {
+    match kind {
+        SolutionKind::Other => 0,
+        SolutionKind::Single => 1,
+        SolutionKind::Corrected => 2,
+        SolutionKind::Float => 3,
+        SolutionKind::Fix => 4,
+    }
+}
+
+/// The worst kind of each of `columns` pixel columns for the times `range`; `None` where
+/// no point is. A point covers the columns up to the next one, unless a gap (`gaps`) lies
+/// between them. So one bad epoch stays in its column among many good ones.
+pub(crate) fn strip(
+    times: &[f64],
+    kinds: &[SolutionKind],
+    range: [f64; 2],
+    columns: usize,
+    gaps: &[usize],
+) -> Vec<Option<SolutionKind>> {
+    let [start, end] = range;
+    let mut out: Vec<Option<SolutionKind>> = vec![None; columns];
+    let count = times.len().min(kinds.len());
+    if columns == 0 || end <= start {
+        return out;
+    }
+    let column_of = |time: f64| ((time - start) / (end - start) * columns as f64).floor() as i64;
+    let from = times[..count]
+        .partition_point(|&t| t < start)
+        .saturating_sub(1);
+    let mut gap = gaps.partition_point(|&g| g <= from);
+    for i in from..count {
+        if times[i] > end {
+            break;
+        }
+        while gaps.get(gap).is_some_and(|&g| g <= i) {
+            gap += 1;
+        }
+        let joined = gaps.get(gap) != Some(&(i + 1));
+        let mut first = column_of(times[i]);
+        let mut last = match times.get(i + 1) {
+            Some(&next) if joined => (column_of(next) - 1).max(first),
+            _ => first,
+        };
+        // A point at the end of the range is in the last column.
+        if times[i] >= start {
+            first = first.min(columns as i64 - 1);
+            last = last.max(first);
+        }
+        for column in first.max(0)..=last.min(columns as i64 - 1) {
+            let slot = &mut out[column as usize];
+            if slot.is_none_or(|kind| rank(kinds[i]) < rank(kind)) {
+                *slot = Some(kinds[i]);
+            }
+        }
+    }
+    out
+}
+
+/// The points of `values` over `times` (rising) in `range` that each kind of solution
+/// keeps for `columns` pixel columns: the first, the smallest, the largest and the last
+/// one of each column, in the order of [`SolutionKind::ALL`]. A NaN value is left out.
+pub(crate) fn kind_points(
+    times: &[f64],
+    values: &[f64],
+    kinds: &[SolutionKind],
+    range: [f64; 2],
+    columns: usize,
+) -> [Vec<PlotPoint>; SolutionKind::ALL.len()] {
+    let [start, end] = range;
+    let count = times.len().min(values.len()).min(kinds.len());
+    let columns = columns.max(1) as i64;
+    let mut out: [Vec<PlotPoint>; SolutionKind::ALL.len()] = Default::default();
+    let mut open: [Option<Column>; SolutionKind::ALL.len()] = Default::default();
+    for i in times[..count].partition_point(|&t| t < start)..count {
+        if times[i] > end {
+            break;
+        }
+        if values[i].is_nan() {
+            continue;
+        }
+        let at = (((times[i] - start) / (end - start) * columns as f64) as i64).min(columns - 1);
+        let kind = kinds[i] as usize;
+        match &mut open[kind] {
+            Some(column) if column.at == at => column.take(i, values),
+            slot => {
+                if let Some(column) = slot.replace(Column::new(at, i)) {
+                    column.keep(times, values, &mut out[kind]);
+                }
+            }
+        }
+    }
+    for (column, out) in open.into_iter().zip(&mut out) {
+        if let Some(column) = column {
+            column.keep(times, values, out);
+        }
+    }
+    out
 }
 
 #[cfg(test)]

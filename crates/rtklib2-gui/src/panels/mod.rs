@@ -6,6 +6,8 @@ use rtklib2_core::sat::{Satellite, System};
 use rtklib2_formats::ubx::ids;
 use rtklib2_formats::ubx::nav_sat::{Health, SignalQuality};
 
+use crate::track::SolutionKind;
+
 pub(crate) mod config;
 pub(crate) mod connection;
 pub(crate) mod dashboard;
@@ -138,6 +140,19 @@ pub(crate) fn system_name(system: Option<System>) -> &'static str {
         // `System` is `non_exhaustive`, so `Some(_)` needs an arm of its own.
         None | Some(_) => "other",
     }
+}
+
+/// The colour of a kind of solution, for the dark and the light theme.
+pub(crate) fn kind_color(kind: SolutionKind, dark: bool) -> egui::Color32 {
+    let (dark_color, light_color) = match kind {
+        SolutionKind::Fix => ((0x00, 0xa8, 0x88), (0x00, 0x8f, 0x78)),
+        SolutionKind::Float => ((0xfb, 0xb3, 0x15), (0xf2, 0xa6, 0x00)),
+        SolutionKind::Corrected => ((0x33, 0x8c, 0xed), (0x25, 0x7d, 0xe0)),
+        SolutionKind::Single => ((0xdc, 0x3c, 0x3d), (0xc4, 0x26, 0x2e)),
+        SolutionKind::Other => ((0x80, 0x80, 0x80), (0x80, 0x80, 0x80)),
+    };
+    let (r, g, b) = if dark { dark_color } else { light_color };
+    egui::Color32::from_rgb(r, g, b)
 }
 
 /// The colour of a system (start values, `untested`).
