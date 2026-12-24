@@ -168,11 +168,8 @@ fn position_mode(set: &OptionSet, run: Run) -> bool {
 }
 
 fn solution_type(set: &OptionSet, run: Run) -> bool {
-    match run {
-        Run::Single => false,
-        Run::Rtk => set.word("pos1-soltype") != "forward",
-        Run::Post => !["forward", "backward"].contains(&set.word("pos1-soltype")),
-    }
+    // A run over whole files does each word.
+    run == Run::Rtk && set.word("pos1-soltype") != "forward"
 }
 
 /// The source of the base position. A run over whole files finds it in the data for
@@ -646,8 +643,10 @@ impl OptionSet {
     /// With `pos1-posmode` `single` the options are those of
     /// [`OptionSet::spp_options`] and the run is forward; `pos1-soltype` and
     /// `out-solstatic` then change nothing. In each other case the options are those of
-    /// [`OptionSet::rtk_options`]. A combined `pos1-soltype` is in the list, and the
-    /// direction is forward; for a combined run set [`PostOptions::direction`]. With the
+    /// [`OptionSet::rtk_options`], and `forward`, `backward`, `combined` and
+    /// `combined-nophasereset` of `pos1-soltype` give [`Direction::Forward`],
+    /// [`Direction::Backward`], [`Direction::Combined`] and
+    /// [`Direction::CombinedKeepFilter`]. With the
     /// `ant2-postype` `single`, `posfile` or `rinexhead`, [`OptionSet::base_position`]
     /// gives `None`: the run over files (`post_files` of the crate `rtklib2-stream`) finds
     /// the position.
@@ -657,9 +656,12 @@ impl OptionSet {
             return (PostOptions::single(options), unsupported);
         }
         let mut options = PostOptions::relative(self.engine_options());
-        if self.word("pos1-soltype") == "backward" {
-            options.direction = Direction::Backward;
-        }
+        options.direction = match self.word("pos1-soltype") {
+            "backward" => Direction::Backward,
+            "combined" => Direction::Combined,
+            "combined-nophasereset" => Direction::CombinedKeepFilter,
+            _ => Direction::Forward,
+        };
         (options, self.listed(Run::Post, false))
     }
 

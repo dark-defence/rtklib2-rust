@@ -1,6 +1,7 @@
 use super::super::table::TABLE;
 use super::*;
 use crate::pos::{PosAngleForm, PosForm, PosOptions, PosTimeForm, PosTimeSystem};
+use rtklib2_core::post::Direction;
 use rtklib2_core::spp::SppIonosphere;
 
 /// A set with these values over the defaults.
@@ -86,7 +87,7 @@ fn values_of_the_engines_are_listed() {
     check_values(
         "pos1-soltype",
         &["combined", "combined-nophasereset"],
-        relative("pos1-soltype"),
+        ["pos1-soltype", "", "", ""],
     );
     check_values(
         "pos1-sateph",
@@ -183,6 +184,20 @@ fn values_that_depend_on_another_key_are_listed() {
         let antenna = &key[..4];
         let form = format!("{antenna}-postype");
         check(&[(&[(key, value), (&form, "xyz")], ["", "", "", ""])]);
+    }
+}
+
+/// Each word of `pos1-soltype` gives the direction of a run over whole files.
+#[test]
+fn each_word_of_the_solution_type_gives_its_direction() {
+    for (word, direction) in [
+        ("forward", Direction::Forward),
+        ("backward", Direction::Backward),
+        ("combined", Direction::Combined),
+        ("combined-nophasereset", Direction::CombinedKeepFilter),
+    ] {
+        let set = set_of(&[("pos1-soltype", word)]);
+        assert_eq!(set.post_options().0.direction, direction, "{word}");
     }
 }
 

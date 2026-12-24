@@ -340,8 +340,8 @@ type FileLists = (&'static str, &'static str, &'static str, &'static str);
 const FILE_LISTS: [FileLists; 15] = [
     ("options/f9p_ppk.conf",
         "pos1-soltype ant2-postype",
-        "pos1-soltype",
-        "pos1-soltype out-outopt"),
+        "",
+        "out-outopt"),
     ("reference/post_ant_name.conf",
         "ant1-anttype ant2-anttype",
         "ant1-anttype ant2-anttype",
@@ -355,10 +355,9 @@ const FILE_LISTS: [FileLists; 15] = [
     ("reference/post_form_rtk.conf", "", "", "out-outopt"),
     ("reference/post_back_float.conf", "pos1-soltype", "", ""),
     ("reference/post_back_fix.conf", "pos1-soltype", "", ""),
-    ("reference/post_comb_float.conf", "pos1-soltype", "pos1-soltype", "pos1-soltype"),
+    ("reference/post_comb_float.conf", "pos1-soltype", "", ""),
     ("reference/post_one_fore.conf", "", "out-solstatic", "out-solstatic"),
-    ("reference/post_one_comb.conf", "pos1-soltype", "pos1-soltype out-solstatic",
-        "pos1-soltype out-solstatic"),
+    ("reference/post_one_comb.conf", "pos1-soltype", "out-solstatic", "out-solstatic"),
     ("reference/rtk_gps_nodyn.conf", "", "", ""),
     ("options/unusual.conf", "", "", "out-outopt"),
 ];
