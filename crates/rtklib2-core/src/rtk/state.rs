@@ -257,10 +257,13 @@ pub(crate) struct SatTrack {
     pub(crate) slip: [u8; MAX_FREQUENCIES], // with the saved LLI in bits 7-6 and 5-4
     pub(crate) half: [bool; MAX_FREQUENCIES], // the half-cycle flag is valid
     pub(crate) lock: [i32; MAX_FREQUENCIES], // lock count of the phase
-    pub(crate) outage: [u32; MAX_FREQUENCIES], // wraps
+    /// The channel bias (cycles) that the holds learned, 0.0 without one: of GLONASS and SBAS
+    /// satellites with [`GlonassAmbiguity::FixAndHold`](super::GlonassAmbiguity::FixAndHold).
+    pub(crate) channel_bias: [f64; MAX_FREQUENCIES],
+    pub(crate) outage: [u32; MAX_FREQUENCIES],     // wraps
     pub(crate) slip_count: [u32; MAX_FREQUENCIES], // wraps
     pub(crate) reject_count: [u32; MAX_FREQUENCIES], // wraps
-    pub(crate) gf: [f64; MAX_FREQUENCIES - 1], // geometry-free phase (m)
+    pub(crate) gf: [f64; MAX_FREQUENCIES - 1],     // geometry-free phase (m)
     pub(crate) phase_time: [[Option<Time>; MAX_FREQUENCIES]; 2], // [rover, base]
     pub(crate) phase: [[f64; MAX_FREQUENCIES]; 2], // (cycles): [rover, base]
     pub(crate) code: [[Option<Code>; 2]; MAX_FREQUENCIES], // per slot: [rover, base]
@@ -282,6 +285,7 @@ impl SatTrack {
             .chain(self.code_residual.iter().flatten())
             .chain(self.phase_residual.iter().flatten())
             .chain(&self.gf)
+            .chain(&self.channel_bias)
             .chain(self.phase.iter().flatten())
             .chain(self.cycle_length.iter());
         let mut times = self.phase_time.iter().flatten().flatten();
@@ -309,6 +313,7 @@ impl SatTrack {
             slip: [0; MAX_FREQUENCIES],
             half: [false; MAX_FREQUENCIES],
             lock: [0; MAX_FREQUENCIES],
+            channel_bias: [0.0; MAX_FREQUENCIES],
             outage: [0; MAX_FREQUENCIES],
             slip_count: [0; MAX_FREQUENCIES],
             reject_count: [0; MAX_FREQUENCIES],

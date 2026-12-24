@@ -1260,3 +1260,24 @@ fn the_baseline_length_is_the_norm_of_the_baseline_vector() {
         expected.to_bits()
     );
 }
+
+/// A reset after a slip sets the channel bias of an SBAS satellite to 0 and keeps that of a
+/// GLONASS satellite; without a slip both stay.
+#[test]
+fn a_slip_clears_the_channel_bias_of_sbas_and_keeps_that_of_glonass() {
+    let sbas = Satellite::new(System::Sbas, 129).unwrap();
+    let glonass = Satellite::new(System::Glonass, 1).unwrap();
+    for (satellite, after_slip) in [(sbas, 0.0), (glonass, 0.25)] {
+        for (lli, wanted) in [(1, after_slip), (0, 0.25)] {
+            let mut s = Setup::new();
+            s.tracks.track_mut(satellite, 2, 20, 0).channel_bias = [0.25; 4];
+            let (mut rover, mut base) = pair(1);
+            (rover.satellite, base.satellite) = (satellite, satellite);
+            rover.lli[0] = lli;
+            rover.pseudorange = [None; 4];
+            s.call(30.0, &[(rover, base)]);
+            let track = s.tracks.track_mut(satellite, 2, 20, 0);
+            assert_eq!(track.channel_bias[0], wanted, "{satellite:?} {lli}");
+        }
+    }
+}

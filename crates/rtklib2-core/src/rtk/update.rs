@@ -52,7 +52,7 @@ use super::{AmbiguityMode, RtkEvent, RtkIonosphere, RtkMode, RtkOptions, RtkTrop
 use crate::consts::{CLIGHT, RE_WGS84};
 use crate::coord::{EcefPosition, covariance_to_ecef, ecef_to_geodetic, norm, sum_products};
 use crate::ephemeris::Navigation;
-use crate::sat::Satellite;
+use crate::sat::{Satellite, System};
 use alloc::vec::Vec;
 
 /// A position with a norm up to this value (m) is not set: half of the earth radius. It is
@@ -430,6 +430,10 @@ pub(super) fn update_biases(
             states.set_zero(key);
             track.reject_count[k] = 0;
             track.lock[k] = options.min_lock.saturating_neg();
+            // the channel bias of GLONASS stays, that of SBAS starts again
+            if satellite.system() != System::Glonass {
+                track.channel_bias[k] = 0.0;
+            }
         }
         // estimate the approximate phase bias by the phase difference minus the code
         // difference

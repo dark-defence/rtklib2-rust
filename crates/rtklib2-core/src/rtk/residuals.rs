@@ -10,8 +10,7 @@
 //!
 //! The baseline length constraint is a row and a group of its own after the double
 //! differences: see [`double_differences`]. Not implemented here: the antenna correction (it
-//! is 0 without antenna data), the inter-channel bias terms of GLONASS and SBAS, and the
-//! earth tide. The satellites excluded by the options are dropped by the caller before the
+//! is 0 without antenna data) and the earth tide. The satellites excluded by the options are dropped by the caller before the
 //! records come here.
 //!
 //! # Look angles
@@ -32,8 +31,8 @@ use super::slip::{
 use super::state::{MAX_FREQUENCIES, ObsRecord, StateKey, States, Tracks};
 use super::update::{MIN_POSITION_NORM, baseline_length, baseline_vector};
 use super::{
-    BaselineResidual, DoubleDifference, DoubleDifferencePass, Receiver, ResidualKind, RtkEvent,
-    RtkIonosphere, RtkOptions,
+    BaselineResidual, DoubleDifference, DoubleDifferencePass, GlonassAmbiguity, Receiver,
+    ResidualKind, RtkEvent, RtkIonosphere, RtkOptions,
 };
 use crate::atmos::{niell_mapping, saastamoinen_delay};
 use crate::consts::CLIGHT;
@@ -67,6 +66,9 @@ const IONO_FREE_BIAS_COEFFICIENT: f64 = 1.0;
 /// Number of system groups of the double differences: GPS with SBAS, GLONASS, Galileo,
 /// BeiDou, QZSS, NavIC.
 const SYSTEM_GROUPS: usize = 6;
+/// The frequencies of GLONASS that have a bias for each channel: the first two. A third one
+/// has one carrier for all satellites.
+pub(super) const GLONASS_BIAS_FREQUENCIES: usize = 2;
 /// Factor of the phase standard deviation in the receiver error term: the deviation in
 /// cycles is used as this much of a value of the code unit. RTKLIB-EX value.
 const PHASE_DEVIATION_FACTOR: f64 = 0.2;
@@ -517,6 +519,16 @@ pub(crate) struct DoubleDifferences {
     pub(crate) baseline: Option<BaselineResidual>,
 }
 
+/// Whether the pair of a reference and another satellite of these systems takes its channel
+/// biases at the frequency `frq`: a pair of GLONASS satellites on the first two frequencies,
+/// a GPS reference with an SBAS satellite on every one.
+fn has_channel_bias(systems: (System, System), frq: usize) -> bool {
+    match systems {
+        (System::Glonass, System::Glonass) => frq < GLONASS_BIAS_FREQUENCIES,
+        (reference, satellite) => reference == System::Gps && satellite == System::Sbas,
+    }
+}
+
 /// The double differences of the residuals, and the baseline length row after them. The
 /// ionosphere terms of the estimated ionosphere and the troposphere terms of the estimated
 /// troposphere are in.
@@ -870,7 +882,16 @@ fn pair_row(
             h.push((key_j, -CLIGHT / freq_j));
         }
     }
-    // The GLONASS and SBAS terms subtract inter-channel bias terms that are 0.0 here
+    if options.ambiguity.glonass == GlonassAmbiguity::FixAndHold
+        && has_channel_bias((sat_i.system(), sat_j.system()), frq)
+    {
+        let bias = |satellite: Satellite| {
+            tracks
+                .get(satellite)
+                .map_or(0.0, |track| track.channel_bias[frq])
+        };
+        v -= bias(sat_i) * CLIGHT / freq_i - bias(sat_j) * CLIGHT / freq_j;
+    }
     let kind = if code {
         ResidualKind::Code
     } else {

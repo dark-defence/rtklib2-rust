@@ -2336,3 +2336,50 @@ fn an_included_satellite_skips_the_health_test_only() {
     let out = one_record(Receiver::Rover, &record, 1, &masked);
     assert_eq!((out.phase[0], out.code[0]), (None, None));
 }
+
+/// With the GLONASS mode fix-and-hold a phase and a code row of a GPS reference and an SBAS
+/// satellite, and of two GLONASS satellites, are reduced by the channel biases: the carrier
+/// of G01 is `CLIGHT` (1 m for one cycle) and that of the other satellite `CLIGHT/2` (2 m),
+/// so with the biases 0.25 and 0.125 cycles both rows change by `-(0.25*1 - 0.125*2)` = 0,
+/// with 0.25 and 0.5 by `-(0.25 - 1.0)` = 0.75. In the mode on nothing changes.
+#[test]
+fn channel_biases_reduce_phase_and_code_rows() {
+    let sbas = Satellite::new(System::Sbas, 129).unwrap();
+    let glonass = |prn| Satellite::new(System::Glonass, prn).unwrap();
+    for (reference, other) in [(g(1), sbas), (glonass(1), glonass(2))] {
+        let residuals = |mode, biases: [f64; 2]| {
+            let mut case = Case::new(&[(reference, 60.0), (other, 30.0)]);
+            case.options.systems = vec![System::Gps, System::Glonass, System::Sbas];
+            case.options.ambiguity.glonass = mode;
+            case.rover[1].frequency[0] = Some(CLIGHT / 2.0);
+            for (satellite, bias) in [reference, other].into_iter().zip(biases) {
+                case.track(satellite).channel_bias[0] = bias;
+            }
+            let out = case.run(true);
+            assert_eq!(trace(&out), [(reference, other, L), (reference, other, P)]);
+            [out.trace[0].residual, out.trace[1].residual]
+        };
+        let plain = residuals(GlonassAmbiguity::FixAndHold, [0.0; 2]);
+        for (biases, change) in [([0.25, 0.125], 0.0), ([0.25, 0.5], 0.75)] {
+            let with = residuals(GlonassAmbiguity::FixAndHold, biases);
+            assert_eq!(with, plain.map(|v| v + change), "{other:?} {biases:?}");
+            assert_eq!(residuals(GlonassAmbiguity::On, biases), plain);
+        }
+    }
+}
+
+/// The pairs that take their channel biases.
+#[test]
+fn which_pairs_take_channel_biases() {
+    use System::{Galileo, Glonass, Gps, Sbas};
+    let cases = [
+        ((Glonass, Glonass), 1, true),
+        ((Glonass, Glonass), 2, false),
+        ((Gps, Sbas), 3, true),
+        ((Gps, Gps), 0, false),
+        ((Galileo, Galileo), 0, false),
+    ];
+    for (systems, frq, wanted) in cases {
+        assert_eq!(has_channel_bias(systems, frq), wanted, "{systems:?} {frq}");
+    }
+}

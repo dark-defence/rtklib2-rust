@@ -635,6 +635,7 @@ impl Rtk {
                             snr_rover: nonzero(f64::from(track.snr_rover[f])),
                             slip: track.slip[f] & (LLI_SLIP | LLI_HALFC),
                             lock: track.lock[f],
+                            channel_bias: nonzero(track.channel_bias[f]),
                             ambiguity: AmbiguityUse::from_flag(track.fix[f]),
                             outage: track.outage[f],
                             slip_count: track.slip_count[f],
@@ -1448,6 +1449,13 @@ pub struct FrequencyStatus {
     pub bias: Option<f64>,
     /// Variance of the phase bias, in cycles^2 (m^2 with `IonoFree`); `None` when it is 0.
     pub bias_variance: Option<f64>,
+    /// The bias of the channel of this satellite (cycles) that the holds of
+    /// [`GlonassAmbiguity::FixAndHold`] learned; the residuals of phase and code use it for a
+    /// pair of GLONASS satellites on the first two frequencies and for an SBAS satellite
+    /// against GPS. `None` when it is 0, so also without that mode. A cycle slip or two
+    /// rejected double differences set that of an SBAS satellite to 0 and keep that of a
+    /// GLONASS satellite.
+    pub channel_bias: Option<f64>,
 }
 
 /// The state of a satellite.
