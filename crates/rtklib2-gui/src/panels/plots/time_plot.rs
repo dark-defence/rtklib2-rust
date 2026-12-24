@@ -1,0 +1,126 @@
+//! One plot over the shared time axis: its marks of time, the zoom by the wheel, the line
+//! of the cursor and what the user did with it.
+
+use std::ops::RangeInclusive;
+
+use eframe::egui;
+use egui_plot::{GridInput, GridMark, Plot, PlotBounds, PlotUi, VLine};
+
+use super::{
+    Axis, GRID_SPACING_POINTS, LABEL_WIDTH_POINTS, SAME_RANGE, TITLE_HEIGHT, Y_AXIS_WIDTH,
+    step_for, time_label, time_marks, time_title, zoom_with_wheel,
+};
+
+/// The steps of an axis of whole numbers.
+const WHOLE_STEPS: [f64; 7] = [1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0];
+
+/// What a plot shows.
+pub(super) struct Spec<'a> {
+    /// The name of the plot, for its state.
+    pub(super) id: (&'static str, usize),
+    /// The label of the value axis.
+    pub(super) label: &'a str,
+    pub(super) height: f32,
+    /// The lowest plot has the title of the time axis.
+    pub(super) lowest: bool,
+    pub(super) axis: Axis,
+    pub(super) range: [f64; 2],
+    /// The values that the value axis shows; `None` leaves them to the plot.
+    pub(super) y: Option<[f64; 2]>,
+    /// The value axis has whole numbers only.
+    pub(super) whole: bool,
+    /// The time of the cursor on the axis.
+    pub(super) cursor: Option<f64>,
+}
+
+/// What a plot was after its frame.
+pub(super) struct Shown {
+    /// The area of the values.
+    pub(super) frame: egui::Rect,
+    /// The height of the plot with its labels.
+    #[cfg(test)]
+    pub(super) height: f32,
+    /// The range of time that the user asks for: `Some(None)` for all.
+    pub(super) range: Option<Option<[f64; 2]>>,
+    /// The time of the axis under the pointer.
+    pub(super) pointer: Option<f64>,
+}
+
+pub(super) fn show<'a>(
+    ui: &mut egui::Ui,
+    spec: &Spec<'_>,
+    draw: impl FnOnce(&mut PlotUi<'a>) + 'a,
+) -> Shown {
+    let Spec {
+        axis,
+        range,
+        lowest,
+        y,
+        cursor,
+        ..
+    } = *spec;
+    let title = if lowest { TITLE_HEIGHT } else { 0.0 };
+    let mut plot = Plot::new(spec.id)
+        .height(spec.height + title)
+        .allow_zoom([true, false])
+        .allow_scroll(false)
+        .show_x(false)
+        .show_y(false)
+        .label_formatter(|_| None)
+        .y_axis_label(spec.label)
+        .y_axis_min_width(Y_AXIS_WIDTH)
+        .x_grid_spacer(move |input: GridInput| {
+            let least = input.base_step_size * LABEL_WIDTH_POINTS / GRID_SPACING_POINTS;
+            time_marks(input.bounds, step_for(least))
+        })
+        .x_axis_formatter(move |mark: GridMark, _: &RangeInclusive<f64>| {
+            time_label(mark.value, mark.step_size, axis.days)
+        });
+    if spec.whole {
+        plot = plot.y_grid_spacer(|input: GridInput| {
+            let found = WHOLE_STEPS.into_iter().find(|&s| s >= input.base_step_size);
+            time_marks(input.bounds, found.unwrap_or(WHOLE_STEPS[6]))
+        });
+    }
+    if lowest {
+        plot = plot.x_axis_label(time_title(axis));
+    }
+    let response = plot.show(ui, move |plot_ui| {
+        match y {
+            Some(y) => plot_ui
+                .set_plot_bounds(PlotBounds::from_min_max([range[0], y[0]], [range[1], y[1]])),
+            None => plot_ui.set_plot_bounds_x(range[0]..=range[1]),
+        }
+        zoom_with_wheel(plot_ui);
+        let pointer = plot_ui
+            .pointer_coordinate()
+            .filter(|_| plot_ui.response().contains_pointer())
+            .map(|at| at.x);
+        draw(plot_ui);
+        if let Some(at) = cursor {
+            let color = plot_ui
+                .ctx()
+                .style_of(plot_ui.ctx().theme())
+                .visuals
+                .weak_text_color();
+            plot_ui.vline(VLine::new("", at).color(color).width(1.0));
+        }
+        pointer
+    });
+    let bounds = response.transform.bounds();
+    let seen = [bounds.min()[0], bounds.max()[0]];
+    let tolerance = SAME_RANGE * (range[1] - range[0]);
+    let changed = (seen[0] - range[0]).abs() > tolerance || (seen[1] - range[1]).abs() > tolerance;
+    let asked = if response.response.double_clicked() {
+        Some(None)
+    } else {
+        changed.then_some(Some(seen))
+    };
+    Shown {
+        frame: *response.transform.frame(),
+        #[cfg(test)]
+        height: response.response.rect.height(),
+        range: asked,
+        pointer: response.inner,
+    }
+}
