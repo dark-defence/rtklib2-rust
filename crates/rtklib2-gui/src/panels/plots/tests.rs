@@ -1,5 +1,5 @@
-//! Tests of the axes. The expected steps and labels are written by hand: the shortest
-//! step of the list that gives one label its room on screen.
+//! Tests of the axes. The expected steps and labels are written by hand: the
+//! shortest step of the list that gives one label its room on screen.
 
 use super::*;
 
@@ -56,7 +56,7 @@ fn marks_and_labels_before_the_first_midnight() {
     assert_eq!(time_label(-3_600.0, 3_600.0, true), "0 23:00");
 }
 
-// The least step is the range of the values times 18 points over the height of the plot.
+// The least step: the range of the values times 18 points over the height of the plot.
 #[test]
 fn a_value_step_is_one_two_or_five_times_a_power_of_ten() {
     for (least, step) in [
