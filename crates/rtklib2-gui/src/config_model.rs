@@ -630,7 +630,11 @@ impl ConfigModel {
             } => {
                 follow_up = self.on_read(tags, layer, &asked, purpose, report);
                 follow_up.extend(self.reread_refused(tags));
-                "Checking what the receiver kept".to_owned()
+                match purpose {
+                    ReadPurpose::Column => "Reading the settings",
+                    ReadPurpose::ReadBack(_) => "Checking what the receiver kept",
+                }
+                .to_owned()
             }
             Job::Write(index) => {
                 follow_up = self.on_write_report(tags, index, report);
