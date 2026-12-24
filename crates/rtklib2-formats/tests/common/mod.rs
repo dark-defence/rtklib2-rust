@@ -1567,9 +1567,9 @@ pub fn parse_stat(text: &str) -> Vec<StatEpoch> {
         // values), `$VELACC` (tag, week, tow, stat, 12 values), `$CLK` (tag, week, tow,
         // stat, the constant 1, 6 clock values), `$ION` (tag, week, tow, stat, id, az, el,
         // x, xa), `$TROP` (tag, week, tow, stat, receiver, x, xa), `$HWBIAS` (tag, week,
-        // tow, stat, frequency, x, xa), `$SAT` (tag, week, tow,
-        // id and 16 more fields: no stat). The offsets of `csv_numbers` below follow the
-        // same formats.
+        // tow, stat, frequency, x, xa),
+        // `$SAT` (tag, week, tow, id and 16 more fields: no stat). The offsets of `csv_numbers`
+        // below follow the same formats.
         let expected = match tag {
             "$POS" => 10,
             "$VELACC" => 16,
