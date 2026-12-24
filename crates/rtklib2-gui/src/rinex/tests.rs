@@ -265,3 +265,121 @@ fn m2_version_211_equals_the_stored_files() {
         ]
     );
 }
+
+/// The observation types of the header of a written file.
+fn types(text: &str) -> Vec<&str> {
+    text.lines()
+        .filter(|line| line.contains("OBS TYPES") || line.contains("TYPES OF OBSERV"))
+        .flat_map(|line| line[..convbin::LABEL_AT].split_whitespace())
+        .collect()
+}
+
+/// M3: the options of each of the 8 choices, and no signal strength type in the header
+/// when it is off.
+#[test]
+fn m3_options_follow_the_choices() {
+    for chosen in [Version::V304, Version::V211] {
+        for strength in [true, false] {
+            for doppler in [true, false] {
+                let options = options(Choices {
+                    version: chosen,
+                    strength,
+                    doppler,
+                });
+                let mut expected = ConvertOptions::default();
+                expected.version = if chosen == Version::V304 { 304 } else { 211 };
+                expected.kinds = ObsKinds::new(true, true, doppler, strength);
+                expected.ionosphere = true;
+                expected.program = concat!("rtklib2 ", env!("CARGO_PKG_VERSION")).to_owned();
+                let form: String = options
+                    .date
+                    .trim_end()
+                    .chars()
+                    .map(|c| if c.is_ascii_digit() { '0' } else { c })
+                    .collect();
+                assert_eq!(form, "00000000 000000 UTC");
+                expected.date = options.date.clone();
+                assert_eq!(options, expected);
+            }
+        }
+        for strength in [true, false] {
+            let choices = Choices {
+                strength,
+                ..version(chosen)
+            };
+            let (folder, plan) = with_log("m3", choices);
+            made(&plan);
+            let header = folder.text("ubx_20080526.obs");
+            let header = header.split("END OF HEADER").next().expect("a header");
+            // A system letter is one character; a type has two or three.
+            let has = types(header)
+                .iter()
+                .any(|kind| kind.len() > 1 && kind.starts_with('S'));
+            assert_eq!(has, strength, "{chosen:?}");
+        }
+    }
+}
+
+/// The folder of the tests of a run that does not end well: the log and old files at
+/// the three names.
+fn with_old_files(name: &str) -> (Temp, Plan) {
+    let folder = Temp::new(name);
+    let path = folder.put(LOG, log_bytes());
+    for extension in ["obs", "nav", "sbs"] {
+        folder.put(&format!("ubx_20080526.{extension}"), OLD);
+    }
+    (folder, planned(&path, Choices::default()))
+}
+
+fn assert_old_files(folder: &Temp, names: &[String]) {
+    assert_eq!(folder.names(), names);
+    for extension in ["obs", "nav", "sbs"] {
+        assert_eq!(folder.text(&format!("ubx_20080526.{extension}")), OLD);
+    }
+}
+
+/// M4: a run that ends well replaces the old files.
+#[test]
+fn m4_a_done_run_replaces_the_old_files() {
+    let (folder, plan) = with_old_files("m4-done");
+    assert_eq!(plan.replaced(), 3);
+    let names = folder.names();
+    let made = made(&plan);
+    assert_files_304(&folder);
+    assert_eq!(made.rows.len(), 3);
+    assert_eq!(folder.names(), names);
+}
+
+/// M4: a cancel at each place of the run leaves the folder as it was.
+#[test]
+fn m4_a_cancelled_run_changes_nothing() {
+    let len = log_bytes().len() as u64;
+    let (folder, plan) = with_old_files("m4-cancel");
+    let names = folder.names();
+
+    let progress = Progress::default();
+    progress.cancel();
+    assert_eq!(run(&plan, &progress), Err(Failure::Cancelled));
+    assert_old_files(&folder, &names);
+
+    // In the scan, in the approximate position, in the writing and after its last
+    // bytes, where only the look before the rename can see it.
+    let places: [(usize, u64); 4] = [(0, 1), (1, 1), (2, 1), (2, len)];
+    for (pass, after) in places {
+        let progress = Rc::new(Progress::default());
+        let cancel = Rc::clone(&progress);
+        let seen = Rc::new(Cell::new(false));
+        let reached = Rc::clone(&seen);
+        let hook: Hook = Rc::new(move |now, at| {
+            if now == pass && at >= after {
+                cancel.cancel();
+                reached.set(true);
+            }
+            Ok(())
+        });
+        let result = run_hooked(&plan, &progress, hook);
+        assert!(seen.get(), "the run did not get to {pass} {after}");
+        assert_eq!(result, Err(Failure::Cancelled), "{pass} {after}");
+        assert_old_files(&folder, &names);
+    }
+}
