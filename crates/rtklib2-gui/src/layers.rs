@@ -14,7 +14,7 @@ use rtklib2_core::coord::{EcefPosition, ecef_to_geodetic};
 use self::kml_rows::Chosen;
 use crate::compare::horizontal_95;
 use crate::live_spp::{SppModel, SppState};
-use crate::map::shapes::Shapes;
+use crate::map::shapes::{self, Shapes};
 use crate::open::{Files, OpenFile, OpenKml, Row};
 use crate::panels::distance_text;
 use crate::panels::plots::PlotFile;
@@ -197,7 +197,7 @@ fn word_of(origin: TrackOrigin) -> &'static str {
     match origin {
         TrackOrigin::Raw(_) => "Raw",
         TrackOrigin::Processed(_) => "Processed",
-        TrackOrigin::File(_) => "",
+        TrackOrigin::File(_) | TrackOrigin::Part { .. } => "",
     }
 }
 
@@ -474,7 +474,7 @@ fn row_of(
                 texts.note = note;
             }
         }
-        TrackOrigin::File(_) => (),
+        TrackOrigin::File(_) | TrackOrigin::Part { .. } => (),
     }
     texts
 }
@@ -570,7 +570,7 @@ fn receiver_index(origin: TrackOrigin) -> Option<usize> {
     let variant = match origin {
         TrackOrigin::Raw(_) => 0,
         TrackOrigin::Processed(_) => 1,
-        TrackOrigin::File(_) => return None,
+        TrackOrigin::File(_) | TrackOrigin::Part { .. } => return None,
     };
     Some(2 * origin.receiver()?.number() + variant)
 }
@@ -586,7 +586,8 @@ pub(crate) struct LayerList {
     /// The row of each calculation, in order.
     #[cfg(test)]
     calculated: Vec<TrackOrigin>,
-    /// Two rows for each receiver, and one for each file of the list.
+    /// Two rows for each receiver, one for each file of the list and one for each track
+    /// with times of a KML file, which holds its look: its box is one of `kml`.
     rows: Vec<(TrackOrigin, RowState)>,
     /// The boxes of each open KML file, as [`kml_rows::start_boxes`] lays them out.
     kml: BTreeMap<u64, Vec<bool>>,
@@ -692,16 +693,19 @@ impl LayerList {
     fn sync_files(&mut self, files: &Files, listed: &[ReceiverId]) {
         let numbers: Vec<u64> = files.rows().map(|row| row.number()).collect();
         self.rows.retain(|&(origin, _)| match origin {
-            TrackOrigin::File(number) => numbers.contains(&number),
-            _ => true,
+            TrackOrigin::File(number) | TrackOrigin::Part { file: number, .. } => {
+                numbers.contains(&number)
+            }
+            TrackOrigin::Raw(_) | TrackOrigin::Processed(_) => true,
         });
         self.kml.retain(|number, _| numbers.contains(number));
         for open in files.kml_files() {
             let boxes = || kml_rows::start_boxes(open.prepared());
             self.kml.entry(open.number()).or_insert_with(boxes);
         }
-        for number in numbers {
-            let origin = TrackOrigin::File(number);
+        let tracks = files.kml_files().flat_map(OpenKml::tracks);
+        let origins = numbers.iter().map(|&number| TrackOrigin::File(number));
+        for origin in origins.chain(tracks.map(Track::origin)) {
             if self.state(origin).is_none() {
                 let state = RowState {
                     shown: true,
@@ -716,8 +720,13 @@ impl LayerList {
                 self.list_receiver(id);
             }
         }
-        for open in files.open_files() {
-            let origin = TrackOrigin::File(open.number());
+        // Each solution file and each track of a KML file, in the order of the list.
+        let wants_look = files.rows().flat_map(|row| match row {
+            Row::Open(open) => vec![TrackOrigin::File(open.number())],
+            Row::Kml(open) => open.tracks().iter().map(Track::origin).collect(),
+            _ => Vec::new(),
+        });
+        for origin in wants_look {
             if self.state(origin).is_some_and(|state| state.look.is_none()) {
                 let look = self.free_look(origin);
                 if let Some(state) = self.state_mut(origin) {
@@ -1005,24 +1014,43 @@ impl LayerList {
             let TrackOrigin::File(number) = origin else {
                 continue;
             };
-            let Some(open) = files.open_file(number).filter(|_| state.shown) else {
+            if !state.shown {
                 continue;
-            };
-            let Some(track) = open.track() else {
-                continue;
-            };
-            let (mark, color) = look(&state);
-            shown.push(Shown {
-                track,
-                name: open.name(),
-                head: open.name(),
-                selected: false,
-                mark,
-                color,
-                state: None,
-            });
+            }
+            let solution = files.open_file(number);
+            let solution = solution.and_then(|open| Some((open.track()?, open.name())));
+            let kml = self.tracks_on(files, number);
+            for (track, name) in solution.into_iter().chain(kml) {
+                let Some(state) = self.state(track.origin()) else {
+                    continue;
+                };
+                let (mark, color) = look(&state);
+                shown.push(Shown {
+                    track,
+                    name,
+                    head: name,
+                    selected: false,
+                    mark,
+                    color,
+                    state: None,
+                });
+            }
         }
         shown
+    }
+
+    /// The tracks with times of the KML file `number` whose boxes are on, with their
+    /// names.
+    fn tracks_on<'a>(&self, files: &'a Files, number: u64) -> Vec<(&'a Track, &'a str)> {
+        let (Some(open), Some(boxes)) = (files.kml_file(number), self.kml.get(&number)) else {
+            return Vec::new();
+        };
+        let prepared = open.prepared();
+        let tracks = open.tracks().iter().zip(&prepared.tracks).enumerate();
+        tracks
+            .filter(|&(part, _)| boxes[kml_rows::track_box(prepared, part)])
+            .map(|(_, (track, one))| (track, &*one.name))
+            .collect()
     }
 
     /// Whether the box of the row of `origin` is on. A track with no row yet is shown.
@@ -1081,12 +1109,14 @@ impl LayerList {
     }
 
     /// The places of the rows on the screen that are of the same group as `origin`:
-    /// the rows of its receiver, or the rows of the files.
+    /// the rows of its receiver, or the rows of the files. A track of a KML file is in
+    /// no group: its row does not move.
     fn group(&self, origin: TrackOrigin) -> Vec<usize> {
         (0..self.rows.len())
             .filter(|&i| {
                 let of = self.rows[i].0;
-                of.receiver() == origin.receiver() && self.listed(of)
+                let part = matches!(of, TrackOrigin::Part { .. });
+                !part && of.receiver() == origin.receiver() && self.listed(of)
             })
             .collect()
     }
@@ -1125,6 +1155,7 @@ impl LayerList {
             has_point: false,
             file: false,
             kml: false,
+            part: false,
             bare: false,
             first: place == Some(0),
             last: place.is_some_and(|place| place + 1 == group.len()),
@@ -1238,6 +1269,16 @@ impl LayerList {
         look: &mut RowLook,
     ) -> (Option<RowChange>, Option<LayerAction>) {
         let number = open.number();
+        let dark = ui.visuals().dark_mode;
+        let tracks: Vec<RowLook> = open
+            .tracks()
+            .iter()
+            .filter_map(|track| {
+                let mut one = self.row_look(track.origin(), false, dark)?;
+                (one.part, one.has_point, one.on) = (true, true, look.on);
+                Some(one)
+            })
+            .collect();
         let Some(boxes) = self.kml.get_mut(&number) else {
             return (None, None);
         };
@@ -1245,15 +1286,28 @@ impl LayerList {
         // A box of a kind that the file does not hold has no shape to go to.
         look.has_point = (0..boxes.len())
             .filter(|&at| boxes[at])
-            .flat_map(|at| kml_rows::shapes_of(open.prepared(), at))
-            .any(|shapes| shapes.corners().is_some());
-        match kml_rows::show(ui, open, boxes, look) {
+            .any(|at| kml_rows::corners_of(open, at).next().is_some());
+        // The menu of a track goes to it while its box and that of the file are on.
+        let tracks: Vec<RowLook> = (0..)
+            .zip(tracks)
+            .map(|(part, mut one)| {
+                one.on &= boxes[kml_rows::track_box(open.prepared(), part)];
+                one
+            })
+            .collect();
+        match kml_rows::show(ui, open, boxes, look, &tracks) {
             Some(Chosen::File(change)) => (Some(change), None),
             Some(Chosen::Boxes(which, on)) => {
                 which.into_iter().for_each(|at| boxes[at] = on);
                 (None, None)
             }
             Some(Chosen::GoTo(row)) => (None, Some(LayerAction::GoToKml(number, Some(row)))),
+            Some(Chosen::Colour(part, slot)) => {
+                if let Some(track) = open.tracks().get(part) {
+                    self.apply(track.origin(), RowChange::Colour(slot), false);
+                }
+                (None, None)
+            }
             None => (None, None),
         }
     }
@@ -1276,6 +1330,11 @@ impl LayerList {
                     name: open.name(),
                     boxes: boxes.clone(),
                     parts: parts.collect(),
+                    tracks: self
+                        .tracks_on(files, number)
+                        .into_iter()
+                        .map(|(track, _)| track)
+                        .collect(),
                 })
             })
             .collect()
@@ -1289,15 +1348,17 @@ impl LayerList {
         number: u64,
         row: Option<usize>,
     ) -> Option<[[f64; 3]; 2]> {
-        let prepared = files.kml_file(number)?.prepared();
+        let open = files.kml_file(number)?;
         let boxes = self.kml.get(&number)?;
         let which = match row {
-            Some(row) => kml_rows::rows(prepared, boxes).into_iter().nth(row)?.boxes,
+            Some(row) => {
+                let mut rows = kml_rows::rows(open.prepared(), boxes).into_iter();
+                rows.nth(row)?.boxes
+            }
             None => (0..boxes.len()).collect(),
         };
         let on = which.into_iter().filter(|&at| boxes[at]);
-        let shapes = on.flat_map(|at| kml_rows::shapes_of(prepared, at));
-        around(shapes.filter_map(Shapes::corners))
+        around(on.flat_map(|at| kml_rows::corners_of(open, at)))
     }
 }
 
@@ -1317,8 +1378,19 @@ pub(crate) struct KmlShown<'a> {
     pub(crate) name: &'a str,
     /// The state of each box of the file.
     pub(crate) boxes: Vec<bool>,
-    /// The shapes of the boxes that are on: groups in their order, then tracks.
+    /// The shapes of the boxes that are on: groups in their order, then tracks without
+    /// times.
     pub(crate) parts: Vec<&'a Shapes>,
+    /// The tracks with times whose boxes are on. The map draws them as tracks, and they
+    /// belong to the file in its ring and its dot.
+    pub(crate) tracks: Vec<&'a Track>,
+}
+
+impl KmlShown<'_> {
+    /// Whether all that the file shows is one dot of a place.
+    pub(crate) fn is_one_dot(&self) -> bool {
+        self.tracks.is_empty() && shapes::is_one_dot(&self.parts)
+    }
 }
 
 /// The heading of the list with the button that opens files, and below it what is said
@@ -1498,6 +1570,8 @@ struct RowLook {
     file: bool,
     /// The row of a KML file: it has no mark and no colour of its own.
     kml: bool,
+    /// The row of a track of a KML file: its menu goes to it and changes its look.
+    part: bool,
     /// The row has no box and no mark, only their room.
     bare: bool,
     first: bool,
@@ -1611,10 +1685,10 @@ fn row_menu(ui: &mut egui::Ui, name: &str, look: &RowLook) -> Option<RowChange> 
                 }
             });
         }
-        if item(ui, !look.first, "Move up") {
+        if !look.part && item(ui, !look.first, "Move up") {
             change = Some(RowChange::Up);
         }
-        if item(ui, !look.last, "Move down") {
+        if !look.part && item(ui, !look.last, "Move down") {
             change = Some(RowChange::Down);
         }
         if look.file && item(ui, true, REMOVE_TEXT) {

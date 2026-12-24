@@ -16,6 +16,7 @@ use std::sync::Arc;
 use eframe::egui::{Color32, Mesh, Pos2, Rect, Shape, Stroke, Vec2};
 use rtklib2_core::consts::RE_WGS84;
 use rtklib2_core::coord::geodetic_to_ecef;
+use rtklib2_core::time::Time;
 
 use super::fill::{Area, Budget, Slab, fill};
 use super::path::{PIECE_M, Rule, line, on_ellipsoid, pieces, visible};
@@ -24,6 +25,8 @@ use super::world::Ball;
 use crate::job::Progress;
 use crate::kml::{Geometry, KmlFile, KmlTrack, LonLat, Look, WIDTH_DEFAULT};
 use crate::solution_file::{Failure, message};
+use crate::solution_file::{grouped, median_step};
+use crate::track::{BLOCK_POINTS, Points, SolutionKind, TrackPoint};
 
 #[cfg(test)]
 mod tests;
@@ -142,14 +145,20 @@ pub(crate) struct PreparedGroup {
     pub(crate) areas: Shapes,
 }
 
-/// One track.
+/// One track. The first [`TRACKS_TIMED_MAX`] tracks of a file keep their times and have
+/// no shapes; each further one is a shape.
 pub(crate) struct PreparedTrack {
-    pub(crate) name: Option<Arc<str>>,
+    /// The name of the file, or `Track` and its place among the tracks.
+    pub(crate) name: Arc<str>,
     /// The file hides it.
     pub(crate) hidden: bool,
     /// The number of its places.
     pub(crate) points: usize,
-    /// Its line, or its dot when it has one place.
+    /// Its points with times, on the ellipsoid. The times do not go back, and a line
+    /// is broken only where a step is much longer than the one before, also between the
+    /// parts of a `MultiTrack`, where KML asks for no line.
+    pub(crate) timed: Option<Arc<Points>>,
+    /// Without `timed`: its line, or its dot when it has one place.
     pub(crate) shapes: Shapes,
 }
 
@@ -235,6 +244,10 @@ fn widen_around_the_earth(ball: &mut Ball, area: &Area) {
     }
 }
 
+/// The most tracks of one file that keep their times and get a row, a mark and a colour
+/// of their own (start value, `untested`).
+pub(crate) const TRACKS_TIMED_MAX: usize = 20;
+
 /// The places of one track.
 struct Path {
     name: Option<Arc<str>>,
@@ -270,7 +283,7 @@ fn made_points(
                 .fold(0, usize::saturating_add),
         });
     }
-    for track in tracks {
+    for track in tracks.iter().skip(TRACKS_TIMED_MAX) {
         look(progress)?;
         count = count.saturating_add(pieces(&track.places, Rule::Line, piece_m));
     }
@@ -320,10 +333,17 @@ impl Names {
 
 /// Puts the shapes and tracks of a file on the ground.
 pub(crate) fn prepare(mut file: KmlFile, progress: &Progress) -> Result<Prepared, Failure> {
+    let mut timed = Vec::new();
     let tracks: Vec<Path> = std::mem::take(&mut file.tracks)
         .into_iter()
-        .map(path_of)
-        .collect();
+        .enumerate()
+        .map(|(part, track)| {
+            if part < TRACKS_TIMED_MAX {
+                timed.push(timed_points(&track.points, progress)?);
+            }
+            Ok(path_of(track))
+        })
+        .collect::<Result<_, Failure>>()?;
     let piece_m = piece_for(&file, &tracks, progress)?;
     let mut names = Names::default();
     let mut groups = Vec::with_capacity(file.groups.len());
@@ -350,15 +370,23 @@ pub(crate) fn prepare(mut file: KmlFile, progress: &Progress) -> Result<Prepared
         }
         groups.push(made);
     }
-    let tracks = tracks
+    let mut timed = timed.into_iter();
+    let tracks: Vec<PreparedTrack> = tracks
         .into_iter()
-        .map(|track| {
+        .enumerate()
+        .map(|(part, track)| {
             look(progress)?;
-            Ok(prepared_track(track, piece_m))
+            let name = track
+                .name
+                .clone()
+                .map(|name| names.cut(name))
+                .unwrap_or_else(|| format!("Track {}", part + 1).into());
+            Ok(prepared_track(name, track, timed.next(), piece_m))
         })
         .collect::<Result<_, Failure>>()?;
     let mut notes = file.notes;
     notes.extend((piece_m > PIECE_NOTED_M).then(|| LONG_LINES_TEXT.to_owned()));
+    notes.extend(untimed_note(tracks.len().saturating_sub(TRACKS_TIMED_MAX)));
     Ok(Prepared {
         groups,
         tracks,
@@ -367,7 +395,31 @@ pub(crate) fn prepare(mut file: KmlFile, progress: &Progress) -> Result<Prepared
     })
 }
 
-/// A track without its times, which no view shows.
+/// The places of a track with their times, at the height 0 of the ellipsoid.
+fn timed_points(track: &[(Time, LonLat)], progress: &Progress) -> Result<Arc<Points>, Failure> {
+    let mut points = Points::default();
+    for (at, &(time, place)) in track.iter().enumerate() {
+        if at % BLOCK_POINTS == 0 {
+            look(progress)?;
+        }
+        let ecef = on_ellipsoid(place);
+        points.push(TrackPoint::new(Some(time), ecef, SolutionKind::Other));
+    }
+    points.set_step(median_step(track.iter().map(|&(time, _)| time)));
+    Ok(Arc::new(points))
+}
+
+/// What is said of the `count` tracks past [`TRACKS_TIMED_MAX`].
+fn untimed_note(count: usize) -> Option<String> {
+    let tracks = match count {
+        0 => return None,
+        1 => "1 more track is shown as a line".to_owned(),
+        _ => format!("{} more tracks are shown as lines", grouped(count)),
+    };
+    Some(format!("{tracks}."))
+}
+
+/// A track without its times.
 fn path_of(track: KmlTrack) -> Path {
     Path {
         name: track.name,
@@ -377,7 +429,12 @@ fn path_of(track: KmlTrack) -> Path {
     }
 }
 
-fn prepared_track(track: Path, piece_m: f64) -> PreparedTrack {
+fn prepared_track(
+    name: Arc<str>,
+    track: Path,
+    timed: Option<Arc<Points>>,
+    piece_m: f64,
+) -> PreparedTrack {
     let mut shapes = Shapes::default();
     let form = match track.places.as_slice() {
         &[at] => Form::Dot(on_ellipsoid(at)),
@@ -391,11 +448,14 @@ fn prepared_track(track: Path, piece_m: f64) -> PreparedTrack {
         fill: true,
         outline: true,
     };
-    shapes.push(form, look, None);
+    if timed.is_none() {
+        shapes.push(form, look, None);
+    }
     PreparedTrack {
-        name: track.name,
+        name,
         hidden: track.hidden,
         points: track.places.len(),
+        timed,
         shapes,
     }
 }
