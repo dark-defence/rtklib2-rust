@@ -85,9 +85,11 @@ A relative run takes the base position from `-r` or `-l`. Without them it comes 
 | `ant2-postype` | Base position |
 | --- | --- |
 | `llh`, `xyz` | `ant2-pos1` to `ant2-pos3` |
-| `single` (default) | Mean of the single point solutions of the base; its error shifts all positions of the rover |
+| `single` (default without `-k`) | Mean of the single point solutions of the base; its error shifts all positions of the rover |
 | `posfile` | The station position file of `file-staposfile`: a list of lines `latitude longitude height name`, or a SINEX file. The name is the marker name of the base file, else the first 4 characters of its file name |
 | `rinexhead` | The header of the base file; the antenna height of the header is not added |
+
+With `-k`, an option file without the key `ant2-postype` has `llh`.
 
 `rtcm` is refused. The line `ref pos` of the output shows the position that was used.
 
@@ -142,8 +144,7 @@ This version refuses, each with a message:
 
 - the modes `dgps`, `movingbase`, `fixed` and PPP (`-p 1`, `5` to `9`);
 - combined runs (`-c`) and `fix-and-hold` (`-h`, and an option file that asks for it);
-- a solution status file (`-y`, `out-outstat`), which the library can write
-  for an RTK run;
+- a solution status file (`-y`, `out-outstat`), which the library can write;
 - NMEA output (`-n`);
 - the other values of the [list of option values that are not
   supported](library.md#option-values-that-are-not-supported), for example antenna
