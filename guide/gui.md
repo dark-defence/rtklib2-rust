@@ -195,7 +195,8 @@ RINEX...** and **Close**. Close takes the entry away; the file stays.
 
 To show a moment, the program reads the file again from a place before it, so the file
 must stay as it was. When it was changed or removed, the block **Recording** says so and
-the views keep the last moment; open the file again.
+the views keep the last moment; open the file again. A file that another program still
+writes shows its end only.
 
 When the time in a file jumps, the program shows the longest stretch and says how many
 epochs it left out. A file without a time of a week cannot be shown; it can still be made
@@ -543,7 +544,8 @@ With a moment, the map draws a large mark with a name at the epoch of each shown
 that has one, in place of the newest point. A track without an epoch of that moment, by
 the rule of the tab **Difference**, has no large mark. Receivers go on receiving, and when
 a live track is shown, a line at the top says that the map does not show the newest data.
-**Live** goes back to the newest data. The views of a receiver (**Fix and sky**,
+**Live** goes back to the newest data. While a recording is selected there is no
+**Live**: select the live receiver to have it again. The views of a receiver (**Fix and sky**,
 **Signals** and the others) and the satellites of a live receiver show the newest data.
 
 While a recording is selected, the bar goes over the epochs of that recording alone, also

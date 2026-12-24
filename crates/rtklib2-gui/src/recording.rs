@@ -1,9 +1,10 @@
 //! A recording as an entry of the list of receivers. The file is read once, as a whole,
 //! into the data that a connection fills: the model takes the same events. The times are
 //! those of the messages, moved so that the first one stands at an instant that the
-//! caller gives; the views show the end of the recording. A log whose time jumps is read
-//! as stretches of time, and the one with the most epochs is shown. The file is only
-//! read, and nothing goes to a receiver. It has no drawing code.
+//! caller gives; the views show the moment of the time bar, and the end of the recording
+//! while none is picked. A log whose time jumps is read as stretches of time, and the
+//! one with the most epochs is shown. The file is only read, and nothing goes to a
+//! receiver. It has no drawing code.
 
 use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};

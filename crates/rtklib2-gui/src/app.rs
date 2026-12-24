@@ -287,7 +287,8 @@ pub(crate) struct App {
     plots: PlotsView,
     /// The moment that the user looks at, one for the whole window.
     cursor: TimeCursor,
-    /// The bar under the views Map and Plots.
+    /// The bar under the views Map and Plots, and under each view of a selected
+    /// recording.
     bar: TimeBar,
     /// The window that makes RINEX files was drawn in the last frame.
     rinex_shown: bool,
@@ -857,7 +858,8 @@ impl App {
     /// drawn in this frame.
     fn map_view(&mut self, ui: &mut egui::Ui, now: Instant, barred: bool) {
         let dark = self.ground.dark(ui.visuals().dark_mode);
-        // The satellites of a recording are seen at its end.
+        // The satellites of a recording are seen at the moment of the bar, else at its
+        // end.
         let (_, seen_at) = self.receivers.selected().times(now);
         let recording = self.receivers.selected().recording().is_some();
         let own = self.receivers.selected().timeline();

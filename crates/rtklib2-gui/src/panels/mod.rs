@@ -274,8 +274,8 @@ pub(crate) fn health_text(health: Health) -> String {
     }
 }
 
-/// What a view says when it has no `what`. A recording is seen at its end, so nothing
-/// more comes from it.
+/// What a view says when it has no `what`. A recording is seen at the shown time, up to
+/// which the text speaks.
 pub(crate) fn none_text(what: &str, recording: bool) -> String {
     if recording {
         format!("No {what} in this recording up to this time")

@@ -1,6 +1,6 @@
-//! The time bar under the views Map and Plots: Play with its speed, the steps, the
-//! slider with its strip of solution types, the button **Live** and the time of the
-//! moment. It moves the [`TimeCursor`] of the program over the times of the layers
+//! The time bar under the views Map and Plots, and under each view of a selected
+//! recording: Play with its speed, the steps, the slider with its strip of solution
+//! types, the button **Live** and the time of the moment. It moves the [`TimeCursor`] of the program over the times of the layers
 //! that the caller gives.
 
 use std::time::{Duration, Instant};
