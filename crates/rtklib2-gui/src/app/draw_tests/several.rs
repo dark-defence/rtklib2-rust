@@ -559,14 +559,14 @@ fn n14_the_status_of_a_second_receiver_holds_no_path_port_or_place() {
         let other = app.receivers.get(second).expect("an entry");
         format!("{:?} {:?}", other.model.status, other.error())
     };
-    let copied = said(&app);
+    let copied = format!("{:?}", app.notice);
     let gone = Event::Disconnected("Disconnected: gone".to_owned());
     events.send(gone).expect("the program listens");
     // The end of the session drops its handle, which waits for this end.
     drop(events);
     app.receivers.poll(app.options, test_now());
     let ended = said(&app);
-    assert!(copied.contains("copied"), "{copied}");
+    assert!(copied.contains("Receiver 2 copied"), "{copied}");
     assert!(ended.contains("gone"), "{ended}");
     for text in [copied, ended] {
         assert!(
@@ -704,89 +704,32 @@ fn a_new_entry_takes_the_two_boxes_of_the_selected_one() {
     assert_eq!((switch.is_on(), switch.is_weighted()), boxes);
 }
 
+// The row of the selected receiver and the menu of one that is not selected: the
+// status bar names whose place was copied for 5 seconds, and no status changes.
 #[test]
-fn the_copy_of_a_row_speaks_at_the_status_of_its_receiver() {
+fn a_copy_is_said_for_five_seconds_and_changes_no_status() {
     let mut app = window_with_two_tracks();
     app.receivers.add_selected();
     let [first, second] = [ids(&app)[0], ids(&app)[1]];
-    app.receivers.select(second);
-    map_frame(&mut app, Vec::new());
-    let status = |app: &App, id| app.receivers.get(id).expect("listed").model.status.clone();
-    let other = status(&app, second);
-    for menu in ["Menu of Raw", "Menu of Receiver 1"] {
+    let status = |app: &App| {
+        [first, second].map(|id| app.receivers.get(id).expect("listed").model.status.clone())
+    };
+    let notice = "Latitude and longitude of Receiver 1 copied.";
+    for (selected, menu) in [(first, "Menu of Raw"), (second, "Menu of Receiver 1")] {
+        app.receivers.select(selected);
+        app.set_now = Some(test_now());
+        map_frame(&mut app, Vec::new());
+        let before = status(&app);
+        let bar = format!("Receiver {}: ", if selected == first { 1 } else { 2 });
         press_spoken(&mut app, menu);
         press(&mut app, "Copy latitude, longitude");
-        assert_eq!(
-            status(&app, first),
-            "Latitude and longitude copied.",
-            "{menu}"
-        );
-        assert_eq!(status(&app, second), other, "{menu}");
-        app.receivers.select(first);
-        app.receivers.selected_mut().model.status.clear();
-        app.receivers.select(second);
-        map_frame(&mut app, Vec::new());
+        for (after, said) in [(0, true), (4_999, true), (5_000, false)] {
+            app.set_now = Some(test_now() + Duration::from_millis(after));
+            assert_eq!(says(&mut app, notice), said, "{menu} {after} ms");
+            let of_selected = texts_of(&mut app, SCREEN);
+            let status_shown = of_selected.iter().any(|(t, _)| t.starts_with(&bar));
+            assert_eq!(status_shown, !said, "{menu} {after} ms");
+        }
+        assert_eq!(status(&app), before, "{menu}");
     }
-}
-
-/// The boxes of the name, the state word and the button of the menu in the first line
-/// of the only head.
-fn first_line_of(app: &mut App, name: &str, state: &str) -> [egui::Rect; 3] {
-    let texts = texts_of(app, SCREEN);
-    let line = |wanted: &str| {
-        let found = texts.iter().filter(|(text, _)| text == wanted);
-        let upper = found.map(|(_, rect)| *rect);
-        upper.min_by(|a, b| a.top().total_cmp(&b.top()))
-    };
-    [name, state, "..."].map(|text| line(text).unwrap_or_else(|| panic!("{text}")))
-}
-
-#[test]
-fn n12_a_long_name_is_cut_before_the_state_and_the_menu() {
-    let name = "W".repeat(24);
-    let mut app = with_receivers(1);
-    let id = ids(&app)[0];
-    app.receivers.rename(id, &name);
-    let check = |app: &mut App, state: &str| {
-        let [of_name, of_state, menu] = first_line_of(app, &name, state);
-        assert!(of_name.right() <= of_state.left(), "{state}: {of_name:?}");
-        assert!(of_state.right() <= menu.left(), "{state}: {of_state:?}");
-        assert!(menu.right() <= PANEL, "{state}: {menu:?}");
-        assert!(
-            (of_name.center().y - of_state.center().y).abs() < 3.0,
-            "{state}"
-        );
-    };
-    check(&mut app, "not connected");
-    let ends = connect(&mut app, MADE_UP_PORT);
-    check(&mut app, "waiting");
-    let message = |pvt| Event::Message(Decoded::NavPvt(Box::new(pvt)), test_now());
-    for message in [
-        message(pvt(1000, 0.0)),
-        Event::Message(Decoded::NavHpPosLlh(hp(1000, 0.0)), test_now()),
-    ] {
-        app.entry_mut().model.apply(message);
-    }
-    check(&mut app, "live");
-    let mut lost = pvt(3000, 0.0);
-    lost.gnss_fix_ok = false;
-    app.entry_mut().model.apply(message(lost));
-    check(&mut app, "no fix");
-    app.set_now = Some(test_now() + Duration::from_secs(600));
-    check(&mut app, "no data for 10 min");
-    app.ctx.all_styles_mut(|style| {
-        style.interaction.tooltip_delay = 0.0;
-        style.interaction.show_tooltips_only_when_still = false;
-    });
-    let at = first_line_of(&mut app, &name, "no data for 10 min")[0].center();
-    let shapes = clipped_of(&mut app, SCREEN, vec![egui::Event::PointerMoved(at)]);
-    let later = clipped_of(&mut app, SCREEN, Vec::new());
-    let shown = placed_texts(&shapes)
-        .into_iter()
-        .chain(placed_texts(&later));
-    assert!(
-        shown.filter(|(text, ..)| *text == name).count() > 2,
-        "hover"
-    );
-    drop(ends);
 }

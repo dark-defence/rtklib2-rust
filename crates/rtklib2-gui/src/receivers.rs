@@ -468,13 +468,6 @@ impl Receivers {
         self.list.iter().find(|one| one.id == id)
     }
 
-    /// The status line of the entry with `id` becomes `text`.
-    pub(crate) fn set_status(&mut self, id: ReceiverId, text: &str) {
-        if let Some(one) = self.list.iter_mut().find(|one| one.id == id) {
-            one.model.status = text.to_owned();
-        }
-    }
-
     /// The selected entry, to change it.
     pub(crate) fn selected_mut(&mut self) -> &mut Receiver {
         let place = self.selected_place();

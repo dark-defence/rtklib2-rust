@@ -42,9 +42,9 @@ use crate::session::{
 };
 use crate::track::TrackOrigin;
 
-/// The status after **Copy latitude, longitude**. It holds no value: a position never
-/// goes into a text of the program.
-const COPIED_TEXT: &str = "Latitude and longitude copied.";
+/// How long the status bar says that a place was copied, in place of the status of the
+/// selected receiver.
+const NOTICE_TIME: Duration = Duration::from_secs(5);
 
 /// Said on both switches: the program writes to RAM only and never turns off.
 pub(crate) const OUTPUTS_STAY_TEXT: &str = "The receiver keeps these outputs until it restarts or loses power. The program does not turn them off.";
@@ -225,6 +225,8 @@ pub(crate) struct App {
     receivers: Receivers,
     /// The block of the receivers in the left panel.
     block: ReceiversPanel,
+    /// What the program says in the status bar, and until when.
+    notice: Option<(String, Instant)>,
     /// The time that a test set, in place of the clock of the computer.
     #[cfg(test)]
     set_now: Option<Instant>,
@@ -255,6 +257,7 @@ impl App {
             pictures,
             receivers: Receivers::new(),
             block: ReceiversPanel::default(),
+            notice: None,
             #[cfg(test)]
             set_now: None,
         }
@@ -418,11 +421,16 @@ impl App {
         // From two receivers on, texts say which one they are about.
         let name = (self.receivers.len() > 1).then(|| receiver.name().to_owned());
         let model = &receiver.model;
+        self.notice.take_if(|(_, until)| now >= *until);
+        if let Some((_, until)) = &self.notice {
+            ui.ctx().request_repaint_after(*until - now);
+        }
         egui::Panel::bottom("status_bar").show(ui, |ui| {
             ui.horizontal(|ui| {
-                match &name {
-                    Some(name) => ui.label(format!("{name}: {}", model.status)),
-                    None => ui.label(&model.status),
+                match (&self.notice, &name) {
+                    (Some((notice, _)), _) => ui.label(notice),
+                    (None, Some(name)) => ui.label(format!("{name}: {}", model.status)),
+                    (None, None) => ui.label(&model.status),
                 };
                 let files = self.files.open_files().count();
                 if files > 0 {
@@ -705,15 +713,17 @@ impl App {
     }
 
     /// Puts the newest place of the track of `origin` on the clipboard. It goes there
-    /// alone: not to the status text. The status of its receiver says so.
+    /// alone: the notice that says so holds the name of the receiver only.
     fn copy_place(&mut self, ctx: &egui::Context, origin: TrackOrigin) {
         let of = origin.receiver().and_then(|id| self.receivers.get(id));
         let tracks = of.map_or(&[][..], |of| of.model.tracks.tracks());
         let track = tracks.iter().find(|track| track.origin() == origin);
-        let of = of.map(|of| of.id());
-        if let (Some(id), Some(text)) = (of, track.and_then(place_to_copy)) {
+        if let (Some(of), Some(text)) = (of, track.and_then(place_to_copy)) {
+            let notice = format!("Latitude and longitude of {} copied.", of.name());
             ctx.copy_text(text);
-            self.receivers.set_status(id, COPIED_TEXT);
+            self.notice = Some((notice, self.now() + NOTICE_TIME));
+            // The status bar of this frame is drawn already.
+            ctx.request_repaint();
         }
     }
 }

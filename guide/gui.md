@@ -269,7 +269,9 @@ next connection.
 The rows are there from **Connect**, before the first position. A double click on a row
 goes to its track. The menu of such a row goes to the track while it is shown, copies the
 latitude and longitude of its newest point to the clipboard, changes its colour and mark,
-and moves it up or down within its receiver. The first track lies on top.
+and moves it up or down within its receiver. The first track lies on top. After a copy the
+status bar says for 5 seconds whose position was copied, then the status of the selected
+receiver again.
 
 The line over the two rows has the name of the receiver and, at the right, where the
 position that the receiver reports stands. A position is in one of these states; when several fit, the first

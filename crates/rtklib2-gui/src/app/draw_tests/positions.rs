@@ -164,7 +164,8 @@ fn go_to_and_copy_of_a_row_are_off_without_a_point_and_without_a_calculation() {
     assert_eq!(menu_items_off(&mut app, "Processed"), [true; 2], "off");
 }
 
-// The types of the list that can be printed, and the status, hold no place. The types of
+// The types of the list that can be printed, the status and the notice of the program
+// hold no place. The types of
 // the map and of the list that are not named here have no `Debug`; `Camera` and the types
 // of the tracks have one, and they hold places as numbers.
 #[test]
@@ -179,7 +180,8 @@ fn the_texts_of_a_row_and_the_status_hold_no_place() {
     press(&mut app, "Copy latitude, longitude");
     let texts = row_texts(&app.entry().model.tracks.tracks()[0], Some(1.0));
     let action = LayerAction::Copy(TrackOrigin::RAW);
-    let printed = format!("{texts:?} {action:?} {:?}", app.entry().model.status);
+    let status = &app.entry().model.status;
+    let printed = format!("{texts:?} {action:?} {status:?} {:?}", app.notice);
     assert!(printed.contains("copied"), "{printed}");
     for place in ["10.0000", "20.0000"] {
         assert!(!printed.contains(place), "{printed}");

@@ -2580,6 +2580,7 @@ fn copy_puts_the_place_on_the_clipboard_and_nowhere_else() {
         .begin_connect("/dev/x", TagIssuer::default(), &[]);
     app.entry_mut().model.apply(Event::Opened);
     push_receiver(&mut app, -10.0, -20.0);
+    let status = app.entry().model.status.clone();
     let at = spoken(&mut app, "Menu of Raw");
     click(&mut app, at);
     let at = place_of(&mut app, "Copy latitude, longitude");
@@ -2595,10 +2596,10 @@ fn copy_puts_the_place_on_the_clipboard_and_nowhere_else() {
         copied(&mut app, vec![button(false)]),
         ["-10.000000000, -20.000000000"]
     );
-    assert_eq!(app.entry().model.status, "Latitude and longitude copied.");
+    assert_eq!(app.entry().model.status, status);
     let ctx = app.ctx.clone();
     let drawn = frame(&ctx, Vec::new(), |ui| app.draw(ui));
-    assert!(drawn.has("Latitude and longitude copied."));
+    assert!(drawn.has("Latitude and longitude of Receiver 1 copied."));
     assert!(!drawn.has("10.0000"), "{}", drawn.text);
 }
 
