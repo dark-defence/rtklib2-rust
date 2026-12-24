@@ -28,7 +28,7 @@ use crate::panels::config::{self, ConfigButton};
 use crate::panels::connection::{Action, ConnectionPanel, ConnectionView};
 use crate::panels::dashboard::{self, START_REFERENCE};
 use crate::panels::left::{self, Asked, LeftPanel};
-use crate::panels::map::{GroundMap, MapView, Tracks};
+use crate::panels::map::{GroundMap, MapView, MarkClick, Tracks};
 use crate::panels::plots::{PlotFile, PlotsView};
 use crate::panels::receivers::{
     self, EntryAction, ReceiversPanel, copy_origin, go_to_origin, is_listed,
@@ -845,7 +845,16 @@ impl App {
             now: seen_at,
             recording,
         };
-        if let Some((position, on)) = self.map.show(ui, tracks, map, Some(sky)) {
+        let asked = self.map.show(ui, tracks, map, Some(sky));
+        let changed = match self.map.click.take() {
+            Some(MarkClick::One(mark)) => self.cursor.click(mark),
+            Some(MarkClick::Double) => self.cursor.take_back(),
+            None => false,
+        };
+        if changed {
+            ui.ctx().request_repaint();
+        }
+        if let Some((position, on)) = asked {
             for id in self.layers.set_all(position, on) {
                 self.receivers.start_calculation(id);
             }
