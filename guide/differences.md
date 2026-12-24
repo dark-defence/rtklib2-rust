@@ -39,9 +39,9 @@ version agrees on those targets.
   corrections.
 - RTK has no earth tide correction and no inter-channel bias of GLONASS and SBAS. Its
   ionosphere options are off, ionosphere-free combination and estimate only.
-- The single point solution uses the broadcast ionosphere and ephemeris and the
-  Saastamoinen troposphere, with no other choice. It has no code bias files, and its
-  Doppler error option is fixed at its default value.
+- The single point solution uses the broadcast ionosphere model with the values of GPS
+  or QZSS, the broadcast ephemeris and the Saastamoinen troposphere, with no other
+  choice. It has no code bias files.
 - The position writer has no velocity columns, no limit of the standard deviation, no
   NMEA sentences and no heights above the geoid. It does not make the lines of options of
   `out-outopt`; a program can give its own lines.
@@ -53,7 +53,8 @@ version agrees on those targets.
   refuses the values named in this list that the engines cannot do, a base position from
   the data, a solution status file, NMEA output, receiver names (`--rover`, `--base`),
   key words in names, wildcards (`*`) in input names and the trace file (`-x`). It writes
-  no events file (see the [command guide](rnx2rtkp.md)).
+  no events file (see the [command guide](rnx2rtkp.md)). A single point run is always
+  forward, as in RTKLIB-EX.
 - An option file is read whole, but not every value of it works: the engines and the
   position writer cannot do some (see [option values that are not
   supported](library.md#option-values-that-are-not-supported)).
@@ -378,8 +379,8 @@ Each row below is complete on its own, with the C place at the reference commit.
   `IONOOPT_QZS`.
 - rtklib2 does: Gives no UTC values of a QZSS satellite, as for GPS. Subframe 4 or 5 of
   a QZSS satellite gives `NavEvent::QzssKlobuchar` when a slot holds the page with SV id
-  56. The slot of the subframe that came in is cleared after the try, as in C. The
-  library has no option `IONOOPT_QZS`.
+  56. The slot of the subframe that came in is cleared after the try, as in C. The single
+  point solution reads the ionosphere values only with `SppIonosphere::BroadcastQzss`.
 - Effect: The UTC values of a QZSS satellite are not given to the caller.
 
 ### KQ3
@@ -684,11 +685,13 @@ Each row below is complete on its own, with the C place at the reference commit.
 - Kind: design choice.
 - Defined in: `rtklib2_formats::antex` (file `crates/rtklib2-formats/src/antex.rs`).
 - C place: `src/rtkcmn.c`: function `decodef`, lines 2462-2472; function `readngspcv`,
-  lines 2490-2535; function `readantex`, lines 2560-2564.
-- C does: A value of an antenna file that is no number is 0, and the numbers that a row
-  of an NGS file does not have are 0. An entry that has no end is dropped with no word.
+  lines 2490-2535; function `readantex`, lines 2556-2564, 2590-2592 and 2597-2601.
+- C does: A value of an antenna file that is no number is 0. An offset row with fewer
+  than three numbers is skipped, so the offset is 0. The numbers that a variation row of
+  an NGS file does not have are 0. An entry that has no end is dropped with no word.
 - rtklib2 does: Leaves out an entry with a value that is not a finite number, with a
-  missing number or with no end, and names its line.
+  missing number or with no end, and names its line. An ANTEX variation row that ends
+  before 90 degrees is kept with its last value up to 90 degrees, as in C.
 - Effect: A damaged antenna file gives no values of zero. No stored file has such an
   entry.
 
@@ -2696,11 +2699,16 @@ These behaviors of the C code are kept on purpose.
 - Kind: kept as in C.
 - Defined in: `rtklib2_formats::status` (file
   `crates/rtklib2-formats/src/status.rs`).
-- C place: `src/rtkpos.c`: function `rtkoutstat`, lines 217-323.
-- C does: The position and velocity lines print the states of the filter also when the
-  status of the epoch is single point. The fields of the fixed states keep the last fix in
-  the float epochs after it. The ambiguity number of a satellite stays until the next
-  integer search. No mark stands between two passes over the data.
+- C place: `src/rtkpos.c`: function `rtkoutstat`, lines 217-323; function `rtkpos`,
+  lines 2412-2415; function `relpos`, lines 2000-2007 and 2031-2034; `src/pntpos.c`:
+  function `pntpos`, lines 670-676 and 699-711.
+- C does: The position, velocity, ionosphere and troposphere lines print the states of the
+  filter also when the status of the epoch is single point. The fields of the fixed states
+  keep the last fix in the float epochs after it. The ambiguity number of a satellite
+  stays until the next integer search. In an epoch with the status single point, the
+  satellite lines can keep the slip, lock, outage and count fields, the bias and the
+  residuals of the frequencies after the first of an earlier epoch. Without a base epoch
+  the valid mark is old too. No mark stands between two passes over the data.
 - rtklib2 does: Does the same.
 - Effect: The status file has the values that C writes. A reader must not take them all
   as values of the epoch.

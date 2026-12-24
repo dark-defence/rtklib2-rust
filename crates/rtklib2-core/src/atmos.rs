@@ -125,7 +125,7 @@ const TROP_WET_TEMP_COEF: f64 = 1255.0;
 /// Saastamoinen wet delay: constant term.
 const TROP_WET_OFFSET: f64 = 0.05;
 
-/// Parameters of the Klobuchar ionosphere model, as broadcast in the GPS navigation
+/// Parameters of the Klobuchar ionosphere model, as broadcast in the GPS or QZSS navigation
 /// message: `alpha` is the amplitude polynomial and `beta` is the period polynomial.
 /// Coefficient `j` of either array has units `s/(semi-circle)^j`, for `j` from 0 to 3.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -143,6 +143,11 @@ impl Klobuchar {
         alpha: [0.1118E-07, -0.7451E-08, -0.5961E-07, 0.1192E-06],
         beta: [0.1167E+06, -0.2294E+06, -0.1311E+06, 0.1049E+07],
     };
+
+    /// True when the norm of the eight values is above 0; false also for a NaN.
+    pub(crate) fn has_values(&self) -> bool {
+        norm(&self.as_array()) > 0.0
+    }
 
     /// The eight values: `alpha`, then `beta`.
     fn as_array(&self) -> [f64; 8] {

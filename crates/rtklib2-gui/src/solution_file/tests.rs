@@ -6,6 +6,7 @@ use std::io::{self, BufRead, Read};
 use std::path::PathBuf;
 
 use super::*;
+use rtklib2_core::coord::ecef_to_geodetic;
 
 /// The folder of the stored solution files.
 fn stored() -> PathBuf {
@@ -41,10 +42,6 @@ fn kinds(file: &SolutionFile) -> [usize; 5] {
         }
     }
 }
-
-/// End of the line of a time mark that has no position: the events file of `rnx2rtkp` has
-/// such lines. RTKLIB-EX value.
-const NO_POSITION_MARK: &[u8] = b"Q=0, Time mark is not valid";
 
 /// Stored files that must be found, so that a walk that misses them fails.
 const MUST_BE_STORED: [&str; 3] = [
@@ -150,11 +147,26 @@ fn every_stored_file_gives_a_point_for_each_solution_line() {
 // The counts of the quality column, the range of the column `ns` and the largest `ratio`.
 #[test]
 fn stored_files_give_their_kinds_satellites_ratio_and_base() {
-    for (name, expected, satellites, ratio) in [
-        ("rtk_gps_age", [0, 73, 0, 42, 0], (5.0, 7.0), 0.0),
-        ("rtk_gps_ar_cont", [111, 4, 0, 0, 0], (5.0, 7.0), 419.1),
-        ("rtk_multi_ar_cont", [118, 2, 0, 0, 0], (33.0, 37.0), 8.3),
-        ("rtk_gps_kin", [0, 119, 1, 0, 0], (3.0, 7.0), 0.0),
+    // The line `ref pos` of each header: latitude and longitude in degrees, height in m.
+    let japan = [35.132_066_140_f64, 139.624_302_130, 75.8027];
+    let australia = [-35.316_153_519_f64, 149.010_157_631, 802.4500];
+    for (name, expected, satellites, ratio, station) in [
+        ("rtk_gps_age", [0, 73, 0, 42, 0], (5.0, 7.0), 0.0, japan),
+        (
+            "rtk_gps_ar_cont",
+            [111, 4, 0, 0, 0],
+            (5.0, 7.0),
+            419.1,
+            japan,
+        ),
+        (
+            "rtk_multi_ar_cont",
+            [118, 2, 0, 0, 0],
+            (33.0, 37.0),
+            8.3,
+            australia,
+        ),
+        ("rtk_gps_kin", [0, 119, 1, 0, 0], (3.0, 7.0), 0.0, japan),
     ] {
         let file = file(name);
         assert_eq!(kinds(&file), expected, "{name}");
@@ -166,7 +178,14 @@ fn stored_files_give_their_kinds_satellites_ratio_and_base() {
         assert_eq!(range, satellites, "{name}");
         let largest = file.values.iter().map(|v| v.ratio).fold(0.0, f32::max);
         assert_eq!(largest, ratio, "{name}");
-        assert!(file.base.is_some(), "{name}");
+        let base = ecef_to_geodetic(&file.base.expect("a base station"));
+        for (got, expected) in [
+            (base.latitude_rad(), station[0].to_radians()),
+            (base.longitude_rad(), station[1].to_radians()),
+        ] {
+            assert!((got - expected).abs() < 1e-10, "{name}: {got} {expected}");
+        }
+        assert!((base.height_m() - station[2]).abs() < 1e-4, "{name}");
     }
 }
 
@@ -298,6 +317,37 @@ fn a_position_far_from_the_surface_or_of_another_form_is_not_read() {
         failure(format!("{xyz}100 2 0 0 0 1\n").as_bytes()),
         "Not a solution file. Line 2: position is not near the Earth"
     );
+}
+
+// Made-up lines in the two forms of the time: a date and time, and week and time of week,
+// with both line ends.
+#[test]
+fn a_file_of_time_marks_without_a_position_says_so() {
+    let head = "%  GPST latitude(deg) longitude(deg) height(m) Q ns\n";
+    let date = "2008/05/26 13:00:00.000   Q=0, Time mark is not valid\n";
+    let week = "1481   133200.000   Q=0, Time mark is not valid\r\n";
+    let text = "The file holds time marks with no position, and no solution.";
+    for lines in [date.repeat(3), week.repeat(2), format!("{date}{week}")] {
+        assert_eq!(
+            failure(format!("{head}{lines}").as_bytes()),
+            text,
+            "{lines}"
+        );
+    }
+    // More than the lines after which a file with no point is given up.
+    assert_eq!(
+        failure(format!("{head}{}", date.repeat(1_500)).as_bytes()),
+        text
+    );
+    // With another line that is not read, the first one is named as before.
+    assert_eq!(
+        failure(format!("{head}{date}2008/05/26 13:00:00.000 x\n").as_bytes()),
+        "Not a solution file. Line 2: position does not parse"
+    );
+    // Beside a solution the marks are lines that are not read.
+    let good = "2008/05/26 13:00:01.000 35 139 70 1 7\n";
+    let file = read_bytes(format!("{head}{date}{good}").as_bytes()).expect("a solution file");
+    assert_eq!((file.places.len(), file.bad.count), (1, 1));
 }
 
 #[test]
@@ -546,5 +596,19 @@ fn the_folder_of_a_file_is_in_no_text() {
     );
     for result in &results {
         assert!(!format!("{result:?}").contains(FOLDER));
+    }
+}
+
+#[test]
+fn a_path_without_a_file_name_still_names_its_row() {
+    for (path, name) in [
+        ("a/b.pos", "b.pos"),
+        (".", "."),
+        ("..", ".."),
+        ("a/..", ".."),
+        ("/", "(no name)"),
+        ("", "(no name)"),
+    ] {
+        assert_eq!(file_name(Path::new(path)), name, "{path:?}");
     }
 }

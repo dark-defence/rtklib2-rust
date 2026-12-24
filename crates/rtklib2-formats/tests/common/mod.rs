@@ -10,10 +10,11 @@
 
 use rtklib2_core::Error;
 use rtklib2_core::consts::RE_WGS84;
-use rtklib2_core::coord::{Geodetic, ecef_to_geodetic, geodetic_to_ecef};
+use rtklib2_core::coord::{EcefPosition, Geodetic, ecef_to_geodetic, geodetic_to_ecef};
 use rtklib2_core::ephemeris::Navigation;
 use rtklib2_core::obs::ObsEpoch;
-use rtklib2_core::spp::Solution;
+use rtklib2_core::rtk::{Rtk, RtkOptions};
+use rtklib2_core::spp::{Solution, SolutionStatus, SppOptions};
 use rtklib2_core::time::{CalendarFields, Time};
 use rtklib2_formats::pos::PosHeader;
 use rtklib2_formats::rinex::{read_nav_file, read_obs_file};
@@ -2371,4 +2372,49 @@ pub fn parse_fix_trace_extract(text: &str) -> Vec<FixTraceEpoch> {
         }
     }
     epochs
+}
+
+/// The solutions of an [`Rtk`] engine over `epochs` of the station STR1 with the error model,
+/// the selection and the Doppler error of `single`, with no base record, `output_single` and
+/// no dynamics: each solution is the single point position of the rover.
+pub fn rtk_single_positions(
+    single: SppOptions,
+    epochs: &[ObsEpoch],
+    context: &str,
+) -> Vec<Solution> {
+    let nav = str1_nav();
+    let mut options = RtkOptions::default();
+    options.systems = single.systems;
+    options.dynamics = false;
+    options.output_single = true;
+    options.error_ratio[0] = single.error_ratio;
+    options.phase_error = single.phase_error;
+    options.phase_error_elevation = single.phase_error_elevation;
+    options.snr_max = single.snr_max;
+    options.snr_error = single.snr_error;
+    options.receiver_error = single.receiver_error;
+    options.doppler_error = single.doppler_error;
+    options.snr_mask_rover = single.snr_mask.is_some();
+    options.snr_mask = single.snr_mask.unwrap_or_default();
+    options.excluded_satellites = single.excluded_satellites;
+    options.included_satellites = single.included_satellites;
+    let mut rtk = Rtk::new(options).expect("valid options");
+    // Any position: there is no base record.
+    let base_position = EcefPosition::from_raw([RE_WGS84, 0.0, 0.0]);
+    epochs
+        .iter()
+        .enumerate()
+        .map(|(index, rover)| {
+            let base = ObsEpoch {
+                time: rover.time,
+                satellites: Vec::new(),
+                code_selection: None,
+            };
+            let solution = rtk
+                .solve(rover, &base, &base_position, &nav)
+                .unwrap_or_else(|error| panic!("{context}: epoch {index}: {error:?}"));
+            assert_eq!(solution.status, SolutionStatus::Single, "epoch {index}");
+            solution
+        })
+        .collect()
 }

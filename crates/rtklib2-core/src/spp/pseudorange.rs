@@ -1,8 +1,8 @@
 // Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu. BSD 2-Clause license, see LICENSE.
 
 use super::{
-    NX, OFFSET_SYSTEMS, POSITION_STATES, Row, SatData, SppOptions, carrier_frequency,
-    snr_power_term, sqr,
+    NX, OFFSET_SYSTEMS, POSITION_STATES, Row, SatData, SppIonosphere, SppOptions,
+    carrier_frequency, snr_power_term, sqr,
 };
 use crate::atmos::{Klobuchar, klobuchar_delay, saastamoinen_delay};
 use crate::consts::{CLIGHT, FREQ1_GLO, FREQ2_GLO, FREQL1, FREQL5, FREQS};
@@ -286,8 +286,12 @@ pub(super) fn rescode_with_looks(
                 continue;
             }
             // ionospheric correction with the broadcast model of GPS for every system,
-            // scaled to the frequency of the code
-            dion = klobuchar_delay(time, klobuchar, &pos, az, el);
+            // scaled to the frequency of the code; without values of QZSS the delay is 0,
+            // where GPS has a default set
+            dion = match (options.ionosphere, klobuchar) {
+                (SppIonosphere::BroadcastQzss, None) => 0.0,
+                _ => klobuchar_delay(time, klobuchar, &pos, az, el),
+            };
             vion = sqr(dion * ERR_BRDCI);
             let Some(freq) = sat
                 .observation

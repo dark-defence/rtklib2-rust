@@ -11,7 +11,7 @@ use rtklib2_core::rtk::{
     RtkTroposphere,
 };
 use rtklib2_core::sat::{Satellite, System};
-use rtklib2_core::spp::{SnrMask, SppOptions};
+use rtklib2_core::spp::{SnrMask, SppIonosphere, SppOptions};
 use std::fmt::{self, Write as _};
 
 /// A value of an option set that this library cannot do. The methods that make the
@@ -130,9 +130,6 @@ enum State {
     /// A key of the solution file: the rule says whether the position writer cannot do
     /// the value. Listed by `pos_options` and by the list of a whole file.
     Output(fn(&OptionSet) -> bool),
-    /// A key of another output of a run, which this library does not write: listed by
-    /// the list of a whole file only.
-    OtherOutput(fn(&OptionSet) -> bool),
     /// The value changes no result, for the given reason.
     NoEffect(#[allow(dead_code, reason = "states why; a test reads it")] &'static str),
 }
@@ -196,23 +193,13 @@ fn glonass_ambiguity(set: &OptionSet, run: Run) -> bool {
     run != Run::Single && asked && set.systems().contains(&System::Glonass)
 }
 
-/// A positive value other than 1 scales the weights of all range rates alike, which
-/// shows only in the deviations of a single point solution. With 0 or a negative value
-/// RTKLIB-EX gives all range rates one weight, whatever their wavelength, so the
-/// velocity that starts the filter of a relative run changes too.
-fn doppler_error(set: &OptionSet, run: Run) -> bool {
-    let error = set.real("stats-errdoppler");
-    let shown = error != 1.0 && (run == Run::Single || set.on("out-outsingle"));
-    error <= 0.0 || shown
-}
-
 /// One solution for a static run.
 fn single_static(set: &OptionSet, run: Run) -> bool {
     let fixed = ["static", "static-start"].contains(&set.word("pos1-posmode"));
     run == Run::Post && fixed && set.word("out-solstatic") == "single"
 }
 
-use State::{Field, Judged, NoEffect, NoField, OtherOutput, Output};
+use State::{Field, Judged, NoEffect, NoField, Output};
 
 /// Every key of an option file with its state, in the order of the file.
 #[rustfmt::skip]
@@ -229,7 +216,7 @@ const STATES: [(&str, State); 128] = [
     ("pos1-snrmask_L6", Field),
     ("pos1-dynamics", Field),
     ("pos1-tidecorr", NoField(|s, r| r != Run::Single && s.whole("pos1-tidecorr") != 0)),
-    ("pos1-ionoopt", Judged(|s, r| r == Run::Single && s.word("pos1-ionoopt") != "brdc")),
+    ("pos1-ionoopt", Judged(|s, r| r == Run::Single && !["brdc", "qzs-brdc"].contains(&s.word("pos1-ionoopt")))),
     ("pos1-tropopt", Judged(|s, r| r == Run::Single && ["off", "sbas"].contains(&s.word("pos1-tropopt")))),
     ("pos1-sateph", NoField(|s, _| s.word("pos1-sateph") != "brdc")),
     ("pos1-posopt1", NoEffect(PPP)),
@@ -288,7 +275,7 @@ const STATES: [(&str, State); 128] = [
     ("out-solstatic", Judged(single_static)),
     ("out-nmeaintv1", NoEffect(REAL_TIME)),
     ("out-nmeaintv2", NoEffect(REAL_TIME)),
-    ("out-outstat", OtherOutput(|s| s.word("out-outstat") != "off")),
+    ("out-outstat", NoEffect(NO_SOLUTION)),
     ("stats-eratio1", Field),
     ("stats-eratio2", Field),
     ("stats-eratio5", Field),
@@ -296,7 +283,7 @@ const STATES: [(&str, State); 128] = [
     ("stats-errphase", Field),
     ("stats-errphaseel", Field),
     ("stats-errphasebl", Field),
-    ("stats-errdoppler", NoField(doppler_error)),
+    ("stats-errdoppler", Field),
     ("stats-snrmax", Field),
     ("stats-errsnr", Field),
     ("stats-errrcv", Field),
@@ -353,7 +340,7 @@ impl OptionSet {
     fn listed(&self, run: Run, output: bool) -> Vec<UnsupportedOption> {
         self.values_where(|state| match state {
             Judged(rule) | NoField(rule) => rule(self, run),
-            Output(rule) | OtherOutput(rule) => output && rule(self),
+            Output(rule) => output && rule(self),
             Field | NoEffect(_) => false,
         })
     }
@@ -416,6 +403,10 @@ impl OptionSet {
         let mut options = SppOptions::default();
         options.elevation_mask = self.real("pos1-elmask").to_radians();
         options.systems = self.systems();
+        options.ionosphere = match self.word("pos1-ionoopt") {
+            "qzs-brdc" => SppIonosphere::BroadcastQzss,
+            _ => SppIonosphere::Broadcast,
+        };
         options.raim = self.on("pos1-posopt5");
         options.phase_error = self.real("stats-errphase");
         options.phase_error_elevation = self.real("stats-errphaseel");
@@ -423,6 +414,7 @@ impl OptionSet {
         options.snr_max = self.real("stats-snrmax");
         options.snr_error = self.real("stats-errsnr");
         options.receiver_error = self.real("stats-errrcv");
+        options.doppler_error = self.real("stats-errdoppler");
         options.snr_mask = self.on("pos1-snrmask_r").then(|| self.snr_mask());
         (options.excluded_satellites, options.included_satellites) = self.satellite_lists();
         (options, self.listed(Run::Single, false))
@@ -501,6 +493,7 @@ impl OptionSet {
         options.snr_mask_base = self.on("pos1-snrmask_b");
         (options.excluded_satellites, options.included_satellites) = self.satellite_lists();
         options.receiver_error = self.real("stats-errrcv");
+        options.doppler_error = self.real("stats-errdoppler");
         options.clock_stability = self.real("stats-clkstab");
         options.bias_std = self.real("stats-stdbias");
         options.ionosphere_std = self.real("stats-stdiono");
@@ -613,8 +606,8 @@ impl OptionSet {
     }
 
     /// All values that a run in the mode of the set cannot do: the lists of
-    /// [`OptionSet::post_options`] and [`OptionSet::pos_options`] and the solution status
-    /// file (`out-outstat`), in the order of an option file.
+    /// [`OptionSet::post_options`] and [`OptionSet::pos_options`], in the order of an
+    /// option file.
     pub fn unsupported(&self) -> Vec<UnsupportedOption> {
         let run = match self.word("pos1-posmode") {
             "single" => Run::Single,

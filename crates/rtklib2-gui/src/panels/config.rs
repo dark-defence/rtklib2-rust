@@ -471,11 +471,19 @@ mod tests {
             .collect()
     }
 
+    /// The keys of the rows of the screen.
+    fn rows() -> impl Iterator<Item = KeyInfo> {
+        Group::ALL
+            .into_iter()
+            .flat_map(group_rows)
+            .map(|row| row.info)
+    }
+
     #[test]
     fn each_layer_value_stands_below_its_header() {
         let placed = draw(&mut loaded_with(layer_items).0);
         let mut bad = Vec::new();
-        for info in keys::ALL {
+        for info in rows() {
             let expected = NUMBERS.iter().find(|n| n.0 == info.name).map(|n| n.3);
             bad.extend(problems(&placed, info.name, expected));
         }
@@ -494,7 +502,7 @@ mod tests {
         .0;
         let placed = draw(&mut model);
         let mut bad = Vec::new();
-        for info in keys::ALL {
+        for info in rows() {
             bad.extend(problems(&placed, info.name, None));
         }
         assert!(bad.is_empty(), "{}", bad.join("\n"));

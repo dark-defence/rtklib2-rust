@@ -80,8 +80,9 @@ A usual file run has these steps.
 3. For relative positioning, make one `rtklib2::rtk::Rtk` for the whole run and call
    `Rtk::solve` for each rover epoch. You pair the epochs: you choose the base epoch for
    each rover epoch, and you give the base position as an ECEF position in metres.
-   With all epochs in memory, `rtklib2::post::process` does steps 2 and 3 for you,
-   forward or backward, and pairs the epochs.
+   With all epochs in memory, `rtklib2::post::process` does steps 2 and 3 for you and
+   pairs the epochs. An RTK run goes forward or backward; a single point run is always
+   forward.
 4. Write the positions with `rtklib2::pos::PosWriter`. It writes the `.pos` text of
    RTKLIB, without velocity columns.
 
@@ -429,8 +430,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 - A key that the file does not have counts with its RTKLIB default. So a file without
   `pos2-armode` asks for `fix-and-hold`, which this library does not do.
-- `unsupported` is the list of a whole file: that of `post_options`, that of
-  `pos_options` and the solution status file.
+- `unsupported` is the list of a whole file: that of `post_options` and that of
+  `pos_options`.
 - `pos_options` leaves the base station and the option lines empty: the program sets
   them. A file of east, north and up needs the base station. RTKLIB writes the `ref pos`
   line for relative runs with a fixed base only, so leave the base empty for a single
@@ -485,8 +486,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ### Option values that are not supported
 
-The set keeps every value. The engines cannot do the values below; the methods that
-give options list them.
+The set keeps every value. The engines and the position writer cannot do the values
+below; the methods that give options list them.
 
 - `pos1-posmode`: `dgps`, `movingbase`, `fixed` and the three PPP modes (`rtk_options`
   also `single`).
@@ -503,14 +504,16 @@ give options list them.
 - Precise ephemerides and SBAS or SSR corrections (`pos1-sateph`), tide corrections
   (`pos1-tidecorr`), receiver options (`misc-rnxopt1`, `misc-rnxopt2`) and code bias
   files (`file-dcbfile`).
-- `stats-errdoppler` other than 1, when a single point solution is made; 0 or below in
-  each run.
-- For the single point solution: an ionosphere other than `brdc`, and the troposphere
-  `off` and `sbas`.
+- For the single point solution: an ionosphere other than `brdc` and `qzs-brdc`, and
+  the troposphere `off` and `sbas`.
 - A latitude or longitude out of range in a position, and a negative count.
 - Keys of the solution file: `out-solformat` `nmea`, `out-outopt` `on`, `out-outvel`
   `on`, `out-maxsolstd` above 0 and `out-height` `geodetic`. `pos_options` and
-  `unsupported` list them. `unsupported` also lists `out-outstat` other than `off`.
+  `unsupported` list them.
+
+The list does not name `out-outstat`, and no method takes it into options. A program that
+wants the status file of an RTK run reads the key with `get` and writes the file with
+`rtklib2::status::StatusWriter` (see [solution status files](#solution-status-files)).
 
 ## Choose weights and satellites
 
@@ -532,6 +535,13 @@ receiver error term, the SNR mask and both satellite lists are off.
 | `pos1-snrmask_L1` to `_L6` | `snr_mask` (only `_L1` used) | `snr_mask` | dB-Hz | all 0 |
 | `pos1-exclsats` (ids) | `excluded_satellites` | `excluded_satellites` | none | empty |
 | `pos1-exclsats` (ids with `+`) | `included_satellites` | `included_satellites` | none | empty |
+| `stats-errdoppler` | `doppler_error` | `doppler_error` | Hz | 1 |
+| `pos1-ionoopt` | `ionosphere` (`qzs-brdc` is `BroadcastQzss`) | no field | none | `Broadcast` (`brdc`) |
+
+The Doppler error weights the velocity estimate. The RTK engine uses it for the single
+point position of the rover. With 0 or below each range rate has the same deviation,
+1 m/s. With `BroadcastQzss` the single point solution takes the ionosphere values that
+QZSS sends; without QZSS values the ionosphere delay counts as 0.
 
 The RTK engine uses the weight, the receiver error term, the mask of the rover and both
 lists also for the single point position of the rover. It has one mask table for both
@@ -600,13 +610,14 @@ at 0 for them.
 - `PosWriter::with_options` writes the further forms of a solution file from
   `PosOptions`. `PosWriter::new` writes the same text as before.
 - The new module `rtklib2::antenna` corrects ranges for a receiver antenna, and the new
-  module `rtklib2::antex` reads antenna calibration files (ANTEX and NGS).
+  module `rtklib2::antex` reads antenna calibration files (ANTEX and NGS). The engines do
+  not use them.
 - `RinexObs` has the new public field `station` (`ObsStation`: antenna type and antenna
   delta of the header, marker name and approximate position) and the new field `marks`
   (the times of epoch flag 5). A comparison of two `RinexObs` with `==` compares them too.
-- The new module `rtklib2::post` runs an engine over all epochs that are in memory, forward
-  or backward, and the new module `rtklib2::status` writes the solution status file of an
-  RTK run.
+- The new module `rtklib2::post` runs an engine over all epochs that are in memory (RTK
+  forward or backward, single point forward), and the new module `rtklib2::status` writes
+  the solution status file of an RTK run.
 - `read_obs_with` reads an observation file with a time span, a step or only the signals
   of the engines, and `join_obs` joins the files of one receiver.
 - The new module `rtklib2::stream::post_files` runs post-processing over files and writes

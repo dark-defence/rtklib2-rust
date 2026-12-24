@@ -33,12 +33,12 @@
 //! `$SAT` lines: one for each frequency of each satellite that the single point step used,
 //! in the order of [`rtklib2_core::sat::Satellite`], the frequency from 1. Azimuth and
 //! elevation are in degrees, residuals in m, the signal strength of the rover in dB-Hz.
-//! `valid` is 1 when the update used the satellite. `ambiguity` is 0 (no search looked at
-//! it), 1 (left out), 2 (used) or 3 (held). `slip` has bit 0 for a cycle slip and bit 1
-//! for a half cycle that is not resolved. `lock` counts epochs and can be negative;
-//! `outage`, `slips` and `rejects` are counts. The phase bias and its variance are in
-//! cycles and cycles^2 (m and m^2 with the ionosphere-free combination). The channel bias
-//! is 0: the engine does not estimate it.
+//! `valid` is 1 when the update used the satellite; without a base epoch it is old (see
+//! below). `ambiguity` is 0 (no search looked at it), 1 (left out), 2 (used) or 3 (held).
+//! `slip` has bit 0 for a cycle slip and bit 1 for a half cycle that is not resolved.
+//! `lock` counts epochs and can be negative; `outage`, `slips` and `rejects` are counts.
+//! The phase bias and its variance are in cycles and cycles^2 (m and m^2 with the
+//! ionosphere-free combination). The channel bias is 0: the engine does not estimate it.
 //!
 //! Without dynamics the velocity is that of the Doppler measurements and the other nine
 //! fields of `$VELACC` are 0. The RINEX reader keeps the Doppler with more digits than
@@ -49,10 +49,17 @@
 //!
 //! Some values are those of an earlier epoch, as in RTKLIB-EX:
 //!
-//! - `$POS` and `$VELACC` print the states of the filter also when the status of the epoch
-//!   is single point, so they can be old values.
+//! - `$POS`, `$ION`, `$TROP` and, with dynamics, `$VELACC` print the states of the filter
+//!   also when the status of the epoch is single point, so they can be old values.
 //! - The fields of the fixed states keep the last fix in the float epochs after it.
 //! - The `ambiguity` number stays until the next integer search.
+//! - `$SAT` in an epoch with the status single point: when the relative step ended before
+//!   the update of the states (for example no base epoch, or one that is too old), `slip`,
+//!   `lock`, `outage`, `slips`, `rejects`, the bias, its variance and the residuals of the
+//!   frequencies after the first are those of an earlier epoch. The code residual of the
+//!   first frequency is that of the single point step, and its phase residual is 0. Without
+//!   a base epoch, `valid` of every frequency is old too, so it can be 1 in an epoch
+//!   without an update, and so is the signal strength of the frequencies after the first.
 //!
 //! The lines come in the order of the calls, with no mark between two passes over the
 //! data.
