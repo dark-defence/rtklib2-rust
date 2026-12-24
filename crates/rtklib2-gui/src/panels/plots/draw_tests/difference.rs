@@ -70,7 +70,10 @@ fn the_difference_shows_its_plots_numbers_and_count_of_moments() {
     ] {
         assert!(last.text.contains(text), "{text}: {}", last.text);
     }
-    assert!(!last.text.contains("Relative to"), "{}", last.text);
+    assert!(!last.text.contains("a constant offset"), "{}", last.text);
+    for text in ["Relative to", "none"] {
+        assert!(last.text.contains(text), "{text}: {}", last.text);
+    }
     assert_eq!(row(&last, "Pairs"), ["115"]);
     assert_eq!(row(&last, "Mean E"), ["-0.0464"]);
     assert_eq!(row(&last, "Std U"), ["1.4178"]);
@@ -85,7 +88,7 @@ fn files_without_a_difference_say_why() {
     let (_, last) = difference_of(&["spp_multi_str1", "rtk_gps_age"]);
     for text in [
         "The files have no moment in common.",
-        "spp_multi_str1.pos: 20",
+        "spp_multi_str1.pos: 2026-10-27 00:00:00.0 GPST to 2026-10-27 00:59:30.0 GPST",
         "rtk_gps_age.pos: 2005-04-02 00:00:00.0 GPST to 2005-04-02 00:57:00.0 GPST",
     ] {
         assert!(last.text.contains(text), "{text}: {}", last.text);
@@ -213,5 +216,89 @@ fn d1_each_tab_draws_in_both_themes_and_both_windows() {
                 }
             }
         }
+    }
+}
+
+#[test]
+fn e8_the_mean_of_each_file_is_a_choice_of_this_tab() {
+    let files = opened(&["pos_form_enu_nobase", "pos_form_llh"]);
+    let all = plotted(&files);
+    let ctx = egui::Context::default();
+    let mut view = PlotsView::default();
+    let none = differ(&ctx, &mut view, &all, SCREEN);
+    assert!(none.text.contains("These two files have no common place."));
+    // The value `none` is the start; the other one is picked from the list.
+    frame(&ctx, &mut view, &all, true, SCREEN, click_on(&none, "none"));
+    let open = frame(&ctx, &mut view, &all, true, SCREEN, Vec::new());
+    let picked = click_on(&open, "mean of each file");
+    frame(&ctx, &mut view, &all, true, SCREEN, picked);
+    let mean = differ(&ctx, &mut view, &all, SCREEN);
+    for text in [
+        "Relative to the mean of each file: a constant offset between the files does not show.",
+        "Up (m), pos_form_enu_nobase.pos minus pos_form_llh.pos",
+    ] {
+        assert!(mean.text.contains(text), "{text}: {}", mean.text);
+    }
+    assert!(!mean.text.contains("same base station"), "{}", mean.text);
+    assert_eq!(row(&mean, "Mean E"), ["0.0056"]);
+    assert_eq!(row(&mean, "Mean U"), ["-0.0708"]);
+    // The tab Position keeps its own choice.
+    view.tab = Tab::Position;
+    let position = settled(&ctx, &mut view, &all, true, SCREEN);
+    assert!(position.text.contains("mean of each file"));
+    frame(&ctx, &mut view, &all, true, SCREEN, Vec::new());
+    let mean = differ(&ctx, &mut view, &all, SCREEN);
+    frame(
+        &ctx,
+        &mut view,
+        &all,
+        true,
+        SCREEN,
+        click_on(&mean, "mean of each file"),
+    );
+    let open = frame(&ctx, &mut view, &all, true, SCREEN, Vec::new());
+    frame(&ctx, &mut view, &all, true, SCREEN, click_on(&open, "none"));
+    let again = differ(&ctx, &mut view, &all, SCREEN);
+    assert!(again.text.contains("These two files have no common place."));
+    assert!(!again.text.contains("a constant offset"), "{}", again.text);
+}
+
+#[test]
+fn e8_back_at_none_the_numbers_are_those_of_before() {
+    let files = opened(&["rtk_gps_age", "rtk_gps_ar_cont"]);
+    let all = plotted(&files);
+    let ctx = egui::Context::default();
+    let mut view = PlotsView::default();
+    let before = differ(&ctx, &mut view, &all, SCREEN);
+    frame(
+        &ctx,
+        &mut view,
+        &all,
+        true,
+        SCREEN,
+        click_on(&before, "none"),
+    );
+    let open = frame(&ctx, &mut view, &all, true, SCREEN, Vec::new());
+    let picked = click_on(&open, "mean of each file");
+    frame(&ctx, &mut view, &all, true, SCREEN, picked);
+    let mean = differ(&ctx, &mut view, &all, SCREEN);
+    assert!(
+        row(&mean, "Mean E") != row(&before, "Mean E"),
+        "{}",
+        mean.text
+    );
+    frame(
+        &ctx,
+        &mut view,
+        &all,
+        true,
+        SCREEN,
+        click_on(&mean, "mean of each file"),
+    );
+    let open = frame(&ctx, &mut view, &all, true, SCREEN, Vec::new());
+    frame(&ctx, &mut view, &all, true, SCREEN, click_on(&open, "none"));
+    let again = differ(&ctx, &mut view, &all, SCREEN);
+    for name in ["Pairs", "Mean E", "Std U", "RMS N", "Horizontal 95%"] {
+        assert_eq!(row(&again, name), row(&before, name), "{name}");
     }
 }
