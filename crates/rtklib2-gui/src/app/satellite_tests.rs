@@ -740,6 +740,9 @@ fn w12_every_state_draws_in_both_themes_and_sizes() {
                 app.satellites.shown = true;
                 press(&mut app, size, "Satellites");
                 let at = pos2(100.0, 250.0);
+                let in_view = |rect: &Rect| rect.bottom() <= size.y && rect.top() >= 0.0;
+                let mut reached = false;
+                let mut last = None;
                 for _ in 0..40 {
                     let wheel = egui::Event::MouseWheel {
                         unit: egui::MouseWheelUnit::Point,
@@ -749,13 +752,19 @@ fn w12_every_state_draws_in_both_themes_and_sizes() {
                         modifiers: egui::Modifiers::NONE,
                     };
                     one(&mut app, size, vec![egui::Event::PointerMoved(at), wheel]);
+                    let shapes = drawn(&mut app, size);
+                    let end = texts(&shapes);
+                    let end = end.iter().find(|(t, _)| t.starts_with("Signal line:"));
+                    last = end.map(|&(_, rect)| rect).or(last);
+                    reached = end.is_some_and(|(_, rect)| in_view(rect));
+                    if reached {
+                        break;
+                    }
                 }
-                let shapes = drawn(&mut app, size);
-                let end = texts(&shapes);
-                let end = end.iter().find(|(t, _)| t.starts_with("Signal line:"));
-                let (_, rect) = end.expect("w12 key");
-                let in_view = rect.bottom() <= size.y && rect.top() >= 0.0;
-                assert!(in_view, "w12 {size:?} {rect:?}");
+                assert!(
+                    reached,
+                    "w12 the key never comes into view {size:?} {last:?}"
+                );
             }
         }
     }
