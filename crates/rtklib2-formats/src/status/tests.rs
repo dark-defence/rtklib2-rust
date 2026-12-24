@@ -1,6 +1,10 @@
 //! The expected texts are made by hand from the C format strings of the status lines and
 //! the `printf` rules of C11 (7.21.6.1).
 
+use rtklib2_core::coord::EcefPosition;
+use rtklib2_core::rtk::RtkOptions;
+use rtklib2_core::spp::SolutionStatus;
+
 use super::*;
 
 const STAMP: Stamp = Stamp {
@@ -154,6 +158,75 @@ fn satellite_ids_and_frequencies_are_printed() {
     assert_eq!(id("J01", 2), "J01,2");
     assert_eq!(id("I05", 3), "I05,3");
     assert_eq!(id("E01", 4), "E01,4");
+}
+
+#[test]
+fn an_epoch_above_32768_bytes_is_written_whole() {
+    let mut text = String::new();
+    for number in 0..100 {
+        for frequency in 1..=4 {
+            let name = format!("G{:02}", number % 32 + 1);
+            satellite_line(&mut text, 2442, 172_800.0, &row(&name, frequency));
+        }
+    }
+    assert_eq!(text.lines().count(), 400);
+    assert!(text.len() > 32_768, "{}", text.len());
+    assert!(text.ends_with("0.00000\n"));
+}
+
+/// A sink that counts its `write_all` calls, keeps the text and fails the first call.
+#[derive(Default)]
+struct FailsOnce {
+    calls: usize,
+    text: Vec<u8>,
+}
+
+impl Write for FailsOnce {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        Ok(bytes.len())
+    }
+
+    fn write_all(&mut self, bytes: &[u8]) -> std::io::Result<()> {
+        self.calls += 1;
+        if self.calls == 1 {
+            return Err(std::io::ErrorKind::StorageFull.into());
+        }
+        self.text.extend_from_slice(bytes);
+        Ok(())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn a_failed_write_is_an_error_and_the_next_epoch_is_whole() {
+    let solution = Solution {
+        time: Time::from_gps_week(2442, 0.0).expect("a time"),
+        position: EcefPosition::from_raw([1.0, 2.0, 3.0]),
+        covariance: [[0.0; 3]; 3],
+        clock_bias: 0.0,
+        time_offsets: Vec::new(),
+        status: SolutionStatus::Float,
+        satellites: 0,
+        age: None,
+        ratio: None,
+        raim_excluded: None,
+        velocity: None,
+    };
+    let rtk = Rtk::new(RtkOptions::default()).expect("options");
+    let mut writer = StatusWriter::new(FailsOnce::default(), StatusLevel::Residual);
+    assert!(matches!(
+        writer.write_rtk(&solution, &rtk),
+        Err(Error::Io(_))
+    ));
+    writer.write_rtk(&solution, &rtk).expect("written");
+    let sink = writer.into_inner();
+    assert_eq!(sink.calls, 2);
+    let text = String::from_utf8(sink.text).expect("text");
+    assert!(text.starts_with("$POS,2442,0.000,2,"), "{text}");
+    assert_eq!(text.matches("$POS").count(), 1);
 }
 
 #[test]
