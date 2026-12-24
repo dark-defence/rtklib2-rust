@@ -58,8 +58,8 @@
 //!   the kind of its list is an error, and so is a third observation file of
 //!   [`PostFiles::from_arguments`]. RTKLIB-EX goes on without such a file, with no message.
 //!   A receiver with no epoch in the span is an error too. RTKLIB-EX takes the base as the
-//!   rover when the rover has none, and writes a file with the header only when the base has
-//!   none.
+//!   rover when the rover has none. When the base has none, it writes a file with the
+//!   header only, or with `out-outsingle` on the single point solutions of the rover.
 //! - KD-PP9: an output that names an input is refused (on Windows not through a hard
 //!   link). RTKLIB-EX empties the input and writes the solution over it.
 
@@ -152,8 +152,8 @@ pub enum BasePosition {
     /// The position of the header of the last base file. The antenna height of the header
     /// is not added.
     Header,
-    /// The position of the base station in a station position file
-    /// ([`find_station`]). In a relative run no output may name this file.
+    /// The position of the base station in a station position file ([`find_station`]). In a
+    /// relative run no output may name this file.
     StationFile(String),
     /// The mean of the single point solutions of the base epochs at whole seconds
     /// ([`mean_position`]).
@@ -680,7 +680,8 @@ pub fn run_to_writer(
 /// options of the run. It can refuse the run with [`PostError::Refused`].
 ///
 /// `observer` sees each rover epoch as that of [`process`] does, and can stop the run. The
-/// `.pos` file then holds the solutions up to that epoch and the report says `stopped`.
+/// `.pos` file then holds the solutions up to that epoch, or none in a combined run, and
+/// the report says `stopped`.
 ///
 /// # Errors
 ///
