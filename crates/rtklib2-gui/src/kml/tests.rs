@@ -6,6 +6,8 @@ use super::*;
 use crate::kmz::Unpacked;
 use crate::kmz::tests::Numbers;
 
+mod real;
+
 /// A KML text with `body` inside the root; the root stands on the first line of the body.
 fn kml(body: &str) -> String {
     format!("<kml xmlns=\"http://www.opengis.net/kml/2.2\">{body}</kml>")
