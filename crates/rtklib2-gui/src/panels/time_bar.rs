@@ -8,6 +8,7 @@ use eframe::egui;
 use rtklib2_core::time::Time;
 
 use crate::cursor::{self, Epochs, TimeCursor};
+use crate::panels::kind_color;
 use crate::series::{Series, rank};
 use crate::time_scale::TimeScale;
 use crate::track::{Gaps, SolutionKind, Track, TrackPoint};
@@ -191,7 +192,124 @@ impl TimeBar {
 
     fn slider(&mut self, ui: &mut egui::Ui, cursor: &mut TimeCursor, bar: &Bar<'_, '_>, end: Time) {
         let size = egui::vec2(ui.available_width().max(0.0), SLIDER_HEIGHT);
-        let _ = (ui.allocate_exact_size(size, egui::Sense::hover()), cursor, bar, end);
+        let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click_and_drag());
+        #[cfg(test)]
+        {
+            self.slider = Some(response.clone());
+        }
+        let left = rect.left() + KNOB_RADIUS;
+        let width = (rect.width() - 2.0 * KNOB_RADIUS).max(1.0);
+        if (response.clicked() || response.dragged())
+            && let Some(pos) = response.interact_pointer_pos()
+        {
+            let place = f64::from((pos.x - left) / width).clamp(0.0, 1.0);
+            if let Some(to) = cursor::snap(bar.layers, bar.scale.time(place)) {
+                cursor.keep(to);
+            }
+        }
+        if response.has_focus() {
+            let filter = egui::EventFilter {
+                horizontal_arrows: true,
+                ..Default::default()
+            };
+            ui.memory_mut(|memory| memory.set_focus_lock_filter(response.id, filter));
+            for (key, forward) in [(egui::Key::ArrowLeft, false), (egui::Key::ArrowRight, true)] {
+                if ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, key)) {
+                    let at = cursor.at().unwrap_or(end);
+                    if let Some(to) = cursor::step(bar.layers, at, forward) {
+                        cursor.keep(to);
+                    }
+                }
+            }
+        }
+        let place = bar.scale.place(cursor.at().unwrap_or(end));
+        response.widget_info(|| egui::WidgetInfo::slider(true, place, "Time"));
+
+        let visuals = ui.visuals();
+        let rail = egui::Rect::from_min_size(
+            egui::pos2(left, rect.top() + RAIL_MIDDLE - RAIL_HEIGHT / 2.0),
+            egui::vec2(width, RAIL_HEIGHT),
+        );
+        let painter = ui.painter();
+        painter.rect_filled(rail, RAIL_HEIGHT / 2.0, visuals.widgets.inactive.bg_fill);
+        let knob = egui::pos2(left + width * place as f32, rail.center().y);
+        let style = visuals.widgets.style(&response);
+        painter.circle_filled(knob, KNOB_RADIUS, visuals.text_color());
+        if response.has_focus() || response.hovered() {
+            painter.circle_stroke(knob, KNOB_RADIUS + 2.0, style.fg_stroke);
+        }
+        let strip = egui::Rect::from_min_size(
+            egui::pos2(left, rect.top() + STRIP_TOP),
+            egui::vec2(width, STRIP_HEIGHT),
+        );
+        if let Some(source) = bar.strip {
+            self.paint_strip(ui, strip, source, bar);
+        }
+    }
+
+    fn paint_strip(
+        &mut self,
+        ui: &egui::Ui,
+        area: egui::Rect,
+        source: StripSource<'_>,
+        bar: &Bar<'_, '_>,
+    ) {
+        let columns = (area.width() as usize).max(1);
+        let (of, revision, live, name) = match source {
+            StripSource::File { number, name, .. } => ((false, number), 0, false, name),
+            StripSource::Track { name, track, live } => {
+                ((true, track.id()), track.revision(), live, name)
+            }
+        };
+        let key = Key {
+            of,
+            columns,
+            revision,
+            pieces: bar.scale.pieces().iter().map(|piece| piece.span).collect(),
+        };
+        // A track that grows changes all the time: its strip is made once a second.
+        let kept = self.strip.as_ref().filter(|strip| {
+            let same_thing = strip.key.of == of && strip.key.columns == columns;
+            let young = bar.now.saturating_duration_since(strip.at) < LIVE_STRIP_AGE;
+            strip.key == key || live && same_thing && young
+        });
+        match kept {
+            Some(strip) if strip.key != key => {
+                let age = bar.now.saturating_duration_since(strip.at);
+                ui.ctx().request_repaint_after(LIVE_STRIP_AGE - age);
+            }
+            Some(_) => {}
+            None => {
+                self.strip = Some(Strip {
+                    columns: columns_of(source, &bar.scale, columns),
+                    key,
+                    at: bar.now,
+                });
+                #[cfg(test)]
+                {
+                    self.made += 1;
+                }
+            }
+        }
+        let Some(strip) = &self.strip else {
+            return;
+        };
+        let dark = ui.visuals().dark_mode;
+        let column_width = area.width() / strip.columns.len() as f32;
+        let mut from = 0;
+        for run in strip.columns.chunk_by(|a, b| a == b) {
+            if let Some(kind) = run[0] {
+                let left = area.left() + from as f32 * column_width;
+                let size = egui::vec2(run.len() as f32 * column_width, area.height());
+                let part = egui::Rect::from_min_size(egui::pos2(left, area.top()), size);
+                ui.painter().rect_filled(part, 0.0, kind_color(kind, dark));
+            }
+            from += run.len();
+        }
+        let id = ui.scope_id().with("time_strip");
+        let reach = area.expand2(egui::vec2(0.0, STRIP_REACH));
+        ui.interact(reach, id, egui::Sense::hover())
+            .on_hover_text(name);
     }
 }
 
