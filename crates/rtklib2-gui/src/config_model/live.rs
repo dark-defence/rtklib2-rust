@@ -102,3 +102,6 @@ impl ConfigModel {
 fn steps_to_m(steps: i64) -> f64 {
     steps as f64 / 10_f64.powi(config_base::unit(keys::TMODE_ECEF_X.id).1 as i32)
 }
+
+#[cfg(test)]
+mod tests;
