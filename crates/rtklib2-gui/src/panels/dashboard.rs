@@ -757,4 +757,113 @@ mod tests {
             assert!(found.iter().any(|text| text == label), "{label}: {found:?}");
         }
     }
+
+    /// NAV-PVT with a fix and NAV-HPPOSLLH of one epoch (UBX-22008968 R01, 3.15.13 and
+    /// 3.15.7); latitude and longitude in units of 1e-7 degrees.
+    fn position_events(itow: u32, lat: i32, lon: i32, at: Instant) -> [Event; 2] {
+        let mut pvt = [0u8; 92];
+        pvt[..4].copy_from_slice(&itow.to_le_bytes());
+        pvt[20] = 3;
+        pvt[21] = 1;
+        let mut hp = [0u8; 36];
+        hp[4..8].copy_from_slice(&itow.to_le_bytes());
+        hp[8..12].copy_from_slice(&lon.to_le_bytes());
+        hp[12..16].copy_from_slice(&lat.to_le_bytes());
+        [(0x07, &pvt[..]), (0x14, &hp[..])].map(|(id, payload)| {
+            let frame = Frame::new(0x01, id, payload.to_vec()).unwrap();
+            Event::Message(Decoded::from_frame(&frame), at)
+        })
+    }
+
+    /// The labels beside and below the scatter in a window of `size`, for positions up to
+    /// `step` units of 1e-7 degrees apart: the values along east and along north.
+    fn scatter_labels(size: egui::Vec2, step: i32) -> [Vec<(f64, egui::Rect)>; 2] {
+        let now = Instant::now();
+        let mut model = Model::new();
+        for k in 0..5 {
+            let lat = 470_000_000 + step * (k % 3);
+            let lon = 80_000_000 + step * k / 4;
+            for event in position_events(k as u32 * 1000, lat, lon, now) {
+                model.apply(event);
+            }
+        }
+        let ctx = egui::Context::default();
+        let mut reference = Reference::WindowMean;
+        let mut texts = Vec::new();
+        for _ in 0..3 {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                show(ui, &model.history, &mut reference, now, now);
+            });
+            output.textures_delta.clear();
+            texts = output
+                .shapes
+                .iter()
+                .filter_map(|clipped| match &clipped.shape {
+                    egui::Shape::Text(text) => Some((
+                        text.galley.text().to_owned(),
+                        text.galley.rect.translate(text.pos.to_vec2()),
+                        text.galley.job.sections[0].format.color,
+                    )),
+                    _ => None,
+                })
+                .collect();
+        }
+        let rect_of = |wanted: &str| {
+            let found = texts.iter().find(|(text, ..)| text == wanted);
+            let (_, rect, colour) = found.expect("an axis name");
+            (*rect, *colour)
+        };
+        let ((east, _), (north, _)) = (rect_of("east (m)"), rect_of("north (m)"));
+        // A label in full strength has the text colour of the theme.
+        let full = ctx.global_style().visuals.text_color();
+        let numbers = texts.iter().filter_map(|(text, rect, colour)| {
+            let value = text.parse::<f64>().ok().filter(|_| *colour == full)?;
+            Some((value, *rect))
+        });
+        // The row of values just above the name of the east axis is the lowest one of
+        // the plot; the column beside the plot lies above it.
+        let above = numbers
+            .clone()
+            .filter(|(_, rect)| rect.center().y < east.top());
+        let row = above
+            .clone()
+            .fold(0.0_f32, |low, (_, rect)| low.max(rect.center().y));
+        let along_east = above
+            .clone()
+            .filter(|(_, rect)| (rect.center().y - row).abs() < 2.0 && rect.left() > north.left());
+        let along_north = above.filter(|(_, rect)| {
+            let x = rect.center().x;
+            x > north.left() && x < north.left() + 90.0 && rect.center().y < row - 2.0
+        });
+        [along_east.collect(), along_north.collect()]
+    }
+
+    #[test]
+    fn the_scatter_has_values_along_both_axes_in_one_step() {
+        // From about 1 cm to about 1 km between positions.
+        for step in [1, 50, 150, 700, 100_000] {
+            for size in [egui::vec2(1280.0, 800.0), egui::vec2(800.0, 500.0)] {
+                let (mut steps, mut all) = (Vec::new(), Vec::new());
+                for found in scatter_labels(size, step) {
+                    let mut values: Vec<f64> = found.iter().map(|(v, _)| *v).collect();
+                    values.sort_by(f64::total_cmp);
+                    values.dedup();
+                    assert!(values.len() >= 3, "{size} {step}: {values:?}");
+                    steps.push(values[1] - values[0]);
+                    all.extend(found);
+                }
+                for (i, (_, a)) in all.iter().enumerate() {
+                    for (_, b) in &all[i + 1..] {
+                        assert!(!a.intersects(*b), "{size} {step}: {all:?}");
+                    }
+                }
+                let apart = (steps[0] - steps[1]).abs();
+                assert!(apart < 1e-6 * steps[0], "{size} {step}: {steps:?}");
+            }
+        }
+    }
 }
