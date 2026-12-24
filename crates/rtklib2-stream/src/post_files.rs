@@ -45,14 +45,17 @@
 
 use std::error::Error as StdError;
 use std::fmt;
-use std::io;
+use std::fs::File;
+use std::io::{self, BufReader};
 
 use rtklib2_core::coord::EcefPosition;
 use rtklib2_core::ephemeris::Navigation;
 use rtklib2_core::obs::{ObsEpoch, TimeMark};
 use rtklib2_core::time::Time;
 use rtklib2_formats::pos::PosOptions;
-use rtklib2_formats::rinex::ObsStation;
+use rtklib2_formats::rinex::{
+    ObsReadOptions, ObsStation, RinexObs, join_obs, read_file_type, read_nav, read_obs_with,
+};
 use rtklib2_formats::status::StatusLevel;
 
 use crate::file::OutputError;
@@ -272,4 +275,141 @@ impl StdError for PostError {
             _ => None,
         }
     }
+}
+
+/// Base epochs are read this long before the start and after the end of the span (s).
+/// RTKLIB-EX value.
+const BASE_SPAN_MARGIN: f64 = 60.0;
+
+impl PostFiles {
+    /// Sorts file names by the file type letter of their first line: the first observation
+    /// file is the rover, the second the base; navigation files of the letters `N`, `G`,
+    /// `H`, `J` and `L` are navigation.
+    ///
+    /// # Errors
+    ///
+    /// [`PostError::Open`] or [`PostError::Read`] for a file that cannot be read,
+    /// [`PostError::FileKind`] for another kind of file, [`PostError::ThirdReceiver`] for
+    /// a third observation file (known difference KD-PP8).
+    pub fn from_arguments(arguments: &[String]) -> Result<PostFiles, PostError> {
+        let mut files = PostFiles::default();
+        for name in arguments {
+            let letter = read_file_type(open(name)?).map_err(|error| PostError::Read {
+                name: name.clone(),
+                error: error.into(),
+            })?;
+            match letter {
+                Some('O') if files.rover.is_empty() => files.rover.push(name.clone()),
+                Some('O') if files.base.is_empty() => files.base.push(name.clone()),
+                Some('O') => return Err(PostError::ThirdReceiver { name: name.clone() }),
+                Some('N' | 'G' | 'H' | 'J' | 'L') => files.navigation.push(name.clone()),
+                _ => return Err(PostError::FileKind { name: name.clone() }),
+            }
+        }
+        files.argument_order = arguments.to_vec();
+        Ok(files)
+    }
+
+    /// The input names of the header: the order of the arguments while the lists still
+    /// hold those names, else rover, base and navigation.
+    fn header_inputs(&self) -> Vec<String> {
+        let lists: Vec<&String> = self
+            .rover
+            .iter()
+            .chain(&self.base)
+            .chain(&self.navigation)
+            .collect();
+        let mut sorted: Vec<&String> = lists.clone();
+        let mut order: Vec<&String> = self.argument_order.iter().collect();
+        sorted.sort();
+        order.sort();
+        if sorted == order {
+            self.argument_order.clone()
+        } else {
+            lists.into_iter().cloned().collect()
+        }
+    }
+}
+
+fn open(name: &str) -> Result<BufReader<File>, PostError> {
+    match File::open(name) {
+        Ok(file) => Ok(BufReader::new(file)),
+        Err(error) => Err(PostError::Open {
+            name: name.to_owned(),
+            error,
+        }),
+    }
+}
+
+fn read_error(name: &str, error: rtklib2_formats::Error) -> PostError {
+    let name = name.to_owned();
+    match error {
+        rtklib2_formats::Error::WrongFileType { .. } => PostError::FileKind { name },
+        error => PostError::Read { name, error },
+    }
+}
+
+/// The reader options of one receiver, with the span widened by `margin` on each side.
+fn obs_options(span: &PostSpan, margin: f64) -> ObsReadOptions {
+    let mut options = ObsReadOptions::default();
+    options.start = span.start.map(|time| time - margin);
+    options.end = span.end.map(|time| time + margin);
+    options.interval = span.interval;
+    options.engine_signals_only = true;
+    options
+}
+
+/// Reads and joins the files of one receiver.
+fn read_receiver(names: &[String], options: &ObsReadOptions) -> Result<RinexObs, PostError> {
+    let mut parts = Vec::with_capacity(names.len());
+    for name in names {
+        parts.push(read_obs_with(open(name)?, options).map_err(|error| read_error(name, error))?);
+    }
+    Ok(join_obs(parts))
+}
+
+/// Reads the files of a run into memory.
+///
+/// The files of one receiver are joined ([`join_obs`]). The rover gets the epochs of the
+/// span, the base those from 60 s before to 60 s after it. The step holds for both.
+/// Navigation files are read whole. The signals that the engines do not read are left out.
+///
+/// # Errors
+///
+/// [`PostError::Open`], [`PostError::Read`] or [`PostError::FileKind`] for an input,
+/// [`PostError::NoRoverData`] and [`PostError::NoNavigationData`] for empty data. A base
+/// with no epoch is no error here.
+///
+/// ```no_run
+/// use rtklib2_stream::post_files::{PostFiles, PostSpan, read_data};
+///
+/// let names = ["rover.obs", "base.obs", "brdc.nav"].map(String::from);
+/// let data = read_data(&PostFiles::from_arguments(&names)?, &PostSpan::default())?;
+/// println!("{} rover epochs", data.rover.len());
+/// # Ok::<(), rtklib2_stream::post_files::PostError>(())
+/// ```
+pub fn read_data(files: &PostFiles, span: &PostSpan) -> Result<PostData, PostError> {
+    let rover = read_receiver(&files.rover, &obs_options(span, 0.0))?;
+    let base = read_receiver(&files.base, &obs_options(span, BASE_SPAN_MARGIN))?;
+    let mut navigation = Navigation::new(Vec::new(), None);
+    for name in &files.navigation {
+        navigation.merge(read_nav(open(name)?).map_err(|error| read_error(name, error))?);
+    }
+    if rover.epochs.is_empty() {
+        return Err(PostError::NoRoverData);
+    }
+    if navigation.ephemerides().is_empty()
+        && navigation.glonass_ephemerides().is_empty()
+        && navigation.sbas_ephemerides().is_empty()
+    {
+        return Err(PostError::NoNavigationData);
+    }
+    Ok(PostData {
+        rover: rover.epochs,
+        base: base.epochs,
+        navigation,
+        rover_station: rover.station,
+        base_station: base.station,
+        marks: rover.marks,
+    })
 }
