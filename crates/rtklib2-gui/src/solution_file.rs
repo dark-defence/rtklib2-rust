@@ -110,7 +110,7 @@ impl BadLines {
 }
 
 /// `number` with a comma before each group of three digits.
-fn grouped(number: usize) -> String {
+pub(crate) fn grouped(number: usize) -> String {
     let digits = number.to_string();
     let mut text = String::new();
     for (place, digit) in digits.chars().enumerate() {
@@ -131,13 +131,13 @@ pub(crate) enum Failure {
     Message(String),
 }
 
-fn message(text: impl Into<String>) -> Failure {
+pub(crate) fn message(text: impl Into<String>) -> Failure {
     Failure::Message(text.into())
 }
 
 /// The text of a failed look at the file or of a failed read. A cancelled read fails too,
 /// and then there is nothing to say.
-fn unreadable(error: &io::Error, progress: &Progress) -> Failure {
+pub(crate) fn unreadable(error: &io::Error, progress: &Progress) -> Failure {
     if progress.is_cancelled() {
         Failure::Cancelled
     } else {
@@ -161,7 +161,7 @@ pub(crate) struct LocalPoint {
 }
 
 /// Where the points of a file are.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) enum Places {
     /// Places on Earth. With [`Heights::Geoid`] the positions are not exact in height.
     Earth {
@@ -169,7 +169,7 @@ pub(crate) enum Places {
         heights: Heights,
     },
     /// Vectors from a base station that the file does not name.
-    FromBase(Vec<LocalPoint>),
+    FromBase(Arc<Vec<LocalPoint>>),
 }
 
 impl Places {
@@ -178,6 +178,16 @@ impl Places {
         match self {
             Places::Earth { points, .. } => points.len(),
             Places::FromBase(points) => points.len(),
+        }
+    }
+
+    /// The points of each kind, in the order of [`SolutionKind::ALL`].
+    pub(crate) fn kind_counts(&self) -> [usize; SolutionKind::ALL.len()] {
+        match self {
+            Places::Earth { points, .. } => SolutionKind::ALL.map(|kind| points.count(kind)),
+            Places::FromBase(points) => {
+                SolutionKind::ALL.map(|kind| points.iter().filter(|p| p.kind == kind).count())
+            }
         }
     }
 
@@ -194,11 +204,8 @@ impl Places {
 /// The other values of a point. NaN: the file does not have it.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Values {
-    #[cfg_attr(not(test), expect(dead_code, reason = "no plot shows it"))]
     pub(crate) satellites: f32,
-    #[cfg_attr(not(test), expect(dead_code, reason = "no plot shows it"))]
     pub(crate) age_s: f32,
-    #[cfg_attr(not(test), expect(dead_code, reason = "no plot shows it"))]
     pub(crate) ratio: f32,
 }
 
@@ -223,12 +230,10 @@ pub(crate) struct SolutionFile {
     pub(crate) name: String,
     pub(crate) places: Places,
     /// One for each point, in the same order.
-    #[cfg_attr(not(test), expect(dead_code, reason = "no plot shows them"))]
     pub(crate) values: Vec<Values>,
     /// The base station, when the file names it.
     pub(crate) base: Option<EcefPosition>,
     /// The median time step (s); `None` for fewer than two points.
-    #[cfg_attr(not(test), expect(dead_code, reason = "no view compares two files"))]
     pub(crate) step_s: Option<f64>,
     /// [`compare::horizontal_95`] of places on Earth.
     pub(crate) spread_m: Option<f64>,
@@ -295,14 +300,14 @@ impl Collected {
                 points: Arc::default(),
                 heights,
             },
-            Place::FromBase(_) => Places::FromBase(Vec::new()),
+            Place::FromBase(_) => Places::FromBase(Arc::default()),
         });
         match (places, place) {
             (Places::Earth { points, heights }, Place::Earth(ecef, of)) if *heights == of => {
                 Arc::make_mut(points).push(TrackPoint::new(Some(time), ecef, kind));
             }
             (Places::FromBase(points), Place::FromBase(vector)) => {
-                points.push(LocalPoint { time, vector, kind });
+                Arc::make_mut(points).push(LocalPoint { time, vector, kind });
             }
             _ => return false,
         }
@@ -339,6 +344,7 @@ impl Collected {
                 *points = Arc::new(sorted);
             }
             Places::FromBase(points) => {
+                let points = Arc::make_mut(points);
                 let mut all: Vec<(LocalPoint, Values)> =
                     points.drain(..).zip(self.values.drain(..)).collect();
                 all.sort_by(|a, b| by_time(a.0.time, b.0.time));
@@ -348,13 +354,13 @@ impl Collected {
     }
 }
 
-/// The median of the time steps (s), of an even number the smaller middle one.
-fn median_step(times: impl Iterator<Item = Time>) -> Option<f64> {
-    let times: Vec<Time> = times.collect();
-    let mut steps: Vec<f64> = times.windows(2).map(|pair| pair[1] - pair[0]).collect();
-    let middle = steps.len().checked_sub(1)? / 2;
-    let (_, step, _) = steps.select_nth_unstable_by(middle, f64::total_cmp);
-    Some(*step)
+/// [`compare::usual_step`] of the times of a file (s).
+fn usual_step(times: impl Iterator<Item = Time>) -> Option<f64> {
+    let mut first = None;
+    let seconds: Vec<f64> = times
+        .map(|time| time - *first.get_or_insert(time))
+        .collect();
+    compare::usual_step(&seconds)
 }
 
 /// Counts the lines that the reader took, to name the line of a record, and those of them
@@ -533,7 +539,7 @@ pub(crate) fn read(
     };
     Ok(SolutionFile {
         name,
-        step_s: median_step(places.times()),
+        step_s: usual_step(places.times()),
         places,
         values: collected.values,
         base,

@@ -5,28 +5,36 @@
 //! another origin. Positions are only drawn: no status, log or `Debug` of this view holds
 //! one.
 
+use std::cell::Cell;
 use std::fmt;
-use std::ops::RangeInclusive;
+use std::rc::Rc;
 
 use eframe::egui;
-use egui_plot::{GridInput, GridMark, Line, MarkerShape, Plot, PlotBounds, PlotPoint, PlotPoints};
+use egui_plot::{AxisHints, GridInput, GridMark, Line, MarkerShape, Plot, PlotPoint, PlotPoints};
 use egui_plot::{PlotUi, Points};
 use rtklib2_core::time::Time;
 
+use crate::cursor::TimeCursor;
 use crate::layers::{Mark, OPEN_TEXT, kind_name};
 use crate::open::OpenFile;
-use crate::panels::kind_color;
+use crate::panels::{kind_color, number_text};
 use crate::series::{Series, columns, kind_points};
 use crate::track::SolutionKind;
 
+use pointer::{Pointed, Sign};
 use position::{Position, Shade};
 use scatter::{Cloud, Marks};
 use strip::Strips;
+use time_plot::Spec;
 
+mod difference;
+mod pointer;
 mod position;
 mod scatter;
 mod strip;
 mod table;
+mod time_plot;
+mod values;
 
 #[cfg(all(test, debug_assertions))]
 mod draw_tests;
@@ -69,7 +77,7 @@ const COLUMNS_PER_MARK: usize = 2;
 const MARK_RADIUS: f32 = 1.5;
 
 /// Width left of each plot for its axis, so that the three time axes are in line.
-const Y_AXIS_WIDTH: f32 = 60.0;
+const Y_AXIS_WIDTH: f32 = 84.0;
 
 /// Radius of a mark in the ground plot, in points.
 fn marker_radius() -> f32 {
@@ -81,6 +89,10 @@ const Y_MARGIN: f64 = 0.05;
 
 /// The room above and below a line of one value only, in m.
 const Y_FLAT_M: f64 = 1.0;
+
+/// The least range of values that the value axis shows, in m: values that differ by less
+/// stand in the middle of it, and the labels keep a few decimals.
+const Y_SPAN_MIN_M: f64 = 0.001;
 
 /// The room before and after the only time of the files, in s.
 const X_FLAT_S: f64 = 1.0;
@@ -94,6 +106,11 @@ const SAME_RANGE: f64 = 1e-9;
 /// The room on screen that one label of the time axis has, in points.
 const LABEL_WIDTH_POINTS: f64 = 96.0;
 
+/// Half of the width of a character of a time label, and the room that egui_plot leaves
+/// between a label of the value axis and its plot, in points.
+const HALF_CHAR_POINTS: f64 = 3.3;
+const VALUE_LABEL_MARGIN_POINTS: f64 = 4.0;
+
 /// The room on screen that egui_plot asks of `GridInput::base_step_size`, in points.
 const GRID_SPACING_POINTS: f64 = 8.0;
 
@@ -103,6 +120,23 @@ const STEPS_S: [f64; 20] = [
     1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 60.0, 120.0, 300.0, 600.0, 900.0, 1_800.0, 3_600.0, 7_200.0,
     10_800.0, 21_600.0, 43_200.0, 86_400.0, 172_800.0, 432_000.0,
 ];
+
+/// The least distance on screen between two labels of a value axis, in points: more than
+/// the height of a label.
+const VALUE_LABEL_GAP_POINTS: f64 = 18.0;
+
+/// The free room between two labels of a horizontal axis, in points.
+const X_LABEL_MARGIN_POINTS: f64 = 8.0;
+
+/// Half the height of a label and a little more, in points.
+const CORNER_POINTS: f64 = 9.0;
+
+/// The steps of a value axis within one power of ten; the last one is the first step of
+/// the next power.
+const VALUE_STEPS: [f64; 4] = [1.0, 2.0, 5.0, 10.0];
+
+/// The share of a power of ten that the logarithm of a step may miss by rounding.
+const LOG_SLACK: f64 = 1e-9;
 
 const MINUTE_S: f64 = 60.0;
 const HOUR_S: f64 = 3_600.0;
@@ -120,7 +154,105 @@ fn step_for(least: f64) -> f64 {
     step
 }
 
-/// The marks of the time axis at the multiples of `step` in `bounds`, in s.
+/// The shortest of the steps 1, 2 or 5 times a power of ten that is at least `least`.
+fn value_step(least: f64) -> f64 {
+    if !(least.is_finite() && least > 0.0) {
+        return 1.0;
+    }
+    let power = 10_f64.powf(least.log10().floor());
+    let mut steps = VALUE_STEPS.into_iter().map(|factor| factor * power);
+    let found = steps.find(|&step| step >= least * (1.0 - LOG_SLACK));
+    found.unwrap_or(VALUE_STEPS[VALUE_STEPS.len() - 1] * power)
+}
+
+/// The label of `value` on an axis with marks `step` apart: with the decimals of the
+/// step, and zero without a sign.
+fn tick_label(value: f64, step: f64) -> String {
+    let decimals = (-(step.log10() + LOG_SLACK).floor()).max(0.0) as usize;
+    let value = if value.abs() < step / 2.0 { 0.0 } else { value };
+    format!("{value:.decimals$}")
+}
+
+/// `axis` with its labels in full strength, with the decimals of the step.
+fn readable(axis: AxisHints<'_>) -> AxisHints<'_> {
+    let gap = VALUE_LABEL_GAP_POINTS as f32;
+    // A label is drawn in full from this distance on.
+    axis.label_spacing(egui::Rangef::new(gap - 1.0, gap))
+        .formatter(|mark: GridMark, _| tick_label(mark.value, mark.step_size))
+}
+
+/// Gives the plot a value axis that can be read: a grid line and a label at each step of
+/// [`value_step`], as close as the labels may stand. `axis` holds the text and the width
+/// of the axis; `whole` allows whole numbers only.
+pub(crate) fn value_axis<'a>(plot: Plot<'a>, axis: AxisHints<'a>, whole: bool) -> Plot<'a> {
+    let least_step = if whole { 1.0 } else { 0.0 };
+    let axis = readable(axis);
+    plot.custom_y_axes(vec![axis])
+        .y_grid_spacer(move |input: GridInput| {
+            let least = input.base_step_size * VALUE_LABEL_GAP_POINTS / GRID_SPACING_POINTS;
+            time_marks(input.bounds, value_step(least).max(least_step))
+        })
+}
+
+/// The step of both axes of a plot with one scale: the step of [`value_step`] for labels
+/// that stand next to each other too. `least` is the step of [`VALUE_LABEL_GAP_POINTS`],
+/// `reach` the largest value that a label has to hold and `digit` the width of a digit.
+fn square_step(least: f64, reach: f64, digit: f64) -> f64 {
+    let mut step = value_step(least);
+    loop {
+        // The sign makes the widest label.
+        let width = tick_label(-reach, step).len() as f64 * digit + X_LABEL_MARGIN_POINTS;
+        let points = width.max(VALUE_LABEL_GAP_POINTS);
+        let next = value_step(least * points / VALUE_LABEL_GAP_POINTS);
+        if next <= step {
+            return step;
+        }
+        step = next;
+    }
+}
+
+/// Gives a plot with one scale for both axes, a square grid, labels that can be read
+/// along both. `reach` is the largest distance of a point from zero.
+pub(crate) fn square_axes<'a>(
+    plot: Plot<'a>,
+    ui: &egui::Ui,
+    reach: f64,
+    [x, y]: [&'a str; 2],
+) -> Plot<'a> {
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let ten = ui
+        .painter()
+        .layout_no_wrap("0000000000".to_owned(), font, egui::Color32::WHITE);
+    let digit = f64::from(ten.size().x) / 10.0;
+    // The room beside the points can be wider than the points are from zero.
+    let reach = 2.0 * reach.max(1.0);
+    // The value of the gap of labels, known from the first call of a spacer on.
+    let gap_value = Rc::new(Cell::new(0.0));
+    let seen = Rc::clone(&gap_value);
+    let step_of = move |input: &GridInput| {
+        let least = input.base_step_size * VALUE_LABEL_GAP_POINTS / GRID_SPACING_POINTS;
+        seen.set(least);
+        square_step(least, reach, digit)
+    };
+    let beside_x = step_of.clone();
+    let x_axis = readable(AxisHints::new_x().label(x));
+    // A label of the upright axis at the lower end would be written over the first label
+    // of the other axis.
+    let y_axis = readable(AxisHints::new_y().label(y)).formatter(move |mark: GridMark, range| {
+        let corner = gap_value.get() * CORNER_POINTS / VALUE_LABEL_GAP_POINTS;
+        if mark.value - range.start() < corner {
+            String::new()
+        } else {
+            tick_label(mark.value, mark.step_size)
+        }
+    });
+    plot.custom_x_axes(vec![x_axis])
+        .custom_y_axes(vec![y_axis])
+        .x_grid_spacer(move |input| time_marks(input.bounds, beside_x(&input)))
+        .y_grid_spacer(move |input| time_marks(input.bounds, step_of(&input)))
+}
+
+/// The marks of an axis at the multiples of `step` in `bounds`.
 fn time_marks(bounds: (f64, f64), step: f64) -> Vec<GridMark> {
     let first = (bounds.0 / step).ceil() as i64;
     let last = (bounds.1 / step).floor() as i64;
@@ -130,6 +262,14 @@ fn time_marks(bounds: (f64, f64), step: f64) -> Vec<GridMark> {
             step_size: step,
         })
         .collect()
+}
+
+/// Whether a time label of `length` characters, centred `left` points right of the left
+/// edge of its plot and `right` points left of the right edge, is left out: it would be
+/// written over the lowest label of the value axis, or past the right edge.
+fn over_an_edge(length: usize, left: f64, right: f64) -> bool {
+    let half = length as f64 * HALF_CHAR_POINTS;
+    left < half - VALUE_LABEL_MARGIN_POINTS || right < half
 }
 
 /// The label of `seconds` after midnight of the first day on an axis with marks `step`
@@ -202,6 +342,92 @@ struct ScatterKey {
     by_type: bool,
 }
 
+/// The tabs of the view.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Tab {
+    #[default]
+    Position,
+    Difference,
+    Values,
+}
+
+const TABS: [(Tab, &str); 3] = [
+    (Tab::Position, "Position"),
+    (Tab::Difference, "Difference"),
+    (Tab::Values, "Satellites, ratio"),
+];
+
+/// The names of the tabs, the shown one marked.
+fn tabs(ui: &mut egui::Ui, tab: &mut Tab) {
+    for (choice, text) in TABS {
+        ui.selectable_value(tab, choice, text);
+    }
+}
+
+/// A part of the area of a tab.
+enum Part {
+    /// The plots, each of this height.
+    Plots(f32),
+    /// The lines of text below the plots.
+    Below,
+    /// The column beside the plots.
+    Side,
+}
+
+/// Puts the parts of a tab into the view: the column beside the plots in a wide window,
+/// below them in a narrow one. `strips` is the number of files that have a strip, and
+/// `below` says whether there is text below the plots.
+fn layout(
+    ui: &mut egui::Ui,
+    (side, below, strips): (bool, bool, usize),
+    draw: &mut dyn FnMut(&mut egui::Ui, Part),
+) {
+    if ui.ctx().content_rect().width() < WIDE_MIN {
+        let height = plot_height(ui.available_height(), ui, strips);
+        egui::ScrollArea::vertical()
+            .id_salt("plots_narrow")
+            .auto_shrink(false)
+            .show(ui, |ui| {
+                draw(ui, Part::Plots(height));
+                draw(ui, Part::Below);
+                if side {
+                    draw(ui, Part::Side);
+                }
+            });
+        return;
+    }
+    let taken = if side {
+        SIDE_WIDTH + ui.spacing().item_spacing.x
+    } else {
+        0.0
+    };
+    let left = ui.available_width() - taken;
+    let size = egui::vec2(left, ui.available_height());
+    ui.horizontal_top(|ui| {
+        let down = egui::Layout::top_down(egui::Align::Min);
+        ui.allocate_ui_with_layout(size, down, |ui| {
+            ui.set_width(left);
+            if below {
+                egui::Panel::bottom("plots_notes")
+                    .frame(egui::Frame::NONE)
+                    .show_separator_line(false)
+                    .show(ui, |ui| draw(ui, Part::Below));
+            }
+            let height = plot_height(ui.available_height(), ui, strips);
+            egui::ScrollArea::vertical()
+                .id_salt("plots_left")
+                .auto_shrink(false)
+                .show(ui, |ui| draw(ui, Part::Plots(height)));
+        });
+        if side {
+            egui::ScrollArea::vertical()
+                .id_salt("plots_side")
+                .auto_shrink(false)
+                .show(ui, |ui| ui.vertical(|ui| draw(ui, Part::Side)));
+        }
+    });
+}
+
 /// The state of the view Plots.
 #[derive(Default)]
 pub(crate) struct PlotsView {
@@ -209,7 +435,11 @@ pub(crate) struct PlotsView {
     range: Option<[f64; 2]>,
     origin: Option<Time>,
     kept: Option<Kept>,
+    tab: Tab,
     position: Position,
+    difference: difference::DifferenceTab,
+    values: values::ValuesTab,
+    cursor: TimeCursor,
     strips: Strips,
     scatter: Option<(ScatterKey, Marks)>,
     /// What the ground plot shows all points of; else it starts near most of them.
@@ -220,9 +450,15 @@ pub(crate) struct PlotsView {
     /// The heights of the plots of the last frame.
     #[cfg(test)]
     heights: [f32; AXES.len()],
+    /// The left and right edge of the area of the East plot of the last frame.
+    #[cfg(test)]
+    edges: [f32; 2],
     /// The values that the plots of the last frame showed, after the input.
     #[cfg(test)]
     y_seen: [[f64; 2]; AXES.len()],
+    /// The areas of the values of the three plots of the last frame.
+    #[cfg(test)]
+    frames: [Option<egui::Rect>; AXES.len()],
 }
 
 /// It says what the user chose, and no number of a file and no typed place.
@@ -256,6 +492,12 @@ impl PlotsView {
         self.heights
     }
 
+    /// The left and right edge of the area of the East plot of the last frame.
+    #[cfg(all(test, debug_assertions))]
+    pub(crate) fn edges(&self) -> [f32; 2] {
+        self.edges
+    }
+
     /// Draws the view for the shown `files`; `any_open` says whether a file is open, also
     /// a hidden one. True: the user pressed "Open files...".
     pub(crate) fn show(
@@ -264,12 +506,24 @@ impl PlotsView {
         files: &[PlotFile<'_>],
         any_open: bool,
     ) -> bool {
+        // The tab Difference keeps the old result until the next one is there; else the
+        // result of a file that is shown no more goes at once.
+        if self.tab != Tab::Difference || files.len() < 2 {
+            self.difference.forget_gone(files);
+        }
         let Some(origin) = origin_of(files) else {
             self.range = None;
             self.origin = None;
             self.kept = None;
             self.scatter = None;
             self.position.clear();
+            if !any_open {
+                self.difference.clear();
+            }
+            self.values.clear();
+            if !any_open {
+                self.cursor.live();
+            }
             if any_open {
                 ui.label(HIDDEN_TEXT);
                 return false;
@@ -289,44 +543,36 @@ impl PlotsView {
             origin,
             days: all[1] >= DAY_S,
         };
-        self.position.head(ui, files);
-        self.position.update(ui.ctx(), files);
-        if ui.ctx().content_rect().width() < WIDE_MIN {
-            let height = plot_height(ui.available_height(), ui, files.len());
-            egui::ScrollArea::vertical()
-                .id_salt("plots_narrow")
-                .auto_shrink(false)
-                .show(ui, |ui| {
-                    self.plots(ui, files, (axis, range, height));
-                    self.notes(ui, files);
-                    self.side(ui, files, range);
-                });
-        } else {
-            let left = ui.available_width() - SIDE_WIDTH - ui.spacing().item_spacing.x;
-            let size = egui::vec2(left, ui.available_height());
-            ui.horizontal_top(|ui| {
-                let down = egui::Layout::top_down(egui::Align::Min);
-                ui.allocate_ui_with_layout(size, down, |ui| {
-                    ui.set_width(left);
-                    if !self.position.notes(files).is_empty() {
-                        egui::Panel::bottom("plots_notes")
-                            .frame(egui::Frame::NONE)
-                            .show_separator_line(false)
-                            .show(ui, |ui| self.notes(ui, files));
-                    }
-                    let height = plot_height(ui.available_height(), ui, files.len());
-                    egui::ScrollArea::vertical()
-                        .id_salt("plots_left")
-                        .auto_shrink(false)
-                        .show(ui, |ui| self.plots(ui, files, (axis, range, height)));
-                });
-                egui::ScrollArea::vertical()
-                    .id_salt("plots_side")
-                    .auto_shrink(false)
-                    .show(ui, |ui| ui.vertical(|ui| self.side(ui, files, range)));
-            });
+        match self.tab {
+            Tab::Position => self.position_tab(ui, files, (axis, range)),
+            Tab::Difference => self.difference_tab(ui, files, (axis, range)),
+            Tab::Values => self.values_tab(ui, files, (axis, range)),
         }
         false
+    }
+
+    fn position_tab(
+        &mut self,
+        ui: &mut egui::Ui,
+        files: &[PlotFile<'_>],
+        (axis, range): (Axis, [f64; 2]),
+    ) {
+        self.position.head(ui, files, &mut self.tab);
+        self.position.update(ui.ctx(), files);
+        let pointed = self.pointed(files);
+        let below = pointed.is_some() || !self.position.notes(files).is_empty();
+        layout(ui, (true, below, files.len()), &mut |ui, part| match part {
+            Part::Plots(height) => {
+                self.plots(ui, files, (axis, range, height), pointed.as_ref());
+            }
+            Part::Below => {
+                if let Some(pointed) = &pointed {
+                    self.pointed_text(ui, files, pointed);
+                }
+                self.notes(ui, files);
+            }
+            Part::Side => self.side(ui, files, range, pointed.as_ref()),
+        });
     }
 
     /// The strips of the solution types and the three plots below them.
@@ -335,13 +581,14 @@ impl PlotsView {
         ui: &mut egui::Ui,
         files: &[PlotFile<'_>],
         (axis, range, height): (Axis, [f64; 2], f32),
+        pointed: Option<&Pointed>,
     ) {
         let size = egui::vec2(ui.available_width(), strip::height(files.len()));
         let (strips, _) = ui.allocate_exact_size(size, egui::Sense::hover());
         self.prepare(files, axis.origin, range, ui.available_width());
         let mut x = [strips.left() + Y_AXIS_WIDTH, strips.right()];
         for (index, name) in AXES.iter().enumerate() {
-            let frame = self.plot(ui, files, (index, name), axis, range, height);
+            let frame = self.plot(ui, files, (index, name), (axis, range, height), pointed);
             if let Some(frame) = frame.filter(|_| index == 0) {
                 x = [frame.left(), frame.right()];
             }
@@ -351,7 +598,13 @@ impl PlotsView {
     }
 
     /// The ground plot, the names of the types, the table and what the values are about.
-    fn side(&mut self, ui: &mut egui::Ui, files: &[PlotFile<'_>], range: [f64; 2]) {
+    fn side(
+        &mut self,
+        ui: &mut egui::Ui,
+        files: &[PlotFile<'_>],
+        range: [f64; 2],
+        pointed: Option<&Pointed>,
+    ) {
         let side = ui.available_width().min(SCATTER_SIDE);
         let by_type = self.position.shade == Shade::ByType;
         if let Some((of, outcome)) = self.position.outcome() {
@@ -360,18 +613,24 @@ impl PlotsView {
             let half = scatter::half_of(extent);
             self.prepare_scatter(files, range, side, half);
         }
+        let at: Vec<(usize, [f64; 2])> = pointed.map_or_else(Vec::new, |pointed| {
+            let places = pointed.epochs.iter().zip(files).enumerate();
+            places
+                .filter_map(|(file, (epoch, plotted))| {
+                    let number = plotted.file.number();
+                    let ([east, north, _], _) =
+                        self.position.values(number, plotted.file.series())?;
+                    Some((file, [east[(*epoch)?], north[(*epoch)?]]))
+                })
+                .collect()
+        });
         if let Some((key, marks)) = &self.scatter {
-            if scatter::paint(ui, files, marks, key.half, side, by_type) {
+            if scatter::paint(ui, files, marks, key.half, (side, by_type), &at) {
                 self.all_points = self.position.outcome().map(|(of, _)| of.clone());
                 ui.ctx().request_repaint();
             }
             if marks.outside > 0 {
-                let points = if marks.outside == 1 {
-                    "point"
-                } else {
-                    "points"
-                };
-                ui.label(format!("{} {points} outside", marks.outside));
+                ui.label(scatter::outside_text(marks.outside));
             }
         }
         let dark = ui.visuals().dark_mode;
@@ -482,64 +741,63 @@ impl PlotsView {
         ui: &mut egui::Ui,
         files: &[PlotFile<'_>],
         (index, name): (usize, &str),
-        axis: Axis,
-        range: [f64; 2],
-        height: f32,
+        (axis, range, height): (Axis, [f64; 2], f32),
+        pointed: Option<&Pointed>,
     ) -> Option<egui::Rect> {
         let kept = self.kept.as_ref()?;
-        let lowest = index + 1 == AXES.len();
-        let title = if lowest { TITLE_HEIGHT } else { 0.0 };
-        let mut plot = Plot::new(("solution_plot", index))
-            .height(height + title)
-            .allow_zoom([true, false])
-            .allow_drag([true, false])
-            .allow_axis_zoom_drag([true, false])
-            .allow_scroll(false)
-            .show_x(false)
-            .show_y(false)
-            .label_formatter(|_| None)
-            .y_axis_label(name)
-            .y_axis_min_width(Y_AXIS_WIDTH)
-            .x_grid_spacer(move |input: GridInput| {
-                let least = input.base_step_size * LABEL_WIDTH_POINTS / GRID_SPACING_POINTS;
-                time_marks(input.bounds, step_for(least))
-            })
-            .x_axis_formatter(move |mark: GridMark, _: &RangeInclusive<f64>| {
-                time_label(mark.value, mark.step_size, axis.days)
-            });
-        if lowest {
-            plot = plot.x_axis_label(time_title(axis));
-        }
-        let response = plot.show(ui, |plot_ui| {
-            let y = y_range(kept.files.iter().map(|drawings| &drawings[index]), range);
-            match y {
-                Some(y) => plot_ui
-                    .set_plot_bounds(PlotBounds::from_min_max([range[0], y[0]], [range[1], y[1]])),
-                None => plot_ui.set_plot_bounds_x(range[0]..=range[1]),
-            }
-            zoom_with_wheel(plot_ui);
+        // The file, its time on the axis and its value at the cursor.
+        let at: Vec<(usize, f64, f64)> = pointed.map_or_else(Vec::new, |pointed| {
+            let places = pointed.epochs.iter().zip(files).enumerate();
+            places
+                .filter_map(|(file, (epoch, plotted))| {
+                    let (number, series) = (plotted.file.number(), plotted.file.series());
+                    let (values, _) = self.position.values(number, series)?;
+                    let i = (*epoch)?;
+                    let time = series.midnight - axis.origin + series.times[i];
+                    Some((file, time, values[index][i])).filter(|at| at.2.is_finite())
+                })
+                .collect()
+        });
+        let spec = Spec {
+            id: ("solution_plot", index),
+            label: name,
+            height,
+            lowest: index + 1 == AXES.len(),
+            axis,
+            range,
+            y: y_range(kept.files.iter().map(|drawings| &drawings[index]), range),
+            whole: false,
+            cursor: pointed.map(|pointed| pointed.time - axis.origin),
+        };
+        let shown = time_plot::show(ui, &spec, |plot_ui| {
             // The first file of the list lies on top, as on the map.
             for (plotted, drawings) in files.iter().zip(&kept.files).rev() {
                 draw(plot_ui, plotted, &drawings[index], kept.key.by_type);
             }
+            for &(file, time, value) in at.iter().rev() {
+                let plotted = &files[file];
+                pointer::point(plot_ui, marker(plotted.mark), [time, value], plotted.color);
+            }
         });
+        let texts: Vec<(Sign, String)> = at
+            .iter()
+            .map(|&(file, _, value)| {
+                let sign = Sign::File(files[file].mark, files[file].color);
+                (sign, number_text(value, 3))
+            })
+            .collect();
+        pointer::values(ui, shown.frame, &texts);
         #[cfg(test)]
         {
-            self.heights[index] = response.response.rect.height();
-            let bounds = response.transform.bounds();
-            self.y_seen[index] = [bounds.min()[1], bounds.max()[1]];
+            self.heights[index] = shown.height;
+            if index == 0 {
+                self.edges = [shown.frame.left(), shown.frame.right()];
+            }
+            self.y_seen[index] = shown.y_seen;
+            self.frames[index] = Some(shown.frame);
         }
-        let bounds = response.transform.bounds();
-        let seen = [bounds.min()[0], bounds.max()[0]];
-        let tolerance = SAME_RANGE * (range[1] - range[0]);
-        if response.response.double_clicked() {
-            self.range = None;
-            ui.ctx().request_repaint();
-        } else if (seen[0] - range[0]).abs() > tolerance || (seen[1] - range[1]).abs() > tolerance {
-            self.range = Some(seen);
-            ui.ctx().request_repaint();
-        }
-        Some(*response.transform.frame())
+        self.take(ui.ctx(), &shown, files);
+        Some(shown.frame)
     }
 }
 
@@ -612,8 +870,11 @@ fn y_range<'a>(
     };
     let inside = |p: &&PlotPoint| p.x >= range[0] && p.x <= range[1];
     let [low, high] = span(&mut points.clone().filter(inside)).or_else(|| span(&mut { points }))?;
-    let room = if high > low {
-        (high - low) * Y_MARGIN
+    let span = high - low;
+    let room = if span >= Y_SPAN_MIN_M {
+        span * Y_MARGIN
+    } else if span > 0.0 {
+        (Y_SPAN_MIN_M - span) / 2.0
     } else {
         Y_FLAT_M
     };

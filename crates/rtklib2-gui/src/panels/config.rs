@@ -10,6 +10,7 @@ use crate::config_model::{
     ConfigModel, Confirm, Group, InputKind, LAYERS, Preset, confirm_text, group_rows, input_kind,
     layer_name, reset_name, value_text,
 };
+use crate::panels::keep_together;
 use crate::session::ResetKind;
 
 /// The buttons whose action needs tags and builds requests.
@@ -37,12 +38,37 @@ const RESETS: [ResetKind; 4] = [
     ResetKind::Restart,
 ];
 
-/// Draws the screen and the open dialog. Returns the button that the user pressed, if
-/// it needs tags.
+/// The button that fills the values of `preset`.
+fn preset_button(ui: &mut egui::Ui, model: &mut ConfigModel, preset: Preset) -> egui::Response {
+    let active = model.preset_active(preset);
+    let button = ui.add_enabled(active, egui::Button::new(preset.name()));
+    let button = match model.inactive_reason(preset) {
+        Some(reason) => button.on_disabled_hover_text(reason),
+        None => button,
+    };
+    if button.clicked() {
+        model.apply_preset(preset);
+    }
+    button
+}
+
+/// [`show_for`] with a dialog that names no receiver.
+#[cfg(test)]
 pub(crate) fn show(
     ui: &mut egui::Ui,
     model: &mut ConfigModel,
     connected: bool,
+) -> Option<ConfigButton> {
+    show_for(ui, model, connected, None)
+}
+
+/// Draws the screen and the open dialog, whose title names the receiver `name`.
+/// Returns the button that the user pressed, if it needs tags.
+pub(crate) fn show_for(
+    ui: &mut egui::Ui,
+    model: &mut ConfigModel,
+    connected: bool,
+    name: Option<&str>,
 ) -> Option<ConfigButton> {
     let mut pressed = None;
     ui.horizontal_wrapped(|ui| {
@@ -75,17 +101,13 @@ pub(crate) fn show(
         ui.label("Waiting for the receiver. Write and Back to defaults are off until it answers.");
     }
     ui.horizontal_wrapped(|ui| {
-        ui.label("Presets (fill values only):");
-        for preset in Preset::ALL {
-            let active = model.preset_active(preset);
-            let button = ui.add_enabled(active, egui::Button::new(preset.name()));
-            let button = match model.inactive_reason(preset) {
-                Some(reason) => button.on_disabled_hover_text(reason),
-                None => button,
-            };
-            if button.clicked() {
-                model.apply_preset(preset);
-            }
+        let [first, others @ ..] = Preset::ALL;
+        keep_together(ui, "presets", |ui| {
+            let word = ui.label("Presets (fill values only):");
+            [word, preset_button(ui, model, first)]
+        });
+        for preset in others {
+            preset_button(ui, model, preset);
         }
     });
     ui.horizontal_wrapped(|ui| {
@@ -119,7 +141,7 @@ pub(crate) fn show(
             show_group(ui, model, group);
         }
     });
-    if let Some(button) = show_dialog(ui, model, connected) {
+    if let Some(button) = show_dialog(ui, model, connected, name) {
         pressed = Some(button);
     }
     pressed
@@ -258,11 +280,13 @@ fn show_dialog(
     ui: &mut egui::Ui,
     model: &mut ConfigModel,
     connected: bool,
+    name: Option<&str>,
 ) -> Option<ConfigButton> {
     let confirm = model.confirm().cloned()?;
     let mut pressed = None;
     let response = egui::Modal::new(egui::Id::unique("config_confirm")).show(ui.ctx(), |ui| {
-        ui.heading(dialog_title(&confirm));
+        let title = dialog_title(&confirm);
+        ui.heading(name.map_or_else(|| title.clone(), |name| format!("{title}: {name}")));
         if let Confirm::Defaults { bbr, flash } = confirm {
             let (mut bbr, mut flash) = (bbr, flash);
             ui.checkbox(&mut bbr, layer_name(Layer::Bbr));

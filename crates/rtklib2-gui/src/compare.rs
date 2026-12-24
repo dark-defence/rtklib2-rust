@@ -207,6 +207,90 @@ pub(crate) fn statistics(points: &[[f64; 3]]) -> Option<Statistics> {
     })
 }
 
+/// The slack of a time difference in s: times are read with milliseconds, and their
+/// difference as `f64` may be off by far less than this.
+const TIME_SLACK_S: f64 = 1e-6;
+
+/// The usual step of `times` in rising order, the median without interpolation (s);
+/// `None` for fewer than two.
+pub(crate) fn usual_step(times: &[f64]) -> Option<f64> {
+    let mut steps: Vec<f64> = times.windows(2).map(|pair| pair[1] - pair[0]).collect();
+    rank_value(&mut steps, 1, 2)
+}
+
+/// The pairs of indices of the epochs of two files that are of one moment. Both lists of
+/// times are in s from one origin, in rising order. Each epoch of `a` takes the nearest
+/// one of `b`, the earlier one of two at one distance; the two are a pair when they are at
+/// most `longest` seconds apart and at most half of the shorter usual step of the files.
+/// With a file of one point only `longest` holds. An epoch of `b` is in one pair: the
+/// nearest epoch of `a` takes it, the earlier one of two at one distance. No value is made
+/// up between epochs.
+pub(crate) fn pairs(a: &[f64], b: &[f64], longest: f64) -> Vec<(usize, usize)> {
+    let limit = longest_apart(usual_step(a), usual_step(b), longest);
+    nearest_pairs((a.len(), |i| a[i]), (b.len(), |j| b[j]), limit)
+}
+
+/// The longest time between two epochs of one moment (s), for files with the usual steps
+/// `a` and `b`: half of the shorter step and at most `longest`, `longest` itself when a
+/// file has no usual step; with the slack of the times.
+pub(crate) fn longest_apart(a: Option<f64>, b: Option<f64>, longest: f64) -> f64 {
+    let limit = match (a, b) {
+        (Some(x), Some(y)) => longest.min(x.min(y) / 2.0),
+        _ => longest,
+    };
+    limit + TIME_SLACK_S
+}
+
+/// The walk of [`pairs`] through both lists, each given by its length and its times. It
+/// asks for each time once or twice.
+fn nearest_pairs(
+    (a_count, mut a): (usize, impl FnMut(usize) -> f64),
+    (b_count, mut b): (usize, impl FnMut(usize) -> f64),
+    limit: f64,
+) -> Vec<(usize, usize)> {
+    let mut out: Vec<(usize, usize)> = Vec::new();
+    if b_count == 0 {
+        return out;
+    }
+    // The first epoch of `b` after `from` with a time that is not `time`.
+    let after = |from: usize, time: f64, b: &mut dyn FnMut(usize) -> f64| {
+        (from + 1..b_count)
+            .map(|k| (k, b(k)))
+            .find(|&(_, other)| other != time)
+    };
+    let (mut at, mut here) = (0, b(0));
+    let mut next = after(0, here, &mut b);
+    // The distance of the last pair (s).
+    let mut last = 0.0;
+    for i in 0..a_count {
+        let time = a(i);
+        while let Some((k, there)) = next {
+            if (there - time).abs() >= (here - time).abs() {
+                break;
+            }
+            (at, here) = (k, there);
+            next = after(at, here, &mut b);
+        }
+        let distance = (here - time).abs();
+        if distance > limit {
+            continue;
+        }
+        match out.last_mut() {
+            Some(pair) if pair.1 == at => {
+                if distance < last {
+                    pair.0 = i;
+                    last = distance;
+                }
+            }
+            _ => {
+                out.push((i, at));
+                last = distance;
+            }
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -366,5 +450,85 @@ mod tests {
         assert!((got - 1.0).abs() < 1e-9, "{got}");
         assert_eq!(horizontal_95(&pair[..1]), None);
         assert_eq!(horizontal_95(&[]), None);
+    }
+
+    // Times by hand: 10 Hz for 3 s against 1 Hz that is 0.04 s late.
+    fn tenths(count: usize) -> Vec<f64> {
+        (0..count).map(|i| i as f64 / 10.0).collect()
+    }
+
+    #[test]
+    fn ten_hertz_against_one_takes_the_nearest_epoch_once() {
+        let a = tenths(31);
+        assert_eq!(
+            pairs(&a, &[0.04, 1.04, 2.04], 0.5),
+            [(0, 0), (10, 1), (20, 2)]
+        );
+        // 0.06 s late: the next epoch of the fast file is the nearer one.
+        assert_eq!(
+            pairs(&a, &[0.06, 1.06, 2.06], 0.5),
+            [(1, 0), (11, 1), (21, 2)]
+        );
+        // Both ways round.
+        assert_eq!(
+            pairs(&[0.04, 1.04, 2.04], &a, 0.5),
+            [(0, 0), (1, 10), (2, 20)]
+        );
+    }
+
+    #[test]
+    fn the_earlier_epoch_wins_at_one_distance() {
+        assert_eq!(pairs(&[0.0, 1.0], &[0.5], 0.5), [(0, 0)]);
+        assert_eq!(pairs(&[0.5], &[0.0, 1.0], 0.5), [(0, 0)]);
+        // One point has no usual step: 0.5 s holds.
+        assert_eq!(pairs(&[1.0], &[1.5], 0.5), [(0, 0)]);
+        assert!(pairs(&[1.0], &[1.6], 0.5).is_empty());
+    }
+
+    // The fast file has no epoch at 5.0 s: its next one is 0.1 s away, more than half of
+    // its step of 0.1 s.
+    #[test]
+    fn a_missing_epoch_gives_no_pair_from_its_neighbor() {
+        let mut a = tenths(81);
+        a.remove(50);
+        let b: Vec<f64> = (0..8).map(f64::from).collect();
+        let got = pairs(&a, &b, 0.5);
+        assert_eq!(got.len(), 7);
+        assert!(got.iter().all(|&(_, j)| j != 5), "{got:?}");
+    }
+
+    #[test]
+    fn equal_times_pair_only_when_equal_and_once() {
+        let times = [1.0, 1.0, 1.0, 1.0];
+        assert_eq!(pairs(&times, &times, 0.5), [(0, 0)]);
+        // One point: 0.5 s holds. Two files with a usual step of 0: equal times only.
+        assert_eq!(pairs(&times, &[1.01], 0.5).len(), 1);
+        assert!(pairs(&times, &[1.01, 1.01], 0.5).is_empty());
+        assert!(pairs(&[], &times, 0.5).is_empty() && pairs(&times, &[], 0.5).is_empty());
+    }
+
+    // A day at 10 Hz against a day at 1 Hz, times made directly. Each time is asked for
+    // at most 3 times, so the walk is one pass.
+    #[test]
+    fn a_day_at_ten_hertz_is_walked_once() {
+        let fast: Vec<f64> = (0..864_000).map(|i| f64::from(i) / 10.0).collect();
+        let slow: Vec<f64> = (0..86_400).map(f64::from).collect();
+        for (a, b) in [(&fast, &slow), (&slow, &fast)] {
+            assert_eq!(pairs(a, b, 0.5).len(), 86_400);
+            let (mut of_a, mut of_b) = (vec![0_u8; a.len()], vec![0_u8; b.len()]);
+            let got = nearest_pairs(
+                (a.len(), |i| {
+                    of_a[i] += 1;
+                    a[i]
+                }),
+                (b.len(), |j| {
+                    of_b[j] += 1;
+                    b[j]
+                }),
+                0.05,
+            );
+            assert_eq!(got.len(), 86_400);
+            assert!(of_a.iter().chain(&of_b).all(|&n| n <= 3));
+        }
     }
 }

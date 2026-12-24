@@ -222,22 +222,20 @@ fn the_ionosphere_of_qzss_goes_into_the_single_point_options() {
 
 #[test]
 fn keys_of_the_solution_file_are_listed_for_a_whole_run_only() {
-    // With whether the list of the writer holds the key too.
-    for (key, value, writer) in [
-        ("out-solformat", "nmea", true),
-        ("out-outopt", "on", true),
-        ("out-outvel", "on", true),
-        ("out-maxsolstd", "1", true),
-        ("out-height", "geodetic", true),
+    for (key, value) in [
+        ("out-solformat", "nmea"),
+        ("out-outopt", "on"),
+        ("out-outvel", "on"),
+        ("out-maxsolstd", "1"),
+        ("out-height", "geodetic"),
     ] {
         check(&[(&[(key, value)], ["", "", "", key])]);
         let single = ("pos1-posmode", "single");
         check(&[(&[(key, value), single], ["pos1-posmode", "", "", key])]);
-        let expected: &[&str] = if writer { &[key] } else { &[] };
-        assert_eq!(keys(&set_of(&[(key, value)]).pos_options().1), expected);
+        assert_eq!(keys(&set_of(&[(key, value)]).pos_options().1), [key]);
     }
     check_values("out-maxsolstd", &["-1"], ["", "", "", ""]);
-    // the library writes the status file, so no level of it is listed
+    // No list names the status file: a program reads the key itself.
     check_values("out-outstat", &["state", "residual"], ["", "", "", ""]);
 }
 

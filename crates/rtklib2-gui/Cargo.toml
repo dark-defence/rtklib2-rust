@@ -12,9 +12,12 @@ publish = false
 [dependencies]
 eframe = "0.38.0"
 egui_plot = "0.39.0"
+# Both read KML and KMZ files.
+flate2 = "1.1.11"
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png"] }
 # The "open file" dialog of the system.
 rfd = "0.18.0"
+roxmltree = "0.21.2"
 rtklib2-core = { path = "../rtklib2-core", version = "0.1.1" }
 rtklib2-formats = { path = "../rtklib2-formats", version = "0.1.1" }
 rtklib2-stream = { path = "../rtklib2-stream", version = "0.1.1" }

@@ -178,10 +178,11 @@ pub struct SppOptions {
     ///
     /// The deviation of a range rate is this value times the wavelength. Above 0 it
     /// scales the weights of all satellites alike, so only the deviations of the velocity
-    /// change. A very large value, such as 1e300, makes the squares of the weights 0:
-    /// there is no velocity then. At 0 or below each range rate has the deviation 1 m/s,
-    /// whatever its wavelength, as in RTKLIB-EX, so the velocity itself changes a little.
-    /// A value that is not finite gives no velocity
+    /// change. A very large value, such as 1e300, or a very small one, such as 1e-300,
+    /// takes the squares of the weights out of the number range: there is no velocity
+    /// then. At 0 or below each range rate has the deviation 1 m/s, whatever its
+    /// wavelength, as in RTKLIB-EX, so the velocity itself changes a little. A value that
+    /// is not finite gives no velocity
     /// ([`Solution::velocity`](crate::spp::Solution::velocity) is `None`), except minus
     /// infinity, which counts as a value below 0. The position does not depend on this
     /// value.

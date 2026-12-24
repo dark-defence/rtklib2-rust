@@ -34,11 +34,12 @@ use rtklib2_formats::ubx::cfg::{
     ResetMode, ValGetPoll, ValGetResult, keys,
 };
 use rtklib2_formats::ubx::mon::MonVer;
-use rtklib2_formats::ubx::{Frame, FrameReader, Message, ReaderStats};
+use rtklib2_formats::ubx::{Frame, Message, ReaderStats};
 use rtklib2_stream::Error;
 use rtklib2_stream::serial::{SerialPort, SerialSettings};
 
-use crate::live_spp::{SppFeed, SppRun, SppUpdate};
+use crate::intake::Intake;
+use crate::live_spp::{SppRun, SppUpdate};
 use crate::message::Decoded;
 use crate::recorder::Recorder;
 
@@ -477,8 +478,8 @@ const VALGET_KIND: (u8, u8) = (cfg::ValGet::CLASS, cfg::ValGet::ID);
 
 /// The part of the session that needs no port and no thread.
 pub(crate) struct SessionCore {
-    reader: FrameReader,
-    bytes_read: u64,
+    /// Frames, decoded messages and the live SPP session.
+    intake: Intake,
     fast_empty: FastEmptyReads,
     waiter: AckWaiter,
     queue: VecDeque<Queued>,
@@ -494,51 +495,43 @@ pub(crate) struct SessionCore {
     /// the joined entry marks more later VALGET reports as not certain, never fewer, so
     /// a late answer or a late ACK of an earlier poll can never be taken as certain.
     unanswered: Vec<(u8, u8)>,
-    /// The live SPP session; `None` while the switch of the view is off. It gets every
-    /// frame and writes nothing.
-    spp: Option<SppFeed>,
 }
 
 impl SessionCore {
     /// A new core with no data and an empty queue.
     pub(crate) fn new() -> SessionCore {
         SessionCore {
-            reader: FrameReader::new(),
-            bytes_read: 0,
+            intake: Intake::new(),
             fast_empty: FastEmptyReads::default(),
             waiter: AckWaiter::new(DEFAULT_ACK_TIMEOUT),
             queue: VecDeque::new(),
             waiting: None,
             open_poll: None,
             unanswered: Vec::new(),
-            spp: None,
         }
     }
 
     /// Starts the live SPP session of `run` with an empty store; a running one is dropped.
     pub(crate) fn start_spp(&mut self, run: SppRun) {
-        self.spp = Some(SppFeed::new(run));
+        self.intake.start_spp(run);
     }
 
     /// The live SPP session goes on as `run` and keeps its navigation data. Without a
     /// session, or with a stopped one, a new session starts.
     pub(crate) fn change_spp(&mut self, run: SppRun) {
-        match self.spp.as_mut() {
-            Some(feed) if !feed.is_stopped() => feed.change(run),
-            _ => self.start_spp(run),
-        }
+        self.intake.change_spp(run);
     }
 
     /// Drops the live SPP session.
     pub(crate) fn stop_spp(&mut self) {
-        self.spp = None;
+        self.intake.stop_spp();
     }
 
     /// The update of the live SPP session for the frames since the last call, or `None`
     /// when there is no session, no event and no change of the counters. `arrived` is
     /// the time of the read.
     pub(crate) fn take_spp_update(&mut self, arrived: Instant) -> Option<SppUpdate> {
-        self.spp.as_mut()?.take_update(arrived)
+        self.intake.take_spp_update(arrived)
     }
 
     /// Makes the frame of `request` and puts it at the end of the send queue. Returns
@@ -628,16 +621,15 @@ impl SessionCore {
     }
 
     /// Takes bytes from the port that arrived at `now` (time since the connect) and
-    /// returns the frames that are complete now. Each frame goes to the open poll and
-    /// to the waiter first and then to the decoder (step (a)).
+    /// returns the frames that are complete now. The intake decodes each frame; the
+    /// frame then goes to the open poll and to the waiter (step (a)).
     pub(crate) fn push_bytes(&mut self, bytes: &[u8], now: Duration) -> Received {
-        self.bytes_read += bytes.len() as u64;
-        self.reader.push(bytes);
+        self.intake.push(bytes);
         let mut received = Received {
             decoded: Vec::new(),
             reports: Vec::new(),
         };
-        while let Some(frame) = self.reader.next_frame() {
+        while let Some((frame, decoded)) = self.intake.next() {
             if let Some(open) = self.open_poll.as_mut() {
                 open.poll.on_frame(&frame);
             }
@@ -645,10 +637,7 @@ impl SessionCore {
                 received.reports.extend(self.on_outcome(outcome));
             }
             received.reports.extend(self.finish_poll(now));
-            received.decoded.push(Decoded::from_frame(&frame));
-            if let Some(feed) = self.spp.as_mut() {
-                feed.push_frame(&frame);
-            }
+            received.decoded.push(decoded);
         }
         received
     }
@@ -718,7 +707,7 @@ impl SessionCore {
 
     /// The counters of the stream; the caller adds the other fields.
     pub(crate) fn counters(&self) -> (u64, ReaderStats) {
-        (self.bytes_read, self.reader.stats())
+        self.intake.counters()
     }
 }
 
@@ -1007,7 +996,7 @@ impl<L: ByteLink> Session<L> {
                 self.sink.pending_spp = None;
                 self.core.change_spp(run);
             }
-            Command::Disconnect => return Flow::Stop("Disconnected".to_owned()),
+            Command::Disconnect => return Flow::Stop(DISCONNECTED_TEXT.to_owned()),
         }
         Flow::Continue
     }
@@ -1067,6 +1056,9 @@ impl<L: ByteLink> Session<L> {
     }
 }
 
+/// Why a connection ended that the user closed.
+pub(crate) const DISCONNECTED_TEXT: &str = "Disconnected";
+
 /// The thread of one connection and the ends of its channels.
 pub(crate) struct SessionHandle {
     commands: Sender<Command>,
@@ -1096,6 +1088,25 @@ impl SessionHandle {
             thread: None,
         };
         (handle, command_receiver, sender)
+    }
+
+    /// A handle whose thread runs a session over `link`, a made-up port.
+    #[cfg(test)]
+    pub(crate) fn over_link(
+        link: impl ByteLink + Send + 'static,
+        read_timeout: Duration,
+    ) -> SessionHandle {
+        let (command_sender, command_receiver) = mpsc::channel();
+        let (event_sender, event_receiver) = mpsc::sync_channel(EVENT_CHANNEL_SIZE);
+        let thread = std::thread::spawn(move || {
+            let sink = EventSink::new(event_sender, Box::new(|| {}));
+            Session::new(link, sink, command_receiver, read_timeout, Vec::new()).run();
+        });
+        SessionHandle {
+            commands: command_sender,
+            events: event_receiver,
+            thread: Some(thread),
+        }
     }
 
     /// Starts the I/O thread. The thread opens the port at `path`, so the caller does

@@ -4,12 +4,17 @@
 use std::sync::mpsc::TryRecvError;
 use std::time::Instant;
 
+use rtklib2_formats::ubx::nav_sat::NavSat;
+
 use crate::app::{DeviceOptions, request_after_event, wants_idle_repaint};
+use crate::layers::Source;
 use crate::live_spp::{SppSwitch, SwitchStep, spp_outputs_request};
+use crate::message::Latest;
 use crate::model::Model;
 use crate::panels::config::ConfigButton;
-use crate::position::RECEIVER_NAME;
-use crate::session::{Command, Event, Request, SessionHandle, Tag};
+use crate::position::{Names, RECEIVER_NAME};
+use crate::satellites::Satellites;
+use crate::session::{Command, DISCONNECTED_TEXT, Event, Request, SessionHandle, Tag};
 
 /// The number of an entry of the list. A counter gives it, so that it is never used
 /// twice.
@@ -22,16 +27,98 @@ impl ReceiverId {
     /// The id of the second entry of a list.
     #[cfg(test)]
     pub(crate) const SECOND: ReceiverId = ReceiverId(1);
+
+    /// The number of the entry, from 0.
+    pub(crate) fn number(self) -> usize {
+        usize::try_from(self.0).unwrap_or(usize::MAX)
+    }
+}
+
+/// At most this many receivers are in the list (start value, `untested`).
+pub(crate) const RECEIVERS_MAX: usize = 8;
+
+/// The most characters of a name that the user types.
+const NAME_CHARS_MAX: usize = 24;
+
+/// The name that `typed` gives: without control characters, line breaks and spaces at
+/// its ends, and at most [`NAME_CHARS_MAX`] characters. `None` for an empty one.
+fn cleaned_name(typed: &str) -> Option<String> {
+    let kept: String = typed
+        .chars()
+        .filter(|&c| !c.is_control() && !matches!(c, '\u{2028}' | '\u{2029}'))
+        .collect();
+    let cut: String = kept.trim().chars().take(NAME_CHARS_MAX).collect();
+    let name = cut.trim_end().to_owned();
+    (!name.is_empty()).then_some(name)
+}
+
+/// `name`, or `name` with the first number from 2 on that no name of `others` has.
+fn unused_name(name: String, others: &[&str]) -> String {
+    if !others.contains(&name.as_str()) {
+        return name;
+    }
+    let mut numbered = (2u32..).map(|number| format!("{name} ({number})"));
+    let free = numbered.find(|one| !others.contains(&one.as_str()));
+    free.unwrap_or(name)
+}
+
+/// How the paths of one port can differ on a system.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PortSystem {
+    /// A link names the same device.
+    Linux,
+    /// `/dev/tty.` and `/dev/cu.` name the same device.
+    MacOs,
+    /// Upper and lower case and the prefix `\\.\` name the same port.
+    Windows,
+    /// Only an equal path is the same port.
+    Other,
+}
+
+impl PortSystem {
+    /// The system that the program runs on.
+    pub(crate) const HERE: PortSystem = if cfg!(target_os = "macos") {
+        PortSystem::MacOs
+    } else if cfg!(target_os = "linux") {
+        PortSystem::Linux
+    } else if cfg!(windows) {
+        PortSystem::Windows
+    } else {
+        PortSystem::Other
+    };
+
+    /// The one form of the paths of the port at `path`.
+    fn port_of(self, path: &str) -> String {
+        match self {
+            PortSystem::Linux => std::fs::canonicalize(path).map_or_else(
+                |_| path.to_owned(),
+                |real| real.to_string_lossy().into_owned(),
+            ),
+            PortSystem::MacOs => path
+                .strip_prefix("/dev/tty.")
+                .map_or_else(|| path.to_owned(), |device| format!("/dev/cu.{device}")),
+            PortSystem::Windows => {
+                let name = path.strip_prefix(r"\\.\").unwrap_or(path);
+                name.to_ascii_lowercase()
+            }
+            PortSystem::Other => path.to_owned(),
+        }
+    }
+
+    /// True when `a` and `b` name one port.
+    pub(crate) fn same_port(self, a: &str, b: &str) -> bool {
+        a == b || self.port_of(a) == self.port_of(b)
+    }
 }
 
 /// One receiver: what the program knows of it and the connection to it.
 pub(crate) struct Receiver {
     id: ReceiverId,
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "only the tests read a name: no view shows it")
-    )]
-    name: String,
+    names: Names,
+    /// The text of the failure that ended the last connection, until the next one.
+    error: Option<String>,
+    /// The port of the connection; `None` without one.
+    port: Option<String>,
     /// The data of the connection.
     pub(crate) model: Model,
     /// The connection; `None` while no port is open. Only [`Receiver::send`] writes
@@ -42,14 +129,33 @@ pub(crate) struct Receiver {
 }
 
 impl Receiver {
-    fn new(id: ReceiverId) -> Receiver {
+    fn new(id: ReceiverId, name: String) -> Receiver {
         Receiver {
             id,
-            name: RECEIVER_NAME.to_owned(),
+            names: Names::new(name),
+            error: None,
+            port: None,
             model: Model::of(id),
             session: None,
             spp_switch: SppSwitch::new(),
         }
+    }
+
+    pub(crate) fn id(&self) -> ReceiverId {
+        self.id
+    }
+
+    #[cfg(all(test, debug_assertions))]
+    pub(crate) fn names(&self) -> &Names {
+        &self.names
+    }
+
+    pub(crate) fn name(&self) -> &str {
+        &self.names.head
+    }
+
+    pub(crate) fn error(&self) -> Option<&str> {
+        self.error.as_deref()
     }
 
     /// True while a connection thread is kept.
@@ -59,10 +165,18 @@ impl Receiver {
 
     /// Takes the connection whose thread has started, and starts the calculation when
     /// its switch is on.
-    pub(crate) fn attach(&mut self, session: SessionHandle) {
+    pub(crate) fn attach(&mut self, session: SessionHandle, path: &str) {
         self.session = Some(session);
+        self.port = Some(path.to_owned());
+        self.error = None;
         let steps = self.spp_switch.on_connect();
         self.do_spp_steps(steps);
+    }
+
+    /// The thread of a connection did not start.
+    pub(crate) fn fail(&mut self, text: String) {
+        self.error = Some(text.clone());
+        self.model.status = text;
     }
 
     /// Takes `session` as the connection, with no step of its own.
@@ -100,6 +214,11 @@ impl Receiver {
     /// Does the steps of the SPP switch. `RawOutputsOn` is the one request that the SPP
     /// code makes (the RAM-only VALSET of the two message outputs).
     pub(crate) fn do_spp_steps(&mut self, steps: Vec<SwitchStep>) {
+        self.do_spp_steps_at(steps, Instant::now());
+    }
+
+    /// [`Receiver::do_spp_steps`] at the time `now` of the program.
+    pub(crate) fn do_spp_steps_at(&mut self, steps: Vec<SwitchStep>, now: Instant) {
         for step in steps {
             match step {
                 SwitchStep::Start(run) => {
@@ -112,7 +231,7 @@ impl Receiver {
                 }
                 SwitchStep::RawOutputsOn => self.queue_automatic(spp_outputs_request()),
                 SwitchStep::Change(run) => {
-                    self.model.change_spp(run, Instant::now());
+                    self.model.change_spp(run, now);
                     self.send(Command::ChangeSpp(run));
                 }
             }
@@ -151,10 +270,22 @@ impl Receiver {
 
     /// Takes `events` in order, each with the requests that follow it. `thread_gone`:
     /// the connection thread has ended.
-    fn take(&mut self, events: Vec<Event>, thread_gone: bool, options: DeviceOptions) {
+    fn take(
+        &mut self,
+        events: Vec<Event>,
+        thread_gone: bool,
+        options: DeviceOptions,
+        now: Instant,
+    ) {
         let mut ended = false;
         for event in events {
             let automatic = request_after_event(&event, options);
+            // The user's own Disconnect is no failure.
+            if let Event::Disconnected(reason) = &event
+                && reason != DISCONNECTED_TEXT
+            {
+                self.error = Some(reason.clone());
+            }
             ended |= self.model.apply(event);
             if let Some(request) = automatic {
                 self.queue_automatic(request);
@@ -165,12 +296,14 @@ impl Receiver {
         if thread_gone {
             if self.model.connected {
                 self.model.thread_ended();
+                self.error = Some(self.model.status.clone());
             }
             ended = true;
         }
         if ended {
-            self.model.mark_ended(Instant::now());
+            self.model.mark_ended(now);
             self.session = None;
+            self.port = None;
         }
     }
 
@@ -178,10 +311,16 @@ impl Receiver {
     /// again without input.
     pub(crate) fn poll(&mut self, options: DeviceOptions, now: Instant) -> bool {
         let (events, thread_gone) = self.drain();
-        self.take(events, thread_gone, options);
+        self.take(events, thread_gone, options, now);
         wants_idle_repaint(self.session.is_some(), &self.model.live, now)
             || self.model.spp.any_fresh(now)
     }
+}
+
+/// What the map takes of the selected receiver besides its tracks.
+pub(crate) struct SkyOf<'a> {
+    pub(crate) satellites: &'a mut Satellites,
+    pub(crate) sat: Option<&'a Latest<NavSat>>,
 }
 
 /// The list of receivers. There is always one entry, and one is selected.
@@ -203,20 +342,114 @@ impl Receivers {
         receivers
     }
 
-    /// Adds an entry at the end and gives its id. The selection stays.
+    /// Adds an entry at the end and gives its id. The selection stays. The name has
+    /// the next number; a number is not used again.
     fn add(&mut self) -> ReceiverId {
         let id = ReceiverId(self.next);
         self.next += 1;
-        self.list.push(Receiver::new(id));
+        let name = format!("{RECEIVER_NAME} {}", self.next);
+        let name = unused_name(name, &self.names_but(id));
+        self.list.push(Receiver::new(id, name));
         id
     }
 
-    /// Takes the entry with `id` out; the last one stays.
-    #[cfg(test)]
-    fn remove(&mut self, id: ReceiverId) {
-        if self.list.len() > 1 {
-            self.list.retain(|one| one.id != id);
+    /// Adds an entry, selects it and gives its id. It takes the boxes of rtklib2 of
+    /// the entry that was selected. A full list stays as it is.
+    pub(crate) fn add_selected(&mut self) -> ReceiverId {
+        if self.list.len() >= RECEIVERS_MAX {
+            return self.selected;
         }
+        let old = &self.selected().spp_switch;
+        let (on, weighted) = (old.is_on(), old.is_weighted());
+        self.selected = self.add();
+        // Without a connection a box makes no step.
+        let switch = &mut self.selected_mut().spp_switch;
+        let _ = switch.set(on, false);
+        let _ = switch.set_weight(weighted, false);
+        self.selected
+    }
+
+    pub(crate) fn select(&mut self, id: ReceiverId) {
+        if self.get(id).is_some() {
+            self.selected = id;
+        }
+    }
+
+    /// The names of the entries besides `id`.
+    fn names_but(&self, id: ReceiverId) -> Vec<&str> {
+        let others = self.list.iter().filter(|one| one.id != id);
+        others.map(Receiver::name).collect()
+    }
+
+    /// Gives the entry `id` the name that `typed` gives. An empty one changes
+    /// nothing; a name in use gets a number.
+    pub(crate) fn rename(&mut self, id: ReceiverId, typed: &str) {
+        let Some(name) = cleaned_name(typed) else {
+            return;
+        };
+        let name = unused_name(name, &self.names_but(id));
+        if let Some(one) = self.list.iter_mut().find(|one| one.id == id) {
+            one.names = Names::new(name);
+        }
+    }
+
+    /// True when the entry `id` can go: it has no connection and is not the last one.
+    pub(crate) fn can_remove(&self, id: ReceiverId) -> bool {
+        self.list.len() > 1 && self.get(id).is_some_and(|one| !one.has_session())
+    }
+
+    /// Takes the entry `id` out with its data, when [`Receivers::can_remove`] says so.
+    /// When it was selected, the one below is selected, else the one above.
+    pub(crate) fn remove(&mut self, id: ReceiverId) {
+        if !self.can_remove(id) {
+            return;
+        }
+        let Some(place) = self.list.iter().position(|one| one.id == id) else {
+            return;
+        };
+        self.list.remove(place);
+        if self.selected == id {
+            self.selected = self.list[place.min(self.list.len() - 1)].id;
+        }
+    }
+
+    /// Moves the entry `id` by `step` places; at an end it stays.
+    pub(crate) fn move_by(&mut self, id: ReceiverId, step: isize) {
+        let Some(from) = self.list.iter().position(|one| one.id == id) else {
+            return;
+        };
+        if let Some(to) = from.checked_add_signed(step)
+            && to < self.list.len()
+        {
+            self.list.swap(from, to);
+        }
+    }
+
+    /// The name of the entry whose connection has the port at `path`.
+    pub(crate) fn port_user(&self, path: &str, system: PortSystem) -> Option<&str> {
+        let user = self.list.iter().find(|one| {
+            let port = one.port.as_deref();
+            port.is_some_and(|port| system.same_port(port, path))
+        });
+        user.map(Receiver::name)
+    }
+
+    /// The ports that have a connection, each with the name of its receiver.
+    pub(crate) fn ports_in_use(&self) -> Vec<(String, String)> {
+        let used = self.list.iter().filter_map(|one| {
+            let port = one.port.clone()?;
+            Some((port, one.name().to_owned()))
+        });
+        used.collect()
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.list.len()
+    }
+
+    /// The entries in the order of the list.
+    pub(crate) fn iter(&self) -> impl Iterator<Item = &Receiver> {
+        self.list.iter()
     }
 
     /// The place of the selected entry.
@@ -241,6 +474,39 @@ impl Receivers {
         &mut self.list[place]
     }
 
+    /// What the map shows: every entry, and the satellites of the selected one.
+    pub(crate) fn for_map(&mut self) -> (Vec<Source<'_>>, SkyOf<'_>) {
+        let place = self.selected_place();
+        let mut sources = Vec::new();
+        let mut sky = None;
+        for (at, one) in self.list.iter_mut().enumerate() {
+            let selected = at == place;
+            sources.push(Source {
+                id: one.id,
+                names: &one.names,
+                tracks: &one.model.tracks,
+                calculating: one.spp_switch.is_on(),
+                selected,
+            });
+            if selected {
+                sky = Some(SkyOf {
+                    satellites: &mut one.model.satellites,
+                    sat: one.model.live.sat.as_ref(),
+                });
+            }
+        }
+        // There is always an entry at the selected place.
+        (sources, sky.expect("a selected entry"))
+    }
+
+    /// Starts the calculation of rtklib2 of the entry `id`, as its box does.
+    pub(crate) fn start_calculation(&mut self, id: ReceiverId) {
+        if let Some(one) = self.list.iter_mut().find(|one| one.id == id) {
+            let steps = one.spp_switch.set(true, one.has_session());
+            one.do_spp_steps(steps);
+        }
+    }
+
     /// Takes what each connection has to give. True when the window must be painted
     /// again without input for one of them.
     pub(crate) fn poll(&mut self, options: DeviceOptions, now: Instant) -> bool {
@@ -255,11 +521,15 @@ mod tests {
     //! file to find the check.
 
     use std::path::PathBuf;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::mpsc;
+    use std::time::Duration;
 
     use rtklib2_formats::ubx::Frame;
     use rtklib2_formats::ubx::cfg::{AckOutcome, ValGetResult};
     use rtklib2_formats::ubx::nav::{UtcDate, UtcTime};
+    use rtklib2_stream::Error;
 
     use super::*;
     use crate::live_spp::tests::{ecef, pvt, solved, update};
@@ -268,7 +538,7 @@ mod tests {
     use crate::model::tests::{hp, track_lengths, ver_decoded};
     use crate::satellites::tests::{at_clock, day_records};
     use crate::satellites::{Entry, SatelliteKey};
-    use crate::session::{RequestOutcome, RequestReport, TagIssuer};
+    use crate::session::{ByteLink, RequestOutcome, RequestReport, TagIssuer};
     use crate::track::{SolutionKind, TrackOrigin, TrackPoint};
 
     /// A list with the two entries A and B, and their ids; B is selected.
@@ -566,7 +836,7 @@ mod tests {
     #[test]
     fn r6_an_id_is_never_used_again() {
         let (mut receivers, a, b) = two();
-        assert_eq!(entry(&mut receivers, b).name, "Receiver");
+        assert_eq!(entry(&mut receivers, b).name(), "Receiver 2");
         let point = TrackPoint::new(None, [6_378_137.0, 0.0, 0.0], SolutionKind::Single);
         let model = &mut entry(&mut receivers, b).model;
         model
@@ -596,5 +866,172 @@ mod tests {
         assert!(!one.has_session() && !one.model.config.busy(), "r7");
         assert_eq!(one.model.status, status, "r7");
         assert_eq!(one.model.issue_tag(), Tag::test(0), "r7 no tag was used");
+    }
+
+    /// The stored public log of a receiver.
+    const LOG: &[u8] = include_bytes!("../../../testdata/raw/ubx_20080526.ubx");
+
+    /// Pieces of the log that the test lets a link give between two polls, so that the
+    /// channel of the events never fills.
+    const GRANT: usize = 8;
+
+    /// The longest time that a test waits for a link.
+    const WAIT: Duration = Duration::from_secs(120);
+
+    /// What a test and its link share.
+    #[derive(Default)]
+    struct Shared {
+        /// Pieces that the link may still give.
+        allowed: AtomicUsize,
+        /// The link was asked for bytes after the last one.
+        done: AtomicBool,
+        /// The bytes that the program wrote.
+        written: AtomicUsize,
+    }
+
+    /// A port that gives the log in pieces of 1 to 512 bytes.
+    struct MadeUp {
+        shared: Arc<Shared>,
+        /// The bytes that are given.
+        place: usize,
+        piece: usize,
+        /// The read after this many bytes fails.
+        fails_after: usize,
+        /// Each read takes this long.
+        slow: Duration,
+    }
+
+    impl ByteLink for MadeUp {
+        fn read(&mut self, buffer: &mut [u8]) -> Result<usize, Error> {
+            std::thread::sleep(self.slow);
+            if self.place >= self.fails_after {
+                return Err(Error::Io(std::io::Error::other("made-up failure")));
+            }
+            if self.place == LOG.len() {
+                self.shared.done.store(true, Ordering::SeqCst);
+            }
+            let allowed = self.shared.allowed.load(Ordering::SeqCst);
+            if self.place == LOG.len() || allowed == 0 {
+                std::thread::sleep(IDLE);
+                return Ok(0);
+            }
+            self.shared.allowed.fetch_sub(1, Ordering::SeqCst);
+            self.piece += 1;
+            let size = 1 + self.piece * 197 % 512;
+            let count = size.min(buffer.len()).min(LOG.len() - self.place);
+            buffer[..count].copy_from_slice(&LOG[self.place..self.place + count]);
+            self.place += count;
+            Ok(count)
+        }
+
+        fn write_all(&mut self, bytes: &[u8]) -> Result<(), Error> {
+            self.shared.written.fetch_add(bytes.len(), Ordering::SeqCst);
+            Ok(())
+        }
+    }
+
+    /// The wait of a link that has nothing to give, and its read timeout: longer than
+    /// the timeout, so that the reads do not count as fast empty ones.
+    const IDLE: Duration = Duration::from_millis(5);
+    const TIMEOUT: Duration = Duration::from_millis(2);
+
+    /// Gives the entry `id` a thread over a made-up port.
+    fn link(
+        receivers: &mut Receivers,
+        id: ReceiverId,
+        path: &str,
+        fails_after: usize,
+        slow: Duration,
+    ) -> Arc<Shared> {
+        let shared = Arc::new(Shared::default());
+        let made = MadeUp {
+            shared: Arc::clone(&shared),
+            place: 0,
+            piece: 0,
+            fails_after,
+            slow,
+        };
+        let receiver = entry(receivers, id);
+        receiver.attach(SessionHandle::over_link(made, TIMEOUT), path);
+        receiver
+            .model
+            .begin_connect(path, TagIssuer::default(), &[]);
+        shared
+    }
+
+    /// Polls, and lets each link go on, until `ready` says so.
+    fn run_until(
+        receivers: &mut Receivers,
+        links: &[&Arc<Shared>],
+        ready: impl Fn(&Receivers) -> bool,
+    ) {
+        let started = Instant::now();
+        while !ready(receivers) {
+            assert!(started.elapsed() < WAIT, "the links do not end");
+            for shared in links {
+                if shared.allowed.load(Ordering::SeqCst) == 0 {
+                    shared.allowed.store(GRANT, Ordering::SeqCst);
+                }
+            }
+            receivers.poll(DeviceOptions::default(), Instant::now());
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        receivers.poll(DeviceOptions::default(), Instant::now());
+    }
+
+    fn done(shared: &Shared) -> bool {
+        shared.done.load(Ordering::SeqCst)
+    }
+
+    fn messages(receivers: &Receivers, id: ReceiverId) -> u64 {
+        receivers.get(id).expect("an entry").model.counts.total()
+    }
+
+    /// The messages that one connection alone counts in the whole log.
+    fn messages_alone() -> u64 {
+        let mut receivers = Receivers::new();
+        let id = receivers.selected().id;
+        let shared = link(&mut receivers, id, "/dev/a", usize::MAX, Duration::ZERO);
+        run_until(&mut receivers, &[&shared], |_| done(&shared));
+        messages(&receivers, id)
+    }
+
+    #[test]
+    fn the_failure_of_one_connection_leaves_the_other() {
+        let alone = messages_alone();
+        assert!(alone > 0);
+        let (mut receivers, a, b) = two();
+        let first = link(&mut receivers, a, "/dev/a", usize::MAX, Duration::ZERO);
+        let second = link(&mut receivers, b, "/dev/b", LOG.len() / 2, Duration::ZERO);
+        let links = [&first, &second];
+        run_until(&mut receivers, &links, |receivers| {
+            done(&first) && !receivers.get(b).expect("B").has_session()
+        });
+        assert_eq!(messages(&receivers, a), alone);
+        let other = receivers.get(b).expect("B");
+        assert!(messages(&receivers, b) < alone);
+        assert_eq!(
+            other.error(),
+            Some("Disconnected: input or output error: made-up failure")
+        );
+        assert_eq!(receivers.get(a).expect("A").error(), None);
+        let before = first.written.load(Ordering::SeqCst);
+        let kept = entry(&mut receivers, a);
+        assert!(kept.has_session());
+        kept.queue_automatic(spp_outputs_request());
+        run_until(&mut receivers, &[&first], |_| {
+            first.written.load(Ordering::SeqCst) > before
+        });
+    }
+
+    #[test]
+    fn a_slow_connection_holds_no_other_back() {
+        let alone = messages_alone();
+        let (mut receivers, a, b) = two();
+        let first = link(&mut receivers, a, "/dev/a", usize::MAX, Duration::ZERO);
+        let slow = Duration::from_millis(200);
+        let second = link(&mut receivers, b, "/dev/b", usize::MAX, slow);
+        run_until(&mut receivers, &[&first, &second], |_| done(&first));
+        assert_eq!(messages(&receivers, a), alone);
     }
 }

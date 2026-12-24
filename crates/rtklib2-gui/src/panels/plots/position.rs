@@ -2,19 +2,17 @@
 //! the work in a thread that takes each file about that origin and counts its numbers.
 //! A typed place is only drawn: it goes into no status, log, file or `Debug`.
 
-use std::sync::Arc;
+use crate::panels::keep_together;
 
 use eframe::egui;
 use rtklib2_core::coord::Geodetic;
 
-use super::PlotFile;
+use super::{PlotFile, Tab};
 use crate::compare::{Summary, rank_value, summary};
 use crate::job::{Job, Polled, Progress};
 use crate::series::Series;
-use crate::series::origin::{
-    About, Input, Missing, NoUp, Origin, Source, TypedPlace, about, mean_place,
-};
-use crate::solution_file::{Heights, LocalPoint, Places};
+use crate::series::origin::{About, Input, Missing, NoUp, Origin, TypedPlace, about, mean_place};
+use crate::solution_file::{Heights, Places};
 use crate::track::SolutionKind;
 
 #[cfg(test)]
@@ -142,16 +140,6 @@ pub(crate) struct Outcome {
     pub(crate) extent: [f64; 2],
 }
 
-fn fix_count(source: &Source) -> (usize, usize) {
-    match source {
-        Source::Earth { points, .. } => (points.len(), points.count(SolutionKind::Fix)),
-        Source::FromBase(points) => {
-            let fix = points.iter().filter(|p| p.kind == SolutionKind::Fix);
-            (points.len(), fix.count())
-        }
-    }
-}
-
 /// Takes each file about `origin`; `reference` is the number of the reference file. It is
 /// not complete when `progress` says to stop.
 pub(crate) fn compute(
@@ -165,7 +153,13 @@ pub(crate) fn compute(
     let entries = files
         .iter()
         .map(|file| {
-            let (epochs, fix) = fix_count(&file.input.source);
+            let places = &file.input.places;
+            let fixed = SolutionKind::ALL.into_iter().zip(places.kind_counts());
+            let fix: usize = fixed
+                .filter(|&(kind, _)| kind == SolutionKind::Fix)
+                .map(|(_, count)| count)
+                .sum();
+            let epochs = places.len();
             let mut numbers = Numbers {
                 epochs,
                 fix_percent: 100.0 * fix as f64 / epochs.max(1) as f64,
@@ -197,14 +191,27 @@ pub(crate) fn compute(
             }
         })
         .collect();
-    let farthest = distances.iter().copied().fold(0.0, f64::max);
-    let most = rank_value(&mut distances, SHOWN_PER_MILLE, 1_000).unwrap_or(0.0);
+    let extent = extent_of(&mut distances);
     Outcome {
         files: entries,
         reference_name: of_reference.map_or_else(String::new, |file| file.name.clone()),
         reference_mean: of_reference.and_then(|file| mean_place(&file.input)),
-        extent: [most, farthest],
+        extent,
     }
+}
+
+/// The distances (m) from the origin that the ground plot shows: at the start, and for
+/// all points.
+fn extent_of(distances: &mut [f64]) -> [f64; 2] {
+    let farthest = distances.iter().copied().fold(0.0, f64::max);
+    let most = rank_value(distances, SHOWN_PER_MILLE, 1_000).unwrap_or(0.0);
+    [most, farthest]
+}
+
+/// [`extent_of`] the points with the offsets `east` and `north`.
+pub(super) fn extent_of_offsets(east: &[f64], north: &[f64]) -> [f64; 2] {
+    let offsets = east.iter().zip(north);
+    extent_of(&mut offsets.map(|(e, n)| e.hypot(*n)).collect::<Vec<_>>())
 }
 
 /// The choices of the user and the last result of the work.
@@ -226,8 +233,6 @@ pub(crate) struct Position {
     job: Option<(Key, Job<Outcome>)>,
     /// The key of the work that ended without a result.
     failed: Option<Key>,
-    /// Copies of the vectors of the files that have no place, for the thread.
-    copies: Vec<(u64, Arc<Vec<LocalPoint>>)>,
 }
 
 impl Position {
@@ -324,36 +329,13 @@ impl Position {
         }
     }
 
-    /// The vectors of a file with no place, copied once.
-    fn copy_of(&mut self, number: u64, points: &[LocalPoint]) -> Arc<Vec<LocalPoint>> {
-        if let Some((_, copy)) = self.copies.iter().find(|(of, _)| *of == number) {
-            return Arc::clone(copy);
-        }
-        let copy = Arc::new(points.to_vec());
-        self.copies.push((number, Arc::clone(&copy)));
-        copy
-    }
-
-    fn requests(&mut self, files: &[PlotFile<'_>]) -> Vec<Request> {
+    fn requests(files: &[PlotFile<'_>]) -> Vec<Request> {
         files
             .iter()
-            .map(|plotted| {
-                let (number, file) = (plotted.file.number(), plotted.file.file());
-                let source = match &file.places {
-                    Places::Earth { points, heights } => Source::Earth {
-                        points: Arc::clone(points),
-                        heights: *heights,
-                    },
-                    Places::FromBase(points) => Source::FromBase(self.copy_of(number, points)),
-                };
-                Request {
-                    number,
-                    name: plotted.file.name().to_owned(),
-                    input: Input {
-                        source,
-                        base: file.base,
-                    },
-                }
+            .map(|plotted| Request {
+                number: plotted.file.number(),
+                name: plotted.file.name().to_owned(),
+                input: Input::of(plotted.file.file()),
             })
             .collect()
     }
@@ -383,13 +365,16 @@ impl Position {
             reference,
             origin: self.origin(),
         };
-        self.copies
-            .retain(|(number, _)| key.numbers.contains(number));
         let has = |other: Option<&Key>| other.is_some_and(|other| *other == key);
-        if has(self.outcome.as_ref().map(|(of, _)| of)) || has(self.failed.as_ref()) {
+        let held = has(self.outcome.as_ref().map(|(of, _)| of));
+        if held {
+            // The numbers on screen are good: no text of a failed run stays beside them.
+            self.failed = None;
+        }
+        if held || has(self.failed.as_ref()) {
             self.job = None;
         } else if !has(self.job.as_ref().map(|(of, _)| of)) {
-            let requests = self.requests(files);
+            let requests = Self::requests(files);
             let (origin, wake) = (key.origin, ctx.clone());
             let job = Job::start(
                 "plot-numbers",
@@ -405,11 +390,10 @@ impl Position {
         self.outcome = None;
         self.job = None;
         self.failed = None;
-        self.copies.clear();
     }
 
     /// The tab, the lists and the fields of the typed place.
-    pub(crate) fn head(&mut self, ui: &mut egui::Ui, files: &[PlotFile<'_>]) {
+    pub(super) fn head(&mut self, ui: &mut egui::Ui, files: &[PlotFile<'_>], tab: &mut Tab) {
         let reference = self.reference_of(files);
         let named = files.iter().find(|f| f.file.number() == reference);
         // A file with vectors from a base station is about that station as it is.
@@ -418,45 +402,54 @@ impl Position {
             matches!(file.places, Places::Earth { .. }) && file.base.is_none()
         });
         ui.horizontal_wrapped(|ui| {
-            let _ = ui.selectable_label(true, "Position");
-            ui.label("Relative to");
+            super::tabs(ui, tab);
             let chosen = CHOICES.iter().find(|(of, _)| *of == self.relative);
-            egui::ComboBox::from_id_salt("plots_relative")
-                .selected_text(chosen.map_or("", |(_, text)| text))
-                .show_ui(ui, |ui| {
-                    for (choice, text) in CHOICES {
-                        let off = choice == Relative::BaseStation && no_base;
-                        ui.add_enabled_ui(!off, |ui| {
-                            ui.selectable_value(&mut self.relative, choice, text);
-                        });
-                        if off {
-                            ui.weak(NO_BASE_TEXT);
-                        }
-                    }
-                });
-            ui.label("Colour");
-            let shade = SHADES.iter().find(|(of, _)| *of == self.shade);
-            egui::ComboBox::from_id_salt("plots_colour")
-                .selected_text(shade.map_or("", |(_, text)| text))
-                .show_ui(ui, |ui| {
-                    for (shade, text) in SHADES {
-                        ui.selectable_value(&mut self.shade, shade, text);
-                    }
-                });
-            let needs = !matches!(self.relative, Relative::EachMean | Relative::Typed);
-            if needs && files.len() > 1 {
-                ui.label("Reference file");
-                egui::ComboBox::from_id_salt("plots_reference")
-                    .selected_text(named.map_or("", |f| f.file.name()))
+            keep_together(ui, "relative", |ui| {
+                let word = ui.label("Relative to");
+                let list = egui::ComboBox::from_id_salt("plots_relative")
+                    .selected_text(chosen.map_or("", |(_, text)| text))
                     .show_ui(ui, |ui| {
-                        for plotted in files {
-                            let number = plotted.file.number();
-                            let picked = number == reference;
-                            if ui.selectable_label(picked, plotted.file.name()).clicked() {
-                                self.reference = Some(number);
+                        for (choice, text) in CHOICES {
+                            let off = choice == Relative::BaseStation && no_base;
+                            ui.add_enabled_ui(!off, |ui| {
+                                ui.selectable_value(&mut self.relative, choice, text);
+                            });
+                            if off {
+                                ui.weak(NO_BASE_TEXT);
                             }
                         }
                     });
+                [word, list.response]
+            });
+            let shade = SHADES.iter().find(|(of, _)| *of == self.shade);
+            keep_together(ui, "colour", |ui| {
+                let word = ui.label("Colour");
+                let list = egui::ComboBox::from_id_salt("plots_colour")
+                    .selected_text(shade.map_or("", |(_, text)| text))
+                    .show_ui(ui, |ui| {
+                        for (shade, text) in SHADES {
+                            ui.selectable_value(&mut self.shade, shade, text);
+                        }
+                    });
+                [word, list.response]
+            });
+            let needs = !matches!(self.relative, Relative::EachMean | Relative::Typed);
+            if needs && files.len() > 1 {
+                keep_together(ui, "reference", |ui| {
+                    let word = ui.label("Reference file");
+                    let list = egui::ComboBox::from_id_salt("plots_reference")
+                        .selected_text(named.map_or("", |f| f.file.name()))
+                        .show_ui(ui, |ui| {
+                            for plotted in files {
+                                let number = plotted.file.number();
+                                let picked = number == reference;
+                                if ui.selectable_label(picked, plotted.file.name()).clicked() {
+                                    self.reference = Some(number);
+                                }
+                            }
+                        });
+                    [word, list.response]
+                });
             }
             if self.computing() {
                 ui.weak(COMPUTING_TEXT);
@@ -473,18 +466,21 @@ impl Position {
     fn typed_fields(&mut self, ui: &mut egui::Ui) {
         ui.horizontal_wrapped(|ui| {
             for (i, (name, _, _)) in FIELDS.iter().enumerate() {
-                ui.label(*name);
-                let bad = parsed(&self.text[i], i).is_none();
-                let field = ui.scope(|ui| {
-                    if bad {
-                        let visuals = ui.visuals_mut();
-                        visuals.text_edit_bg_color =
-                            Some(visuals.error_fg_color.gamma_multiply(0.3));
-                    }
-                    let field = egui::TextEdit::singleline(&mut self.text[i]);
-                    ui.add(field.desired_width(100.0).id_salt(("plots_place", i)))
+                keep_together(ui, name, |ui| {
+                    let word = ui.label(*name);
+                    let bad = parsed(&self.text[i], i).is_none();
+                    let field = ui.scope(|ui| {
+                        if bad {
+                            let visuals = ui.visuals_mut();
+                            visuals.text_edit_bg_color =
+                                Some(visuals.error_fg_color.gamma_multiply(0.3));
+                        }
+                        let field = egui::TextEdit::singleline(&mut self.text[i]);
+                        ui.add(field.desired_width(100.0).id_salt(("plots_place", i)))
+                    });
+                    self.edited |= field.inner.changed();
+                    [word, field.response]
                 });
-                self.edited |= field.inner.changed();
             }
         });
         for (i, (name, low, high)) in FIELDS.iter().enumerate() {

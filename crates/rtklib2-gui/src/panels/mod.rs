@@ -17,10 +17,15 @@ pub(crate) mod left;
 pub(crate) mod map;
 pub(crate) mod messages;
 pub(crate) mod plots;
+pub(crate) mod receivers;
 pub(crate) mod rtklib2;
+
+pub(crate) mod satellites;
+
 pub(crate) mod signals;
 pub(crate) mod sky;
 pub(crate) mod start;
+pub(crate) mod status_bar;
 
 /// A plot that the user cannot move: zoom, drag, scroll and boxed zoom are off. The
 /// plots of live values start from it.
@@ -30,6 +35,36 @@ pub(crate) fn fixed_plot<'a>(id: impl egui::AsIdSalt) -> egui_plot::Plot<'a> {
         .allow_drag(false)
         .allow_scroll(false)
         .allow_boxed_zoom(false)
+}
+
+/// Draws a word and the box that belongs to it in a row that wraps, both in the
+/// same row: a new row starts before the word when the two do not fit beside what
+/// stands there. `add` draws them and gives the two responses; `salt` is unique in
+/// `ui`.
+pub(crate) fn keep_together(
+    ui: &mut egui::Ui,
+    salt: &str,
+    add: impl FnOnce(&mut egui::Ui) -> [egui::Response; 2],
+) {
+    // The width of the two is known from the frame before.
+    let id = ui.make_persistent_id(salt);
+    let known: Option<f32> = ui.data(|data| data.get_temp(id));
+    let at_start = ui.cursor().left() <= ui.max_rect().left() + 1.0;
+    if !at_start && known.is_some_and(|width| width > ui.available_size_before_wrap().x) {
+        ui.end_row();
+        // The word stands in the middle of a row as high as the box.
+        ui.set_row_height(ui.spacing().interact_size.y);
+    }
+    let [word, boxed] = add(ui);
+    let width = word.rect.width() + ui.spacing().item_spacing.x + boxed.rect.width();
+    if known != Some(width) {
+        ui.data_mut(|data| data.insert_temp(id, width));
+        ui.ctx().request_repaint();
+        // Two that were drawn apart are laid out once more, before they are shown.
+        if !word.rect.y_range().intersects(boxed.rect.y_range()) {
+            ui.ctx().request_discard("a word apart from its box");
+        }
+    }
 }
 
 /// Colour of a value that is older than the stale limit.
@@ -78,6 +113,15 @@ const DISTANCE_ROWS: [DistanceRow; 5] = [
         below_m: f64::INFINITY,
     },
 ];
+
+/// `value` with `decimals` decimals; a value that rounds to zero has no sign.
+pub(crate) fn number_text(value: f64, decimals: usize) -> String {
+    let text = format!("{value:.decimals$}");
+    match text.strip_prefix('-') {
+        Some(rest) if rest.chars().all(|c| c == '0' || c == '.') => rest.to_owned(),
+        _ => text,
+    }
+}
 
 /// A place: latitude and longitude in degrees with `decimals` decimals.
 pub(crate) fn place_text(lat_deg: f64, lon_deg: f64, decimals: usize) -> String {
@@ -194,9 +238,13 @@ pub(crate) fn health_text(health: Health) -> String {
 }
 
 /// A text label, grey when the value is stale.
-pub(crate) fn value_label(ui: &mut egui::Ui, text: impl Into<String>, stale: bool) {
+pub(crate) fn value_label(
+    ui: &mut egui::Ui,
+    text: impl Into<String>,
+    stale: bool,
+) -> egui::Response {
     let text = egui::RichText::new(text);
-    ui.label(if stale { text.color(STALE_COLOR) } else { text });
+    ui.label(if stale { text.color(STALE_COLOR) } else { text })
 }
 
 #[cfg(test)]
@@ -242,6 +290,20 @@ mod tests {
         assert_eq!(system_of(None, 4), None, "IMES has no system");
         let gps5 = Satellite::new(System::Gps, 5).unwrap();
         assert_eq!(system_of(Some(gps5), 0), Some(System::Gps));
+    }
+
+    #[test]
+    fn a_value_that_rounds_to_zero_has_no_sign() {
+        for (value, decimals, text) in [
+            (-0.0, 3, "0.000"),
+            (-1e-12, 3, "0.000"),
+            (-0.000_4, 3, "0.000"),
+            (-0.000_6, 3, "-0.001"),
+            (-0.4, 0, "0"),
+            (12.5, 1, "12.5"),
+        ] {
+            assert_eq!(number_text(value, decimals), text, "{value}");
+        }
     }
 
     // The values of each row, and the three values that round up to the next row.

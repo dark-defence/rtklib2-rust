@@ -8,9 +8,12 @@
 //! solution line must have the time, Q and ns of C and positions and deviations
 //! within the bounds of the library tests.
 //!
-//! Two single point runs are held within the bounds in every build: known
-//! difference K10 of `rtklib2_formats::pos` (RTKLIB-EX stores the covariance in
-//! single precision) changes the last digit of a few deviations of those runs.
+//! Two single point runs are not compared as whole text: known difference K10 of
+//! `rtklib2_formats::pos` (RTKLIB-EX stores the covariance in single precision)
+//! changes the last digit of a few deviations of those runs. In a release build on
+//! macOS ARM64 their header and every column of their solution lines but the six
+//! deviations must equal the text of the C file, so one step in the last digit of
+//! a position fails. The deviations are held within their bound.
 //!
 //! Errors, messages and exit codes follow the known differences KD-RX1 to KD-RX6
 //! of `../src/rnx2rtkp/mod.rs`.
@@ -19,6 +22,7 @@
 mod common;
 mod shared;
 
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
@@ -110,6 +114,9 @@ fn number(word: &str) -> f64 {
 /// The stored files that known difference K10 reaches.
 const K10_FILES: [&str; 2] = ["spp_gps_0759.pos", "spp_qzss_str1.pos"];
 
+/// The words of a solution line that are the six standard deviations.
+const DEVIATION_WORDS: Range<usize> = 7..13;
+
 /// The rule of a whole file, see the module documentation.
 fn assert_c_file(context: &str, port: &str, c: &str, whole: bool) {
     if whole && STORED_OUTPUT_HOST && !cfg!(debug_assertions) {
@@ -120,7 +127,9 @@ fn assert_c_file(context: &str, port: &str, c: &str, whole: bool) {
     assert_c_lines(context, port, c);
 }
 
-/// The solution lines of `port` against those of `c`, within the bounds.
+/// The solution lines of `port` against those of `c`, within the bounds. In a
+/// release build on the host of the stored files every word but a deviation must
+/// also equal that of `c`.
 fn assert_c_lines(context: &str, port: &str, c: &str) {
     let degrees = c.contains("latitude(deg)");
     let (port, c) = (lines_of(port, false), lines_of(c, false));
@@ -131,6 +140,11 @@ fn assert_c_lines(context: &str, port: &str, c: &str) {
         // Two words of time, three of the position, Q, ns, six deviations, age,
         // ratio.
         assert_eq!(port.len(), c.len(), "{at}: words");
+        if STORED_OUTPUT_HOST && !cfg!(debug_assertions) {
+            for column in (0..c.len()).filter(|column| !DEVIATION_WORDS.contains(column)) {
+                assert_eq!(port[column], c[column], "{at}: word {column}");
+            }
+        }
         assert_eq!(port[..2], c[..2], "{at}: time");
         assert_eq!(port[5..7], c[5..7], "{at}: Q and ns");
         let latitude = number(c[2]).to_radians();
@@ -149,7 +163,7 @@ fn assert_c_lines(context: &str, port: &str, c: &str) {
         } else {
             DEVIATION_BOUND
         };
-        for column in 7..13 {
+        for column in DEVIATION_WORDS {
             let difference = (number(port[column]) - number(c[column])).abs();
             assert!(difference <= bound, "{at}: deviation {column}");
         }
@@ -440,15 +454,19 @@ fn an_output_that_names_an_input_is_refused() {
         std::fs::copy(workspace().join(source), folder.file(name)).unwrap();
     }
     std::fs::write(folder.file("o.conf"), "pos1-posmode=single\n").unwrap();
-    let mut outputs = vec!["rover.obs", "o.conf", "./nav.nav"];
+    let names = ["rover.obs", "o.conf", "./nav.nav"];
     #[cfg(unix)]
-    {
+    let links = {
         std::os::unix::fs::symlink("rover.obs", folder.file("soft")).unwrap();
         std::fs::hard_link(folder.file("o.conf"), folder.file("hard")).unwrap();
-        outputs.extend(["soft", "hard"]);
-    }
+        ["soft", "hard"]
+    };
+    // A link needs no special right on Unix only, and a hard link is not seen as
+    // the same file on Windows.
+    #[cfg(not(unix))]
+    let links: [&str; 0] = [];
     let before = contents(&folder.0);
-    for output in outputs {
+    for output in names.into_iter().chain(links) {
         let args = ["-k", "o.conf", "-o", output, "rover.obs", "nav.nav"];
         let (code, _, stderr) = run_in(&folder.0, &args);
         assert_eq!(code, Some(1), "{output}");
@@ -777,4 +795,84 @@ fn a_status_file_of_an_option_file_or_of_the_command_line_is_refused() {
         "option not supported: out-outstat=residual\n"
     );
     assert!(contents(&folder.0).is_empty());
+}
+
+/// Each input that cannot be used is refused with its own text, and no file is
+/// made.
+#[test]
+fn inputs_that_cannot_be_used_say_why() {
+    let folder = TempDir::new("texts");
+    let data = |name: &str| utf8(&workspace().join(name));
+    let [rover, base, nav] = GPS.map(data);
+    let station = data("testdata/station/stations.pos");
+    let old = utf8(&folder.file("old.obs"));
+    let version = "     1.00           OBSERVATION DATA                        \
+                   RINEX VERSION / TYPE\n";
+    std::fs::write(&old, version).unwrap();
+    let empty = utf8(&folder.file("empty.obs"));
+    let header = text(Path::new(&base));
+    let end = header.find("END OF HEADER").expect("header end");
+    let header = &header[..end + header[end..].find('\n').unwrap() + 1];
+    std::fs::write(&empty, header).unwrap();
+    let before = contents(&folder.0);
+
+    let runs: [(&[&str], String); 4] = [
+        (
+            &["-o", "out.pos", &old, &nav],
+            format!("cannot read {old}: "),
+        ),
+        (
+            &["-o", "out.pos", &rover, &station],
+            format!("{station}: not a RINEX file of a kind that is used here\n"),
+        ),
+        (
+            &["-o", "out.pos", "-ts", "2006/1/1", "0", &rover, &nav],
+            "no epoch in the rover observation files\n".to_owned(),
+        ),
+        (
+            &[
+                "-o", "out.pos", "-p", "2", "-i", "-r", "1", "2", "3", &rover, &empty, &nav,
+            ],
+            "no epoch in the base observation files\n".to_owned(),
+        ),
+    ];
+    for (args, expected) in runs {
+        let args = join(&[&["-p", "0"], args]);
+        let (code, stdout, stderr) = run_in(&folder.0, &args);
+        assert_eq!((code, stdout.as_str()), (Some(1), ""), "{args:?}: {stderr}");
+        assert!(stderr.starts_with(&expected), "{args:?}: {stderr}");
+        assert_eq!(contents(&folder.0), before, "{args:?}");
+    }
+}
+
+/// The source of the base position of an option file is not used by a single point
+/// run: a station file that is not there and the header of the base give the same
+/// text.
+#[test]
+fn a_source_of_the_base_position_changes_no_single_point_run() {
+    let folder = TempDir::new("base-source");
+    let run = |source: &str| {
+        let conf = utf8(&folder.file("o.conf"));
+        let options = format!("pos1-posmode=single\nant2-postype={source}\n");
+        std::fs::write(&conf, options).unwrap();
+        let (code, stdout, stderr) = run_in(&workspace(), &["-k", &conf, GPS[0], GPS[2]]);
+        assert_eq!(code, Some(0), "{source}: {stderr}");
+        stdout
+    };
+    let given = run("llh");
+    assert!(!lines_of(&given, false).is_empty(), "{given}");
+    for source in ["posfile", "rinexhead"] {
+        assert_eq!(run(source), given, "{source}");
+    }
+}
+
+/// An output that the system cannot look up, here a link to itself, is named.
+#[cfg(unix)]
+#[test]
+fn an_output_that_cannot_be_looked_up_is_named() {
+    let folder = TempDir::new("loop");
+    std::os::unix::fs::symlink("loop", folder.file("loop")).unwrap();
+    let stderr = refused_in(&folder.0, &["-p", "0", "-o", "loop"], false);
+    assert!(stderr.starts_with("output loop: "), "{stderr}");
+    assert_eq!(std::fs::read_dir(&folder.0).unwrap().count(), 1);
 }

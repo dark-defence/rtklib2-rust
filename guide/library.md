@@ -434,6 +434,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 - A key that the file does not have counts with its RTKLIB default. So a file without
   `pos2-armode` asks for `fix-and-hold`, which this library does not do.
+- `pos1-navsys` 0 gives an empty list of systems, and a run then has no solution. The
+  program `rnx2rtkp` takes GPS, GLONASS, Galileo and BeiDou in its place.
 - `unsupported` is the list of a whole file: that of `post_options` and that of
   `pos_options`.
 - `pos_options` leaves the base station and the option lines empty: the program sets
@@ -626,6 +628,9 @@ at 0 for them.
 - `RinexObs` has the new public field `station` (`ObsStation`: antenna type and antenna
   delta of the header, marker name and approximate position) and the new field `marks`
   (the times of epoch flag 5). A comparison of two `RinexObs` with `==` compares them too.
+- `Navigation` keeps the ionosphere values of QZSS (`qzss_klobuchar`), and a comparison of
+  two `Navigation` with `==` compares them too. A value in a `QZSA` or `QZSB` header line
+  that does not parse gives `Error::Header`; the reader ignored these lines before.
 - The new module `rtklib2::post` runs an engine over all epochs that are in memory (RTK
   forward or backward, single point forward), and the new module `rtklib2::status` writes
   the solution status file of an RTK run.

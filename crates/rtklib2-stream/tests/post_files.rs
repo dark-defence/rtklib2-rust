@@ -1295,3 +1295,49 @@ fn a_cut_rover_file_gives_the_lines_of_the_whole_epochs() {
     assert_lines("cut multi", &text, &first_three);
     assert_eq!((report.rover_epochs, report.solutions), (3, 3));
 }
+
+/// A writer that takes every byte and cannot flush them.
+struct NoFlush;
+
+impl std::io::Write for NoFlush {
+    fn write(&mut self, buffer: &[u8]) -> std::io::Result<usize> {
+        Ok(buffer.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Err(std::io::Error::other("the disk is gone"))
+    }
+}
+
+#[test]
+fn a_failed_flush_and_an_empty_output_name_are_errors() {
+    at_root();
+    let (options, conf) = options("post_base_llh.conf");
+    let base = BasePosition::Given(base_position(&conf));
+    let error = run_to_writer(
+        &files(&GPS),
+        &PostSpan::default(),
+        &base,
+        &output(),
+        &mut NoFlush,
+        &mut |_, _| Ok(options.clone()),
+        &mut |_| ControlFlow::Continue(()),
+    )
+    .expect_err("no flush");
+    let text = error.to_string();
+    assert!(text.starts_with("cannot write to the writer: "), "{text}");
+    let source = std::error::Error::source(&error).expect("a source");
+    assert!(source.to_string().contains("the disk is gone"), "{source}");
+
+    let error = run_to_files(
+        &files(&GPS),
+        &PostSpan::default(),
+        &base,
+        &output(),
+        "",
+        &mut |_, _| panic!("no file is read"),
+        &mut |_| panic!("no epoch is solved"),
+    )
+    .expect_err("an empty name");
+    assert_eq!(error.to_string(), "no output name");
+}
