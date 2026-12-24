@@ -10,10 +10,10 @@
 //! message names the stored file.
 //!
 //! The options that a set gives to the engines are compared with the options that the
-//! other RTK tests read from the same files by code of their own, and those give the text
-//! of RTKLIB-EX (`rtk_harness`). The expected lists of values that the library cannot do
-//! are typed by hand from the lines of each file. The runs of `lists.conf` and
-//! `unusual.conf` are compared with `testdata/reference/options_lists.pos` and
+//! other RTK tests read from the same files by code of their own, and those give the
+//! text of RTKLIB-EX (`rtk_harness`). The expected lists of values that the library
+//! cannot do are typed by hand from the lines of each file. The runs of `lists.conf`
+//! and `unusual.conf` are compared with `testdata/reference/options_lists.pos` and
 //! `post_opt_unusual.pos`, output of RTKLIB-EX (`commands.txt`, the section on option
 //! files).
 
@@ -398,9 +398,9 @@ fn read_and_written(name: &str) -> [OptionSet; 2] {
 }
 
 /// The solution lines of a text of RTKLIB-EX with date and time columns, with the GPS
-/// week and the time of week in their place, as `parse_pos_lines` reads them. `week` and
-/// `first` are those of the first line, `step` is the time between two lines (s); the
-/// fields of the text are separated by `separator`, blanks for `None`.
+/// week and the time of week in their place, as `parse_pos_lines` reads them. `week`
+/// and `first` are those of the first line, `step` is the time between two lines (s);
+/// the fields of the text are separated by `separator`, blanks for `None`.
 fn with_week_time(
     text: &str,
     separator: Option<char>,
@@ -422,8 +422,8 @@ fn with_week_time(
     parse_pos_lines(&rebuilt.join("\n"))
 }
 
-/// The single point run of `lists.conf` on every tenth epoch of the observation file of
-/// station STR1 against the output of RTKLIB-EX for that file.
+/// The single point run of `lists.conf` on every tenth epoch of the observation file
+/// of station STR1 against the output of RTKLIB-EX for that file.
 #[test]
 fn single_point_run_of_the_lists_file_is_that_of_c() {
     // The file has UTC: its first line is at 172800 s of GPS week 2442.

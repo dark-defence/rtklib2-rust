@@ -249,7 +249,13 @@ fn values_with_no_effect_are_not_listed() {
 #[test]
 fn defaults_of_the_file_ask_for_an_integer_search() {
     use AmbiguityMode::{Continuous, Instantaneous, Off};
-    let cases: [(&[(&str, &str)], &str, AmbiguityMode, GlonassAmbiguity); 8] = [
+    type SearchCase<'a> = (
+        &'a [(&'a str, &'a str)],
+        &'a str,
+        AmbiguityMode,
+        GlonassAmbiguity,
+    );
+    let cases: [SearchCase; 8] = [
         (&[], "pos2-armode pos2-gloarmode", Off, GlonassAmbiguity::On),
         (
             &[("pos1-navsys", "1")],
