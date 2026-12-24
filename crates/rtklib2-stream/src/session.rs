@@ -156,7 +156,7 @@ pub enum SessionEvent {
         /// The satellite of the record.
         satellite: Satellite,
     },
-    /// New Klobuchar values replaced the old ones.
+    /// New Klobuchar values of GPS replaced the old ones.
     Klobuchar,
     /// New Klobuchar values of QZSS replaced the old ones
     /// ([`Navigation::qzss_klobuchar`](rtklib2_core::ephemeris::Navigation::qzss_klobuchar)).

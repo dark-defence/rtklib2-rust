@@ -2902,6 +2902,18 @@ fn a_doppler_error_that_is_not_finite_gives_no_velocity() {
     }
 }
 
+/// A huge finite Doppler error makes the squares of the weights 0: it gives no velocity
+/// and does not change the position.
+#[test]
+fn a_huge_doppler_error_gives_no_velocity() {
+    let solve = |error| solve_with_doppler_error(error, velocity_sats(&GPS_PLAN_6), false);
+    let position = |solution: &Solution| solution.position.into_array().map(f64::to_bits);
+    let default = solve(SppOptions::default().doppler_error);
+    let huge = solve(1e300);
+    assert_eq!(huge.velocity, None);
+    assert_eq!(position(&huge), position(&default));
+}
+
 /// The velocity after RAIM takes the Doppler error too.
 #[test]
 fn a_kept_raim_trial_takes_the_doppler_error() {

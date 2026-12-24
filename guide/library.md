@@ -466,7 +466,7 @@ receiver error term, the SNR mask and both satellite lists are off.
 | `pos1-exclsats` (ids) | `excluded_satellites` | `excluded_satellites` | none | empty |
 | `pos1-exclsats` (ids with `+`) | `included_satellites` | `included_satellites` | none | empty |
 | `stats-errdoppler` | `doppler_error` | `doppler_error` | Hz | 1 |
-| `pos1-ionoopt` `qzs-brdc` | `ionosphere` is `BroadcastQzss` | no field | none | off |
+| `pos1-ionoopt` | `ionosphere` (`qzs-brdc` is `BroadcastQzss`) | no field | none | `Broadcast` (`brdc`) |
 
 The Doppler error weights the velocity estimate. The RTK engine uses it for the single
 point position of the rover. With 0 or below each range rate has the same deviation,
