@@ -43,6 +43,10 @@
 //! - KD-PP9: an output that names an input is refused. RTKLIB-EX empties the input and
 //!   writes the solution over it.
 
+use std::error::Error as StdError;
+use std::fmt;
+use std::io;
+
 use rtklib2_core::coord::EcefPosition;
 use rtklib2_core::ephemeris::Navigation;
 use rtklib2_core::obs::{ObsEpoch, TimeMark};
@@ -50,6 +54,8 @@ use rtklib2_core::time::Time;
 use rtklib2_formats::pos::PosOptions;
 use rtklib2_formats::rinex::ObsStation;
 use rtklib2_formats::status::StatusLevel;
+
+use crate::file::OutputError;
 
 /// The input files of a run.
 ///
@@ -154,4 +160,116 @@ pub struct PostReport {
     pub stopped: bool,
     /// Base position of a relative run.
     pub base_position: Option<EcefPosition>,
+}
+
+/// Why a run over files stops.
+#[non_exhaustive]
+#[derive(Debug)]
+pub enum PostError {
+    /// An input cannot be opened.
+    Open {
+        /// Name of the file.
+        name: String,
+        /// The error of the operating system.
+        error: io::Error,
+    },
+    /// An input cannot be read.
+    Read {
+        /// Name of the file.
+        name: String,
+        /// Why.
+        error: rtklib2_formats::Error,
+    },
+    /// An input is not a RINEX file of a kind that a run takes here.
+    FileKind {
+        /// Name of the file.
+        name: String,
+    },
+    /// A third observation file among the arguments.
+    ThirdReceiver {
+        /// Name of the file.
+        name: String,
+    },
+    /// The rover files have no epoch in the span.
+    NoRoverData,
+    /// A relative run has no base epoch in the span.
+    NoBaseData,
+    /// The navigation files have no record.
+    NoNavigationData,
+    /// This source of the base position is not supported.
+    BasePositionNotSupported,
+    /// A status file was asked for a single point run.
+    StatusNotSupported,
+    /// A status file was asked with a writer in place of a name.
+    StatusWithoutName,
+    /// The output has an empty name.
+    NoOutputName,
+    /// The form east, north, up without a base station.
+    NoBaseForForm,
+    /// `prepare` does not want this run. The text is that of the caller.
+    Refused(String),
+    /// The engine does not take the options.
+    Engine(rtklib2_core::Error),
+    /// An output cannot be made, or names an input or the other output.
+    Output {
+        /// Name of the output.
+        name: String,
+        /// Why.
+        error: OutputError,
+    },
+    /// The text of a run cannot be written.
+    Write {
+        /// Name of the output; `None` for a writer of the caller.
+        name: Option<String>,
+        /// Why.
+        error: rtklib2_formats::Error,
+    },
+}
+
+impl fmt::Display for PostError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            PostError::Open { name, error } => write!(f, "cannot open {name}: {error}"),
+            PostError::Read { name, error } => write!(f, "cannot read {name}: {error}"),
+            PostError::FileKind { name } => {
+                write!(f, "{name}: not a RINEX file of a kind that is used here")
+            }
+            PostError::ThirdReceiver { name } => {
+                write!(f, "{name}: third observation file, a run takes rover and base")
+            }
+            PostError::NoRoverData => f.write_str("no rover observation data"),
+            PostError::NoBaseData => f.write_str("no base observation data"),
+            PostError::NoNavigationData => f.write_str("no navigation data"),
+            PostError::BasePositionNotSupported => {
+                f.write_str("this source of the base position is not supported")
+            }
+            PostError::StatusNotSupported => {
+                f.write_str("no status file for a single point run")
+            }
+            PostError::StatusWithoutName => f.write_str("a status file needs an output name"),
+            PostError::NoOutputName => f.write_str("no output name"),
+            PostError::NoBaseForForm => {
+                f.write_str("the form east, north, up needs a base station")
+            }
+            PostError::Refused(text) => f.write_str(text),
+            PostError::Engine(error) => write!(f, "{error}"),
+            PostError::Output { name, error } => write!(f, "output {name}: {error}"),
+            PostError::Write { name, error } => {
+                let name = name.as_deref().unwrap_or("the writer");
+                write!(f, "cannot write to {name}: {error}")
+            }
+        }
+    }
+}
+
+impl StdError for PostError {
+    fn source(&self) -> Option<&(dyn StdError + 'static)> {
+        match self {
+            PostError::Open { error, .. } => Some(error),
+            PostError::Read { error, .. } | PostError::Write { error, .. } => Some(error),
+            PostError::Engine(error) => Some(error),
+            PostError::Output { error, .. } => Some(error),
+            _ => None,
+        }
+    }
 }
