@@ -681,3 +681,103 @@ fn m12_no_folder_in_a_text() {
         assert!(!text.contains(SECRET), "{text}");
     }
 }
+
+/// M13: the end of the program does not wait for a held reader, and the part files go
+/// when it goes on.
+#[test]
+fn m13_stop_returns_and_the_part_files_go() {
+    let (folder, plan) = with_log("m13", Choices::default());
+    let (reading, held) = channel::<()>();
+    let (go, wait) = channel::<()>();
+    let mut job = Job::start(
+        "test",
+        move |progress| {
+            let first = Cell::new(true);
+            let hook: Hook = Rc::new(move |_, _| {
+                if first.replace(false) {
+                    reading.send(()).expect("the test waits");
+                    wait.recv().expect("the test says go");
+                }
+                Ok(())
+            });
+            run_hooked(&plan, progress, hook)
+        },
+        || {},
+    );
+    held.recv().expect("the reader is held");
+    assert!(!job.stop(Duration::from_millis(50)));
+    assert!(folder.names().iter().any(|name| name.contains(".part-")));
+    go.send(()).expect("the reader waits");
+    assert!(job.stop(Duration::from_secs(60)));
+    assert_eq!(folder.names(), [LOG]);
+}
+
+/// M14: the text for each kind of error, in reading and in writing.
+#[test]
+fn m14_the_texts_tell_reading_from_writing() {
+    let names: [String; 9] = Default::default();
+    let note = Note::ReadFailed("no permission".to_owned());
+    for (kind, words) in [
+        (ErrorKind::StorageFull, "the disk is full"),
+        (ErrorKind::QuotaExceeded, "the disk is full"),
+        (ErrorKind::PermissionDenied, "no permission"),
+        (ErrorKind::ReadOnlyFilesystem, "the disk is read-only"),
+        (ErrorKind::NotFound, "it is not there any more"),
+        (ErrorKind::Other, "unknown error"),
+    ] {
+        let error = RinexFilesError::Convert(Error::Io(kind.into()));
+        let expected = format!("The files cannot be written: {words}. No file was changed.");
+        assert_eq!(
+            failure(Cause::Write(&error), None, &names),
+            Failure::Message(expected)
+        );
+        assert_eq!(
+            failure(Cause::Write(&error), Some(&note), &names),
+            Failure::Message(
+                "The recording cannot be read: no permission. No file was changed.".to_owned()
+            )
+        );
+        assert_eq!(
+            failure(Cause::Write(&error), Some(&Note::Cancelled), &names),
+            Failure::Cancelled
+        );
+    }
+    let full = io::Error::from(ErrorKind::StorageFull);
+    let text = text::unwritable(&super::words(&full));
+    assert!(text.contains("the disk is full") && !text.contains("read"));
+    assert_eq!(
+        super::words(&io::Error::from_raw_os_error(5)),
+        "system error 5"
+    );
+}
+
+/// M15: a relative path gives a plan with absolute paths.
+#[test]
+fn m15_the_paths_of_a_plan_are_absolute() {
+    let plan = planned(Path::new("no_such_folder/log.ubx"), Choices::default());
+    assert!(Path::new(&plan.input).is_absolute());
+    let finals: Vec<_> = plan.finals.iter().filter(|path| !path.is_empty()).collect();
+    assert_eq!(finals.len(), 3);
+    assert!(finals.iter().all(|path| Path::new(path).is_absolute()));
+}
+
+/// M16: a file that has a part name is not ours.
+#[test]
+fn m16_a_file_with_a_part_name_stays() {
+    let (folder, plan) = with_log("m16", Choices::default());
+    let id = std::process::id();
+    let mine = format!("ubx_20080526.obs.part-{id}");
+    folder.put(&mine, OLD);
+    let second = folder.file(&format!("{mine}-2"));
+    let seen = Rc::new(Cell::new(false));
+    let used = Rc::clone(&seen);
+    let hook: Hook = Rc::new(move |_, _| {
+        used.set(used.get() || second.exists());
+        Ok(())
+    });
+    run_hooked(&plan, &Progress::default(), hook).expect("files");
+    assert!(seen.get(), "the second part name was not used");
+    assert_eq!(folder.text(&mine), OLD);
+    assert!(!folder.names().contains(&format!("{mine}-2")));
+    assert_files_304(&folder);
+}
