@@ -11,7 +11,7 @@
 
 #![allow(dead_code, reason = "each test crate uses a part of this module")]
 
-use rtklib2_core::coord::{EcefPosition, EcefVector, Geodetic};
+use rtklib2_core::coord::{EcefPosition, EcefVector, EnuVector, Geodetic};
 use std::collections::BTreeMap;
 
 use crate::common::{
@@ -38,6 +38,7 @@ use rtklib2_core::rtk::{
 use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::spp::{SnrMask, Solution, SolutionStatus};
 use rtklib2_core::time::Time;
+use rtklib2_formats::antex::{AntennaFile, AntennaSetup, read_antenna_file, set_up_antenna};
 use rtklib2_formats::pos::{PosHeader, PosWriter};
 use rtklib2_formats::rinex::{ObsStation, read_nav_file, read_obs_file};
 use std::ops::ControlFlow;
@@ -1293,6 +1294,34 @@ pub fn pos_solution_text_lines(text: &str) -> Vec<&str> {
         .collect()
 }
 
+/// The antennas of the rover and the base of a stored run: the keys `ant1-*` and `ant2-*`,
+/// the antenna file of `file-rcvantfile` (none when the key is missing or empty) and the
+/// headers of the observation files.
+pub fn run_antennas(run: &RtkRun) -> [AntennaSetup; 2] {
+    let conf = |key: &str| {
+        let entry = run.conf.iter().find(|(name, _)| name == key);
+        entry.map_or("", |(_, value)| value.trim())
+    };
+    let file = match conf("file-rcvantfile") {
+        "" => AntennaFile::default(),
+        path => read_antenna_file(testdata(path.strip_prefix("testdata/").expect("testdata")))
+            .expect("antenna file"),
+    };
+    [("ant1", &run.stations[0]), ("ant2", &run.stations[1])].map(|(antenna, station)| {
+        let delta = ["antdele", "antdeln", "antdelu"].map(|axis| {
+            let text = conf(&format!("{antenna}-{axis}"));
+            if text.is_empty() {
+                0.0
+            } else {
+                text.parse().expect("a delta")
+            }
+        });
+        let delta = EnuVector::from_raw(delta);
+        let name = conf(&format!("{antenna}-anttype"));
+        set_up_antenna(name, delta, station, &file)
+    })
+}
+
 /// The options of the engine for a stored run with the C defaults, with a check of each key of
 /// the stored option file that a field stands for. The value of each key is the one that the C
 /// program ran with; the field is named in the comment. These keys are read and give a field:
@@ -1303,7 +1332,8 @@ pub fn pos_solution_text_lines(text: &str) -> Vec<&str> {
 /// (`iterations`), `stats-snrmax` (`snr_max`), `stats-errsnr` (`snr_error`), `stats-errrcv`
 /// (`receiver_error`), `pos2-arthres1` (`position_variance_limit`), `pos2-arlockcnt`
 /// (`min_lock`), the keys of [`ambiguity_options`], `pos1-snrmask_r` and `_b`
-/// (`snr_mask_rover`, `snr_mask_base`), `pos1-snrmask_L1` to `_L6` (`snr_mask`; a key that a
+/// (`snr_mask_rover`, `snr_mask_base`), `pos1-posopt2` (`antenna_variation`), the keys of
+/// [`run_antennas`] (`antenna_rover`, `antenna_base`), `pos1-snrmask_L1` to `_L6` (`snr_mask`; a key that a
 /// file does not have stands for levels of 0), `pos1-exclsats` (`excluded_satellites`,
 /// `included_satellites`), `pos1-tropopt` (`troposphere`: `saas` is `Model`, `est-ztd` is
 /// `Estimate`, `est-ztdgrad` is `EstimateGradient`), `pos1-ionoopt` (`ionosphere`: `brdc` is
@@ -1419,6 +1449,8 @@ pub fn pair_options(run: &RtkRun) -> RtkOptions {
     options.snr_mask = SnrMask::try_new(levels).expect("finite levels");
     (options.excluded_satellites, options.included_satellites) =
         satellite_lists(conf("pos1-exclsats"));
+    options.antenna_variation = flag("pos1-posopt2");
+    [options.antenna_rover, options.antenna_base] = run_antennas(run).map(|setup| setup.antenna);
     options.output_single = flag("out-outsingle");
     options.interpolate_base = flag("misc-timeinterp");
     options.baseline = (conf("pos2-baselen") != "0")
