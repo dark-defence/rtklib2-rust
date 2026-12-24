@@ -1,6 +1,6 @@
 //! The program `rtklib2`: `rtklib2 <command> [options]`. The command `str2str` relays
 //! a stream to up to four streams. The command `convbin` converts a receiver raw data
-//! log to RINEX.
+//! log to RINEX. The command `rnx2rtkp` computes receiver positions from RINEX files.
 
 #![forbid(unsafe_code)]
 
@@ -23,6 +23,7 @@ const MAIN_HELP: &str = "
  commands:
    str2str      input data from a stream and output them to up to four streams
    convbin      convert a receiver raw data log to RINEX
+   rnx2rtkp     compute receiver positions from RINEX files
 
  rtklib2 <command> -h prints the help of a command.
  rtklib2 --version prints the version.
@@ -69,6 +70,7 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Some("convbin") => convbin::run(&args[1..]),
+        Some("rnx2rtkp") => rnx2rtkp::run(&args[1..]),
         Some("str2str") => str2str::run(&args[1..]),
         Some(other) => {
             say(&format!("unknown command: {other}"));

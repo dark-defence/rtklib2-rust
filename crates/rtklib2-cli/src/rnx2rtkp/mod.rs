@@ -20,27 +20,52 @@
 //!   prints `rtklib2 <version>`. The help names the options of this program only.
 //!   An unknown option and an option with no value are option errors; RTKLIB-EX
 //!   prints the help and exits 0. The trace option `-x` is not supported.
+//! - KD-RX4: no status line for each epoch. Each note of the option file reader goes
+//!   to standard error as `<file>: <note>`, and one line at the end says how many
+//!   epochs have a solution: `solutions: <n> of <m> epochs`.
+//! - KD-RX5: `SIGINT` and `SIGTERM` stop a run cleanly once its inputs are read: the
+//!   solutions of the epochs before the stop are written, the last line is
+//!   `stopped: <n> of <m> epochs` and the exit code is 1. RTKLIB-EX has no handler: the
+//!   program ends at once and its file can end inside a line. Before the inputs are
+//!   read, a signal ends the program as in RTKLIB-EX. `SIGHUP` keeps its action.
 //! - KD-RX6: all input files are used. RTKLIB-EX drops the files after the 16th
 //!   with no message.
+//!
+//! An output that names an input, and the other inputs that the run refuses, have their
+//! labels in `rtklib2_stream::post_files`.
 
 mod args;
+mod setup;
 
-use std::io::Write;
+use std::io::{self, BufWriter, Write};
+use std::ops::ControlFlow;
+use std::process::ExitCode;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use args::{Command, Config, HELP_TEXT};
+use rtklib2_core::post::{PostMethod, PostStep};
+use rtklib2_formats::keywords::has_time_keyword;
+use rtklib2_formats::options::{OptionSet, read_options_file};
+use rtklib2_formats::pos::PosForm;
+use rtklib2_stream::file::OutputFailure;
+use rtklib2_stream::post_files::{
+    PostError, PostFiles, PostReport, PostSpan, run_to_files, run_to_writer,
+};
 
+use crate::options::OptionError;
+use crate::signals::stop_on_signals;
 use crate::{EXIT_USAGE, version_text};
 
 /// Exit code of an error that is not one of the command line.
 const EXIT_FAILURE: u8 = 1;
 
+/// The names of the receivers in a file name, which this command does not replace.
+const RECEIVER_KEYWORDS: [&str; 2] = ["%r", "%b"];
+
 /// Reads the arguments after the command name. Gives the arguments of a run, or the
 /// exit code of a program that is done: the help, the version or an error, with its
 /// text written to `messages`. A failed write is no error of the program.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "no command of the program calls this function")
-)]
 pub(crate) fn front(args: &[String], messages: &mut dyn Write) -> Result<Box<Config>, u8> {
     match args::parse(args) {
         Ok(Command::Help) => {
@@ -61,4 +86,171 @@ pub(crate) fn front(args: &[String], messages: &mut dyn Write) -> Result<Box<Con
             Err(EXIT_USAGE)
         }
     }
+}
+
+/// How a run is stopped from outside.
+struct Stop<'a> {
+    /// Set when the run is to end.
+    flag: Arc<AtomicBool>,
+    /// Called once, after the inputs are read and before an output is made: it sets
+    /// the flag on a signal.
+    listen: &'a mut dyn FnMut(&Arc<AtomicBool>) -> io::Result<()>,
+    /// Called after each epoch with the count of epochs so far.
+    epoch: &'a mut dyn FnMut(usize),
+}
+
+/// The option set of the run; the notes of the reader of each file go to `messages`.
+fn option_set(config: &Config, messages: &mut dyn Write) -> Result<OptionSet, OptionError> {
+    config.option_set(|path| {
+        let (set, notes) = read_options_file(path)
+            .map_err(|error| OptionError(format!("file open error: {path}: {error}")))?;
+        for note in notes {
+            let _ = writeln!(messages, "{path}: {note}");
+        }
+        Ok(set)
+    })
+}
+
+/// The text of an error of the run.
+fn error_text(error: &PostError) -> String {
+    match error {
+        PostError::Output { name, error } => match &error.failure {
+            OutputFailure::InputAlias { .. } => format!("output names an input file: {name}"),
+            OutputFailure::Open { error, .. } => format!("file open error: {name}: {error}"),
+            _ => format!("output {name}: {error}"),
+        },
+        PostError::Write { name: None, error } => {
+            format!("cannot write to standard output: {error}")
+        }
+        error => error.to_string(),
+    }
+}
+
+/// Runs the parsed command: the options, the checks of the options and the run over
+/// the files. The `.pos` text goes to `out` when `-o` names no file. Gives the count of
+/// epochs that the observer saw and the report.
+///
+/// # Errors
+///
+/// The text of an error of exit code 1.
+fn attempt(
+    config: &Config,
+    out: &mut dyn Write,
+    messages: &mut dyn Write,
+    stop: Stop<'_>,
+) -> Result<(usize, PostReport), String> {
+    let set = option_set(config, messages).map_err(|error| error.to_string())?;
+    let unsupported = set.unsupported();
+    if !unsupported.is_empty() {
+        let lines: Vec<String> = unsupported
+            .iter()
+            .map(|value| format!("option not supported: {value}"))
+            .collect();
+        return Err(lines.join("\n"));
+    }
+    config.check_status_output(&set)?;
+    let (options, _) = set.post_options();
+    let single = matches!(options.method, PostMethod::Single(_));
+    if single && set.pos_options().0.form == PosForm::Baseline {
+        return Err("east, north, up needs a base station".to_owned());
+    }
+    if let Some(name) = &config.output
+        && (has_time_keyword(name) || RECEIVER_KEYWORDS.iter().any(|key| name.contains(key)))
+    {
+        return Err(format!("key words in names are not supported: {name}"));
+    }
+    let base = setup::base_position(&set, single)?;
+    let mut files =
+        PostFiles::from_arguments(&config.inputs).map_err(|error| error_text(&error))?;
+    files.protected = setup::protected(config, &set);
+    let mut span = PostSpan::default();
+    span.start = config.start;
+    span.end = config.end;
+    span.interval = (config.interval > 0.0).then_some(config.interval);
+    let output = setup::output(&set, config.separator.as_deref());
+
+    let Stop {
+        flag,
+        listen,
+        epoch,
+    } = stop;
+    let mut prepare = |_: &_, _: &mut _| {
+        listen(&flag)
+            .map_err(|error| PostError::Refused(format!("signal handler error: {error}")))?;
+        Ok(options.clone())
+    };
+    let mut seen = 0;
+    let mut observer = |_: &PostStep<'_>| {
+        seen += 1;
+        epoch(seen);
+        if flag.load(Ordering::SeqCst) {
+            ControlFlow::Break(())
+        } else {
+            ControlFlow::Continue(())
+        }
+    };
+    let report = match &config.output {
+        Some(name) => run_to_files(
+            &files,
+            &span,
+            &base,
+            &output,
+            name,
+            &mut prepare,
+            &mut observer,
+        ),
+        None => run_to_writer(
+            &files,
+            &span,
+            &base,
+            &output,
+            &mut BufWriter::new(out),
+            &mut prepare,
+            &mut observer,
+        ),
+    }
+    .map_err(|error| error_text(&error))?;
+    Ok((seen, report))
+}
+
+/// Runs the parsed command and gives the exit code; the last lines go to `messages`.
+fn execute(config: &Config, out: &mut dyn Write, messages: &mut dyn Write, stop: Stop<'_>) -> u8 {
+    let (text, code) = match attempt(config, out, messages, stop) {
+        Ok((seen, report)) if report.stopped => (
+            format!("stopped: {seen} of {} epochs", report.rover_epochs),
+            EXIT_FAILURE,
+        ),
+        Ok((_, report)) => (
+            format!(
+                "solutions: {} of {} epochs",
+                report.solutions, report.rover_epochs
+            ),
+            0,
+        ),
+        Err(text) => (text, EXIT_FAILURE),
+    };
+    let _ = writeln!(messages, "{text}");
+    code
+}
+
+/// Runs the command with the arguments after its name. Gives exit code: 0 after a run,
+/// help or version, 1 for an error of the options, the files or the run and for a stop,
+/// 2 for a wrong command line.
+pub(crate) fn run(args: &[String]) -> ExitCode {
+    let mut messages = io::stderr();
+    let config = match front(args, &mut messages) {
+        Ok(config) => config,
+        Err(code) => return ExitCode::from(code),
+    };
+    let stop = Stop {
+        flag: Arc::new(AtomicBool::new(false)),
+        listen: &mut stop_on_signals,
+        epoch: &mut |_| {},
+    };
+    ExitCode::from(execute(
+        &config,
+        &mut io::stdout().lock(),
+        &mut messages,
+        stop,
+    ))
 }
