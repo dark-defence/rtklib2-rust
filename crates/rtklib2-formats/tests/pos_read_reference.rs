@@ -20,8 +20,8 @@ const REFERENCE_DIR: &str = "../../testdata/reference";
 /// Stored files whose records the field test only counts: other separators,
 /// degrees-minutes-seconds, calendar time, UTC, JST and the height above the geoid. Other
 /// tests compare the `pos_form_*` files with the same run in degrees and GPS time; the
-/// two `post_flags*` files, the `pos_write_*` files and `options_lists.pos` (separator `;`,
-/// UTC) have no such second file.
+/// two `post_flags*` files, the `pos_write_*` files and `options_lists.pos` (separator
+/// `;`, UTC) have no such second file.
 const OTHER_FORMS: [&str; 19] = [
     "pos_form_hms.pos",
     "pos_form_utc.pos",
