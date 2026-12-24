@@ -94,8 +94,9 @@ fn a_namespace_address_has_at_most_200_bytes() {
 
 #[test]
 fn declarations_times_marks_have_a_limit() {
-    // 10 elements with 100 declarations each: 1,010 marks. The rest are elements
-    // with one mark, so 400,000 marks give a product of 400,000,000.
+    // 10 elements with 100 declarations each: 1,010 marks.
+    // The rest are elements with one mark, so 400,000 marks give
+    // a product of 400,000,000.
     let list: String = (0..100).map(|n| format!(" xmlns:p{n}='u'")).collect();
     let mut text = format!("<a{list}>").repeat(10);
     text += &"<b/>".repeat(400_000 - 1_010);
