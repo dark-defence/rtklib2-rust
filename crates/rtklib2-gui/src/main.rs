@@ -11,6 +11,7 @@ mod layers;
 mod live_spp;
 mod map;
 mod message;
+mod model;
 mod net;
 mod open;
 mod panels;

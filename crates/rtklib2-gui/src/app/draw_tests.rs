@@ -21,7 +21,6 @@ use rtklib2_formats::ubx::nav::{NavDop, NavPvt};
 use rtklib2_formats::ubx::nav_sat::{NavSat, NavSig};
 use rtklib2_formats::ubx::{Message, ReaderStats};
 
-use super::tests::{hp, ver_decoded};
 use super::*;
 use crate::config_model::tests::loaded;
 use crate::config_model::{Confirm, ItemStatus, confirm_text, reset_name};
@@ -32,6 +31,7 @@ use crate::map::pictures::Pictures;
 use crate::map::projection::{Camera, Projection};
 use crate::map::source::{NAMES, SATELLITE, Source, TileId};
 use crate::message::Decoded;
+use crate::model::tests::{hp, ver_decoded};
 use crate::net::Answer;
 use crate::panels::config::show as show_config;
 use crate::panels::map::GroundMap;
