@@ -253,6 +253,7 @@ the whole Earth to a width of half a metre.
 | **Go to receiver** | F | shows the newest position of the receiver, at most 500 m wide: **Raw** when its box is on, else **Processed** |
 | **Follow** | | stays with that position while it moves |
 | **Show all** | A | shows all tracks, also those of files |
+| **Satellites** | | shows the Earth and all satellites of the receiver |
 | **Whole Earth** | | zooms out until the whole globe is visible |
 | **Back** | Backspace | returns to the view before a jump, up to 10 jumps back |
 | **+**, **-** | + (or =), - | zooms in or out by 2 |
@@ -316,6 +317,24 @@ Very many marks are drawn as small squares. The newest point of a live track is 
 it turns grey when its position is not **live**. All points are drawn on the ellipsoid, without their
 height. Distances in the left panel use the full position. Move the pointer over the globe
 to read its latitude and longitude.
+
+## Satellites
+
+**Satellites** above the map shows the Earth from far away, with every satellite from which the
+receiver has a signal. The satellites stand at their real distance: the scale is the same for
+the Earth and for them. They move with the time of the receiver, some kilometres in each
+second, so on the map the motion is slow.
+
+The line from the receiver to a satellite is its signal. It is thin for a weak signal and
+thick for a strong one, and dashed when the receiver does not use the satellite. A satellite
+behind the Earth is not drawn; the status bar counts it.
+
+When **rtklib2** calculates, the program takes the place of a satellite from the orbit data in
+its signal. Without orbit data, and while it waits for them, it uses the direction that the
+receiver reports and a mean distance. The direction is then right to about one degree, and the
+distance can be wrong by some hundred kilometres, for some satellites by some thousand.
+
+The box **Satellites** in the left panel shows or hides them.
 
 ## The live single point solution
 
