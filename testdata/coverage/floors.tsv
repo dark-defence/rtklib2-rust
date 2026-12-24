@@ -47,6 +47,7 @@ crates/rtklib2-core/src/time.rs	99	measured
 crates/rtklib2-formats/src/angle.rs	none	new
 crates/rtklib2-formats/src/antex.rs	none	new
 crates/rtklib2-formats/src/antex/ngs.rs	none	new
+crates/rtklib2-formats/src/antex/setup.rs	none	new
 crates/rtklib2-formats/src/convert/halfc.rs	98	measured
 crates/rtklib2-formats/src/convert/input.rs	93	measured
 crates/rtklib2-formats/src/convert/mod.rs	none	no lines

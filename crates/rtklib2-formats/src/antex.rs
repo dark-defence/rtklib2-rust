@@ -40,6 +40,18 @@
 //!   that ends before 90 degrees is kept, also when the zenith grid goes further: its
 //!   last value holds up to 90 degrees, as in RTKLIB-EX.
 //!
+//! # Search by name
+//!
+//! [`AntennaFile::find`] gives the entry of an antenna name.
+//!
+//! - KD-AN1: the antenna type and the radome are compared as whole words, the type and
+//!   the radome first, then the same type with another radome. An entry of another type
+//!   is never taken. RTKLIB-EX takes the first entry whose text holds the words of the
+//!   name, so another type or another radome can win, also when the file holds the
+//!   right entry. With no such entry it takes the first one that starts with the type.
+//!   Only receiver antennas are searched; RTKLIB-EX also finds a satellite type such as
+//!   `BLOCK IIA`.
+//!
 //! # Memory and time
 //!
 //! A reader takes the file line by line. It keeps at most 1024 bytes of one line, and
@@ -80,8 +92,10 @@ use crate::Error;
 use crate::rinex::{LABEL_COLUMN, Lines, field, field_text, header_label, label_has, parse_number};
 
 mod ngs;
+mod setup;
 
 pub use ngs::read_ngs;
+pub use setup::AntennaMatch;
 
 /// Longest line that a reader keeps (bytes). The longest line of a calibration file is
 /// an azimuth row of ANTEX, far below this.
