@@ -1,0 +1,130 @@
+//! The time of a recorded log, taken from its messages: it reads no clock of the
+//! computer. A log is read as one stretch of time; when the time jumps, a new stretch
+//! begins with a new clock.
+
+use std::time::{Duration, Instant};
+
+use rtklib2_core::time::Time;
+
+/// A step back of the time by more than this many seconds begins a new stretch (start
+/// value, `untested`). A smaller step back is the difference between the clock of the
+/// measurements and the time of week of the solution: the time stays.
+const MAX_BACK_S: f64 = 1.0;
+
+/// A step ahead of more than this many seconds begins a new stretch: one day (start
+/// value, `untested`). A shorter step is a gap inside the stretch.
+const MAX_AHEAD_S: f64 = 86_400.0;
+
+/// Milliseconds of one second.
+const MS_PER_SECOND: f64 = 1000.0;
+
+/// What one message says about the time.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Tick {
+    /// The full GPST of a UBX-NAV-PVT with a valid date and time.
+    Position(Time),
+    /// The full time of raw measurements: UBX-RXM-RAWX or UBX-RXM-RAW.
+    Raw(Time),
+    /// Only the time of week in ms (`iTOW`); the week is that of the time before.
+    OfWeek(u32),
+    /// Nothing.
+    None,
+}
+
+/// What a tick did to the stretch of the clock.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Step {
+    /// The stretch goes on.
+    Same,
+    /// The time jumps: the tick is not part of the stretch of this clock, which stays
+    /// as it was. Give the tick to a new clock.
+    NewStretch,
+}
+
+/// The clock of one stretch of a recording. Its time never goes back.
+#[derive(Default)]
+pub(crate) struct RecordingClock {
+    start: Option<Time>,
+    time: Option<Time>,
+    /// The times of the NAV-PVT messages, each once, in order.
+    positions: Vec<Time>,
+    /// The times of the raw measurements, kept while there is no time of a NAV-PVT.
+    raws: Vec<Time>,
+}
+
+impl RecordingClock {
+    /// Takes the next tick of the log. A time of week before the first full time says
+    /// nothing: it has no week.
+    pub(crate) fn on(&mut self, tick: Tick) -> Step {
+        let time = match tick {
+            Tick::Position(time) | Tick::Raw(time) => time,
+            Tick::OfWeek(ms) => {
+                let Some(last) = self.time else {
+                    return Step::Same;
+                };
+                let tow_s = f64::from(ms) / MS_PER_SECOND;
+                let Ok(time) = Time::from_gps_week(last.to_gps_week().0, tow_s) else {
+                    return Step::Same;
+                };
+                time.adjust_week(last)
+            }
+            Tick::None => return Step::Same,
+        };
+        if let Some(last) = self.time {
+            let step_s = time - last;
+            if !(-MAX_BACK_S..=MAX_AHEAD_S).contains(&step_s) {
+                return Step::NewStretch;
+            }
+        }
+        match tick {
+            Tick::Position(time) => {
+                self.raws = Vec::new();
+                push_later(&mut self.positions, time);
+            }
+            Tick::Raw(time) if self.positions.is_empty() => push_later(&mut self.raws, time),
+            _ => {}
+        }
+        self.start.get_or_insert(time);
+        if self.time.is_none_or(|last| time > last) {
+            self.time = Some(time);
+        }
+        Step::Same
+    }
+
+    /// The time of the newest message; `None` before the first full time.
+    pub(crate) fn time(&self) -> Option<Time> {
+        self.time
+    }
+
+    /// The first full time of the stretch. Messages before it belong to it.
+    pub(crate) fn start(&self) -> Option<Time> {
+        self.start
+    }
+
+    /// The made-up instant of the newest message, when `base` stands for the start.
+    pub(crate) fn at(&self, base: Instant) -> Instant {
+        let since_start_s = match (self.start, self.time) {
+            (Some(start), Some(time)) => time - start,
+            _ => 0.0,
+        };
+        base + Duration::try_from_secs_f64(since_start_s).unwrap_or_default()
+    }
+
+    /// The times of the epochs, each once, in order: those of the NAV-PVT messages, or
+    /// without one those of the raw measurements. The time of a NAV-PVT is its own,
+    /// which can be a little before the start.
+    pub(crate) fn epochs(&self) -> &[Time] {
+        if self.positions.is_empty() {
+            &self.raws
+        } else {
+            &self.positions
+        }
+    }
+}
+
+/// Adds `time` when it is after the last one.
+fn push_later(times: &mut Vec<Time>, time: Time) {
+    if times.last().is_none_or(|last| time > *last) {
+        times.push(time);
+    }
+}
