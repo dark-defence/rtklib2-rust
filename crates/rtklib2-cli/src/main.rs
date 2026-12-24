@@ -6,10 +6,6 @@
 
 mod convbin;
 mod options;
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "no command of the program calls this module")
-)]
 mod rnx2rtkp;
 mod str2str;
 

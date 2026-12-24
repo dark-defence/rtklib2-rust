@@ -34,11 +34,17 @@ fn done(args: &[&str]) -> (u8, String) {
     (code, String::from_utf8(messages).unwrap())
 }
 
+/// Arguments and the keys with their texts that they set.
+type Row = (
+    &'static [&'static str],
+    &'static [(&'static str, &'static str)],
+);
+
 /// Each option that sets keys, alone: its keys and texts. Source: RTKLIB-EX
 /// source, read.
 #[test]
 fn each_option_sets_its_keys() {
-    let rows: &[(&[&str], &[(&str, &str)])] = &[
+    let rows: &[Row] = &[
         (&["-p", "3"], &[("pos1-posmode", "3")]),
         (&["-p", "kinematic"], &[("pos1-posmode", "kinematic")]),
         (&["-m", "12.5"], &[("pos1-elmask", "12.5")]),

@@ -35,6 +35,10 @@ const EXIT_FAILURE: u8 = 1;
 /// Reads the arguments after the command name. Gives the arguments of a run, or the
 /// exit code of a program that is done: the help, the version or an error, with its
 /// text written to `messages`. A failed write is no error of the program.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "no command of the program calls this function")
+)]
 pub(crate) fn front(args: &[String], messages: &mut dyn Write) -> Result<Box<Config>, u8> {
     match args::parse(args) {
         Ok(Command::Help) => {

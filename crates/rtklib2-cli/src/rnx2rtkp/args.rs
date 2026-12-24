@@ -207,6 +207,10 @@ impl Config {
     /// # Errors
     ///
     /// The first error of `read`.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "no command of the program calls this function")
+    )]
     pub(crate) fn option_set(
         &self,
         mut read: impl FnMut(&str) -> Result<OptionSet, OptionError>,
@@ -235,6 +239,10 @@ impl Config {
     /// # Errors
     ///
     /// The text of the error.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "no command of the program calls this function")
+    )]
     pub(crate) fn check_status_output(&self, set: &OptionSet) -> Result<(), &'static str> {
         let wanted = matches!(
             set.get("out-outstat"),
