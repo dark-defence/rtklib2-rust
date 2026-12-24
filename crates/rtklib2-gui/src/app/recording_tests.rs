@@ -216,6 +216,13 @@ fn nothing_is_sent_from_a_recording() {
         draw_every_view(&mut app);
     }
     let id = app.entry().id();
+    // A box of all receivers never starts a calculation here nor names it for later.
+    let (sources, _) = app.receivers.for_map();
+    let source = sources
+        .iter()
+        .find(|one| one.id == id)
+        .expect("the recording");
+    assert!(source.calculating && !source.connected);
     // Every action that the window can ask for.
     let path = file.path();
     let actions = [
@@ -250,6 +257,10 @@ fn nothing_is_sent_from_a_recording() {
     app.entry_mut().do_spp_steps(steps);
     assert!(!app.entry().has_session());
     assert!(commands.try_recv().is_err(), "a command went out");
+    // A recording asks for no frames.
+    let options = app.options;
+    let polled = app.entry_mut().poll(options, test_now());
+    assert!(!polled.idle && !polled.more);
 }
 
 #[test]
