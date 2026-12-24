@@ -4,7 +4,6 @@ use super::pseudorange::{
 };
 use super::raim::{RAIM_MIN_SATELLITES, RAIM_START_RMS, is_not_worse};
 use super::solution::signed_sqrt;
-use super::velocity::DOPPLER_ERROR_HZ;
 use super::*;
 use crate::atmos::{klobuchar_delay, saastamoinen_delay};
 use crate::consts::{CLIGHT, FREQ1_GLO, FREQL1, OMGE};
@@ -1634,7 +1633,7 @@ const GLONASS_TEST_CHANNEL: i32 = 5;
 const EARTH_ROTATION_FACTOR: f64 = 10.0;
 
 /// The offset (Hz) of the Doppler of a satellite with a zero velocity from its model Doppler
-/// in T4: well above `DOPPLER_ERROR_HZ`, and below `DOPPLER_BLUNDER_HZ`.
+/// in T4: well above the default Doppler error, and below `DOPPLER_BLUNDER_HZ`.
 const ZERO_VELOCITY_DOPPLER_OFFSET_HZ: f64 = 50.0;
 
 /// The satellite number of the record below the mask (it differs from the plan numbers).
@@ -1875,7 +1874,7 @@ fn t4_a_satellite_with_zero_velocity_is_not_used() {
     let at_zero = known_doppler(&sats[2]).doppler;
     let wrong = at_zero + ZERO_VELOCITY_DOPPLER_OFFSET_HZ;
     sats[2].doppler = Some(wrong);
-    assert!((wrong - at_zero).abs() > DOPPLER_ERROR_HZ);
+    assert!((wrong - at_zero).abs() > SppOptions::default().doppler_error);
     let solution = solve_velocity_sats(sats);
     assert_eq!(solution.satellites, MIXED_PLAN_7.len());
     assert_known_velocity(&solution);

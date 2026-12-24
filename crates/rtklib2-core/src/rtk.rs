@@ -467,6 +467,7 @@ impl Rtk {
             excluded_satellites: options.excluded_satellites.clone(),
             included_satellites: options.included_satellites.clone(),
             receiver_error: options.receiver_error,
+            doppler_error: options.doppler_error,
         });
         let mode = options.mode;
         Ok(Rtk {
@@ -1030,6 +1031,14 @@ pub struct RtkOptions {
     /// [`SignalObs::pseudorange_std`]: crate::obs::SignalObs::pseudorange_std
     /// [`SignalObs::phase_std`]: crate::obs::SignalObs::phase_std
     pub receiver_error: f64,
+    /// Standard deviation of one Doppler measurement (Hz), RTKLIB-EX option
+    /// `stats-errdoppler`, default 1. It goes to the single point position of the rover
+    /// ([`SppOptions::doppler_error`], which says how it weights the velocity); the relative
+    /// step does not read it. With dynamics the velocity of that position starts the filter,
+    /// and its deviations are not used there. Without dynamics
+    /// [`Solution::velocity`](crate::spp::Solution::velocity) is the velocity of the single
+    /// point position. A value that is not finite is refused.
+    pub doppler_error: f64,
     /// Stability of the satellite clock (s/s).
     /// RTKLIB-EX option `stats-clkstab`, default 5e-12.
     pub clock_stability: f64,
@@ -1079,8 +1088,8 @@ pub struct RtkOptions {
 
 impl Default for RtkOptions {
     /// The RTKLIB-EX defaults. The systems, the elevation mask, `raim`, the error ratio,
-    /// the phase error terms, the SNR values, the satellite lists and the receiver error
-    /// factor come from [`SppOptions::default`].
+    /// the phase error terms, the SNR values, the satellite lists, the receiver error
+    /// factor and the Doppler error come from [`SppOptions::default`].
     fn default() -> RtkOptions {
         let spp = SppOptions::default();
         RtkOptions {
@@ -1115,6 +1124,7 @@ impl Default for RtkOptions {
             excluded_satellites: spp.excluded_satellites,
             included_satellites: spp.included_satellites,
             receiver_error: spp.receiver_error,
+            doppler_error: spp.doppler_error,
             clock_stability: DEFAULT_CLOCK_STABILITY,
             bias_std: DEFAULT_BIAS_STD,
             ionosphere_std: DEFAULT_IONOSPHERE_STD,
@@ -1138,10 +1148,12 @@ impl RtkOptions {
     /// a number is not finite, or a standard deviation, noise, ratio, factor, limit or
     /// threshold is below 0.
     ///
-    /// Four fields may be negative: `elevation_mask` and that of [`AmbiguityOptions`] (rad,
+    /// Five fields may be negative: `elevation_mask` and that of [`AmbiguityOptions`] (rad,
     /// a mask below the horizon is valid), `snr_max` (dB-Hz, only its difference to the SNR
-    /// is used) and `min_lock` (the lock count of a new bias is `-min_lock`). A value of 0
-    /// passes for the ratios, factors and standard deviations.
+    /// is used), `min_lock` (the lock count of a new bias is `-min_lock`) and `doppler_error`
+    /// (0 or below gives each range rate one deviation, see
+    /// [`SppOptions::doppler_error`]). A value of 0 passes for the ratios, factors and
+    /// standard deviations.
     pub(crate) fn validate(&self) -> Result<(), Error> {
         let frequencies_ok = (1..=state::MAX_FREQUENCIES).contains(&self.frequencies);
         #[rustfmt::skip]
@@ -1163,6 +1175,7 @@ impl RtkOptions {
         }
         let finite_ok = self.elevation_mask.is_finite()
             && self.snr_max.is_finite()
+            && self.doppler_error.is_finite()
             && self.ambiguity.elevation_mask.is_finite();
         let non_negative_ok = non_negative.iter().all(|v| v.is_finite() && *v >= 0.0);
         if frequencies_ok && self.iterations > 0 && finite_ok && non_negative_ok {

@@ -304,7 +304,7 @@ impl Spp {
     /// The velocity ([`Solution::velocity`]) is estimated after a valid position, also
     /// after a kept RAIM trial, from the Doppler of the used records of that solution: four
     /// states, the velocity and the clock drift, by least squares with the standard
-    /// deviation of 1 Hz for each Doppler. The Doppler of a record is [`SatObs::doppler`]
+    /// deviation [`SppOptions::doppler_error`] for each Doppler. The Doppler of a record is [`SatObs::doppler`]
     /// of the first frequency index, and its frequency is the one of the code of the
     /// pseudorange. After a kept trial the records and look angles are those of the trial,
     /// mapped back to the list of the records.
