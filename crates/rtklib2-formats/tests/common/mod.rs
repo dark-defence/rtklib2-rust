@@ -1355,10 +1355,10 @@ pub const RTK_RUNS: [&str; 20] = [
 ];
 
 /// Reads a stored file of a run: `suffix` is `.conf`, `.pos`, `.pos.stat` or `_trace.txt`.
+/// It is the file of the C program with one changed function where the folder `stable` has it
+/// ([`read_stable_or_original_text`]); [`read_original_run_file`] gives the unchanged one.
 pub fn read_rtk_run_file(run: &str, suffix: &str) -> String {
-    let path = testdata("reference").join(format!("rtk_{run}{suffix}"));
-    std::fs::read_to_string(&path)
-        .unwrap_or_else(|error| panic!("cannot read {}: {error}", path.display()))
+    read_stable_or_original_text(&format!("rtk_{run}{suffix}"))
 }
 
 /// Reads the satellite id of a line `$ION` or `$SAT`: the text of the satellite id of C
