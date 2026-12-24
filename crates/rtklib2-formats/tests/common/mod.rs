@@ -795,6 +795,60 @@ pub const TIME_BOUND: f64 = 0.0005 + 1e-6;
 /// bound is 1e-4 m, a little below twice the largest print rounding. `untested`.
 pub const POSITION_BOUND: f64 = 1e-4;
 
+/// Largest difference of a position column between two printed `.pos` lines, in steps of its
+/// last printed digit. One step of a latitude (1e-9 deg) is 1.11e-4 m, above
+/// [`POSITION_BOUND`], which bounds a value of the engine: two right results of two systems
+/// can round to the two sides of one digit.
+pub const PRINTED_POSITION_STEPS: i64 = 1;
+
+/// The digits of a printed number as a whole number, and the count of its decimals.
+fn printed_digits(word: &str) -> (i64, u32) {
+    let (whole, decimals) = word.split_once('.').unwrap_or((word, ""));
+    let digits = format!("{whole}{decimals}");
+    let number = digits
+        .parse()
+        .unwrap_or_else(|_| panic!("not a number: {word}"));
+    (number, decimals.len() as u32)
+}
+
+/// The position columns of the words of a solution line, each as a whole number of its last
+/// printed digit with the count of its decimals. An angle in degrees, minutes and seconds is
+/// one number of the last digit of the seconds.
+fn printed_position(words: &[&str]) -> Vec<(i64, u32)> {
+    // Two words of time come first. Degrees without decimals start an angle of three words.
+    if words[2].contains('.') {
+        return words[2..5]
+            .iter()
+            .map(|word| printed_digits(word))
+            .collect();
+    }
+    let angle = |at: usize| {
+        let [degrees, minutes] =
+            [words[at], words[at + 1]].map(|word| printed_digits(word).0.abs());
+        let (seconds, decimals) = printed_digits(words[at + 2]);
+        let total = (degrees * 60 + minutes) * 60 * 10_i64.pow(decimals) + seconds;
+        // The sign of the degrees is that of the angle, also of `-0`.
+        let sign = if words[at].starts_with('-') { -1 } else { 1 };
+        (sign * total, decimals)
+    };
+    vec![angle(2), angle(5), printed_digits(words[8])]
+}
+
+/// Compares the position columns of the words of two printed solution lines of one form:
+/// each differs by at most [`PRINTED_POSITION_STEPS`]. Gives the count of words of the
+/// position: 3, or 7 with angles in degrees, minutes and seconds.
+pub fn assert_printed_position(context: &str, port: &[&str], c: &[&str]) -> usize {
+    let (own, theirs) = (printed_position(port), printed_position(c));
+    for (axis, (own, theirs)) in own.iter().zip(&theirs).enumerate() {
+        assert_eq!(own.1, theirs.1, "{context}: position {axis}: decimals");
+        assert!(
+            (own.0 - theirs.0).abs() <= PRINTED_POSITION_STEPS,
+            "{context}: position {axis} differs by more than one printed step"
+        );
+    }
+    if c[2].contains('.') { 3 } else { 7 }
+}
+
 /// Largest difference of a deviation between the files of the unchanged and of the changed C
 /// program (m). Largest measured: 0.0054 (RTK runs), 0.0033 (post-processing runs).
 pub const BASE_LINE_DEVIATION_BOUND: f64 = 6e-3 + 1e-9;

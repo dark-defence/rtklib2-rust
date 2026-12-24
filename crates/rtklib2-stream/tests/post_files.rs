@@ -33,8 +33,8 @@ use rtklib2_stream::post_files::{
 
 use common::{
     BASE_LINE_DEVIATION_BOUND, DEVIATION_BOUND, Largest, POSITION_BOUND, RTK_RATIO_BOUND,
-    assert_pos_values, conf_entries, conf_value, parse_pos_lines, read_reference_text,
-    read_stable_or_original_text, testdata,
+    assert_pos_values, assert_printed_position, conf_entries, conf_value, parse_pos_lines,
+    read_reference_text, read_stable_or_original_text, testdata,
 };
 use rtk_harness::{
     RtkRun, WHOLE_C_TEXT_RULE, navsys_systems, pair_options, solution_from_pos_line,
@@ -214,8 +214,19 @@ fn assert_file(context: &str, port: &str, c: &str) {
     assert_lines(context, port, c);
 }
 
-/// The solution lines of `port` against those of `c`, within the bounds.
+/// The solution lines of `port` against those of `c`, within the bounds. The position
+/// columns of the two printed lines are compared in steps of their last digit.
 fn assert_lines(context: &str, port: &str, c: &str) {
+    let words = |text: &str| -> Vec<Vec<String>> {
+        text.lines()
+            .filter(|line| !line.starts_with('%') && !line.trim().is_empty())
+            .map(|line| line.split_whitespace().map(str::to_owned).collect())
+            .collect()
+    };
+    for (index, (port, c)) in words(port).iter().zip(&words(c)).enumerate() {
+        let [port, c] = [port, c].map(|line| line.iter().map(String::as_str).collect::<Vec<_>>());
+        assert_printed_position(&format!("{context}: line {index}"), &port, &c);
+    }
     let (mut port, c) = (parse_pos_lines(port), parse_pos_lines(c));
     assert_eq!(port.len(), c.len(), "{context}: solution lines");
     let mut largest = Largest::default();
@@ -240,7 +251,8 @@ fn assert_lines(context: &str, port: &str, c: &str) {
             &port,
             c,
             &mut largest,
-            POSITION_BOUND,
+            // Compared above, in printed steps.
+            f64::INFINITY,
             deviation,
         );
     }

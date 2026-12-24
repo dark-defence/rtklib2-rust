@@ -22,15 +22,13 @@
 mod common;
 mod shared;
 
-use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 use common::{
-    BASE_LINE_DEVIATION_BOUND, DEVIATION_BOUND, POSITION_BOUND, RTK_RATIO_BOUND,
-    STORED_OUTPUT_HOST, read_stable_or_original_text,
+    BASE_LINE_DEVIATION_BOUND, DEVIATION_BOUND, RTK_RATIO_BOUND, STORED_OUTPUT_HOST,
+    assert_printed_position, read_stable_or_original_text,
 };
-use rtklib2_core::consts::RE_WGS84;
 use shared::{TempDir, program};
 
 /// The files of the GPS pair and its navigation file.
@@ -114,9 +112,6 @@ fn number(word: &str) -> f64 {
 /// The stored files that known difference K10 reaches.
 const K10_FILES: [&str; 2] = ["spp_gps_0759.pos", "spp_qzss_str1.pos"];
 
-/// The words of a solution line that are the six standard deviations.
-const DEVIATION_WORDS: Range<usize> = 7..13;
-
 /// The rule of a whole file, see the module documentation.
 fn assert_c_file(context: &str, port: &str, c: &str, whole: bool) {
     if whole && STORED_OUTPUT_HOST && !cfg!(debug_assertions) {
@@ -131,46 +126,61 @@ fn assert_c_file(context: &str, port: &str, c: &str, whole: bool) {
 /// release build on the host of the stored files every word but a deviation must
 /// also equal that of `c`.
 fn assert_c_lines(context: &str, port: &str, c: &str) {
-    let degrees = c.contains("latitude(deg)");
     let (port, c) = (lines_of(port, false), lines_of(c, false));
     assert_eq!(port.len(), c.len(), "{context}: solution lines");
     for (index, (port, c)) in port.iter().zip(&c).enumerate() {
         let (port, c) = (words(port), words(c));
         let at = format!("{context}: line {index}");
-        // Two words of time, three of the position, Q, ns, six deviations, age,
+        // Two words of time, those of the position, Q, ns, six deviations, age,
         // ratio.
         assert_eq!(port.len(), c.len(), "{at}: words");
+        let q = 2 + assert_printed_position(&at, &port, &c);
+        let deviations = q + 2..q + 8;
         if STORED_OUTPUT_HOST && !cfg!(debug_assertions) {
-            for column in (0..c.len()).filter(|column| !DEVIATION_WORDS.contains(column)) {
+            for column in (0..c.len()).filter(|column| !deviations.contains(column)) {
                 assert_eq!(port[column], c[column], "{at}: word {column}");
             }
         }
         assert_eq!(port[..2], c[..2], "{at}: time");
-        assert_eq!(port[5..7], c[5..7], "{at}: Q and ns");
-        let latitude = number(c[2]).to_radians();
-        for (column, scale) in [(2, 1.0), (3, latitude.cos()), (4, 1.0)] {
-            let mut difference = number(port[column]) - number(c[column]);
-            if degrees && column < 4 {
-                difference = difference.to_radians() * RE_WGS84 * scale;
-            }
-            assert!(
-                difference.abs() <= POSITION_BOUND,
-                "{at}: position {column}"
-            );
-        }
-        let bound = if c[5] == "1" {
+        assert_eq!(port[q..q + 2], c[q..q + 2], "{at}: Q and ns");
+        let bound = if c[q] == "1" {
             BASE_LINE_DEVIATION_BOUND
         } else {
             DEVIATION_BOUND
         };
-        for column in DEVIATION_WORDS {
+        for column in deviations {
             let difference = (number(port[column]) - number(c[column])).abs();
             assert!(difference <= bound, "{at}: deviation {column}");
         }
-        assert_eq!(port[13], c[13], "{at}: age");
-        let ratio = (number(port[14]) - number(c[14])).abs();
+        assert_eq!(port[q + 8], c[q + 8], "{at}: age");
+        let ratio = (number(port[q + 9]) - number(c[q + 9])).abs();
         assert!(ratio <= RTK_RATIO_BOUND, "{at}: ratio");
     }
+}
+
+/// One step of the last printed digit of a position column passes, two steps fail.
+/// The lines are made by hand. With degrees, minutes and seconds a step over a full
+/// minute is one step.
+#[test]
+fn a_printed_position_passes_one_step_and_fails_two() {
+    let decimal = "1316 0.000 35.132066140 139.624302130 75.8027 2";
+    let dms = "1316 0.000 -0 59 59.99999 139 37 27.48767 75.8027 2";
+    let passes = |c: &str, port: &str| {
+        let compare = || assert_printed_position("made", &words(port), &words(c));
+        std::panic::catch_unwind(compare).is_ok()
+    };
+    for (c, from, one, two) in [
+        (decimal, "35.132066140", "35.132066141", "35.132066142"),
+        (decimal, "139.624302130", "139.624302129", "139.624302128"),
+        (decimal, "75.8027", "75.8028", "75.8029"),
+        (dms, "-0 59 59.99999", "-1 00 00.00000", "-1 00 00.00001"),
+        (dms, "75.8027", "75.8026", "75.8025"),
+    ] {
+        assert!(passes(c, &c.replace(from, one)), "{one}");
+        assert!(!passes(c, &c.replace(from, two)), "{two}");
+    }
+    // Another sign of an angle of zero degrees is another position.
+    assert!(!passes(dms, &dms.replace("-0 59", "0 59")));
 }
 
 /// Runs `args` from the workspace root with an output file and compares it with
