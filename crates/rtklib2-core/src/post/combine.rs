@@ -62,26 +62,47 @@ pub fn combine(
     options: &CombineOptions,
 ) -> Vec<Solution> {
     let mut combined = Vec::with_capacity(forward.len().max(backward.len()));
-    let (mut forward, mut backward) = (forward, backward);
-    while let (Some((first, after_first)), Some((second, after_second))) =
-        (forward.split_first(), backward.split_first())
-    {
+    merge(forward, backward, options, |solution, _| {
+        combined.push(solution)
+    });
+    combined
+}
+
+/// The pass and the index in its list of a combined solution. A pair of both passes counts
+/// as one of the forward pass.
+pub(super) enum Origin {
+    Forward(usize),
+    Backward(usize),
+}
+
+/// The walk of [`combine`] over both lists: gives `emit` each solution and its origin.
+pub(super) fn merge(
+    forward: &[Solution],
+    backward: &[Solution],
+    options: &CombineOptions,
+    mut emit: impl FnMut(Solution, Origin),
+) {
+    let (mut i, mut j) = (0, 0);
+    while let (Some(first), Some(second)) = (forward.get(i), backward.get(j)) {
         let difference = first.time - second.time;
         if difference < -DTTOL {
-            combined.push(first.clone());
-            forward = after_first;
+            emit(first.clone(), Origin::Forward(i));
+            i += 1;
         } else if difference > DTTOL {
-            combined.push(second.clone());
-            backward = after_second;
+            emit(second.clone(), Origin::Backward(j));
+            j += 1;
         } else {
-            combined.push(pair(first, second, options));
-            forward = after_first;
-            backward = after_second;
+            emit(pair(first, second, options), Origin::Forward(i));
+            i += 1;
+            j += 1;
         }
     }
-    combined.extend_from_slice(forward);
-    combined.extend_from_slice(backward);
-    combined
+    for (index, solution) in forward.iter().enumerate().skip(i) {
+        emit(solution.clone(), Origin::Forward(index));
+    }
+    for (index, solution) in backward.iter().enumerate().skip(j) {
+        emit(solution.clone(), Origin::Backward(index));
+    }
 }
 
 /// The place of a status in the choice between two passes: the lower number is the better.
