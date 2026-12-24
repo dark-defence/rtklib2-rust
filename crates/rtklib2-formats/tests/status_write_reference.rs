@@ -7,12 +7,19 @@
 
 mod common;
 
+mod rtk_harness;
+
 mod status_text;
 
 use std::collections::BTreeSet;
 
 use common::{read_original_run_file, read_reference_text, testdata};
-use status_text::{STATUS_FOLDER, WHOLE_FILE_RUN, changed_lines, expected_status, lines_file_name};
+use rtk_harness::{pair_options, read_rtk_run};
+use rtklib2_core::rtk::Rtk;
+use status_text::{
+    STATUS_FOLDER, VIEW_RUN_LINES, WHOLE_FILE_RUN, changed_lines, check_writers, expected_status,
+    lines_file_name, writers,
+};
 
 /// The fields that name a status line: the kind, the week and the time of week, and for a
 /// satellite line also the fields that name the satellite and the frequency or receiver.
@@ -103,4 +110,32 @@ fn the_whole_file_of_the_kinematic_run_has_velocities() {
         })
         .count();
     assert!(moving > 0);
+}
+
+/// The runs that test T1 of `rtk_reference.rs` does not have, with their lines.
+const OTHER_RUNS: [&str; 3] = [WHOLE_FILE_RUN, "gps_ar_cont", "gps_ar_gap"];
+
+/// The lines of the status files of the 22 runs that are compared: those of the 19 runs of
+/// T1 and those of [`OTHER_RUNS`].
+const STATUS_LINES: usize = 69_384;
+
+#[test]
+fn the_status_text_of_three_more_runs_is_that_of_c() {
+    let mut lines = 0;
+    for name in OTHER_RUNS {
+        let run = read_rtk_run(name);
+        let mut rtk = Rtk::new(pair_options(&run)).expect("valid options");
+        let mut writers = writers();
+        for (index, rover) in run.rover.iter().enumerate() {
+            let base = run.engine_base(index);
+            let Ok(solution) = rtk.solve(rover, &base, &run.base_position, &run.nav) else {
+                continue;
+            };
+            for writer in &mut writers {
+                writer.write_rtk(&solution, &rtk).expect("written");
+            }
+        }
+        lines += check_writers(name, writers, &[]);
+    }
+    assert_eq!(VIEW_RUN_LINES + lines, STATUS_LINES);
 }
