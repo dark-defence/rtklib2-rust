@@ -150,3 +150,129 @@ pub(crate) mod text {
         format!("{part} could not be removed.")
     }
 }
+
+/// How often the input is read at most: the scan, the approximate position and the
+/// writing.
+const PASSES: u64 = 3;
+
+/// The RINEX version of the files.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Version {
+    V304,
+    V211,
+}
+
+impl Version {
+    /// The version times 100, as the converter takes it.
+    pub(crate) fn number(self) -> u16 {
+        match self {
+            Version::V304 => 304,
+            Version::V211 => 211,
+        }
+    }
+}
+
+/// What the user chooses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Choices {
+    pub(crate) version: Version,
+    /// Signal strength observations.
+    pub(crate) strength: bool,
+    /// Doppler observations.
+    pub(crate) doppler: bool,
+}
+
+impl Default for Choices {
+    fn default() -> Choices {
+        Choices {
+            version: Version::V304,
+            strength: true,
+            doppler: true,
+        }
+    }
+}
+
+/// The options of a conversion with these choices; the rest is that of `convbin`.
+pub(crate) fn options(choices: Choices) -> ConvertOptions {
+    let mut options = ConvertOptions::default();
+    options.version = choices.version.number();
+    options.kinds = ObsKinds::new(true, true, choices.doppler, choices.strength);
+    options.ionosphere = true;
+    options.program = format!("rtklib2 {}", env!("CARGO_PKG_VERSION"));
+    options.date = run_date_text(system_time());
+    options
+}
+
+/// Why no files were made.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Failure {
+    /// The user stopped the work.
+    Cancelled,
+    /// The text for the user.
+    Message(String),
+}
+
+/// What the run will read and make. It holds paths, so it has no `Debug`.
+#[derive(Clone)]
+pub(crate) struct Plan {
+    /// The absolute path of the recording.
+    input: String,
+    name: String,
+    choices: Choices,
+    /// The name and the absolute path of each file, in the order of [`RINEX_FILES`];
+    /// empty where the version has no such file.
+    names: [String; RINEX_FILES.len()],
+    finals: [String; RINEX_FILES.len()],
+    /// Whether something had the final name when the plan was made.
+    existing: [bool; RINEX_FILES.len()],
+}
+
+impl Plan {
+    /// The name of the recording.
+    pub(crate) fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub(crate) fn choices(&self) -> Choices {
+        self.choices
+    }
+
+    /// Changes the signal strength and the Doppler. The names follow the version, so
+    /// another version needs a new plan.
+    pub(crate) fn set_choices(&mut self, choices: Choices) {
+        debug_assert_eq!(choices.version, self.choices.version);
+        self.choices = choices;
+    }
+
+    /// The files that this conversion can make: the file, its name and whether
+    /// something has that name.
+    pub(crate) fn files(&self) -> impl Iterator<Item = (RinexFile, &str, bool)> {
+        RINEX_FILES
+            .into_iter()
+            .zip(&self.names)
+            .zip(self.existing)
+            .filter(|((_, name), _)| !name.is_empty())
+            .map(|((file, name), existing)| (file, name.as_str(), existing))
+    }
+
+    /// How many of the files are there already.
+    pub(crate) fn replaced(&self) -> usize {
+        self.files().filter(|(_, _, existing)| *existing).count()
+    }
+}
+
+/// The words for an error of the system. The text of the error is not used: it can hold
+/// a path.
+fn words(error: &io::Error) -> String {
+    use io::ErrorKind;
+    match error.kind() {
+        ErrorKind::StorageFull | ErrorKind::QuotaExceeded => "the disk is full".to_owned(),
+        ErrorKind::PermissionDenied => "no permission".to_owned(),
+        ErrorKind::ReadOnlyFilesystem => "the disk is read-only".to_owned(),
+        ErrorKind::NotFound => "it is not there any more".to_owned(),
+        _ => error.raw_os_error().map_or_else(
+            || "unknown error".to_owned(),
+            |number| format!("system error {number}"),
+        ),
+    }
+}
