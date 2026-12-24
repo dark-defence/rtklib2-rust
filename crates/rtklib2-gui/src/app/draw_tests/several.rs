@@ -499,6 +499,83 @@ fn n14_the_port_and_the_file_of_a_receiver_show_only_in_its_fields() {
     drop(ends);
 }
 
+// The states that only a receiver with a session has, in the least window.
+#[test]
+fn n12_the_states_of_a_second_receiver_list_are_whole() {
+    let size = egui::vec2(800.0, 500.0);
+    for theme in [egui::Theme::Light, egui::Theme::Dark] {
+        let mut app = window_with_two_tracks();
+        app.ctx.set_theme(theme);
+        app.receivers.add_selected();
+        let first = ids(&app)[0];
+        app.receivers.select(first);
+        let mut lost = pvt(3000, 0.0);
+        lost.gnss_fix_ok = false;
+        let lost = Event::Message(Decoded::NavPvt(Box::new(lost)), test_now());
+        app.entry_mut().model.apply(lost);
+        let error = rtklib2_core::Error::TooFewSatellites { used: 3 };
+        let mut unsolved = update(1, vec![failed(3.0, error)], test_now());
+        unsolved.store = gps_store();
+        app.entry_mut().model.apply(Event::Spp(unsolved));
+        let whole = |app: &mut App, wanted: &[&str]| {
+            let texts = texts_of(app, size);
+            for wanted in wanted {
+                let found = texts.iter().filter(|(text, _)| text == wanted);
+                let rects: Vec<egui::Rect> = found.map(|(_, rect)| *rect).collect();
+                assert!(!rects.is_empty(), "{wanted} {theme:?}");
+                for rect in rects {
+                    assert!(rect.right() <= PANEL, "{wanted} {theme:?}: {rect:?}");
+                }
+            }
+        };
+        whole(&mut app, &["no fix", "no solution"]);
+        let error = rtklib2_core::ephemeris::LiveNavigationError::InvalidTime;
+        let stopped = vec![rtklib2_stream::session::SessionEvent::Stopped { error }];
+        let stopped = Event::Spp(update(1, stopped, test_now()));
+        app.entry_mut().model.apply(stopped);
+        whole(&mut app, &["no fix", "stopped"]);
+    }
+}
+
+#[test]
+fn n14_the_status_of_a_second_receiver_holds_no_path_port_or_place() {
+    let mut app = window_with_two_tracks();
+    app.receivers.add_selected();
+    let [first, second] = [ids(&app)[0], ids(&app)[1]];
+    let (_commands, events) = connect(&mut app, "/dev/secret-port");
+    for message in [
+        Decoded::NavPvt(Box::new(pvt(1000, 12.345678))),
+        Decoded::NavHpPosLlh(hp(1000, 12.345678)),
+    ] {
+        app.entry_mut()
+            .model
+            .apply(Event::Message(message, test_now()));
+    }
+    app.receivers.select(first);
+    map_frame(&mut app, Vec::new());
+    press_spoken(&mut app, "Menu of Receiver 2");
+    press(&mut app, "Copy latitude, longitude");
+    let said = |app: &App| {
+        let other = app.receivers.get(second).expect("an entry");
+        format!("{:?} {:?}", other.model.status, other.error())
+    };
+    let copied = said(&app);
+    let gone = Event::Disconnected("Disconnected: gone".to_owned());
+    events.send(gone).expect("the program listens");
+    // The end of the session drops its handle, which waits for this end.
+    drop(events);
+    app.receivers.poll(app.options, test_now());
+    let ended = said(&app);
+    assert!(copied.contains("copied"), "{copied}");
+    assert!(ended.contains("gone"), "{ended}");
+    for text in [copied, ended] {
+        assert!(
+            !text.contains("secret") && !text.contains("12.34"),
+            "{text}"
+        );
+    }
+}
+
 fn key(key: egui::Key, modifiers: egui::Modifiers) -> egui::Event {
     egui::Event::Key {
         key,
