@@ -25,7 +25,7 @@ use rtklib2_core::time::{CalendarFields, Time};
 use rtklib2_formats::pos::PosForm;
 use rtklib2_formats::status::StatusLevel;
 use rtklib2_stream::post_files::{
-    BasePosition, PostError, PostFiles, PostOutput, PostReport, PostSpan, run_to_files,
+    BasePosition, PostError, PostFiles, PostOutput, PostReport, PostSpan, read_data, run_to_files,
     run_to_writer,
 };
 
@@ -668,4 +668,63 @@ fn a_run_that_prepare_refuses_changes_no_file_and_writes_nothing() {
     .expect_err("refused");
     assert_eq!(error.to_string(), "text");
     assert!(out.is_empty());
+}
+
+#[test]
+fn base_epochs_are_read_from_a_minute_before_to_a_minute_after_the_span() {
+    at_root();
+    let inner = span(Some(time(0.0, 10.0, 0.0)), Some(time(0.0, 20.0, 0.0)), 30.0);
+    let data = read_data(&files(&GPS), &inner).expect("data");
+    // Both files have an epoch each 30 s: 10 minutes, and 12 minutes for the base.
+    assert_eq!((data.rover.len(), data.base.len()), (21, 25));
+    // The receiver times are within 0.025 s of the whole 30 s.
+    assert!((data.rover[0].time - data.base[0].time - 60.0).abs() < 0.025);
+}
+
+#[test]
+fn an_output_that_names_an_input_or_the_other_output_is_refused() {
+    at_root();
+    let temp = Temp::new("alias");
+    let copies = ["rover.obs", "base.obs", "brdc.nav"].map(|name| temp.name(name));
+    for (copy, source) in copies.iter().zip(GPS) {
+        std::fs::copy(source, copy).expect("copy");
+    }
+    let [rover, base, navigation] = copies.each_ref().map(String::as_str);
+    let mut inputs = files(&[rover, base, navigation]);
+    let protected = temp.name("run.conf");
+    std::fs::write(&protected, "options").expect("protected file");
+    inputs.protected = vec![protected.clone()];
+    let mut status = output();
+    status.status = Some(StatusLevel::State);
+    let (options, conf) = options("post_base_llh.conf");
+    let refused = |name: &str, output: &PostOutput| {
+        let before = folder(&temp);
+        let error = run_to_files(
+            &inputs,
+            &PostSpan::default(),
+            &BasePosition::Given(base_position(&conf)),
+            output,
+            name,
+            &mut |_, _| Ok(options.clone()),
+            &mut |_| panic!("no epoch is solved"),
+        )
+        .expect_err("a run that fails");
+        assert_eq!(folder(&temp), before, "{error}");
+        match error {
+            PostError::Output { name, .. } => name,
+            other => panic!("{other}"),
+        }
+    };
+    let dotted = temp.name("./base.obs");
+    for name in [rover, &dotted, &protected] {
+        assert_eq!(refused(name, &output()), name);
+    }
+    let out = temp.name("out.pos");
+    std::fs::write(&out, "old").expect("old output");
+    let beside = format!("{out}.stat");
+    std::fs::hard_link(rover, &beside).expect("link");
+    assert_eq!(refused(&out, &status), beside);
+    std::fs::remove_file(&beside).expect("remove");
+    std::fs::hard_link(&out, &beside).expect("link");
+    assert_eq!(refused(&out, &status), beside);
 }
