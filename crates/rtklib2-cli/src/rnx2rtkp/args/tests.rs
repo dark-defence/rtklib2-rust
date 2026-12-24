@@ -6,6 +6,7 @@
 //! `rnx2rtkp/mod.rs`.
 
 use rtklib2_core::time::CalendarFields;
+use rtklib2_formats::options::read_options;
 
 use super::super::front;
 use super::*;
@@ -186,6 +187,122 @@ fn times_and_positions_that_c_would_take_are_errors() {
         let found = error_text(args);
         let start = format!("value of {} is not usable: ", args[0]);
         assert!(found.starts_with(&start), "{found}");
+    }
+}
+
+/// The set of `args`, where an option file of the name `n` holds the text `n` of
+/// `files`.
+fn set_of(args: &[&str], files: &[(&str, &str)]) -> OptionSet {
+    let read = |path: &str| {
+        let (_, text) = files.iter().find(|(name, _)| *name == path).unwrap();
+        Ok(read_options(text.as_bytes()).unwrap().0)
+    };
+    config(args).option_set(read).unwrap()
+}
+
+fn value_of(set: &OptionSet, key: &str) -> String {
+    set.get(key).unwrap().to_string()
+}
+
+/// Without `-k` only these keys differ from the default set. Source: RTKLIB-EX
+/// source, read.
+#[test]
+fn start_values_are_those_of_c() {
+    let set = set_of(&[], &[]);
+    let defaults = OptionSet::default();
+    let changed: Vec<_> = set
+        .iter()
+        .filter(|(key, value)| defaults.get(key) != Some(value))
+        .map(|(key, value)| (key, value.to_string()))
+        .collect();
+    let expected = [
+        ("pos2-gloarmode", "on"),
+        ("out-timeform", "tow"),
+        ("ant2-postype", "single"),
+    ]
+    .map(|(key, value)| (key, value.to_owned()));
+    assert_eq!(changed, expected);
+    // The default systems are already those of a run: GPS, GLONASS, Galileo and
+    // BeiDou.
+    assert_eq!(value_of(&set, "pos1-navsys"), "45");
+}
+
+/// A later option wins, and an option changes what a file says, also when `-k`
+/// comes after it. Of two files the second counts. Source: RTKLIB-EX source, read.
+#[test]
+fn options_change_the_start_values_or_the_last_file() {
+    assert_eq!(
+        value_of(&set_of(&["-e", "-a"], &[]), "out-solformat"),
+        "enu"
+    );
+    let both = set_of(&["-r", "1", "2", "3", "-l", "4", "5", "6"], &[]);
+    for (key, value) in [("ant1-postype", "llh"), ("ant2-postype", "llh")] {
+        assert_eq!(value_of(&both, key), value);
+    }
+    assert_eq!(value_of(&both, "ant1-pos1"), "4");
+    assert_eq!(value_of(&both, "ant2-pos3"), "6");
+    let files = [
+        ("1", "pos1-elmask =33\npos1-posmode =static\n"),
+        ("2", "pos1-elmask =22\n"),
+    ];
+    let set = set_of(&["-m", "11", "-k", "1"], &files);
+    assert_eq!(value_of(&set, "pos1-elmask"), "11");
+    assert_eq!(value_of(&set, "pos1-posmode"), "static");
+    // A file replaces the start values too.
+    assert_eq!(value_of(&set, "ant2-postype"), "llh");
+    assert_eq!(value_of(&set, "out-timeform"), "hms");
+    let set = set_of(&["-k", "1", "-k", "2"], &files);
+    assert_eq!(value_of(&set, "pos1-elmask"), "22");
+    assert_eq!(value_of(&set, "pos1-posmode"), "kinematic");
+}
+
+/// A set that names no system gets the four default systems. Source: RTKLIB-EX
+/// source, read.
+#[test]
+fn no_system_in_a_file_gives_the_default_systems() {
+    let files = [("1", "pos1-navsys =0\n"), ("2", "pos1-navsys =1\n")];
+    assert_eq!(value_of(&set_of(&["-k", "1"], &files), "pos1-navsys"), "45");
+    assert_eq!(value_of(&set_of(&["-k", "2"], &files), "pos1-navsys"), "1");
+    let set = set_of(&["-k", "1", "-sys", "R"], &files);
+    assert_eq!(value_of(&set, "pos1-navsys"), "4");
+}
+
+/// Each file is read, in order, and the first that fails ends the run.
+#[test]
+fn every_option_file_is_read() {
+    let mut read_files = Vec::new();
+    let result = config(&["-k", "1", "-k", "2", "-k", "3"]).option_set(|path| {
+        read_files.push(path.to_owned());
+        match path {
+            "2" => Err(OptionError("no file".to_owned())),
+            _ => Ok(OptionSet::default()),
+        }
+    });
+    assert_eq!(result.unwrap_err().to_string(), "no file");
+    assert_eq!(read_files, ["1", "2"]);
+}
+
+/// A status level above 0 with no output file is an error, also from an option
+/// file.
+#[test]
+fn a_status_file_needs_an_output_file() {
+    let files = [("1", "out-outstat =state\n")];
+    for (args, wanted) in [
+        (&["-y", "1"][..], true),
+        (&["-y", "2"], true),
+        (&["-k", "1"], true),
+        (&["-y", "1", "-o", ""], true),
+        (&["-y", "0"], false),
+        (&["-k", "1", "-y", "0"], false),
+        (&["-y", "1", "-o", "out"], false),
+        (&[], false),
+    ] {
+        let result = config(args).check_status_output(&set_of(args, &files));
+        let expected = match wanted {
+            true => Err("a status file needs an output file (-o)"),
+            false => Ok(()),
+        };
+        assert_eq!(result, expected, "{args:?}");
     }
 }
 
