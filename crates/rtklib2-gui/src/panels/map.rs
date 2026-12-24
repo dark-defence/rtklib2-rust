@@ -1,8 +1,11 @@
-//! The view Map: a globe that the user turns and zooms, with the built-in world map far
-//! out and a grid in metres near the ground. It sends no request to a network. Each layer
-//! is drawn by a function of its own, from the space behind the globe to the texts.
+//! The view Map: a globe that the user turns and zooms. It shows pictures of a map
+//! service over the built-in world map, or that map alone, and a grid in metres near the
+//! ground when nothing closer is to be seen. Each layer is drawn by a function of its
+//! own, from the space behind the globe to the texts.
 
-use std::time::Instant;
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use eframe::egui;
 use rtklib2_core::consts::RE_WGS84;
@@ -11,8 +14,13 @@ use rtklib2_core::coord::{
 };
 
 use crate::layers::{Shown, paint_mark};
+use crate::map::ground::{self, Closer, Ground, Sheets};
+use crate::map::moves::{self, GO_TO_MIN_M, Moves, seen_at};
+use crate::map::pictures::Pictures;
 use crate::map::projection::{Camera, FREE_TURN_WIDTH_M, Projection, on_ground};
+use crate::map::source::Source;
 use crate::map::thin::{Kept as KeptTrack, Limits, Thinned};
+use crate::map::tiles;
 use crate::map::world::{self, Ball, Block, Chain, Piece, World};
 use crate::message::{STALE_LIMIT, is_stale};
 use crate::panels::{STALE_COLOR, distance_text, place_text};
@@ -25,6 +33,12 @@ const FIRST_TARGET_DEG: (f64, f64) = (20.0, 10.0);
 /// The points of wheel travel that double or halve the width of the view (start value,
 /// `untested`).
 const WHEEL_DOUBLING_POINTS: f64 = 240.0;
+
+/// A double click this near to the newest mark of a track goes to that position (points).
+const MARK_REACH_POINTS: f32 = 12.0;
+
+/// An arrow key turns the globe by this part of the view.
+const TURN_PART: f32 = 1.0 / 8.0;
 
 /// The factor of the buttons for the width of the view.
 const BUTTON_FACTOR: f64 = 2.0;
@@ -91,11 +105,40 @@ const CITY_TEXT_GAP: f32 = 4.0;
 /// The size of the texts on the map (points).
 const TEXT_SIZE: f32 = 12.0;
 
+/// The height of one line of such a text (points).
+const LINE_HEIGHT: f32 = TEXT_SIZE * 1.25;
+
+/// The plate behind a text over pictures: how far it reaches past the text, its corners
+/// (points), and its opacity over a dark and a light map (start values, `untested`).
+const PLATE_MARGIN: f32 = 3.0;
+const PLATE_CORNER: f32 = 3.0;
+const PLATE_DARK_ALPHA: u8 = 150;
+const PLATE_LIGHT_ALPHA: u8 = 180;
+
+/// The link that the service asks for beside the texts of its pictures.
+const LINK_TEXT: &str = "Powered by Esri";
+const LINK_URL: &str = "https://www.esri.com";
+
+/// What a screen reader calls the texts of the sources.
+const SOURCES_LABEL: &str = "Map sources";
+
+/// The space between the link and the texts of the sources, and the widest window that
+/// shows these texts whole (points).
+const LINK_GAP: f32 = 4.0;
+const SOURCES_WIDTH_MAX: f32 = 420.0;
+
+/// The source of the built-in map, and what is said when the program can not read it.
+const BUILT_IN_SOURCE: &str = "Made with Natural Earth";
+const UNREADABLE_TEXT: &str = "The built-in map cannot be read.";
+
 /// The longest scale bar (points), the gap of the texts to the edge of the view and the
 /// height of the end marks of the bar.
 const SCALE_BAR_POINTS_MAX: f64 = 160.0;
 const MARGIN: f32 = 10.0;
 const SCALE_MARK: f32 = 4.0;
+
+/// The space that keeps two texts of the map apart, one above the other (points).
+const TEXT_GAP: f32 = 2.0;
 
 /// The radius of the mark of a point of a track and of the newest point, and the width of
 /// the edge that sets a mark or a line off the map (points).
@@ -115,10 +158,9 @@ const SHAPES_MAX: usize = 1_500;
 const RING_BELOW_POINTS: f64 = 12.0;
 const RING_RADIUS: f32 = 9.0;
 
-/// **Go to tracks** makes the tracks take this part of the shorter side of the view, and
-/// no view is narrower than [`GO_TO_MIN_M`] (m; start values, `untested`).
+/// **Show all** makes the tracks take this part of the shorter side of the view
+/// (start value, `untested`); no view is narrower than [`GO_TO_MIN_M`].
 const GO_TO_FILL: f64 = 0.7;
-const GO_TO_MIN_M: f64 = 20.0;
 
 /// Tracks whose ball has a radius above this part of the radius of the Earth lie on both
 /// sides of it: the view then shows the whole Earth.
@@ -187,13 +229,52 @@ pub(crate) struct MapView {
     kept: Option<Kept>,
     /// The place where the metre grid is anchored: latitude and longitude (rad).
     anchor: Option<[f64; 2]>,
-    /// The drawing of each track, by the number of its origin.
-    drawn: [Option<KeptTrack>; 2],
+    /// The drawing of each shown track, by its origin.
+    drawn: BTreeMap<TrackOrigin, Option<KeptTrack>>,
     /// The view went to the tracks once, or the user moved it: it never moves by itself
     /// again.
     placed: bool,
+    /// The views to go back to.
+    moves: Moves,
     /// The track that a row of the list asked the view to go to.
     wanted: Option<TrackOrigin>,
+    /// What the view asks of the map service.
+    sheets: Sheets,
+    /// How often the shapes of the globe were made.
+    #[cfg(test)]
+    pub(crate) made: usize,
+}
+
+/// The ground under the tracks: what the user chose, the pictures and the look.
+pub(crate) struct GroundMap<'a> {
+    pub(crate) ground: Ground,
+    pub(crate) pictures: &'a mut Pictures,
+    /// The map looks dark.
+    pub(crate) dark: bool,
+}
+
+/// How the texts on the map are drawn.
+#[derive(Clone, Copy)]
+struct Ink {
+    colour: egui::Color32,
+    /// What lies behind a text over pictures.
+    plate: Option<egui::Color32>,
+}
+
+impl Ink {
+    fn new(dark: bool, over_pictures: bool) -> Ink {
+        let (visuals, plate) = if dark {
+            let plate = egui::Color32::from_black_alpha(PLATE_DARK_ALPHA);
+            (egui::Visuals::dark(), plate)
+        } else {
+            let plate = egui::Color32::from_white_alpha(PLATE_LIGHT_ALPHA);
+            (egui::Visuals::light(), plate)
+        };
+        Ink {
+            colour: visuals.text_color(),
+            plate: over_pictures.then_some(plate),
+        }
+    }
 }
 
 /// The tracks that the map draws.
@@ -201,6 +282,8 @@ pub(crate) struct MapView {
 pub(crate) struct Tracks<'a> {
     /// In the order of the list: the first one lies on top.
     pub(crate) shown: &'a [Shown<'a>],
+    /// The program holds a track, shown or not.
+    pub(crate) known: bool,
     /// A connection is open.
     pub(crate) connected: bool,
     /// The time of this frame.
@@ -212,28 +295,135 @@ struct Kept {
     camera: Camera,
     rect: egui::Rect,
     dark: bool,
+    pixels_per_point: f32,
+    ground: Ground,
+    pictures: ground::Shown,
+    globe: Globe,
+}
+
+/// The shapes of the globe.
+#[derive(Clone)]
+struct Globe {
     shapes: Vec<egui::Shape>,
+    /// The services whose pictures are among the shapes.
+    drawn: Vec<&'static Source>,
 }
 
 /// What the buttons ask for.
 #[derive(Default)]
 struct Buttons {
+    go_to_receiver: bool,
+    /// The button **Follow** was clicked.
+    follow: bool,
+    show_all: bool,
     whole_earth: bool,
+    back: bool,
     closer: bool,
     farther: bool,
-    tracks: bool,
+    /// The turn of an arrow key, in parts of the view, as a drag of the globe.
+    turn: egui::Vec2,
 }
 
-fn buttons(ui: &mut egui::Ui, has_tracks: bool) -> Buttons {
-    ui.horizontal(|ui| Buttons {
-        whole_earth: ui.button("Whole Earth").clicked(),
-        closer: ui.button("+").on_hover_text("Zoom in").clicked(),
-        farther: ui.button("-").on_hover_text("Zoom out").clicked(),
-        tracks: ui
-            .add_enabled(has_tracks, egui::Button::new("Go to tracks"))
-            .clicked(),
+/// Adds what the keys ask to `asked`. They hold while no widget takes the keyboard, no
+/// menu is open and no Ctrl, Cmd or Alt is held.
+fn keys(ui: &egui::Ui, asked: &mut Buttons) {
+    let ctx = ui.ctx();
+    if ctx.egui_wants_keyboard_input() || egui::Popup::is_any_open(ctx) {
+        return;
+    }
+    ui.input(|input| {
+        let held = input.modifiers;
+        if held.ctrl || held.command || held.alt {
+            return;
+        }
+        let pressed = |key| input.key_pressed(key);
+        asked.go_to_receiver |= pressed(egui::Key::F);
+        asked.show_all |= pressed(egui::Key::A);
+        asked.back |= pressed(egui::Key::Backspace);
+        asked.closer |= pressed(egui::Key::Plus) || pressed(egui::Key::Equals);
+        asked.farther |= pressed(egui::Key::Minus);
+        // The view looks further the way of the arrow: the globe moves against it.
+        for (key, turn) in [
+            (egui::Key::ArrowLeft, egui::vec2(TURN_PART, 0.0)),
+            (egui::Key::ArrowRight, egui::vec2(-TURN_PART, 0.0)),
+            (egui::Key::ArrowUp, egui::vec2(0.0, TURN_PART)),
+            (egui::Key::ArrowDown, egui::vec2(0.0, -TURN_PART)),
+        ] {
+            if pressed(key) {
+                asked.turn += turn;
+            }
+        }
+    });
+}
+
+/// What the buttons can do now.
+struct Offer {
+    /// A position of the receiver is shown.
+    receiver: bool,
+    /// The view follows the receiver.
+    follow: bool,
+    /// The program holds a track, shown or not.
+    known: bool,
+    /// A track is shown.
+    any: bool,
+    /// There is a view to go back to.
+    back: bool,
+}
+
+/// The row of buttons over the map. It wraps in a narrow window.
+fn buttons(ui: &mut egui::Ui, offer: &Offer) -> Buttons {
+    let plain = |ui: &mut egui::Ui, enabled: bool, text: &str, hover: &str| {
+        let response = ui.add_enabled(enabled, egui::Button::new(text));
+        response.on_hover_text(hover).clicked()
+    };
+    ui.horizontal_wrapped(|ui| {
+        let why = if offer.known {
+            "Switch on a position of the receiver."
+        } else {
+            "No position of the receiver."
+        };
+        let response = ui
+            .add_enabled(offer.receiver, egui::Button::new("Go to receiver"))
+            .on_disabled_hover_text(why);
+        let go_to_receiver = response.on_hover_text("Go to receiver (F)").clicked();
+        // A view that waits for a position can still be told to stop.
+        let can_follow = offer.receiver || offer.follow;
+        let button = egui::Button::selectable(offer.follow, "Follow");
+        let response = ui
+            .add_enabled(can_follow, button)
+            .on_disabled_hover_text(why);
+        let follow = response
+            .on_hover_text("Keeps the receiver in view while it moves.")
+            .clicked();
+        ui.separator();
+        let show_all = plain(ui, offer.any, "Show all", "Show all (A)");
+        let whole_earth = ui.button("Whole Earth").clicked();
+        let back = plain(ui, offer.back, "Back", "Back (Backspace)");
+        ui.separator();
+        Buttons {
+            turn: egui::Vec2::ZERO,
+            go_to_receiver,
+            follow,
+            show_all,
+            whole_earth,
+            back,
+            closer: plain(ui, true, "+", "Zoom in (+)"),
+            farther: plain(ui, true, "-", "Zoom out (-)"),
+        }
     })
     .inner
+}
+
+/// The position that **Go to receiver** looks at: the newest point of the receiver, else
+/// that of rtklib2.
+fn receiver_place(shown: &[Shown<'_>]) -> Option<(TrackOrigin, [f64; 3])> {
+    [TrackOrigin::Receiver, TrackOrigin::Rtklib2]
+        .into_iter()
+        .find_map(|origin| {
+            let shown = shown.iter().find(|s| s.track.origin() == origin)?;
+            let point = shown.track.points().next_back()?;
+            Some((origin, point.ground()))
+        })
 }
 
 impl MapView {
@@ -250,37 +440,108 @@ impl MapView {
         self.placed = true;
     }
 
+    /// True while the view follows the receiver.
+    #[cfg(all(test, debug_assertions))]
+    pub(crate) fn follows(&self) -> bool {
+        self.moves.follow
+    }
+
+    /// The marks of the track of `origin` as drawn in the last frame.
+    #[cfg(all(test, debug_assertions))]
+    pub(crate) fn marks_of(&self, origin: TrackOrigin) -> Vec<egui::Pos2> {
+        let kept = self.drawn.get(&origin).and_then(Option::as_ref);
+        kept.map_or_else(Vec::new, |kept| kept.marks().to_vec())
+    }
+
     /// Makes the next frame show the track of `origin`.
     pub(crate) fn go_to(&mut self, origin: TrackOrigin) {
         self.wanted = Some(origin);
     }
 
-    /// The camera after the moves that the program makes: once to the tracks, and to the
-    /// tracks or one track when the user asks.
-    fn move_to_tracks(
+    /// The camera after the moves that the program makes: once to the tracks, and then
+    /// the jumps that the user asks for.
+    fn moves_of_program(
         &mut self,
         mut camera: Camera,
         buttons: &Buttons,
         shown: &[Shown<'_>],
         size: egui::Vec2,
     ) -> Camera {
-        let first = !self.placed && !shown.is_empty();
-        if first || buttons.tracks {
+        // The first move to the tracks is no jump: there is no view to go back to.
+        if !self.placed && !shown.is_empty() {
             camera = camera_on(camera, shown, size).unwrap_or(camera);
             self.placed = true;
         }
+        // Another move of the user ends the follow.
+        if buttons.show_all || buttons.whole_earth || buttons.back || self.wanted.is_some() {
+            self.moves.follow = false;
+        }
+        if buttons.back
+            && let Some(before) = self.moves.back()
+        {
+            self.placed = true;
+            return before;
+        }
+        if buttons.show_all
+            && let Some(to) = camera_on(camera, shown, size)
+        {
+            camera = self.jump(camera, to);
+        }
+        if buttons.whole_earth {
+            camera = self.jump(camera, Camera::whole_earth(camera.lat, camera.lon, size));
+        }
+        if buttons.go_to_receiver
+            && let Some((_, place)) = receiver_place(shown)
+        {
+            camera = self.jump(camera, moves::focus(camera, place));
+        }
         if let Some(origin) = self.wanted.take()
             && let Some(one) = shown.iter().position(|s| s.track.origin() == origin)
+            && let Some(to) = camera_on(camera, &shown[one..=one], size)
         {
-            camera = camera_on(camera, &shown[one..=one], size).unwrap_or(camera);
-            self.placed = true;
+            camera = self.jump(camera, to);
         }
         camera
     }
 
+    /// Keeps the camera `from` for **Back** and gives `to`.
+    fn jump(&mut self, from: Camera, to: Camera) -> Camera {
+        if to != from {
+            self.moves.jump(from);
+        }
+        self.placed = true;
+        to
+    }
+
+    /// Another view is open: nothing more is asked of the map service.
+    pub(crate) fn leave(&mut self, pictures: &mut Pictures) {
+        self.sheets.leave(pictures);
+    }
+
+    /// How often the lists of the tiles were made.
+    #[cfg(all(test, debug_assertions))]
+    pub(crate) fn listings(&self) -> usize {
+        self.sheets.listings
+    }
+
     /// Draws the view in the rest of `ui` and does what the user asks for.
-    pub(crate) fn show(&mut self, ui: &mut egui::Ui, tracks: Tracks<'_>) {
-        let buttons = buttons(ui, !tracks.shown.is_empty());
+    pub(crate) fn show(&mut self, ui: &mut egui::Ui, tracks: Tracks<'_>, map: GroundMap<'_>) {
+        let offer = Offer {
+            receiver: receiver_place(tracks.shown).is_some(),
+            follow: self.moves.follow,
+            known: tracks.known,
+            any: !tracks.shown.is_empty(),
+            back: self.moves.can_go_back(),
+        };
+        let mut buttons = buttons(ui, &offer);
+        keys(ui, &mut buttons);
+        // A key does nothing while its button is off.
+        buttons.show_all &= offer.any;
+        buttons.back &= offer.back;
+        if buttons.follow {
+            self.moves.follow = !self.moves.follow;
+            buttons.go_to_receiver |= self.moves.follow;
+        }
         let size = ui.available_size();
         if size.x < 1.0 || size.y < 1.0 {
             return;
@@ -291,52 +552,119 @@ impl MapView {
             let (lat, lon) = FIRST_TARGET_DEG;
             Camera::whole_earth(lat.to_radians(), lon.to_radians(), rect.size())
         });
-        camera = self.move_to_tracks(camera, &buttons, tracks.shown, rect.size());
+        camera = self.moves_of_program(camera, &buttons, tracks.shown, rect.size());
         let before = camera;
-        if buttons.whole_earth {
-            camera = Camera::whole_earth(camera.lat, camera.lon, rect.size());
+        self.drag(ui, &response, &mut camera);
+        // While the view follows the receiver, a zoom goes around it.
+        let followed = receiver_place(tracks.shown).filter(|_| self.moves.follow);
+        let around = followed
+            .and_then(|(_, place)| seen_at(&Projection::new(camera, rect), place))
+            .filter(|&pos| rect.contains(pos));
+        if buttons.turn != egui::Vec2::ZERO {
+            self.moves.follow = false;
+            camera.turn_by(buttons.turn * rect.size(), rect);
+        }
+        if response.double_clicked()
+            && let Some(pos) = response.interact_pointer_pos()
+        {
+            camera = self.double_click(camera, rect, pos, tracks.shown, around);
         }
         if buttons.closer {
-            camera.zoom(1.0 / BUTTON_FACTOR, rect.center(), rect);
+            camera.zoom(1.0 / BUTTON_FACTOR, around.unwrap_or(rect.center()), rect);
         }
         if buttons.farther {
-            camera.zoom(BUTTON_FACTOR, rect.center(), rect);
+            camera.zoom(BUTTON_FACTOR, around.unwrap_or(rect.center()), rect);
         }
-        self.drag(ui, &response, &mut camera);
-        wheel(ui, &response, &mut camera);
+        wheel(ui, &response, &mut camera, around);
         // What the user does with the view holds from now on.
-        self.placed |= camera != before || buttons.whole_earth || buttons.closer || buttons.farther;
+        self.placed |= camera != before || buttons.closer || buttons.farther;
+        if let Some((_, place)) = followed.filter(|_| self.moves.follow)
+            && let Some(to) = moves::follow(camera, place, rect)
+        {
+            camera = to;
+        }
         self.camera = Some(camera);
         let projection = Projection::new(camera, rect);
-        let dark = ui.visuals().dark_mode;
-        painter.extend(self.globe(camera, &projection, dark));
-        let ring = self.draw_tracks(&painter, camera, &projection, tracks);
-        let text = ui.visuals().text_color();
-        cities(&painter, &projection, ring, text);
-        scale_bar(&painter, &projection, text);
-        texts(&painter, &projection, text);
-        pointer_place(&painter, &response, &projection, text);
+        let GroundMap {
+            ground,
+            pictures,
+            dark,
+        } = map;
+        let pixels_per_point = ui.ctx().pixels_per_point();
+        let (shown, after) = self.sheets.frame(
+            camera,
+            &projection,
+            ground,
+            pictures,
+            pixels_per_point,
+            tracks.now,
+        );
+        repaint_after(ui, after);
+        let cover = shown.cover();
+        let globe = self.globe(Kept {
+            camera,
+            rect,
+            dark,
+            pixels_per_point,
+            ground,
+            pictures: shown,
+            globe: Globe {
+                shapes: Vec::new(),
+                drawn: Vec::new(),
+            },
+        });
+        painter.extend(globe.shapes);
+        let over_pictures = !globe.drawn.is_empty();
+        let ink = Ink::new(dark, over_pictures);
+        let ring = self.draw_tracks(&painter, camera, &projection, tracks, dark, ink);
+        if !over_pictures {
+            cities(&painter, &projection, ring, ink.colour);
+        }
+        let note = grid_note(&projection, cover);
+        let scale = scale_bar(&painter, &projection, note, ink);
+        let (state, after) = self
+            .sheets
+            .state_text(ground, pictures, tracks.now, over_pictures);
+        repaint_after(ui, after);
+        top_texts(&painter, &projection, state, Ink::new(dark, true), ink);
+        let above = if over_pictures {
+            let top = attribution(ui, &painter, &projection, &globe.drawn, scale, ink);
+            top - TEXT_GAP - PLATE_MARGIN
+        } else {
+            built_in_source(&painter, &projection, ink);
+            projection.rect().bottom() - MARGIN - LINE_HEIGHT - TEXT_GAP
+        };
+        pointer_place(&painter, &response, &projection, above, ink);
     }
 
-    /// The shapes of the globe: made again only when the camera, the rectangle or the
-    /// theme changed.
-    fn globe(&mut self, camera: Camera, projection: &Projection, dark: bool) -> Vec<egui::Shape> {
-        let rect = projection.rect();
-        let kept = self.kept.take();
-        let kept = kept.filter(|k| (k.camera, k.rect, k.dark) == (camera, rect, dark));
-        let kept = kept.unwrap_or_else(|| {
+    /// The shapes of the globe: made again only when something of `wanted` changed.
+    fn globe(&mut self, mut wanted: Kept) -> Globe {
+        let same = |kept: &Kept| {
+            (kept.camera, kept.rect, kept.dark, kept.ground)
+                == (wanted.camera, wanted.rect, wanted.dark, wanted.ground)
+                && kept.pixels_per_point == wanted.pixels_per_point
+                && kept.pictures == wanted.pictures
+        };
+        let kept = self.kept.take().filter(same).unwrap_or_else(|| {
+            let camera = wanted.camera;
             let anchor = anchor_for(self.anchor, camera.lat, camera.lon);
             self.anchor = Some(anchor);
-            Kept {
-                camera,
-                rect,
-                dark,
-                shapes: globe_shapes(projection, Palette::of(dark), anchor),
+            #[cfg(test)]
+            {
+                self.made += 1;
             }
+            let projection = Projection::new(camera, wanted.rect);
+            wanted.globe = globe_shapes(
+                &projection,
+                Palette::of(wanted.dark),
+                anchor,
+                &wanted.pictures,
+            );
+            wanted
         });
-        let shapes = kept.shapes.clone();
+        let globe = kept.globe.clone();
         self.kept = Some(kept);
-        shapes
+        globe
     }
 
     /// Draws the shown tracks: the last one of the list first, then the newest points
@@ -347,14 +675,13 @@ impl MapView {
         camera: Camera,
         projection: &Projection,
         tracks: Tracks<'_>,
+        dark: bool,
+        ink: Ink,
     ) -> Option<egui::Rect> {
         let visible = tracks.shown;
-        for origin in [TrackOrigin::Receiver, TrackOrigin::Rtklib2] {
-            if visible.iter().all(|s| s.track.origin() != origin) {
-                self.drawn[origin as usize] = None;
-            }
-        }
-        let edge = if painter.ctx().global_style().visuals.dark_mode {
+        self.drawn
+            .retain(|origin, _| visible.iter().any(|s| s.track.origin() == *origin));
+        let edge = if dark {
             egui::Color32::from_rgb(11, 13, 16)
         } else {
             egui::Color32::WHITE
@@ -362,7 +689,7 @@ impl MapView {
         let limits = Limits::shared(visible.len());
         let shapes_max = SHAPES_MAX / visible.len().max(1);
         for shown in visible.iter().rev() {
-            let slot = &mut self.drawn[shown.track.origin() as usize];
+            let slot = self.drawn.entry(shown.track.origin()).or_default();
             let thinned = KeptTrack::update(slot, camera, projection, shown.track, limits);
             track_lines(painter, thinned, shown.color, edge);
             track_marks(painter, thinned, shown, edge, shapes_max);
@@ -370,7 +697,42 @@ impl MapView {
         for shown in visible.iter().rev() {
             newest_point(painter, projection, shown, tracks, edge);
         }
-        ring(painter, projection, visible)
+        ring(painter, projection, visible, ink)
+    }
+
+    /// The camera after a double click at `pos`: to the newest mark of a track near
+    /// there, else closer, around the followed place `around` or the pointer. Beside the
+    /// globe nothing moves.
+    fn double_click(
+        &mut self,
+        mut camera: Camera,
+        rect: egui::Rect,
+        pos: egui::Pos2,
+        shown: &[Shown<'_>],
+        around: Option<egui::Pos2>,
+    ) -> Camera {
+        let projection = Projection::new(camera, rect);
+        let mark = shown
+            .iter()
+            .filter_map(|one| {
+                // A track of a file has no mark of a newest point.
+                one.track.newest_at()?;
+                let ground = one.track.points().next_back()?.ground();
+                let at = seen_at(&projection, ground).filter(|&at| rect.contains(at))?;
+                let away = at.distance(pos);
+                (away <= MARK_REACH_POINTS).then_some((away, one.track.origin(), ground))
+            })
+            // Of two marks as near, the first of the list, which lies on top.
+            .min_by(|a, b| a.0.total_cmp(&b.0));
+        if let Some((_, origin, ground)) = mark {
+            let followed = receiver_place(shown).map(|(origin, _)| origin);
+            self.moves.follow &= followed == Some(origin);
+            camera = self.jump(camera, moves::focus(camera, ground));
+        } else if projection.ground_at(pos).is_some() {
+            camera.zoom(1.0 / BUTTON_FACTOR, around.unwrap_or(pos), rect);
+            self.placed = true;
+        }
+        camera
     }
 
     /// Turns the globe while the pointer drags it: the ground point of the press stays
@@ -378,6 +740,7 @@ impl MapView {
     fn drag(&mut self, ui: &egui::Ui, response: &egui::Response, camera: &mut Camera) {
         let rect = response.rect;
         if response.drag_started_by(egui::PointerButton::Primary) {
+            self.moves.follow = false;
             let press = ui.input(|i| i.pointer.press_origin());
             self.grab = press
                 .filter(|_| camera.width_m <= FREE_TURN_WIDTH_M)
@@ -396,15 +759,21 @@ impl MapView {
     }
 }
 
-/// Zooms at the pointer by the wheel or a pinch, when the pointer is over the view.
-fn wheel(ui: &egui::Ui, response: &egui::Response, camera: &mut Camera) {
+/// Zooms by the wheel or a pinch, when the pointer is over the view: around the pointer,
+/// or around the place `around` when there is one.
+fn wheel(
+    ui: &egui::Ui,
+    response: &egui::Response,
+    camera: &mut Camera,
+    around: Option<egui::Pos2>,
+) {
     let Some(pos) = response.hover_pos() else {
         return;
     };
     let (scroll, pinch) = ui.input(|i| (i.smooth_scroll_delta().y, i.zoom_delta()));
     let factor = 2f64.powf(-f64::from(scroll) / WHEEL_DOUBLING_POINTS) / f64::from(pinch);
     if factor != 1.0 {
-        camera.zoom(factor, pos, response.rect);
+        camera.zoom(factor, around.unwrap_or(pos), response.rect);
     }
 }
 
@@ -478,7 +847,8 @@ fn newest_point(
     tracks: Tracks<'_>,
     edge: egui::Color32,
 ) {
-    let Some(point) = shown.track.points().next_back() else {
+    let (Some(at), Some(point)) = (shown.track.newest_at(), shown.track.points().next_back())
+    else {
         return;
     };
     let ground = point.ground();
@@ -492,7 +862,7 @@ fn newest_point(
     else {
         return;
     };
-    let stale = !tracks.connected || is_stale(shown.track.newest_at(), tracks.now, STALE_LIMIT);
+    let stale = !tracks.connected || is_stale(at, tracks.now, STALE_LIMIT);
     let color = if stale { STALE_COLOR } else { shown.color };
     edged_mark(painter, pos, NEWEST_MARK_RADIUS, shown, color, edge);
 }
@@ -539,6 +909,7 @@ fn ring(
     painter: &egui::Painter,
     projection: &Projection,
     shown: &[Shown<'_>],
+    ink: Ink,
 ) -> Option<egui::Rect> {
     let ball = ball_around(shown)?;
     if 2.0 * ball.radius_m / projection.metres_per_point() >= RING_BELOW_POINTS {
@@ -552,8 +923,7 @@ fn ring(
     let pos = projection
         .to_screen(middle)
         .filter(|&pos| rect.contains(pos))?;
-    let colour = painter.ctx().global_style().visuals.text_color();
-    painter.circle_stroke(pos, RING_RADIUS, egui::Stroke::new(LINE_WIDTH, colour));
+    painter.circle_stroke(pos, RING_RADIUS, egui::Stroke::new(LINE_WIDTH, ink.colour));
     let names: Vec<&str> = shown.iter().map(|s| s.name).collect();
     let beside = pos + egui::vec2(RING_RADIUS + CITY_TEXT_GAP, 0.0);
     let names = label(
@@ -561,7 +931,7 @@ fn ring(
         beside,
         egui::Align2::LEFT_CENTER,
         names.join("\n"),
-        colour,
+        ink,
     );
     let around = egui::Rect::from_center_size(pos, egui::Vec2::splat(2.0 * RING_RADIUS));
     Some(around.union(names))
@@ -573,9 +943,17 @@ fn world_alpha(width_m: f64) -> f32 {
     part.clamp(0.0, 1.0) as f32
 }
 
-/// The layers of the globe, from the space behind it to the metre grid.
-fn globe_shapes(projection: &Projection, palette: Palette, anchor: [f64; 2]) -> Vec<egui::Shape> {
+/// The layers of the globe, from the space behind it to the metre grid. Pictures that
+/// cover the view in full colour take the place of the land, lakes, rivers and coasts
+/// under them.
+fn globe_shapes(
+    projection: &Projection,
+    palette: Palette,
+    anchor: [f64; 2],
+    pictures: &ground::Shown,
+) -> Globe {
     let alpha = world_alpha(projection.width_m());
+    let cover = pictures.cover();
     let mut shapes = Vec::new();
     space(&mut shapes, projection, palette, alpha);
     if alpha > 0.0
@@ -591,17 +969,51 @@ fn globe_shapes(projection: &Projection, palette: Palette, anchor: [f64; 2]) -> 
             fade(palette.sea_middle),
             fade(palette.sea_edge),
         );
-        area(&mut shapes, projection, &world.land, fade(palette.land));
-        area(&mut shapes, projection, &world.lakes, fade(palette.lake));
-        rivers(&mut shapes, projection, world, fade(palette.river));
-        coasts(&mut shapes, projection, world, fade(palette.coast));
+        if cover.is_none_or(|(strength, _)| strength < 1.0) {
+            area(&mut shapes, projection, &world.land, fade(palette.land));
+            area(&mut shapes, projection, &world.lakes, fade(palette.lake));
+            rivers(&mut shapes, projection, world, fade(palette.river));
+            coasts(&mut shapes, projection, world, fade(palette.coast));
+        }
     }
+    let drawn = picture_shapes(&mut shapes, projection, pictures);
     net(&mut shapes, projection, palette.net);
-    if alpha < 1.0 {
-        let colour = palette.grid.gamma_multiply(1.0 - alpha);
+    // The grid comes in as the base that covers the view fades out, and only where the
+    // built-in map goes.
+    let grid = (1.0 - alpha) * cover.map_or(1.0, |(strength, _)| 1.0 - strength);
+    if grid > 0.0 {
+        let colour = palette.grid.gamma_multiply(grid);
         metre_grid(&mut shapes, projection, anchor, colour);
     }
-    shapes
+    Globe { shapes, drawn }
+}
+
+/// The pictures of the tiles, each layer over the one before and with its own colour.
+/// Returns the services whose pictures are among the shapes.
+fn picture_shapes(
+    shapes: &mut Vec<egui::Shape>,
+    projection: &Projection,
+    pictures: &ground::Shown,
+) -> Vec<&'static Source> {
+    let mut drawn = Vec::new();
+    for sheet in &pictures.layers {
+        // The cast keeps a part of 1 within a byte.
+        let alpha = (sheet.strength * 255.0).round() as u8;
+        if alpha == 0 {
+            continue;
+        }
+        let before = shapes.len();
+        for &(tile, picture, texture) in &sheet.found {
+            let mesh = tiles::mesh(projection, tile, picture, texture, alpha);
+            if !mesh.indices.is_empty() {
+                shapes.push(egui::Shape::mesh(mesh));
+            }
+        }
+        if shapes.len() > before {
+            drawn.push(sheet.source);
+        }
+    }
+    drawn
 }
 
 /// The space behind the globe, and near the ground the colour of the ground.
@@ -738,30 +1150,29 @@ fn area(
         };
         for triangle in &block.triangles {
             let corners = triangle.map(|i| i as usize);
-            let seen = corners.map(|i| horizon[i] > 0.0);
-            let mut ring = [0; 4];
-            let mut len = 0;
-            for k in 0..3 {
-                let (a, b) = (corners[k], corners[(k + 1) % 3]);
-                if seen[k] {
-                    vertex[a] = vertex[a].or_else(|| add(&mut mesh, block.places[a]));
-                    if let Some(index) = vertex[a] {
-                        ring[len] = index;
-                        len += 1;
-                    }
-                }
-                if seen[k] != seen[(k + 1) % 3] {
-                    let t = horizon[a] / (horizon[a] - horizon[b]);
-                    let (p, q) = (block.places[a], block.places[b]);
-                    let cut = std::array::from_fn(|n| p[n] + (q[n] - p[n]) * t);
-                    if let Some(index) = add(&mut mesh, cut) {
-                        ring[len] = index;
-                        len += 1;
-                    }
+            let (ring, len) = tiles::cut(
+                corners.map(|i| block.places[i]),
+                corners.map(|i| horizon[i]),
+            );
+            let mut made = [0; 4];
+            let mut count = 0;
+            for corner in &ring[..len] {
+                // A corner of the triangle makes one vertex for all its triangles.
+                let kept = corner.from == corner.to;
+                let index = if kept {
+                    let at = corners[corner.from];
+                    vertex[at] = vertex[at].or_else(|| add(&mut mesh, corner.place));
+                    vertex[at]
+                } else {
+                    add(&mut mesh, corner.place)
+                };
+                if let Some(index) = index {
+                    made[count] = index;
+                    count += 1;
                 }
             }
-            for k in 2..len {
-                mesh.add_triangle(ring[0], ring[k - 1], ring[k]);
+            for k in 2..count {
+                mesh.add_triangle(made[0], made[k - 1], made[k]);
             }
         }
     }
@@ -1072,47 +1483,206 @@ fn round_text(m: f64) -> String {
     }
 }
 
-/// Draws `text` with its `anchor` point at `pos`.
+/// The plate behind a text that takes `at`, when the ink has one. Returns the space
+/// that text and plate take.
+fn plate(painter: &egui::Painter, at: egui::Rect, ink: Ink) -> egui::Rect {
+    let Some(fill) = ink.plate else {
+        return at;
+    };
+    let around = at.expand(PLATE_MARGIN);
+    painter.rect_filled(around, PLATE_CORNER, fill);
+    around
+}
+
+fn layout(painter: &egui::Painter, text: impl ToString, ink: Ink) -> Arc<egui::Galley> {
+    let font = egui::FontId::proportional(TEXT_SIZE);
+    painter.layout_no_wrap(text.to_string(), font, ink.colour)
+}
+
+/// Draws `text` with its `anchor` point at `pos`, with its plate. Returns the space that
+/// they take.
 fn label(
     painter: &egui::Painter,
     pos: egui::Pos2,
     anchor: egui::Align2,
     text: impl ToString,
-    colour: egui::Color32,
+    ink: Ink,
 ) -> egui::Rect {
-    let font = egui::FontId::proportional(TEXT_SIZE);
-    painter.text(pos, anchor, text, font, colour)
+    let galley = layout(painter, text, ink);
+    let at = anchor.anchor_size(pos, galley.size());
+    let around = plate(painter, at, ink);
+    painter.galley(at.min, galley, ink.colour);
+    around
 }
 
-/// The scale bar at the bottom left, true in the middle of the view. While the grid is
-/// drawn, its step stands beside the bar.
-fn scale_bar(painter: &egui::Painter, projection: &Projection, colour: egui::Color32) {
+/// What is said beside the scale bar while the grid is drawn. `cover` is what
+/// [`ground::Shown::cover`] gives.
+fn grid_note(projection: &Projection, cover: Option<(f32, Closer)>) -> Option<String> {
+    let alpha = world_alpha(projection.width_m());
+    let why = match cover {
+        Some((strength, _)) if strength >= 1.0 => return None,
+        Some((_, Closer::Absent)) if alpha < 1.0 => " No closer picture here.",
+        _ if alpha >= 1.0 => return None,
+        _ if alpha > 0.0 => "",
+        _ => " The built-in map has no detail here.",
+    };
+    let step = round_text(grid_step(projection.metres_per_point()));
+    Some(format!("Grid {step}.{why}"))
+}
+
+/// The right ends of the texts of the scale bar: of the length above the bar, and of all.
+#[derive(Clone, Copy)]
+struct ScaleEnds {
+    length: f32,
+    all: f32,
+}
+
+/// The scale bar at the bottom left, true in the middle of the view, with `note` beside
+/// it.
+fn scale_bar(
+    painter: &egui::Painter,
+    projection: &Projection,
+    note: Option<String>,
+    ink: Ink,
+) -> ScaleEnds {
     let mpp = projection.metres_per_point();
     let length = scale_length(mpp);
     let rect = projection.rect();
     let start = rect.left_bottom() + egui::vec2(MARGIN, -MARGIN);
     let end = start + egui::vec2((length / mpp) as f32, 0.0);
-    let stroke = egui::Stroke::new(LINE_WIDTH, colour);
+    let stroke = egui::Stroke::new(LINE_WIDTH, ink.colour);
     painter.line_segment([start, end], stroke);
     for x in [start, end] {
         painter.line_segment([x, x - egui::vec2(0.0, SCALE_MARK)], stroke);
     }
     let above = start - egui::vec2(0.0, SCALE_MARK);
-    label(
+    let length = label(
         painter,
         above,
         egui::Align2::LEFT_BOTTOM,
         round_text(length),
-        colour,
-    );
-    let alpha = world_alpha(projection.width_m());
-    if alpha < 1.0 {
-        let mut note = format!("Grid {}.", round_text(grid_step(mpp)));
-        if alpha <= 0.0 {
-            note.push_str(" The built-in map has no detail here.");
-        }
+        ink,
+    )
+    .right()
+    .max(end.x);
+    let note = note.map(|note| {
         let beside = end + egui::vec2(MARGIN, 0.0);
-        label(painter, beside, egui::Align2::LEFT_BOTTOM, note, colour);
+        label(painter, beside, egui::Align2::LEFT_BOTTOM, note, ink).right()
+    });
+    ScaleEnds {
+        length,
+        all: note.map_or(length, |note| note.max(length)),
+    }
+}
+
+/// The line at the top about the pictures of the map service, and the message of a
+/// built-in map that can not be read.
+fn top_texts(
+    painter: &egui::Painter,
+    projection: &Projection,
+    state: Option<String>,
+    state_ink: Ink,
+    ink: Ink,
+) {
+    let mut top = projection.rect().center_top() + egui::vec2(0.0, MARGIN);
+    if let Some(state) = state {
+        label(painter, top, egui::Align2::CENTER_TOP, state, state_ink);
+        top.y += LINE_HEIGHT + 2.0 * PLATE_MARGIN + TEXT_GAP;
+    }
+    if world::built_in().is_err() {
+        label(painter, top, egui::Align2::CENTER_TOP, UNREADABLE_TEXT, ink);
+    }
+}
+
+/// The source of the built-in map at the bottom right, while it shows.
+fn built_in_source(painter: &egui::Painter, projection: &Projection, ink: Ink) {
+    if world::built_in().is_ok() && world_alpha(projection.width_m()) > 0.0 {
+        let corner = projection.rect().right_bottom() - egui::vec2(MARGIN, MARGIN);
+        label(
+            painter,
+            corner,
+            egui::Align2::RIGHT_BOTTOM,
+            BUILT_IN_SOURCE,
+            ink,
+        );
+    }
+}
+
+/// The link and the texts of the services at the bottom right, on the line of the scale
+/// bar, or one line above it when the link does not fit there. The texts are cut where
+/// the room ends; a click on them shows them whole. Returns the top of the line.
+fn attribution(
+    ui: &mut egui::Ui,
+    painter: &egui::Painter,
+    projection: &Projection,
+    drawn: &[&'static Source],
+    scale: ScaleEnds,
+    ink: Ink,
+) -> f32 {
+    let rect = projection.rect();
+    let link = layout(painter, LINK_TEXT, ink);
+    let mut corner = rect.right_bottom() - egui::vec2(MARGIN, MARGIN);
+    let mut free = corner.x - MARGIN - scale.all;
+    if free < link.size().x {
+        corner.y -= LINE_HEIGHT + 2.0 * PLATE_MARGIN + TEXT_GAP;
+        free = corner.x - MARGIN - scale.length;
+    }
+    let texts: Vec<&str> = drawn.iter().map(|source| source.attribution).collect();
+    let font = egui::FontId::proportional(TEXT_SIZE);
+    let text = format!("| {}", texts.join(" | "));
+    let mut job = egui::text::LayoutJob::simple_singleline(text, font, ink.colour);
+    let room = (free - link.size().x - LINK_GAP).max(0.0);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(room);
+    let texts = painter.layout_job(job);
+    let texts_at = egui::Align2::RIGHT_BOTTOM.anchor_size(corner, texts.size());
+    let link_corner = egui::pos2(texts_at.left() - LINK_GAP, corner.y);
+    let link_at = egui::Align2::RIGHT_BOTTOM.anchor_size(link_corner, link.size());
+    let around = plate(painter, link_at.union(texts_at), ink);
+    painter.galley(link_at.min, link, ink.colour);
+    painter.galley(texts_at.min, texts, ink.colour);
+    link_part(ui, painter, link_at, ink);
+    sources_part(ui, texts_at, drawn);
+    around.top()
+}
+
+/// Makes the words of the link at `at` open the page of the service.
+fn link_part(ui: &mut egui::Ui, painter: &egui::Painter, at: egui::Rect, ink: Ink) {
+    let link = ui.interact(at, ui.scope_id().with("map_link"), egui::Sense::click());
+    link.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, true, LINK_TEXT));
+    if link.hovered() || link.has_focus() {
+        let under = egui::Stroke::new(LINE_WIDTH, ink.colour);
+        painter.line_segment([at.left_bottom(), at.right_bottom()], under);
+    }
+    if link
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .clicked()
+    {
+        ui.ctx().open_url(egui::OpenUrl::new_tab(LINK_URL));
+    }
+}
+
+/// Makes a click on the texts at `at` show them whole.
+fn sources_part(ui: &mut egui::Ui, at: egui::Rect, drawn: &[&'static Source]) {
+    let part = ui.interact(at, ui.scope_id().with("map_sources"), egui::Sense::click());
+    part.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, SOURCES_LABEL));
+    let part = part.on_hover_cursor(egui::CursorIcon::PointingHand);
+    egui::Popup::from_toggle_button_response(&part)
+        .align(egui::RectAlign::TOP_END)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .show(|ui| {
+            // The frame of the window takes its margins from the widest width.
+            let margins = egui::Frame::popup(ui.style()).total_margin().sum().x;
+            ui.set_max_width(SOURCES_WIDTH_MAX - margins);
+            for source in drawn {
+                ui.strong(source.name);
+                ui.add(egui::Label::new(source.attribution).wrap());
+            }
+        });
+}
+
+fn repaint_after(ui: &egui::Ui, after: Option<Duration>) {
+    if let Some(after) = after {
+        ui.ctx().request_repaint_after(after);
     }
 }
 
@@ -1128,13 +1698,14 @@ fn place_decimals(metres_per_point: f64) -> usize {
     decimals.clamp(0.0, PLACE_DECIMALS_MAX) as usize
 }
 
-/// The place under the pointer, at the bottom right one line above the source of the map.
-/// Beside the globe there is none.
+/// The place under the pointer, at the bottom right above the source of the map, its
+/// text ending at `bottom`. Beside the globe there is none.
 fn pointer_place(
     painter: &egui::Painter,
     response: &egui::Response,
     projection: &Projection,
-    colour: egui::Color32,
+    bottom: f32,
+    ink: Ink,
 ) {
     let Some(place) = response
         .hover_pos()
@@ -1147,25 +1718,8 @@ fn pointer_place(
         place.longitude_rad().to_degrees(),
         place_decimals(projection.metres_per_point()),
     );
-    // Two points more than the text of a line keep the two boxes apart.
-    let line = TEXT_SIZE * 1.25 + 2.0;
-    let corner = projection.rect().right_bottom() - egui::vec2(MARGIN, MARGIN + line);
-    label(painter, corner, egui::Align2::RIGHT_BOTTOM, text, colour);
-}
-
-/// The source of the map at the bottom right, and the message of a map that can not be
-/// read.
-fn texts(painter: &egui::Painter, projection: &Projection, colour: egui::Color32) {
-    let rect = projection.rect();
-    if world::built_in().is_err() {
-        let top = rect.center_top() + egui::vec2(0.0, MARGIN);
-        let text = "The built-in map cannot be read.";
-        label(painter, top, egui::Align2::CENTER_TOP, text, colour);
-    } else if world_alpha(projection.width_m()) > 0.0 {
-        let corner = rect.right_bottom() - egui::vec2(MARGIN, MARGIN);
-        let text = "Made with Natural Earth";
-        label(painter, corner, egui::Align2::RIGHT_BOTTOM, text, colour);
-    }
+    let corner = egui::pos2(projection.rect().right() - MARGIN, bottom);
+    label(painter, corner, egui::Align2::RIGHT_BOTTOM, text, ink);
 }
 
 #[cfg(test)]
@@ -1320,7 +1874,7 @@ mod tests {
         assert!((end - 282.55).abs() < 0.2, "{end}");
     }
 
-    /// The camera that **Go to tracks** gives for receiver points at these places
+    /// The camera that **Show all** gives for receiver points at these places
     /// (latitude and longitude in degrees) in a view of 1000 x 620 points.
     fn camera_for(places: &[(f64, f64)]) -> Camera {
         let mut store = TrackStore::default();
@@ -1328,7 +1882,8 @@ mod tests {
             let point = TrackPoint::new(None, ground(lat, lon), SolutionKind::Single);
             store.push(TrackOrigin::Receiver, point, Instant::now());
         }
-        let shown = LayerList::default().shown(&store, true);
+        let files = crate::open::Files::default();
+        let shown = LayerList::default().shown(&store, &files, true, true);
         let size = egui::vec2(1000.0, 620.0);
         let start = Camera {
             lat: 0.4,

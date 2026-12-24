@@ -138,6 +138,12 @@ impl Kept {
         &kept.thinned
     }
 
+    /// The marks of the last call.
+    #[cfg(all(test, debug_assertions))]
+    pub(crate) fn marks(&self) -> &[Pos2] {
+        &self.thinned.marks
+    }
+
     /// The points that the last call put on the screen.
     #[cfg(test)]
     pub(crate) fn projected(&self) -> usize {

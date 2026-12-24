@@ -1,8 +1,9 @@
-//! The tracks of a connection: every position of the receiver and of rtklib2, kept in
-//! blocks. It has no drawing code. A position is drawn only: it goes into no status text,
-//! log or file name.
+//! Tracks: every position of the receiver and of rtklib2 of a connection, and the
+//! points of each open solution file, kept in blocks. It has no drawing code. A position
+//! is drawn only: it goes into no status text, log or file name.
 
 use std::collections::VecDeque;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
@@ -22,13 +23,15 @@ pub(crate) const BLOCK_POINTS: usize = 256;
 /// second.
 pub(crate) const LIVE_POINTS_MAX: usize = 1_000_000;
 
-/// Where the points of a track come from, in the order of the list.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+/// Where the points of a track come from. The list shows the receiver first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum TrackOrigin {
     /// The position that the receiver sends.
     Receiver,
     /// The position that rtklib2 computes.
     Rtklib2,
+    /// The solution file with this number. The track is not in a [`TrackStore`].
+    File(u64),
 }
 
 /// The kind of the solution of a point, in the order of the lists.
@@ -82,6 +85,7 @@ pub(crate) struct TrackPoint {
     ecef: [f64; 3],
     ground: [f64; 3],
     kind: SolutionKind,
+    base: bool,
 }
 
 impl TrackPoint {
@@ -94,7 +98,23 @@ impl TrackPoint {
             ecef,
             ground: geodetic_to_ecef(&flat).into_array(),
             kind,
+            base: false,
         }
+    }
+
+    /// The point as one that the receiver holds as a base, when `base` is true.
+    pub(crate) fn with_base(mut self, base: bool) -> TrackPoint {
+        self.base = base;
+        self
+    }
+
+    /// True for a point that the receiver holds as a base and does not measure. A
+    /// receiver in time mode is a stationary base station in a fixed position and
+    /// estimates only the time (integration manual of the ZED-F9P, UBX-18010802 R12,
+    /// 3.1.5.5), and its NAV-PVT then has `fixType` 5, "time only fix" (UBX-22008968
+    /// R01, 3.15.13).
+    pub(crate) fn is_base(&self) -> bool {
+        self.base
     }
 
     /// Time in GPST; `None` when the source gave no valid date.
@@ -116,7 +136,7 @@ impl TrackPoint {
 }
 
 /// The points of one block, and the box of their ground points.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct Block {
     points: Vec<TrackPoint>,
     low: [f64; 3],
@@ -193,7 +213,8 @@ fn receiver_time(pvt: &NavPvt) -> Option<Time> {
 /// The point of a position of the receiver. `position` is the one of NAV-HPPOSLLH of the
 /// same epoch as `pvt`.
 pub(crate) fn receiver_point(pvt: &NavPvt, position: GeoPoint) -> TrackPoint {
-    TrackPoint::new(receiver_time(pvt), position.ecef(), receiver_kind(pvt))
+    let point = TrackPoint::new(receiver_time(pvt), position.ecef(), receiver_kind(pvt));
+    point.with_base(pvt.fix_type == FixType::TimeOnly)
 }
 
 /// The points of the solutions of an update, up to the first stop of the calculation.
@@ -251,7 +272,7 @@ impl Gaps {
 }
 
 /// Points in blocks, oldest first: of a track that grows, or of a file.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct Points {
     blocks: VecDeque<Block>,
     len: usize,
@@ -303,15 +324,17 @@ impl Points {
     }
 }
 
-/// The points of one origin, oldest first.
+/// The points of one origin, oldest first. A live track grows; a track of a file does
+/// not.
 #[derive(Debug)]
 pub(crate) struct Track {
     origin: TrackOrigin,
     id: u64,
-    points: Points,
+    points: Arc<Points>,
     revision: u64,
     dropped: u64,
-    newest_at: Instant,
+    /// `None` for a track of a file.
+    newest_at: Option<Instant>,
 }
 
 impl Track {
@@ -319,21 +342,36 @@ impl Track {
         Track {
             origin,
             id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
-            points: Points::default(),
+            points: Arc::default(),
             revision: 0,
             dropped: 0,
-            newest_at: at,
+            newest_at: Some(at),
+        }
+    }
+
+    /// A track of a file: it takes `points` as they are and never grows, so the limit of
+    /// a live track does not apply.
+    pub(crate) fn of_points(origin: TrackOrigin, points: Arc<Points>) -> Track {
+        Track {
+            origin,
+            id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
+            points,
+            revision: 0,
+            dropped: 0,
+            newest_at: None,
         }
     }
 
     /// Adds a point. When the track then holds more than [`LIVE_POINTS_MAX`] points, the
     /// oldest whole block leaves.
     fn push(&mut self, point: TrackPoint, at: Instant) {
-        self.points.push(point);
-        self.newest_at = at;
+        // A live track gives its points to nobody, so this copies nothing.
+        let points = Arc::make_mut(&mut self.points);
+        points.push(point);
+        self.newest_at = Some(at);
         self.revision += 1;
-        if self.points.len() > LIVE_POINTS_MAX {
-            self.dropped += self.points.drop_oldest_block() as u64;
+        if points.len() > LIVE_POINTS_MAX {
+            self.dropped += points.drop_oldest_block() as u64;
         }
     }
 
@@ -363,8 +401,8 @@ impl Track {
         self.points.blocks()
     }
 
-    /// When the newest point arrived.
-    pub(crate) fn newest_at(&self) -> Instant {
+    /// When the newest point arrived; `None` for a track of a file.
+    pub(crate) fn newest_at(&self) -> Option<Instant> {
         self.newest_at
     }
 
@@ -496,6 +534,33 @@ pub(crate) mod tests {
         );
         store.clear(TrackOrigin::Rtklib2);
         assert_eq!(of(&store), [(TrackOrigin::Receiver, 1, 1)]);
+    }
+
+    // fixType 5 is the time only fix of a base (UBX-22008968 R01, 3.15.13).
+    #[test]
+    fn only_a_time_only_fix_is_a_base_point() {
+        for fix in [
+            FixType::NoFix,
+            FixType::DeadReckoning,
+            FixType::Fix2D,
+            FixType::Fix3D,
+            FixType::GnssDeadReckoning,
+            FixType::TimeOnly,
+            FixType::Other(9),
+        ] {
+            let mut pvt = pvt(0, true, None);
+            pvt.fix_type = fix;
+            let position = GeoPoint {
+                lat_deg: 0.0,
+                lon_deg: 0.0,
+                height_m: 0.0,
+            };
+            let point = receiver_point(&pvt, position);
+            assert_eq!(point.is_base(), fix == FixType::TimeOnly, "{fix:?}");
+            if fix == FixType::TimeOnly {
+                assert_eq!(point.kind, SolutionKind::Other);
+            }
+        }
     }
 
     // The rows of the table: the fix types without a position fix, then the carrier

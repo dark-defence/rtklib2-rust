@@ -15,16 +15,20 @@ use rtklib2_formats::ubx::mon::MonVer;
 use crate::compare::Reference;
 use crate::config_model::ConfigModel;
 use crate::history::History;
-use crate::layers::{LayerAction, LayerList};
+use crate::layers::{LayerAction, LayerList, place_to_copy};
 use crate::live_spp::{NewPair, SppModel, SppRun, SppSwitch, SwitchStep, spp_outputs_request};
+use crate::map::ground::Ground;
+use crate::map::pictures::Pictures;
 use crate::message::{Decoded, LiveData, MessageCounts, version_text};
+use crate::open::Files;
 use crate::panels::config::{self, ConfigButton};
 use crate::panels::connection::{Action, ConnectionPanel, ConnectionView};
 use crate::panels::dashboard::{self, START_REFERENCE};
 use crate::panels::left::{self, Asked, LeftPanel};
-use crate::panels::map::{MapView, Tracks};
+use crate::panels::map::{GroundMap, MapView, Tracks};
+use crate::panels::plots::PlotsView;
 use crate::panels::rtklib2::SwitchChange;
-use crate::panels::{device, fix, messages, rtklib2, signals, sky};
+use crate::panels::{device, fix, messages, rtklib2, signals, sky, start};
 use crate::session::{
     Command, Event, GUI_MESSAGE_ITEMS, MessageSet, RAW_MESSAGE_ITEMS, ReadRequest, Request,
     RequestOutcome, RequestReport, SessionHandle, StreamStats, Tag, TagIssuer, UNCERTAIN_CLAUSE,
@@ -45,6 +49,10 @@ const PURPOSE_VERSION_POLL: &str = "Version poll";
 
 /// What the status bar calls the read of the message outputs at connect.
 const PURPOSE_CONNECT_READ: &str = "Read at connect";
+
+/// The status after **Copy latitude, longitude**. It holds no value: a position never
+/// goes into a text of the program.
+const COPIED_TEXT: &str = "Latitude and longitude copied.";
 
 /// Said on both switches: the program writes to RAM only and never turns off.
 pub(crate) const OUTPUTS_STAY_TEXT: &str = "The receiver keeps these outputs until it restarts or loses power. The program does not turn them off.";
@@ -429,11 +437,47 @@ fn wants_idle_repaint(has_session: bool, live: &LiveData, now: Instant) -> bool 
     has_session || live.any_fresh(now)
 }
 
+/// Said over the middle of the window while files are held over it.
+const DROP_TEXT: &str = "Drop to open";
+
+/// How much the window behind [`DROP_TEXT`] is darkened or lightened.
+const DROP_VEIL: f32 = 0.85;
+
+/// What the status bar says of the open files.
+fn files_text(files: usize, points: usize) -> String {
+    let word = |count: usize, one: &str| {
+        let ending = if count == 1 { "" } else { "s" };
+        format!("{count} {one}{ending}")
+    };
+    format!("{}, {}", word(files, "file"), word(points, "point"))
+}
+
+/// Draws [`DROP_TEXT`] over `area`.
+fn drop_veil(ui: &egui::Ui, area: egui::Rect) {
+    let painter = ui.ctx().layer_painter(egui::LayerId::new(
+        egui::Order::Foreground,
+        egui::Id::unique("drop_veil"),
+    ));
+    let visuals = ui.visuals();
+    painter.rect_filled(area, 0.0, visuals.panel_fill.gamma_multiply(DROP_VEIL));
+    painter.text(
+        area.center(),
+        egui::Align2::CENTER_CENTER,
+        DROP_TEXT,
+        egui::TextStyle::Heading.resolve(ui.style()),
+        visuals.text_color(),
+    );
+}
+
 /// The views of the central panel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum View {
+    /// The two cards at program start; it has no tab.
+    Start,
     /// The globe.
     Map,
+    /// The plots of the open solution files.
+    Plots,
     /// The fix panel and the sky view.
     Receiver,
     /// The signal panel.
@@ -451,8 +495,9 @@ enum View {
 }
 
 impl View {
-    const ALL: [(View, &'static str); 8] = [
+    const ALL: [(View, &'static str); 9] = [
         (View::Map, "Map"),
+        (View::Plots, "Plots"),
         (View::Receiver, "Fix and sky"),
         (View::Signals, "Signals"),
         (View::Dashboard, "Dashboard"),
@@ -472,8 +517,18 @@ pub(crate) struct App {
     reference: Reference,
     /// The list of the tracks in the left panel. It stays across connections.
     layers: LayerList,
+    /// The open solution files. They stay across connections.
+    files: Files,
+    /// The view Plots.
+    plots: PlotsView,
+    /// The user asked for the dialog of the system; `ui` opens it, which has the window.
+    dialog_wish: bool,
+    /// The ground map that the user chose. It stays until the program ends.
+    ground: Ground,
     /// The view Map: its camera stays across connections.
     map: MapView,
+    /// The pictures of the map service. Those used last are kept, in memory only.
+    pictures: Pictures,
     /// The switch "rtklib2 SPP". It stays across connections.
     spp_switch: SppSwitch,
     session: Option<SessionHandle>,
@@ -481,19 +536,52 @@ pub(crate) struct App {
 }
 
 impl App {
-    /// A program with no connection. `ctx` is cloned into the I/O thread.
-    pub(crate) fn new(ctx: egui::Context) -> App {
+    /// A program with no connection. `ctx` is cloned into the I/O thread. `pictures`
+    /// gives the pictures of the view Map.
+    pub(crate) fn new(ctx: egui::Context, pictures: Pictures) -> App {
+        App::with_connection(ctx, pictures, ConnectionPanel::new())
+    }
+
+    /// [`App::new`] with the connection panel of the caller.
+    fn with_connection(ctx: egui::Context, pictures: Pictures, connection: ConnectionPanel) -> App {
         App {
             ctx,
-            connection: ConnectionPanel::new(),
+            connection,
             options: DeviceOptions::default(),
-            view: View::Receiver,
+            view: View::Start,
             reference: START_REFERENCE,
             layers: LayerList::default(),
+            files: Files::default(),
+            plots: PlotsView::default(),
+            dialog_wish: false,
+            ground: Ground::default(),
             map: MapView::default(),
+            pictures,
             spp_switch: SppSwitch::new(),
             session: None,
             model: Model::new(),
+        }
+    }
+
+    /// Opens the files at `paths`, and shows them.
+    pub(crate) fn open(&mut self, paths: Vec<PathBuf>) {
+        if !paths.is_empty() {
+            self.files.add(paths);
+            self.show_files();
+        }
+    }
+
+    /// A view that shows files stays; any other one gives way to the plots.
+    fn show_files(&mut self) {
+        if !matches!(self.view, View::Map | View::Plots) {
+            self.view = View::Plots;
+        }
+    }
+
+    /// Takes what the files and the dialog have to give.
+    fn poll_files(&mut self, ctx: &egui::Context) {
+        if self.files.poll(ctx) {
+            self.show_files();
         }
     }
 
@@ -507,7 +595,7 @@ impl App {
             Box::new(move || ctx.request_repaint()),
         ) {
             Ok(handle) => {
-                self.model.begin_connect(&path, issuer, &startup);
+                self.connected(&path, issuer, &startup);
                 self.session = Some(handle);
                 let steps = self.spp_switch.on_connect();
                 self.do_spp_steps(steps);
@@ -515,6 +603,15 @@ impl App {
             Err(error) => {
                 self.model.status = format!("Cannot start the connection thread: {error}");
             }
+        }
+    }
+
+    /// A connection starts: its data starts new. The view at program start gives way to
+    /// the fix and the sky; any other view stays. The files stay.
+    fn connected(&mut self, path: &str, tags: TagIssuer, startup: &[(Tag, Request)]) {
+        self.model.begin_connect(path, tags, startup);
+        if self.view == View::Start {
+            self.view = View::Receiver;
         }
     }
 
@@ -594,6 +691,16 @@ impl App {
     }
 }
 
+#[cfg(test)]
+impl App {
+    /// A program whose map pictures ask nobody, with an empty list of ports.
+    pub(crate) fn offline() -> App {
+        let ctx = egui::Context::default();
+        let pictures = Pictures::offline_in(&ctx);
+        App::with_connection(ctx, pictures, ConnectionPanel::offline(&[]))
+    }
+}
+
 impl eframe::App for App {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         let mut ended = false;
@@ -636,10 +743,14 @@ impl eframe::App for App {
         {
             ctx.request_repaint_after(IDLE_REPAINT);
         }
+        self.poll_files(ctx);
     }
 
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         self.draw(ui);
+        if std::mem::take(&mut self.dialog_wish) {
+            self.files.ask(frame);
+        }
     }
 }
 
@@ -650,9 +761,25 @@ impl App {
         let mut asked = Asked::default();
         let mut config_button = None;
         let mut spp_change = None;
+        let mut start_action = None;
+        let (dropped, hovered) = ui.input(|input| {
+            let dropped: Vec<PathBuf> = input
+                .raw
+                .dropped_files
+                .iter()
+                .map(|file| file.path().to_path_buf())
+                .collect();
+            (dropped, !input.raw.hovered_files.is_empty())
+        });
+        self.open(dropped);
         egui::Panel::bottom("status_bar").show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label(&self.model.status);
+                let files = self.files.open_files().count();
+                if files > 0 {
+                    ui.separator();
+                    ui.label(files_text(files, self.files.points()));
+                }
                 if let Some(ver) = &self.model.mon_ver {
                     ui.separator();
                     ui.label(version_text(ver));
@@ -680,39 +807,94 @@ impl App {
                         options: &mut self.options,
                         tracks: &self.model.tracks,
                         layers: &mut self.layers,
+                        files: &self.files,
+                        listed: self.session.is_some() || self.model.has_ended(),
+                        calculating: self.spp_switch.is_on(),
+                        spp: &self.model.spp,
+                        ground: &mut self.ground,
                         now,
                     },
                 );
             });
-        if let Some(LayerAction::GoTo(origin)) = asked.layer {
-            self.view = View::Map;
-            self.map.go_to(origin);
+        match asked.layer {
+            Some(LayerAction::GoTo(origin)) => {
+                self.view = View::Map;
+                self.map.go_to(origin);
+            }
+            Some(LayerAction::StartCalculation) => {
+                let steps = self.spp_switch.set(true, self.session.is_some());
+                self.do_spp_steps(steps);
+            }
+            // The place goes to the clipboard alone: not to the status text.
+            Some(LayerAction::Copy(origin)) => {
+                let tracks = self.model.tracks.tracks();
+                let track = tracks.iter().find(|track| track.origin() == origin);
+                if let Some(text) = track.and_then(place_to_copy) {
+                    ui.ctx().copy_text(text);
+                    self.model.status = COPIED_TEXT.to_owned();
+                }
+            }
+            Some(LayerAction::Remove(number)) => self.files.stop(number),
+            Some(LayerAction::OpenFiles) => self.dialog_wish = true,
+            None => {}
         }
         let view_time = self.model.view_time(now);
         let ended = self.model.has_ended();
         egui::CentralPanel::default().show(ui, |ui| {
+            let middle = ui.max_rect();
             // Wraps, so that every tab is reached in a narrow window.
             ui.horizontal_wrapped(|ui| {
                 for (view, title) in View::ALL {
                     ui.selectable_value(&mut self.view, view, title);
-                    // The map stands apart from the views of the receiver.
-                    if view == View::Map {
+                    // The views of files stand apart from those of the receiver.
+                    if view == View::Plots {
                         ui.separator();
                     }
                 }
             });
             ui.separator();
+            if self.view != View::Map {
+                self.map.leave(&mut self.pictures);
+            }
             let live = &self.model.live;
             match self.view {
+                View::Start => {
+                    let asking = self.files.asking();
+                    let chosen = start::show(ui, &mut self.connection, asking);
+                    self.dialog_wish |= chosen.open;
+                    start_action = chosen.connection;
+                }
                 View::Map => {
-                    let dark = ui.visuals().dark_mode;
-                    let shown = self.layers.shown(&self.model.tracks, dark);
+                    let dark = self.ground.dark(ui.visuals().dark_mode);
+                    let calculating = self.spp_switch.is_on();
+                    let shown =
+                        self.layers
+                            .shown(&self.model.tracks, &self.files, dark, calculating);
                     let tracks = Tracks {
                         shown: &shown,
+                        known: !self.model.tracks.tracks().is_empty(),
                         connected: self.model.connected,
                         now,
                     };
-                    self.map.show(ui, tracks);
+                    let map = GroundMap {
+                        ground: self.ground,
+                        pictures: &mut self.pictures,
+                        dark,
+                    };
+                    self.map.show(ui, tracks, map);
+                }
+                View::Plots => {
+                    let dark = ui.visuals().dark_mode;
+                    let plotted = self.layers.plot_files(&self.files, dark);
+                    let any_open = self.files.open_files().next().is_some();
+                    // Without a file the view holds the button, off while the dialog
+                    // is open.
+                    let enabled = any_open || !self.files.asking();
+                    let plots = &mut self.plots;
+                    let wish = ui
+                        .add_enabled_ui(enabled, |ui| plots.show(ui, &plotted, any_open))
+                        .inner;
+                    self.dialog_wish |= wish;
                 }
                 View::Receiver => {
                     ui.columns(2, |columns| {
@@ -755,8 +937,11 @@ impl App {
                     );
                 }
             }
+            if hovered {
+                drop_veil(ui, middle);
+            }
         });
-        if let Some(action) = asked.connection {
+        if let Some(action) = asked.connection.or(start_action) {
             self.do_action(action);
         }
         if let Some(button) = config_button {
@@ -784,6 +969,9 @@ impl App {
 // none of the draw tests.
 #[cfg(all(test, debug_assertions))]
 mod draw_tests;
+
+#[cfg(all(test, debug_assertions))]
+mod file_tests;
 
 #[cfg(all(test, debug_assertions))]
 mod guide_images;
@@ -1189,7 +1377,7 @@ mod tests {
     // change and no request to the receiver.
     #[test]
     fn a_new_run_starts_the_values_of_rtklib2_again() {
-        let mut app = App::new(egui::Context::default());
+        let mut app = App::offline();
         app.model = connected_model(Vec::new());
         let (session, commands) = SessionHandle::without_thread();
         app.session = Some(session);

@@ -1,13 +1,18 @@
 //! The left panel: the connection, the recording, the two switches of the message
-//! outputs and the list of the tracks. It scrolls, so that a low window reaches all of
-//! it.
+//! outputs and the list of the tracks and files. It scrolls, so that a low
+//! window reaches all of it. The choice of the ground map stands below it and stays in
+//! view.
 
 use std::time::Instant;
 
 use eframe::egui;
 
 use crate::app::{DeviceOptions, OUTPUTS_STAY_TEXT};
-use crate::layers::{LayerAction, LayerList};
+use crate::layers::{LayerAction, LayerList, ListState};
+use crate::live_spp::SppModel;
+use crate::map::ground::{self, Base, Ground};
+use crate::map::source::{NAMES, ROADS};
+use crate::open::Files;
 use crate::panels::connection::{Action, ConnectionPanel, ConnectionView, FIELD_WIDTH};
 use crate::track::TrackStore;
 
@@ -23,6 +28,16 @@ pub(crate) struct LeftPanel<'a> {
     pub(crate) tracks: &'a TrackStore,
     /// The list of the tracks.
     pub(crate) layers: &'a mut LayerList,
+    /// The open solution files.
+    pub(crate) files: &'a Files,
+    /// A port was asked for once, so the list has its rows.
+    pub(crate) listed: bool,
+    /// The calculation of rtklib2 is on.
+    pub(crate) calculating: bool,
+    /// What is known about the live solution.
+    pub(crate) spp: &'a SppModel,
+    /// The choice of the ground map.
+    pub(crate) ground: &'a mut Ground,
     /// The time of this frame.
     pub(crate) now: Instant,
 }
@@ -44,8 +59,19 @@ pub(crate) fn show(ui: &mut egui::Ui, input: LeftPanel<'_>) -> Asked {
         options,
         tracks,
         layers,
+        files,
+        listed,
+        calculating,
+        spp,
+        ground,
         now,
     } = input;
+    // The block at the bottom takes its place first; the rest scrolls above it.
+    let block = egui::Panel::bottom("ground_map").frame(egui::Frame::NONE);
+    block.show(ui, |ui| {
+        ui.set_max_width(FIELD_WIDTH);
+        ground_map(ui, ground);
+    });
     egui::ScrollArea::vertical()
         .auto_shrink([true, false])
         .show(ui, |ui| {
@@ -66,8 +92,72 @@ pub(crate) fn show(ui: &mut egui::Ui, input: LeftPanel<'_>) -> Asked {
             ui.separator();
             Asked {
                 connection: action,
-                layer: layers.show(ui, tracks, view.connected, now),
+                layer: layers.show(
+                    ui,
+                    tracks,
+                    files,
+                    ListState {
+                        connected: view.connected,
+                        listed,
+                        calculating,
+                        spp,
+                    },
+                    now,
+                ),
             }
         })
         .inner
+}
+
+/// The side of the mark on the button of the ground map (points).
+const MARK_SIDE: f32 = 8.0;
+
+/// The heading and the button with the menu that chooses the ground map.
+fn ground_map(ui: &mut egui::Ui, ground: &mut Ground) {
+    ui.heading(ground::HEADING);
+    let button = egui::Button::new(ground.base.name()).min_size(egui::vec2(FIELD_WIDTH, 0.0));
+    let button = ui.add(button);
+    // The mark of a list that opens, drawn: the fonts of the program lack it.
+    let middle = button.rect.right_center() - egui::vec2(MARK_SIDE, 0.0);
+    let half = MARK_SIDE / 2.0;
+    let corners = [[-half, -half / 2.0], [half, -half / 2.0], [0.0, half / 2.0]];
+    ui.painter().add(egui::Shape::convex_polygon(
+        corners.map(|[x, y]| middle + egui::vec2(x, y)).to_vec(),
+        ui.visuals().text_color(),
+        egui::Stroke::NONE,
+    ));
+    // A screen reader tells it apart from the heading.
+    let spoken = format!(
+        "Choose {}: {}",
+        ground::HEADING.to_lowercase(),
+        ground.base.name()
+    );
+    button.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &spoken));
+    egui::Popup::menu(&button)
+        .align(egui::RectAlign::TOP_START)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .show(|ui| menu(ui, ground));
+}
+
+/// The entries of the menu, each with its second line.
+fn menu(ui: &mut egui::Ui, ground: &mut Ground) {
+    ui.visuals_mut().indent_has_left_vline = false;
+    let second = |ui: &mut egui::Ui, text: &str| {
+        ui.indent("detail", |ui| ui.weak(text));
+    };
+    for base in Base::ALL {
+        if base == Base::World {
+            ui.separator();
+        }
+        ui.radio_value(&mut ground.base, base, base.name());
+        ui.push_id(base.name(), |ui| second(ui, base.detail()));
+        if base == Base::Satellite {
+            ui.add_enabled_ui(ground.base == Base::Satellite, |ui| {
+                ui.indent("layers", |ui| {
+                    ui.checkbox(&mut ground.names, NAMES.name);
+                    ui.checkbox(&mut ground.roads, ROADS.name);
+                });
+            });
+        }
+    }
 }

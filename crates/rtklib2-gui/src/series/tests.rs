@@ -199,3 +199,42 @@ fn a_range_keeps_one_point_on_each_side_of_it() {
     assert!(columns(&[5.0], &[2.0], [6.0, 9.0], 100, &[]).is_empty());
     assert!(columns(&[], &[], [0.0, 9.0], 100, &[]).is_empty());
 }
+
+// A gap before every second point: without a rule, each pair of points is a line of its
+// own and nothing is thinned. 1,000 columns and one on each side keep 4 points each.
+#[test]
+fn gaps_inside_one_column_do_not_stop_the_thinning() {
+    let times: Vec<f64> = (0..864_000).map(f64::from).collect();
+    let values: Vec<f64> = (0..864_000).map(|i| f64::from(i % 7)).collect();
+    let gaps: Vec<usize> = (1..432_000).map(|i| 2 * i).collect();
+    for range in [[0.0, 864_000.0], [1_000.0, 800_000.0]] {
+        let got = columns(&times, &values, range, 1_000, &gaps);
+        let kept: usize = got.iter().map(Vec::len).sum();
+        assert!(kept <= 4_008, "{kept}");
+        assert!(kept > 2_000, "{kept}");
+    }
+}
+
+// Columns of 10 s. A gap whose two neighbours lie in one column is not seen; one between
+// two columns ends the line. A missing value is a gap of the same kind.
+#[test]
+fn a_gap_between_two_columns_ends_the_line() {
+    let times = [1.0, 2.0, 8.0, 12.0, 14.0, 18.0, 25.0];
+    let mut values = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0];
+    let x = |values: &[f64], gaps: &[usize]| -> Vec<Vec<f64>> {
+        columns(&times, values, [0.0, 30.0], 3, gaps)
+            .iter()
+            .map(|piece| piece.iter().map(|p| p.x).collect())
+            .collect()
+    };
+    // Of the values that rise, a column keeps the first and the last one.
+    assert_eq!(
+        x(&values, &[2, 6]),
+        [vec![1.0, 8.0, 12.0, 18.0], vec![25.0]]
+    );
+    assert_eq!(x(&values, &[3]), [vec![1.0, 8.0], vec![12.0, 18.0, 25.0]]);
+    values[4] = f64::NAN;
+    assert_eq!(x(&values, &[]), [vec![1.0, 8.0, 12.0, 18.0, 25.0]]);
+    values[3] = f64::NAN;
+    assert_eq!(x(&values, &[]), [vec![1.0, 8.0], vec![18.0, 25.0]]);
+}

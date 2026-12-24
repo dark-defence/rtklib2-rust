@@ -128,24 +128,42 @@ impl ConnectionPanel {
         self.auto_record_path = fresh;
     }
 
+    /// The list of the ports, `width` wide. The left panel and the card at
+    /// program start share it.
+    pub(crate) fn port_list(&mut self, ui: &mut egui::Ui, width: f32) {
+        egui::ComboBox::from_id_salt("port_list")
+            .selected_text(if self.path.is_empty() {
+                "(pick a port)"
+            } else {
+                self.path.as_str()
+            })
+            .width(width)
+            .show_ui(ui, |ui| {
+                for port in &self.ports {
+                    ui.selectable_value(&mut self.path, port.clone(), port);
+                }
+            });
+    }
+
+    /// What **Connect** asks for with the port and the baud rate of the fields.
+    pub(crate) fn connect_action(&self) -> Action {
+        match parse_baud_rate(&self.baud_text) {
+            Ok(baud_rate) if !self.path.trim().is_empty() => Action::Connect {
+                path: self.path.trim().to_owned(),
+                baud_rate,
+            },
+            Ok(_) => Action::Invalid("No port is selected".to_owned()),
+            Err(text) => Action::Invalid(text),
+        }
+    }
+
     /// Draws the panel and returns what the user asked for.
     pub(crate) fn show(&mut self, ui: &mut egui::Ui, view: &ConnectionView) -> Option<Action> {
         let mut action = None;
         ui.heading("Connection");
         ui.add_enabled_ui(!view.connected, |ui| {
             ui.label("Port");
-            egui::ComboBox::from_id_salt("port_list")
-                .selected_text(if self.path.is_empty() {
-                    "(pick a port)"
-                } else {
-                    self.path.as_str()
-                })
-                .width(FIELD_WIDTH)
-                .show_ui(ui, |ui| {
-                    for port in &self.ports {
-                        ui.selectable_value(&mut self.path, port.clone(), port);
-                    }
-                });
+            self.port_list(ui, FIELD_WIDTH);
             ui.add(egui::TextEdit::singleline(&mut self.path).desired_width(FIELD_WIDTH));
             if ui.button("Refresh").clicked() {
                 self.refresh();
@@ -158,14 +176,7 @@ impl ConnectionPanel {
                 action = Some(Action::Disconnect);
             }
         } else if ui.button("Connect").clicked() {
-            action = Some(match parse_baud_rate(&self.baud_text) {
-                Ok(baud_rate) if !self.path.trim().is_empty() => Action::Connect {
-                    path: self.path.trim().to_owned(),
-                    baud_rate,
-                },
-                Ok(_) => Action::Invalid("No port is selected".to_owned()),
-                Err(text) => Action::Invalid(text),
-            });
+            action = Some(self.connect_action());
         }
         ui.separator();
         ui.heading("Recording");
@@ -199,8 +210,22 @@ impl ConnectionPanel {
     }
 }
 
-#[cfg(all(test, debug_assertions))]
+#[cfg(test)]
 impl ConnectionPanel {
+    /// A panel with the port list of the caller and one fixed file name: it lists no
+    /// port of this computer and reads no clock. The path field takes the preferred
+    /// port of the list, as after a refresh.
+    pub(crate) fn offline(ports: &[&str]) -> ConnectionPanel {
+        let ports: Vec<String> = ports.iter().map(|port| (*port).to_owned()).collect();
+        let path = preferred_port(&ports).map_or_else(String::new, |index| ports[index].clone());
+        let record_file = "ubx_20260101_120000.ubx";
+        ConnectionPanel {
+            ports,
+            path,
+            ..ConnectionPanel::with_texts("", record_file)
+        }
+    }
+
     /// A panel with the one port and file name of the caller: it lists no port of
     /// this computer and reads no clock. The pictures of the guide use it.
     pub(crate) fn with_texts(port: &str, record_file: &str) -> ConnectionPanel {

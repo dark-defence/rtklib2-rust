@@ -33,8 +33,11 @@ use super::*;
 use crate::config_model::tests::loaded_with;
 use crate::live_spp::tests::{ecef, pvt as test_pvt, solution, update};
 use crate::live_spp::{SppRun, StoreSummary, WEIGHT_AT_START};
+use crate::map::ground::Base;
 use crate::map::projection::Camera;
+use crate::map::source::{Source, TileId};
 use crate::message::Decoded;
+use crate::net::Answer;
 use crate::session::{StreamStats, TagIssuer};
 
 /// The variable that names the folder of the pictures.
@@ -380,7 +383,7 @@ fn spp_event(k: u32, itow: u32, at: Instant) -> Event {
 
 /// The window with ten minutes of data, the newest of them of now.
 fn window_for(view: View) -> App {
-    let mut app = App::new(egui::Context::default());
+    let mut app = App::offline();
     // `new` lists the ports of this computer and makes a name from the clock.
     app.connection = ConnectionPanel::with_texts(PORT, RECORD_FILE);
     app.view = view;
@@ -495,6 +498,22 @@ fn shoot(
     screen_size: egui::Vec2,
     scale: f32,
 ) -> Shot {
+    shoot_frames(state, app, theme, screen_size, scale, FRAMES, |_, _| {
+        Vec::new()
+    })
+}
+
+/// [`shoot`] with `frames` frames. Before each frame `before` may change `app` and gives
+/// the events of the frame.
+fn shoot_frames(
+    state: &RenderState,
+    app: &mut App,
+    theme: egui::Theme,
+    screen_size: egui::Vec2,
+    scale: f32,
+    frames: u32,
+    mut before: impl FnMut(&mut App, u32) -> Vec<egui::Event>,
+) -> Shot {
     let ctx = app.ctx.clone();
     ctx.set_theme(theme);
     ctx.set_fonts(fonts());
@@ -513,8 +532,9 @@ fn shoot(
     let mut jobs = Vec::new();
     let mut central = egui::Rect::NOTHING;
     let mut text = String::new();
-    for frame in 0..FRAMES {
+    for frame in 0..frames {
         let mut input = egui::RawInput {
+            events: before(app, frame),
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, screen_size)),
             time: Some(f64::from(frame) * FRAME_STEP_S),
             ..egui::RawInput::default()
@@ -724,6 +744,8 @@ fn picture_map_views() {
     for (theme, theme_name) in [(egui::Theme::Dark, "dark"), (egui::Theme::Light, "light")] {
         for (name, lat, lon, width_m) in MAP_PICTURES {
             let mut app = window_for(View::Map);
+            // These pictures show the built-in map.
+            app.ground.base = Base::World;
             if width_m > 0.0 {
                 app.map.camera = Some(Camera {
                     lat: lat.to_radians(),
@@ -738,6 +760,331 @@ fn picture_map_views() {
             write(
                 &folder,
                 &format!("map-{name}-{theme_name}.png"),
+                &shot.image,
+            );
+        }
+    }
+}
+
+/// The side of the picture of a tile in the pictures of the ground map (pixels).
+const TILE_SIDE: usize = 64;
+
+/// The frames of a picture of the ground map, enough to take all tiles.
+const GROUND_FRAMES: u32 = 100;
+
+/// The picture of a tile: patches for satellite pictures, a light ground with streets
+/// for the other maps, and small white strokes for names.
+fn tile_picture(source: &Source, tile: TileId) -> Answer {
+    let pixel = |x: usize, y: usize| {
+        let patch = (x / 16 * 7 + y / 16 * 13 + tile.x as usize * 5 + tile.y as usize * 3) % 5;
+        let step = patch as u8 * 14;
+        if source.name == "Names and borders" || source.name == "Roads" {
+            let stroke = (24..28).contains(&y) && (12..52).contains(&x);
+            if stroke {
+                egui::Color32::from_white_alpha(230)
+            } else {
+                egui::Color32::TRANSPARENT
+            }
+        } else if source.dark {
+            egui::Color32::from_rgb(22 + step, 45 + step, 35 + step / 2)
+        } else if x % 32 < 3 || y % 32 < 3 {
+            egui::Color32::WHITE
+        } else {
+            egui::Color32::from_rgb(232 - step / 3, 230 - step / 3, 222 - step / 3)
+        }
+    };
+    let pixels = (0..TILE_SIDE * TILE_SIDE)
+        .map(|i| pixel(i % TILE_SIDE, i / TILE_SIDE))
+        .collect();
+    Answer::Picture(egui::ColorImage::new([TILE_SIDE, TILE_SIDE], pixels))
+}
+
+/// The coast at Lisbon, degrees.
+const COAST: (f64, f64) = (38.72, -9.14);
+
+/// What the service of the test does in a picture of the ground map.
+#[derive(Clone, Copy)]
+enum Service {
+    All,
+    /// Answers only so many requests.
+    Some(u32),
+    Silent,
+    /// Answers all for the first half of the frames; then the view goes to a width of
+    /// so many metres and nothing more is answered.
+    Jump(f64),
+    /// As `Jump`, but the requests after the change get no answer.
+    FailsAt(f64),
+    /// Has no names finer than this level.
+    NamesTo(u8),
+}
+
+/// Where a screen reader finds the widget `label` in a window of `size` points.
+fn widget_place(app: &mut App, size: egui::Vec2, label: &str) -> egui::Pos2 {
+    app.ctx.enable_accesskit();
+    let ctx = app.ctx.clone();
+    let mut place = None;
+    for _ in 0..GROUND_FRAMES {
+        while app.pictures.serve(Instant::now(), tile_answer).is_some() {}
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+            ..egui::RawInput::default()
+        };
+        let mut output = ctx.run_ui(input, |ui| app.draw(ui));
+        output.textures_delta.clear();
+        let update = output.platform_output.accesskit_update.expect("an update");
+        let scale = f64::from(output.pixels_per_point);
+        place = update
+            .nodes
+            .iter()
+            .find(|(_, node)| node.label() == Some(label))
+            .and_then(|(_, node)| node.bounds())
+            .map(|b| {
+                egui::pos2(
+                    ((b.x0 + b.x1) / 2.0 / scale) as f32,
+                    ((b.y0 + b.y1) / 2.0 / scale) as f32,
+                )
+            });
+    }
+    place.unwrap_or_else(|| panic!("no widget {label}"))
+}
+
+/// The window of [`window_for`] on the view Map over its tracks.
+fn ground_window(base: Base, roads: bool, width_m: f64) -> App {
+    let mut app = window_for(View::Map);
+    app.ground.base = base;
+    app.ground.roads = roads;
+    app.map.camera = Some(Camera {
+        lat: LAT_DEG.to_radians(),
+        lon: LON_DEG.to_radians(),
+        width_m,
+    });
+    app.map.stay();
+    app
+}
+
+// Pictures of the view Map with the ground map of each kind, for a look at them; the
+// guide does not show them.
+#[test]
+#[ignore = "draws pictures for the guide"]
+fn picture_ground_maps() {
+    let folder = std::env::var_os(OUTPUT_VARIABLE)
+        .map(PathBuf::from)
+        .expect("RTKLIB2_GUIDE_IMAGES names the output folder");
+    assert!(
+        folder.is_absolute(),
+        "a relative folder is inside the crate"
+    );
+    std::fs::create_dir_all(&folder).expect("make the folder");
+    let state = renderer();
+    let wide = egui::vec2(1280.0, 800.0);
+    let low = egui::vec2(800.0, 500.0);
+    let cases = [
+        ("satellite", Base::Satellite, true, 60.0, Service::All, wide),
+        (
+            "satellite-low",
+            Base::Satellite,
+            true,
+            60.0,
+            Service::All,
+            low,
+        ),
+        ("streets", Base::Streets, false, 60.0, Service::All, wide),
+        (
+            "half",
+            Base::Satellite,
+            false,
+            60.0,
+            Service::Some(12),
+            wide,
+        ),
+        ("silent", Base::Satellite, true, 60.0, Service::Silent, wide),
+        (
+            "silent-streets",
+            Base::Streets,
+            false,
+            2_000_000.0,
+            Service::Silent,
+            low,
+        ),
+        (
+            "far",
+            Base::Satellite,
+            true,
+            17_000_000.0,
+            Service::All,
+            wide,
+        ),
+        (
+            "jump",
+            Base::Satellite,
+            false,
+            17_000_000.0,
+            Service::Jump(5.0),
+            wide,
+        ),
+        (
+            "fails-200-km",
+            Base::Satellite,
+            false,
+            17_000_000.0,
+            Service::FailsAt(200_000.0),
+            wide,
+        ),
+        (
+            "names-sharp",
+            Base::Satellite,
+            false,
+            100.0,
+            Service::All,
+            wide,
+        ),
+        (
+            "names-end",
+            Base::Satellite,
+            false,
+            100.0,
+            Service::NamesTo(17),
+            wide,
+        ),
+    ];
+    for theme in [egui::Theme::Dark, egui::Theme::Light] {
+        let theme_name = if theme == egui::Theme::Dark {
+            "dark"
+        } else {
+            "light"
+        };
+        for (name, base, roads, width_m, service, size) in cases {
+            let mut app = ground_window(base, roads, width_m);
+            let mut served = 0;
+            let shot = shoot_frames(
+                &state,
+                &mut app,
+                theme,
+                size,
+                1.0,
+                GROUND_FRAMES,
+                |app, frame| {
+                    // The line about loading comes after a second.
+                    if frame + 2 == GROUND_FRAMES && !matches!(service, Service::All) {
+                        std::thread::sleep(Duration::from_millis(1_100));
+                    }
+                    let later = frame >= GROUND_FRAMES / 2;
+                    if let Service::Jump(to) | Service::FailsAt(to) = service
+                        && frame == GROUND_FRAMES / 2
+                        && let Some(camera) = &mut app.map.camera
+                    {
+                        camera.width_m = to;
+                        // A coast, so that the built-in land is told from its sea.
+                        if matches!(service, Service::FailsAt(_)) {
+                            camera.lat = COAST.0.to_radians();
+                            camera.lon = COAST.1.to_radians();
+                        }
+                    }
+                    loop {
+                        if matches!(service, Service::Some(most) if served >= most)
+                            || matches!(service, Service::Jump(_) if later)
+                        {
+                            break;
+                        }
+                        let answer =
+                            app.pictures
+                                .serve(Instant::now(), |source, tile| match service {
+                                    Service::Silent => Answer::NoAnswer,
+                                    Service::FailsAt(_) if later => Answer::NoAnswer,
+                                    Service::NamesTo(last)
+                                        if source.name == "Names and borders" && tile.z > last =>
+                                    {
+                                        Answer::Missing
+                                    }
+                                    _ => tile_picture(source, tile),
+                                });
+                        if answer.is_none() {
+                            break;
+                        }
+                        served += 1;
+                    }
+                    Vec::new()
+                },
+            );
+            write(
+                &folder,
+                &format!("ground-{name}-{theme_name}.png"),
+                &shot.image,
+            );
+        }
+        // The menu of the ground map and the window with the texts of the sources.
+        for (name, label) in [
+            ("menu", "Choose ground map: Satellite pictures"),
+            ("sources", "Map sources"),
+        ] {
+            let mut app = ground_window(Base::Satellite, true, 60.0);
+            let mut served = ground_window(Base::Satellite, true, 60.0);
+            let at = widget_place(&mut served, low, label);
+            let shot = shoot_frames(
+                &state,
+                &mut app,
+                theme,
+                low,
+                1.0,
+                GROUND_FRAMES,
+                |app, frame| {
+                    while app.pictures.serve(Instant::now(), tile_answer).is_some() {}
+                    let button = |pressed| egui::Event::PointerButton {
+                        pos: at,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    };
+                    // A frame stands for a second, too long for a click over two frames.
+                    if frame + 5 == GROUND_FRAMES {
+                        vec![egui::Event::PointerMoved(at), button(true), button(false)]
+                    } else {
+                        Vec::new()
+                    }
+                },
+            );
+            write(
+                &folder,
+                &format!("ground-{name}-{theme_name}.png"),
+                &shot.image,
+            );
+        }
+    }
+}
+
+fn tile_answer(source: &'static Source, tile: TileId) -> Answer {
+    tile_picture(source, tile)
+}
+
+// Pictures of the view Map near its receiver, for a look; the guide does not show them.
+#[test]
+#[ignore = "draws pictures for the guide"]
+fn picture_receiver_map() {
+    let folder = std::env::var_os(OUTPUT_VARIABLE)
+        .map(PathBuf::from)
+        .expect("RTKLIB2_GUIDE_IMAGES names the output folder");
+    assert!(
+        folder.is_absolute(),
+        "a relative folder is inside the crate"
+    );
+    std::fs::create_dir_all(&folder).expect("make the folder");
+    let state = renderer();
+    for (theme, theme_name) in [(egui::Theme::Dark, "dark"), (egui::Theme::Light, "light")] {
+        for screen in [egui::vec2(1280.0, 800.0), egui::vec2(800.0, 500.0)] {
+            let mut app = window_for(View::Map);
+            app.ground.base = Base::World;
+            app.map.camera = Some(Camera {
+                lat: LAT_DEG.to_radians(),
+                lon: LON_DEG.to_radians(),
+                width_m: 30.0,
+            });
+            app.map.stay();
+            let shot = shoot(&state, &mut app, theme, screen, 1.0);
+            assert!(!shot.text.contains(" yet"), "{}", shot.text);
+            assert!(app.session.is_none(), "drawing opened a session");
+            write(
+                &folder,
+                &format!("map-receiver-{}x{}-{theme_name}.png", screen.x, screen.y),
                 &shot.image,
             );
         }

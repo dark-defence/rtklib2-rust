@@ -14,12 +14,14 @@ pub(crate) mod fix;
 pub(crate) mod left;
 pub(crate) mod map;
 pub(crate) mod messages;
+pub(crate) mod plots;
 pub(crate) mod rtklib2;
 pub(crate) mod signals;
 pub(crate) mod sky;
+pub(crate) mod start;
 
-/// A plot that the user cannot move: zoom, drag, scroll and boxed zoom are off. All
-/// plots of the program start from it.
+/// A plot that the user cannot move: zoom, drag, scroll and boxed zoom are off. The
+/// plots of live values start from it.
 pub(crate) fn fixed_plot<'a>(id: impl egui::AsIdSalt) -> egui_plot::Plot<'a> {
     egui_plot::Plot::new(id)
         .allow_zoom(false)

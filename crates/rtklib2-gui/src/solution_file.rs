@@ -6,7 +6,8 @@ use std::cell::Cell;
 use std::cmp::Ordering;
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, Read};
-use std::path::Path;
+use std::path::{Component, Path};
+use std::sync::Arc;
 
 use rtklib2_core::coord::{EcefPosition, Geodetic, geodetic_to_ecef};
 use rtklib2_core::time::Time;
@@ -38,6 +39,22 @@ const DIGIT_GROUP: usize = 3;
 
 const REASON_NOT_ON_EARTH: &str = "position is not near the Earth";
 const REASON_OTHER_FORM: &str = "position has another form than the first one";
+
+/// End of the line of a time mark that has no position: the events file of `rnx2rtkp` has
+/// such lines. RTKLIB-EX value.
+pub(crate) const NO_POSITION_MARK: &[u8] = b"Q=0, Time mark is not valid";
+
+/// The blanks and line end bytes that may follow [`NO_POSITION_MARK`].
+const MARK_BLANKS_MAX: usize = 8;
+
+/// The text for a file that holds no point.
+pub(crate) const NO_LINES_TEXT: &str = "No solution lines.";
+
+/// The name of a row for a path that has none.
+const NO_NAME: &str = "(no name)";
+
+/// The text for a file whose lines that were not read are all such time marks.
+const MARKS_ONLY_TEXT: &str = "The file holds time marks with no position, and no solution.";
 
 /// The most points that may be open, and the points that are.
 #[derive(Clone, Copy, Debug)]
@@ -147,7 +164,10 @@ pub(crate) struct LocalPoint {
 #[derive(Debug)]
 pub(crate) enum Places {
     /// Places on Earth. With [`Heights::Geoid`] the positions are not exact in height.
-    Earth { points: Points, heights: Heights },
+    Earth {
+        points: Arc<Points>,
+        heights: Heights,
+    },
     /// Vectors from a base station that the file does not name.
     FromBase(Vec<LocalPoint>),
 }
@@ -174,8 +194,11 @@ impl Places {
 /// The other values of a point. NaN: the file does not have it.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Values {
+    #[cfg_attr(not(test), expect(dead_code, reason = "no plot shows it"))]
     pub(crate) satellites: f32,
+    #[cfg_attr(not(test), expect(dead_code, reason = "no plot shows it"))]
     pub(crate) age_s: f32,
+    #[cfg_attr(not(test), expect(dead_code, reason = "no plot shows it"))]
     pub(crate) ratio: f32,
 }
 
@@ -193,13 +216,20 @@ impl Values {
 #[derive(Debug)]
 pub(crate) struct SolutionFile {
     /// The name of the file, without its folder.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "the list has a name of its own")
+    )]
     pub(crate) name: String,
     pub(crate) places: Places,
     /// One for each point, in the same order.
+    #[cfg_attr(not(test), expect(dead_code, reason = "no plot shows them"))]
     pub(crate) values: Vec<Values>,
     /// The base station, when the file names it.
+    #[cfg_attr(not(test), expect(dead_code, reason = "no view takes it as origin"))]
     pub(crate) base: Option<EcefPosition>,
     /// The median time step (s); `None` for fewer than two points.
+    #[cfg_attr(not(test), expect(dead_code, reason = "no view compares two files"))]
     pub(crate) step_s: Option<f64>,
     /// [`compare::horizontal_95`] of places on Earth.
     pub(crate) spread_m: Option<f64>,
@@ -263,14 +293,14 @@ impl Collected {
     fn push(&mut self, place: Place, time: Time, kind: SolutionKind, values: Values) -> bool {
         let places = self.places.get_or_insert_with(|| match place {
             Place::Earth(_, heights) => Places::Earth {
-                points: Points::default(),
+                points: Arc::default(),
                 heights,
             },
             Place::FromBase(_) => Places::FromBase(Vec::new()),
         });
         match (places, place) {
             (Places::Earth { points, heights }, Place::Earth(ecef, of)) if *heights == of => {
-                points.push(TrackPoint::new(Some(time), ecef, kind));
+                Arc::make_mut(points).push(TrackPoint::new(Some(time), ecef, kind));
             }
             (Places::FromBase(points), Place::FromBase(vector)) => {
                 points.push(LocalPoint { time, vector, kind });
@@ -301,12 +331,13 @@ impl Collected {
                         .partial_cmp(&b.0.time())
                         .unwrap_or(Ordering::Equal)
                 });
-                *points = Points::default();
+                let mut sorted = Points::default();
                 self.values.clear();
                 for (point, values) in all {
-                    points.push(point);
+                    sorted.push(point);
                     self.values.push(values);
                 }
+                *points = Arc::new(sorted);
             }
             Places::FromBase(points) => {
                 let mut all: Vec<(LocalPoint, Values)> =
@@ -327,10 +358,14 @@ fn median_step(times: impl Iterator<Item = Time>) -> Option<f64> {
     Some(*step)
 }
 
-/// Counts the lines that the reader took, to name the line of a record.
+/// Counts the lines that the reader took, to name the line of a record, and those of them
+/// that are time marks with no position.
 struct LineCount<'a, R> {
     inner: R,
     lines: &'a Cell<usize>,
+    marks: &'a Cell<usize>,
+    /// The last bytes of the line that is taken.
+    tail: Vec<u8>,
 }
 
 impl<R: BufRead> Read for LineCount<'_, R> {
@@ -347,10 +382,22 @@ impl<R: BufRead> BufRead for LineCount<'_, R> {
     }
 
     fn consume(&mut self, amount: usize) {
+        let kept = NO_POSITION_MARK.len() + MARK_BLANKS_MAX;
         // The bytes are still in the buffer, so this reads nothing.
         if let Ok(chunk) = self.inner.fill_buf() {
-            let ends = chunk.iter().take(amount).filter(|&&b| b == b'\n').count();
-            self.lines.set(self.lines.get() + ends);
+            let taken = &chunk[..amount.min(chunk.len())];
+            for piece in taken.split_inclusive(|&b| b == b'\n') {
+                let from = piece.len().saturating_sub(kept);
+                self.tail.extend_from_slice(&piece[from..]);
+                self.tail.drain(..self.tail.len().saturating_sub(kept));
+                if piece.ends_with(b"\n") {
+                    self.lines.set(self.lines.get() + 1);
+                    if self.tail.trim_ascii_end().ends_with(NO_POSITION_MARK) {
+                        self.marks.set(self.marks.get() + 1);
+                    }
+                    self.tail.clear();
+                }
+            }
         }
         self.inner.consume(amount);
     }
@@ -373,6 +420,19 @@ impl<R: Read> Read for Counting<'_, R> {
     }
 }
 
+/// The name of the file at `path`, without its folder. A path that ends in `.` or `..`
+/// gives that part, and one with no part to show gives [`NO_NAME`].
+pub(crate) fn file_name(path: &Path) -> String {
+    let last = path.file_name().or(match path.components().next_back() {
+        Some(part @ (Component::CurDir | Component::ParentDir)) => Some(part.as_os_str()),
+        _ => None,
+    });
+    last.map_or_else(
+        || NO_NAME.to_owned(),
+        |name| name.to_string_lossy().into_owned(),
+    )
+}
+
 /// Reads the `.pos` file at `path`. The path goes into no text of the result.
 pub(crate) fn open(
     path: &Path,
@@ -386,10 +446,7 @@ pub(crate) fn open(
     }
     progress.set_total(metadata.len());
     let inner = File::open(path).map_err(failed)?;
-    let name = path
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_default();
+    let name = file_name(path);
     let input = BufReader::new(Counting { inner, progress });
     read(name, input, limits, progress)
 }
@@ -405,10 +462,12 @@ pub(crate) fn read(
         Error::Io(error) => unreadable(&error, progress),
         other => message(format!("Cannot read the file: {other}")),
     };
-    let lines = Cell::new(0);
+    let (lines, marks) = (Cell::new(0), Cell::new(0));
     let counted = LineCount {
         inner: input,
         lines: &lines,
+        marks: &marks,
+        tail: Vec::new(),
     };
     let mut reader = PosReader::new(counted).map_err(failed)?;
     let mut base = reader.base_position();
@@ -461,8 +520,9 @@ pub(crate) fn read(
     collected.sort();
     let Some(places) = collected.places else {
         return Err(match bad.first.first() {
+            Some(_) if marks.get() == bad.count => message(MARKS_ONLY_TEXT),
             Some(line) => message(format!("Not a solution file. Line {line}: {}", bad.reason)),
-            None => message("No solution lines."),
+            None => message(NO_LINES_TEXT),
         });
     };
     let spread_m = match &places {
