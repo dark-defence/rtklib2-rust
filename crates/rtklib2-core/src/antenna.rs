@@ -133,3 +133,92 @@ fn interpolate(zenith_deg: f64, variation: &[f64; VARIATION_VALUES]) -> f64 {
         _ => last,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Variation value i is i millimetres, so each result is read off the index.
+    fn ramp() -> ReceiverAntenna {
+        let mut variation = [0.0; VARIATION_VALUES];
+        for (i, value) in variation.iter_mut().enumerate() {
+            *value = i as f64 * 0.001;
+        }
+        ReceiverAntenna {
+            phase_centers: alloc::vec![PhaseCenter {
+                slot: 0,
+                offset: EnuVector::from_raw([0.0; 3]),
+                variation,
+            }],
+            ..ReceiverAntenna::default()
+        }
+    }
+
+    // Expected values: linear interpolation of the ANTEX zenith grid (ANTEX 1.4), by
+    // hand.
+    #[test]
+    fn variation_is_linear_in_the_zenith_angle() {
+        let antenna = ramp();
+        for (zenith, want) in [
+            (0.0, 0.0),
+            (2.5, 0.0005),
+            (5.0, 0.001),
+            (87.5, 0.0175),
+            (90.0, 0.018),
+            (95.0, 0.018),
+            (-10.0, 0.0),
+        ] {
+            let got = antenna.range_corrections(0.0, f64::to_radians(90.0 - zenith), true);
+            assert!((got[0] - want).abs() < 1e-12, "zenith {zenith}: {}", got[0]);
+        }
+    }
+
+    // Expected values: minus the offset component along the line of sight.
+    #[test]
+    fn offset_counts_along_the_line_of_sight() {
+        let mut antenna = ramp();
+        antenna.phase_centers[0].offset = EnuVector::from_raw([0.1, 0.2, 0.3]);
+        for (azimuth, elevation, want) in [(0.0, 0.0, -0.2), (90.0, 0.0, -0.1), (0.0, 90.0, -0.3)] {
+            let got = antenna.range_corrections(
+                f64::to_radians(azimuth),
+                f64::to_radians(elevation),
+                false,
+            );
+            assert!(
+                (got[0] - want).abs() < 1e-15,
+                "az {azimuth} el {elevation}: {}",
+                got[0]
+            );
+            assert_eq!(got[1..], [0.0; 3]);
+        }
+    }
+
+    // Expected values: no antenna gives no correction, with the bits of +0.0.
+    #[test]
+    fn no_antenna_gives_positive_zeros() {
+        let antenna = ReceiverAntenna::default();
+        for (azimuth, elevation) in [(0.0, 0.0), (4.0, 1.5), (f64::NAN, f64::INFINITY)] {
+            let got = antenna.range_corrections(azimuth, elevation, true);
+            assert_eq!(got.map(f64::to_bits), [0.0_f64.to_bits(); 4]);
+        }
+    }
+
+    // Expected values: the delta goes to every slot; the first entry of a slot counts.
+    #[test]
+    fn delta_reaches_every_slot_and_the_first_entry_counts() {
+        let mut antenna = ramp();
+        antenna.delta = EnuVector::from_raw([0.0, 0.0, 1.0]);
+        antenna.phase_centers[0].offset = EnuVector::from_raw([0.0, 0.0, 0.5]);
+        let mut second = antenna.phase_centers[0].clone();
+        second.offset = EnuVector::from_raw([0.0, 0.0, 9.0]);
+        antenna.phase_centers.push(second);
+        let got = antenna.range_corrections(0.0, f64::to_radians(90.0), false);
+        for (slot, want) in [-1.5, -1.0, -1.0, -1.0].into_iter().enumerate() {
+            assert!(
+                (got[slot] - want).abs() < 1e-15,
+                "slot {slot}: {}",
+                got[slot]
+            );
+        }
+    }
+}
