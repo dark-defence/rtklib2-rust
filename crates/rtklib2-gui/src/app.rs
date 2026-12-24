@@ -355,6 +355,11 @@ impl App {
                 self.receivers.selected_mut().send(Command::StopRecording);
                 self.connection.refresh_record_path();
             }
+            Action::MakeRinex => {
+                if let Some(last) = self.receivers.selected().last_recording() {
+                    self.rinex.open(&last.path);
+                }
+            }
             Action::Invalid(text) => self.receivers.selected_mut().model.status = text,
         }
     }
@@ -462,6 +467,7 @@ impl App {
             recording: model.recording.clone(),
             recorded_bytes: model.recorded_bytes,
             name: receiver.name().to_owned(),
+            last: receiver.last_recording().cloned(),
             busy: self.rinex.busy(),
         };
         egui::Panel::left("connection")

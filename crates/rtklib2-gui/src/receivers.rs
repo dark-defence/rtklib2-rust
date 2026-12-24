@@ -1,6 +1,7 @@
 //! The receivers of the program. Data, connection and calculation of one receiver are
 //! one value; the program holds a list of them, and one of them is selected.
 
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::TryRecvError;
 use std::time::Instant;
 
@@ -114,6 +115,29 @@ impl PortSystem {
     }
 }
 
+/// A recording that has ended.
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct Recorded {
+    /// The absolute path of the file.
+    pub(crate) path: PathBuf,
+    pub(crate) bytes: u64,
+}
+
+impl Recorded {
+    /// The recording at `path`; `None` for a file with no bytes. The path is made
+    /// absolute now, so that a later change of the working folder does not matter.
+    fn of(path: &Path, bytes: u64) -> Option<Recorded> {
+        let path = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
+        (bytes > 0).then_some(Recorded { path, bytes })
+    }
+
+    /// The recording at `path` that ended with no count of its bytes: the file
+    /// system says how large it is.
+    fn on_disk(path: &Path) -> Option<Recorded> {
+        Recorded::of(path, std::fs::metadata(path).ok()?.len())
+    }
+}
+
 /// One receiver: what the program knows of it and the connection to it.
 pub(crate) struct Receiver {
     id: ReceiverId,
@@ -129,6 +153,8 @@ pub(crate) struct Receiver {
     session: Option<SessionHandle>,
     /// The switch "rtklib2 SPP". It stays across connections.
     pub(crate) spp_switch: SppSwitch,
+    /// The newest recording that has ended with bytes. It stays across connections.
+    last_recording: Option<Recorded>,
 }
 
 impl Receiver {
@@ -141,6 +167,7 @@ impl Receiver {
             model: Model::of(id),
             session: None,
             spp_switch: SppSwitch::new(),
+            last_recording: None,
         }
     }
 
@@ -159,6 +186,29 @@ impl Receiver {
 
     pub(crate) fn error(&self) -> Option<&str> {
         self.error.as_deref()
+    }
+
+    /// The newest recording of the receiver that has ended with bytes.
+    pub(crate) fn last_recording(&self) -> Option<&Recorded> {
+        self.last_recording.as_ref()
+    }
+
+    /// Takes the recording that `event` ends, when the file holds bytes. Call it before
+    /// the model takes the event: a failure names no file, and the model forgets it.
+    fn note_recording(&mut self, event: &Event) {
+        let ended = match event {
+            Event::RecordingStopped { path, bytes } => Recorded::of(path, *bytes),
+            Event::RecordingFailed(_) => self.cut_recording(),
+            _ => None,
+        };
+        if ended.is_some() {
+            self.last_recording = ended;
+        }
+    }
+
+    /// The recording that is written now, as far as it got.
+    fn cut_recording(&self) -> Option<Recorded> {
+        Recorded::on_disk(self.model.recording.as_deref()?)
     }
 
     /// True while a connection thread is kept.
@@ -290,6 +340,7 @@ impl Receiver {
             {
                 self.error = Some(reason.clone());
             }
+            self.note_recording(&event);
             ended |= self.model.apply(event);
             if let Some(request) = automatic {
                 self.queue_automatic(request);
@@ -298,6 +349,9 @@ impl Receiver {
             self.queue_all(follow_up);
         }
         if thread_gone {
+            if let Some(cut) = self.cut_recording() {
+                self.last_recording = Some(cut);
+            }
             if self.model.connected {
                 self.model.thread_ended();
                 self.error = Some(self.model.status.clone());
