@@ -8,11 +8,33 @@
 //! come from the code under test. The key lines of `testdata/options/f9p_ppk.conf` and
 //! `testdata/options/rtknavi_example.conf` are text of RTKLIB programs. Each assert
 //! message names the stored file.
+//!
+//! The options that a set gives to the engines are compared with the options that the
+//! other RTK tests read from the same files by code of their own, and those give the text
+//! of RTKLIB-EX (`rtk_harness`). The expected lists of values that the library cannot do
+//! are typed by hand from the lines of each file. The runs of `lists.conf` and
+//! `unusual.conf` are compared with `testdata/reference/options_lists.pos` and
+//! `post_opt_unusual.pos`, output of RTKLIB-EX (`commands.txt`, the section on option
+//! files).
 
 mod common;
+mod rtk_harness;
 
-use common::{read_bytes, testdata};
-use rtklib2_formats::options::{OptionNoteKind as Kind, OptionSet, read_options_file};
+use common::{
+    DEVIATION_BOUND, Largest, POSITION_BOUND, RTK_DYNAMICS_RUN, RTK_FIX_RUNS, RTK_OPTION_RUNS,
+    RTK_RUNS, assert_pos_values, parse_pos_lines, read_bytes, read_reference_text, str1_epochs,
+    str1_nav, testdata,
+};
+use rtk_harness::{
+    WHOLE_C_TEXT_RULE, pair_options, pos_solution_lines, pos_solution_text_lines, read_rtk_run,
+    rtk_run_inputs, take_time_step,
+};
+use rtklib2_core::rtk::Rtk;
+use rtklib2_core::spp::{Solution, Spp};
+use rtklib2_formats::options::{
+    OptionNoteKind as Kind, OptionSet, UnsupportedOption, read_options, read_options_file,
+};
+use rtklib2_formats::rinex::{read_nav_file, read_obs_file};
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
@@ -235,4 +257,135 @@ fn hand_written_lists_give_the_values_of_the_written_file() {
         assert_eq!(value, other, "lists.conf: {key}");
     }
     assert_eq!(lists, written, "lists.conf");
+}
+
+/// The path below `testdata/` of a stored option file of `reference`: the file of the
+/// folder `stable` where that one is there, as for the stored output.
+fn reference_conf(name: &str) -> String {
+    let stable = format!("reference/stable/{name}");
+    if testdata(&stable).exists() {
+        stable
+    } else {
+        format!("reference/{name}")
+    }
+}
+
+fn read_set(name: &str) -> OptionSet {
+    read_options_file(testdata(name)).unwrap().0
+}
+
+fn keys(list: &[UnsupportedOption]) -> String {
+    let keys: Vec<&str> = list.iter().map(|option| option.key).collect();
+    keys.join(" ")
+}
+
+/// The runs whose option files ask for `fix-and-hold`, with the keys that the list of
+/// each then holds.
+const HOLD_RUNS: [(&str, &str); 5] = [
+    ("gps_ar_hold", "pos2-armode"),
+    ("multi_ar_auto", "pos2-armode pos2-gloarmode"),
+    ("multi_ar_glo", "pos2-armode pos2-gloarmode"),
+    ("multi_ar_hold", "pos2-armode pos2-gloarmode"),
+    ("multi_ar_kin", "pos2-armode"),
+];
+
+#[test]
+fn rtk_options_and_base_of_each_stored_rtk_run_are_those_of_the_harness() {
+    let runs: Vec<&str> = RTK_RUNS
+        .iter()
+        .chain(&RTK_OPTION_RUNS)
+        .chain(&RTK_FIX_RUNS)
+        .chain([&RTK_DYNAMICS_RUN])
+        .copied()
+        .collect();
+    for name in &runs {
+        let set = read_set(&reference_conf(&format!("rtk_{name}.conf")));
+        let run = read_rtk_run(name);
+        let (options, unsupported) = set.rtk_options();
+        assert_eq!(keys(&unsupported), "", "{name}");
+        assert_eq!(options, pair_options(&run), "{name}");
+        let base = set
+            .base_position()
+            .map(|p| p.into_array().map(f64::to_bits));
+        let expected = run.base_position.into_array().map(f64::to_bits);
+        assert_eq!(base, Some(expected), "{name}");
+    }
+    for (name, expected) in HOLD_RUNS {
+        let set = read_set(&reference_conf(&format!("rtk_{name}.conf")));
+        assert_eq!(keys(&set.rtk_options().1), expected, "{name}");
+    }
+    let stored = stored_files()
+        .iter()
+        .filter(|name| name.starts_with("reference/rtk_"))
+        .count();
+    assert_eq!(stored, runs.len() + HOLD_RUNS.len(), "stored rtk_*.conf");
+}
+
+/// A stored file with the keys of the list of the engine options (those of
+/// `spp_options` for a single point run, else of `rtk_options`), of `post_options` and
+/// of `unsupported`.
+type FileLists = (&'static str, &'static str, &'static str, &'static str);
+
+#[rustfmt::skip]
+const FILE_LISTS: [FileLists; 15] = [
+    ("options/f9p_ppk.conf",
+        "pos1-soltype pos2-armode pos2-gloarmode ant2-postype",
+        "pos1-soltype pos2-armode pos2-gloarmode ant2-postype",
+        "pos1-soltype pos2-armode pos2-gloarmode out-outopt out-timeform out-outstat \
+         ant2-postype"),
+    ("reference/post_ant_name.conf",
+        "ant1-anttype ant1-antdele ant1-antdeln ant1-antdelu \
+         ant2-anttype ant2-antdele ant2-antdeln ant2-antdelu",
+        "ant1-anttype ant1-antdele ant1-antdeln ant1-antdelu \
+         ant2-anttype ant2-antdele ant2-antdeln ant2-antdelu",
+        "out-outopt ant1-anttype ant1-antdele ant1-antdeln ant1-antdelu \
+         ant2-anttype ant2-antdele ant2-antdeln ant2-antdelu"),
+    ("reference/post_base_file.conf", "ant2-postype", "ant2-postype", "ant2-postype"),
+    ("reference/post_form_dgps.conf", "pos1-posmode", "pos1-posmode",
+        "pos1-posmode out-outopt"),
+    ("reference/post_form_lc.conf", "pos1-soltype", "", "out-outopt"),
+    ("reference/post_form_single.conf", "", "", "out-outopt"),
+    ("options/lists.conf", "", "", "out-outopt out-timesys out-timeform out-fieldsep"),
+    ("reference/post_form_rtk.conf", "", "", "out-outopt"),
+    ("reference/post_back_float.conf", "pos1-soltype", "", ""),
+    ("reference/post_back_fix.conf", "pos1-soltype", "", ""),
+    ("reference/post_comb_float.conf", "pos1-soltype", "pos1-soltype", "pos1-soltype"),
+    ("reference/post_one_fore.conf", "", "out-solstatic", "out-solstatic"),
+    ("reference/post_one_comb.conf", "pos1-soltype", "pos1-soltype out-solstatic",
+        "pos1-soltype out-solstatic"),
+    ("reference/rtk_gps_nodyn.conf", "", "", ""),
+    ("options/unusual.conf", "", "", "out-outopt out-timeform"),
+];
+
+#[test]
+fn unsupported_values_of_stored_files() {
+    for (name, engine, post, all) in FILE_LISTS {
+        let path = match name.strip_prefix("reference/") {
+            Some(file) => reference_conf(file),
+            None => name.to_owned(),
+        };
+        let set = read_set(&path);
+        let single = set.get("pos1-posmode").unwrap().to_string() == "single";
+        let list = if single {
+            set.spp_options().1
+        } else {
+            set.rtk_options().1
+        };
+        assert_eq!(keys(&list), engine, "{name}");
+        assert_eq!(keys(&set.post_options().1), post, "{name}");
+        assert_eq!(keys(&set.unsupported()), all, "{name}");
+    }
+}
+
+#[test]
+fn options_with_an_empty_list_are_accepted_by_the_engine() {
+    let mut accepted = 0;
+    for name in stored_files() {
+        let (options, unsupported) = read_set(&name).rtk_options();
+        if unsupported.is_empty() {
+            assert!(Rtk::new(options).is_ok(), "{name}");
+            accepted += 1;
+        }
+    }
+    assert!(accepted >= 34, "{accepted} files");
 }
