@@ -83,6 +83,7 @@
 //!   in degrees or in degrees, minutes and seconds, XYZ, or a baseline, with GPST, UTC or
 //!   JST times, without the velocity columns ([`pos::PosWriter`], [`pos::PosOptions`]).
 //! - Read a `.pos` solution file record by record ([`pos::PosReader`]).
+//! - Write the solution status file (`.stat`) of an RTK run ([`status::StatusWriter`]).
 //! - Write RINEX 2 and RINEX 3 observation and navigation text
 //!   ([`rinex::write_obs_header`], [`rinex::write_obs_epoch`],
 //!   [`rinex::write_nav_header`], [`rinex::write_ephemeris`],
@@ -256,7 +257,7 @@ pub use rtklib2_core::{
 };
 pub use rtklib2_formats::Error as FormatsError;
 pub use rtklib2_formats::{
-    convert, keywords, navmsg, nmea, ntrip, options, pos, raw, rinex, rtcm3, timetag, ubx,
+    convert, keywords, navmsg, nmea, ntrip, options, pos, raw, rinex, rtcm3, status, timetag, ubx,
 };
 #[doc(inline)]
 pub use rtklib2_stream as stream;

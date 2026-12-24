@@ -3,7 +3,88 @@
 //! The solution status file of RTKLIB (`.stat`).
 //!
 //! [`StatusWriter`] writes the lines of one epoch after each solution of the RTK engine,
-//! [`rtklib2_core::rtk::Rtk::solve`].
+//! [`rtklib2_core::rtk::Rtk::solve`]. The file holds what `rnx2rtkp` of RTKLIB-EX writes
+//! with its option `-y`. Lines of single point positioning and of PPP are not written.
+//!
+//! # Lines
+//!
+//! Each line ends with LF and its fields are separated by commas. Every line starts with
+//! its kind, the GPS week and the time of week of the solution (s, 3 decimals). `stat` is
+//! the number of the solution status. The lines of one epoch come in the order of this
+//! table.
+//!
+//! | Line | Fields after the time | Meaning and unit |
+//! |---|---|---|
+//! | `$POS` | stat, x, y, z, fx, fy, fz | Position of the float states and of the fixed states (ECEF, m) |
+//! | `$VELACC` | stat, ve, vn, vu, ae, an, au, and the same six of the fixed states | Velocity (m/s) and acceleration (m/s^2) as east, north, up |
+//! | `$CLK` | stat, 1, clock, GLONASS, Galileo, BeiDou, NavIC, QZSS | Receiver clock bias and clock offsets of the systems (ns) |
+//! | `$ION` | stat, satellite, azimuth, elevation, delay, fixed delay | Degrees; vertical ionosphere delay at L1 (m). Only when the ionosphere is estimated |
+//! | `$TROP` | stat, receiver, delay, fixed delay | Receiver 1 (rover) or 2 (base); zenith delay (m). Only when the troposphere is estimated |
+//! | `$SAT` | satellite, frequency, azimuth, elevation, code residual, phase residual, valid, signal strength, ambiguity, slip, lock, outage, slips, rejects, bias, bias variance, channel bias | See below. Only with [`StatusLevel::Residual`] |
+//!
+//! `$SAT` lines: one for each frequency of each satellite that the single point step used,
+//! in the order of [`rtklib2_core::sat::Satellite`], the frequency from 1. Azimuth and
+//! elevation are in degrees, residuals in m, the signal strength of the rover in dB-Hz.
+//! `valid` is 1 when the update used the satellite. `ambiguity` is 0 (no search looked at
+//! it), 1 (left out), 2 (used) or 3 (held). `slip` has bit 0 for a cycle slip and bit 1
+//! for a half cycle that is not resolved. `lock` counts epochs and can be negative;
+//! `outage`, `slips` and `rejects` are counts. The phase bias and its variance are in
+//! cycles and cycles^2 (m and m^2 with the ionosphere-free combination). The channel bias
+//! is 0: the engine does not estimate it.
+//!
+//! Without dynamics the velocity is that of the Doppler measurements and the other nine
+//! fields of `$VELACC` are 0. The RINEX reader keeps the Doppler with more digits than
+//! RTKLIB-EX (known difference K8 of [`crate::rinex`]), so the last digit of this velocity
+//! can differ.
+//!
+//! # Old values
+//!
+//! Some values are those of an earlier epoch, as in RTKLIB-EX:
+//!
+//! - `$POS` and `$VELACC` print the states of the filter also when the status of the epoch
+//!   is single point, so they can be old values.
+//! - The fields of the fixed states keep the last fix in the float epochs after it.
+//! - The `ambiguity` number stays until the next integer search.
+//!
+//! The lines come in the order of the calls, with no mark between two passes over the
+//! data.
+//!
+//! # Values that are not finite
+//!
+//! A value that is not finite prints as `NaN`, `inf` or `-inf`; RTKLIB-EX prints the text
+//! of the C library for NaN, as for the solution file (known difference KD-PS2 of
+//! [`crate::pos`]).
+//!
+//! # Example
+//!
+//! The caller pairs the epochs, solves each pair and writes it before the next call.
+//!
+//! ```
+//! use rtklib2_core::coord::EcefPosition;
+//! use rtklib2_core::ephemeris::Navigation;
+//! use rtklib2_core::obs::ObsEpoch;
+//! use rtklib2_core::rtk::{Rtk, RtkOptions};
+//! use rtklib2_formats::status::{StatusLevel, StatusWriter};
+//!
+//! fn status_text(
+//!     pairs: &[(ObsEpoch, ObsEpoch)],
+//!     base_position: &EcefPosition,
+//!     nav: &Navigation,
+//! ) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+//!     let mut rtk = Rtk::new(RtkOptions::default())?;
+//!     let mut writer = StatusWriter::new(Vec::new(), StatusLevel::Residual);
+//!     for (rover, base) in pairs {
+//!         // an epoch with no solution has no lines
+//!         if let Ok(solution) = rtk.solve(rover, base, base_position, nav) {
+//!             writer.write_rtk(&solution, &rtk)?;
+//!         }
+//!     }
+//!     Ok(writer.into_inner())
+//! }
+//! # let base = EcefPosition::from_raw([0.0; 3]);
+//! # assert!(status_text(&[], &base, &Navigation::new(Vec::new(), None))?.is_empty());
+//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
 //!
 //! # Known differences from RTKLIB-EX
 //!
