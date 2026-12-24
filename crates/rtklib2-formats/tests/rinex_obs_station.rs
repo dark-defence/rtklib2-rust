@@ -1,7 +1,7 @@
-//! The station data of an observation header: antenna type, antenna delta, marker name
-//! and approximate position. Labels and columns follow RINEX 2.11 and 3.04. Stored files
-//! are read for their own header text; some of them were written by the C program
-//! RTKLIB-EX.
+//! The station data of an observation header: antenna type, antenna delta, marker
+//! name and approximate position. Labels and columns follow RINEX 2.11 and 3.04.
+//! Stored files are read for their own header text; some of them were written by the
+//! C program RTKLIB-EX.
 
 mod common;
 

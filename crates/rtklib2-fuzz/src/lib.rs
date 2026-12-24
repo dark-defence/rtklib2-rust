@@ -560,8 +560,8 @@ pub fn ubx_messages(data: &[u8]) -> usize {
     results
 }
 
-/// RINEX observation file reader, also with a time span, a step and the engine signals
-/// only, and the joining of what it reads. Gives 1 when the file is read.
+/// RINEX observation file reader, also with a time span, a step and the engine
+/// signals only, and the joining of what it reads. Gives 1 when the file is read.
 pub fn rinex_obs(data: &[u8]) -> usize {
     let mut options = rinex::ObsReadOptions::default();
     options.start = Time::from_gps_week(1300, 0.0).ok();
