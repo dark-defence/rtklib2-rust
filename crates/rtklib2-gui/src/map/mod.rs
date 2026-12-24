@@ -3,6 +3,8 @@
 
 pub(crate) mod ground;
 pub(crate) mod moves;
+#[cfg_attr(not(test), expect(dead_code, reason = "no view draws satellites"))]
+pub(crate) mod orbits;
 pub(crate) mod pictures;
 pub(crate) mod projection;
 pub(crate) mod source;
