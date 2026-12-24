@@ -36,15 +36,15 @@ const DEFAULT_DOPPLER_ERROR: f64 = 1.0;
 pub enum SppIonosphere {
     /// The values that GPS sends
     /// ([`Navigation::klobuchar`](crate::ephemeris::Navigation::klobuchar)); without them,
-    /// or when all eight are 0, the default values of RTKLIB-EX. RTKLIB-EX `brdc`.
+    /// or when all eight are 0, the default values of RTKLIB-EX. The option value `brdc`.
     #[default]
     Broadcast,
     /// The values that QZSS sends
     /// ([`Navigation::qzss_klobuchar`](crate::ephemeris::Navigation::qzss_klobuchar)), for
-    /// the satellites of every system. RTKLIB-EX `qzs-brdc`. Without values, or when all
-    /// eight are 0, the ionosphere delay counts as 0 with the variance 0; the values of GPS
-    /// are not taken instead. In a live session that is so until the first ionosphere page
-    /// of a QZSS satellite.
+    /// the satellites of every system. The option value `qzs-brdc`. Without values, or when
+    /// all eight are 0, the ionosphere delay counts as 0 with the variance 0; the values of
+    /// GPS are not taken instead. In a live session that is so until the first ionosphere
+    /// page of a QZSS satellite.
     BroadcastQzss,
 }
 
