@@ -1,4 +1,7 @@
+use eframe::egui::{Pos2, Rect, Vec2};
+
 use super::*;
+use crate::map::projection::Camera;
 
 /// The place of an ECEF point as `[longitude, latitude]` in degrees.
 fn degrees(p: [f64; 3]) -> [f64; 2] {
@@ -76,6 +79,16 @@ fn a_short_line_is_one_piece() {
     assert_eq!(pieces(&[], Rule::Line, PIECE_M), 0);
 }
 
+fn view(lat_deg: f64, lon_deg: f64, width_m: f64) -> Projection {
+    let camera = Camera {
+        lat: lat_deg.to_radians(),
+        lon: lon_deg.to_radians(),
+        width_m,
+    };
+    let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(1000.0, 620.0));
+    Projection::new(camera, rect)
+}
+
 // Table 2 of KML 2.2: the border from (0, 60) to (30, 60) is the parallel of 60, where
 // the great circle would reach 60.85 in the middle. One degree of longitude there is
 // half of 111,320 m, so 30 degrees are 1,669.8 km and 1,670 pieces of 1 km, there and
@@ -116,4 +129,58 @@ fn a_border_has_a_piece_for_each_degree() {
     assert_eq!(border(&ring, 1e12).len(), 10 + 1 + 10);
     assert_eq!(pieces(&ring, Rule::Border, 1e12), 21);
     assert!(border(&[], PIECE_M).is_empty());
+}
+
+// Seen from over (0, 0) the whole equator goes behind the Earth and comes back. The
+// eye at the distance d from the middle sees the equator up to the longitude
+// acos(radius / d); both parts end there, within one piece of 100 km.
+#[test]
+fn a_line_behind_the_earth_is_broken_at_the_horizon() {
+    let projection = view(0.0, 0.0, 22_000_000.0);
+    let points = line(
+        &[[0.0, 0.0], [120.0, 0.0], [-120.0, 0.0], [0.0, 0.0]],
+        100_000.0,
+    );
+    let parts = visible(&projection, &points[0], false, 1.5);
+    assert_eq!(parts.len(), 2);
+    let limit = (RE_WGS84 / projection.eye()[0]).acos().to_degrees();
+    let piece = (100_000.0 / RE_WGS84).to_degrees();
+    let x = |lon: f64| projection.plane(on_ellipsoid([lon, 0.0])).expect("seen")[0];
+    let ends = [parts[0].last().unwrap()[0], parts[1][0][0]];
+    for (end, side) in ends.into_iter().zip([1.0, -1.0]) {
+        let slack = (x(side * limit) - x(side * (limit - piece))).abs();
+        assert!((end - x(side * limit)).abs() <= slack + 1e-6, "{end}");
+    }
+}
+
+// A view of 100 m, and a line along the equator of 3,000 km through its middle: one
+// part, cut 10 points outside of the view, which is 1,000 points wide.
+#[test]
+fn a_long_line_is_cut_at_the_view() {
+    let projection = view(0.0, 0.0, 100.0);
+    let points = line(&[[-13.5, 0.0], [13.5, 0.0]], PIECE_M);
+    let parts = visible(&projection, &points[0], false, 1.5);
+    assert_eq!(parts.len(), 1);
+    let part = &parts[0];
+    assert!(
+        part.iter()
+            .all(|p| p[0].abs() <= 510.0 && p[1].abs() <= 320.0)
+    );
+    assert!((part[0][0] + 510.0).abs() < 1e-6 && (part.last().unwrap()[0] - 510.0).abs() < 1e-6);
+}
+
+// A ring that is all in front comes back to its start; one that goes behind the Earth
+// keeps the part over its start whole.
+#[test]
+fn a_closed_ring_comes_back_to_its_start() {
+    let projection = view(0.0, 0.0, 22_000_000.0);
+    let near = border(
+        &[[-10.0, -10.0], [10.0, -10.0], [10.0, 10.0], [-10.0, 10.0]],
+        PIECE_M,
+    );
+    let parts = visible(&projection, &near, true, 1.5);
+    assert_eq!(parts.len(), 1);
+    assert_eq!(parts[0].first(), parts[0].last());
+    let around = border(&[[0.0, 20.0], [120.0, 20.0], [-120.0, 20.0]], 100_000.0);
+    assert_eq!(visible(&projection, &around, true, 1.5).len(), 1);
 }

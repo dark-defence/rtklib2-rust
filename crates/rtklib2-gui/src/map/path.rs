@@ -11,10 +11,11 @@
 //! All coordinates must be finite, a longitude in -180 to 180 and a latitude in -90 to
 //! 90.
 
+use eframe::egui::Vec2;
 use rtklib2_core::consts::RE_WGS84;
 use rtklib2_core::coord::{Geodetic, geodetic_to_ecef};
 
-use super::projection::{from_unit, unit_space};
+use super::projection::{Projection, from_unit, unit_space};
 
 /// Longest piece of a line or of a border (m, start value, `untested`). Straight pieces
 /// of this length miss a line by at most 0.02 m and a parallel at 60 degrees by at
@@ -29,6 +30,9 @@ const DEGREE_OF_LATITUDE_M: f64 = 111_694.0;
 
 /// The length of one degree of longitude at the equator (m, WGS 84).
 const DEGREE_OF_LONGITUDE_M: f64 = 111_320.0;
+
+/// What a part of a line is cut at: the view, this many points larger to each side.
+const VIEW_MARGIN_PT: f64 = 10.0;
 
 /// Two ends of a line are opposite each other when the sum of their vectors in the
 /// space of the unit sphere is shorter than this.
@@ -197,6 +201,130 @@ pub(crate) fn pieces(points: &[[f64; 2]], rule: Rule, piece_m: f64) -> usize {
             sum.saturating_add(n)
         }),
         Rule::Border => sides(points, piece_m).fold(0, |sum, (_, _, n)| sum.saturating_add(n)),
+    }
+}
+
+/// The parts of a line or of a ring that the eye sees, in the points of the plane of
+/// `projection` (x to the right, y up, from the middle of the view). `closed` joins the
+/// last point to the first one.
+///
+/// A part ends on the horizon where the line goes behind the Earth. A point nearer than
+/// `step_pt` points to the last one that is kept is left out; the last one of a part
+/// stays. Each part is cut at the view and [`VIEW_MARGIN_PT`] around it.
+pub(crate) fn visible(
+    projection: &Projection,
+    points: &[[f64; 3]],
+    closed: bool,
+    step_pt: f64,
+) -> Vec<Vec<[f64; 2]>> {
+    let half = projection.rect().size() / 2.0 + Vec2::splat(VIEW_MARGIN_PT as f32);
+    let half = [f64::from(half.x), f64::from(half.y)];
+    let mut out = Vec::new();
+    for part in in_front(projection, points, closed) {
+        cut(&thinned(&part, step_pt), half, &mut out);
+    }
+    out
+}
+
+/// The parts of a line in front of the horizon, in the plane.
+fn in_front(projection: &Projection, points: &[[f64; 3]], closed: bool) -> Vec<Vec<[f64; 2]>> {
+    let n = points.len();
+    if n == 0 {
+        return Vec::new();
+    }
+    // A ring starts at a hidden point, so that no part is split at its start.
+    let start = if closed {
+        points
+            .iter()
+            .position(|&p| projection.horizon(p) <= 0.0)
+            .unwrap_or(0)
+    } else {
+        0
+    };
+    let steps = if closed { n + 1 } else { n };
+    let mut parts = Vec::new();
+    let mut part: Vec<[f64; 2]> = Vec::new();
+    let mut before: Option<([f64; 3], f64)> = None;
+    for p in (0..steps).map(|i| points[(start + i) % n]) {
+        let height = projection.horizon(p);
+        // The point where the side from the point before crosses the horizon.
+        if let Some((q, h)) = before
+            && (h > 0.0) != (height > 0.0)
+        {
+            let t = h / (h - height);
+            part.extend(projection.plane(std::array::from_fn(|i| q[i] + (p[i] - q[i]) * t)));
+        }
+        if height > 0.0 {
+            part.extend(projection.plane(p));
+        } else if !part.is_empty() {
+            parts.push(std::mem::take(&mut part));
+        }
+        before = Some((p, height));
+    }
+    if !part.is_empty() {
+        parts.push(part);
+    }
+    parts
+}
+
+/// The part without the points that are nearer than `step_pt` to the last one kept.
+/// The last point stays.
+pub(super) fn thinned(part: &[[f64; 2]], step_pt: f64) -> Vec<[f64; 2]> {
+    let mut kept: Vec<[f64; 2]> = Vec::new();
+    for &p in part {
+        if kept
+            .last()
+            .is_none_or(|q| (p[0] - q[0]).hypot(p[1] - q[1]) >= step_pt)
+        {
+            kept.push(p);
+        }
+    }
+    if let (Some(&last), Some(&end)) = (part.last(), kept.last())
+        && last != end
+    {
+        kept.push(last);
+    }
+    kept
+}
+
+/// Adds to `out` the pieces of `part` inside the rectangle of `half` width and height
+/// to each side of the middle.
+fn cut(part: &[[f64; 2]], half: [f64; 2], out: &mut Vec<Vec<[f64; 2]>>) {
+    let mut piece: Vec<[f64; 2]> = Vec::new();
+    for pair in part.windows(2) {
+        let (a, b) = (pair[0], pair[1]);
+        // The share of the side that lies inside.
+        let (mut first, mut last) = (0.0f64, 1.0f64);
+        for axis in 0..2 {
+            let step = b[axis] - a[axis];
+            if step == 0.0 {
+                if a[axis].abs() > half[axis] {
+                    last = -1.0;
+                }
+                continue;
+            }
+            let t = [
+                (-half[axis] - a[axis]) / step,
+                (half[axis] - a[axis]) / step,
+            ];
+            first = first.max(t[0].min(t[1]));
+            last = last.min(t[0].max(t[1]));
+        }
+        if first <= last {
+            let at = |t: f64| {
+                std::array::from_fn(|i| (a[i] + (b[i] - a[i]) * t).clamp(-half[i], half[i]))
+            };
+            if piece.is_empty() {
+                piece.push(at(first));
+            }
+            piece.push(at(last));
+        }
+        if (first > last || last < 1.0) && !piece.is_empty() {
+            out.push(std::mem::take(&mut piece));
+        }
+    }
+    if !piece.is_empty() {
+        out.push(piece);
     }
 }
 
