@@ -226,15 +226,19 @@ pub(crate) fn usual_step(times: &[f64]) -> Option<f64> {
 /// nearest epoch of `a` takes it, the earlier one of two at one distance. No value is made
 /// up between epochs.
 pub(crate) fn pairs(a: &[f64], b: &[f64], longest: f64) -> Vec<(usize, usize)> {
-    let limit = match (usual_step(a), usual_step(b)) {
+    let limit = longest_apart(usual_step(a), usual_step(b), longest);
+    nearest_pairs((a.len(), |i| a[i]), (b.len(), |j| b[j]), limit)
+}
+
+/// The longest time between two epochs of one moment (s), for files with the usual steps
+/// `a` and `b`: half of the shorter step and at most `longest`, `longest` itself when a
+/// file has no usual step; with the slack of the times.
+pub(crate) fn longest_apart(a: Option<f64>, b: Option<f64>, longest: f64) -> f64 {
+    let limit = match (a, b) {
         (Some(x), Some(y)) => longest.min(x.min(y) / 2.0),
         _ => longest,
     };
-    nearest_pairs(
-        (a.len(), |i| a[i]),
-        (b.len(), |j| b[j]),
-        limit + TIME_SLACK_S,
-    )
+    limit + TIME_SLACK_S
 }
 
 /// The walk of [`pairs`] through both lists, each given by its length and its times. It
@@ -249,7 +253,7 @@ fn nearest_pairs(
         return out;
     }
     // The first epoch of `b` after `from` with a time that is not `time`.
-    let mut after = |from: usize, time: f64, b: &mut dyn FnMut(usize) -> f64| {
+    let after = |from: usize, time: f64, b: &mut dyn FnMut(usize) -> f64| {
         (from + 1..b_count)
             .map(|k| (k, b(k)))
             .find(|&(_, other)| other != time)

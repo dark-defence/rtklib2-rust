@@ -5,6 +5,7 @@
 mod app;
 mod compare;
 mod config_model;
+mod cursor;
 mod history;
 mod job;
 mod layers;
