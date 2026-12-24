@@ -52,8 +52,8 @@ pub(crate) fn keep_together<const N: usize>(
 /// The width of a separator, points: the default of `egui::Separator`.
 const SEPARATOR_WIDTH: f32 = 6.0;
 
-/// [`keep_together`] for a group that a separator sets off from the one before it. The
-/// separator is drawn only when the group stays in that line.
+/// [`keep_together`] for a group that a separator sets off from the one before it.
+/// The separator is drawn only when the group stays in that line.
 pub(crate) fn keep_group<const N: usize>(
     ui: &mut egui::Ui,
     salt: &str,
