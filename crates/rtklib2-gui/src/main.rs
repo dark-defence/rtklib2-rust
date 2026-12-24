@@ -7,6 +7,7 @@ mod compare;
 mod config_model;
 mod cursor;
 mod history;
+mod intake;
 mod job;
 #[cfg_attr(not(test), expect(dead_code, reason = "no view opens a KML file"))]
 mod kml;
