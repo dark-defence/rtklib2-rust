@@ -81,6 +81,7 @@ crates/rtklib2-formats/src/rinex/header_text.rs	97	measured
 crates/rtklib2-formats/src/rinex/mod.rs	99	measured
 crates/rtklib2-formats/src/rinex/nav.rs	95	measured
 crates/rtklib2-formats/src/rinex/obs.rs	96	measured
+crates/rtklib2-formats/src/rinex/obs_select.rs	none	new
 crates/rtklib2-formats/src/rinex/obs_type.rs	97	measured
 crates/rtklib2-formats/src/rinex/write_nav.rs	98	measured
 crates/rtklib2-formats/src/rinex/write_obs.rs	97	measured
