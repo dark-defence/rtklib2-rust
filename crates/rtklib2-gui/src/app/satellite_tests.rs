@@ -1106,3 +1106,100 @@ fn x4_a_satellite_placed_by_its_angles_has_no_path() {
         "x4 off"
     );
 }
+
+/// The drawn place of G05, and the first two points of its line behind.
+fn start_of_path(app: &mut App) -> (Pos2, Pos2, Pos2) {
+    let shapes = drawn(app, WIDE);
+    let marks = marks(app, &shapes);
+    let lines = past_lines(&shapes);
+    let newest = lines.last().expect("a line");
+    let ahead = dots(&shapes)[0];
+    let marked = marks.iter().map(|m| m.at);
+    let mark = marked.min_by(|a, b| a.distance(newest[0]).total_cmp(&b.distance(newest[0])));
+    let mark = mark.expect("a mark");
+    assert!(mark.distance(newest[0]) < 0.01, "x5 behind starts at mark");
+    assert!(mark.distance(ahead) < 0.01, "x5 ahead starts at mark");
+    (mark, newest[0], newest[1])
+}
+
+#[test]
+fn x5_a_path_is_made_again_for_new_records_only() {
+    let mut app = g05_bench(0);
+    let (first, _, step) = start_of_path(&mut app);
+    for _ in 0..3 {
+        drawn(&mut app, WIDE);
+    }
+    // 20 s later, in the same minute: the satellite has moved, the path is the same.
+    let later = Event::Message(time_message(20), Instant::now());
+    app.entry_mut().model.apply(later);
+    let (moved, _, same) = start_of_path(&mut app);
+    assert!(moved.distance(first) > 0.3, "x5 moved {first:?} {moved:?}");
+    assert_eq!(same, step, "x5 kept");
+    feed_records(&mut app, records_of("G05"));
+    let (_, start, again) = start_of_path(&mut app);
+    assert!(
+        again.distance(start) < 0.01,
+        "x5 made again {start:?} {again:?}"
+    );
+}
+
+#[test]
+fn x6_each_receiver_has_its_own_paths() {
+    let mut app = g05_bench(0);
+    let first = app.entry().model.tracks.tracks()[0].origin().receiver();
+    let first = first.expect("x6");
+    let (_, _, own) = start_of_path(&mut app);
+    let other = app.receivers.add_selected();
+    feed(&mut app, &stored_keys(), Instant::now());
+    let records = records_of("G05");
+    let moved = records.ephemerides().iter().map(|record| {
+        let mut record = record.clone();
+        record.toe = record.toe + -1_800.0;
+        record
+    });
+    feed_records(&mut app, Navigation::new(moved.collect(), None));
+    let point = TrackPoint::new(None, receiver(), SolutionKind::Single);
+    let tracks = &mut app.receivers.selected_mut().model.tracks;
+    tracks.push(TrackOrigin::Raw(other), point, Instant::now());
+    let (_, _, second) = start_of_path(&mut app);
+    assert!(second.distance(own) > 1.0, "x6 {own:?} {second:?}");
+    app.receivers.select(first);
+    let (_, _, back) = start_of_path(&mut app);
+    assert!(back.distance(own) < 0.01, "x6 back {own:?} {back:?}");
+}
+
+/// The texts of the row of buttons with their boxes.
+fn row_of(app: &mut App, size: egui::Vec2) -> Vec<(String, Rect)> {
+    let shapes = one(app, size, Vec::new());
+    let map = app.map.rect().expect("a map");
+    let above = texts(&shapes).into_iter();
+    let above = above.filter(|(_, r)| r.left() >= map.left() && r.bottom() <= map.top());
+    above.collect()
+}
+
+#[test]
+fn x14_the_row_of_buttons_does_not_change_with_the_range() {
+    let size = vec2(720.0, 600.0);
+    let mut app = bench(true);
+    drawn(&mut app, size);
+    app.map.stay();
+    let limit = 1.12 * 25_510_000.0;
+    let mut rows = Vec::new();
+    for (eye, lines_after) in [(0.99 * limit, true), (1.01 * limit, false)] {
+        look_from(&mut app, size, 0.0, 0.0, eye);
+        drawn(&mut app, size);
+        let row = row_of(&mut app, size);
+        assert_eq!(row_of(&mut app, size), row, "x14 frames {eye}");
+        assert!(row.iter().any(|(t, _)| t == "paths, 1 hour"), "x14 {row:?}");
+        rows.push(row);
+        // Off while the eye is too near: a click does nothing.
+        press(&mut app, size, "signal lines");
+        assert_eq!(app.satellites.lines, lines_after, "x14 {eye}");
+    }
+    // The left panel may be a fraction of a point wider with its key.
+    assert_eq!(rows[0].len(), rows[1].len(), "x14 range");
+    for ((text, near), (other, far)) in rows[0].iter().zip(&rows[1]) {
+        assert_eq!(text, other, "x14 range");
+        assert!(near.min.distance(far.min) < 1.0, "x14 range {text}");
+    }
+}
