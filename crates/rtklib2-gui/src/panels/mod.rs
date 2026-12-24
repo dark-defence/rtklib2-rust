@@ -49,7 +49,7 @@ pub(crate) fn keep_together<const N: usize>(
     kept(ui, salt, false, add);
 }
 
-/// The width of a separator in a row, points (the default of `egui::Separator`).
+/// The width of a separator, points: the default of `egui::Separator`.
 const SEPARATOR_WIDTH: f32 = 6.0;
 
 /// [`keep_together`] for a group that a separator sets off from the one before it. The
