@@ -646,10 +646,9 @@ impl OptionSet {
     /// [`OptionSet::rtk_options`], and `forward`, `backward`, `combined` and
     /// `combined-nophasereset` of `pos1-soltype` give [`Direction::Forward`],
     /// [`Direction::Backward`], [`Direction::Combined`] and
-    /// [`Direction::CombinedKeepFilter`]. With the
-    /// `ant2-postype` `single`, `posfile` or `rinexhead`, [`OptionSet::base_position`]
-    /// gives `None`: the run over files (`post_files` of the crate `rtklib2-stream`) finds
-    /// the position.
+    /// [`Direction::CombinedKeepFilter`]. With the `ant2-postype` `single`, `posfile` or
+    /// `rinexhead`, [`OptionSet::base_position`] gives `None`: the run over files
+    /// (`post_files` of the crate `rtklib2-stream`) finds the position.
     pub fn post_options(&self) -> (PostOptions, Vec<UnsupportedOption>) {
         if self.word("pos1-posmode") == "single" {
             let (options, unsupported) = self.spp_options();

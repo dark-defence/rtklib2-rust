@@ -19,8 +19,7 @@ use common::{
 use std::collections::BTreeSet;
 
 /// The runs of section 42, part (b), in the order of the table, then those of sections 47 and
-/// 62:
-/// name, start option file and the changed keys as `key=value`, in the order of the table.
+/// 62: name, start option file and the changed keys as `key=value`, in the order of the table.
 const OPTION_FILES: [(&str, &str, &[&str]); 52] = [
     ("back_float", "gps_nodyn", &["pos1-soltype=backward"]),
     ("back_fix", "gps_ar_cont", &["pos1-soltype=backward"]),
