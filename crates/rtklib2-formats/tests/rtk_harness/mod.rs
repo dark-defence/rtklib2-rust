@@ -1341,8 +1341,7 @@ pub fn run_antennas(run: &RtkRun) -> [AntennaSetup; 2] {
 /// `out-outsingle` (`output_single`), `misc-timeinterp` (`interpolate_base`: `on` or `off`)
 /// and `pos2-baselen` with `pos2-basesig` (`baseline`: a `pos2-baselen` of `0` is `None`,
 /// any other text is `Some` of the length and the sigma as numbers; C reads both, and makes
-/// a row only for a length above 0). Any other text of the keys with a fixed set of words
-/// panics.
+/// a row only for a length above 0). Another word of a key with fixed words panics.
 /// The keys asserted below have the value that the default of `RtkOptions` stands for, except
 /// `pos1-soltype` (forward), which has no field (the engine runs forward). `systems` is
 /// `RtkRun::systems` (`pos1-navsys`, read by `read_rtk_run`). `pos1-frequency` `l1+l2+l5` is
