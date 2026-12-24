@@ -177,6 +177,8 @@ pub fn join_obs(parts: Vec<RinexObs>) -> RinexObs {
     let joined = |old: usize| places.get(old).and_then(|&new| groups.get(new)).copied();
     let mut marks = Vec::new();
     for (range, start, part_marks) in marked {
+        // The place behind the last epoch of this file, found once for all its marks.
+        let behind = range.clone().filter_map(joined).max().map(|last| last + 1);
         for mark in part_marks {
             let inside = range.start.saturating_add(mark.epoch);
             // A late mark behind the first epoch of a later file: that file kept one epoch
@@ -189,10 +191,11 @@ pub fn join_obs(parts: Vec<RinexObs>) -> RinexObs {
             } else if range.contains(&inside) {
                 joined(inside)
             } else if range.is_empty() {
-                // A file with no epoch: the place comes from the time.
-                Some(epochs.iter().filter(|e| e.time - mark.time < 0.0).count())
+                // A file with no epoch: the place comes from the time. The joined epochs
+                // are in time order.
+                Some(epochs.partition_point(|e| e.time - mark.time < 0.0))
             } else {
-                range.clone().filter_map(joined).max().map(|last| last + 1)
+                behind
             };
             let epoch = epoch.unwrap_or(epochs.len());
             marks.push(TimeMark { epoch, ..mark });
