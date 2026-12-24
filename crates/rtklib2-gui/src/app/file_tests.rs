@@ -455,6 +455,9 @@ fn rows_of_files_that_are_not_open_stop_and_remove() {
     assert_eq!(app.files.rows().count(), 0);
 }
 
+// The tabs stand in the window. The button of the files stands whole in it, in a low
+// window at latest after the wheel has moved the left panel, which gives room to the time
+// bar.
 #[test]
 fn the_plots_and_the_tabs_fit_a_low_window() {
     for size in [SCREEN, egui::vec2(800.0, 500.0)] {
@@ -464,22 +467,37 @@ fn the_plots_and_the_tabs_fit_a_low_window() {
         let output = window_frame(&mut app, egui::RawInput::default(), size);
         assert!(app.plots.heights().iter().all(|&h| h >= 90.0), "{size:?}");
         let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
-        let labels = View::ALL.map(|(_, title)| title);
-        let mut found = Vec::new();
-        for clipped in &output.shapes {
-            if let Shape::Text(text) = &clipped.shape
-                && (labels.contains(&text.galley.text()) || text.galley.text() == "Open files...")
-            {
-                assert!(
-                    screen.contains_rect(text.visual_bounding_rect()),
-                    "{size:?}"
-                );
-                found.push(text.galley.text().to_owned());
+        let whole = |output: &egui::FullOutput, label: &str| {
+            output.shapes.iter().any(|clipped| {
+                matches!(&clipped.shape, Shape::Text(text) if text.galley.text() == label
+                    && screen.contains_rect(text.visual_bounding_rect())
+                    && clipped.clip_rect.contains_rect(text.visual_bounding_rect()))
+            })
+        };
+        for (_, label) in View::ALL {
+            assert!(whole(&output, label), "{size:?}: {label}");
+        }
+        let pointer = egui::Event::PointerMoved(egui::pos2(100.0, 150.0));
+        let wheel = egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, -2000.0),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Wheel,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let mut input = egui::RawInput {
+            events: vec![pointer, wheel],
+            ..Default::default()
+        };
+        let mut last = output;
+        // The scroll is smoothed over several frames.
+        for _ in 0..60 {
+            if whole(&last, "Open files...") {
+                break;
             }
+            last = window_frame(&mut app, std::mem::take(&mut input), size);
         }
-        for label in labels.iter().chain(&["Open files..."]) {
-            assert!(found.iter().any(|f| f == label), "{size:?}: {label}");
-        }
+        assert!(whole(&last, "Open files..."), "{size:?}");
     }
 }
 
