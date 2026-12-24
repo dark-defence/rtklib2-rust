@@ -80,6 +80,7 @@
 //!
 //! [`RtkOptions::interpolate_base`]: crate::rtk::RtkOptions::interpolate_base
 
+mod combine;
 mod pairs;
 
 use alloc::boxed::Box;
@@ -92,7 +93,12 @@ use crate::ephemeris::Navigation;
 use crate::obs::ObsEpoch;
 use crate::rtk::{Rtk, RtkOptions};
 use crate::spp::{Solution, Spp, SppOptions};
+pub use combine::{CombineOptions, combine};
 use pairs::Pairing;
+
+/// Tolerance of a time difference (s), RTKLIB-EX value. The slip detection of the RTK engine
+/// has the same value.
+const DTTOL: f64 = 0.025;
 
 /// The order in which [`process`] takes the rover epochs.
 #[non_exhaustive]
