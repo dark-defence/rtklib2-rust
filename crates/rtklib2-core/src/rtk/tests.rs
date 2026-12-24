@@ -663,3 +663,41 @@ fn states_view_gives_the_troposphere_states() {
         [Some([0.25, 0.3125, 0.375]), Some([0.75, 0.8125, 0.875])]
     );
 }
+
+/// An antenna with a delta or a phase center that is not finite, or with a slot above 3, is
+/// refused, for the rover and for the base. Source: the rule of the options.
+#[test]
+fn validate_rejects_a_bad_antenna() {
+    use crate::antenna::{PhaseCenter, ReceiverAntenna, VARIATION_VALUES};
+    use crate::coord::EnuVector;
+    let center = |slot, offset: f64, value: f64| PhaseCenter {
+        slot,
+        offset: EnuVector::from_raw([0.0, offset, 0.0]),
+        variation: [value; VARIATION_VALUES],
+    };
+    let bad = [
+        ReceiverAntenna {
+            delta: EnuVector::from_raw([0.0, 0.0, f64::NAN]),
+            ..ReceiverAntenna::default()
+        },
+        with_center(center(0, f64::INFINITY, 0.0)),
+        with_center(center(1, 0.0, f64::NAN)),
+        with_center(center(4, 0.0, 0.0)),
+    ];
+    for antenna in bad {
+        rejects(|o| o.antenna_rover = antenna.clone());
+        rejects(|o| o.antenna_base = antenna.clone());
+    }
+    let good = RtkOptions {
+        antenna_base: with_center(center(3, 0.1, 0.001)),
+        ..RtkOptions::default()
+    };
+    assert_eq!(good.validate(), Ok(()));
+}
+
+fn with_center(center: crate::antenna::PhaseCenter) -> crate::antenna::ReceiverAntenna {
+    crate::antenna::ReceiverAntenna {
+        phase_centers: alloc::vec![center],
+        ..crate::antenna::ReceiverAntenna::default()
+    }
+}

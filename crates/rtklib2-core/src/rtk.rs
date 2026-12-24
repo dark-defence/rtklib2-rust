@@ -326,6 +326,7 @@
 //! frequency by the step of the second, so their bias is 9/7 of the right one. In the stored
 //! run with auto calibration the positions move by at most 0.002 m, all before the first fix.
 
+use crate::antenna::ReceiverAntenna;
 use crate::coord::EcefPosition;
 use crate::ephemeris::Navigation;
 use crate::error::Error;
@@ -1086,6 +1087,22 @@ pub struct RtkOptions {
     pub position_variance_limit: f64,
     /// The integer ambiguity resolution. Default: off.
     pub ambiguity: AmbiguityOptions,
+    /// Antenna of the rover: the delta from the station mark and the phase centers. The
+    /// default has no correction. RTKLIB-EX options `ant1-anttype`, `ant1-antdele`,
+    /// `-antdeln`, `-antdelu`; the reader of antenna files is in the crate
+    /// `rtklib2-formats` (module `antex`).
+    ///
+    /// With a delta, the solution is the position of the mark, and so must be the base
+    /// position. The single point position of the rover has no antenna term: it is the
+    /// position of the antenna phase center, as in the lines of `out-outsingle`. A
+    /// frequency slot with no phase center gets the delta only.
+    pub antenna_rover: ReceiverAntenna,
+    /// Antenna of the base, as [`RtkOptions::antenna_rover`]. RTKLIB-EX options
+    /// `ant2-anttype` and `ant2-antdele`, `-antdeln`, `-antdelu`.
+    pub antenna_base: ReceiverAntenna,
+    /// Apply the phase center variation of both antennas. RTKLIB-EX option
+    /// `pos1-posopt2`, default off. The offsets and the deltas do not depend on it.
+    pub antenna_variation: bool,
 }
 
 impl Default for RtkOptions {
@@ -1138,6 +1155,9 @@ impl Default for RtkOptions {
             acceleration_noise_vertical: DEFAULT_ACCELERATION_NOISE_VERTICAL,
             position_variance_limit: DEFAULT_POSITION_VARIANCE_LIMIT,
             ambiguity: AmbiguityOptions::default(),
+            antenna_rover: ReceiverAntenna::default(),
+            antenna_base: ReceiverAntenna::default(),
+            antenna_variation: false,
         }
     }
 }
@@ -1175,7 +1195,7 @@ impl RtkOptions {
     /// not check them.
     ///
     /// Gives [`Error::InvalidOptions`] when `frequencies` is not 1 to 4, `iterations` is 0,
-    /// a number is not finite, or a standard deviation, noise, ratio, factor, limit or
+    /// a number is not finite, a phase center has a slot above 3, or a standard deviation, noise, ratio, factor, limit or
     /// threshold is below 0.
     ///
     /// Six fields may be negative: `elevation_mask` and the two masks of [`AmbiguityOptions`]
@@ -1212,7 +1232,9 @@ impl RtkOptions {
             && self.doppler_error.is_finite()
             && self.ambiguity.elevation_mask.is_finite()
             && self.ambiguity.hold_elevation_mask.is_finite()
-            && self.ambiguity.glonass_bias.is_finite();
+            && self.ambiguity.glonass_bias.is_finite()
+            && antenna_is_valid(&self.antenna_rover)
+            && antenna_is_valid(&self.antenna_base);
         let non_negative_ok = non_negative.iter().all(|v| v.is_finite() && *v >= 0.0);
         if frequencies_ok && self.iterations > 0 && finite_ok && non_negative_ok {
             Ok(())
@@ -1220,6 +1242,17 @@ impl RtkOptions {
             Err(Error::InvalidOptions)
         }
     }
+}
+
+/// Whether every number of an antenna is finite and every slot exists.
+fn antenna_is_valid(antenna: &ReceiverAntenna) -> bool {
+    let finite = |values: &[f64]| values.iter().all(|value| value.is_finite());
+    finite(antenna.delta.as_array())
+        && antenna.phase_centers.iter().all(|center| {
+            center.slot < state::MAX_FREQUENCIES
+                && finite(center.offset.as_array())
+                && finite(&center.variation)
+        })
 }
 
 /// A message of the RTK engine: one variant for each message of the RTK engine of RTKLIB-EX
