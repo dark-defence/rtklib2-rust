@@ -523,3 +523,53 @@ impl Read for Counted<'_> {
         }
     }
 }
+
+/// The part files of one run. Each one that is still there is removed when this is
+/// cleared or dropped. It is made before the files are, so it also covers a failed
+/// opening.
+struct Parts {
+    /// The absolute paths, in the order of [`RINEX_FILES`]; empty where there is none.
+    paths: [String; RINEX_FILES.len()],
+}
+
+impl Parts {
+    /// Free part names for the final paths.
+    fn new(finals: &[String; RINEX_FILES.len()]) -> Parts {
+        let id = std::process::id();
+        Parts {
+            paths: finals.each_ref().map(|path| {
+                if path.is_empty() {
+                    return String::new();
+                }
+                let mut part = format!("{path}.part-{id}");
+                // The name of a file that is there is not ours: opening would empty
+                // it and the clean-up would remove it.
+                let mut next = 2;
+                while taken(&part) {
+                    part = format!("{path}.part-{id}-{next}");
+                    next += 1;
+                }
+                part
+            }),
+        }
+    }
+
+    /// Removes the part files and gives the names of those that stay.
+    fn clear(&mut self) -> Vec<String> {
+        let mut left = Vec::new();
+        for path in &mut self.paths {
+            let path = std::mem::take(path);
+            if !path.is_empty() && std::fs::remove_file(&path).is_err() && taken(&path) {
+                let name = Path::new(&path).file_name();
+                left.push(name.map_or_else(String::new, |n| n.to_string_lossy().into()));
+            }
+        }
+        left
+    }
+}
+
+impl Drop for Parts {
+    fn drop(&mut self) {
+        self.clear();
+    }
+}
