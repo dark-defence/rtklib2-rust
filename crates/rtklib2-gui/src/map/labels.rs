@@ -4,7 +4,7 @@
 
 use eframe::egui::{Pos2, Rect, Vec2, pos2, vec2};
 
-use crate::position::{BASE_TEXT, PositionState, RECEIVER_NAME};
+use crate::position::{BASE_TEXT, PositionState};
 
 /// Small things whose middles are nearer than this to the first one of a group join it
 /// (points, start value, `untested`).
@@ -143,9 +143,11 @@ pub(crate) struct Newest<'a> {
     pub(crate) state: PositionState,
 }
 
-/// The names at the newest points of a receiver, each with its place. Two points that are
-/// near share the name of the receiver, unless the first one is held as a base.
+/// The names at the newest points of the receiver `head`, each with its place. Two
+/// points that are near share the name of the receiver, unless the first one is held as
+/// a base.
 pub(crate) fn receiver_names(
+    head: &str,
     raw: Option<Newest<'_>>,
     processed: Option<Newest<'_>>,
 ) -> Vec<(Pos2, String)> {
@@ -154,7 +156,7 @@ pub(crate) fn receiver_names(
         (Some(raw), Some(processed))
             if !raw.name.ends_with(BASE_TEXT) && raw.at.distance(processed.at) <= APART_POINTS =>
         {
-            vec![(raw.at, raw.state.after_name(RECEIVER_NAME))]
+            vec![(raw.at, raw.state.after_name(head))]
         }
         (raw, processed) => [raw, processed].into_iter().flatten().map(own).collect(),
     }
@@ -175,7 +177,7 @@ mod tests {
     }
 
     fn names(raw: Option<Newest<'_>>, processed: Option<Newest<'_>>) -> Vec<String> {
-        let found = receiver_names(raw, processed);
+        let found = receiver_names("Receiver", raw, processed);
         found.into_iter().map(|(_, name)| name).collect()
     }
 

@@ -26,7 +26,7 @@ use crate::map::tiles;
 use crate::map::world::{self, Ball, Block, Chain, Piece, World};
 use crate::panels::satellites::{self, Counts, Sky};
 use crate::panels::{STALE_COLOR, distance_text, place_text};
-use crate::position::{PositionState, RECEIVER_NAME};
+use crate::position::PositionState;
 use crate::track::TrackOrigin;
 
 /// The first target of the camera, latitude and longitude in degrees (start values,
@@ -451,10 +451,10 @@ fn buttons(ui: &mut egui::Ui, offer: &Offer) -> Buttons {
     .inner
 }
 
-/// The position that **Go to receiver** looks at: the newest point of the receiver, else
-/// that of rtklib2.
+/// The position that **Go to receiver** looks at: the newest point of the selected
+/// receiver, else that of rtklib2.
 fn receiver_place(shown: &[Shown<'_>]) -> Option<(TrackOrigin, [f64; 3])> {
-    let places = shown.iter().filter_map(|one| {
+    let places = shown.iter().filter(|one| one.selected).filter_map(|one| {
         let origin = one.track.origin();
         origin.receiver()?;
         Some((origin, one.track.points().next_back()?.ground()))
@@ -595,6 +595,8 @@ impl MapView {
             self.moves.follow = !self.moves.follow;
             buttons.go_to_receiver |= self.moves.follow;
         }
+        let selected = receiver_place(tracks.shown).and_then(|(origin, _)| origin.receiver());
+        buttons.go_to_receiver |= self.moves.selection(selected);
         if let Some(sky) = sky.as_mut() {
             sky.view.shown |= buttons.satellites;
             sky.view.lines ^= buttons.lines;
@@ -1130,7 +1132,7 @@ fn newest_of<'a>(
     })
 }
 
-/// Draws the names of the things on the map: the receiver, with all its shown tracks, and
+/// Draws the names of the things on the map: each receiver, with all its shown tracks, and
 /// each file. A thing that is small on the screen gets a ring, one for all that are near,
 /// with their names beside it; a receiver that is not small has names at its newest
 /// points (`newest`, one for each track of `shown`). No name covers a mark, a ring,
@@ -1153,20 +1155,34 @@ fn names(
     let mut rings: Vec<(egui::Pos2, String)> = Vec::new();
     // The names at points, each with its point.
     let mut texts: Vec<(egui::Pos2, String)> = Vec::new();
-    let receiver = || shown.iter().filter(|one| !of_file(one));
-    let raw = receiver().find(|one| matches!(one.track.origin(), TrackOrigin::Raw(_)));
-    let processed = receiver().find(|one| matches!(one.track.origin(), TrackOrigin::Processed(_)));
-    match small(projection, receiver()) {
-        Some(middle) => {
-            let head = raw.or(processed).and_then(|one| one.state);
-            let name = head.map(|state| state.after_name(RECEIVER_NAME));
-            rings.extend(middle.zip(name));
-        }
-        None => {
-            texts = labels::receiver_names(
+    // The receivers in the order of their tracks, each with its own ring or names.
+    let mut ids: Vec<_> = shown
+        .iter()
+        .filter_map(|one| one.track.origin().receiver())
+        .collect();
+    ids.dedup();
+    for id in ids {
+        let receiver = || {
+            shown
+                .iter()
+                .filter(|one| one.track.origin().receiver() == Some(id))
+        };
+        let raw = receiver().find(|one| matches!(one.track.origin(), TrackOrigin::Raw(_)));
+        let processed =
+            receiver().find(|one| matches!(one.track.origin(), TrackOrigin::Processed(_)));
+        let Some(head) = raw.or(processed) else {
+            continue;
+        };
+        match small(projection, receiver()) {
+            Some(middle) => {
+                let name = head.state.map(|state| state.after_name(head.head));
+                rings.extend(middle.zip(name));
+            }
+            None => texts.extend(labels::receiver_names(
+                head.head,
                 newest_of(shown, newest, raw),
                 newest_of(shown, newest, processed),
-            );
+            )),
         }
     }
     for file in shown.iter().filter(of_file) {

@@ -123,7 +123,7 @@ fn s2_no_fix_wins_over_the_age_of_the_last_point() {
         .model
         .apply(Event::Message(Decoded::NavPvt(Box::new(lost)), now));
     assert_eq!(state(&app), PositionState::NoFix);
-    assert_eq!(words_with(&mut app, "Receiver"), ["Receiver, no fix"]);
+    assert_eq!(words_with(&mut app, "Receiver"), ["Receiver 1, no fix"]);
 }
 
 // The newest point lies 30 points left of the name of London: its mark does not reach the
@@ -153,7 +153,7 @@ fn m3_a_name_on_satellite_pictures_is_light_on_a_dark_plate() {
     push_at(&mut app, 0.0, 0.0, Instant::now());
     let shapes = map_shapes(&mut app);
     let name = shapes.iter().find_map(|shape| match shape {
-        egui::Shape::Text(text) if text.galley.text().starts_with("Receiver, ") => Some(text),
+        egui::Shape::Text(text) if text.galley.text().starts_with("Receiver 1, ") => Some(text),
         _ => None,
     });
     let name = name.expect("a name on the map");
@@ -208,7 +208,10 @@ fn m4_the_name_and_the_state_show_at_every_width() {
                     .collect();
                 assert_eq!(names.len(), 1, "{size:?} {width_m} {word}: {names:?}");
                 // From far the ring has the name of the receiver, near the point its own.
-                let exact = [format!("Receiver{word}"), format!("Receiver, raw{word}")];
+                let exact = [
+                    format!("Receiver 1{word}"),
+                    format!("Receiver 1, raw{word}"),
+                ];
                 assert!(exact.contains(&names[0].0), "{width_m}: {}", names[0].0);
             }
         }
@@ -492,7 +495,7 @@ fn a_ring_names_the_receiver_first_and_the_files_in_list_order() {
     open_places(&mut app, "order", &files);
     assert_eq!(
         words_with(&mut app, ".pos"),
-        ["Receiver, not connected\na.pos\nb.pos\n+ 2 more"]
+        ["Receiver 1, not connected\na.pos\nb.pos\n+ 2 more"]
     );
 }
 
@@ -507,13 +510,13 @@ fn each_of_two_names_says_its_state() {
         .model
         .tracks
         .push(TrackOrigin::PROCESSED, point, Instant::now());
-    let mut names = words_with(&mut app, "Receiver, ");
+    let mut names = words_with(&mut app, "Receiver 1, ");
     names.sort();
     assert_eq!(
         names,
         [
-            "Receiver, processed, not connected",
-            "Receiver, raw, not connected"
+            "Receiver 1, processed, not connected",
+            "Receiver 1, raw, not connected"
         ]
     );
 }
@@ -540,11 +543,11 @@ fn lost_fix(at: Instant) -> Event {
 /// The word at the right of the head "Receiver" over the rows of the list.
 fn head_word(app: &mut App) -> String {
     let texts = map_texts_at(app, SCREEN, 100.0);
-    let head = texts.iter().find(|(text, _)| text == "Receiver");
+    let head = texts.iter().find(|(text, _)| text == "Receiver 1");
     let head = head.expect("the head").1;
     let beside = |(text, rect): &&(String, egui::Rect)| {
         let level = (rect.center().y - head.center().y).abs() < 4.0;
-        level && text != "Receiver" && rect.left() > head.right() && rect.left() < 237.0
+        level && text != "Receiver 1" && rect.left() > head.right() && rect.left() < 237.0
     };
     let word = texts.iter().find(beside);
     word.expect("a word beside the head").0.clone()
@@ -604,4 +607,53 @@ fn the_row_of_rtklib2_says_no_solution_and_stopped() {
         .model
         .apply(Event::Spp(update(1, stopped, Instant::now())));
     assert_eq!(said(&mut app, "stopped"), 1);
+}
+
+/// A second receiver with one reported position at each of the two cities; the first
+/// one is selected.
+fn two_cities() -> App {
+    let mut app = map_over(4.0, 2.0, 19_500_000.0);
+    let first = app.entry().id();
+    let second = app.receivers.add_selected();
+    app.receivers.select(first);
+    for (id, (_, lat, lon)) in [(first, LISBON), (second, CAPE_TOWN)] {
+        let place = Geodetic::from_raw([lat.to_radians(), lon.to_radians(), 0.0]);
+        let place = geodetic_to_ecef(&place).into_array();
+        let point = TrackPoint::new(None, place, SolutionKind::Single);
+        app.receivers.select(id);
+        let tracks = &mut app.entry_mut().model.tracks;
+        tracks.push(TrackOrigin::Raw(id), point, Instant::now());
+    }
+    app.receivers.select(first);
+    app
+}
+
+#[test]
+fn two_receivers_have_two_rings_and_their_own_names() {
+    let mut app = two_cities();
+    assert_eq!(rings(&mut app), 2);
+    assert_eq!(
+        words_with(&mut app, "Receiver"),
+        ["Receiver 1, not connected", "Receiver 2, not connected"]
+    );
+}
+
+#[test]
+fn go_to_receiver_and_follow_take_the_selected_one() {
+    let mut app = two_cities();
+    let first = app.entry().id();
+    let second = app.receivers.iter().nth(1).expect("two").id();
+    let at = |app: &App, (_, lat, lon): (&str, f64, f64)| {
+        let camera = camera_of(app);
+        (camera.lat.to_degrees() - lat).abs() < 1e-6 && (camera.lon.to_degrees() - lon).abs() < 1e-6
+    };
+    app.receivers.select(second);
+    map_frame(&mut app, Vec::new());
+    press(&mut app, "Go to receiver");
+    assert!(at(&app, CAPE_TOWN), "{:?}", camera_of(&app));
+    press(&mut app, "Follow");
+    app.receivers.select(first);
+    map_frame(&mut app, Vec::new());
+    map_frame(&mut app, Vec::new());
+    assert!(at(&app, LISBON), "{:?}", camera_of(&app));
 }
