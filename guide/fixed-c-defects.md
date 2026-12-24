@@ -249,12 +249,12 @@ Converter (5); Streams and stream server (9); NTRIP (5); Programs (6).
   measurements, rounding removes every digit of the result. Variances become zero or
   negative, the state leaves the filter, and later positions jump.
 - rtklib2 does: Takes the gain from the factors `L D L'` of the innovation covariance and
-  adds two terms that cannot be negative, `(I - K H') P (I - K H')' + K R K'`. A matrix
+  adds two terms that, apart from rounding, cannot be negative on the diagonal, `(I - K H') P (I - K H')' + K R K'`. A matrix
   that is not positive definite gives an error.
 - Effect: Runs with dynamics on and 15 s or more between the epochs. In the stored run
   `multi_ar_dyn` (30 s) RTKLIB-EX writes 26 of 120 lines, with an error of up to 40 km;
   rtklib2 writes 120 lines, at most 0.46 m from the surveyed position. In `gps_kin` (30 s)
-  RTKLIB-EX is up to 253 m off. In runs of one direction without dynamics the deviations of
+  one line of RTKLIB-EX is 253 m from the line of rtklib2, the others are within 0.7 m. In runs of one direction without dynamics the deviations of
   the stored runs change by at most 0.006 m, and positions do not change by more than the
   last printed digit.
 

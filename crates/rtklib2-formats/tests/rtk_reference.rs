@@ -4,7 +4,7 @@
 //! Source of the expected values: the stored C output under `testdata/reference/` (`.pos` files,
 //! status files and trace extracts; the folder `stable` has the files of the C program with one
 //! changed function, where they differ), described in `testdata/reference/commands.txt`,
-//! sections 13 to 15, and the counts of those files, counted by hand; for the other tests, the
+//! sections 13 to 15 and 45, and the counts of those files, counted by hand; for the other tests, the
 //! property that the doc of the test names. A test here is a rule (an assert) or information (a
 //! print); the comment of each test says which. The end-to-end tests of the engine compare the
 //! `.pos` files of the runs of `commands.txt`, section 14, for all their epochs. The message of
@@ -13,7 +13,7 @@
 //!
 //! Rule RT: on macOS on ARM64 (`common::STORED_OUTPUT_HOST`, the host of the stored C output) in
 //! a build without debug assertions (`cargo test --release`), every solution line that the
-//! engine gives for the 18 runs that no known difference reaches must be the whole text of the
+//! engine gives for the 18 other runs of section 14 than the two named below must be the whole text of the
 //! line of the stored `.pos` file (`check_whole_c_text`, `WHOLE_C_TEXT_RULE`). So there the
 //! values of the `.pos` columns that a doc below calls information are held too, through the
 //! text. Two runs are not held to the text (`KNOWN_DIFFERENCE_RUNS`): `multi_dop`, where known
