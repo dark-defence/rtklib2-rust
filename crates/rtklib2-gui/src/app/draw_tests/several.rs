@@ -190,7 +190,7 @@ fn the_paths_of_one_port_are_one() {
 #[cfg(unix)]
 #[test]
 fn a_link_and_its_device_are_one_port_on_linux() {
-    let name = format!("rtklib2-gui-n4-{}", std::process::id());
+    let name = format!("rtklib2-gui-port-link-{}", std::process::id());
     let folder = std::env::temp_dir().join(name);
     std::fs::create_dir_all(&folder).expect("a folder");
     let device = folder.join("device");
@@ -324,7 +324,7 @@ fn the_neighbour_of_a_removed_receiver_is_selected_and_its_points_go() {
     app.receivers.add_selected();
     app.receivers.select(first);
     app.entry_mut().model.connected = false;
-    open_places(&mut app, "n10", &[("kept.pos", 1.0, 1.0)]);
+    open_places(&mut app, "removed", &[("kept.pos", 1.0, 1.0)]);
     let track = &app.entry().model.tracks.tracks()[0];
     let points = track.weak_points();
     map_frame(&mut app, Vec::new());
@@ -369,7 +369,7 @@ fn the_order_of_the_list_is_the_order_on_the_map() {
         tracks.push(origin, point, test_now());
     }
     let block = |number| ["raw", "processed"].map(|part| format!("Receiver {number}, {part}"));
-    open_places(&mut app, "n11", &[("after.pos", 1.0, 1.0)]);
+    open_places(&mut app, "list-order", &[("after.pos", 1.0, 1.0)]);
     let file = vec!["after.pos".to_owned()];
     let order = |first, second| [&block(first)[..], &block(second), &file].concat();
     assert_eq!(map_order(&mut app), order(1, 2));
