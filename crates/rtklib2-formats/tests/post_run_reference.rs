@@ -134,3 +134,109 @@ fn read_post_case(case: &PostCase) -> (RtkRun, Direction) {
     };
     (run, direction)
 }
+
+/// The solutions of the library for a relative run.
+fn solve_run(run: &RtkRun, direction: Direction) -> Vec<Solution> {
+    let mut options = PostOptions::new(PostMethod::Relative(pair_options(run)));
+    options.direction = direction;
+    let input = PostInput::relative(&run.rover, &run.base, run.base_position, &run.nav);
+    let result = process(&input, &options, &mut |_| ControlFlow::Continue(())).expect("options");
+    assert!(!result.stopped);
+    result.solutions
+}
+
+/// Checks solutions against the C file of the run and prints the count of equal lines.
+fn check_case(case: &PostCase, solutions: &[Solution]) {
+    let name = case.name;
+    let text = read_stable_or_original_text(&format!("post_{name}.pos"));
+    let lines: Vec<PosLine> = parse_pos_lines(&text);
+    assert_eq!(lines.len(), case.lines, "{name}: lines of the C file");
+    assert_eq!(solutions.len(), case.lines, "{name}: solutions");
+    let stored = pos_solution_text_lines(&text);
+    let references: Vec<&Solution> = solutions.iter().collect();
+    let written = pos_solution_lines(&references);
+    let equal = written
+        .iter()
+        .zip(&stored)
+        .filter(|(a, b)| a.as_str() == **b)
+        .count();
+    println!(
+        "{name}: lines with the whole C text: {equal} of {}",
+        case.lines
+    );
+    if WHOLE_C_TEXT_RULE {
+        for (index, (port, c)) in written.iter().zip(&stored).enumerate() {
+            assert_eq!(port, c, "{name}: line {index}");
+        }
+    }
+    let mut largest = Largest::default();
+    for (index, (solution, line)) in solutions.iter().zip(&lines).enumerate() {
+        let deviation = if line.q == 1 {
+            BASE_LINE_DEVIATION_BOUND
+        } else {
+            DEVIATION_BOUND
+        };
+        assert_pos_values(
+            &format!("{name}: "),
+            index,
+            solution,
+            line,
+            &mut largest,
+            POSITION_BOUND,
+            deviation,
+        );
+        let age = solution.age.expect("an age");
+        assert_eq!(
+            format!("{age:.2}"),
+            format!("{:.2}", line.age),
+            "{name}: line {index}: age"
+        );
+        let ratio = solution.ratio.unwrap_or(0.0);
+        assert!(
+            (ratio - line.ratio).abs() <= RTK_RATIO_BOUND,
+            "{name}: line {index}: ratio {ratio} against {}",
+            line.ratio
+        );
+    }
+}
+
+/// Runs `case` with the direction of its option file and checks it.
+fn check_run(case: &PostCase) -> Vec<Solution> {
+    let (run, direction) = read_post_case(case);
+    let solutions = solve_run(&run, direction);
+    check_case(case, &solutions);
+    solutions
+}
+
+fn assert_times_fall(solutions: &[Solution]) {
+    assert!(
+        solutions
+            .windows(2)
+            .all(|pair| pair[1].time - pair[0].time < 0.0)
+    );
+}
+
+fn count_status(solutions: &[Solution], q: u8) -> usize {
+    solutions.iter().filter(|s| s.status.q() == q).count()
+}
+
+#[test]
+fn backward_float_run_is_that_of_c() {
+    let solutions = check_run(&BACK_FLOAT);
+    assert_times_fall(&solutions);
+    assert_eq!(count_status(&solutions, 2), 115);
+}
+
+#[test]
+fn backward_fix_run_is_that_of_c() {
+    let solutions = check_run(&BACK_FIX);
+    assert_times_fall(&solutions);
+    assert_eq!(count_status(&solutions, 1), 109);
+    assert_eq!(count_status(&solutions, 2), 6);
+}
+
+#[test]
+fn backward_interpolated_base_run_is_that_of_c() {
+    let solutions = check_run(&BACK_INTP);
+    assert_times_fall(&solutions);
+}
