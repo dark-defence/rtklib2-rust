@@ -424,7 +424,7 @@ mod tests {
         }
     }
 
-    /// Says to a child of the test below what it is to check.
+    /// Says to a child of a test what it is to check.
     const PROXY_CHILD: &str = "RTKLIB2_GUI_PROXY_CHILD";
 
     /// What the child of [`the_environment_names_the_proxy_of_the_client`]
@@ -442,10 +442,12 @@ mod tests {
         }
     }
 
-    /// Runs the test below once more with only `variables` as proxy settings.
-    fn run_child(wanted: &str, variables: &[(&str, &str)]) {
+    /// Runs the test `test` of this module once more, in a program of its own
+    /// with only `variables` as proxy settings. `wanted` tells it that it is
+    /// the child.
+    fn run_child(test: &str, wanted: &str, variables: &[(&str, &str)]) {
         let (_, module) = module_path!().split_once("::").expect("module");
-        let name = format!("{module}::the_environment_names_the_proxy_of_the_client");
+        let name = format!("{module}::{test}");
         let mut child = Command::new(std::env::current_exe().expect("this program"));
         child.args(["--exact", &name, "--test-threads=1"]);
         for name in PROXY_VARIABLES.iter().chain(&["NO_PROXY", "no_proxy"]) {
@@ -468,12 +470,17 @@ mod tests {
         if let Ok(wanted) = std::env::var(PROXY_CHILD) {
             return proxy_child(&wanted);
         }
+        let test = "the_environment_names_the_proxy_of_the_client";
         let http = "http://127.0.0.1:1";
         let unreadable = "socks5//127.0.0.1:1";
-        run_child("none", &[("ALL_PROXY", unreadable)]);
-        run_child("none", &[("https_proxy", "ftp://127.0.0.1:1")]);
-        run_child("some", &[("ALL_PROXY", "")]);
-        run_child("some", &[("ALL_PROXY", unreadable), ("HTTPS_PROXY", http)]);
+        run_child(test, "none", &[("ALL_PROXY", unreadable)]);
+        run_child(test, "none", &[("https_proxy", "ftp://127.0.0.1:1")]);
+        run_child(test, "some", &[("ALL_PROXY", "")]);
+        run_child(
+            test,
+            "some",
+            &[("ALL_PROXY", unreadable), ("HTTPS_PROXY", http)],
+        );
 
         // The whole way: the client of the program asks the proxy, the proxy
         // refuses, and nobody goes to the target without it.
@@ -482,7 +489,7 @@ mod tests {
         let steps = socks5_steps(target.port(), 5);
         let proxy = Server::start_behind(steps, Reply::Silence);
         let text = format!("socks5://127.0.0.1:{}", proxy.port());
-        run_child(&target.port().to_string(), &[("ALL_PROXY", &text)]);
+        run_child(test, &target.port().to_string(), &[("ALL_PROXY", &text)]);
         assert_eq!(proxy.matched(), 1);
         // The server takes connections in order. So when the head of this one is
         // there, every connection before it is counted.
@@ -710,6 +717,11 @@ mod tests {
 
     #[test]
     fn the_client_of_the_program_sends_nothing_over_plain_http() {
+        // A child, as the proxy settings of this computer must not count.
+        if std::env::var_os(PROXY_CHILD).is_none() {
+            let test = "the_client_of_the_program_sends_nothing_over_plain_http";
+            return run_child(test, "plain", &[]);
+        }
         let server = Server::start(answer("404 Not Found", &[], b""));
         let address = server.address("/tile");
         let client = client().expect("no proxy, or one that can be read");
