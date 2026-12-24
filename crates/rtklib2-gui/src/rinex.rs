@@ -573,3 +573,127 @@ impl Drop for Parts {
         self.clear();
     }
 }
+
+/// Makes the files of the plan. `progress` shows the bytes of all passes and stops the
+/// work.
+pub(crate) fn run(plan: &Plan, progress: &Progress) -> Result<Made, Failure> {
+    run_with(plan, progress, &|path| Ok(Box::new(File::open(path)?)))
+}
+
+/// [`run`] with another way to open the recording.
+pub(crate) fn run_with(
+    plan: &Plan,
+    progress: &Progress,
+    opener: &Opener<'_>,
+) -> Result<Made, Failure> {
+    // First: a folder that somebody has removed is not made again.
+    let len = std::fs::metadata(&plan.input)
+        .map_err(|error| failure(Cause::Size(&error), None, &plan.names))?
+        .len();
+    progress.set_total(PASSES * len);
+    let recording = Recording {
+        path: Path::new(&plan.input),
+        name: &plan.name,
+        len,
+        progress,
+        opener,
+        passes: Cell::new(0),
+        note: RefCell::new(None),
+    };
+    let mut parts = Parts::new(&plan.finals);
+    // `convert` owns the set of files, so the files are closed before they are
+    // removed: Windows may keep an open file.
+    let result = convert(plan, &recording, &parts);
+    let left = parts.clear();
+    match result {
+        Ok(made) => {
+            progress.add_done((PASSES * len).saturating_sub(progress.done()));
+            Ok(Made { left, ..made })
+        }
+        Err(failure) if left.is_empty() => Err(failure),
+        Err(failure) => {
+            let mut message = match failure {
+                Failure::Cancelled => text::CANCELLED.to_owned(),
+                Failure::Message(message) => message,
+            };
+            for part in &left {
+                message.push(' ');
+                message.push_str(&text::not_removed(part));
+            }
+            Err(Failure::Message(message))
+        }
+    }
+}
+
+/// Writes the part files and renames them to the final names.
+fn convert(plan: &Plan, recording: &Recording<'_>, parts: &Parts) -> Result<Made, Failure> {
+    let names = &plan.names;
+    let fail = |cause: Cause<'_>| failure(cause, recording.noted().as_ref(), names);
+    // Stops the run when the user wants it, or when a read error was passed over.
+    let check = || -> Result<(), Failure> {
+        if recording.progress.is_cancelled() {
+            return Err(Failure::Cancelled);
+        }
+        match recording.noted() {
+            Some(Note::ReadFailed(words)) => Err(Failure::Message(text::unreadable(&words))),
+            Some(Note::Cancelled) => Err(Failure::Cancelled),
+            None => Ok(()),
+        }
+    };
+
+    let part_names = parts.paths.each_ref().map(String::as_str);
+    let files = RinexFileSet::create(&[&plan.input], &part_names)
+        .map_err(|error| fail(Cause::Open(&error.failure)))?;
+    let inputs: [&dyn ConvertInput; 1] = [recording];
+    let scanned = scan(&inputs, InputFormat::Ubx, &options(plan.choices))
+        .map_err(|error| fail(Cause::Scan(&error)))?;
+    check()?;
+    recording.scanned();
+    let written = files
+        .write(&inputs, &scanned)
+        .map_err(|error| fail(Cause::Write(&error)))?;
+    check()?;
+    if written.records[0] == 0 {
+        return Err(fail(Cause::NoMeasurements));
+    }
+    for ((path, name), existing) in plan.finals.iter().zip(names).zip(plan.existing) {
+        if !path.is_empty() && !existing && taken(path) {
+            return Err(fail(Cause::Appeared(name)));
+        }
+    }
+    let mut placed: Vec<&str> = Vec::new();
+    let mut rows = Vec::new();
+    for (index, file) in RINEX_FILES.into_iter().enumerate() {
+        let name = &names[index];
+        if name.is_empty() {
+            continue;
+        }
+        let records = written.records[index];
+        let count = if records > 0 {
+            std::fs::rename(&parts.paths[index], &plan.finals[index]).map_err(|error| {
+                fail(Cause::Rename {
+                    name,
+                    error: &error,
+                    placed: &placed,
+                })
+            })?;
+            placed.push(name);
+            Count::Records(records)
+        } else if plan.existing[index] {
+            Count::OldStays
+        } else {
+            Count::NoData
+        };
+        rows.push(Row {
+            name: name.clone(),
+            file,
+            count,
+        });
+    }
+    Ok(Made {
+        rows,
+        time_marks: written.time_marks,
+        span: written.span,
+        left: Vec::new(),
+    })
+}
