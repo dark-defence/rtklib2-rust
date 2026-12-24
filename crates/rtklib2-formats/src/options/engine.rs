@@ -15,8 +15,9 @@ use rtklib2_core::spp::{SnrMask, SppOptions};
 use std::fmt::{self, Write as _};
 
 /// A value of an option set that this library cannot do. The methods that make the
-/// options of an engine return a list of these: a program must look at the list, because
-/// a run with the options alone does not do what the value asks.
+/// options of an engine or of the position writer return a list of these: a program must
+/// look at the list, because a run with the options alone does not do what the value
+/// asks.
 ///
 /// The list depends on the values, not on the lines of a file. A key that the file does
 /// not have counts with its RTKLIB default. So a file without `pos2-armode` asks for
@@ -118,15 +119,20 @@ enum Run {
 
 /// What the library does with a key.
 enum State {
-    /// The value goes into a field of the options or into a position.
+    /// The value goes into a field of the options, into a position or into the choice
+    /// of a header.
     Field,
     /// The value decides, by the rule of the key, whether the engine can do it.
     Judged(fn(&OptionSet, Run) -> bool),
     /// As `Judged`, for a key with no field: the way back from engine options gives it
     /// its default, which is what an engine does.
     NoField(fn(&OptionSet, Run) -> bool),
-    /// The same for a key of the solution file, judged for a whole run only.
+    /// A key of the solution file: the rule says whether the position writer cannot do
+    /// the value. Listed by `pos_options` and by the list of a whole file.
     Output(fn(&OptionSet) -> bool),
+    /// A key of another output of a run, which this library does not write: listed by
+    /// the list of a whole file only.
+    OtherOutput(fn(&OptionSet) -> bool),
     /// The value changes no result, for the given reason.
     NoEffect(#[allow(dead_code, reason = "states why; a test reads it")] &'static str),
 }
@@ -200,7 +206,7 @@ fn single_static(set: &OptionSet, run: Run) -> bool {
     run == Run::Post && fixed && set.word("out-solstatic") == "single"
 }
 
-use State::{Field, Judged, NoEffect, NoField, Output};
+use State::{Field, Judged, NoEffect, NoField, OtherOutput, Output};
 
 /// Every key of an option file with its state, in the order of the file.
 #[rustfmt::skip]
@@ -260,15 +266,15 @@ const STATES: [(&str, State); 128] = [
     ("pos2-niter", Judged(|s, r| relative_negative(s, r, "pos2-niter"))),
     ("pos2-baselen", Field),
     ("pos2-basesig", Field),
-    ("out-solformat", Output(|s| s.word("out-solformat") != "llh")),
-    ("out-outhead", Output(|s| s.word("out-outhead") != "on")),
+    ("out-solformat", Output(|s| s.word("out-solformat") == "nmea")),
+    ("out-outhead", Field),
     ("out-outopt", Output(|s| s.word("out-outopt") != "off")),
     ("out-outvel", Output(|s| s.word("out-outvel") != "off")),
-    ("out-timesys", Output(|s| s.word("out-timesys") != "gpst")),
-    ("out-timeform", Output(|s| s.word("out-timeform") != "tow")),
-    ("out-timendec", Output(|s| s.whole("out-timendec") != 3)),
-    ("out-degform", Output(|s| s.word("out-degform") != "deg")),
-    ("out-fieldsep", Output(|s| !s.text("out-fieldsep").is_empty())),
+    ("out-timesys", Field),
+    ("out-timeform", Field),
+    ("out-timendec", Field),
+    ("out-degform", Field),
+    ("out-fieldsep", Field),
     ("out-outsingle", Field),
     ("out-maxsolstd", Output(|s| s.real("out-maxsolstd") > 0.0)),
     ("out-height", Output(|s| s.word("out-height") == "geodetic")),
@@ -276,7 +282,7 @@ const STATES: [(&str, State); 128] = [
     ("out-solstatic", Judged(single_static)),
     ("out-nmeaintv1", NoEffect(REAL_TIME)),
     ("out-nmeaintv2", NoEffect(REAL_TIME)),
-    ("out-outstat", Output(|s| s.word("out-outstat") != "off")),
+    ("out-outstat", OtherOutput(|s| s.word("out-outstat") != "off")),
     ("stats-eratio1", Field),
     ("stats-eratio2", Field),
     ("stats-eratio5", Field),
@@ -339,13 +345,18 @@ impl OptionSet {
     /// The values that a run cannot do, in the order of the file; with `output` also
     /// those of the solution file.
     fn listed(&self, run: Run, output: bool) -> Vec<UnsupportedOption> {
+        self.values_where(|state| match state {
+            Judged(rule) | NoField(rule) => rule(self, run),
+            Output(rule) | OtherOutput(rule) => output && rule(self),
+            Field | NoEffect(_) => false,
+        })
+    }
+
+    /// The values of the keys whose state `listed` takes, in the order of the file.
+    fn values_where(&self, listed: impl Fn(&State) -> bool) -> Vec<UnsupportedOption> {
         STATES
             .iter()
-            .filter(|(_, state)| match state {
-                Judged(rule) | NoField(rule) => rule(self, run),
-                Output(rule) => output && rule(self),
-                Field | NoEffect(_) => false,
-            })
+            .filter(|(_, state)| listed(state))
             .filter_map(|&(key, _)| {
                 let value = self.get(key)?.to_string();
                 Some(UnsupportedOption { key, value })
@@ -595,9 +606,9 @@ impl OptionSet {
         (options, self.listed(Run::Post, false))
     }
 
-    /// All values that a run in the mode of the set cannot do: the list of
-    /// [`OptionSet::post_options`] and the keys of the solution file, in the order of an
-    /// option file.
+    /// All values that a run in the mode of the set cannot do: the lists of
+    /// [`OptionSet::post_options`] and [`OptionSet::pos_options`] and the solution status
+    /// file (`out-outstat`), in the order of an option file.
     pub fn unsupported(&self) -> Vec<UnsupportedOption> {
         let run = match self.word("pos1-posmode") {
             "single" => Run::Single,
@@ -608,6 +619,7 @@ impl OptionSet {
 }
 
 mod back;
+mod output;
 
 #[cfg(test)]
 mod tests;

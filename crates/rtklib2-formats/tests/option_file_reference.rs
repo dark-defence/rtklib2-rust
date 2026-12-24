@@ -351,8 +351,7 @@ const FILE_LISTS: [FileLists; 15] = [
     ("options/f9p_ppk.conf",
         "pos1-soltype pos2-armode pos2-gloarmode ant2-postype",
         "pos1-soltype pos2-armode pos2-gloarmode ant2-postype",
-        "pos1-soltype pos2-armode pos2-gloarmode out-outopt out-timeform out-outstat \
-         ant2-postype"),
+        "pos1-soltype pos2-armode pos2-gloarmode out-outopt out-outstat ant2-postype"),
     ("reference/post_ant_name.conf",
         "ant1-anttype ant1-antdele ant1-antdeln ant1-antdelu \
          ant2-anttype ant2-antdele ant2-antdeln ant2-antdelu",
@@ -365,7 +364,7 @@ const FILE_LISTS: [FileLists; 15] = [
         "pos1-posmode out-outopt"),
     ("reference/post_form_lc.conf", "pos1-soltype", "", "out-outopt"),
     ("reference/post_form_single.conf", "", "", "out-outopt"),
-    ("options/lists.conf", "", "", "out-outopt out-timesys out-timeform out-fieldsep"),
+    ("options/lists.conf", "", "", "out-outopt"),
     ("reference/post_form_rtk.conf", "", "", "out-outopt"),
     ("reference/post_back_float.conf", "pos1-soltype", "", ""),
     ("reference/post_back_fix.conf", "pos1-soltype", "", ""),
@@ -374,7 +373,7 @@ const FILE_LISTS: [FileLists; 15] = [
     ("reference/post_one_comb.conf", "pos1-soltype", "pos1-soltype out-solstatic",
         "pos1-soltype out-solstatic"),
     ("reference/rtk_gps_nodyn.conf", "", "", ""),
-    ("options/unusual.conf", "", "", "out-outopt out-timeform"),
+    ("options/unusual.conf", "", "", "out-outopt"),
 ];
 
 #[test]

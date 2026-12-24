@@ -12,8 +12,11 @@
 //!
 //! [`OptionSet::post_options`] gives the options of a run over whole files,
 //! [`OptionSet::rtk_options`] and [`OptionSet::spp_options`] those of one engine, and
-//! [`OptionSet::base_position`] the position of the base. Each method that gives options
-//! also gives a list of [`UnsupportedOption`]: the values that this library cannot do.
+//! [`OptionSet::base_position`] the position of the base. [`OptionSet::pos_options`]
+//! gives the options of the writer of the solution file, and
+//! [`OptionSet::writes_header`] whether the file has a header. Each method that gives
+//! options also gives a list of [`UnsupportedOption`]: the values that this library
+//! cannot do.
 //!
 //! The way back is [`OptionSet::set_rtk_options`], [`OptionSet::set_spp_options`] and
 //! [`OptionSet::set_base_position`].

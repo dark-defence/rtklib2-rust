@@ -14,9 +14,8 @@ fn keys(list: &[UnsupportedOption]) -> Vec<&str> {
     list.iter().map(|option| option.key).collect()
 }
 
-/// The values of a set with an empty list of each kind: no integer search, and the time
-/// form of the solution file that the library writes.
-const CLEAN: [(&str, &str); 2] = [("pos2-armode", "off"), ("out-timeform", "tow")];
+/// The values of a set with an empty list of each kind: no integer search.
+const CLEAN: [(&str, &str); 1] = [("pos2-armode", "off")];
 
 /// The values over [`CLEAN`], and the keys that are in the lists of `rtk_options`,
 /// `spp_options`, `post_options` and `unsupported`, each as words.
@@ -202,29 +201,42 @@ fn values_that_depend_on_another_key_are_listed() {
 
 #[test]
 fn keys_of_the_solution_file_are_listed_for_a_whole_run_only() {
-    for (key, value) in [
-        ("out-solformat", "xyz"),
-        ("out-solformat", "enu"),
-        ("out-solformat", "nmea"),
-        ("out-outhead", "off"),
-        ("out-outopt", "on"),
-        ("out-outvel", "on"),
-        ("out-timesys", "utc"),
-        ("out-timesys", "jst"),
-        ("out-timeform", "hms"),
-        ("out-timendec", "2"),
-        ("out-degform", "dms"),
-        ("out-fieldsep", ";"),
-        ("out-maxsolstd", "1"),
-        ("out-height", "geodetic"),
-        ("out-outstat", "state"),
-        ("out-outstat", "residual"),
+    // With whether the list of the writer holds the key too.
+    for (key, value, writer) in [
+        ("out-solformat", "nmea", true),
+        ("out-outopt", "on", true),
+        ("out-outvel", "on", true),
+        ("out-maxsolstd", "1", true),
+        ("out-height", "geodetic", true),
+        ("out-outstat", "state", false),
+        ("out-outstat", "residual", false),
     ] {
         check(&[(&[(key, value)], ["", "", "", key])]);
         let single = ("pos1-posmode", "single");
         check(&[(&[(key, value), single], ["pos1-posmode", "", "", key])]);
+        let expected: &[&str] = if writer { &[key] } else { &[] };
+        assert_eq!(keys(&set_of(&[(key, value)]).pos_options().1), expected);
     }
     check_values("out-maxsolstd", &["-1"], ["", "", "", ""]);
+}
+
+/// A value of a key of the solution file that the writer can do is not listed.
+#[test]
+fn values_of_the_writer_are_not_listed() {
+    for (key, value) in [
+        ("out-solformat", "xyz"),
+        ("out-solformat", "enu"),
+        ("out-outhead", "off"),
+        ("out-timesys", "utc"),
+        ("out-timesys", "jst"),
+        ("out-timeform", "tow"),
+        ("out-timendec", "-1"),
+        ("out-degform", "dms"),
+        ("out-fieldsep", ";"),
+    ] {
+        check_values(key, &[value], ["", "", "", ""]);
+        assert_eq!(set_of(&[(key, value)]).pos_options().1, [], "{key}={value}");
+    }
 }
 
 #[test]
