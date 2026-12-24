@@ -61,7 +61,7 @@ use rtklib2_formats::rinex::{
 };
 use rtklib2_formats::status::{StatusLevel, StatusWriter};
 
-use crate::file::OutputError;
+use crate::file::{OutputError, OutputFailure, create_distinct_outputs};
 
 /// What gives the options of a run: it gets the data that was read and may change the form
 /// of the `.pos` file.
@@ -287,6 +287,9 @@ impl StdError for PostError {
         }
     }
 }
+
+/// What is added to the name of the `.pos` file to name the status file (as RTKLIB).
+const STATUS_SUFFIX: &str = ".stat";
 
 /// Base epochs are read this long before the start and after the end of the span (s).
 /// RTKLIB-EX value.
@@ -566,4 +569,108 @@ pub fn run_to_writer(
         return Err(PostError::StatusWithoutName);
     }
     prepare_run(files, span, base, output, prepare)?.solve(out, None, None, observer)
+}
+
+/// A run over files that writes the `.pos` file `name` and, when `output.status` is set,
+/// the status file `<name>.stat`. A missing folder of `name` is made. Old files of these
+/// names are replaced only after all inputs are read and the options are checked.
+///
+/// `prepare` is called once, after the inputs are read: it gets the data (for example the
+/// antenna values of the headers), may change the form of the `.pos` file and gives the
+/// options of the run. It can refuse the run with [`PostError::Refused`].
+///
+/// `observer` sees each rover epoch as that of [`process`] does, and can stop the run. The
+/// `.pos` file then holds the solutions up to that epoch and the report says `stopped`.
+///
+/// # Errors
+///
+/// [`PostError`]: an input, the data, the options, the outputs or a write. Only
+/// [`PostError::Write`] can leave a changed file.
+///
+/// ```no_run
+/// use std::ops::ControlFlow;
+/// use rtklib2_core::coord::EcefPosition;
+/// use rtklib2_core::post::PostOptions;
+/// use rtklib2_core::rtk::RtkOptions;
+/// use rtklib2_stream::post_files::{BasePosition, PostFiles, PostOutput, PostSpan, run_to_files};
+///
+/// let names = ["rover.obs", "base.obs", "brdc.nav"].map(String::from);
+/// let report = run_to_files(
+///     &PostFiles::from_arguments(&names)?,
+///     &PostSpan::default(),
+///     &BasePosition::Given(EcefPosition::from_raw([-3_978_242.4, 3_382_841.2, 3_649_902.8])),
+///     &PostOutput::default(),
+///     "rover.pos",
+///     &mut |_, _| Ok(PostOptions::relative(RtkOptions::default())),
+///     &mut |_| ControlFlow::Continue(()),
+/// )?;
+/// println!("{} solutions", report.solutions);
+/// # Ok::<(), rtklib2_stream::post_files::PostError>(())
+/// ```
+pub fn run_to_files(
+    files: &PostFiles,
+    span: &PostSpan,
+    base: &BasePosition,
+    output: &PostOutput,
+    name: &str,
+    prepare: &mut Prepare<'_>,
+    observer: &mut Observer<'_>,
+) -> Result<PostReport, PostError> {
+    if name.is_empty() {
+        return Err(PostError::NoOutputName);
+    }
+    let run = prepare_run(files, span, base, output, prepare)?;
+    let status_name = match output.status {
+        Some(_) => format!("{name}{STATUS_SUFFIX}"),
+        None => String::new(),
+    };
+    let inputs: Vec<&str> = files
+        .rover
+        .iter()
+        .chain(&files.base)
+        .chain(&files.navigation)
+        .chain(&files.protected)
+        .map(String::as_str)
+        .collect();
+    let names = [name, status_name.as_str()];
+    let mut outputs = create_distinct_outputs(&inputs, &names)
+        .map_err(|error| output_error(&names, error))?
+        .into_iter()
+        .map(|file| file.map(BufWriter::new));
+    let Some(mut pos) = outputs.next().flatten() else {
+        return Err(PostError::NoOutputName);
+    };
+    let mut status_file = outputs.next().flatten();
+    let status = match (output.status, status_file.as_mut()) {
+        (Some(level), Some(file)) => Some(Status {
+            name: &status_name,
+            writer: StatusWriter::new(file, level),
+        }),
+        _ => None,
+    };
+    let mut report = run.solve(&mut pos, Some(name), status, observer)?;
+    report.files.push(name.to_owned());
+    if let Some(mut file) = status_file {
+        file.flush().map_err(|error| PostError::Write {
+            name: Some(status_name.clone()),
+            error: error.into(),
+        })?;
+        report.files.push(status_name);
+    }
+    Ok(report)
+}
+
+/// The error of the preparation of the outputs, with the name of the output.
+fn output_error(names: &[&str], error: OutputError) -> PostError {
+    let name = match &error.failure {
+        OutputFailure::InputAlias { output, .. } | OutputFailure::Open { output, .. } => {
+            names.get(*output)
+        }
+        OutputFailure::OutputAlias { second, .. } => names.get(*second),
+        _ => names.first(),
+    };
+    PostError::Output {
+        name: name.map_or_else(String::new, |name| (*name).to_owned()),
+        error,
+    }
 }
