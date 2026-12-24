@@ -5,7 +5,7 @@
 use eframe::egui;
 
 use super::{MARK_RADIUS, RowChange, RowLook, box_and_mark, name_line, row_menu};
-use crate::map::shapes::{Colours, Prepared};
+use crate::map::shapes::{Colours, Prepared, Shapes};
 use crate::open::OpenKml;
 use crate::solution_file::grouped;
 
@@ -60,6 +60,22 @@ pub(crate) fn start_boxes(prepared: &Prepared) -> Vec<bool> {
     };
     boxes.extend(prepared.tracks.iter().map(|track| !track.hidden));
     boxes
+}
+
+/// The shapes that the box `at` switches.
+pub(crate) fn shapes_of(prepared: &Prepared, at: usize) -> Vec<&Shapes> {
+    let in_groups = group_boxes(prepared);
+    if at >= in_groups {
+        let track = prepared.tracks.get(at - in_groups);
+        return track.iter().map(|track| &track.shapes).collect();
+    }
+    match prepared.groups.as_slice() {
+        [one] => vec![[&one.places, &one.lines, &one.areas][at]],
+        groups => {
+            let group = &groups[at];
+            vec![&group.places, &group.lines, &group.areas]
+        }
+    }
 }
 
 /// `word` for one, and `word` with an `s` else.

@@ -13,6 +13,7 @@ use rtklib2_core::coord::{EcefPosition, ecef_to_geodetic};
 use self::kml_rows::Chosen;
 use crate::compare::horizontal_95;
 use crate::live_spp::{SppModel, SppState};
+use crate::map::shapes::Shapes;
 use crate::open::{Files, OpenFile, OpenKml, Row};
 use crate::panels::distance_text;
 use crate::panels::plots::PlotFile;
@@ -1213,6 +1214,68 @@ impl LayerList {
             None => (None, None),
         }
     }
+
+    /// The open KML files whose box is on, in the order of the list, each with the
+    /// shapes of its boxes that are on.
+    pub(crate) fn kml_shown<'a>(&self, files: &'a Files) -> Vec<KmlShown<'a>> {
+        self.rows
+            .iter()
+            .filter_map(|&(origin, state)| {
+                let TrackOrigin::File(number) = origin else {
+                    return None;
+                };
+                let open = files.kml_file(number).filter(|_| state.shown)?;
+                let boxes = self.kml.get(&number)?;
+                let on = (0..boxes.len()).filter(|&at| boxes[at]);
+                let parts = on.flat_map(|at| kml_rows::shapes_of(open.prepared(), at));
+                Some(KmlShown {
+                    number,
+                    name: open.name(),
+                    boxes: boxes.clone(),
+                    parts: parts.collect(),
+                })
+            })
+            .collect()
+    }
+
+    /// The corners around what [`LayerAction::GoToKml`] shows; `None` when no box of
+    /// it is on.
+    pub(crate) fn kml_corners(
+        &self,
+        files: &Files,
+        number: u64,
+        row: Option<usize>,
+    ) -> Option<[[f64; 3]; 2]> {
+        let prepared = files.kml_file(number)?.prepared();
+        let boxes = self.kml.get(&number)?;
+        let which = match row {
+            Some(row) => kml_rows::rows(prepared, boxes).into_iter().nth(row)?.boxes,
+            None => (0..boxes.len()).collect(),
+        };
+        let on = which.into_iter().filter(|&at| boxes[at]);
+        let shapes = on.flat_map(|at| kml_rows::shapes_of(prepared, at));
+        around(shapes.filter_map(Shapes::corners))
+    }
+}
+
+/// The corners around all of `corners`.
+pub(crate) fn around(corners: impl Iterator<Item = [[f64; 3]; 2]>) -> Option<[[f64; 3]; 2]> {
+    corners.reduce(|[low, high], [a, b]| {
+        [
+            std::array::from_fn(|i| low[i].min(a[i])),
+            std::array::from_fn(|i| high[i].max(b[i])),
+        ]
+    })
+}
+
+/// What the map shows of one KML file.
+pub(crate) struct KmlShown<'a> {
+    pub(crate) number: u64,
+    pub(crate) name: &'a str,
+    /// The state of each box of the file.
+    pub(crate) boxes: Vec<bool>,
+    /// The shapes of the boxes that are on: groups in their order, then tracks.
+    pub(crate) parts: Vec<&'a Shapes>,
 }
 
 /// The heading of the list with the button that opens files, and below it what is said

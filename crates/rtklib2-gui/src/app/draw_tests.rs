@@ -3214,6 +3214,7 @@ impl Bench {
                 let tracks = crate::panels::map::Tracks {
                     all: None,
                     shown: &[],
+                    kml: &[],
                     known: false,
                     now: self.now,
                 };

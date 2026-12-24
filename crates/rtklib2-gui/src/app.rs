@@ -606,9 +606,11 @@ impl App {
         let dark = self.ground.dark(ui.visuals().dark_mode);
         let (sources, selected) = self.receivers.for_map();
         let shown = self.layers.shown_all(&sources, &self.files, dark);
+        let kml = self.layers.kml_shown(&self.files);
         let all = self.layers.all_boxes(&sources);
         let tracks = Tracks {
             shown: &shown,
+            kml: &kml,
             known: sources.iter().any(|one| !one.tracks.tracks().is_empty()),
             now,
             all,
