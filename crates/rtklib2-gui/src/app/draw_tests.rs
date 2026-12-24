@@ -544,10 +544,7 @@ fn every_view_draws_before_any_data() {
     assert_eq!(app.entry().model.status, STATUS_NOT_CONNECTED);
     for (title, drawn) in &drawn {
         assert!(drawn.has("\nLayers\n"), "{title}");
-        assert!(
-            drawn.has("Open a solution file, or connect a receiver."),
-            "{title}"
-        );
+        assert!(drawn.has("Open a file, or connect a receiver."), "{title}");
     }
 }
 

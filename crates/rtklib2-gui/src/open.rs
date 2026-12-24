@@ -184,6 +184,8 @@ pub(crate) struct Files {
     nothing_chosen: bool,
     /// The most points of all open files together.
     points_max: usize,
+    /// A name of the files that were added last ends like one of a KML file.
+    added_kml: bool,
 }
 
 impl Default for Files {
@@ -195,6 +197,7 @@ impl Default for Files {
             dialog: None,
             nothing_chosen: false,
             points_max: POINTS_MAX,
+            added_kml: false,
         }
     }
 }
@@ -203,6 +206,7 @@ impl Files {
     /// Puts the files at `paths` at the end of the list. They are read one at a time, in
     /// [`Files::poll`].
     pub(crate) fn add(&mut self, paths: Vec<PathBuf>) {
+        self.added_kml = paths.iter().any(|path| named_kml(path));
         self.nothing_chosen = false;
         for path in paths {
             let name = self.free_name(solution_file::file_name(&path));
@@ -371,6 +375,12 @@ impl Files {
         self.entries.retain(|entry| entry.number != number);
     }
 
+    /// Whether a name among the files that were added last says KML. The name says
+    /// nothing of what a file is read as; it says which view is to be shown.
+    pub(crate) fn added_kml(&self) -> bool {
+        self.added_kml
+    }
+
     /// The points of all open files, the coordinates of KML files among them.
     pub(crate) fn points(&self) -> usize {
         let solutions = self.open_files().map(|open| open.file.places.len());
@@ -446,6 +456,13 @@ impl Entry {
     fn is_reading(&self) -> bool {
         matches!(self.state, State::Reading(_))
     }
+}
+
+fn named_kml(path: &Path) -> bool {
+    let ending = path.extension().and_then(|ending| ending.to_str());
+    ending.is_some_and(|ending| {
+        ending.eq_ignore_ascii_case("kml") || ending.eq_ignore_ascii_case("kmz")
+    })
 }
 
 /// Reads the file at `path`. What it holds says its kind, its name says nothing. The path

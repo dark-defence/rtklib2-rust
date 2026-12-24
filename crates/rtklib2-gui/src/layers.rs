@@ -26,7 +26,7 @@ use crate::track::{BLOCK_POINTS, SolutionKind, Track, TrackOrigin, TrackPoint, T
 const HEADING: &str = "Layers";
 
 /// Said while there is no track and no file.
-const EMPTY_TEXT: &str = "Open a solution file, or connect a receiver.";
+const EMPTY_TEXT: &str = "Open a file, or connect a receiver.";
 
 /// Said while there is no file, but a receiver with rows.
 const NO_FILE_TEXT: &str = "Open a solution file to see it here.";

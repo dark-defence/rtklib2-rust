@@ -280,9 +280,13 @@ impl App {
         }
     }
 
-    /// A view that shows files stays; any other one gives way to the plots.
+    /// After files were added: the view Map when one is named like a KML file, which
+    /// has no plots. Else a view that shows files stays, and any other one gives way to
+    /// the plots.
     fn show_files(&mut self) {
-        if !matches!(self.view, View::Map | View::Plots) {
+        if self.files.added_kml() {
+            self.view = View::Map;
+        } else if !matches!(self.view, View::Map | View::Plots) {
             self.view = View::Plots;
         }
     }
@@ -525,6 +529,7 @@ impl App {
                     let dark = ui.visuals().dark_mode;
                     let plotted = self.layers.plot_files(&self.files, dark);
                     let any_open = self.files.open_files().next().is_some();
+                    self.plots.only_kml = !any_open && self.files.open_count() > 0;
                     // Without a file the view holds the button, off while the dialog
                     // is open.
                     let enabled = any_open || !self.files.asking();

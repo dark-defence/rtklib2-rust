@@ -579,3 +579,44 @@ fn a_place_keeps_the_colour_of_a_dark_map_over_satellite_pictures() {
         crate::map::shapes::Colours::of(false).own
     );
 }
+
+#[test]
+fn a_kml_name_shows_the_map_and_other_files_the_plots() {
+    let folder = folder("o6");
+    let kml = folder.join("a.KML");
+    let kmz = folder.join("a.kmz");
+    let text = format!("<kml><Document>{}</Document></kml>", place(0.0, RED));
+    std::fs::write(&kml, &text).expect("write the file");
+    std::fs::write(&kmz, &text).expect("write the file");
+    let pos = crate::open::tests::stored("rtk_gps_age");
+    for (from, paths, shown) in [
+        (View::Start, vec![kml.clone()], View::Map),
+        (View::Start, vec![pos.clone()], View::Plots),
+        (View::Start, vec![pos.clone(), kmz], View::Map),
+        (View::Plots, vec![kml.clone()], View::Map),
+        (View::Signals, vec![kml.clone()], View::Map),
+        (View::Map, vec![pos.clone()], View::Map),
+    ] {
+        let mut app = App::offline();
+        app.view = from;
+        app.open(paths);
+        assert!(app.view == shown);
+    }
+}
+
+#[test]
+fn a_kml_file_alone_has_no_plots_and_counts_in_the_status_bar() {
+    let mut app = kml_app("plots", &[("a.kml", place(0.0, RED) + &line(0.2, GREEN))]);
+    assert!(window_text(&mut app).contains("1 file, 3 points"));
+    app.view = View::Plots;
+    let text = window_text(&mut app);
+    assert!(text.contains("A KML file has no plots; view Map shows it."));
+    assert!(text.contains("Open files..."));
+}
+
+#[test]
+fn the_start_view_names_the_kml_files() {
+    let mut app = App::offline();
+    let text = window_text(&mut app);
+    assert!(text.contains(".kml .kmz") && text.contains("Places, routes and areas: map"));
+}
