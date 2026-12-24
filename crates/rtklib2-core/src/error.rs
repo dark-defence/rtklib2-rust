@@ -20,8 +20,9 @@ pub enum Error {
         /// Number of satellites that the last iteration used.
         used: usize,
     },
-    /// A matrix cannot be inverted: the normal matrix of a least squares problem, or the
-    /// transformation of [`lambda`](crate::lambda).
+    /// A matrix cannot be inverted: the normal matrix of a least squares problem, the
+    /// matrix of a measurement update of [`rtk`](crate::rtk), or the transformation of
+    /// [`lambda`](crate::lambda).
     SingularMatrix,
     /// An iteration or a search did not end within its limit, or a search found fewer
     /// results than asked.
