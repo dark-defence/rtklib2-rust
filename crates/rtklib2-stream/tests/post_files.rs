@@ -625,6 +625,19 @@ fn a_run_without_data_or_with_bad_options_makes_no_file() {
     baseline.pos.form = PosForm::Baseline;
     let error = refused(single.clone(), &baseline, BasePosition::Header);
     assert!(matches!(error, PostError::NoBaseForForm), "{error}");
+    let mut out = Vec::new();
+    let error = run_to_writer(
+        &files(&[rover, rover, navigation]),
+        &all,
+        &BasePosition::Header,
+        &baseline,
+        &mut out,
+        &mut |_, _| Ok(single.clone()),
+        &mut |_| panic!("no epoch is solved"),
+    )
+    .expect_err("no base station");
+    assert!(matches!(error, PostError::NoBaseForForm), "{error}");
+    assert!(out.is_empty());
     let zero = BasePosition::Given(EcefPosition::from_raw([0.0; 3]));
     let error = refused(relative.clone(), &baseline, zero);
     assert!(matches!(error, PostError::NoBaseForForm), "{error}");
@@ -769,12 +782,12 @@ fn a_writer_gets_the_bytes_of_the_file_and_no_file_is_made() {
     let step = span(None, None, 900.0);
     let (_, text) = run("writer", &GPS, "post_base_llh.conf", &step, &output());
     let (options, conf) = options("post_base_llh.conf");
-    let base = BasePosition::Given(base_position(&conf));
+    let base_value = BasePosition::Given(base_position(&conf));
     let write = |output: &PostOutput, out: &mut dyn Write| {
         run_to_writer(
             &files(&GPS),
             &step,
-            &base,
+            &base_value,
             output,
             out,
             &mut |_, _| Ok(options.clone()),
@@ -785,6 +798,25 @@ fn a_writer_gets_the_bytes_of_the_file_and_no_file_is_made() {
     let report = write(&output(), &mut out).expect("run");
     assert_eq!(out, text.as_bytes());
     assert!(report.files.is_empty());
+
+    // With the inputs in a folder of their own, the run adds no file to it.
+    let temp = Temp::new("writer-folder");
+    let copies = ["rover.obs", "base.obs", "brdc.nav"].map(|name| temp.name(name));
+    for (copy, source) in copies.iter().zip(GPS) {
+        std::fs::copy(source, copy).expect("copy");
+    }
+    let before = folder(&temp);
+    run_to_writer(
+        &files(&copies.each_ref().map(String::as_str)),
+        &step,
+        &base_value,
+        &output(),
+        &mut Vec::new(),
+        &mut |_, _| Ok(options.clone()),
+        &mut |_| ControlFlow::Continue(()),
+    )
+    .expect("run");
+    assert_eq!(folder(&temp), before);
 
     let mut status = output();
     status.status = Some(StatusLevel::State);
@@ -828,4 +860,33 @@ fn a_write_error_names_the_output() {
     .expect_err("a full device");
     let named = matches!(&error, PostError::Write { name: Some(name), .. } if name == "/dev/full");
     assert!(named, "{error}");
+}
+
+#[test]
+fn a_single_point_run_gives_the_lines_of_c() {
+    at_root();
+    let temp = Temp::new("single");
+    let name = temp.name("out.pos");
+    // The option file of the C run: mask 15 degrees and `pos1-navsys` 61.
+    let mut spp = SppOptions::default();
+    spp.systems = navsys_systems(61);
+    let report = run_to_files(
+        &files(&MULTI),
+        &span(None, None, 1800.0),
+        &BasePosition::Header,
+        &output(),
+        &name,
+        &mut |_, _| Ok(PostOptions::single(spp.clone())),
+        &mut |_| ControlFlow::Continue(()),
+    )
+    .expect("run");
+    assert_eq!((report.solutions, report.base_position), (2, None));
+    let text = std::fs::read_to_string(&name).expect("output");
+    let c = read_stable_or_original_text("post_form_single.pos");
+    let lines = rtk_harness::pos_solution_text_lines(&text);
+    if WHOLE_C_TEXT_RULE {
+        assert_eq!(lines, rtk_harness::pos_solution_text_lines(&c));
+    }
+    assert_lines("single", &text, &c);
+    assert_eq!(lines.len(), 2);
 }
