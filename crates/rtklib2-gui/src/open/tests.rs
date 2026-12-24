@@ -6,6 +6,8 @@ use std::sync::{Mutex, Weak};
 use std::time::Instant;
 
 use super::*;
+use crate::kmz::TEXT_BYTES_MAX;
+use crate::kmz::tests::{Part, archive, stored as stored_entry};
 use crate::track::Points;
 
 /// The path of a stored solution file.
@@ -415,4 +417,129 @@ fn the_rows_keep_the_order_of_the_added_files_while_they_end() {
             [first, second, row("open", "rtk_gps_kin.pos", "120")]
         );
     }
+}
+
+/// A new folder of this run for the made-up files of the test `case`.
+fn folder(case: &str) -> PathBuf {
+    let name = format!("rtklib2-kinds-{case}-{}", std::process::id());
+    let folder = std::env::temp_dir().join(name);
+    std::fs::create_dir_all(&folder).expect("make the folder");
+    folder
+}
+
+fn file_of(folder: &Path, name: &str, bytes: &[u8]) -> PathBuf {
+    let path = folder.join(name);
+    std::fs::write(&path, bytes).expect("write the file");
+    path
+}
+
+/// A made-up KML file of `count` places.
+fn places_kml(count: usize) -> Vec<u8> {
+    let point = "<Placemark><Point><coordinates>8.5,47.4</coordinates></Point></Placemark>";
+    format!("<kml><Document>{}</Document></kml>", point.repeat(count)).into_bytes()
+}
+
+/// An archive with `text` stored as its only entry `name`.
+fn packed(name: &'static str, text: &[u8]) -> Vec<u8> {
+    archive(&[stored_entry(name, text)], b"")
+}
+
+// The content says the kind: an archive, XML, or neither, whatever the name says.
+#[test]
+fn what_a_file_holds_says_its_kind() {
+    let folder = folder("o1");
+    let kml = places_kml(1);
+    let pos = std::fs::read(stored("rtk_gps_age")).expect("the stored file");
+    let mut marked = b"\xEF\xBB\xBF \r\n".to_vec();
+    marked.extend(&kml);
+    let mut files = Files::default();
+    files.add(vec![
+        file_of(&folder, "a.kml", &kml),
+        file_of(&folder, "a.kmz", &packed("doc.kml", &kml)),
+        file_of(&folder, "a.txt", &kml),
+        file_of(&folder, "b.kml", &pos),
+        file_of(&folder, "c.pos", &marked),
+    ]);
+    settle(&mut files, &egui::Context::default());
+    assert_eq!(
+        rows(&files),
+        [
+            row("kml", "a.kml", "1"),
+            row("kml", "a.kmz", "1"),
+            row("kml", "a.txt", "1"),
+            row("open", "b.kml", "115"),
+            row("kml", "c.pos", "1"),
+        ]
+    );
+    assert_eq!((files.open_count(), files.points()), (5, 119));
+    assert_eq!(files.open_files().count(), 1);
+    std::fs::remove_dir_all(&folder).expect("remove the folder");
+}
+
+#[test]
+fn a_cancelled_read_of_each_kind_says_nothing() {
+    let folder = folder("o3");
+    let kml = places_kml(1);
+    let progress = Progress::default();
+    progress.cancel();
+    for path in [
+        file_of(&folder, "a.kml", &kml),
+        file_of(&folder, "a.kmz", &packed("doc.kml", &kml)),
+        stored("rtk_gps_age"),
+    ] {
+        let result = read_file(&path, Limits::of_program(0), &progress);
+        assert!(matches!(result, Err(Failure::Cancelled)), "{path:?}");
+    }
+    let mut files = Files::default();
+    files.add(vec![stored("rtk_gps_age"), folder.join("a.kml")]);
+    files.poll(&egui::Context::default());
+    files.stop(1);
+    settle(&mut files, &egui::Context::default());
+    assert_eq!(rows(&files), [row("open", "rtk_gps_age.pos", "115")]);
+    std::fs::remove_dir_all(&folder).expect("remove the folder");
+}
+
+#[test]
+fn coordinates_of_kml_files_count_as_open_points() {
+    let folder = folder("o4");
+    let three = "%  GPST  latitude(deg) longitude(deg)  height(m)   Q  ns\n\
+                 2026/01/01 12:00:00.000 47.4 8.5 10.0 5 8\n\
+                 2026/01/01 12:00:01.000 47.4 8.5 10.0 5 8\n\
+                 2026/01/01 12:00:02.000 47.4 8.5 10.0 5 8\n";
+    let three = file_of(&folder, "three.pos", three.as_bytes());
+    let refused = "Too many points: the limit for all open files is 5.";
+    for (count, expected) in [
+        (2, row("kml", "a.kml", "2")),
+        (3, row("failed", "a.kml", refused)),
+    ] {
+        let mut files = Files {
+            points_max: 5,
+            ..Files::default()
+        };
+        let kml = file_of(&folder, "a.kml", &places_kml(count));
+        files.add(vec![three.clone(), kml]);
+        settle(&mut files, &egui::Context::default());
+        assert_eq!(rows(&files)[1], expected);
+        // The KML file takes room from the next solution file.
+        files.add(vec![three.clone()]);
+        settle(&mut files, &egui::Context::default());
+        assert_eq!(rows(&files)[2], row("failed", "three.pos (2)", refused));
+    }
+    std::fs::remove_dir_all(&folder).expect("remove the folder");
+}
+
+#[test]
+fn a_file_with_over_a_million_coordinates_is_refused() {
+    let folder = folder("o7");
+    let tuples = "8.5,47.4 ".repeat(1_000_001);
+    let text = format!(
+        "<kml><Placemark><LineString><coordinates>{tuples}</coordinates></LineString>\
+         </Placemark></kml>"
+    );
+    let mut files = Files::default();
+    files.add(vec![file_of(&folder, "a.kml", text.as_bytes())]);
+    settle(&mut files, &egui::Context::default());
+    let text = "The file has more than 1,000,000 coordinates.";
+    assert_eq!(rows(&files), [row("failed", "a.kml", text)]);
+    std::fs::remove_dir_all(&folder).expect("remove the folder");
 }

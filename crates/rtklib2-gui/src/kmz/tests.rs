@@ -37,18 +37,18 @@ fn crc(bytes: &[u8]) -> u32 {
 
 /// What one entry of a built archive says and holds.
 #[derive(Clone)]
-struct Part {
-    name: &'static str,
-    method: u16,
-    flags: u16,
-    data: Vec<u8>,
-    crc: u32,
-    size: u32,
-    local_extra: usize,
-    extra: usize,
+pub(crate) struct Part {
+    pub(crate) name: &'static str,
+    pub(crate) method: u16,
+    pub(crate) flags: u16,
+    pub(crate) data: Vec<u8>,
+    pub(crate) crc: u32,
+    pub(crate) size: u32,
+    pub(crate) local_extra: usize,
+    pub(crate) extra: usize,
 }
 
-fn stored(name: &'static str, text: &[u8]) -> Part {
+pub(crate) fn stored(name: &'static str, text: &[u8]) -> Part {
     Part {
         name,
         method: 0,
@@ -79,7 +79,7 @@ fn put_long(out: &mut Vec<u8>, longs: &[u32]) {
 
 /// An archive of `parts`. With flag bit 3 the local header holds no CRC and no sizes, and
 /// a descriptor (4.3.9) follows the data.
-fn archive(parts: &[Part], comment: &[u8]) -> Vec<u8> {
+pub(crate) fn archive(parts: &[Part], comment: &[u8]) -> Vec<u8> {
     let mut out = Vec::new();
     let mut directory = Vec::new();
     for part in parts {
