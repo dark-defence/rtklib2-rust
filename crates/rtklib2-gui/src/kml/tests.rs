@@ -325,6 +325,174 @@ fn a_name_has_joined_blanks_no_control_characters_and_a_limit() {
     assert!(shapes(&blank)[0].name.is_none());
 }
 
+fn styled(inside: &str) -> String {
+    placemark(&format!("{inside}{}", point("1,2")))
+}
+
+fn line_style(color: &str, width: &str) -> String {
+    format!("<LineStyle><color>{color}</color><width>{width}</width></LineStyle>")
+}
+
+fn line_color(file: &KmlFile) -> Option<[u8; 4]> {
+    shapes(file)[0].look.line
+}
+
+#[test]
+fn a_color_is_alpha_blue_green_red() {
+    for (text, color) in [
+        ("7f00aaff", Some([255, 170, 0, 127])),
+        ("ff008800", Some([0, 136, 0, 255])),
+        ("7fff0000", Some([0, 0, 255, 127])),
+        (" 7FFF0000 ", Some([0, 0, 255, 127])),
+        ("#fff", None),
+        ("fff0000", None),
+        ("+fff0000", None),
+        ("7fff00000", None),
+    ] {
+        let style = format!("<Style>{}</Style>", line_style(text, "2"));
+        assert_eq!(line_color(&file(&styled(&style))), color, "{text}");
+    }
+}
+
+#[test]
+fn a_style_gives_each_property_and_has_the_values_of_the_standard() {
+    let plain = file(&styled(""));
+    assert!(
+        shapes(&plain)[0].look
+            == Look {
+                icon: None,
+                line: None,
+                area: None,
+                width: 1.5,
+                fill: true,
+                outline: true
+            }
+    );
+    let all = "<Style><IconStyle><color>ff0000ff</color></IconStyle>\
+        <LineStyle><width>25</width></LineStyle><PolyStyle><color>ff00ff00</color>\
+        <colorMode>random</colorMode><fill>0</fill><outline>false</outline></PolyStyle></Style>";
+    let look = shapes(&file(&styled(all)))[0].look;
+    assert_eq!(look.icon, Some([255, 0, 0, 255]));
+    assert_eq!(look.area, Some([0, 255, 0, 255]));
+    assert!(look.width == 10.0 && !look.fill && !look.outline);
+    let thin = "<Style><IconStyle><color>ffffffff</color></IconStyle>\
+        <LineStyle><color>ffffffff</color><width>0</width></LineStyle></Style>";
+    let look = shapes(&file(&styled(thin)))[0].look;
+    assert!(look.icon.is_none() && look.width == 1.0);
+    assert_eq!(look.line, Some([255; 4]));
+    for width in ["NaN", "inf", "wide"] {
+        let style = format!("<Style>{}</Style>", line_style("ff000000", width));
+        assert!(
+            shapes(&file(&styled(&style)))[0].look.width == 1.5,
+            "{width}"
+        );
+    }
+}
+
+/// A style map whose `normal` pair goes on to `url`.
+fn map_to(id: &str, url: &str) -> String {
+    format!(
+        "<StyleMap id=\"{id}\"><Pair><key>highlight</key><styleUrl>#red</styleUrl></Pair>\
+         <Pair><key>normal</key><styleUrl>{url}</styleUrl></Pair></StyleMap>"
+    )
+}
+
+const RED: [u8; 4] = [255, 0, 0, 255];
+const BLUE: [u8; 4] = [0, 0, 255, 255];
+
+fn shared_style(id: &str, color: &str) -> String {
+    format!("<Style id=\"{id}\">{}</Style>", line_style(color, "4"))
+}
+
+fn by_url(url: &str, inline: &str) -> String {
+    styled(&format!("<styleUrl>{url}</styleUrl>{inline}"))
+}
+
+/// A file with the styles, behind the places that use them, and a place for each address.
+fn urls(styles: &str, addresses: &[&str]) -> KmlFile {
+    let places: String = addresses.iter().map(|url| by_url(url, "")).collect();
+    file(&format!("<Document>{places}{styles}</Document>"))
+}
+
+#[test]
+fn a_shared_style_is_found_by_its_id_and_through_maps() {
+    let styles = [
+        shared_style("red", "ff0000ff"),
+        shared_style("red", "ffff0000"),
+        map_to("map", "#red"),
+        map_to("twice", "#map"),
+        format!(
+            "<StyleMap id=\"inside\"><Pair><key>normal</key><Style>{}</Style></Pair></StyleMap>",
+            line_style("ffff0000", "4")
+        ),
+    ]
+    .concat();
+    let file = urls(&styles, &["#red", "#map", " #twice ", "#inside"]);
+    let colors: Vec<_> = shapes(&file).iter().map(|s| s.look.line).collect();
+    assert_eq!(colors, [Some(RED), Some(RED), Some(RED), Some(BLUE)]);
+    assert!(file.notes.is_empty());
+}
+
+#[test]
+fn an_inline_style_wins_property_by_property() {
+    let inline = "<Style><LineStyle><color>ffff0000</color></LineStyle></Style>";
+    let body = format!(
+        "<Document>{}{}</Document>",
+        shared_style("red", "ff0000ff"),
+        by_url("#red", inline)
+    );
+    let look = shapes(&file(&body))[0].look;
+    assert_eq!(look.line, Some(BLUE));
+    assert!(look.width == 4.0);
+    let inline_map = format!(
+        "<Document>{}{}</Document>",
+        shared_style("red", "ff0000ff"),
+        { styled("<StyleMap><Pair><key>normal</key><styleUrl>#red</styleUrl></Pair></StyleMap>") }
+    );
+    assert_eq!(line_color(&file(&inline_map)), Some(RED));
+}
+
+#[test]
+fn an_address_that_leads_to_no_style_is_counted_once() {
+    let styles = [
+        shared_style("red", "ff0000ff"),
+        map_to("a", "#b"),
+        map_to("b", "#a"),
+        "<StyleMap id=\"odd\"><Pair><key>highlight</key></Pair></StyleMap>".to_owned(),
+    ]
+    .concat();
+    let one = urls(&styles, &["#none", "#none"]);
+    assert_eq!(one.notes, ["Not shown: 1 style that is not in the file"]);
+    let file = urls(
+        &styles,
+        &["http://x/y.kml#red", "#none", "#a", "#odd", "red"],
+    );
+    assert_eq!(file.notes, ["Not shown: 5 styles that are not in the file"]);
+    assert!(shapes(&file).iter().all(|s| s.look.line.is_none()));
+}
+
+#[test]
+fn a_way_through_maps_ends_after_the_most_steps() {
+    // `m1` leads to `m2` and so on; the last map leads to the style.
+    let chain = |maps: usize| {
+        let mut styles = shared_style("red", "ff0000ff");
+        for at in 1..=maps {
+            let next = if at == maps {
+                "#red".to_owned()
+            } else {
+                format!("#m{}", at + 1)
+            };
+            styles.push_str(&map_to(&format!("m{at}"), &next));
+        }
+        line_color(&urls(&styles, &["#m1"]))
+    };
+    assert_eq!(chain(STEPS_MAX_TESTED - 1), Some(RED));
+    assert_eq!(chain(STEPS_MAX_TESTED), None);
+}
+
+/// The styles of one way: maps and the style at their end.
+const STEPS_MAX_TESTED: usize = 8;
+
 #[test]
 fn a_hidden_group_is_off_and_hidden_shapes_of_others_are_counted() {
     const OFF: &str = "<visibility>0</visibility>";

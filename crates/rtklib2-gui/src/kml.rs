@@ -18,6 +18,11 @@ use crate::job::Progress;
 use crate::solution_file::{Failure, grouped, message};
 use crate::xml_limits;
 
+mod style;
+
+pub(crate) use style::Look;
+use style::Styles;
+
 #[cfg(test)]
 mod tests;
 
@@ -112,6 +117,8 @@ pub(crate) struct Shape {
     pub(crate) name: Option<Arc<str>>,
     /// Where it is.
     pub(crate) geometry: Geometry,
+    /// How the file wants it drawn.
+    pub(crate) look: Look,
 }
 
 /// The places of a shape.
@@ -150,14 +157,19 @@ pub(crate) fn read(text: Vec<u8>, most: usize, progress: &Progress) -> Result<Km
         most,
         coordinates: 0,
         elements: 0,
+        styles: Styles::default(),
         tally: Tally::default(),
     };
     reader.look()?;
+    for node in document.descendants() {
+        reader.look()?;
+        reader.styles.add(node);
+    }
     let mut top = Folder::default();
     reader.container(root, false, &mut top)?;
     let (groups, hidden_shapes) = groups(top);
     let mut tally = reader.tally;
-    let missing_styles = 0;
+    let missing_styles = reader.styles.missing();
     let not_shown = tally.not_shown(missing_styles);
     let no_track = true;
     if groups.is_empty() && no_track {
@@ -327,6 +339,7 @@ impl From<Failure> for Fault<'_, '_> {
 struct Placemark {
     name: Option<Arc<str>>,
     hidden: bool,
+    look: Look,
 }
 
 /// The numbers of one place while they are read: longitude, latitude, height.
@@ -367,6 +380,7 @@ struct Reader<'a, 'input> {
     most: usize,
     coordinates: usize,
     elements: usize,
+    styles: Styles<'a>,
     tally: Tally,
 }
 
@@ -426,6 +440,7 @@ impl<'a, 'input> Reader<'a, 'input> {
         let placemark = Placemark {
             name: name_of(node),
             hidden,
+            look: self.styles.look(node),
         };
         for element in node.children().filter(Node::is_element) {
             self.geometry(element, &placemark, shapes)?;
@@ -615,6 +630,7 @@ fn shape(placemark: &Placemark, geometry: Geometry) -> Shape {
     Shape {
         name: placemark.name.clone(),
         geometry,
+        look: placemark.look,
     }
 }
 
