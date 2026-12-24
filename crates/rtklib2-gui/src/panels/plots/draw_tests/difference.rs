@@ -156,6 +156,25 @@ fn names_stay_with_the_numbers_while_a_swap_or_a_removal_is_computed() {
     );
     let after = differ(&ctx, &mut view, &left, SCREEN);
     assert!(!after.text.contains("rtk_gps_ar_cont"), "{}", after.text);
+    // The second side keeps its file; the first one takes another file, not the same.
+    let left_title = "East (m), rtk_gps_mask.pos minus rtk_gps_age.pos";
+    assert!(after.text.contains(left_title), "{}", after.text);
+}
+
+#[test]
+fn no_value_of_a_removed_file_is_kept() {
+    let files = opened(&["rtk_gps_age", "rtk_gps_ar_cont"]);
+    let all = plotted(&files);
+    // Another tab, and the tab of the difference with one file left.
+    for (tab, left) in [(Tab::Position, &all[1..]), (Tab::Difference, &all[..1])] {
+        let ctx = egui::Context::default();
+        let mut view = PlotsView::default();
+        differ(&ctx, &mut view, &all, SCREEN);
+        assert!(view.difference.holds_result());
+        view.tab = tab;
+        frame(&ctx, &mut view, left, true, SCREEN, Vec::new());
+        assert!(!view.difference.holds_result(), "{tab:?}");
+    }
 }
 
 #[test]
@@ -172,9 +191,9 @@ fn the_satellites_age_and_ratio_of_the_files() {
         assert!(last.text.contains(text), "{text}: {}", last.text);
     }
     assert!(!last.text.contains("no such column"), "{}", last.text);
-    let [satellites, age, _] = view.values.series(all[0].file.number()).expect("values");
+    let [satellites, age, _] = all[0].file.others();
     assert!(satellites.iter().all(|&n| n == 7.0) && age.contains(&-30.0));
-    let [_, _, ratio] = view.values.series(all[1].file.number()).expect("values");
+    let [_, _, ratio] = all[1].file.others();
     let largest = ratio.iter().copied().fold(0.0, f64::max);
     assert!((largest - 419.1).abs() < 1e-3, "{largest}");
 }
@@ -190,6 +209,8 @@ fn a_column_that_no_file_has_is_said_to_be_missing() {
     };
     let last = settled(&ctx, &mut view, &all, true, SCREEN);
     // The file has the satellites, and neither age nor ratio.
+    let [satellites, age, ratio] = all[0].file.others();
+    assert!(satellites.len() == 2 && age.is_empty() && ratio.is_empty());
     let said = last.text.matches("The files have no such column.").count();
     assert_eq!(said, 2, "{}", last.text);
 }
@@ -255,6 +276,8 @@ fn the_mean_of_each_file_is_a_choice_of_this_tab() {
     assert!(none.text.contains("These two files have no common place."));
     // The value `none` is the start; the other one is picked from the list.
     let mean = pick_mean(&ctx, &mut view, &all, SCREEN);
+    // The files are walked over by the work, not by the thread that draws.
+    assert_eq!(super::super::difference::MEANS_HERE.get(), 0);
     for text in [
         "Relative to the mean of each file: a constant offset between the files does not show.",
         "Up (m), pos_form_enu_nobase.pos minus pos_form_llh.pos",

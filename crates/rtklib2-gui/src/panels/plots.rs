@@ -440,8 +440,6 @@ pub(crate) struct PlotsView {
     difference: difference::DifferenceTab,
     values: values::ValuesTab,
     cursor: TimeCursor,
-    /// The usual step of each file that the cursor has asked for.
-    steps: Vec<(u64, Option<f64>)>,
     strips: Strips,
     scatter: Option<(ScatterKey, Marks)>,
     /// What the ground plot shows all points of; else it starts near most of them.
@@ -508,19 +506,21 @@ impl PlotsView {
         files: &[PlotFile<'_>],
         any_open: bool,
     ) -> bool {
+        // The tab Difference keeps the old result until the next one is there; else the
+        // result of a file that is shown no more goes at once.
+        if self.tab != Tab::Difference || files.len() < 2 {
+            self.difference.forget_gone(files);
+        }
         let Some(origin) = origin_of(files) else {
             self.range = None;
             self.origin = None;
             self.kept = None;
             self.scatter = None;
             self.position.clear();
-            // The difference keeps its result, which carries the names of its files,
-            // until the next one is there.
             if !any_open {
                 self.difference.clear();
             }
             self.values.clear();
-            self.steps.clear();
             if !any_open {
                 self.cursor.live();
             }
@@ -630,12 +630,7 @@ impl PlotsView {
                 ui.ctx().request_repaint();
             }
             if marks.outside > 0 {
-                let points = if marks.outside == 1 {
-                    "point"
-                } else {
-                    "points"
-                };
-                ui.label(format!("{} {points} outside", marks.outside));
+                ui.label(scatter::outside_text(marks.outside));
             }
         }
         let dark = ui.visuals().dark_mode;

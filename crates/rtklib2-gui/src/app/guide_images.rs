@@ -1275,8 +1275,8 @@ fn picture_difference_marks() {
 /// and count.
 const SKY_SYSTEMS: [(u8, u8); 7] = [(0, 8), (6, 5), (2, 6), (3, 6), (1, 2), (5, 2), (7, 1)];
 
-/// A made-up NAV-SAT of 30 satellites of seven systems, spread over the sky.
-fn made_up_sky() -> NavSat {
+/// A NAV-SAT of 30 satellites of seven systems, spread over the sky.
+fn sky() -> NavSat {
     let satellites = SKY_SYSTEMS
         .into_iter()
         .flat_map(|(gnss_id, count)| (1..=count).map(move |sv_id| (gnss_id, sv_id)));
@@ -1294,7 +1294,7 @@ fn made_up_sky() -> NavSat {
         payload.extend([0, 0]);
         payload.extend((u32::from(cno > 25) << 3).to_le_bytes());
     }
-    NavSat::from_payload(&payload).expect("made-up message")
+    NavSat::from_payload(&payload).expect("a message")
 }
 
 /// The inclination of the orbits of the pictures of the satellites (rad).
@@ -1349,14 +1349,14 @@ fn sky_orbits(sat: &NavSat, receiver: [f64; 3], now: Time) -> Navigation {
     Navigation::new(records, None)
 }
 
-/// A window on the view Map with the made-up sky, which arrived `age_s` ago.
+/// A window on the view Map with these satellites, which arrived `age_s` ago.
 fn sky_window(base: Base, age_s: u64) -> App {
     let mut app = window_for(View::Map);
     app.ground.base = base;
     let at = test_now()
         .checked_sub(Duration::from_secs(age_s))
         .expect("a clock");
-    let sky = made_up_sky();
+    let sky = sky();
     let model = &app.entry().model;
     let receiver = receiver_position(&model.tracks).expect("a position");
     let time = model.satellites.time(test_now()).expect("a time");

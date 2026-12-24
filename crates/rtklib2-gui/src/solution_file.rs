@@ -234,7 +234,6 @@ pub(crate) struct SolutionFile {
     /// The base station, when the file names it.
     pub(crate) base: Option<EcefPosition>,
     /// The median time step (s); `None` for fewer than two points.
-    #[cfg_attr(not(test), expect(dead_code, reason = "no view compares two files"))]
     pub(crate) step_s: Option<f64>,
     /// [`compare::horizontal_95`] of places on Earth.
     pub(crate) spread_m: Option<f64>,
@@ -355,13 +354,13 @@ impl Collected {
     }
 }
 
-/// The median of the time steps (s), of an even number the smaller middle one.
-fn median_step(times: impl Iterator<Item = Time>) -> Option<f64> {
-    let times: Vec<Time> = times.collect();
-    let mut steps: Vec<f64> = times.windows(2).map(|pair| pair[1] - pair[0]).collect();
-    let middle = steps.len().checked_sub(1)? / 2;
-    let (_, step, _) = steps.select_nth_unstable_by(middle, f64::total_cmp);
-    Some(*step)
+/// [`compare::usual_step`] of the times of a file (s).
+fn usual_step(times: impl Iterator<Item = Time>) -> Option<f64> {
+    let mut first = None;
+    let seconds: Vec<f64> = times
+        .map(|time| time - *first.get_or_insert(time))
+        .collect();
+    compare::usual_step(&seconds)
 }
 
 /// Counts the lines that the reader took, to name the line of a record, and those of them
@@ -540,7 +539,7 @@ pub(crate) fn read(
     };
     Ok(SolutionFile {
         name,
-        step_s: median_step(places.times()),
+        step_s: usual_step(places.times()),
         places,
         values: collected.values,
         base,
