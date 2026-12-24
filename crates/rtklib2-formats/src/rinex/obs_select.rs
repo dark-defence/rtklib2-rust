@@ -8,6 +8,7 @@ use rtklib2_core::obs::{CodeSelection, ObsEpoch, SatObs};
 use rtklib2_core::sat::Satellite;
 use rtklib2_core::signal::Code;
 use rtklib2_core::time::Time;
+use std::cmp::Ordering;
 use std::collections::BTreeSet;
 
 /// Bit of the loss of lock indicator: cycle slip.
@@ -43,10 +44,21 @@ pub struct ObsReadOptions {
 }
 
 impl ObsReadOptions {
+    /// Whether this time (GPST) is inside `start` to `end`, whatever the step.
+    pub(super) fn in_span(&self, time: Time) -> bool {
+        screent(time, self.start, self.end, None)
+    }
+
     /// Whether an epoch of this time (GPST) is kept.
     pub(super) fn keeps(&self, time: Time) -> bool {
         screent(time, self.start, self.end, self.interval)
     }
+}
+
+/// The order of two times. A difference that has no order (NaN) counts as equal, so a sort
+/// never panics.
+pub(super) fn time_order(a: Time, b: Time) -> Ordering {
+    (a - b).partial_cmp(&0.0).unwrap_or(Ordering::Equal)
 }
 
 /// Slip flags of the epochs that were left out, until a kept epoch takes them.

@@ -4,7 +4,7 @@
 //!
 //! Column positions are the ones of the RINEX 2.11 and 3.04 documents.
 
-use super::obs_select::{ObsReadOptions, SlipHold, keep_engine_signals};
+use super::obs_select::{ObsReadOptions, SlipHold, keep_engine_signals, time_order};
 use super::obs_type::{ObservationKind, ObservationType};
 use super::{
     EPOCH_TIME_WIDTH, FIRST_VERSION, FIRST_VERSION_3, LABEL_COLUMN, Line, Lines, field, field_text,
@@ -13,13 +13,12 @@ use super::{
 };
 use crate::Error;
 use rtklib2_core::coord::{EcefPosition, EnuVector};
-use rtklib2_core::obs::{CodeSelection, ObsEpoch, SatObs, SignalObs};
+use rtklib2_core::obs::{CodeSelection, ObsEpoch, SatObs, SignalObs, TimeMark};
 #[cfg(doc)]
 use rtklib2_core::sat::Satellite;
 use rtklib2_core::sat::System;
 use rtklib2_core::signal::Code;
 use rtklib2_core::time::Time;
-use std::cmp::Ordering;
 use std::io::BufRead;
 use std::path::Path;
 
@@ -137,6 +136,10 @@ const FLAG_EVENT: u8 = 5;
 /// Epoch flags whose records are observation data: 0 (ok), 1 (power failure), 6 (cycle
 /// slip). RTKLIB-EX reads flag 2 here too, see K8.
 const DATA_FLAGS: [u8; 3] = [0, 1, 6];
+
+/// Kept epochs that a file needs before a late mark goes to the last of them (RTKLIB-EX
+/// value).
+const LATE_MARK_EPOCHS: usize = 2;
 
 /// Width of one observation field of a data line (value, LLI, strength).
 const FIELD_WIDTH: usize = 16;
@@ -257,6 +260,9 @@ pub struct RinexObs {
     pub unread_values: usize,
     /// The station data of the header.
     pub station: ObsStation,
+    /// The time marks of the file (epoch flag 5), in the order of the file. See "Time
+    /// marks" of [`read_obs`].
+    pub marks: Vec<TimeMark>,
 }
 
 /// Reads a RINEX 2 or RINEX 3 observation file.
@@ -284,8 +290,9 @@ pub struct RinexObs {
 /// follow (RINEX 2.11 and 3.04 documents); the records of the flags 2, 3 and 4 are
 /// header lines, which the reader applies (new observation types count for the next
 /// epochs; a `SYS / # / OBS TYPES` line changes the types of its system only), and the
-/// records of flag 5 (an external event) are skipped. The time of such an epoch line may
-/// be blank. Every other flag gives no epoch and its records are skipped. Epochs are
+/// records of flag 5 (an external event) are skipped, and the time of its epoch line is a
+/// time mark (see "Time marks"). The time of an epoch line of flag 2 to 5 may be blank.
+/// Every other flag gives no epoch and its records are skipped. Epochs are
 /// sorted by time (stable). Satellites of an epoch are sorted by
 /// [`Satellite`](rtklib2_core::sat::Satellite). Of two records of one satellite in one
 /// epoch record, the first in the file stays (known difference K19). Epochs with no
@@ -323,6 +330,16 @@ pub struct RinexObs {
 /// file the number is no measured deviation. The digit after a Doppler or a signal
 /// strength value is not read.
 ///
+/// # Time marks
+///
+/// The time of an epoch line with flag 5 is a mark, in [`RinexObs::marks`] in the order of
+/// the file, also when the count of that line is 0. It is converted to GPS time as the
+/// epochs are. A blank time, or one that does not parse, gives no mark. [`TimeMark::epoch`]
+/// is the next epoch after the place of the mark, and the number of epochs when none
+/// follows. One case is different: a mark whose time is before the last epoch that was
+/// kept goes to that epoch, when at least two epochs were kept before the mark. A mark
+/// outside the span of [`ObsReadOptions`] is left out; the step leaves out no mark.
+///
 /// # Code selection
 ///
 /// For a file of a version later than 2.11, each epoch has `code_selection` `Some`: for
@@ -347,6 +364,11 @@ pub struct RinexObs {
 /// - D9: a RINEX 4 file, a version above 2.99 and below 3.00 (for example 2.995) and a
 ///   version below 2.00 give [`Error::UnsupportedVersion`]; RTKLIB-EX reads the first
 ///   two with the RINEX 3 rules and a version below 2.00 with the RINEX 2 rules.
+/// - KD-PP6: RTKLIB-EX loses a mark when the epoch after it is left out by the step or the
+///   span, when a second mark follows it, and when no epoch follows it. This reader keeps
+///   each mark.
+/// - KD-PP7: RTKLIB-EX does not convert the time of a mark in a file with GLONASS time to
+///   GPS time. This reader does.
 /// - K3: records that are less than 0.025 s apart are not merged into one epoch. Each
 ///   epoch record of the file is one epoch, also when two records have the same time
 ///   (RTKLIB-EX merges them when it groups the sorted records). Merging would need a time
@@ -385,8 +407,8 @@ pub struct RinexObs {
 ///   2. The count of an epoch record with flag 2, 3, 4 or 5 is the number of special
 ///      records that follow. Flags 2, 3 and 4 read them as header lines. RTKLIB-EX reads
 ///      the records of flag 2 as observation data.
-///   3. Flag 5 skips its event lines. RTKLIB-EX returns at once and reads them as epoch
-///      lines.
+///   3. Flag 5 takes the time of its line as a mark and skips its event lines. RTKLIB-EX
+///      returns at once and reads them as epoch lines.
 ///   4. After a flag 5 record RTKLIB-EX can drop the next epoch: when its interval to the
 ///      last epoch differs from the last interval by 0.025 s or more, it reads one more
 ///      epoch over it. This reader keeps it.
@@ -877,6 +899,7 @@ struct Decoder<R> {
     /// The code selection of the epochs now: `None` up to version 2.11.
     selection: Option<CodeSelection>,
     epochs: Vec<ObsEpoch>,
+    marks: Vec<TimeMark>,
     station: ObsStation,
     /// What to keep.
     options: ObsReadOptions,
@@ -898,6 +921,7 @@ impl<R: BufRead> Decoder<R> {
             listed: Vec::new(),
             selection: None,
             epochs: Vec::new(),
+            marks: Vec::new(),
             station: ObsStation::default(),
             options,
             slips: SlipHold::default(),
@@ -1202,6 +1226,10 @@ impl<R: BufRead> Decoder<R> {
             .map_err(|()| record_error(head.number, "epoch flag does not parse"))?;
         let count = parse_number(field(&head.bytes, count_column, COUNT_WIDTH))
             .map_err(|_| record_error(head.number, "satellite count does not parse"))?;
+        // A mark has no records of its own, so it counts with a count of 0 too.
+        if flag == FLAG_EVENT {
+            self.add_mark(head);
+        }
         // A count of 0 or less skips the line.
         let Some(count) = count.filter(|count| *count >= MIN_COUNT) else {
             return Ok(());
@@ -1241,6 +1269,32 @@ impl<R: BufRead> Decoder<R> {
         } else {
             time
         }
+    }
+
+    /// The time mark of an epoch line with flag 5, see "Time marks" of [`read_obs`].
+    fn add_mark(&mut self, head: &Line) {
+        let (column, width) = if self.is_version_3() {
+            (EPOCH_3_TIME_COLUMN, EPOCH_3_TIME_WIDTH)
+        } else {
+            (0, EPOCH_TIME_WIDTH)
+        };
+        let Ok(time) = parse_time(field(&head.bytes, column, width)) else {
+            return;
+        };
+        let time = self.to_gpst(time);
+        if !self.options.in_span(time) {
+            return;
+        }
+        let mut epoch = self.epochs.len();
+        if epoch >= LATE_MARK_EPOCHS
+            && self
+                .epochs
+                .last()
+                .is_some_and(|last| time - last.time < 0.0)
+        {
+            epoch -= 1;
+        }
+        self.marks.push(TimeMark { time, epoch });
     }
 
     /// Adds an epoch, or keeps only its slip flags when the options leave it out.
@@ -1362,14 +1416,8 @@ impl<R: BufRead> Decoder<R> {
     /// Sorts the epochs and their satellites, and drops a later record of the same
     /// satellite in one epoch.
     fn finish(self) -> RinexObs {
-        let mut epochs = self.epochs;
-        // A difference of times that has no order (NaN) counts as equal; the sort
-        // never panics.
-        epochs.sort_by(|a, b| {
-            (a.time - b.time)
-                .partial_cmp(&0.0)
-                .unwrap_or(Ordering::Equal)
-        });
+        let mut marks = self.marks;
+        let mut epochs = sort_epochs(self.epochs, &mut marks);
         for epoch in &mut epochs {
             // The sort is stable, so the first record of a satellite stays.
             epoch.satellites.sort_by_key(|sat| sat.satellite);
@@ -1381,6 +1429,25 @@ impl<R: BufRead> Decoder<R> {
             skipped_records: self.skipped,
             unread_values: self.unread,
             station: self.station,
+            marks,
         }
     }
+}
+
+/// Sorts the epochs by time (stable) and moves the marks along with their epochs.
+fn sort_epochs(epochs: Vec<ObsEpoch>, marks: &mut [TimeMark]) -> Vec<ObsEpoch> {
+    let mut numbered: Vec<(usize, ObsEpoch)> = epochs.into_iter().enumerate().collect();
+    numbered.sort_by(|a, b| time_order(a.1.time, b.1.time));
+    let mut places = vec![0; numbered.len()];
+    for (new, (old, _)) in numbered.iter().enumerate() {
+        if let Some(place) = places.get_mut(*old) {
+            *place = new;
+        }
+    }
+    for mark in marks {
+        if let Some(&new) = places.get(mark.epoch) {
+            mark.epoch = new;
+        }
+    }
+    numbered.into_iter().map(|(_, epoch)| epoch).collect()
 }
