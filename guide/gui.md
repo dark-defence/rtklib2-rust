@@ -3,8 +3,9 @@
 This guide describes the source on this branch. The guide of each release stays on the
 branch `release/<version>` of the repository.
 
-Pages: [library](library.md), [convbin](convbin.md), [str2str](str2str.md),
-[limits and differences](differences.md), [fixed C defects](fixed-c-defects.md).
+Pages: [library](library.md), [convbin](convbin.md), [rnx2rtkp](rnx2rtkp.md),
+[str2str](str2str.md), [limits and differences](differences.md),
+[fixed C defects](fixed-c-defects.md).
 
 `rtklib2-gui` is a desktop program for u-blox receivers, their recordings, solution files
 and KML files. It is a program, not part of the library, and it is not published on
@@ -32,6 +33,9 @@ The program starts with two cards. **Look at files** has the button **Open files
 **Use a receiver** has the port list, **Connect** and **Refresh**, the same as the left
 panel. The cards go away with a tab, with **Connect** or when you open a file whose name
 does not end in `.ubx`.
+
+On Linux under Wayland the task bar shows a general icon in place of the one of the
+program: the program cannot set it there.
 
 ## Before you connect: what the program changes in the receiver
 
@@ -192,9 +196,10 @@ The program does not show heights (the map is flat), pictures of icons, descript
 names of lines and areas, and times of a `TimeSpan` or `TimeStamp`. It counts network
 links, overlays, models and other things that it leaves out, and names them below the
 file. It opens no address that a file names and loads nothing for it. A shape with bad
-coordinates is left out and counted. A track without usable times is shown as a line. A
-track with a long stop can be drawn as one line across it. Some letters of some scripts
-show as boxes, because the font of the program lacks them.
+coordinates is left out and counted. Coordinates with no blanks between the places are
+read three numbers at a time, as one place each, and the program says so. A track without
+usable times is shown as a line. A track with a long stop can be drawn as one line across
+it. Some letters of some scripts show as boxes, because the font of the program lacks them.
 
 A border of an area is straight in longitude and latitude, and a line is the shortest way
 between its points. A file may hold at most 64 MB of text, 1,000,000 coordinates and 64

@@ -1,3 +1,6 @@
+// Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu.
+// BSD 2-Clause license, see LICENSE.
+
 //! Standard input and output as byte streams.
 //!
 //! The stdin and stdout use of the file stream of RTKLIB-EX (an empty file path), with

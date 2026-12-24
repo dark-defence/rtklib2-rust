@@ -156,6 +156,16 @@ pub struct ObsEpoch {
     pub code_selection: Option<CodeSelection>,
 }
 
+/// A time mark: the time of an external event, for example the pulse of a camera shutter,
+/// and its place in a list of epochs.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TimeMark {
+    /// Time of the event in GPST.
+    pub time: Time,
+    /// Index of the epoch after the place of the mark. The length of the list: no epoch.
+    pub epoch: usize,
+}
+
 /// The observations of one satellite in one epoch.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SatObs {

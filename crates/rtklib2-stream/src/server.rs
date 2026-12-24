@@ -1,3 +1,6 @@
+// Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu.
+// BSD 2-Clause license, see LICENSE.
+
 //! The stream server: one input, up to four outputs, logs and relay back.
 //!
 //! Server routes each positive input block to raw outputs or per-output converters,

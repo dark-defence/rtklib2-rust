@@ -1,0 +1,161 @@
+# Compute positions from RINEX files
+
+This guide describes the source on this branch. Version 0.1.1 does not have this command.
+The guide of each release stays on the branch `release/<version>` of the repository.
+
+Pages: [library](library.md), [convbin](convbin.md), [str2str](str2str.md),
+[GUI](gui.md), [limits and differences](differences.md),
+[fixed C defects](fixed-c-defects.md).
+
+`rtklib2 rnx2rtkp` reads RINEX observation and navigation files and writes a `.pos` file
+with the positions of a receiver (the rover), as the program `rnx2rtkp` of RTKLIB-EX
+does.
+
+## Start
+
+```sh
+rtklib2 rnx2rtkp --help
+```
+
+The synopsis is `rtklib2 rnx2rtkp [option ...] file file [...]`. Three runs that work:
+
+```sh
+# Single point positions of one receiver
+rtklib2 rnx2rtkp -p 0 -o rover.pos rover.obs nav.nav
+
+# Positions relative to a base station with a known position (ECEF, m)
+rtklib2 rnx2rtkp -p 2 -i -r X Y Z -o out.pos rover.obs base.obs nav.nav
+
+# Positions relative to a base station; the base position is the mean of its
+# single point solutions
+rtklib2 rnx2rtkp -i -o out.pos rover.obs base.obs nav.nav
+```
+
+The defaults are those of RTKLIB-EX. One of them this version cannot do, so a relative
+run without options is refused: the integer ambiguity search `fix-and-hold`. A relative
+run therefore needs `-i`, or an option file with another ambiguity mode.
+
+## Inputs
+
+- The first observation file holds the rover data. A relative run needs a second one with
+  the data of the base station. A third observation file is an error.
+- At least one navigation file.
+- Other input files of the program `rnx2rtkp` are refused: SP3 and clock files, code bias
+  files, SBAS message logs, RTCM 3 logs, and packed files (`.gz`, `.Z`, `.zip`, `.tar`,
+  Hatanaka). Unpack a file first.
+- All files are used, in any number. Wildcards are not expanded by the program.
+- A missing or unreadable file is an error, and so are no rover epoch in the time span,
+  no base epoch there in a relative run, and navigation files with no record. No output
+  is made then. Navigation files are read whole: records of another time are no error,
+  and the epochs they do not fit have no solution.
+- Both receivers are in memory for the whole run. One receiver of a station with all
+  systems takes about 60 MB for a day at 30 s and about 1.8 GB for a day at 1 Hz (from
+  the layout of the data types, not measured).
+
+## Options
+
+An option that is given twice counts with its last value. A value that cannot be read as
+a whole is an error.
+
+| Option | Meaning [default] |
+| --- | --- |
+| `-k file` | Option file; the other options change what it says |
+| `-o file` | Output file [standard output] |
+| `-ts y/m/d h:m:s` | Start time, GPST |
+| `-te y/m/d h:m:s` | End time, GPST. A date with no day is the last day of the month |
+| `-ti tint` | Time step (s) [each epoch] |
+| `-p mode` | 0 single, 2 kinematic, 3 static, 4 static start, as number or word [2] |
+| `-m mask` | Elevation mask (deg) [15] |
+| `-sys G,R,E,J,C,I` | Systems [G,R,E,C] |
+| `-f freq` | Frequencies of the relative modes: 1 L1, 2 L1+L2, 3 L1+L2+L5, 4 with L6 [2] |
+| `-v thres` | Threshold of the integer ambiguity check, 0 off [3.0] |
+| `-b` | Backward run |
+| `-i` | Instantaneous integer ambiguity search |
+| `-bl len std` | Baseline length and its deviation (m) |
+| `-r x y z` | Base position, ECEF (m) |
+| `-l lat lon hgt` | Base position, latitude and longitude (deg), height (m) |
+| `-e` | ECEF positions |
+| `-a` | East, north, up from the base station (relative runs) |
+| `-g` | Degrees, minutes, seconds |
+| `-t` | Time as date and time of day [week and seconds] |
+| `-u` | Time in UTC [GPST] |
+| `-d col` | Decimals of the time [3] |
+| `-s sep` | Field separator [blank] |
+
+## Base position
+
+A relative run takes the base position from `-r` or `-l`. Without them it comes from
+`ant2-postype` of an option file:
+
+| `ant2-postype` | Base position |
+| --- | --- |
+| `llh`, `xyz` | `ant2-pos1` to `ant2-pos3` |
+| `single` (default without `-k`) | Mean of the single point solutions of the base; its error shifts all positions of the rover |
+| `posfile` | The station position file of `file-staposfile`: a list of lines `latitude longitude height name`, or a SINEX file. The name is the marker name of the base file, else the first 4 characters of its file name |
+| `rinexhead` | The header of the base file; the antenna height of the header is not added |
+
+With `-k`, an option file without the key `ant2-postype` has `llh`.
+
+`rtcm` is refused. The line `ref pos` of the output shows the position that was used.
+
+## Option file
+
+`-k` reads an option file of RTKLIB (`.conf`). Notes of the reader, for example an unknown
+key, go to standard error as `<file>: <note>` and the run goes on. A note never holds the
+value of an unknown key. Keys that the file does not have keep their RTKLIB-EX defaults.
+Values that this version cannot do are listed as `option not supported: key=value` and
+the run ends before any data is read. The list is in the
+[library guide](library.md#option-values-that-are-not-supported).
+
+## Output
+
+- With `-o`, the program writes that file. It makes missing folders of the path. It
+  replaces an existing file, but only after the inputs and the base position are known.
+- Without `-o`, the same text goes to standard output and no file is made.
+- An output that names an input, an option file or a data file that the options name is
+  refused, also when the name is written another way. No byte of it changes. On Windows a
+  hard link to an input is not seen as the same file.
+- The header of the file is as RTKLIB-EX writes it; the program line is
+  `rtklib2 <version>`.
+- Names with `%r`, `%b` or time key words are refused.
+
+## Exit codes and stop
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The run is done, also when no epoch has a solution; or help or version |
+| 1 | An error of the options, the files or the run, or a stopped run |
+| 2 | A wrong command line; no file was opened |
+
+All messages go to standard error. At the end of a run one line says
+`solutions: <n> of <m> epochs`.
+
+`SIGINT` (Ctrl-C) and `SIGTERM` stop a run once its inputs are read: the solutions of the
+epochs before the stop are written, the last line is `stopped: <n> of <m> epochs` and the
+exit code is 1. Before the inputs are read, the signal ends the program and nothing is
+written.
+
+## Examples
+
+```sh
+rtklib2 rnx2rtkp -k run.conf -o out.pos rover.obs base.obs nav.nav
+rtklib2 rnx2rtkp -p 0 -sys G -ts 2005/4/2 0:10:00 -te 2005/4/2 0:20:00 -t rover.obs nav.nav
+rtklib2 rnx2rtkp -p 3 -i -a -l 35.13 139.62 75.8 -o out.pos rover.obs base.obs nav.nav
+```
+
+## Limits
+
+This version refuses, each with a message:
+
+- the modes `dgps`, `movingbase`, `fixed` and PPP (`-p 1`, `5` to `9`);
+- combined runs (`-c`) and `fix-and-hold` (`-h`, and an option file that asks for it);
+- a solution status file (`-y`, `out-outstat`), which the library can write;
+- NMEA output (`-n`);
+- the other values of the [list of option values that are not
+  supported](library.md#option-values-that-are-not-supported), for example antenna
+  corrections and precise ephemerides.
+
+A single point run is always forward, so `-b` changes nothing there, as in RTKLIB-EX.
+
+It does not have receiver name lists (`--rover`, `--base`), an events file of time marks
+or the trace file (`-x`).

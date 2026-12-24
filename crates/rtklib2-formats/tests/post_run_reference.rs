@@ -1,5 +1,5 @@
 //! The passes of `rtklib2_core::post::process` against the stored output of the C program:
-//! forward and backward runs, with and without time interpolation of the base.
+//! forward, backward and combined runs, with and without time interpolation of the base.
 //!
 //! Source of every expected value: the C program `rnx2rtkp` built from the reference commit
 //! and the runs of `testdata/reference/commands.txt` (sections 42 and 47). The folder
@@ -89,6 +89,14 @@ const fn tie(name: &'static str) -> PostCase {
 }
 const COMB_GAP_FORE: PostCase = case("comb_gap_fore", MULTI, 87);
 const COMB_GAP_BACK: PostCase = case("comb_gap_back", MULTI, 92);
+const COMB_FLOAT: PostCase = case("comb_float", GPS, 115);
+const COMB_FIX: PostCase = case("comb_fix", GPS, 115);
+const COMB_INTP: PostCase = case("comb_intp", GPS60, 115);
+const COMB_MIXED: PostCase = case("comb_mixed", GPS, 115);
+const KEEP_FLOAT: PostCase = case("keep_float", GPS, 115);
+const KEEP_INTP: PostCase = case("keep_intp", GPS60, 115);
+/// The C file has 92 lines; 6 epochs that the forward pass alone solved are lost there.
+const COMB_GAP: PostCase = case("comb_gap", MULTI, 92);
 
 /// The data of a run and the direction of its option file.
 fn read_post_case(case: &PostCase) -> (RtkRun, Direction) {
@@ -103,6 +111,8 @@ fn read_post_case(case: &PostCase) -> (RtkRun, Direction) {
             direction = match value.trim() {
                 "forward" => Direction::Forward,
                 "backward" => Direction::Backward,
+                "combined" => Direction::Combined,
+                "combined-nophasereset" => Direction::CombinedKeepFilter,
                 other => panic!("pos1-soltype {other:?}"),
             };
             *value = "forward".to_string();
@@ -153,10 +163,16 @@ fn solve_run(run: &RtkRun, direction: Direction) -> Vec<Solution> {
 fn check_case(case: &PostCase, solutions: &[Solution]) {
     let name = case.name;
     let text = read_stable_or_original_text(&format!("post_{name}.pos"));
-    let lines: Vec<PosLine> = parse_pos_lines(&text);
-    assert_eq!(lines.len(), case.lines, "{name}: lines of the C file");
-    assert_eq!(solutions.len(), case.lines, "{name}: solutions");
-    let stored = pos_solution_text_lines(&text);
+    let lines = parse_pos_lines(&text).len();
+    assert_eq!(lines, case.lines, "{name}: lines of the C file");
+    check_lines(name, &text, solutions);
+}
+
+/// Checks solutions against the text of a `.pos` file.
+fn check_lines(name: &str, text: &str, solutions: &[Solution]) {
+    let lines: Vec<PosLine> = parse_pos_lines(text);
+    assert_eq!(solutions.len(), lines.len(), "{name}: solutions");
+    let stored = pos_solution_text_lines(text);
     let references: Vec<&Solution> = solutions.iter().collect();
     let written = pos_solution_lines(&references);
     let equal = written
@@ -166,7 +182,7 @@ fn check_case(case: &PostCase, solutions: &[Solution]) {
         .count();
     println!(
         "{name}: lines with the whole C text: {equal} of {}",
-        case.lines
+        lines.len()
     );
     if WHOLE_C_TEXT_RULE {
         for (index, (port, c)) in written.iter().zip(&stored).enumerate() {
@@ -271,6 +287,62 @@ fn forward_run_with_a_high_mask_is_that_of_c() {
 fn backward_run_with_a_high_mask_is_that_of_c() {
     let solutions = check_run(&COMB_GAP_BACK);
     assert_times_fall(&solutions);
+}
+
+#[test]
+fn combined_float_run_is_that_of_c() {
+    let solutions = check_run(&COMB_FLOAT);
+    assert_eq!(count_status(&solutions, 2), 115);
+}
+
+#[test]
+fn combined_fix_run_is_that_of_c() {
+    let solutions = check_run(&COMB_FIX);
+    assert_eq!(count_status(&solutions, 1), 115);
+}
+
+#[test]
+fn combined_interpolated_base_run_is_that_of_c() {
+    check_run(&COMB_INTP);
+}
+
+/// A run with float and single point solutions: the better status wins.
+#[test]
+fn combined_run_with_two_kinds_of_status_is_that_of_c() {
+    let solutions = check_run(&COMB_MIXED);
+    assert_eq!(count_status(&solutions, 2), 71);
+    assert_eq!(count_status(&solutions, 4), 44);
+}
+
+#[test]
+fn combined_run_that_keeps_the_filter_is_that_of_c() {
+    check_run(&KEEP_FLOAT);
+}
+
+#[test]
+fn interpolated_run_that_keeps_the_filter_is_that_of_c() {
+    check_run(&KEEP_INTP);
+}
+
+/// The forward pass has no solution after 175830 s and the backward pass solves six later
+/// epochs. The C file ends at 175830 s (KD-PP1 of `rtklib2_core::post`); the lines of these
+/// epochs are those of the run of one direction that has them.
+#[test]
+fn combined_run_keeps_the_epochs_of_one_direction() {
+    let (run, direction) = read_post_case(&COMB_GAP);
+    let solutions = solve_run(&run, direction);
+    let combined = read_stable_or_original_text("post_comb_gap.pos");
+    assert_eq!(parse_pos_lines(&combined).len(), COMB_GAP.lines);
+    let forward = read_stable_or_original_text("post_comb_gap_fore.pos");
+    let only = [
+        175_860.0, 175_890.0, 175_920.0, 175_950.0, 175_980.0, 176_010.0,
+    ];
+    let added: String = pos_solution_text_lines(&forward)
+        .into_iter()
+        .filter(|line| only.contains(&parse_pos_lines(line)[0].tow))
+        .collect();
+    assert_eq!(parse_pos_lines(&added).len(), only.len());
+    check_lines("comb_gap", &(combined + &added), &solutions);
 }
 
 /// The forward pass of the library gives the solutions of the loop of the harness, which the
