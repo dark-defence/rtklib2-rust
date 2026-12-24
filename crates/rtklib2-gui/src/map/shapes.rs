@@ -24,8 +24,8 @@ use super::projection::{Projection, on_ground};
 use super::world::Ball;
 use crate::job::Progress;
 use crate::kml::{Geometry, KmlFile, KmlTrack, LonLat, Look, WIDTH_DEFAULT};
-use crate::solution_file::median_step;
 use crate::solution_file::{Failure, message};
+use crate::solution_file::{grouped, median_step};
 use crate::track::{BLOCK_POINTS, Points, SolutionKind, TrackPoint};
 
 #[cfg(test)]
@@ -145,7 +145,8 @@ pub(crate) struct PreparedGroup {
     pub(crate) areas: Shapes,
 }
 
-/// One track. The first [`TRACKS_TIMED_MAX`] tracks of a file keep their times.
+/// One track. The first [`TRACKS_TIMED_MAX`] tracks of a file keep their times and have
+/// no shapes; each further one is a shape.
 pub(crate) struct PreparedTrack {
     /// The name of the file, or `Track` and its place among the tracks.
     pub(crate) name: Arc<str>,
@@ -157,7 +158,7 @@ pub(crate) struct PreparedTrack {
     /// is broken only where a step is much longer than the one before, also between the
     /// parts of a `MultiTrack`, where KML asks for no line.
     pub(crate) timed: Option<Arc<Points>>,
-    /// Its line, or its dot when it has one place.
+    /// Without `timed`: its line, or its dot when it has one place.
     pub(crate) shapes: Shapes,
 }
 
@@ -282,7 +283,7 @@ fn made_points(
                 .fold(0, usize::saturating_add),
         });
     }
-    for track in tracks {
+    for track in tracks.iter().skip(TRACKS_TIMED_MAX) {
         look(progress)?;
         count = count.saturating_add(pieces(&track.places, Rule::Line, piece_m));
     }
@@ -385,6 +386,7 @@ pub(crate) fn prepare(mut file: KmlFile, progress: &Progress) -> Result<Prepared
         .collect::<Result<_, Failure>>()?;
     let mut notes = file.notes;
     notes.extend((piece_m > PIECE_NOTED_M).then(|| LONG_LINES_TEXT.to_owned()));
+    notes.extend(untimed_note(tracks.len().saturating_sub(TRACKS_TIMED_MAX)));
     Ok(Prepared {
         groups,
         tracks,
@@ -405,6 +407,16 @@ fn timed_points(track: &[(Time, LonLat)], progress: &Progress) -> Result<Arc<Poi
     }
     points.set_step(median_step(track.iter().map(|&(time, _)| time)));
     Ok(Arc::new(points))
+}
+
+/// What is said of the `count` tracks past [`TRACKS_TIMED_MAX`].
+fn untimed_note(count: usize) -> Option<String> {
+    let tracks = match count {
+        0 => return None,
+        1 => "1 more track is shown as a line".to_owned(),
+        _ => format!("{} more tracks are shown as lines", grouped(count)),
+    };
+    Some(format!("{tracks}."))
 }
 
 /// A track without its times.
@@ -436,7 +448,9 @@ fn prepared_track(
         fill: true,
         outline: true,
     };
-    shapes.push(form, look, None);
+    if timed.is_none() {
+        shapes.push(form, look, None);
+    }
     PreparedTrack {
         name,
         hidden: track.hidden,

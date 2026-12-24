@@ -170,6 +170,8 @@ pub(crate) struct OpenKml {
     number: u64,
     name: String,
     prepared: Prepared,
+    /// The tracks with times: those of the first tracks of `prepared`.
+    tracks: Vec<Track>,
 }
 
 impl OpenKml {
@@ -181,6 +183,11 @@ impl OpenKml {
     /// The name of the file, as [`OpenFile::name`].
     pub(crate) fn name(&self) -> &str {
         &self.name
+    }
+
+    /// The tracks with times, in the order of the file.
+    pub(crate) fn tracks(&self) -> &[Track] {
+        &self.tracks
     }
 
     /// The shapes and notes of the file.
@@ -218,6 +225,16 @@ pub(crate) enum Content {
     /// A recording of a u-blox receiver: it is not read further here. It goes to the
     /// list of receivers.
     Recording,
+}
+
+/// The tracks with times of the KML file `number`.
+fn tracks_of(number: u64, prepared: &Prepared) -> Vec<Track> {
+    let timed = prepared.tracks.iter().filter_map(|one| one.timed.as_ref());
+    let tracks = (0..).zip(timed).map(|(part, points)| {
+        let origin = TrackOrigin::Part { file: number, part };
+        Track::of_points(origin, Arc::clone(points))
+    });
+    tracks.collect()
 }
 
 /// What the thread that reads a file gives.
@@ -410,6 +427,7 @@ impl Files {
                 Polled::Done(Ok(Content::Kml(prepared))) => State::Kml(OpenKml {
                     number: entry.number,
                     name: entry.name.clone(),
+                    tracks: tracks_of(entry.number, &prepared),
                     prepared,
                 }),
                 Polled::Done(Ok(Content::Recording)) => {
