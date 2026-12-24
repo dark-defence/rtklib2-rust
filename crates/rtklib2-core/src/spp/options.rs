@@ -176,14 +176,14 @@ pub struct SppOptions {
     /// Standard deviation of one Doppler measurement (Hz), RTKLIB-EX option
     /// `stats-errdoppler`. Default: 1. It weights the velocity estimate only.
     ///
-    /// The deviation of a range rate is this value times the wavelength. Above 0 it scales
-    /// the weights of all satellites alike, so only the deviations of the velocity change.
-    /// A very large value, such as 1e300, makes the squares of the weights 0: there is no
-    /// velocity then.
-    /// At 0 or below each range rate has the deviation 1 m/s, whatever its wavelength, as in
-    /// RTKLIB-EX, so the velocity itself changes a little. A value that is not finite gives
-    /// no velocity ([`Solution::velocity`](crate::spp::Solution::velocity) is `None`), except
-    /// minus infinity, which counts as a value below 0. The position does not depend on this
+    /// The deviation of a range rate is this value times the wavelength. Above 0 it
+    /// scales the weights of all satellites alike, so only the deviations of the velocity
+    /// change. A very large value, such as 1e300, makes the squares of the weights 0:
+    /// there is no velocity then. At 0 or below each range rate has the deviation 1 m/s,
+    /// whatever its wavelength, as in RTKLIB-EX, so the velocity itself changes a little.
+    /// A value that is not finite gives no velocity
+    /// ([`Solution::velocity`](crate::spp::Solution::velocity) is `None`), except minus
+    /// infinity, which counts as a value below 0. The position does not depend on this
     /// value.
     pub doppler_error: f64,
     /// The values of the broadcast ionosphere model. Default: [`SppIonosphere::Broadcast`],
