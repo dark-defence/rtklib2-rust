@@ -187,6 +187,78 @@ fn data_rules_on_made_up_text() {
     assert!(check_table(&rows).iter().any(|m| m.contains("not sorted")));
 }
 
+/// A row that names one item of each file of `paths`.
+fn rust_row(paths: &[&str]) -> Row {
+    let mut r = row(STATUS_DONE);
+    r.rust = paths
+        .iter()
+        .map(|p| format!("{p}::f"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    r
+}
+
+/// The messages of PM-D13 for `rows` when the file `a.rs` holds `text`.
+fn license_messages(rows: &[Row], text: &str) -> Vec<String> {
+    let mut src = Sources::new(PathBuf::new());
+    src.cache.insert("a.rs".into(), Some(text.into()));
+    check_license_words(rows, &mut src)
+}
+
+#[test]
+fn license_words_at_the_file_start() {
+    let plain = [rust_row(&["a.rs"])];
+    let mut second = [rust_row(&["a.rs"])];
+    second[0].c_file = SECOND_NOTICE_C_FILES[0].into();
+    let one_line = format!("// {LICENSE_WORDS}\n\n//! Doc.\n");
+    let broken = |words: &str, at: &str| {
+        let changed = words.replacen(&format!("{at} "), &format!("{at}\n// "), 1);
+        assert_ne!(changed, words, "{at}");
+        format!("// {changed}\n\n//! Doc.\n")
+    };
+    let accept = [
+        one_line.clone(),
+        broken(LICENSE_WORDS, "T. Takasu."),
+        broken(LICENSE_WORDS, "BSD"),
+        broken(LICENSE_WORDS, "2-Clause"),
+        format!("// {LICENSE_WORDS}\n//! Doc.\n"),
+    ];
+    for text in accept {
+        assert!(license_messages(&plain, &text).is_empty(), "{text:?}");
+    }
+    let refuse = [
+        String::new(),
+        "//! Doc.\n".into(),
+        format!("//! Doc.\n\n// {LICENSE_WORDS}\n"),
+        format!("//! {LICENSE_WORDS}\n"),
+        one_line.replace("2007-2020", "2007-2021"),
+        "// Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu.\n".into(),
+        format!("// {LICENSE_WORDS} More.\n"),
+        format!("// {SECOND_NOTICE_WORDS}\n"),
+    ];
+    for text in refuse {
+        assert_eq!(license_messages(&plain, &text).len(), 1, "{text:?}");
+    }
+    let both = broken(SECOND_NOTICE_WORDS, "T. Takasu.");
+    assert!(license_messages(&second, &both).is_empty());
+    assert_eq!(license_messages(&second, &one_line).len(), 1);
+    // One row of a file with the second notice is enough to ask for it.
+    let mixed = [plain[0].clone(), second[0].clone()];
+    assert!(license_messages(&mixed, &both).is_empty());
+    assert_eq!(license_messages(&mixed, &one_line).len(), 1);
+}
+
+#[test]
+fn license_message_per_file_of_column_rust() {
+    let twice = [rust_row(&["a.rs"]), rust_row(&["a.rs", "a.rs"])];
+    let found = license_messages(&twice, "//! Doc.\n");
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].starts_with("PM-D13 a.rs: "), "{found:?}");
+    let mut check_only = row(STATUS_DONE);
+    check_only.check = "a.rs::t".into();
+    assert!(license_messages(&[check_only], "//! Doc.\n").is_empty());
+}
+
 /// A README text of PM-R1 form: a start, the Status heading, an empty line, the block,
 /// one empty line and the next heading.
 fn readme_of_form() -> String {
