@@ -640,8 +640,9 @@ the point** and **Known point** changes only the type of the base: what you set 
 stays.
 
 **Write** on a base with **With backup battery** or **For good** also writes the point, or
-the settings of the survey, into a chosen memory that is not known to hold them. The
-dialog says so.
+the settings of the survey, into each chosen memory that is a base after this write, or
+whose receiver type cannot be read, when it is not known to hold them. A memory that
+stays a rover gets neither. The dialog says when the point or the survey is written.
 
 A change to Rover sets the time mode off. It also sets **Kind of movement** to general
 use if it was "Not moving". The stored base point stays in the receiver, and a change back
