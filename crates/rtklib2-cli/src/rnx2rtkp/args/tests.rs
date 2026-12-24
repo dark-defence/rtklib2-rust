@@ -5,6 +5,8 @@
 //! read, and the known differences of the module documentation of
 //! `rnx2rtkp/mod.rs`.
 
+use rtklib2_core::time::CalendarFields;
+
 use super::super::front;
 use super::*;
 
@@ -64,6 +66,126 @@ fn each_option_sets_its_keys() {
             .map(|(key, text)| (*key, text.as_str()))
             .collect();
         assert_eq!(found, *changes, "{args:?}");
+    }
+}
+
+fn changes(args: &[&str]) -> Vec<(&'static str, String)> {
+    config(args).changes
+}
+
+fn keys(rows: &[(&'static str, &str)]) -> Vec<(&'static str, String)> {
+    rows.iter()
+        .map(|(key, text)| (*key, (*text).to_owned()))
+        .collect()
+}
+
+/// `-r` and `-l` set the position of the rover and of the base, and `-bl` the
+/// baseline. Source: RTKLIB-EX source, read.
+#[test]
+fn positions_set_rover_and_base() {
+    for (option, kind) in [("-r", "xyz"), ("-l", "llh")] {
+        let expected = keys(&[
+            ("ant1-postype", kind),
+            ("ant2-postype", kind),
+            ("ant1-pos1", "-1.5"),
+            ("ant2-pos1", "-1.5"),
+            ("ant1-pos2", "2"),
+            ("ant2-pos2", "2"),
+            ("ant1-pos3", "3e3"),
+            ("ant2-pos3", "3e3"),
+        ]);
+        assert_eq!(changes(&[option, "-1.5", "2", "3e3"]), expected);
+    }
+    let expected = keys(&[("pos2-baselen", "100"), ("pos2-basesig", "0.5")]);
+    assert_eq!(changes(&["-bl", "100", "0.5"]), expected);
+}
+
+/// The level of `-y`. Source: RTKLIB-EX source, read.
+#[test]
+fn status_level_sets_its_word() {
+    for (level, word) in [
+        ("-1", "off"),
+        ("0", "off"),
+        ("1", "state"),
+        ("2", "residual"),
+        ("9", "residual"),
+    ] {
+        assert_eq!(changes(&["-y", level]), keys(&[("out-outstat", word)]));
+    }
+}
+
+/// Fields that a time leaves out keep the start values, also those of an earlier
+/// option; the end of a day is 23:59:59. Source: RTKLIB-EX source, read.
+#[test]
+fn span_and_step_are_read() {
+    let at =
+        |fields: [f64; 6]| Some(Time::from_calendar(CalendarFields::from_raw(fields)).unwrap());
+    let config1 = config(&[
+        "-ts", "2005/4/2", "0:10", "-te", "2005/5", "1", "-ti", "900",
+    ]);
+    assert_eq!(config1.start, at([2005.0, 4.0, 2.0, 0.0, 10.0, 0.0]));
+    assert_eq!(config1.end, at([2005.0, 5.0, 31.0, 1.0, 59.0, 59.0]));
+    assert_eq!(config1.interval, 900.0);
+    let config2 = config(&["-ts", "2005", "1", "-te", "2005/3", "2:3:4.5"]);
+    assert_eq!(config2.start, at([2005.0, 1.0, 1.0, 1.0, 0.0, 0.0]));
+    assert_eq!(config2.end, at([2005.0, 3.0, 31.0, 2.0, 3.0, 4.5]));
+    let again = config(&["-ts", "2005/4/2", "6", "-ts", "2006", "7"]);
+    assert_eq!(again.start, at([2006.0, 4.0, 2.0, 7.0, 0.0, 0.0]));
+    let same = config(&["-te", "2005/1/1", "0:0:0", "-ts", "2005/1/1", "0"]);
+    assert_eq!(same.start, same.end);
+    let none = config(&[]);
+    assert_eq!((none.start, none.end, none.interval), (None, None, 0.0));
+    assert_eq!(config(&["-ti", "0"]).interval, 0.0);
+}
+
+/// Known difference KD-RX1: RTKLIB-EX reads the leading numbers of these texts,
+/// moves a date that does not exist, or ends after the file is opened.
+#[test]
+fn times_and_positions_that_c_would_take_are_errors() {
+    for (date, time) in [
+        ("2005-04-02", "0:10:00"),
+        ("2005/13/1", "0"),
+        ("2005/4/31", "0"),
+        ("2005/2/29", "0"),
+        ("2005/4/1.5", "0"),
+        ("2005/4/2", "24:00"),
+        ("2005/4/2", "0:60"),
+        ("2005/4/2", "0:0:60"),
+        ("2005/4/2", "-1"),
+    ] {
+        let expected = format!("value of -ts is not a time: {date} {time}");
+        assert_eq!(error_text(&["-ts", date, time]), expected);
+        assert_eq!(done(&["-ts", date, time]).0, 2);
+    }
+    // 31 December is the day of an end date with no day, so this month has none.
+    assert_eq!(
+        error_text(&["-te", "2005/2", "0"]),
+        "value of -te is not a time: 2005/2 0"
+    );
+    let backward = ["-te", "2005/1/1", "0", "-ts", "2005/1/2", "0"];
+    assert_eq!(
+        error_text(&backward),
+        "the time of -te is before the time of -ts"
+    );
+    for (args, text) in [
+        (&["-ti", "-1"][..], "value of -ti is below 0: -1"),
+        (&["-ti", "5m"], "value of -ti is not a number: 5m"),
+        (&["-y", "1.5"], "value of -y is not a whole number: 1.5"),
+        (&["-ts", "2005/1/1"], "option needs a value: -ts"),
+        (&["-r", "1", "2"], "option needs a value: -r"),
+        (&["-l", "1"], "option needs a value: -l"),
+        (&["-bl", "1"], "option needs a value: -bl"),
+    ] {
+        assert_eq!(error_text(args), text);
+    }
+    for args in [
+        &["-r", "1", "nan", "3"][..],
+        &["-l", "1", "2", "3m"],
+        &["-bl", "1", "inf"],
+    ] {
+        let found = error_text(args);
+        let start = format!("value of {} is not usable: ", args[0]);
+        assert!(found.starts_with(&start), "{found}");
     }
 }
 
