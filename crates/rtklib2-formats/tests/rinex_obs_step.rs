@@ -12,7 +12,7 @@ use common::{
     parse_pos_lines, read_reference_text, testdata,
 };
 use rtk_harness::{
-    RtkRun, WHOLE_C_TEXT_RULE, navsys_systems, pair_base_epochs, pair_options, pos_solution_lines,
+    RtkRun, WHOLE_C_TEXT_RULE, base_pairs, navsys_systems, pair_options, pos_solution_lines,
     pos_solution_text_lines, read_rtk_run, run_engine,
 };
 use rtklib2_core::coord::{Geodetic, geodetic_to_ecef};
@@ -149,8 +149,7 @@ fn the_step_of_900_seconds_gives_the_positions_of_c() {
         .unwrap(),
     );
     let (rover, base) = (thinned(ROVER, 900.0), thinned(BASE, 900.0));
-    let times = |epochs: &[ObsEpoch]| epochs.iter().map(|e| e.time).collect::<Vec<_>>();
-    let pairs = pair_base_epochs(&times(&rover), &times(&base), false);
+    let pairs = base_pairs(&rover, &base, false);
     let run = RtkRun {
         conf,
         systems,
