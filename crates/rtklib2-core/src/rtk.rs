@@ -454,21 +454,7 @@ impl Rtk {
     /// are accepted.
     pub fn new(options: RtkOptions) -> Result<Rtk, Error> {
         options.validate()?;
-        let spp = Spp::new(SppOptions {
-            elevation_mask: options.elevation_mask,
-            systems: options.systems.clone(),
-            raim: options.raim,
-            phase_error: options.phase_error,
-            phase_error_elevation: options.phase_error_elevation,
-            error_ratio: options.error_ratio[0],
-            snr_max: options.snr_max,
-            snr_error: options.snr_error,
-            // the single point position has the mask of the rover
-            snr_mask: options.snr_mask_rover.then(|| options.snr_mask.clone()),
-            excluded_satellites: options.excluded_satellites.clone(),
-            included_satellites: options.included_satellites.clone(),
-            receiver_error: options.receiver_error,
-        });
+        let spp = Spp::new(options.single_point_options());
         let mode = options.mode;
         Ok(Rtk {
             options,
@@ -1132,6 +1118,30 @@ impl Default for RtkOptions {
 }
 
 impl RtkOptions {
+    /// The options of the single point positions of a run with these options. [`Rtk`]
+    /// computes the position of the rover with them, and a caller that needs single point
+    /// positions of another receiver of the same run (see
+    /// [`mean_position`](crate::post::mean_position)) takes them too.
+    pub fn single_point_options(&self) -> SppOptions {
+        // Every field is named: a new field of the single point options then does not
+        // get its default without a decision here.
+        SppOptions {
+            elevation_mask: self.elevation_mask,
+            systems: self.systems.clone(),
+            raim: self.raim,
+            phase_error: self.phase_error,
+            phase_error_elevation: self.phase_error_elevation,
+            error_ratio: self.error_ratio[0],
+            snr_max: self.snr_max,
+            snr_error: self.snr_error,
+            // the single point position has the mask of the rover
+            snr_mask: self.snr_mask_rover.then(|| self.snr_mask.clone()),
+            excluded_satellites: self.excluded_satellites.clone(),
+            included_satellites: self.included_satellites.clone(),
+            receiver_error: self.receiver_error,
+        }
+    }
+
     /// Checks the options. Known difference K15 of the module documentation: RTKLIB-EX does
     /// not check them.
     ///

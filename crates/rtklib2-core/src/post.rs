@@ -91,7 +91,39 @@ use crate::ephemeris::Navigation;
 use crate::obs::ObsEpoch;
 use crate::rtk::{Rtk, RtkOptions};
 use crate::spp::{Solution, Spp, SppOptions};
-use pairs::Pairing;
+use pairs::{DTTOL, Pairing};
+
+/// The mean of the single point positions of one receiver (ECEF, m), for a receiver whose
+/// position is not known, for example the base station.
+///
+/// Only the epochs at whole seconds of GPS time (within 0.025 s) are solved, in the order
+/// of the list, by one [`Spp`] engine with `options`. An epoch without a solution is left
+/// out. The result is the plain mean of the ECEF values, or `None` when no epoch has a
+/// solution. It has the error of single point positioning.
+pub fn mean_position(
+    epochs: &[ObsEpoch],
+    navigation: &Navigation,
+    options: &SppOptions,
+) -> Option<EcefPosition> {
+    let mut spp = Spp::new(options.clone());
+    let mut sum = [0.0; 3];
+    let mut count = 0_u32;
+    for epoch in epochs.iter().filter(|epoch| at_whole_second(epoch)) {
+        if let Ok(solution) = spp.solve(epoch, navigation) {
+            for (total, value) in sum.iter_mut().zip(solution.position.into_array()) {
+                *total += value;
+            }
+            count += 1;
+        }
+    }
+    (count > 0).then(|| EcefPosition::from_raw(sum.map(|total| total / f64::from(count))))
+}
+
+/// Whether the time of an epoch is a whole second of GPS time.
+fn at_whole_second(epoch: &ObsEpoch) -> bool {
+    let (_, seconds_of_week) = epoch.time.to_gps_week();
+    (seconds_of_week + DTTOL) % 1.0 <= 2.0 * DTTOL
+}
 
 /// The order in which [`process`] takes the rover epochs.
 #[non_exhaustive]
