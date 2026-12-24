@@ -248,6 +248,19 @@ fn only_zero_signs_differ(ours: &str, theirs: &str, separator: &str) -> bool {
         && (0..ours.len()).all(|i| ours[i] == theirs[i] || deviations.contains(&i))
 }
 
+/// Whether a solution line in degrees prints a variance of 0 beside a covariance that is not 0:
+/// the words 7 to 12 are the deviations north, east and up and the covariances north-east,
+/// east-up and up-north.
+fn holds_no_covariance(line: &str) -> bool {
+    let words: Vec<&str> = line.split_whitespace().collect();
+    let value = |index: usize| words.get(index).and_then(|word| word.parse::<f64>().ok());
+    [(7, 10), (7, 12), (8, 10), (8, 11), (9, 11), (9, 12)]
+        .iter()
+        .any(|&(variance, covariance)| {
+            value(variance) == Some(0.0) && value(covariance).is_some_and(|c| c != 0.0)
+        })
+}
+
 #[test]
 fn every_stored_file_is_written_again_with_the_same_bytes() {
     let mut files = Vec::new();
@@ -259,6 +272,11 @@ fn every_stored_file_is_written_again_with_the_same_bytes() {
     for name in NAMED.iter().chain(EXCLUDED.iter().map(|(name, _)| name)) {
         assert!(names.contains(name), "{name}: not stored");
     }
+    let left_out = fs::read_to_string(reference().join(NO_COVARIANCE_RUN)).unwrap();
+    assert!(
+        left_out.lines().any(holds_no_covariance),
+        "{NO_COVARIANCE_RUN}: no line that is no covariance, so compare the file"
+    );
     let (mut compared, mut lines, mut zero_signs) = (0, 0, 0);
     for (path, name) in files.iter().zip(names) {
         let text = fs::read_to_string(path).unwrap();
