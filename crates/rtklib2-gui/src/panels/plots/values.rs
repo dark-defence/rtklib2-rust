@@ -9,6 +9,7 @@ use super::{
     Axis, Drawing, Part, PlotFile, PlotsView, Y_MARGIN, column_count, draw, layout, marker, marks,
     tabs, y_range,
 };
+use crate::panels::number_text;
 use crate::series::columns;
 use crate::solution_file::Values;
 
@@ -234,7 +235,7 @@ impl PlotsView {
             .iter()
             .map(|&(file, _, value)| {
                 let sign = Sign::File(files[file].mark, files[file].color);
-                (sign, format!("{value:.*}", kind.decimals))
+                (sign, number_text(value, kind.decimals))
             })
             .collect();
         pointer::values(ui, shown.frame, &texts);

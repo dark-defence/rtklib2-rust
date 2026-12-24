@@ -11,7 +11,7 @@ use rtklib2_formats::ubx::nav_sat::NavSig;
 
 use super::fix::{HP_METRE_DECIMALS, PVT_METRE_DECIMALS};
 use super::plots::{square_axes, value_axis};
-use super::{STALE_COLOR, fixed_plot, value_label};
+use super::{STALE_COLOR, fixed_plot, number_text, value_label};
 use crate::compare::{Reference, local_points, statistics};
 use crate::history::{EpochSample, HISTORY_WINDOW, History};
 use crate::message::{STALE_LIMIT, is_stale};
@@ -111,8 +111,10 @@ fn epoch_line(
 /// The text of the newest value in the title of a plot: the value with `decimals` and
 /// the `unit`.
 pub(crate) fn newest_text(data: &LineData, decimals: usize, unit: &str) -> Option<String> {
-    data.newest
-        .map(|(_, value)| format!("{value:.decimals$} {unit}").trim_end().to_owned())
+    data.newest.map(|(_, value)| {
+        let value = number_text(value, decimals);
+        format!("{value} {unit}").trim_end().to_owned()
+    })
 }
 
 /// Empty space between two labels of one row in points (start value, `untested`).
@@ -453,7 +455,7 @@ fn scatter(
                 ui.label(name);
                 match stats {
                     Some(s) => {
-                        value_label(ui, format!("{:.*}", HP_METRE_DECIMALS, s.mean[axis]), grey);
+                        value_label(ui, number_text(s.mean[axis], HP_METRE_DECIMALS), grey);
                         value_label(
                             ui,
                             format!("{:.*}", HP_METRE_DECIMALS, s.std_dev[axis]),

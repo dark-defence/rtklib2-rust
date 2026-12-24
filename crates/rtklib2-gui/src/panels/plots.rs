@@ -17,7 +17,7 @@ use rtklib2_core::time::Time;
 use crate::cursor::TimeCursor;
 use crate::layers::{Mark, OPEN_TEXT, kind_name};
 use crate::open::OpenFile;
-use crate::panels::kind_color;
+use crate::panels::{kind_color, number_text};
 use crate::series::{Series, columns, kind_points};
 use crate::track::SolutionKind;
 
@@ -788,7 +788,7 @@ impl PlotsView {
             .iter()
             .map(|&(file, _, value)| {
                 let sign = Sign::File(files[file].mark, files[file].color);
-                (sign, format!("{value:.3}"))
+                (sign, number_text(value, 3))
             })
             .collect();
         pointer::values(ui, shown.frame, &texts);

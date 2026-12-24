@@ -114,6 +114,15 @@ const DISTANCE_ROWS: [DistanceRow; 5] = [
     },
 ];
 
+/// `value` with `decimals` decimals; a value that rounds to zero has no sign.
+pub(crate) fn number_text(value: f64, decimals: usize) -> String {
+    let text = format!("{value:.decimals$}");
+    match text.strip_prefix('-') {
+        Some(rest) if rest.chars().all(|c| c == '0' || c == '.') => rest.to_owned(),
+        _ => text,
+    }
+}
+
 /// A place: latitude and longitude in degrees with `decimals` decimals.
 pub(crate) fn place_text(lat_deg: f64, lon_deg: f64, decimals: usize) -> String {
     format!("lat {lat_deg:.decimals$} deg, lon {lon_deg:.decimals$} deg")
@@ -281,6 +290,20 @@ mod tests {
         assert_eq!(system_of(None, 4), None, "IMES has no system");
         let gps5 = Satellite::new(System::Gps, 5).unwrap();
         assert_eq!(system_of(Some(gps5), 0), Some(System::Gps));
+    }
+
+    #[test]
+    fn a_value_that_rounds_to_zero_has_no_sign() {
+        for (value, decimals, text) in [
+            (-0.0, 3, "0.000"),
+            (-1e-12, 3, "0.000"),
+            (-0.000_4, 3, "0.000"),
+            (-0.000_6, 3, "-0.001"),
+            (-0.4, 0, "0"),
+            (12.5, 1, "12.5"),
+        ] {
+            assert_eq!(number_text(value, decimals), text, "{value}");
+        }
     }
 
     // The values of each row, and the three values that round up to the next row.

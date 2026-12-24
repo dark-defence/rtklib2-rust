@@ -97,20 +97,21 @@ fn the_line_values_and_marks_stand_at_the_epochs_of_one_moment() {
     assert_eq!(cursor_lines(&last, color).len(), 3);
     // At 20 s the early file is at its epoch 20 and the late one at its epoch 10.
     let [early, late] = [&all[0], &all[1]].map(|f| f.file.series());
-    for values in [
-        [early.east[20], late.east[10]],
-        [early.north[20], late.north[10]],
-        [early.up[20], late.up[10]],
-    ] {
-        for value in values {
-            let text = format!("{value:.3}");
-            assert!(
-                found(&last).iter().any(|(t, _)| *t == text),
-                "{text}: {}",
-                last.text
-            );
-        }
+    // East and up are the same at every epoch, so their offsets are zero but for
+    // rounding, of either sign.
+    let north = [early.north[20], late.north[10]].map(|value| format!("{value:.3}"));
+    for text in north.iter().map(String::as_str).chain(["0.000"]) {
+        assert!(
+            found(&last).iter().any(|(t, _)| t == text),
+            "{text}: {}",
+            last.text
+        );
     }
+    assert!(
+        found(&last).iter().all(|(t, _)| t != "-0.000"),
+        "{}",
+        last.text
+    );
     assert!(format!("{:.3}", late.north[10]) != format!("{:.3}", late.north[20]));
     assert_eq!(rims(&last), 2);
     for text in [
@@ -124,18 +125,24 @@ fn the_line_values_and_marks_stand_at_the_epochs_of_one_moment() {
 
 #[test]
 fn between_epochs_and_in_a_gap_the_moment_is_an_epoch() {
-    let epochs = [(0, 1), (30, 1), (60, 2), (660, 5), (690, 5)];
+    // Six epochs, so that no offset of north from their mean is zero.
+    let epochs = [(0, 1), (30, 1), (60, 2), (660, 5), (675, 5), (690, 5)];
     let files = file_at("gap", &epochs);
     let all = plotted(&files);
     let ctx = egui::Context::default();
     let mut view = PlotsView::default();
     // A little before and after the middle of two epochs, and in the long gap.
-    for (at, epoch) in [(43.0, 30.0), (47.0, 60.0), (300.0, 60.0), (450.0, 660.0)] {
+    for (at, epoch, number) in [
+        (43.0, 30.0, 1),
+        (47.0, 60.0, 2),
+        (300.0, 60.0, 2),
+        (450.0, 660.0, 3),
+    ] {
         let last = point_at(&ctx, &mut view, &all, at, [0.0, 690.0]);
         assert_eq!(moment(&view, &all), epoch, "{at}");
-        let east = format!("{:.3}", all[0].file.series().east[0]);
+        let north = format!("{:.3}", all[0].file.series().north[number]);
         assert!(
-            found(&last).iter().any(|(t, _)| *t == east),
+            found(&last).iter().any(|(t, _)| *t == north),
             "{}",
             last.text
         );

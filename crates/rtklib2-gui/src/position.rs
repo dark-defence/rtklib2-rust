@@ -56,7 +56,7 @@ pub(crate) enum PositionState {
     NotConnected,
     /// The receiver sends that it has no fix.
     NoFix,
-    /// The run had a solution, but the newest epoch of rtklib2 has none.
+    /// The run had a solution, but the newest epoch of rtklib2 has none and is not stale.
     NoSolution,
     /// No point since the connect, or since the calculation started again.
     Waiting,
