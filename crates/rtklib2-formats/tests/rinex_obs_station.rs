@@ -1,11 +1,12 @@
-//! The station data of an observation header: antenna type and antenna delta. Labels
-//! and columns follow RINEX 2.11 and 3.04. Stored files are read for their own header
-//! text; one of them was written by the C program RTKLIB-EX.
+//! The station data of an observation header: antenna type, antenna delta, marker name
+//! and approximate position. Labels and columns follow RINEX 2.11 and 3.04. Stored files
+//! are read for their own header text; some of them were written by the C program
+//! RTKLIB-EX.
 
 mod common;
 
 use common::testdata;
-use rtklib2_core::coord::EnuVector;
+use rtklib2_core::coord::{EcefPosition, EnuVector};
 use rtklib2_formats::rinex::{ObsStation, RinexObs, read_obs, read_obs_file};
 
 fn stored(name: &str) -> ObsStation {
@@ -45,6 +46,80 @@ fn stored_headers_give_their_antenna() {
 fn station_of_a_file_written_by_c() {
     let station = stored("reference/ubx_20080526_u3.obs");
     assert_eq!(parts(&station), ("ANTENNA", [0.2, 0.3, 0.1]));
+}
+
+/// Marker name and position (ECEF, m).
+fn place(station: &ObsStation) -> (&str, Option<[f64; 3]>) {
+    (
+        station.marker_name.as_str(),
+        station.position.map(EcefPosition::into_array),
+    )
+}
+
+// The expected values are the header lines of the files.
+#[test]
+fn stored_headers_give_their_marker_and_position() {
+    for (name, marker, position) in [
+        (
+            "rinex/STR100AUS_R_20263000000_01H_30S_MO.rnx",
+            "STR100AUS",
+            Some([-4467103.1933, 2683039.4751, -3666948.7458]),
+        ),
+        (
+            "rinex/STR200AUS_R_20263000000_01H_30S_MO.rnx",
+            "STR2",
+            Some([-4467075.2351, 2683011.8470, -3667007.0409]),
+        ),
+        (
+            "reference/ubx_20080526_u3.obs",
+            "MARKER",
+            Some([1000.0, 2000.0, 3000.0]),
+        ),
+        (
+            "reference/station_handover_304.obs",
+            "0001",
+            Some([-3869297.5138, 3436573.3345, 3717369.3757]),
+        ),
+        // A blank name and three zeros.
+        ("reference/ubx_20080526_tm2_304.obs", "", None),
+    ] {
+        assert_eq!(place(&stored(name)), (marker, position), "{name}");
+    }
+}
+
+fn position_line(x: &str, y: &str, z: &str) -> String {
+    labelled(&format!("{x:>14}{y:>14}{z:>14}"), "APPROX POSITION XYZ")
+}
+
+#[test]
+fn a_position_with_a_bad_or_blank_coordinate_is_none() {
+    for (fields, want) in [
+        (["1.0", "2.0", "3.0"], Some([1.0, 2.0, 3.0])),
+        (["0.0", "0.0", "1.0"], Some([0.0, 0.0, 1.0])),
+        (["0.0", "0.0", "0.0"], None),
+        (["1.0", "abc", "3.0"], None),
+        (["1.0", "2.0", ""], None),
+        (["1e400", "2.0", "3.0"], None),
+    ] {
+        let [x, y, z] = fields;
+        let station = read(file(&[position_line(x, y, z)]).as_bytes()).station;
+        assert_eq!(place(&station).1, want, "{fields:?}");
+    }
+}
+
+#[test]
+fn the_last_position_and_marker_line_win_also_after_a_flag_4() {
+    let header = [
+        labelled("OLD NAME  ", "MARKER NAME"),
+        position_line("1.0", "2.0", "3.0"),
+    ];
+    let later = [
+        " 05  4  2  0  0 30.0000000  4  2\n".to_owned(),
+        labelled("NEW NAME", "MARKER NAME"),
+        position_line("", "", ""),
+    ];
+    let obs = read([file(&header), later.concat()].concat().as_bytes());
+    assert_eq!(place(&obs.station), ("NEW NAME", None));
 }
 
 fn labelled(data: &str, label: &str) -> String {

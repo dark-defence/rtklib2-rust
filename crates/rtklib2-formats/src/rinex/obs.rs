@@ -6,11 +6,12 @@
 
 use super::obs_type::{ObservationKind, ObservationType};
 use super::{
-    EPOCH_TIME_WIDTH, FIRST_VERSION, FIRST_VERSION_3, Line, Lines, field, field_text, header_label,
-    label_has, parse_number, parse_satellite, parse_time, parse_version_line_up_to, system_letter,
+    EPOCH_TIME_WIDTH, FIRST_VERSION, FIRST_VERSION_3, LABEL_COLUMN, Line, Lines, field, field_text,
+    header_label, label_has, parse_number, parse_satellite, parse_time, parse_version_line_up_to,
+    system_letter,
 };
 use crate::Error;
-use rtklib2_core::coord::EnuVector;
+use rtklib2_core::coord::{EcefPosition, EnuVector};
 use rtklib2_core::obs::{CodeSelection, ObsEpoch, SatObs, SignalObs};
 #[cfg(doc)]
 use rtklib2_core::sat::Satellite;
@@ -180,7 +181,8 @@ const LLI_C_MASK: u8 = 3;
 const ANTENNA_TYPE_COLUMN: usize = 20;
 const ANTENNA_TYPE_WIDTH: usize = 20;
 
-/// Width of each number of `ANTENNA: DELTA H/E/N` (RINEX 2.11 and 3.04).
+/// Width of each number of `ANTENNA: DELTA H/E/N` and `APPROX POSITION XYZ` (RINEX 2.11
+/// and 3.04).
 const HEADER_NUMBER_WIDTH: usize = 14;
 
 /// The satellite systems whose RINEX 2 type names are converted (RTKLIB-EX has no case
@@ -208,6 +210,14 @@ pub struct ObsStation {
     /// `ANTENNA: DELTA H/E/N`. Zeros: not given. A number that is blank or does not
     /// parse reads as 0.
     pub antenna_delta: EnuVector,
+    /// Marker name (`MARKER NAME`, 60 columns), trailing blanks cut. Empty: not given. A
+    /// byte that is not UTF-8 is U+FFFD.
+    pub marker_name: String,
+    /// Approximate position of the marker (ECEF, m) from `APPROX POSITION XYZ`. `None`:
+    /// not given, all zero, or a coordinate is blank or not a finite number. RTKLIB-EX
+    /// reads such a coordinate as 0 and keeps the position; no real file with such a line
+    /// was found.
+    pub position: Option<EcefPosition>,
 }
 
 impl Default for ObsStation {
@@ -215,6 +225,8 @@ impl Default for ObsStation {
         Self {
             antenna_type: String::new(),
             antenna_delta: EnuVector::from_raw([0.0; 3]),
+            marker_name: String::new(),
+            position: None,
         }
     }
 }
@@ -781,13 +793,26 @@ fn build_columns_3(names: &[[u8; SYSTEM_TYPE_NAME_WIDTH]]) -> Vec<Option<Observa
         .collect()
 }
 
-/// Three numbers of a header line, each in 14 columns. A field that is blank, not a
-/// number or not finite is 0.
+/// The number `index` of a header line with numbers in 14 columns each. `None` for a
+/// field that is blank, not a number or not finite.
+fn header_number(line: &[u8], index: usize) -> Option<f64> {
+    let text = field(line, index * HEADER_NUMBER_WIDTH, HEADER_NUMBER_WIDTH);
+    parse_number(text).ok().flatten()
+}
+
+/// Three numbers of a header line. A field that [`header_number`] does not read is 0.
 fn header_triple(line: &[u8]) -> [f64; 3] {
-    std::array::from_fn(|index| {
-        let text = field(line, index * HEADER_NUMBER_WIDTH, HEADER_NUMBER_WIDTH);
-        parse_number(text).ok().flatten().unwrap_or(0.0)
-    })
+    std::array::from_fn(|index| header_number(line, index).unwrap_or(0.0))
+}
+
+/// The position of an `APPROX POSITION XYZ` line, see [`ObsStation::position`].
+fn header_position(line: &[u8]) -> Option<EcefPosition> {
+    let xyz = [
+        header_number(line, 0)?,
+        header_number(line, 1)?,
+        header_number(line, 2)?,
+    ];
+    (xyz != [0.0; 3]).then(|| EcefPosition::from_raw(xyz))
 }
 
 /// The state of the reader.
@@ -942,6 +967,12 @@ impl<R: BufRead> Decoder<R> {
         }
         if label_has(label, "# / TYPES OF OBSERV") {
             return self.apply_types(line);
+        }
+        if label_has(label, "MARKER NAME") {
+            self.station.marker_name = field_text(field(&line.bytes, 0, LABEL_COLUMN));
+        }
+        if label_has(label, "APPROX POSITION XYZ") {
+            self.station.position = header_position(&line.bytes);
         }
         if label_has(label, "ANT # / TYPE") {
             self.station.antenna_type =
