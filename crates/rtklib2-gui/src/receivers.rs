@@ -263,13 +263,17 @@ impl Receiver {
     }
 
     /// The epochs over which the time bar goes while this entry is selected; `None`
-    /// for a receiver and for a recording that was not read.
+    /// for a receiver, for a recording that was not read and for one that has no two
+    /// epochs to choose from.
     pub(crate) fn timeline(&self) -> Option<Timeline> {
-        self.replay().map(|replay| replay.timeline().clone())
+        let timeline = self.replay().map(Replay::timeline);
+        timeline.filter(|timeline| timeline.has_choice()).cloned()
     }
 
     /// Wishes the views of a recording to show it at `to`; `None`: at its end.
     pub(crate) fn show_moment(&mut self, to: Option<Time>, wake: Wake) {
+        // Without a bar of its own a recording is shown at its end.
+        let to = to.filter(|_| self.timeline().is_some());
         if let Link::Recording(recording) = &mut self.link {
             recording.wish(to, &mut self.model, wake);
         }

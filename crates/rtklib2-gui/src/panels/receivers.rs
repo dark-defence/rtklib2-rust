@@ -40,7 +40,8 @@ const REMOVE_TEXT: &str = "Remove";
 const CLOSE_TEXT: &str = "Close";
 
 /// Said of a recording whose file is not the one that was read.
-pub(crate) const CHANGED_TEXT: &str = "The file was changed or removed. Open it again.";
+pub(crate) const CHANGED_TEXT: &str =
+    "The file was changed, removed or cannot be read. Open it again.";
 
 /// The word of an entry of a recording, and the heading of its block.
 const RECORDING_WORD: &str = "Recording";

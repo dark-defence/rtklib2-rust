@@ -26,7 +26,7 @@ use crate::session::{Event, StreamStats};
 use crate::solution_file;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 /// The fewest bytes of the file between two kept states (start value, `untested`).
 const SPACING_LEAST: u64 = 256 * 1024;
@@ -194,6 +194,11 @@ pub(crate) struct Timeline {
 }
 
 impl Timeline {
+    /// Whether there are two or more epochs, so that the bar has something to choose.
+    pub(crate) fn has_choice(&self) -> bool {
+        self.times.len() > 1
+    }
+
     fn new(origin: Time, epochs: &[Time]) -> Timeline {
         let times: Arc<[f64]> = epochs.iter().map(|&epoch| epoch - origin).collect();
         let step_s = usual_step(&times);
@@ -236,6 +241,8 @@ pub(crate) struct Replay {
     running: Option<Running>,
     /// The newest wish that waits for the running job.
     wish: Option<Time>,
+    /// Whether a job was ended for a wish that went forward, since the last moment.
+    ran_past: bool,
     /// The time and the instant of the moment that the views hold; `None` at the end.
     shown: Option<(Time, Instant)>,
     /// The file was changed or removed: no more moments are made.
@@ -261,6 +268,7 @@ impl Replay {
             last: None,
             running: None,
             wish: None,
+            ran_past: false,
             shown: None,
             changed: false,
             wake: Arc::new(|| {}),
@@ -286,7 +294,9 @@ impl Replay {
 
     /// Whether rtklib2 had an epoch anywhere in the recording.
     pub(crate) fn has_epochs(&self) -> bool {
-        self.end.spp.newest().is_some()
+        let spp = &self.end.spp;
+        // A calculation that stopped keeps no newest epoch.
+        spp.newest().is_some() || spp.stopped().is_some()
     }
 
     /// True while a moment is worked out.
@@ -301,6 +311,7 @@ impl Replay {
         self.wish = None;
         let Some(to) = to else {
             self.running = None;
+            self.ran_past = false;
             if self.shown.take().is_some() {
                 model.see(self.end.seen());
             }
@@ -315,9 +326,13 @@ impl Replay {
             None => self.start(to),
             Some(running) if running.to == to => {}
             Some(_) if shown == Some(to) => self.running = None,
-            // A job that goes past the wish, or over a kept state that is nearer to
-            // it, is not worth its end.
-            Some(running) if to < running.to || self.has_state_between(running.to, to) => {
+            // A job that goes past the wish is not worth its end.
+            Some(running) if to < running.to => self.start(to),
+            // Nor one with a kept state between its end and the wish. But a time
+            // that runs fast passes such states all the time: the next job is then
+            // left to end, so that there is a moment to see.
+            Some(running) if !self.ran_past && self.has_state_between(running.to, to) => {
+                self.ran_past = true;
                 self.start(to);
             }
             Some(_) => self.wish = Some(to),
@@ -377,6 +392,7 @@ impl Replay {
         match running.job.poll() {
             Polled::Running => return,
             Polled::Done(Some((state, moment))) => {
+                self.ran_past = false;
                 model.see(*moment.seen);
                 self.shown = Some((running.to, moment.at));
                 self.last = Some((running.to, state));
