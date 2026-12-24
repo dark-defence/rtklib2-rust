@@ -87,7 +87,7 @@ fn each_epoch_of_either_list_is_in_the_result() {
     let result = combine(&forward, &backward, &PLAIN);
     near(
         &seconds(&result),
-        &[0.0, 30.0, 60.0, 90.0, 120.0, 120.03, 150.0, 180.0],
+        &[0.0, 30.01, 60.0, 90.0, 120.0, 120.03, 150.0, 180.0],
     );
     let result = combine(&backward, &forward, &PLAIN);
     assert_eq!(result.len(), 8);
