@@ -396,7 +396,7 @@ struct Offer {
 /// The buttons of the layer of the satellites.
 struct Toggles {
     /// The eye is far enough for the layer: else they are off.
-    near: bool,
+    far_enough: bool,
     lines: bool,
     paths: bool,
 }
@@ -446,7 +446,7 @@ fn buttons(ui: &mut egui::Ui, offer: &Offer) -> Buttons {
             ui.separator();
             let toggle = |ui: &mut egui::Ui, on, text| {
                 let button = egui::Button::selectable(on, text);
-                let response = ui.add_enabled(layer.near, button);
+                let response = ui.add_enabled(layer.far_enough, button);
                 response.on_disabled_hover_text(NEAR_HOVER)
             };
             let mut lines = false;
@@ -610,7 +610,7 @@ impl MapView {
                 .as_ref()
                 .filter(|sky| sky.view.shown && sky.sat.is_some())
                 .map(|sky| Toggles {
-                    near: drew,
+                    far_enough: drew,
                     lines: sky.view.lines,
                     paths: sky.view.paths,
                 }),
@@ -994,8 +994,8 @@ impl Layer {
         }
     }
 
-    /// The shapes over the tracks: a dot for each file, the mark of the receiver, the
-    /// marks of the satellites and their ids. No id covers a box of `taken`, which gets
+    /// The shapes over the tracks: a dot for each file and each other receiver, the mark
+    /// of the selected receiver, the marks of the satellites and their ids. No id covers a box of `taken`, which gets
     /// the boxes of these shapes.
     fn shapes(
         &self,
@@ -1005,11 +1005,9 @@ impl Layer {
         taken: &mut Vec<egui::Rect>,
     ) -> Vec<egui::Shape> {
         let mut shapes = Vec::new();
-        let files = shown
-            .iter()
-            .filter(|one| one.track.origin().receiver().is_none());
-        for file in files {
-            let Some(ball) = ball_around(std::iter::once(file)) else {
+        // The mark of the selected receiver is drawn below.
+        for other in shown.iter().filter(|one| !one.selected) {
+            let Some(ball) = ball_around(std::iter::once(other)) else {
                 continue;
             };
             let middle = geodetic_to_ecef(&on_ground(ball.middle)).into_array();
