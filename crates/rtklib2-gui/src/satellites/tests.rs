@@ -492,9 +492,10 @@ fn a12_a_path_is_made_again_for_a_new_store_and_a_new_minute() {
     let same_minute = time + 10.0;
     assert_eq!(*satellites.path(&e23, same_minute), first, "A12 kept");
     satellites.on_records(Navigation::new(Vec::new(), None));
-    assert_ne!(*satellites.path(&e23, same_minute), first, "A12 new store");
+    let renewed = satellites.path(&e23, same_minute).clone();
+    assert_ne!(renewed, first, "A12 new store");
     let next_minute = satellites.path(&e23, time + 60.0).clone();
-    assert_ne!(next_minute, first, "A12 next minute");
+    assert_ne!(next_minute, renewed, "A12 next minute");
     let g13 = entry(key(GNSS_GPS, 13), None);
     let other = satellites.path(&g13, time + 60.0).clone();
     let place = satellites.place(&g13, None, Some(time + 60.0));

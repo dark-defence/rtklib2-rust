@@ -317,17 +317,29 @@ mod tests {
     }
 
     // With the whole Earth in a view that is wider than high the eye is 23,364 km from
-    // the middle of the Earth. In a view that is higher than wide it stands farther, so
-    // that case says nothing about the range here.
+    // the middle of the Earth, too near for the satellites. In the view of 400 x 700 it
+    // stands 39,840 km from there, because the view angle goes with the height and the
+    // disc with the width: the satellites are then in range.
+    // The eye would have to stand 1.35 million km from the middle of the Earth.
+    #[test]
+    fn b5_the_camera_is_never_wider_than_the_widest_view() {
+        let before = Camera {
+            lat: 0.1,
+            lon: 0.2,
+            width_m: 1_000.0,
+        };
+        let far = [[0.0, 1.0e9, 0.0]];
+        let found = camera(None, &far, before, SIZE).expect("B5");
+        assert_eq!(found.width_m, WIDTH_MAX_M, "B5 limit");
+    }
+
     #[test]
     fn b6_satellites_are_in_range_only_from_far() {
         for size in [SIZE, Vec2::new(547.0, 380.0), Vec2::new(400.0, 700.0)] {
             let rect = Rect::from_min_size(Pos2::ZERO, size);
             let whole = Projection::new(Camera::whole_earth(0.6, 0.2, size), rect);
             assert!(whole.sees_whole_earth(), "B6 {size:?}");
-            if size.x > size.y {
-                assert!(!in_range(&whole), "B6 {size:?}");
-            }
+            assert_eq!(in_range(&whole), size.x < size.y, "B6 {size:?}");
             let near = view(35.0, 10.0, 5_000_000.0, size);
             assert!(!near.sees_whole_earth() && !in_range(&near), "B6 {size:?}");
         }
