@@ -710,7 +710,8 @@ fn a_status_file_of_an_option_file_or_of_the_command_line_is_refused() {
     assert!(contents(&folder.0).is_empty());
 }
 
-/// Each input that cannot be used is refused with its own text, and no file is made.
+/// Each input that cannot be used is refused with its own text, and no file is
+/// made.
 #[test]
 fn inputs_that_cannot_be_used_say_why() {
     let folder = TempDir::new("texts");
@@ -757,8 +758,9 @@ fn inputs_that_cannot_be_used_say_why() {
     }
 }
 
-/// The source of the base position of an option file is not used by a single point run:
-/// a station file that is not there and the header of the base give the same text.
+/// The source of the base position of an option file is not used by a single point
+/// run: a station file that is not there and the header of the base give the same
+/// text.
 #[test]
 fn a_source_of_the_base_position_changes_no_single_point_run() {
     let folder = TempDir::new("base-source");
