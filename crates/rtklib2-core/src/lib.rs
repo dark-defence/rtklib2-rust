@@ -101,6 +101,7 @@ pub mod geometry;
 pub mod lambda;
 
 pub mod obs;
+pub mod post;
 pub mod sat;
 pub mod signal;
 pub mod spp;
