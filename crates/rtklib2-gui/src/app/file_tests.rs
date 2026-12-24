@@ -473,7 +473,9 @@ fn the_plots_and_the_tabs_fit_a_low_window() {
 
 /// The names of the shown tracks in the order of the list.
 fn shown_names(app: &App) -> Vec<String> {
-    let shown = app.layers.shown(&app.model.tracks, &app.files, false, true);
+    let shown = app
+        .layers
+        .shown(&app.entry().model.tracks, &app.files, false, true);
     shown.iter().map(|one| one.name.to_owned()).collect()
 }
 

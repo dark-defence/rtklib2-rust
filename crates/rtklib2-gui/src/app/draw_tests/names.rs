@@ -503,9 +503,10 @@ fn each_of_two_names_says_its_state() {
     let mut app = map_over(0.0, 0.0, 100.0);
     push_at(&mut app, 0.0, 0.0, Instant::now());
     let point = TrackPoint::new(None, ecef(0.0, 3e-4, 0.0), SolutionKind::Single);
-    app.model
+    app.entry_mut()
+        .model
         .tracks
-        .push(TrackOrigin::Rtklib2, point, Instant::now());
+        .push(TrackOrigin::PROCESSED, point, Instant::now());
     let mut names = words_with(&mut app, "Receiver, ");
     names.sort();
     assert_eq!(
@@ -520,8 +521,10 @@ fn each_of_two_names_says_its_state() {
 /// A window with an open port and one point of the receiver that arrived `age_s` ago.
 fn connected_with_point(age_s: u64) -> App {
     let mut app = map_over(0.0, 0.0, 100.0);
-    app.model.begin_connect("/dev/x", TagIssuer::default(), &[]);
-    app.model.apply(Event::Opened);
+    app.entry_mut()
+        .model
+        .begin_connect("/dev/x", TagIssuer::default(), &[]);
+    app.entry_mut().model.apply(Event::Opened);
     let at = Instant::now().checked_sub(Duration::from_secs(age_s));
     push_at(&mut app, 0.0, 0.0, at.expect("a clock"));
     app
@@ -551,12 +554,14 @@ fn head_word(app: &mut App) -> String {
 fn the_head_over_the_rows_says_why_the_receiver_is_not_live() {
     let mut app = connected_with_point(60);
     assert_eq!(head_word(&mut app), "no data for 60 s");
-    app.model.apply(lost_fix(Instant::now()));
+    app.entry_mut().model.apply(lost_fix(Instant::now()));
     assert_eq!(head_word(&mut app), "no fix");
 
     let mut app = map_over(0.0, 0.0, 100.0);
-    app.model.begin_connect("/dev/x", TagIssuer::default(), &[]);
-    app.model.apply(Event::Opened);
+    app.entry_mut()
+        .model
+        .begin_connect("/dev/x", TagIssuer::default(), &[]);
+    app.entry_mut().model.apply(Event::Opened);
     assert_eq!(head_word(&mut app), "waiting");
 }
 
@@ -565,14 +570,14 @@ fn an_old_nav_pvt_without_a_fix_says_nothing() {
     let mut app = connected_with_point(0);
     let now = Instant::now();
     let old = now.checked_sub(Duration::from_secs(10)).expect("a clock");
-    app.model.apply(lost_fix(old));
+    app.entry_mut().model.apply(lost_fix(old));
     assert_eq!(
-        app.model.position_states(false, now).raw,
+        app.entry().model.position_states(false, now).raw,
         PositionState::Live
     );
-    app.model.apply(lost_fix(now));
+    app.entry_mut().model.apply(lost_fix(now));
     assert_eq!(
-        app.model.position_states(false, now).raw,
+        app.entry().model.position_states(false, now).raw,
         PositionState::NoFix
     );
 }
@@ -591,11 +596,12 @@ fn the_row_of_rtklib2_says_no_solution_and_stopped() {
         Instant::now(),
     );
     lost.store = gps_store();
-    app.model.apply(Event::Spp(lost));
+    app.entry_mut().model.apply(Event::Spp(lost));
     assert_eq!(said(&mut app, "no solution"), 1);
     let error = rtklib2_core::ephemeris::LiveNavigationError::InvalidTime;
     let stopped = vec![rtklib2_stream::session::SessionEvent::Stopped { error }];
-    app.model
+    app.entry_mut()
+        .model
         .apply(Event::Spp(update(1, stopped, Instant::now())));
     assert_eq!(said(&mut app, "stopped"), 1);
 }
