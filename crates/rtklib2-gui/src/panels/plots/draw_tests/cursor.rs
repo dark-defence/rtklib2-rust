@@ -1,13 +1,13 @@
 //! The line of the cursor, its values and its marks, read from the painted frame. The
-//! pointer goes to the place of a time, which is taken from the ends of the strips: they
-//! run from the first time of the files to the last one.
+//! pointer goes to the place of a time, which is taken from the edges of the East plot:
+//! they are the first time of the files and the last one.
 
 use super::super::Tab;
 use super::difference::differ;
 use super::view::{file_at, files_at, found, side_left};
 use super::*;
 
-/// Two files of 40 epochs one second apart, the second one 10 s later.
+/// Two files of 40 epochs one second apart; the second starts 10 s after the first.
 fn two_starts() -> Files {
     let epochs = |start: usize| -> Vec<(usize, u8)> {
         (start..start + 40).map(|second| (second, 1)).collect()

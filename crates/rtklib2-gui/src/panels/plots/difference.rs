@@ -82,7 +82,7 @@ impl DifferenceTab {
         self.ground = None;
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, debug_assertions))]
     pub(super) fn computing(&self) -> bool {
         self.job.is_some()
     }
