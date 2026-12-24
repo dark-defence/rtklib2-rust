@@ -355,3 +355,67 @@ pub(crate) struct Made {
     /// The names of the part files that could not be removed.
     pub(crate) left: Vec<String>,
 }
+
+/// Why the reader of the recording ended with an error. The converter gives one error
+/// for reading and for writing, so this note tells them apart.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Note {
+    Cancelled,
+    /// The words for the failed read.
+    ReadFailed(String),
+}
+
+/// What went wrong in a run.
+enum Cause<'a> {
+    /// The size of the recording could not be read.
+    Size(&'a io::Error),
+    Open(&'a OutputFailure),
+    Scan(&'a Error),
+    Write(&'a RinexFilesError),
+    /// A file of this name was made by somebody else during the run.
+    Appeared(&'a str),
+    Rename {
+        name: &'a str,
+        error: &'a io::Error,
+        placed: &'a [&'a str],
+    },
+    NoMeasurements,
+}
+
+/// The failure for the user. `names` are the final names of the files.
+fn failure(cause: Cause<'_>, note: Option<&Note>, names: &[String; 9]) -> Failure {
+    let name = |file: usize| names.get(file).map_or("", String::as_str);
+    let unreadable = match note {
+        Some(Note::Cancelled) => return Failure::Cancelled,
+        Some(Note::ReadFailed(words)) => Some(text::unreadable(words)),
+        None => None,
+    };
+    let not_converted =
+        |error: &Error| format!("{}: {error}. {}", text::NOT_CONVERTED, text::UNCHANGED);
+    Failure::Message(match cause {
+        Cause::Size(error) => text::unreadable(&words(error)),
+        Cause::Open(OutputFailure::Open { output, error }) => {
+            text::file_refused(name(*output), &words(error))
+        }
+        Cause::Open(_) => format!("{} {}", text::FOLDER_REFUSES, text::UNCHANGED),
+        Cause::Scan(Error::Io(error)) => {
+            unreadable.unwrap_or_else(|| text::unreadable(&words(error)))
+        }
+        Cause::Scan(error) => not_converted(error),
+        Cause::Write(RinexFilesError::Convert(Error::Io(error))) => {
+            unreadable.unwrap_or_else(|| text::unwritable(&words(error)))
+        }
+        Cause::Write(RinexFilesError::Convert(error)) => not_converted(error),
+        Cause::Write(RinexFilesError::Flush { file, error }) => {
+            text::file_unwritable(name(*file), &words(error))
+        }
+        Cause::Write(_) => format!("{}. {}", text::NOT_CONVERTED, text::UNCHANGED),
+        Cause::Appeared(name) => text::appeared(name),
+        Cause::Rename {
+            name,
+            error,
+            placed,
+        } => text::not_placed(name, &words(error), placed),
+        Cause::NoMeasurements => text::NO_MEASUREMENTS.to_owned(),
+    })
+}
