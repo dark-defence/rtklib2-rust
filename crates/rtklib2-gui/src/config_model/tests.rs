@@ -185,6 +185,26 @@ pub(crate) fn loaded() -> (ConfigModel, TagIssuer) {
     })
 }
 
+/// The fixture of a rover: a write beyond power off takes nothing of a base with it.
+fn rover_fixture() -> Vec<(KeyId, RawValue)> {
+    let mode = (keys::TMODE_MODE.id, raw(&keys::TMODE_MODE, 0));
+    ram_fixture()
+        .into_iter()
+        .map(|item| if item.0 == mode.0 { mode } else { item })
+        .collect()
+}
+
+/// [`loaded`] with the fixture of a rover.
+fn loaded_rover() -> (ConfigModel, TagIssuer) {
+    loaded_with(|layer| {
+        if layer == Layer::Ram {
+            rover_fixture()
+        } else {
+            Vec::new()
+        }
+    })
+}
+
 /// A model whose four layers hold the fixture, so that BBR and Flash hold every key.
 fn stored_all() -> (ConfigModel, TagIssuer) {
     loaded_with(|_| ram_fixture())
@@ -579,7 +599,7 @@ fn listed_values_show_their_words_and_other_values_are_not_listed() {
 
 /// Edits DYNMODEL to 2 (STAT) and presses Write with the choices given.
 fn write_dynmodel(bbr: bool, flash: bool) -> (ConfigModel, TagIssuer, Vec<(Tag, Request)>) {
-    let (mut model, mut tags) = loaded();
+    let (mut model, mut tags) = loaded_rover();
     model.set_named(keys::NAVSPG_DYNMODEL.id, 2).unwrap();
     model.choose_bbr(bbr);
     model.choose_flash(flash);
@@ -751,7 +771,7 @@ fn back_to_defaults_with_flash_builds_exactly_the_flash_delete_and_its_read() {
 #[test]
 fn the_write_dialog_names_values_and_how_long_they_are_kept() {
     let kept = |keep| {
-        let (mut model, mut tags) = loaded();
+        let (mut model, mut tags) = loaded_rover();
         model.set_named(keys::NAVSPG_DYNMODEL.id, 2).unwrap();
         model.set_number(keys::RATE_MEAS.id, 0.2).unwrap();
         model.set_keep(keep);
@@ -1822,7 +1842,7 @@ fn s4_nothing_builds_a_user_request_except_the_write_button_and_the_confirm() {
 fn s4_a_disconnect_with_jobs_of_every_kind_open_builds_nothing() {
     // The buttons do not allow a write and a delete together, so three models hold
     // the kinds that can be open at one time.
-    let (mut model, mut tags) = loaded();
+    let (mut model, mut tags) = loaded_rover();
     model.set_named(keys::NAVSPG_DYNMODEL.id, 2).unwrap();
     let mut built = model.press_write(&mut tags);
     model.ask_reset(ResetKind::Hot);
@@ -1849,7 +1869,7 @@ fn s4_a_disconnect_with_jobs_of_every_kind_open_builds_nothing() {
     );
 
     // Read-backs and a reset open at the same time.
-    let (mut model, mut tags) = loaded();
+    let (mut model, mut tags) = loaded_rover();
     model.set_named(keys::NAVSPG_DYNMODEL.id, 2).unwrap();
     model.choose_bbr(true);
     let write = model.press_write(&mut tags);
@@ -2005,7 +2025,7 @@ fn without_bbr() -> (ConfigModel, TagIssuer) {
         };
         let outcome = match read.layer {
             Layer::Bbr => read_end(AckOutcome::Rejected),
-            Layer::Ram => answer(read.layer, ram_fixture()),
+            Layer::Ram => answer(read.layer, rover_fixture()),
             _ => answer(read.layer, Vec::new()),
         };
         model.on_report(&mut tags, &report(tag, outcome, false));
@@ -2024,7 +2044,7 @@ fn a_refused_bbr_column_is_left_out_and_named() {
 
 #[test]
 fn for_good_writes_ram_bbr_and_flash() {
-    let (mut model, mut tags) = loaded();
+    let (mut model, mut tags) = loaded_rover();
     model.set_named(keys::NAVSPG_DYNMODEL.id, 2).unwrap();
     model.set_keep(Keep::ForGood);
     assert!(model.press_write(&mut tags).is_empty());
@@ -2054,7 +2074,7 @@ fn for_good_without_a_readable_bbr_writes_ram_and_flash_and_says_so() {
 #[test]
 fn the_keep_choice_is_back_to_until_power_off_when_a_write_goes_out() {
     for keep in [Keep::PowerOff, Keep::Battery, Keep::ForGood] {
-        let (mut model, mut tags) = loaded();
+        let (mut model, mut tags) = loaded_rover();
         model.set_named(keys::NAVSPG_DYNMODEL.id, 2).unwrap();
         model.set_keep(keep);
         let mut sent = model.press_write(&mut tags);
@@ -2071,7 +2091,7 @@ fn the_keep_choice_is_back_to_until_power_off_when_a_write_goes_out() {
 
 #[test]
 fn cancel_keeps_the_keep_choice() {
-    let (mut model, mut tags) = loaded();
+    let (mut model, mut tags) = loaded_rover();
     model.set_named(keys::NAVSPG_DYNMODEL.id, 2).unwrap();
     model.set_keep(Keep::ForGood);
     assert!(model.press_write(&mut tags).is_empty());
@@ -2107,7 +2127,7 @@ fn a_change_of_the_receiver_type_asks_first_also_until_power_off() {
 
 #[test]
 fn with_backup_battery_writes_ram_and_bbr() {
-    let (mut model, mut tags) = loaded();
+    let (mut model, mut tags) = loaded_rover();
     model.set_named(keys::NAVSPG_DYNMODEL.id, 2).unwrap();
     model.set_keep(Keep::Battery);
     let requests = model.press_write(&mut tags);

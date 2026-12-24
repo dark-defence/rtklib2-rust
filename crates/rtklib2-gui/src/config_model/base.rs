@@ -3,14 +3,26 @@
 
 use std::collections::HashMap;
 
-use rtklib2_formats::ubx::cfg::{KeyId, RawValue, keys};
+use rtklib2_formats::ubx::cfg::{KeyId, Layer, RawValue, keys};
 
-use super::{ConfigModel, info_of};
+use super::{Column, ConfigModel, info_of};
 use crate::config_base::{self, CORRECTIONS, Form, KNOWN, Point, ROVER, SURVEY};
 
 /// `CFG-NAVSPG-DYNMODEL`: general use and not moving (UBX-18010802 R12, table 14).
 const GENERAL_USE: u64 = 0;
 const NOT_MOVING: u64 = 2;
+
+/// The keys of the point or the survey of a type of receiver, with both parts of
+/// each value. A rover has none.
+fn keys_of_base(mode: u64, form: Form) -> Vec<KeyId> {
+    config_base::fields(mode, form)
+        .into_iter()
+        .flat_map(|id| {
+            let fine = config_base::fine_of(id).map(|fine| fine.id);
+            [Some(id), fine].into_iter().flatten()
+        })
+        .collect()
+}
 
 /// What the card keeps beside the edits of the model.
 #[derive(Debug, Default)]
@@ -19,6 +31,9 @@ pub(super) struct Card {
     shown: Option<Form>,
     /// The point as it was typed, in the form in which it was typed.
     typed: Option<Point>,
+    /// The coordinates that were typed, by their place in the point. It counts for a
+    /// receiver that holds no point: the other fields are empty.
+    entered: [bool; 3],
     /// The edits that the switch of the receiver type made: the value that it set
     /// and the edit that was there before.
     pub(super) made: HashMap<KeyId, (RawValue, Option<RawValue>)>,
@@ -62,6 +77,28 @@ impl ConfigModel {
             .is_some_and(|point| point.value != [0; 3])
     }
 
+    /// True when the receiver holds no point: every number of it and its accuracy
+    /// are zero. The fields of a point then start empty.
+    fn no_point(&self) -> bool {
+        let accuracy = self.ram_value(keys::TMODE_FIXED_POS_ACC.id);
+        accuracy.is_some_and(|raw| raw.bits() == 0)
+            && self
+                .stored_point()
+                .is_some_and(|point| point.value == [0; 3])
+    }
+
+    /// True for a field of the point that nobody has given a number.
+    fn is_empty_field(&self, id: KeyId) -> bool {
+        if !self.no_point() {
+            return false;
+        }
+        if id == keys::TMODE_FIXED_POS_ACC.id {
+            return !self.edited.contains_key(&id);
+        }
+        let axis = self.form().keys().iter().position(|key| *key == id);
+        axis.is_some_and(|axis| !self.card.entered[axis])
+    }
+
     /// The form of the point that the card shows.
     pub(crate) fn form(&self) -> Form {
         let stored = self.stored_point().map(|point| point.form);
@@ -99,49 +136,68 @@ impl ConfigModel {
         }
     }
 
-    /// Chooses the receiver type. What an earlier choice set goes; an edit that the
-    /// user made by hand stays.
+    /// Chooses the receiver type. At a change between rover and base the switch makes
+    /// its further edits, once, and takes back those of the change before. A choice
+    /// between the two bases changes the type only. An edit that the user made by hand
+    /// stays.
     pub(crate) fn set_mode(&mut self, mode: u64) {
-        let Some(ram) = self.ram_mode() else {
+        let (Some(ram), Some(was)) = (self.ram_mode(), self.mode()) else {
             return;
         };
-        self.take_back_switch();
+        let changes_side = (was == ROVER) != (mode == ROVER);
+        if changes_side {
+            self.take_back_switch();
+        }
         let id = keys::TMODE_MODE.id;
+        self.card.made.remove(&id);
         self.edited.remove(&id);
         self.item_job.remove(&id);
         self.last_write = None;
         if mode != ram {
             self.switch_to(id, mode);
         }
+        if changes_side && (ram == ROVER) != (mode == ROVER) {
+            self.make_side_edits(mode);
+        }
+        if mode == SURVEY && ram != SURVEY {
+            self.fill_survey();
+        }
+    }
+
+    /// What changes with the type: the movement, and for a base the corrections when
+    /// all of them are off.
+    fn make_side_edits(&mut self, mode: u64) {
         let movement = keys::NAVSPG_DYNMODEL.id;
         let moving = self.current_value(movement).map(|raw| raw.bits());
         if mode == ROVER {
-            if ram != ROVER && moving == Some(NOT_MOVING) {
+            if moving == Some(NOT_MOVING) {
                 self.switch_to(movement, GENERAL_USE);
             }
             return;
         }
-        if ram == ROVER {
-            if moving != Some(NOT_MOVING) {
-                self.switch_to(movement, NOT_MOVING);
-            }
-            if self.corrections_are(false) {
-                for key in CORRECTIONS {
-                    self.switch_to(key.id, 1);
-                }
+        if moving != Some(NOT_MOVING) {
+            self.switch_to(movement, NOT_MOVING);
+        }
+        if self.corrections_are(false) {
+            for key in CORRECTIONS {
+                self.switch_to(key.id, 1);
             }
         }
-        if mode == SURVEY && ram != SURVEY {
-            for (key, start) in [
-                (keys::TMODE_SVIN_MIN_DUR, config_base::SURVEY_TIME),
-                (keys::TMODE_SVIN_ACC_LIMIT, config_base::SURVEY_ACCURACY),
-            ] {
-                if self
-                    .current_value(key.id)
-                    .is_some_and(|raw| raw.bits() == 0)
-                {
-                    self.switch_to(key.id, start as u64);
-                }
+    }
+
+    /// The start values of a survey, for the numbers that are zero and that the user
+    /// has not set.
+    fn fill_survey(&mut self) {
+        for (key, start) in [
+            (keys::TMODE_SVIN_MIN_DUR, config_base::SURVEY_TIME),
+            (keys::TMODE_SVIN_ACC_LIMIT, config_base::SURVEY_ACCURACY),
+        ] {
+            let typed = self.edited.contains_key(&key.id) || self.drafts.contains_key(&key.id);
+            let zero = self
+                .current_value(key.id)
+                .is_some_and(|raw| raw.bits() == 0);
+            if zero && !typed {
+                self.switch_to(key.id, start as u64);
             }
         }
     }
@@ -239,6 +295,9 @@ impl ConfigModel {
         if let Some(draft) = self.drafts.get(&id) {
             return draft.text.clone();
         }
+        if self.is_empty_field(id) {
+            return String::new();
+        }
         let steps = match self.form().keys().iter().position(|key| *key == id) {
             Some(axis) => self.point().map(|point| point.value[axis]),
             None => config_base::steps(id, |key| self.current_value(key)),
@@ -265,6 +324,7 @@ impl ConfigModel {
             Some(axis) => {
                 if let Some(mut point) = self.point() {
                     point.value[axis] = steps;
+                    self.card.entered[axis] = true;
                     self.card.typed = Some(point);
                     self.put_point();
                 }
@@ -283,6 +343,10 @@ impl ConfigModel {
     pub(crate) fn set_form(&mut self, form: Form) {
         for id in Form::Llh.keys().into_iter().chain(Form::Ecef.keys()) {
             self.drafts.remove(&id);
+        }
+        // A point with an empty field cannot be converted: it is typed again.
+        if self.no_point() && self.card.entered != [true; 3] {
+            (self.card.typed, self.card.entered) = (None, [false; 3]);
         }
         let stored = self.stored_point().map(|point| point.form);
         let back = self.card.typed.is_none() && stored == Some(form);
@@ -325,8 +389,10 @@ impl ConfigModel {
         self.last_write = None;
         if id == keys::TMODE_POS_TYPE.id {
             (self.card.shown, self.card.typed) = (None, None);
+            self.card.entered = [false; 3];
             self.put_point();
         } else if let Some(axis) = self.form().keys().iter().position(|key| *key == id) {
+            self.card.entered[axis] = false;
             let stored = self
                 .stored_point()
                 .map(|point| config_base::convert(point, self.form()));
@@ -348,6 +414,7 @@ impl ConfigModel {
     pub(super) fn forget_card(&mut self) {
         self.card.shown = None;
         self.card.typed = None;
+        self.card.entered = [false; 3];
         self.card.made.clear();
     }
 
@@ -369,6 +436,9 @@ impl ConfigModel {
         if let Some(reason) = self.refused(id) {
             return Some(reason.to_owned());
         }
+        if self.is_empty_field(id) && self.writes_point() {
+            return Some(config_base::EMPTY_TEXT.to_owned());
+        }
         let zero = self.current_value(id).is_some_and(|raw| raw.bits() == 0);
         let needed = if id == keys::TMODE_FIXED_POS_ACC.id {
             self.writes_point()
@@ -381,7 +451,9 @@ impl ConfigModel {
 
     /// Why the point as a whole cannot be written.
     pub(crate) fn point_error(&self) -> Option<&'static str> {
-        if !self.writes_point() {
+        // An empty field says it at its own place.
+        let empty = self.form().keys().iter().any(|id| self.is_empty_field(*id));
+        if !self.writes_point() || empty {
             return None;
         }
         config_base::point_error(self.point()?)
@@ -395,11 +467,38 @@ impl ConfigModel {
         };
         let form = self.ram_value(keys::TMODE_POS_TYPE.id);
         let form = form.map_or(Form::Llh, |raw| Form::of(raw.bits()));
-        config_base::fields(mode, form)
+        keys_of_base(mode, form)
+    }
+
+    /// The keys of the point or the survey that a write beyond power off takes with a
+    /// base besides its changes `items`: those that a chosen memory is not known to
+    /// hold with the value of after the write. None for a rover.
+    pub(super) fn keys_kept_with(
+        &self,
+        also_bbr: bool,
+        also_flash: bool,
+        items: &[(KeyId, RawValue)],
+    ) -> Vec<KeyId> {
+        let Some(mode) = self.mode() else {
+            return Vec::new();
+        };
+        let held = |layer, id| match self.column(layer) {
+            Column::Values {
+                values,
+                uncertain: false,
+            } => values.get(&id).copied(),
+            _ => None,
+        };
+        let chosen = [(also_bbr, Layer::Bbr), (also_flash, Layer::Flash)];
+        keys_of_base(mode, self.form())
             .into_iter()
-            .flat_map(|id| {
-                let fine = config_base::fine_of(id).map(|fine| fine.id);
-                [Some(id), fine].into_iter().flatten()
+            .filter(|id| !items.iter().any(|item| item.0 == *id))
+            .filter(|id| {
+                let now = self.current_value(*id);
+                now.is_some()
+                    && chosen
+                        .iter()
+                        .any(|&(on, layer)| on && held(layer, *id) != now)
             })
             .collect()
     }

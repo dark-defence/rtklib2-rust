@@ -214,16 +214,28 @@ fn zero_time_zero_accuracy_and_an_empty_point_are_errors() {
         model.set_mode(ROVER);
         model.set_mode(SURVEY);
     }
+    // No point is stored: every field of one is empty and asks for its number.
     model.set_mode(KNOWN);
-    assert_eq!(model.point_error(), Some(config_base::NO_POINT_TEXT));
+    let [lat, lon, height] = model.form().keys();
     let accuracy = keys::TMODE_FIXED_POS_ACC.id;
+    for id in [lat, lon, height, accuracy] {
+        assert_eq!(model.field_text(id), "");
+        assert_eq!(model.field_error(id).as_deref(), Some("Enter a number."));
+    }
+    assert_eq!(model.wrong_count(), 4);
+    assert!(press(&mut model, &mut tags).is_empty());
+    // A typed 0 is a number; an accuracy of 0 is not enough.
+    model.set_field(lat, "0");
+    model.set_field(lon, "0");
+    model.set_field(height, "0");
+    model.set_field(accuracy, "0");
+    assert_eq!(model.point_error(), Some(config_base::NO_POINT_TEXT));
     assert_eq!(
         model.field_error(accuracy).as_deref(),
         Some("Must be more than 0.")
     );
-    assert_eq!(model.wrong_count(), 2);
     assert!(press(&mut model, &mut tags).is_empty());
-    model.set_field(keys::TMODE_LON.id, "-20");
+    model.set_field(lon, "-20");
     model.set_field(accuracy, "0.02");
     assert_eq!(model.wrong_count(), 0);
     assert!(!press(&mut model, &mut tags).is_empty());
@@ -369,7 +381,7 @@ fn the_dialog_lists_old_and_new_and_the_three_points() {
     assert!(
         dialog
             .rows
-            .contains(&["Shortest time", "60 s", "was none"].map(str::to_owned))
+            .contains(&["Shortest time", "60 s", "was not set"].map(str::to_owned))
     );
     assert_eq!(
         dialog.rows[4],

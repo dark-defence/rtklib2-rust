@@ -50,14 +50,14 @@ fn the_switch_shows_the_survey_and_what_changes_with_it() {
         "Accuracy to reach",
         "After each start the receiver measures again",
         "Changed, was Off",
-        "Changed, was none",
+        "Changed, was not set",
     ] {
         assert!(drawn.has(text), "{text}");
     }
     screen.click(&mut model, "Known point");
     let drawn = screen.settle(&mut model);
     assert_eq!(model.mode(), Some(KNOWN));
-    assert!(drawn.has("Enter the coordinates of the base."));
+    assert!(drawn.has("Enter a number."));
     assert!(drawn.has("Coordinates as"));
     assert!(!drawn.has("Shortest time"));
     let drawn = screen.click(&mut model, "Rover");

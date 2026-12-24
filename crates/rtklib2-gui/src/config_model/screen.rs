@@ -519,7 +519,8 @@ impl ConfigModel {
                 also_bbr,
                 also_flash,
                 items,
-            } => self.write_dialog(*also_bbr, *also_flash, items),
+                with_base,
+            } => self.write_dialog(*also_bbr, *also_flash, items, with_base),
             Confirm::Defaults {
                 bbr,
                 flash,
@@ -531,7 +532,13 @@ impl ConfigModel {
         })
     }
 
-    fn write_dialog(&self, bbr: bool, flash: bool, items: &[(KeyId, RawValue)]) -> Dialog {
+    fn write_dialog(
+        &self,
+        bbr: bool,
+        flash: bool,
+        items: &[(KeyId, RawValue)],
+        with_base: &[KeyId],
+    ) -> Dialog {
         let mode = keys::TMODE_MODE.id;
         let bits = |wanted| {
             items
@@ -558,6 +565,7 @@ impl ConfigModel {
         let mut rows: Vec<[String; 3]> = items
             .iter()
             .filter(|(id, _)| config_base::main_of(*id) == *id && !turned_on(*id))
+            .filter(|(id, _)| !with_base.contains(id))
             .filter_map(|(id, _)| {
                 let info = info_of(*id)?;
                 let now = self.value_in_words(&info, new)?;
@@ -572,6 +580,15 @@ impl ConfigModel {
                 format!("{} on", many(on, "message")),
                 String::new(),
             ]);
+        }
+        // What is kept with the base is named in one line, without its numbers.
+        if !with_base.is_empty() {
+            let what = if self.mode() == Some(SURVEY) {
+                "Settings of the survey"
+            } else {
+                "Base point"
+            };
+            rows.push([what, "kept with it", ""].map(str::to_owned));
         }
         let kept = if flash {
             "Kept: for good. After a restart the receiver starts with these values."

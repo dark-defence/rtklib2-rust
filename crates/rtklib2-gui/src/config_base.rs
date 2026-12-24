@@ -30,6 +30,9 @@ pub(crate) const KNOWN: u64 = 2;
 pub(crate) const SURVEY_TIME: i64 = 60;
 pub(crate) const SURVEY_ACCURACY: i64 = 50_000;
 
+/// Said of a field with no number.
+pub(crate) const EMPTY_TEXT: &str = "Enter a number.";
+
 /// Said of a time or an accuracy of zero.
 pub(crate) const ZERO_TEXT: &str = "Must be more than 0.";
 
@@ -204,16 +207,19 @@ pub(crate) fn field_text(id: KeyId, steps: i64) -> String {
     }
 }
 
-/// The value of a field with its unit; a time or an accuracy of zero is "none".
+/// The value of a field with its unit; a time or an accuracy of zero is "not set".
 pub(crate) fn plain(id: KeyId, steps: i64) -> String {
     if steps == 0 && range(main_of(id)).0 > 0 {
-        return "none".to_owned();
+        return "not set".to_owned();
     }
     format!("{} {}", field_text(main_of(id), steps), unit(id).0)
 }
 
 /// The number of steps of a typed text, rounded once to a whole step.
 pub(crate) fn parse(id: KeyId, typed: &str) -> Result<i64, String> {
+    if typed.trim().is_empty() {
+        return Err(EMPTY_TEXT.to_owned());
+    }
     if typed.contains(',') {
         return Err(COMMA_TEXT.to_owned());
     }

@@ -82,7 +82,7 @@ fn the_limits_of_a_field_are_named() {
     assert_eq!(field_text(acc, SURVEY_ACCURACY), "5");
     assert_eq!(plain(acc, 200), "0.02 m");
     assert_eq!(plain(keys::TMODE_FIXED_POS_ACC.id, 200), "0.0200 m");
-    assert_eq!(plain(keys::TMODE_SVIN_MIN_DUR.id, 0), "none");
+    assert_eq!(plain(keys::TMODE_SVIN_MIN_DUR.id, 0), "not set");
     assert_eq!(plain(keys::TMODE_LAT.id, 0), "0.000000000 deg");
 }
 

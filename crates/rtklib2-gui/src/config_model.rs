@@ -380,6 +380,9 @@ pub(crate) enum Confirm {
         also_flash: bool,
         /// The items, in the order they go out.
         items: Vec<(KeyId, RawValue)>,
+        /// The keys among them that are no change: the point or the survey of a
+        /// base, kept with it.
+        with_base: Vec<KeyId>,
     },
     /// Back to defaults: the layers to delete the saved values from.
     Defaults {
@@ -1263,11 +1266,19 @@ impl ConfigModel {
             self.note = BBR_UNREADABLE_TEXT.to_owned();
             return Vec::new();
         }
-        let items = self.changes();
+        let mut items = self.changes();
         if items.is_empty() {
             self.note = "No changes".to_owned();
             return Vec::new();
         }
+        // A base that is kept beyond power off keeps its point.
+        let with_base = self.keys_kept_with(also_bbr, also_flash, &items);
+        items.extend(
+            with_base
+                .iter()
+                .filter_map(|id| Some((*id, self.current_value(*id)?))),
+        );
+        items.sort_by_key(|item| keys::ALL.iter().position(|info| info.id == item.0));
         if also_flash || items.iter().any(|(id, _)| asks_first(*id)) {
             self.confirm_was = items
                 .iter()
@@ -1278,6 +1289,7 @@ impl ConfigModel {
                 also_bbr,
                 also_flash,
                 items,
+                with_base,
             });
             return Vec::new();
         }
@@ -1390,7 +1402,15 @@ impl ConfigModel {
                 also_bbr,
                 also_flash,
                 items,
-            } => self.write_requests(tags, also_bbr, also_flash, items),
+                with_base,
+            } => {
+                let requests = self.write_requests(tags, also_bbr, also_flash, items);
+                // The count of changes leaves out what is only kept with them.
+                if let Some((_, count)) = &mut self.last_write {
+                    *count -= fields_of(with_base.into_iter());
+                }
+                requests
+            }
             Confirm::KeepForGood { also_bbr, items } => {
                 self.write_requests(tags, also_bbr, true, items)
             }
