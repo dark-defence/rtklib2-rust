@@ -136,22 +136,23 @@
 //! antenna of a receiver when the options have one (module [`antex`]). For GLONASS
 //! receivers of different types it estimates one bias between the channels of each
 //! frequency (auto calibration), or learns a channel bias of each GLONASS and SBAS
-//! satellite at a hold of fixed integers (GLONASS mode fix-and-hold). Fifteen
-//! stored runs with the integer search are compared too: on
-//! macOS ARM64 in release all their 1666 solution lines must equal the C text, and on every target each search of thirteen runs has the
-//! satellite pairs, integers and verdict of the C trace. Results can differ in the
-//! last bits between targets and, on macOS and iOS, between a debug and a release
-//! build. With default `std` math on macOS ARM64, release tests require every
-//! solution line of all stored RTK float runs but two to equal the whole stored C
-//! `.pos` text. This check excludes the headers. Two runs use separate checks. In
-//! `multi_dop`, the changed choice of reference satellite can alter deviation digits.
-//! In `gps_iflc`, the changed ionosphere-free variance and bias units move positions
-//! and deviations. The position check for this run allows 0.15 m per axis from C. Its
-//! deviations are only printed as information. See [`rtk`] for the known differences
-//! and `crates/rtklib2-formats/tests/rtk_reference.rs` for current checks and bounds.
-//! These tests check how closely the port agrees with C. They do not measure position
-//! accuracy. Matching-line counts in debug and on other targets are printed as
-//! information. No whole-line assertion applies there. See the feature `std` of
+//! satellite at a hold of fixed integers (GLONASS mode fix-and-hold). Fifteen stored
+//! runs with the integer search are compared too: on macOS ARM64 in release all
+//! their 1666 solution lines must equal the C text, and on every target each search
+//! of thirteen runs has the satellite pairs, integers and verdict of the C trace.
+//! Results can differ in the last bits between targets and, on macOS and iOS,
+//! between a debug and a release build. With default `std` math on macOS ARM64,
+//! release tests require every solution line of all stored RTK float runs but two to
+//! equal the whole stored C `.pos` text. This check excludes the headers. Two runs
+//! use separate checks. In `multi_dop`, the changed choice of reference satellite
+//! can alter deviation digits. In `gps_iflc`, the changed ionosphere-free variance
+//! and bias units move positions and deviations. The position check for this run
+//! allows 0.15 m per axis from C. Its deviations are only printed as information.
+//! See [`rtk`] for the known differences and
+//! `crates/rtklib2-formats/tests/rtk_reference.rs` for current checks and bounds.
+//! These tests check how closely the port agrees with C. They do not measure
+//! position accuracy. Matching-line counts in debug and on other targets are printed
+//! as information. No whole-line assertion applies there. See the feature `std` of
 //! `rtklib2-core` and the README for measured counts and dated platform comparisons.
 //!
 //! # Errors
