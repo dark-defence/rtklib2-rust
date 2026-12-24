@@ -270,7 +270,102 @@ fn counts_by_output(counts: &WriteCounts, open: &[bool]) -> [usize; RINEX_FILES.
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
+    use std::io::{Cursor, Read};
+    use std::path::Path;
+
+    use rtklib2_formats::convert::obstypes::ObsKinds;
+    use rtklib2_formats::convert::options::{ConvertOptions, InputFormat};
+    use rtklib2_formats::convert::scan::scan;
+
     use super::*;
+    use crate::stream::test_support::Temp;
+
+    /// The records of the public log in the runs of RTKLIB-EX `convbin` with the options
+    /// `-od -os -oi` and `-d`, versions 3.04 and 2.11: status lines of the runs `dn1`
+    /// and `dn2` (section 27 of `testdata/reference/commands.txt`).
+    const RECORDS_304: [usize; 9] = [242, 22, 0, 0, 0, 0, 0, 0, 482];
+    const RECORDS_211: [usize; 9] = [242, 18, 0, 4, 0, 0, 0, 0, 482];
+
+    /// Bytes before the read error of [`Log::fail`].
+    const BYTES_BEFORE_ERROR: u64 = 20_000;
+
+    /// The public log, held in memory.
+    struct Log {
+        bytes: Vec<u8>,
+        /// When set, a read ends with an error after some bytes.
+        fail: Cell<bool>,
+    }
+
+    struct Broken<R>(R);
+
+    impl<R: Read> Read for Broken<R> {
+        fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+            match self.0.read(buffer)? {
+                0 => Err(io::Error::other("made-up read error")),
+                count => Ok(count),
+            }
+        }
+    }
+
+    impl ConvertInput for Log {
+        fn name(&self) -> &str {
+            "ubx_20080526.ubx"
+        }
+
+        fn open(&self) -> io::Result<Box<dyn Read + '_>> {
+            let bytes = Cursor::new(&self.bytes);
+            Ok(if self.fail.get() {
+                Box::new(Broken(bytes.take(BYTES_BEFORE_ERROR)))
+            } else {
+                Box::new(bytes)
+            })
+        }
+    }
+
+    fn public_log() -> Log {
+        let path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/raw/ubx_20080526.ubx");
+        Log {
+            bytes: std::fs::read(path).expect("public log"),
+            fail: Cell::new(false),
+        }
+    }
+
+    fn options(version: u16) -> ConvertOptions {
+        let mut options = ConvertOptions::default();
+        options.version = version;
+        options.kinds = ObsKinds::new(true, true, true, true);
+        options.ionosphere = true;
+        options
+    }
+
+    /// The default names of the log in `folder`.
+    fn names_in(folder: &Temp, version: u16) -> [String; 9] {
+        std::fs::create_dir_all(&folder.0).expect("folder");
+        default_names("log.ubx", version).map(|name| {
+            name.map_or_else(String::new, |name| {
+                folder.0.join(name).to_str().expect("path text").to_owned()
+            })
+        })
+    }
+
+    fn create(names: &[String; 9]) -> RinexFileSet {
+        RinexFileSet::create(&[], &names.each_ref().map(String::as_str)).expect("files")
+    }
+
+    fn convert(log: &Log, version: u16, names: &[String; 9]) -> Written {
+        let inputs: [&dyn ConvertInput; 1] = [log];
+        let files = create(names);
+        let scanned = scan(&inputs, InputFormat::Ubx, &options(version)).expect("scan");
+        files.write(&inputs, &scanned).expect("write")
+    }
+
+    fn exists(names: &[String; 9]) -> [bool; 9] {
+        names
+            .each_ref()
+            .map(|name| !name.is_empty() && Path::new(name).exists())
+    }
 
     /// Expected names: those of the runs of RTKLIB-EX `convbin` with `-d` (section 27 of
     /// `testdata/reference/commands.txt`); the names of the files that those runs remove
@@ -306,6 +401,83 @@ mod tests {
             ("x*y.ubx", "x0y.obs"),
         ] {
             assert_eq!(default_names(input, 304)[0].as_deref(), Some(expected));
+        }
+    }
+
+    #[test]
+    fn writes_the_records_of_c() {
+        let log = public_log();
+        for (version, records) in [(304, RECORDS_304), (211, RECORDS_211)] {
+            let folder = Temp::new("records");
+            let names = names_in(&folder, version);
+            let written = convert(&log, version, &names);
+            assert_eq!(written.records, records, "{version}");
+            assert_eq!(written.time_marks, 0, "{version}");
+            let span = written
+                .span
+                .map(|(first, last)| (first.format(0), last.format(0)));
+            assert_eq!(
+                span,
+                Some((
+                    "2008/05/26 05:59:25".to_owned(),
+                    "2008/05/26 06:03:26".to_owned()
+                )),
+                "{version}"
+            );
+        }
+    }
+
+    /// A file with no record is removed; a file with the name of one that was not opened
+    /// stays.
+    #[test]
+    fn removes_the_opened_files_with_no_record() {
+        let log = public_log();
+        for (version, records) in [(304, RECORDS_304), (211, RECORDS_211)] {
+            let folder = Temp::new("remove");
+            let names = names_in(&folder, version);
+            // Version 3.04 opens no GLONASS file.
+            let other = folder.0.join("log.gnav");
+            std::fs::write(&other, "old").expect("old file");
+            let written = convert(&log, version, &names);
+            assert!(written.not_removed.is_empty(), "{version}");
+            assert_eq!(exists(&names), records.map(|count| count > 0), "{version}");
+            assert_eq!(other.exists(), version == 304, "{version}");
+        }
+    }
+
+    /// Only the observation file, the SBAS navigation file and the SBAS log are open:
+    /// each count stays at the position of its file.
+    #[test]
+    fn counts_stay_at_the_position_of_the_file() {
+        let folder = Temp::new("positions");
+        let mut names = names_in(&folder, 211);
+        for (index, name) in names.iter_mut().enumerate() {
+            if ![0, 3, 8].contains(&index) {
+                name.clear();
+            }
+        }
+        let written = convert(&public_log(), 211, &names);
+        assert_eq!(written.records, [242, 0, 0, 4, 0, 0, 0, 0, 482]);
+        assert_eq!(RINEX_FILES[3], RinexFile::Navigation(NavFileKind::Sbas));
+    }
+
+    #[test]
+    fn a_read_error_of_the_second_pass_closes_the_files() {
+        let folder = Temp::new("error");
+        let names = names_in(&folder, 304);
+        let log = public_log();
+        let inputs: [&dyn ConvertInput; 1] = [&log];
+        let files = create(&names);
+        let scanned = scan(&inputs, InputFormat::Ubx, &options(304)).expect("scan");
+        log.fail.set(true);
+        let result = files.write(&inputs, &scanned);
+        assert!(
+            matches!(result, Err(RinexFilesError::Convert(_))),
+            "{result:?}"
+        );
+        // The files stay; they are closed, so each system can remove them.
+        for name in names.iter().filter(|name| !name.is_empty()) {
+            std::fs::remove_file(name).expect("remove");
         }
     }
 
