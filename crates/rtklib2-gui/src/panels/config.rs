@@ -183,7 +183,7 @@ pub(crate) fn show_for(
         ui.label(quiet_text(ui, model.note()));
     }
     if model.restart_hint() {
-        ui.label("To get the factory values, use Restart and reset.");
+        ui.label("To make the change act, use Restart and reset.");
     }
     if let Some(clause) = model.column_note(Layer::Ram) {
         ui.label(quiet_text(ui, format!("Values{clause}")));
