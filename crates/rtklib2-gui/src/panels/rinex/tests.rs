@@ -127,3 +127,114 @@ fn made() -> Made {
         left: Vec::new(),
     }
 }
+
+/// A recording that does not exist, with a name of `length` characters.
+fn recording(length: usize) -> String {
+    format!("{}.ubx", "r".repeat(length))
+}
+
+/// A window whose work waits for the test.
+struct Held {
+    window: RinexWindow,
+    started: Arc<AtomicUsize>,
+    end: Sender<Result<Made, Failure>>,
+}
+
+fn held() -> Held {
+    let started = Arc::new(AtomicUsize::new(0));
+    let (end, ended) = channel();
+    let ended = Mutex::new(ended);
+    let count = Arc::clone(&started);
+    let window = RinexWindow {
+        work: Arc::new(move |_, progress| {
+            count.fetch_add(1, Ordering::SeqCst);
+            progress.set_total(100);
+            progress.add_done(58);
+            ended
+                .lock()
+                .expect("lock")
+                .recv()
+                .expect("the test ends it")
+        }),
+        ..RinexWindow::default()
+    };
+    Held {
+        window,
+        started,
+        end,
+    }
+}
+
+/// Draws until the thread has given its result.
+fn finish(ctx: &egui::Context, held: &mut Held, result: Result<Made, Failure>) {
+    held.end.send(result).expect("the work waits");
+    while held.window.busy().is_some() {
+        frame(ctx, SCREENS[0], &mut held.window, Vec::new());
+        std::thread::yield_now();
+    }
+}
+
+/// Every button is inside the window of the program and can be seen whole.
+fn assert_buttons(
+    (texts, rect): &(Vec<Placed>, Option<egui::Rect>),
+    size: egui::Vec2,
+    buttons: &[&str],
+) {
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
+    let rect = rect.expect("the window is open");
+    assert!(screen.contains_rect(rect), "{size:?}: {rect:?}");
+    for button in buttons {
+        let placed = find(texts, button);
+        assert!(screen.contains_rect(placed.rect), "{size:?} {button}");
+        assert!(placed.clip.contains_rect(placed.rect), "{size:?} {button}");
+    }
+}
+
+/// D1: each state in both themes and both sizes, with the nine names of version 2.11
+/// and a name of 120 letters.
+#[test]
+fn d1_every_button_is_inside_the_window() {
+    let message = text::NO_MEASUREMENTS.to_owned();
+    for theme in [egui::Theme::Dark, egui::Theme::Light] {
+        for size in SCREENS {
+            for length in [8, 120] {
+                let ctx = egui::Context::default();
+                ctx.set_theme(theme);
+                let mut held = held();
+                held.window.choices.version = Version::V211;
+                held.window.open(Path::new(&recording(length)));
+                let drawn = draw(&ctx, size, &mut held.window);
+                assert_buttons(&drawn, size, &[text::MAKE, text::CLOSE]);
+                let shown = all_text(&drawn.0);
+                assert!(shown.contains(text::FILES_HEADING) && shown.contains(".obs"));
+
+                click(&ctx, size, &mut held.window, text::MAKE);
+                let drawn = draw(&ctx, size, &mut held.window);
+                assert_buttons(&drawn, size, &[text::CANCEL]);
+                assert!(!all_text(&drawn.0).contains(text::CLOSE));
+
+                finish(&ctx, &mut held, Ok(made()));
+                let drawn = draw(&ctx, size, &mut held.window);
+                assert_buttons(&drawn, size, &[text::CLOSE]);
+                let shown = all_text(&drawn.0);
+                for part in [
+                    "22350",
+                    text::EPOCHS,
+                    text::OLD_STAYS,
+                    text::NOT_MADE,
+                    "Time marks: 3",
+                    "2026-01-01, 12:00:01 to 18:12:30 GPST",
+                ] {
+                    assert!(shown.contains(part), "{part}: {shown}");
+                }
+
+                held.window.state = Some(failed(
+                    "x.ubx".to_owned(),
+                    Failure::Message(message.clone()),
+                ));
+                let drawn = draw(&ctx, size, &mut held.window);
+                assert_buttons(&drawn, size, &[text::TRY_AGAIN, text::CLOSE]);
+            }
+        }
+    }
+}
