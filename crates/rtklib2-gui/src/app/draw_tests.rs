@@ -1872,7 +1872,7 @@ fn the_map_draws_tracks_near_and_far_in_both_themes() {
         }
     }
     let mut app = map_with_two_tracks(17_000_000.0);
-    app.layers.hide(TrackOrigin::Rtklib2);
+    app.layers.hide(TrackOrigin::PROCESSED);
     let ctx = app.ctx.clone();
     let drawn = frame(&ctx, Vec::new(), |ui| app.draw(ui));
     assert!(drawn.has("Processed"), "the row stays: {}", drawn.text);
@@ -1910,11 +1910,11 @@ fn the_newest_point_turns_grey_when_no_new_point_comes() {
         .last()
         .expect("a point");
     let long_ago = Instant::now() - Duration::from_secs(10);
-    app.entry_mut().model.tracks.clear(TrackOrigin::Receiver);
+    app.entry_mut().model.tracks.clear(TrackOrigin::RAW);
     app.entry_mut()
         .model
         .tracks
-        .push(TrackOrigin::Receiver, point, long_ago);
+        .push(TrackOrigin::RAW, point, long_ago);
     assert_eq!(circles(&mut app, 6.0), [grey]);
 }
 
@@ -2012,13 +2012,13 @@ fn push_receiver(app: &mut App, lat: f64, lon: f64) {
     app.entry_mut()
         .model
         .tracks
-        .push(TrackOrigin::Receiver, point, Instant::now());
+        .push(TrackOrigin::RAW, point, Instant::now());
 }
 
 /// Where the newest point of the receiver is seen on the map.
 fn receiver_on_screen(app: &App) -> egui::Pos2 {
     let track = &app.entry().model.tracks.tracks()[0];
-    assert_eq!(track.origin(), TrackOrigin::Receiver);
+    assert_eq!(track.origin(), TrackOrigin::RAW);
     let ground = track.points().next_back().expect("a point").ground();
     map_projection(app).to_screen(ground).expect("seen")
 }
@@ -2600,7 +2600,7 @@ fn copy_puts_the_place_on_the_clipboard_and_nowhere_else() {
 #[test]
 fn a_move_to_another_position_ends_the_follow() {
     let mut app = following_map();
-    app.map.go_to(TrackOrigin::Rtklib2);
+    app.map.go_to(TrackOrigin::PROCESSED);
     map_frame(&mut app, Vec::new());
     assert!(!app.map.follows(), "Go to");
 
@@ -2613,7 +2613,7 @@ fn a_move_to_another_position_ends_the_follow() {
         app.entry_mut()
             .model
             .tracks
-            .push(TrackOrigin::Rtklib2, point, Instant::now());
+            .push(TrackOrigin::PROCESSED, point, Instant::now());
         map_frame(&mut app, Vec::new());
         let at = if other {
             map_projection(&app).to_screen(place).expect("seen")
@@ -2776,7 +2776,7 @@ fn push_many(app: &mut App, count: u32, way: bool) {
     let place = Geodetic::from_raw([-10f64.to_radians(), -20f64.to_radians(), 0.0]);
     let start = geodetic_to_ecef(&place).into_array();
     let now = Instant::now();
-    for (lane, origin) in [(0.0, TrackOrigin::Receiver), (2.0, TrackOrigin::Rtklib2)] {
+    for (lane, origin) in [(0.0, TrackOrigin::RAW), (2.0, TrackOrigin::PROCESSED)] {
         app.entry_mut().model.tracks.clear(origin);
         for i in 0..count {
             let (east, north) = if way {
@@ -2900,7 +2900,7 @@ fn a_city_under_the_ring_of_the_tracks_is_not_drawn() {
     let mut app = view();
     let place = Geodetic::from_raw([51.5f64.to_radians(), -0.1f64.to_radians(), 0.0]);
     let ecef = geodetic_to_ecef(&place).into_array();
-    for origin in [TrackOrigin::Receiver, TrackOrigin::Rtklib2] {
+    for origin in [TrackOrigin::RAW, TrackOrigin::PROCESSED] {
         let point = TrackPoint::new(None, ecef, SolutionKind::Single);
         app.entry_mut()
             .model
@@ -2991,9 +2991,9 @@ fn show_all_is_off_while_no_track_is_shown() {
     let mut app = window_with_two_tracks();
     app.view = View::Map;
     assert!(!is_off(&mut app, "Show all"));
-    app.layers.hide(TrackOrigin::Receiver);
+    app.layers.hide(TrackOrigin::RAW);
     assert!(!is_off(&mut app, "Show all"));
-    app.layers.hide(TrackOrigin::Rtklib2);
+    app.layers.hide(TrackOrigin::PROCESSED);
     assert!(is_off(&mut app, "Show all"));
 }
 
@@ -4206,7 +4206,7 @@ fn tracks_behind_the_earth_have_no_newest_point_and_no_ring() {
         app.map.stay();
         let place = Geodetic::from_raw([0.0, 0.0, 0.0]);
         let ecef = geodetic_to_ecef(&place).into_array();
-        for origin in [TrackOrigin::Receiver, TrackOrigin::Rtklib2] {
+        for origin in [TrackOrigin::RAW, TrackOrigin::PROCESSED] {
             let point = TrackPoint::new(None, ecef, SolutionKind::Single);
             app.entry_mut()
                 .model

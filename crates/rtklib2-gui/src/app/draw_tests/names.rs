@@ -40,7 +40,7 @@ fn push_at(app: &mut App, lat: f64, lon: f64, at: Instant) {
     app.entry_mut()
         .model
         .tracks
-        .push(TrackOrigin::Receiver, point, at);
+        .push(TrackOrigin::RAW, point, at);
 }
 
 /// The texts on the map that hold `part`.
@@ -251,13 +251,13 @@ fn the_list_says_the_states_of_the_two_positions() {
     assert_eq!(said(&mut app, "live"), 1);
     assert_eq!(said(&mut app, "1.11 m"), 1);
     let old = Instant::now().checked_sub(Duration::from_secs(60));
-    app.entry_mut().model.tracks.clear(TrackOrigin::Rtklib2);
+    app.entry_mut().model.tracks.clear(TrackOrigin::PROCESSED);
     let place = ecef(0.0, 0.0, 10.0);
     let point = TrackPoint::new(None, place, SolutionKind::Single);
     app.entry_mut()
         .model
         .tracks
-        .push(TrackOrigin::Rtklib2, point, old.expect("a clock"));
+        .push(TrackOrigin::PROCESSED, point, old.expect("a clock"));
     assert_eq!(said(&mut app, "live"), 1);
     assert_eq!(said(&mut app, "no data for 60 s"), 1);
 

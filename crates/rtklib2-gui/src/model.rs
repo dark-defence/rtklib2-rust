@@ -14,6 +14,7 @@ use crate::history::History;
 use crate::live_spp::{NewPair, SppModel, SppRun};
 use crate::message::{Decoded, LiveData, MessageCounts};
 use crate::position::{Calculation, States, processed_state, raw_state};
+use crate::receivers::ReceiverId;
 use crate::session::{
     Event, MessageSet, Request, RequestOutcome, RequestReport, StreamStats, Tag, TagIssuer,
     UNCERTAIN_CLAUSE,
@@ -37,6 +38,8 @@ const PURPOSE_CONNECT_READ: &str = "Read at connect";
 
 /// What the window shows. It has no thread and no port, so tests drive it.
 pub(crate) struct Model {
+    /// The entry of the list that this is the data of; its tracks carry it.
+    id: ReceiverId,
     /// A connection thread exists.
     pub(crate) connected: bool,
     /// Text of the status bar.
@@ -74,9 +77,16 @@ pub(crate) struct Model {
 }
 
 impl Model {
-    /// The state before the first connection.
+    /// The data of the first receiver before its first connection.
+    #[cfg(test)]
     pub(crate) fn new() -> Model {
+        Model::of(ReceiverId::FIRST)
+    }
+
+    /// The state of the receiver `id` before its first connection.
+    pub(crate) fn of(id: ReceiverId) -> Model {
         Model {
+            id,
             connected: false,
             status: STATUS_NOT_CONNECTED.to_owned(),
             mon_ver: None,
@@ -157,7 +167,7 @@ impl Model {
         tags: TagIssuer,
         startup: &[(Tag, Request)],
     ) {
-        *self = Model::new();
+        *self = Model::of(self.id);
         self.tags = tags;
         for (tag, request) in startup {
             match request {
@@ -217,7 +227,7 @@ impl Model {
     /// What every new run clears: its data and its track.
     fn restart_spp(&mut self, run: SppRun) {
         self.spp.start(run);
-        self.tracks.clear(TrackOrigin::Rtklib2);
+        self.tracks.clear(TrackOrigin::Processed(self.id));
     }
 
     /// Takes the samples of the newest messages: the history, and the track of the
@@ -227,7 +237,7 @@ impl Model {
             && let Some(pvt) = &self.live.pvt
         {
             let point = receiver_point(&pvt.value, position);
-            self.tracks.push(TrackOrigin::Receiver, point, at);
+            self.tracks.push(TrackOrigin::Raw(self.id), point, at);
         }
     }
 
@@ -253,9 +263,14 @@ impl Model {
             solved: self.spp.counts().with_solution > 0,
             fresh: self.spp.any_fresh(now),
         };
-        let processed = newest(TrackOrigin::Rtklib2).map(|(at, _)| at);
+        let processed = newest(TrackOrigin::Processed(self.id)).map(|(at, _)| at);
         States {
-            raw: raw_state(self.connected, no_fix, newest(TrackOrigin::Receiver), now),
+            raw: raw_state(
+                self.connected,
+                no_fix,
+                newest(TrackOrigin::Raw(self.id)),
+                now,
+            ),
             processed: processed_state(calculation, self.connected, processed, now),
         }
     }
@@ -293,7 +308,7 @@ impl Model {
                 if self.spp.run() == Some(update.run) && self.spp.stopped().is_none() {
                     for point in solution_points(&update) {
                         self.tracks
-                            .push(TrackOrigin::Rtklib2, point, update.arrived);
+                            .push(TrackOrigin::Processed(self.id), point, update.arrived);
                     }
                 }
                 let pairs = self.spp.on_update(update);
@@ -619,7 +634,7 @@ pub(crate) mod tests {
         model.apply(spp_event(1, vec![solved_epoch(), solved_epoch()]));
         model.apply(spp_event(2, vec![solved_epoch()]));
         model.apply(spp_event(1, vec![failed(2.0, Error::NoObservations)]));
-        let both = [(TrackOrigin::Receiver, 1), (TrackOrigin::Rtklib2, 2)];
+        let both = [(TrackOrigin::RAW, 1), (TrackOrigin::PROCESSED, 2)];
         assert_eq!(track_lengths(&model), both);
         let satellite = "G01".parse().expect("a satellite");
         let error = LiveNavigationError::HistoryFull { satellite };
@@ -630,7 +645,7 @@ pub(crate) mod tests {
         model.apply(spp_event(1, vec![solved_epoch()]));
         assert_eq!(
             track_lengths(&model),
-            [(TrackOrigin::Receiver, 1), (TrackOrigin::Rtklib2, 3)]
+            [(TrackOrigin::RAW, 1), (TrackOrigin::PROCESSED, 3)]
         );
     }
 
@@ -645,11 +660,11 @@ pub(crate) mod tests {
                 0 => (),
                 1 => {
                     model.start_spp(SppRun::test(2));
-                    model.tracks.clear(TrackOrigin::Receiver);
+                    model.tracks.clear(TrackOrigin::RAW);
                 }
                 _ => model.begin_connect("/dev/x", TagIssuer::default(), &[]),
             }
-            for origin in [TrackOrigin::Receiver, TrackOrigin::Rtklib2] {
+            for origin in [TrackOrigin::RAW, TrackOrigin::PROCESSED] {
                 let point = TrackPoint::new(None, [6_378_137.0, 0.0, 0.0], SolutionKind::Single);
                 model.tracks.push(origin, point, Instant::now());
             }
@@ -691,7 +706,7 @@ pub(crate) mod tests {
         let size = egui::vec2(1000.0, 620.0);
         let projection = Projection::new(camera, egui::Rect::from_min_size(egui::Pos2::ZERO, size));
         let [a, b] = RUN_PLACES_M;
-        for origin in [TrackOrigin::Rtklib2, TrackOrigin::Receiver] {
+        for origin in [TrackOrigin::PROCESSED, TrackOrigin::RAW] {
             for count in [120, 50, 30] {
                 let mut model = Model::new();
                 let mut slot = None;
@@ -701,7 +716,7 @@ pub(crate) mod tests {
                 let limits = Limits::shared(1);
                 let old = Kept::update(&mut slot, camera, &projection, track, limits).clone();
                 assert_eq!(old.marks.len(), 50);
-                if origin == TrackOrigin::Rtklib2 {
+                if origin == TrackOrigin::PROCESSED {
                     model.start_spp(SppRun::test(2));
                 } else {
                     model.begin_connect("/dev/x", TagIssuer::default(), &[]);
@@ -732,16 +747,12 @@ pub(crate) mod tests {
             model.start_spp(SppRun::test(1));
             model.apply(spp_event(1, vec![solved_epoch()]));
         };
-        let both = [(TrackOrigin::Receiver, 1), (TrackOrigin::Rtklib2, 1)];
+        let both = [(TrackOrigin::RAW, 1), (TrackOrigin::PROCESSED, 1)];
         filled(&mut model);
         model.spp.stop();
         assert_eq!(track_lengths(&model), both, "switch off");
         model.start_spp(SppRun::test(2));
-        assert_eq!(
-            track_lengths(&model),
-            [(TrackOrigin::Receiver, 1)],
-            "new run"
-        );
+        assert_eq!(track_lengths(&model), [(TrackOrigin::RAW, 1)], "new run");
         model.apply(spp_event(2, vec![solved_epoch()]));
         model.apply(Event::Disconnected("Disconnected: gone".to_owned()));
         assert_eq!(track_lengths(&model), both, "disconnect");

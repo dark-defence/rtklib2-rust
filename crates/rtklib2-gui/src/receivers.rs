@@ -15,6 +15,11 @@ use crate::session::{Command, Event, Request, SessionHandle, Tag};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct ReceiverId(u64);
 
+impl ReceiverId {
+    /// The id of the entry that a new list starts with.
+    pub(crate) const FIRST: ReceiverId = ReceiverId(0);
+}
+
 /// One receiver: what the program knows of it and the connection to it.
 pub(crate) struct Receiver {
     id: ReceiverId,
@@ -31,7 +36,7 @@ impl Receiver {
     fn new(id: ReceiverId) -> Receiver {
         Receiver {
             id,
-            model: Model::new(),
+            model: Model::of(id),
             session: None,
             spp_switch: SppSwitch::new(),
         }
@@ -181,7 +186,7 @@ impl Receivers {
     pub(crate) fn new() -> Receivers {
         let mut receivers = Receivers {
             list: Vec::new(),
-            selected: ReceiverId(0),
+            selected: ReceiverId::FIRST,
             next: 0,
         };
         receivers.selected = receivers.add();
@@ -205,6 +210,11 @@ impl Receivers {
     /// The selected entry.
     pub(crate) fn selected(&self) -> &Receiver {
         &self.list[self.selected_place()]
+    }
+
+    /// The entry with `id`.
+    pub(crate) fn get(&self, id: ReceiverId) -> Option<&Receiver> {
+        self.list.iter().find(|one| one.id == id)
     }
 
     /// The selected entry, to change it.

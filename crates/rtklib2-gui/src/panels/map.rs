@@ -424,13 +424,13 @@ fn buttons(ui: &mut egui::Ui, offer: &Offer) -> Buttons {
 /// The position that **Go to receiver** looks at: the newest point of the receiver, else
 /// that of rtklib2.
 fn receiver_place(shown: &[Shown<'_>]) -> Option<(TrackOrigin, [f64; 3])> {
-    [TrackOrigin::Receiver, TrackOrigin::Rtklib2]
-        .into_iter()
-        .find_map(|origin| {
-            let shown = shown.iter().find(|s| s.track.origin() == origin)?;
-            let point = shown.track.points().next_back()?;
-            Some((origin, point.ground()))
-        })
+    let places = shown.iter().filter_map(|one| {
+        let origin = one.track.origin();
+        origin.receiver()?;
+        Some((origin, one.track.points().next_back()?.ground()))
+    });
+    // The position that the receiver reports comes before the computed one.
+    places.min_by_key(|&(origin, _)| origin)
 }
 
 impl MapView {
@@ -969,8 +969,8 @@ fn names(
     // The names at points, each with its point.
     let mut texts: Vec<(egui::Pos2, String)> = Vec::new();
     let receiver = || shown.iter().filter(|one| !of_file(one));
-    let of = |origin| receiver().find(|one| one.track.origin() == origin);
-    let (raw, processed) = (of(TrackOrigin::Receiver), of(TrackOrigin::Rtklib2));
+    let raw = receiver().find(|one| matches!(one.track.origin(), TrackOrigin::Raw(_)));
+    let processed = receiver().find(|one| matches!(one.track.origin(), TrackOrigin::Processed(_)));
     match small(projection, receiver()) {
         Some(middle) => {
             let head = raw.or(processed).and_then(|one| one.state);
@@ -1982,7 +1982,7 @@ mod tests {
         let mut store = TrackStore::default();
         for &(lat, lon) in places {
             let point = TrackPoint::new(None, ground(lat, lon), SolutionKind::Single);
-            store.push(TrackOrigin::Receiver, point, Instant::now());
+            store.push(TrackOrigin::RAW, point, Instant::now());
         }
         let files = crate::open::Files::default();
         let shown = LayerList::default().shown(&store, &files, true, true);

@@ -20,7 +20,7 @@ fn push_processed(app: &mut App, lon: f64) {
     app.entry_mut()
         .model
         .tracks
-        .push(TrackOrigin::Rtklib2, point, Instant::now());
+        .push(TrackOrigin::PROCESSED, point, Instant::now());
 }
 
 /// Clicks the widget that a screen reader calls `label` and draws one more frame.
@@ -102,7 +102,7 @@ fn back_returns_after_go_to_of_a_row_and_after_a_double_click_on_a_mark() {
     let mut app = map_of_the_marks();
     let before = camera_of(&app);
     let mark = map_projection(&app)
-        .to_screen(newest(&app, TrackOrigin::Receiver))
+        .to_screen(newest(&app, TrackOrigin::RAW))
         .expect("seen");
     double_click(&mut app, mark);
     assert_ne!(camera_of(&app), before, "double click");
@@ -162,7 +162,7 @@ fn the_texts_of_a_row_and_the_status_hold_no_place() {
     press_spoken(&mut app, "Menu of Raw");
     press(&mut app, "Copy latitude, longitude");
     let texts = row_texts(&app.entry().model.tracks.tracks()[0], Some(1.0));
-    let action = LayerAction::Copy(TrackOrigin::Receiver);
+    let action = LayerAction::Copy(TrackOrigin::RAW);
     let printed = format!("{texts:?} {action:?} {:?}", app.entry().model.status);
     assert!(printed.contains("copied"), "{printed}");
     for place in ["10.0000", "20.0000"] {

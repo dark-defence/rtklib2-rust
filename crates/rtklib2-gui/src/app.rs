@@ -426,12 +426,12 @@ impl App {
             }
             // The place goes to the clipboard alone: not to the status text.
             Some(LayerAction::Copy(origin)) => {
-                let model = &mut self.receivers.selected_mut().model;
-                let tracks = model.tracks.tracks();
+                let of = origin.receiver().and_then(|id| self.receivers.get(id));
+                let tracks = of.map_or(&[][..], |of| of.model.tracks.tracks());
                 let track = tracks.iter().find(|track| track.origin() == origin);
                 if let Some(text) = track.and_then(place_to_copy) {
                     ui.ctx().copy_text(text);
-                    model.status = COPIED_TEXT.to_owned();
+                    self.receivers.selected_mut().model.status = COPIED_TEXT.to_owned();
                 }
             }
             Some(LayerAction::Remove(number)) => self.files.stop(number),
@@ -637,10 +637,7 @@ mod tests {
             assert!(app.entry().model.spp.newest().is_none());
         };
         empty(&app, 1, &[weighted]);
-        assert_eq!(
-            track_lengths(&app.entry().model),
-            [(TrackOrigin::Receiver, 1)]
-        );
+        assert_eq!(track_lengths(&app.entry().model), [(TrackOrigin::RAW, 1)]);
         assert_eq!(app.entry().model.status, status);
         assert!(app.entry_mut().model.take_outbox().is_empty());
         filled(&mut app, 2);

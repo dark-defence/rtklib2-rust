@@ -13,6 +13,7 @@ use crate::open::{Files, OpenFile, Row};
 use crate::panels::distance_text;
 use crate::panels::plots::PlotFile;
 use crate::position::{PositionState, RECEIVER_NAME, States};
+use crate::receivers::ReceiverId;
 use crate::solution_file::{Heights, Places};
 use crate::track::{LIVE_POINTS_MAX, SolutionKind, Track, TrackOrigin, TrackPoint, TrackStore};
 
@@ -184,8 +185,8 @@ fn style(slot: usize, dark: bool) -> (Mark, egui::Color32) {
 /// The name of the row of `origin`. A row of a file has the name of the file instead.
 fn word_of(origin: TrackOrigin) -> &'static str {
     match origin {
-        TrackOrigin::Receiver => "Raw",
-        TrackOrigin::Rtklib2 => "Processed",
+        TrackOrigin::Raw(_) => "Raw",
+        TrackOrigin::Processed(_) => "Processed",
         TrackOrigin::File(_) => "",
     }
 }
@@ -193,8 +194,8 @@ fn word_of(origin: TrackOrigin) -> &'static str {
 /// The name of the track of `origin` on the map.
 fn name_of(origin: TrackOrigin) -> &'static str {
     match origin {
-        TrackOrigin::Receiver => "Receiver, raw",
-        TrackOrigin::Rtklib2 => "Receiver, processed",
+        TrackOrigin::Raw(_) => "Receiver, raw",
+        TrackOrigin::Processed(_) => "Receiver, processed",
         TrackOrigin::File(_) => "",
     }
 }
@@ -372,7 +373,7 @@ fn row_of(
         |track| row_texts(track, spread),
     );
     match origin {
-        TrackOrigin::Receiver => {
+        TrackOrigin::Raw(_) => {
             let base = track.is_some_and(is_base);
             let mut hover = Vec::new();
             if base {
@@ -384,7 +385,7 @@ fn row_of(
             hover.extend((!texts.hover.is_empty()).then(|| texts.hover.clone()));
             texts.hover = hover.join("\n");
         }
-        TrackOrigin::Rtklib2 => {
+        TrackOrigin::Processed(_) => {
             let spp = state.spp;
             let waits = |note: &str| (WAITING_NUMBER, Some(note.to_owned()));
             let said = match spp.state(state.calculating, state.connected) {
@@ -434,7 +435,7 @@ pub(crate) struct ListState<'a> {
 impl ListState<'_> {
     /// True when nothing can be shown for `origin`: its calculation is off.
     fn off(self, origin: TrackOrigin) -> bool {
-        origin == TrackOrigin::Rtklib2 && !self.calculating
+        matches!(origin, TrackOrigin::Processed(_)) && !self.calculating
     }
 }
 
@@ -493,8 +494,8 @@ enum RowChange {
 /// The place of the spread of a track of the receiver, by its origin; `None` for a file.
 fn receiver_index(origin: TrackOrigin) -> Option<usize> {
     match origin {
-        TrackOrigin::Receiver => Some(0),
-        TrackOrigin::Rtklib2 => Some(1),
+        TrackOrigin::Raw(_) => Some(0),
+        TrackOrigin::Processed(_) => Some(1),
         TrackOrigin::File(_) => None,
     }
 }
@@ -514,14 +515,18 @@ pub(crate) struct LayerList {
 
 impl Default for LayerList {
     fn default() -> LayerList {
+        let first = ReceiverId::FIRST;
         LayerList {
             spreads: [None; 2],
-            rows: [(TrackOrigin::Receiver, 0), (TrackOrigin::Rtklib2, 1)]
-                .map(|(origin, slot)| {
-                    let look = Some(Look::Slot(slot));
-                    (origin, RowState { shown: true, look })
-                })
-                .into(),
+            rows: [
+                (TrackOrigin::Raw(first), 0),
+                (TrackOrigin::Processed(first), 1),
+            ]
+            .map(|(origin, slot)| {
+                let look = Some(Look::Slot(slot));
+                (origin, RowState { shown: true, look })
+            })
+            .into(),
             receiver_listed: false,
             states: States::default(),
         }
@@ -589,7 +594,9 @@ impl LayerList {
     /// done before new files take looks, so that the receiver keeps its own ones.
     fn list_receiver(&mut self) {
         self.receiver_listed = true;
-        for origin in [TrackOrigin::Receiver, TrackOrigin::Rtklib2] {
+        let rows = self.rows.iter().map(|&(origin, _)| origin);
+        let receivers: Vec<TrackOrigin> = rows.filter(|of| of.receiver().is_some()).collect();
+        for origin in receivers {
             let Some(look) = self.state(origin).and_then(|state| state.look) else {
                 continue;
             };
@@ -677,7 +684,7 @@ impl LayerList {
         self.rows
             .iter()
             .filter(|(origin, state)| {
-                state.shown && (calculating || *origin != TrackOrigin::Rtklib2)
+                state.shown && (calculating || !matches!(origin, TrackOrigin::Processed(_)))
             })
             .filter_map(|&(origin, state)| {
                 let (track, name) = match origin {
@@ -692,8 +699,8 @@ impl LayerList {
                 };
                 let (mark, color) = look_style(state.look.unwrap_or(Look::Grey), dark);
                 let state = match origin {
-                    TrackOrigin::Receiver => Some(self.states.raw),
-                    TrackOrigin::Rtklib2 => Some(self.states.processed),
+                    TrackOrigin::Raw(_) => Some(self.states.raw),
+                    TrackOrigin::Processed(_) => Some(self.states.processed),
                     TrackOrigin::File(_) => None,
                 };
                 Some(Shown {
@@ -841,7 +848,7 @@ impl LayerList {
                     let spread = track.and_then(|t| self.spread(t, state.connected, busy, now));
                     look.has_point = track.is_some();
                     let mut texts = row_of(origin, track, spread, state);
-                    if origin == TrackOrigin::Rtklib2
+                    if matches!(origin, TrackOrigin::Processed(_))
                         && let Some(said) = self.states.own_processed()
                     {
                         texts.number = Some(said.text());
@@ -1183,7 +1190,7 @@ mod tests {
 
     fn push(store: &mut TrackStore, y: f64, kind: SolutionKind, time: Option<Time>) {
         let point = TrackPoint::new(time, [RE_WGS84, y, 0.0], kind);
-        store.push(TrackOrigin::Receiver, point, Instant::now());
+        store.push(TrackOrigin::RAW, point, Instant::now());
     }
 
     fn texts_of(store: &TrackStore) -> RowTexts {
@@ -1248,7 +1255,7 @@ mod tests {
     /// A point `y` metres along the second axis, one of a base when `base`.
     fn push_point(store: &mut TrackStore, y: f64, base: bool) {
         let point = TrackPoint::new(None, [RE_WGS84, y, 0.0], SolutionKind::Other);
-        store.push(TrackOrigin::Receiver, point.with_base(base), Instant::now());
+        store.push(TrackOrigin::RAW, point.with_base(base), Instant::now());
     }
 
     /// The number and the second line of the row of the receiver with these points.
@@ -1256,7 +1263,7 @@ mod tests {
         let track = &store.tracks()[0];
         let spread = list.spread(track, false, false, Instant::now());
         row_of(
-            TrackOrigin::Receiver,
+            TrackOrigin::RAW,
             Some(track),
             spread,
             connected(&SppModel::new()),
@@ -1317,7 +1324,7 @@ mod tests {
         use rtklib2_core::sat::System;
 
         let row = |spp: &SppModel, track: Option<&Track>, spread| {
-            let texts = row_of(TrackOrigin::Rtklib2, track, spread, connected(spp));
+            let texts = row_of(TrackOrigin::PROCESSED, track, spread, connected(spp));
             (texts.number.unwrap_or_default(), texts.note)
         };
         let waits = |note: &str| ("waiting".to_owned(), Some(note.to_owned()));
@@ -1345,7 +1352,7 @@ mod tests {
         let track = Some(&store.tracks()[0]);
         assert_eq!(row(&spp, track, Some(1.0)), ("1.00 m".to_owned(), None));
         let off = row_of(
-            TrackOrigin::Rtklib2,
+            TrackOrigin::PROCESSED,
             None,
             None,
             ListState {
@@ -1356,7 +1363,7 @@ mod tests {
         );
         assert_eq!(off.number.as_deref(), Some("off"));
         let before = row_of(
-            TrackOrigin::Rtklib2,
+            TrackOrigin::PROCESSED,
             None,
             None,
             ListState {
@@ -1508,7 +1515,7 @@ mod tests {
     #[test]
     fn the_rows_swap_their_looks_and_places_and_hide() {
         let mut store = TrackStore::default();
-        for origin in [TrackOrigin::Receiver, TrackOrigin::Rtklib2] {
+        for origin in [TrackOrigin::RAW, TrackOrigin::PROCESSED] {
             let point = TrackPoint::new(None, [RE_WGS84, 0.0, 0.0], SolutionKind::Single);
             store.push(origin, point, Instant::now());
         }
@@ -1520,33 +1527,33 @@ mod tests {
             looks(&list, &store),
             [receiver(Mark::Circle), rtklib2(Mark::Diamond)]
         );
-        list.apply(TrackOrigin::Receiver, RowChange::Colour(1), false);
+        list.apply(TrackOrigin::RAW, RowChange::Colour(1), false);
         assert_eq!(
             looks(&list, &store),
             [receiver(Mark::Diamond), rtklib2(Mark::Circle)]
         );
-        list.apply(TrackOrigin::Receiver, RowChange::Colour(5), false);
+        list.apply(TrackOrigin::RAW, RowChange::Colour(5), false);
         assert_eq!(
             looks(&list, &store),
             [receiver(Mark::Cross), rtklib2(Mark::Circle)]
         );
-        list.apply(TrackOrigin::Rtklib2, RowChange::Up, false);
+        list.apply(TrackOrigin::PROCESSED, RowChange::Up, false);
         assert_eq!(
             looks(&list, &store),
             [rtklib2(Mark::Circle), receiver(Mark::Cross)]
         );
-        list.apply(TrackOrigin::Rtklib2, RowChange::Down, false);
-        list.apply(TrackOrigin::Receiver, RowChange::Show(false), false);
+        list.apply(TrackOrigin::PROCESSED, RowChange::Down, false);
+        list.apply(TrackOrigin::RAW, RowChange::Show(false), false);
         assert_eq!(looks(&list, &store), [rtklib2(Mark::Circle)]);
         assert_eq!(
-            list.apply(TrackOrigin::Receiver, RowChange::GoTo, false),
-            Some(LayerAction::GoTo(TrackOrigin::Receiver))
+            list.apply(TrackOrigin::RAW, RowChange::GoTo, false),
+            Some(LayerAction::GoTo(TrackOrigin::RAW))
         );
     }
 
     fn receiver_tracks() -> TrackStore {
         let mut store = TrackStore::default();
-        for origin in [TrackOrigin::Receiver, TrackOrigin::Rtklib2] {
+        for origin in [TrackOrigin::RAW, TrackOrigin::PROCESSED] {
             let point = TrackPoint::new(None, [RE_WGS84, 0.0, 0.0], SolutionKind::Single);
             store.push(origin, point, Instant::now());
         }
@@ -1642,7 +1649,7 @@ mod tests {
         let [a, b] = [numbers[0], numbers[1]].map(TrackOrigin::File);
         list.apply(a, RowChange::Up, false);
         list.apply(b, RowChange::Colour(2), false);
-        list.apply(TrackOrigin::Rtklib2, RowChange::Show(false), false);
+        list.apply(TrackOrigin::PROCESSED, RowChange::Show(false), false);
         assert_eq!(
             shown_looks(&list, &store, &files),
             [
@@ -1652,9 +1659,9 @@ mod tests {
             ]
         );
         list.apply(a, RowChange::Down, false);
-        list.apply(TrackOrigin::Receiver, RowChange::Down, false);
+        list.apply(TrackOrigin::RAW, RowChange::Down, false);
         list.apply(b, RowChange::Down, false);
-        list.apply(TrackOrigin::Receiver, RowChange::Up, false);
+        list.apply(TrackOrigin::RAW, RowChange::Up, false);
         assert_eq!(
             shown_looks(&list, &store, &files),
             [

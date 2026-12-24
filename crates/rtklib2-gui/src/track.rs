@@ -15,6 +15,7 @@ use rtklib2_stream::session::SessionEvent;
 
 use crate::history::GeoPoint;
 use crate::live_spp::SppUpdate;
+use crate::receivers::ReceiverId;
 
 /// Points of one block. Old points leave a track one whole block at a time.
 pub(crate) const BLOCK_POINTS: usize = 256;
@@ -26,12 +27,29 @@ pub(crate) const LIVE_POINTS_MAX: usize = 1_000_000;
 /// Where the points of a track come from. The list shows the receiver first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum TrackOrigin {
-    /// The position that the receiver sends.
-    Receiver,
-    /// The position that rtklib2 computes.
-    Rtklib2,
+    /// The position that this receiver sends.
+    Raw(ReceiverId),
+    /// The position that rtklib2 computes from the measurements of this receiver.
+    Processed(ReceiverId),
     /// The solution file with this number. The track is not in a [`TrackStore`].
     File(u64),
+}
+
+impl TrackOrigin {
+    /// The receiver of the position; `None` for a track of a file.
+    pub(crate) fn receiver(self) -> Option<ReceiverId> {
+        match self {
+            TrackOrigin::Raw(id) | TrackOrigin::Processed(id) => Some(id),
+            TrackOrigin::File(_) => None,
+        }
+    }
+}
+
+/// The two origins of the first receiver.
+#[cfg(test)]
+impl TrackOrigin {
+    pub(crate) const RAW: TrackOrigin = TrackOrigin::Raw(ReceiverId::FIRST);
+    pub(crate) const PROCESSED: TrackOrigin = TrackOrigin::Processed(ReceiverId::FIRST);
 }
 
 /// The kind of the solution of a point, in the order of the lists.
@@ -474,7 +492,7 @@ pub(crate) mod tests {
     fn a_full_track_drops_its_oldest_block() {
         let mut store = TrackStore::default();
         store.push(
-            TrackOrigin::Receiver,
+            TrackOrigin::RAW,
             point(0.0, SolutionKind::Fix),
             Instant::now(),
         );
@@ -485,11 +503,7 @@ pub(crate) mod tests {
             } else {
                 SolutionKind::Single
             };
-            store.push(
-                TrackOrigin::Receiver,
-                point(f64::from(i), kind),
-                Instant::now(),
-            );
+            store.push(TrackOrigin::RAW, point(f64::from(i), kind), Instant::now());
         }
         let track = &store.tracks()[0];
         assert_eq!(track.id(), first_id);
@@ -507,17 +521,17 @@ pub(crate) mod tests {
     fn the_receiver_track_comes_first_and_each_track_clears_alone() {
         let mut store = TrackStore::default();
         store.push(
-            TrackOrigin::Rtklib2,
+            TrackOrigin::PROCESSED,
             point(1.0, SolutionKind::Single),
             Instant::now(),
         );
         store.push(
-            TrackOrigin::Receiver,
+            TrackOrigin::RAW,
             point(2.0, SolutionKind::Fix),
             Instant::now(),
         );
         store.push(
-            TrackOrigin::Rtklib2,
+            TrackOrigin::PROCESSED,
             point(3.0, SolutionKind::Float),
             Instant::now(),
         );
@@ -530,10 +544,10 @@ pub(crate) mod tests {
         };
         assert_eq!(
             of(&store),
-            [(TrackOrigin::Receiver, 1, 1), (TrackOrigin::Rtklib2, 2, 2)]
+            [(TrackOrigin::RAW, 1, 1), (TrackOrigin::PROCESSED, 2, 2)]
         );
-        store.clear(TrackOrigin::Rtklib2);
-        assert_eq!(of(&store), [(TrackOrigin::Receiver, 1, 1)]);
+        store.clear(TrackOrigin::PROCESSED);
+        assert_eq!(of(&store), [(TrackOrigin::RAW, 1, 1)]);
     }
 
     // fixType 5 is the time only fix of a base (UBX-22008968 R01, 3.15.13).
