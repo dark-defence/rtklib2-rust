@@ -227,9 +227,13 @@ pub(crate) fn file_id(path: &str) -> Option<FileId> {
     resolve_path(path).ok()?.id
 }
 
-/// Whether the two paths name one regular file, with symbolic links followed, or would
-/// name one new file. Nothing on disk changes. A program that puts a file in place by a
-/// rename asks this about its input first.
+/// Whether the two paths name one regular file, with symbolic links followed. Nothing on
+/// disk changes. A program that puts a file in place by a rename asks this about its
+/// input first.
+///
+/// Two names with no file yet match only when their texts are equal after `.` and `..`
+/// are applied: names that differ in case only do not match, also on a file system that
+/// ignores case. A name with a file and one without do not match.
 ///
 /// On Unix the file is compared by device and inode, so a hard link counts; on other
 /// systems by the canonical path, so a hard link does not. `false` for a folder or a
