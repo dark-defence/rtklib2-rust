@@ -107,6 +107,13 @@ fn no_address_in_a_file_is_opened() {
     assert_eq!(error, ErrorKind::WouldBlock);
 }
 
+/// The lines of tracks that a frame draws. A track of a file without styles is a line of
+/// 1.5 points with one edge line under it, which is 2 points wider.
+fn track_lines(app: &mut App) -> usize {
+    let edge = |shape: &&Shape| matches!(shape, Shape::Path(path) if path.stroke.width == 3.5);
+    shapes(app).iter().filter(edge).count()
+}
+
 #[test]
 fn tracks_alone_have_their_rows_and_a_hidden_one_is_not_drawn() {
     let track = |lat: f64, head: &str| {
@@ -119,13 +126,12 @@ fn tracks_alone_have_their_rows_and_a_hidden_one_is_not_drawn() {
     let body = track(47.4, "") + &track(47.4002, "<visibility>0</visibility>");
     let mut app = kml_app("r6", &[("a.kml", body)]);
     shapes(&mut app);
-    let shown = |app: &mut App| app.layers.kml_shown(&app.files)[0].parts.len();
-    assert_eq!(shown(&mut app), 1);
+    assert_eq!(track_lines(&mut app), 1);
     let text = window_text(&mut app);
     assert!(text.contains("Track 1") && text.contains("Track 2") && !text.contains("route"));
     let tick = spoken(&mut app, "Show Track 2 of a.kml");
     click(&mut app, tick);
-    assert_eq!(shown(&mut app), 2);
+    assert_eq!(track_lines(&mut app), 2);
 }
 
 /// The texts of a frame of the window at `size` with the rectangle and the clip
@@ -265,12 +271,11 @@ fn the_tracks_past_twenty_are_drawn_with_their_one_box() {
     let body: String = (0..21).map(track).collect();
     let mut app = kml_app("r7", &[("a.kml", body)]);
     shapes(&mut app);
-    let shown = |app: &App| app.layers.kml_shown(&app.files)[0].parts.len();
-    assert_eq!(shown(&app), 21);
+    assert_eq!(track_lines(&mut app), 21);
     // The row of the rest lies below the window of the usual height.
     let tick = spoken_tall(&mut app, "Show 1 more track of a.kml");
     click_tall(&mut app, tick);
-    assert_eq!(shown(&app), 20);
+    assert_eq!(track_lines(&mut app), 20);
 }
 
 /// The rectangles and texts of the left panel in a frame at `size` with the pointer on
