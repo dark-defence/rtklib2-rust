@@ -695,3 +695,158 @@ fn the_text_of_a_moment_keeps_its_width_while_play_runs() {
     widths.dedup();
     assert_eq!(widths.len(), 1, "{widths:?}");
 }
+
+// Follow and Go to receiver look at the place of the moment.
+#[test]
+fn follow_stays_with_the_position_of_the_moment_while_play_runs() {
+    let mut app = map_app();
+    live_far_apart(&mut app, 60);
+    shown(&mut app, HIGH);
+    let follow = place_of(&mut app, "Follow");
+    click_at(&mut app, follow);
+    assert!(
+        (target_lat(&app) - (35.0 + 0.009 * 59.0)).abs() < 1e-6,
+        "the newest"
+    );
+    hit(&mut app, egui::Key::Space);
+    assert!(app.map.follows());
+    for second in [10.0, 20.0] {
+        pass(&mut app, 10);
+        shown(&mut app, HIGH);
+        assert_eq!(moment(&app), Some(second));
+        let lat = target_lat(&app);
+        assert!(
+            (lat - (35.0 + 0.009 * second)).abs() < 1e-6,
+            "{lat} at {second}"
+        );
+    }
+    hit(&mut app, egui::Key::Space);
+    app.cursor.keep(midnight() + 3.0);
+    let off = place_of(&mut app, "Follow");
+    click_at(&mut app, off);
+    let go = place_of(&mut app, "Go to receiver");
+    click_at(&mut app, go);
+    assert!(
+        (target_lat(&app) - 35.027).abs() < 1e-6,
+        "{}",
+        target_lat(&app)
+    );
+}
+
+#[test]
+fn go_to_receiver_is_off_at_a_moment_without_a_position() {
+    let mut app = map_app();
+    live(&mut app, 200_000.0, 11);
+    open_files(&mut app, &[("old", &TEN)]);
+    app.view = View::Map;
+    slide(&mut app, 0.0);
+    let camera = app.map.camera;
+    hit(&mut app, egui::Key::F);
+    assert_eq!(app.map.camera, camera);
+    let go = place_of(&mut app, "Go to receiver");
+    frame_sized(&mut app, HIGH, vec![egui::Event::PointerMoved(go)]);
+    rest(&mut app);
+    let (text, _) = frame_sized(&mut app, HIGH, Vec::new());
+    assert!(
+        text.contains("No position of the receiver at this moment."),
+        "{text}"
+    );
+}
+
+/// The mark number `index` of the track of the file at `row`.
+fn mark_of(app: &App, row: usize, index: usize) -> egui::Pos2 {
+    let number = app.files.rows().nth(row).expect("a row").number();
+    app.map.marks_of(TrackOrigin::File(number))[index]
+}
+
+/// Lets time pass, so that the next click is no part of the one before.
+fn rest(app: &mut App) {
+    for _ in 0..60 {
+        frame_sized(app, HIGH, Vec::new());
+    }
+}
+
+// A click near a mark keeps the time of its point; a click beside all marks does not.
+#[test]
+fn a_click_near_a_mark_keeps_its_time() {
+    let mut app = map_app();
+    open_files(&mut app, &[("a", &TEN), ("b", &TEN)]);
+    app.view = View::Map;
+    shown(&mut app, HIGH);
+    let mark = mark_of(&app, 1, 3);
+    let apart = mark.distance(mark_of(&app, 1, 4));
+    assert!(apart > 12.0, "marks apart: {apart}");
+    click_at(&mut app, mark + egui::vec2(5.0, 0.0));
+    assert_eq!(moment(&app), Some(3.0));
+    rest(&mut app);
+    let other = mark_of(&app, 1, 6);
+    click_at(&mut app, other + egui::vec2(30.0, 0.0));
+    assert_eq!(moment(&app), Some(3.0));
+}
+
+// The pointer on a mark tells the name, the time and the type.
+#[test]
+fn the_pointer_on_a_mark_tells_its_track_time_and_type() {
+    let mut app = map_app();
+    open_files(&mut app, &[("a", &TEN)]);
+    app.view = View::Map;
+    shown(&mut app, HIGH);
+    let mark = mark_of(&app, 0, 3);
+    frame_sized(&mut app, HIGH, vec![egui::Event::PointerMoved(mark)]);
+    pass(&mut app, 30);
+    let (text, _) = frame_sized(&mut app, HIGH, Vec::new());
+    assert!(text.contains("2005-04-02 00:00:03.0 GPST"), "{text}");
+    assert!(text.contains("fix"), "{text}");
+}
+
+// A double click zooms as before and gives back the moment of before, whether the first
+// click kept another one or not.
+#[test]
+fn a_double_click_on_a_mark_zooms_and_keeps_the_moment() {
+    let mut app = map_app();
+    open_files(&mut app, &[("a", &TEN)]);
+    app.view = View::Map;
+    for before in [None, Some(8.0)] {
+        app.cursor.live();
+        if let Some(second) = before {
+            app.cursor.keep(midnight() + second);
+        }
+        shown(&mut app, HIGH);
+        rest(&mut app);
+        let mark = mark_of(&app, 0, 3);
+        let width = app.map.camera.expect("a camera").width_m;
+        frame_sized(&mut app, HIGH, vec![egui::Event::PointerMoved(mark)]);
+        for pressed in [true, false, true, false] {
+            frame_sized(&mut app, HIGH, vec![pointer_button(mark, pressed)]);
+        }
+        shown(&mut app, HIGH);
+        assert_eq!(moment(&app), before);
+        let zoomed = app.map.camera.expect("a camera").width_m;
+        assert!((zoomed - width / 2.0).abs() < 1e-6, "{width} {zoomed}");
+    }
+}
+
+// The oldest points leave after the marks were drawn: the click still finds the time of
+// the point of the mark.
+#[test]
+fn a_click_finds_the_right_time_when_old_points_have_left() {
+    let mut app = map_app();
+    app.entry_mut().model.connected = true;
+    let now = app.now();
+    let origin = TrackOrigin::Raw(app.receivers.selected().id());
+    let block = crate::track::BLOCK_POINTS;
+    for i in 0..3 * block {
+        // Each block stands at a place of its own, 20 m apart.
+        let lat = (35.0 + 0.00018 * (i / block) as f64).to_radians();
+        let place = Geodetic::from_raw([lat, 139.0_f64.to_radians(), 0.0]);
+        let ecef = geodetic_to_ecef(&place).into_array();
+        let time = Some(midnight() + i as f64);
+        let point = TrackPoint::new(time, ecef, SolutionKind::Single);
+        app.entry_mut().model.tracks.push(origin, point, now);
+    }
+    shown(&mut app, HIGH);
+    let mark = app.map.marks_of(origin)[1];
+    app.entry_mut().model.tracks.limit_to(2 * block);
+    click_at(&mut app, mark);
+    assert_eq!(moment(&app), Some(block as f64));
+}
