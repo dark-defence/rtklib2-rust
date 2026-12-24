@@ -196,3 +196,5 @@ fn options_that_the_engine_refuses_stop_the_run() {
     );
     assert_eq!(result, Err(Error::InvalidOptions));
 }
+
+mod combine;
