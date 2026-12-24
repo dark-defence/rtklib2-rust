@@ -445,8 +445,8 @@ fn a_double_click_gives_back_the_moment_of_before() {
     assert_eq!(after(cursor.at()), Some(1.0));
     assert!(!cursor.take_back(), "once");
     cursor.click(at(5.0));
-    // A later click beside all marks ends what can be
-    // taken back.
+    // The next click, beside all marks, ends what can
+    // be taken back.
     cursor.click(None);
     assert!(!cursor.take_back());
     assert_eq!(after(cursor.at()), Some(5.0));
