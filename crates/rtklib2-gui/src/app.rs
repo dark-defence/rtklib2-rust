@@ -702,14 +702,14 @@ impl App {
             View::Dashboard => {
                 dashboard::show(ui, &model.history, &mut self.reference, view_time, now);
             }
-            View::Device => device::show(ui, model.mon_ver.as_ref(), live.rf.as_ref(), ended, now),
+            View::Device => device::show(ui, model.mon_ver.as_ref(), live.rf.as_ref(), ended, false, now),
             View::Configuration => {
                 let connected = model.connected;
                 let button = config::show_for(ui, &mut model.config, connected, name.as_deref());
                 return (button, None);
             }
             View::Messages => {
-                messages::show(ui, &model.counts, model.stats.as_ref(), view_time, ended);
+                messages::show(ui, &model.counts, model.stats.as_ref(), view_time, ended, false);
             }
             View::Rtklib2 => {
                 let change = rtklib2::show(
@@ -717,7 +717,7 @@ impl App {
                     &model.spp,
                     &model.history,
                     switch,
-                    model.connected,
+                    Some(model.connected),
                     view_time,
                     now,
                 );

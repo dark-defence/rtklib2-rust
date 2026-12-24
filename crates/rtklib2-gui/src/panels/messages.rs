@@ -12,17 +12,26 @@ use crate::session::StreamStats;
 /// Said after a disconnect: the table does not move any more.
 const DISCONNECTED_TEXT: &str = "Disconnected: the values stop at the disconnect";
 
+/// Said of a recording: the table is that of its end.
+const RECORDING_TEXT: &str = "Recording: the values are those at its end";
+
 /// Draws the reader counters and the table of messages. The table is seen at
 /// `view_time`: the time of the disconnect after a disconnect (`ended`), when every cell
-/// is grey, else the current time.
+/// is grey, else the current time. A `recording` is seen at its end, and nothing of it
+/// is grey for its age.
 pub(crate) fn show(
     ui: &mut egui::Ui,
     counts: &MessageCounts,
     stats: Option<&StreamStats>,
     view_time: Instant,
     ended: bool,
+    recording: bool,
 ) {
     ui.heading("Messages");
+    let ended = ended && !recording;
+    if recording {
+        ui.label(RECORDING_TEXT);
+    }
     if ended {
         ui.colored_label(STALE_COLOR, DISCONNECTED_TEXT);
     }
