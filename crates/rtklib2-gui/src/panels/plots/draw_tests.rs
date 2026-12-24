@@ -154,7 +154,7 @@ fn each_shown_file_has_a_line_in_each_of_the_three_plots() {
             assert!(frame.text.contains(label), "{label}: {}", frame.text);
         }
         assert!(frame.text.contains("GPST"));
-        assert!(!frame.text.contains(BUTTON_TEXT));
+        assert!(!frame.text.contains(OPEN_TEXT));
     }
 }
 
@@ -167,7 +167,7 @@ fn a_hidden_file_has_no_line() {
     // Both hidden.
     let (view, frame) = drawn(&[], true, SCREEN);
     assert!(frame.text.contains("Show a file to see its plots."));
-    assert!(!frame.text.contains(BUTTON_TEXT));
+    assert!(!frame.text.contains(OPEN_TEXT));
     assert!(view.kept.is_none());
 }
 
@@ -190,7 +190,7 @@ fn with_no_open_file_the_view_has_a_button() {
     let first = frame(&ctx, &mut view, &[], false, SCREEN, Vec::new());
     let mut all = Vec::new();
     first.shapes.iter().for_each(|c| texts(&c.shape, &mut all));
-    let button = all.iter().find(|(text, _)| text == BUTTON_TEXT);
+    let button = all.iter().find(|(text, _)| text == OPEN_TEXT);
     let pos = button.expect("the button").1.center();
     let click = |pressed| egui::Event::PointerButton {
         pos,

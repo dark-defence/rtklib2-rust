@@ -47,6 +47,9 @@ pub(crate) const NO_POSITION_MARK: &[u8] = b"Q=0, Time mark is not valid";
 /// The blanks and line end bytes that may follow [`NO_POSITION_MARK`].
 const MARK_BLANKS_MAX: usize = 8;
 
+/// The text for a file that holds no point.
+pub(crate) const NO_LINES_TEXT: &str = "No solution lines.";
+
 /// The name of a row for a path that has none.
 const NO_NAME: &str = "(no name)";
 
@@ -519,7 +522,7 @@ pub(crate) fn read(
         return Err(match bad.first.first() {
             Some(_) if marks.get() == bad.count => message(MARKS_ONLY_TEXT),
             Some(line) => message(format!("Not a solution file. Line {line}: {}", bad.reason)),
-            None => message("No solution lines."),
+            None => message(NO_LINES_TEXT),
         });
     };
     let spread_m = match &places {

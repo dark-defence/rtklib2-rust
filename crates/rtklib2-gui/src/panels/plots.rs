@@ -9,7 +9,7 @@ use egui_plot::{GridInput, GridMark, Line, MarkerShape, Plot, PlotBounds, PlotPo
 use egui_plot::{PlotUi, Points};
 use rtklib2_core::time::Time;
 
-use crate::layers::Mark;
+use crate::layers::{Mark, OPEN_TEXT};
 use crate::open::OpenFile;
 use crate::series::columns;
 
@@ -24,7 +24,6 @@ const AXES: [&str; 3] = ["East (m)", "North (m)", "Up (m)"];
 const EMPTY_TEXT: &str = "Open a solution file to see its plots.";
 const HIDDEN_TEXT: &str = "Show a file to see its plots.";
 const MEAN_TEXT: &str = "Relative to the mean of each file.";
-const BUTTON_TEXT: &str = "Open files...";
 
 /// The least height of the area of one plot, in points; a lower view scrolls.
 const PLOT_HEIGHT_MIN: f32 = 90.0;
@@ -202,7 +201,7 @@ impl PlotsView {
                 return false;
             }
             ui.label(EMPTY_TEXT);
-            return ui.button(BUTTON_TEXT).clicked();
+            return ui.button(OPEN_TEXT).clicked();
         };
         // The range stays on the same moments when another file starts the axis.
         if let (Some(before), Some(range)) = (self.origin, &mut self.range) {
