@@ -193,7 +193,7 @@ fn a_hand_edit_stays_when_the_receiver_holds_what_the_switch_sets() {
 
 #[test]
 fn corrections_that_the_user_turned_off_stay_off_after_the_switch_back() {
-    // The receiver sends the corrections; the user turns them off and tries the base.
+    // The receiver sends corrections; the user turns them off and tries the base.
     let mut receiver = ram(0, 2, false);
     receiver.extend(CORRECTIONS.map(|key| value(&key, 1)));
     let (mut model, _) = read(&receiver);
