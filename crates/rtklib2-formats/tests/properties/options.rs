@@ -3,6 +3,10 @@
 
 use super::runner::check;
 use proptest::prelude::*;
+use rtklib2_core::rtk::{
+    AmbiguityMode, BaselineConstraint, GlonassAmbiguity, RtkIonosphere, RtkMode, RtkOptions,
+    RtkTroposphere,
+};
 use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::spp::{SnrMask, SppOptions};
 use rtklib2_formats::options::{OptionSet, OptionValue, read_options};
@@ -151,6 +155,10 @@ impl Draw {
         self.word() & 1 == 1
     }
 
+    fn pick<T: Copy>(&mut self, items: &[T]) -> T {
+        items[self.word() as usize % items.len()]
+    }
+
     /// Any finite number.
     fn number(&mut self) -> f64 {
         let number = f64::from_bits(self.word());
@@ -161,6 +169,11 @@ impl Draw {
     fn angle(&mut self) -> f64 {
         const SCALE: f64 = 8.0 / u64::MAX as f64;
         self.word() as f64 * SCALE - 4.0
+    }
+
+    /// A count that an option file holds.
+    fn count(&mut self) -> u32 {
+        self.word() as u32 >> 1
     }
 
     /// Systems in the order of a list of the set.
@@ -200,6 +213,77 @@ impl Draw {
     }
 }
 
+fn rtk_options(draw: &mut Draw) -> RtkOptions {
+    let mut options = RtkOptions::default();
+    options.mode = draw.pick(&[RtkMode::Kinematic, RtkMode::Static, RtkMode::StaticStart]);
+    options.frequencies = draw.pick(&[1, 2, 3, 4]);
+    options.systems = draw.systems();
+    options.elevation_mask = draw.angle();
+    options.dynamics = draw.flag();
+    options.ionosphere = draw.pick(&[
+        RtkIonosphere::Off,
+        RtkIonosphere::IonoFree,
+        RtkIonosphere::Estimate,
+    ]);
+    options.troposphere = draw.pick(&[
+        RtkTroposphere::Model,
+        RtkTroposphere::Estimate,
+        RtkTroposphere::EstimateGradient,
+    ]);
+    options.raim = draw.flag();
+    options.max_outage = draw.count();
+    options.min_lock = draw.word() as i32;
+    options.max_age = draw.number();
+    options.slip_threshold_gf = Some(draw.number());
+    options.slip_threshold_doppler = Some(draw.number().abs()).filter(|&v| v > 0.0);
+    options.max_innovation_phase = draw.number();
+    options.max_innovation_code = draw.number();
+    options.iterations = draw.count();
+    options.output_single = draw.flag();
+    options.interpolate_base = draw.flag();
+    let length = draw.number().abs();
+    let line = BaselineConstraint::new(length, draw.number());
+    options.baseline = (draw.flag() && length > 0.0).then_some(line);
+    options.error_ratio = [(); 4].map(|()| draw.number());
+    options.phase_error = draw.number();
+    options.phase_error_elevation = draw.number();
+    options.phase_error_baseline = draw.number();
+    options.snr_max = draw.number();
+    options.snr_error = draw.number();
+    options.snr_mask = draw.mask();
+    options.snr_mask_rover = draw.flag();
+    options.snr_mask_base = draw.flag();
+    (options.excluded_satellites, options.included_satellites) = draw.satellites();
+    options.receiver_error = draw.number();
+    options.clock_stability = draw.number();
+    options.bias_std = draw.number();
+    options.ionosphere_std = draw.number();
+    options.troposphere_std = draw.number();
+    options.bias_noise = draw.number();
+    options.ionosphere_noise = draw.number();
+    options.troposphere_noise = draw.number();
+    options.acceleration_noise_horizontal = draw.number();
+    options.acceleration_noise_vertical = draw.number();
+    options.position_variance_limit = draw.number();
+    let ambiguity = &mut options.ambiguity;
+    ambiguity.mode = draw.pick(&[
+        AmbiguityMode::Off,
+        AmbiguityMode::Continuous,
+        AmbiguityMode::Instantaneous,
+    ]);
+    ambiguity.glonass = draw.pick(&[GlonassAmbiguity::Off, GlonassAmbiguity::On]);
+    ambiguity.beidou = draw.flag();
+    ambiguity.filter_new_satellites = draw.flag();
+    ambiguity.ratio_threshold = draw.number();
+    ambiguity.ratio_threshold_min = draw.number();
+    ambiguity.ratio_threshold_max = draw.number();
+    ambiguity.elevation_mask = draw.angle();
+    ambiguity.min_fixed_satellites = draw.count();
+    ambiguity.min_drop_pairs = draw.count();
+    ambiguity.min_fixed_epochs = draw.count();
+    options
+}
+
 fn spp_options(draw: &mut Draw) -> SppOptions {
     let mut options = SppOptions::default();
     options.elevation_mask = draw.angle();
@@ -230,6 +314,26 @@ fn read_again(set: &OptionSet) -> OptionSet {
 /// at most.
 fn near(read: f64, angle: f64) -> bool {
     read.to_bits().abs_diff(angle.to_bits()) <= 1
+}
+
+#[test]
+fn engine_options_come_back_from_a_written_set() {
+    let strategy = prop::collection::vec(any::<u64>(), WORDS);
+    check(256, 0x0f19, strategy, |words| {
+        let mut draw = Draw(words.into_iter());
+        let options = rtk_options(&mut draw);
+        let mut set = OptionSet::default();
+        set.set_rtk_options(&options);
+        let (mut read, unsupported) = read_again(&set).rtk_options();
+        prop_assert_eq!(unsupported, vec![]);
+        prop_assert!(near(read.elevation_mask, options.elevation_mask));
+        read.elevation_mask = options.elevation_mask;
+        let mask = options.ambiguity.elevation_mask;
+        prop_assert!(near(read.ambiguity.elevation_mask, mask));
+        read.ambiguity.elevation_mask = mask;
+        prop_assert_eq!(read, options);
+        Ok(())
+    });
 }
 
 #[test]
