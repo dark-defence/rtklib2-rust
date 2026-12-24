@@ -177,7 +177,7 @@ impl TimeBar {
             ui.add_sized(size, egui::Label::new(text).selectable(false))
                 .on_hover_text(full_text(shown));
             if bar.live {
-                let live = egui::Button::selectable(cursor.at().is_none(), "Live");
+                let live = egui::Button::new("Live").selected(cursor.at().is_none());
                 if ui
                     .add(live)
                     .on_hover_text("Shows the newest data.")
