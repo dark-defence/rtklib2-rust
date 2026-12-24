@@ -87,6 +87,11 @@ pub struct PosOptions {
     /// A separator that holds a digit, a sign, a point, `/`, `:`, a letter or a line end
     /// can give a file that no reader can read back. The writer does not check this.
     pub separator: String,
+    /// Velocity columns after the ratio (option `out-outvel`): north, east, up, or x, y,
+    /// z with [`PosForm::Ecef`], and their six deviations. A solution without a velocity
+    /// prints nine zeros. With [`PosForm::Baseline`] no velocity columns or names are
+    /// written.
+    pub velocity: bool,
     /// The base station (ECEF, m; options `-r` and `-l` of `rnx2rtkp`): the header line
     /// `ref pos` and the origin of [`PosForm::Baseline`]. The line is written when a
     /// base is set, also without a header. RTKLIB writes it for DGPS, kinematic, static,
@@ -107,6 +112,7 @@ impl Default for PosOptions {
             time_form: PosTimeForm::default(),
             time_decimals: DEFAULT_TIME_DECIMALS,
             separator: String::new(),
+            velocity: false,
             base: None,
             option_lines: Vec::new(),
         }
