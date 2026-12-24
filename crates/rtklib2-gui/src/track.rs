@@ -424,7 +424,6 @@ impl Track {
         let points = Arc::make_mut(&mut self.points);
         while points.len() > limit && points.blocks().len() > 1 {
             self.dropped += points.drop_oldest_block() as u64;
-            self.revision += 1;
         }
     }
 
@@ -519,7 +518,10 @@ impl TrackStore {
     pub(crate) fn limit_to(&mut self, limit: usize) {
         self.limit = limit;
         for track in &mut self.tracks {
+            let dropped = track.dropped;
             track.keep(limit);
+            // Points that left without a new one change the track too.
+            track.revision += u64::from(track.dropped != dropped);
         }
     }
 
