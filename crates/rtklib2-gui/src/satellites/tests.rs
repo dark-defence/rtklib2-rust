@@ -3,7 +3,7 @@
 //! to find the check.
 
 use std::collections::{BTreeMap, HashMap};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use rtklib2_core::ephemeris::Navigation;
@@ -27,7 +27,7 @@ const TRACE_SYSTEMS: [(u32, u8); 5] = [
 ];
 
 pub(crate) fn testdata(path: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../testdata")
         .join(path)
 }
@@ -350,4 +350,145 @@ fn a11_without_a_record_a_place_needs_the_receiver_and_the_angles() {
         None,
         "A11"
     );
+}
+
+/// The satellites whose list of a path is long enough to reach the stored place at
+/// 00:57:30, after each was checked there. The path is made 3,000 s before or after it.
+fn paths_that_reach(from_s: f64, pick: fn(&Path) -> Option<[f64; 3]>, id: &str) -> usize {
+    let mut satellites = loaded();
+    let epoch = at_clock(0, 57, 30.0);
+    let places = traced("00:57:30");
+    assert_eq!(places.len(), 55, "{id} count");
+    let mut reached = 0;
+    let mut worst: f64 = 0.0;
+    for (&key, stored) in &places {
+        let time = sent_at(epoch, stored) + from_s;
+        if let Some(place) = pick(satellites.path(&entry(key, None), time)) {
+            let off = distance(place, stored.rs);
+            worst = worst.max(off);
+            assert!(off < 1.0, "{id} {} {off}", satellite_of(key));
+            reached += 1;
+        }
+    }
+    println!("{id} worst {worst:.4} m");
+    reached
+}
+
+#[test]
+fn a5_the_paths_pass_the_stored_places() {
+    let ahead = paths_that_reach(-3_000.0, |path| path.ahead.get(24).copied(), "A5 ahead");
+    assert_eq!(ahead, 49, "A5 ahead");
+    let past = paths_that_reach(3_000.0, |path| path.past.get(25).copied(), "A5 past");
+    assert_eq!(past, 52, "A5 past");
+}
+
+/// The points behind and ahead of the path of `key` at `time`, with a store that holds
+/// only the record of the satellite with this time of ephemeris.
+fn lengths_with_one_record(key: SatelliteKey, toe: Time, time: Time) -> (usize, usize) {
+    let all = day_records();
+    let satellite = satellite_of(key);
+    let kepler = all
+        .ephemerides()
+        .iter()
+        .find(|r| r.satellite == satellite && r.toe == toe);
+    let mut one = Navigation::new(kepler.cloned().into_iter().collect(), None);
+    let glonass = all
+        .glonass_ephemerides()
+        .iter()
+        .find(|r| r.satellite == satellite && r.toe == toe);
+    if let Some(record) = glonass {
+        one.insert_glonass(record.clone());
+    }
+    let mut satellites = Satellites::new();
+    satellites.on_records(one);
+    let path = satellites.path(&entry(key, None), time);
+    (path.past.len(), path.ahead.len())
+}
+
+// A GLONASS record holds 1,800 s on both sides of its time of ephemeris, 00:15 UTC; a
+// Galileo record only after its time of ephemeris.
+#[test]
+fn a6_a_path_ends_where_the_record_ends() {
+    let r15 = key(GNSS_GLONASS, 15);
+    let toe = at_clock(0, 15, 18.0);
+    let start = at_clock(0, 20, 0.0);
+    assert_eq!(lengths_with_one_record(r15, toe, start), (18, 12), "A6 R15");
+    let e23 = key(GNSS_GALILEO, 23);
+    let toe = at_clock(0, 0, 0.0);
+    let start = at_clock(0, 5, 0.0);
+    assert_eq!(lengths_with_one_record(e23, toe, start), (3, 30), "A6 E23");
+    let mut empty = Satellites::new();
+    let path = empty.path(&entry(e23, None), start);
+    assert_eq!(*path, Path::default(), "A6 no record");
+}
+
+#[test]
+fn a9_old_records_go_and_the_places_stay() {
+    let g13 = satellite_of(key(GNSS_GPS, 13));
+    let now = at_clock(12, 0, 0.0);
+    let ages = [RECORD_AGE_MAX_S + 1.0, RECORD_AGE_MAX_S - 1.0];
+    let base = day_records()
+        .ephemerides()
+        .iter()
+        .find(|r| r.satellite == g13)
+        .cloned()
+        .expect("A9 record");
+    let mut records = day_records();
+    for age in ages {
+        let mut record = base.clone();
+        record.toe = now - age;
+        records.insert(record);
+    }
+    let mut all = Satellites::new();
+    all.on_records(records.clone());
+    let mut kept = Satellites::new();
+    kept.on_time(now, Instant::now());
+    kept.on_records(records);
+    let holds = |satellites: &Satellites, age: f64| {
+        let toe = now - age;
+        let records = satellites.records.ephemerides();
+        records.iter().any(|r| r.satellite == g13 && r.toe == toe)
+    };
+    let held = |satellites| ages.map(|age| holds(satellites, age));
+    assert_eq!(held(&all), [true, true], "A9 before the first time");
+    assert_eq!(held(&kept), [false, true], "A9 after it");
+    let records = &kept.records;
+    assert!(
+        records.glonass_ephemerides().len() < all.records.glonass_ephemerides().len(),
+        "A9 GLONASS records go too"
+    );
+    let mut compared = 0;
+    for key in traced("00:07:30").into_keys() {
+        let entry = entry(key, None);
+        let place = all.place(&entry, None, Some(now));
+        assert_eq!(kept.place(&entry, None, Some(now)), place, "A9 place");
+        assert_eq!(kept.path(&entry, now), all.path(&entry, now), "A9 path");
+        compared += usize::from(place.is_some());
+    }
+    assert!(compared > 20, "A9 {compared}");
+}
+
+// A kept path is the same value in the same minute; a path that is made again starts at
+// the newer time.
+#[test]
+fn a12_a_path_is_made_again_for_a_new_store_and_a_new_minute() {
+    let mut satellites = loaded();
+    let e23 = entry(key(GNSS_GALILEO, 23), None);
+    let time = at_clock(0, 30, 0.0);
+    let first = satellites.path(&e23, time).clone();
+    let same_minute = time + 10.0;
+    assert_eq!(*satellites.path(&e23, same_minute), first, "A12 kept");
+    satellites.on_records(Navigation::new(Vec::new(), None));
+    assert_ne!(*satellites.path(&e23, same_minute), first, "A12 new store");
+    let next_minute = satellites.path(&e23, time + 60.0).clone();
+    assert_ne!(next_minute, first, "A12 next minute");
+    let g13 = entry(key(GNSS_GPS, 13), None);
+    let other = satellites.path(&g13, time + 60.0).clone();
+    let place = satellites.place(&g13, None, Some(time + 60.0));
+    assert_eq!(
+        other.past.first().copied(),
+        place.map(|p| p.ecef),
+        "A12 own"
+    );
+    assert_ne!(other, next_minute, "A12 other satellite");
 }

@@ -7,6 +7,7 @@
 //! Privacy rule. The satellites and their angles give away roughly where the receiver
 //! is: nothing here prints or logs them.
 
+use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use rtklib2_core::coord::{EcefPosition, EnuVector, ecef_to_geodetic, enu_to_ecef};
@@ -58,6 +59,12 @@ const CLOCK_LIMIT: Duration = Duration::from_secs(5);
 /// Records that are older than this before the time of the receiver go (s): the longest
 /// time for which a record holds is 6 hours, and a path reaches one hour back, with room.
 const RECORD_AGE_MAX_S: f64 = 8.0 * 3600.0;
+
+/// The time between two points of a path (s).
+const PATH_STEP_S: f64 = 120.0;
+
+/// The steps of a path in each direction: one hour.
+const PATH_STEPS: u32 = 30;
 
 /// The id of one satellite as UBX-NAV-SAT gives it: a satellite that the library does
 /// not number has a key too.
@@ -162,12 +169,34 @@ fn place_by_angles(entry: &Entry, receiver: [f64; 3]) -> Option<Place> {
     })
 }
 
+/// Where a satellite was and where it goes, in ECEF (m), by broadcast records. Each list
+/// ends at the first step for which no record holds.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Path {
+    /// The place at the time and then each [`PATH_STEP_S`] before it.
+    pub(crate) past: Vec<[f64; 3]>,
+    /// The places each [`PATH_STEP_S`] after the time.
+    pub(crate) ahead: Vec<[f64; 3]>,
+}
+
+/// A path that was made, with what it was made for.
+struct KeptPath {
+    /// The week and the minute of the week of the time.
+    minute: (i32, u32),
+    /// The number of the store of records.
+    store: u64,
+    path: Path,
+}
+
 /// What the window holds about the satellites of one receiver: the time of the receiver
 /// and the broadcast records.
 pub(crate) struct Satellites {
     /// The last time of the receiver, and when it arrived.
     clock: Option<(Time, Instant)>,
     records: Navigation,
+    /// The number of the store: each change of the records has a new one.
+    store: u64,
+    paths: HashMap<SatelliteKey, KeptPath>,
 }
 
 impl Satellites {
@@ -175,6 +204,8 @@ impl Satellites {
         Satellites {
             clock: None,
             records: Navigation::new(Vec::new(), None),
+            store: 0,
+            paths: HashMap::new(),
         }
     }
 
@@ -187,6 +218,7 @@ impl Satellites {
     /// before the last time of the receiver go; before the first time nothing goes.
     pub(crate) fn on_records(&mut self, records: Navigation) {
         self.records.merge(records);
+        self.store += 1;
         let Some((time, _)) = self.clock else {
             return;
         };
@@ -226,6 +258,34 @@ impl Satellites {
                 from: PlaceFrom::Orbit,
             }),
             None => place_by_angles(entry, receiver?),
+        }
+    }
+
+    /// The path of the satellite of `entry` around `time`. A path is kept, and made again
+    /// in another minute of the time and for changed records.
+    pub(crate) fn path(&mut self, entry: &Entry, time: Time) -> &Path {
+        let (week, tow) = time.to_gps_week();
+        let minute = (week, (tow / 60.0) as u32);
+        let store = self.store;
+        let kept = self.paths.get(&entry.key);
+        if kept.is_none_or(|kept| kept.minute != minute || kept.store != store) {
+            let path = self.new_path(entry.satellite, time);
+            let kept = KeptPath {
+                minute,
+                store,
+                path,
+            };
+            self.paths.insert(entry.key, kept);
+        }
+        &self.paths[&entry.key].path
+    }
+
+    fn new_path(&self, satellite: Option<Satellite>, time: Time) -> Path {
+        let at = |step: u32| self.orbit(satellite, time + f64::from(step) * PATH_STEP_S);
+        let before = |step: u32| self.orbit(satellite, time - f64::from(step) * PATH_STEP_S);
+        Path {
+            past: (0..=PATH_STEPS).map_while(before).collect(),
+            ahead: (1..=PATH_STEPS).map_while(at).collect(),
         }
     }
 
