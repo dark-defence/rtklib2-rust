@@ -38,6 +38,21 @@ fn a_velocity_line_has_four_and_five_decimals() {
 }
 
 #[test]
+fn a_clock_line_prints_zero_for_a_system_without_an_offset() {
+    let mut text = String::new();
+    let offsets = clock_offsets(|system| match system {
+        System::Glonass => Some(-2.25e-9),
+        System::Qzss => Some(3.5e-9),
+        _ => None,
+    });
+    clock_line(&mut text, STAMP, 1.5e-9, offsets);
+    assert_eq!(
+        text,
+        "$CLK,2442,172800.000,5,1,1.500,-2.250,0.000,0.000,0.000,3.500\n"
+    );
+}
+
+#[test]
 fn a_value_that_is_not_finite_is_printed() {
     let mut text = String::new();
     let float = [f64::NAN, f64::INFINITY, f64::NEG_INFINITY];

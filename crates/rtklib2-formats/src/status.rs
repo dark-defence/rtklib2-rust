@@ -7,6 +7,9 @@
 //!
 //! # Known differences from RTKLIB-EX
 //!
+//! - KD-ST2: the clock line of a system with no used satellite. RTKLIB-EX can print a
+//!   number that is left from an early step of the single point computation. The writer
+//!   prints 0.000.
 //! - KD-ST3: RTKLIB-EX puts the text of one epoch into a buffer of 32769 bytes without a
 //!   check, so a longer text writes past its end. The writer has no limit.
 //! - KD-ST4: RTKLIB-EX does not look at the result of a write, so a full disk leaves a cut
@@ -17,9 +20,22 @@ use std::io::Write;
 
 use rtklib2_core::coord::{EcefVector, Geodetic, ecef_to_enu, ecef_to_geodetic};
 use rtklib2_core::rtk::{Rtk, RtkStates};
+use rtklib2_core::sat::System;
 use rtklib2_core::spp::Solution;
 
 use crate::Error;
+
+/// Nanoseconds in one second.
+const NANOSECONDS_PER_SECOND: f64 = 1e9;
+
+/// The systems whose clock offset the clock line holds, in the order of its fields.
+const CLOCK_SYSTEMS: [System; 5] = [
+    System::Glonass,
+    System::Galileo,
+    System::BeiDou,
+    System::Navic,
+    System::Qzss,
+];
 
 /// Writes the lines of a solution status file.
 pub struct StatusWriter<W: Write> {
@@ -87,6 +103,14 @@ impl<W: Write> StatusWriter<W> {
             [turned(velocity), [0.0; 3], [0.0; 3], [0.0; 3]]
         };
         velocity_line(&mut self.text, stamp, motion);
+        let offsets = clock_offsets(|system| {
+            let entry = solution
+                .time_offsets
+                .iter()
+                .find(|entry| entry.system == system);
+            entry.map(|entry| entry.offset)
+        });
+        clock_line(&mut self.text, stamp, solution.clock_bias, offsets);
         self.output.write_all(self.text.as_bytes())?;
         Ok(())
     }
@@ -130,6 +154,24 @@ fn velocity_line(text: &mut String, stamp: Stamp, motion: [[f64; 3]; 4]) {
         text,
         "$VELACC,{week},{tow:.3},{status},{ve:.4},{vn:.4},{vu:.4},{ae:.5},{an:.5},{au:.5},\
          {fe:.4},{f_n:.4},{fu:.4},{ge:.5},{gn:.5},{gu:.5}"
+    );
+}
+
+/// The clock offset (s) of each system of [`CLOCK_SYSTEMS`]. A system without a used
+/// satellite has no offset in the solution and prints 0 (KD-ST2).
+fn clock_offsets(offset_of: impl Fn(System) -> Option<f64>) -> [f64; 5] {
+    CLOCK_SYSTEMS.map(|system| offset_of(system).unwrap_or(0.0))
+}
+
+/// The line `$CLK`: the constant 1 (the receiver), the receiver clock bias and the offsets
+/// of [`CLOCK_SYSTEMS`] (ns).
+fn clock_line(text: &mut String, stamp: Stamp, bias: f64, offsets: [f64; 5]) {
+    let Stamp { week, tow, status } = stamp;
+    let bias = bias * NANOSECONDS_PER_SECOND;
+    let [r, e, c, i, j] = offsets.map(|offset| offset * NANOSECONDS_PER_SECOND);
+    let _ = writeln!(
+        text,
+        "$CLK,{week},{tow:.3},{status},1,{bias:.3},{r:.3},{e:.3},{c:.3},{i:.3},{j:.3}"
     );
 }
 

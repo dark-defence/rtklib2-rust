@@ -31,7 +31,7 @@ row is complete on its own. Unless a row says so, it makes no claim that the cas
 happens in real data. A row says when a stored run of the tests reaches the case.
 
 Areas of this page, in order: Time and coordinates (1); Navigation data (2); RTK (18);
-Solution and text formats (16); Option files (6); RINEX (8); RTCM 3 (17); UBX (11);
+Solution and text formats (17); Option files (6); RINEX (8); RTCM 3 (17); UBX (11);
 Converter (5); Streams and stream server (9); NTRIP (5); Programs (6).
 
 ## Time and coordinates
@@ -587,6 +587,22 @@ Converter (5); Streams and stream server (9); NTRIP (5); Programs (6).
   characters with 20 decimals). A stored run of the tests shows the cut. The C reader
   looks for the whole separator, so it takes the next field as time of week; this and
   the write past the buffer are read from the C source. Not seen in real data.
+
+### KD-ST2
+
+- Kind: a value computed from the wrong input.
+- Defined in: `rtklib2_formats::status` (file `crates/rtklib2-formats/src/status.rs`).
+- C place: `src/pntpos.c`: function `rescode`, lines 311-329 and 361-367, and function
+  `estpos`, lines 413 and 443-449; `src/rtkpos.c`: function `rtkoutstat`, line 267.
+- C does: The clock line of the status file can show a number for a system that has no
+  used satellite. The tests of signal strength, ionosphere and frequency act from the
+  second iteration on, and the elevation mask has no effect at the first iteration without
+  a start position, so an early iteration can set the offset of a system that the later
+  ones do not use.
+- rtklib2 does: Prints 0.000 for such a system.
+- Effect: Only a system whose satellites are all left out after the first iteration,
+  mostly in the first epoch. Read from the C source, not measured. No stored status file
+  shows a difference.
 
 ### KD-ST3
 
