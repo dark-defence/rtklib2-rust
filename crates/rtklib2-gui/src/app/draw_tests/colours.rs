@@ -4,7 +4,9 @@
 use eframe::egui::{Color32, Pos2, Rect, Shape};
 
 use super::*;
+use crate::app::kml_tests::shapes_in;
 use crate::layers::kind_name;
+use crate::panels::config::tests::contrast;
 use crate::panels::{STALE_COLOR, kind_color};
 
 /// The radius of the mark of a point and of the newest point (points).
@@ -77,27 +79,9 @@ fn by_type(app: &mut App) {
 /// The shapes of one frame in a window of `size` points, after some frames that settle
 /// the row of the buttons.
 fn shapes_at(app: &mut App, size: egui::Vec2) -> Vec<Shape> {
-    fn walk(shape: Shape, out: &mut Vec<Shape>) {
-        match shape {
-            Shape::Vec(shapes) => shapes.into_iter().for_each(|one| walk(one, out)),
-            shape => out.push(shape),
-        }
-    }
-    let mut all = Vec::new();
-    for _ in 0..3 {
-        let ctx = app.ctx.clone();
-        let input = egui::RawInput {
-            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
-            ..egui::RawInput::default()
-        };
-        let mut output = ctx.run_ui(input, |ui| app.draw(ui));
-        output.textures_delta.clear();
-        all.clear();
-        for clipped in output.shapes {
-            walk(clipped.shape, &mut all);
-        }
-    }
-    all
+    shapes_in(app, size);
+    shapes_in(app, size);
+    shapes_in(app, size)
 }
 
 /// The colours of the round marks of this radius in the map.
@@ -291,23 +275,6 @@ fn the_colours_follow_the_look_of_the_ground_and_not_only_the_theme() {
         let (ink, plate) = (visuals.text_color(), visuals.panel_fill);
         assert!(contrast(ink, plate) >= 4.5, "{}", contrast(ink, plate));
     }
-}
-
-/// The contrast of two opaque colours (WCAG 2.1, definition of contrast ratio).
-fn contrast(a: Color32, b: Color32) -> f64 {
-    let luminance = |c: Color32| {
-        let linear = |v: u8| {
-            let v = f64::from(v) / 255.0;
-            if v <= 0.04045 {
-                v / 12.92
-            } else {
-                ((v + 0.055) / 1.055).powf(2.4)
-            }
-        };
-        0.2126 * linear(c.r()) + 0.7152 * linear(c.g()) + 0.0722 * linear(c.b())
-    };
-    let (a, b) = (luminance(a) + 0.05, luminance(b) + 0.05);
-    a.max(b) / a.min(b)
 }
 
 /// Writes a made-up solution file with a line at each of `points`, with the quality

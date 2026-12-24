@@ -15,7 +15,7 @@ mod search;
 mod switch;
 
 #[cfg(all(test, debug_assertions))]
-mod tests;
+pub(crate) mod tests;
 
 /// The buttons whose action needs tags and builds requests.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

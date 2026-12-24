@@ -644,7 +644,7 @@ fn a_two_receiver_dialog_names_the_receiver() {
 
 /// The contrast of two colours, WCAG 2.1, "contrast ratio": (L1 + 0.05) / (L2 + 0.05)
 /// with the relative luminance L of the same document, L1 the lighter one.
-fn contrast(one: egui::Color32, other: egui::Color32) -> f32 {
+pub(crate) fn contrast(one: egui::Color32, other: egui::Color32) -> f32 {
     let luminance = |color: egui::Color32| {
         let linear = |value: u8| {
             let value = f32::from(value) / 255.0;
