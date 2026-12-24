@@ -1265,8 +1265,8 @@ fn the_baseline_length_is_the_norm_of_the_baseline_vector() {
     );
 }
 
-/// A reset after a slip sets the channel bias of an SBAS satellite to 0 and keeps that of a
-/// GLONASS satellite; without a slip both stay.
+/// A reset after a slip sets the channel bias of an SBAS satellite to 0 and keeps that
+/// of a GLONASS satellite; without a slip both stay.
 #[test]
 fn a_slip_clears_the_channel_bias_of_sbas_and_keeps_that_of_glonass() {
     let sbas = Satellite::new(System::Sbas, 129).unwrap();
@@ -1340,7 +1340,8 @@ fn the_glonass_bias_starts_grows_and_takes_the_fixed_value() {
     }
 }
 
-/// Without the mode auto calibration, and without GLONASS in the systems, there is no state.
+/// Without the mode auto calibration, and without GLONASS in the systems, there is no
+/// state.
 #[test]
 fn the_glonass_bias_needs_auto_calibration_and_glonass() {
     use GlonassAmbiguity::{AutoCalibration, FixAndHold, Off, On};

@@ -1540,10 +1540,10 @@ fn csv_numbers<T: std::str::FromStr, const N: usize>(fields: &[&str], first: usi
         .unwrap_or_else(|_| panic!("{N} values expected in {fields:?}"))
 }
 
-/// Parses a status file. A line `$POS` starts an epoch, and `$VELACC` and `$CLK` follow it; the
-/// lines `$ION`, `$TROP`, `$HWBIAS` and `$SAT` follow. Every line of an epoch has the week, the time of
-/// week and the status of its `$POS`. Panics on any other line, a missing line or a wrong
-/// number of fields.
+/// Parses a status file. A line `$POS` starts an epoch, and `$VELACC` and `$CLK` follow it;
+/// the lines `$ION`, `$TROP`, `$HWBIAS` and `$SAT` follow. Every line of an epoch has the
+/// week, the time of week and the status of its `$POS`. Panics on any other line, a missing
+/// line or a wrong number of fields.
 pub fn parse_stat(text: &str) -> Vec<StatEpoch> {
     struct Partial {
         epoch: StatEpoch,

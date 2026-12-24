@@ -399,8 +399,9 @@ const TRACE_BOUNDS: TraceBounds = TraceBounds {
 
 /// The bounds of the run `multi_ar_auto`, which the known difference KD-RK20 of
 /// `rtklib2_core::rtk` reaches: its values are not those of C on any target. Largest
-/// differences from C, debug and release on macOS ARM64: a float value 0.001 cycles above half
-/// a print step, a variance 0.000053 of its value, a squared norm or ratio 0.0005 of its value.
+/// differences from C, debug and release on macOS ARM64: a float value 0.001 cycles above
+/// half a print step, a variance 0.000053 of its value, a squared norm or ratio 0.0005 of
+/// its value.
 const AUTO_TRACE_BOUNDS: TraceBounds = TraceBounds {
     float: 2e-3,
     variance: 1e-4,

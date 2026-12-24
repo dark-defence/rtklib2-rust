@@ -10,8 +10,8 @@
 //!
 //! The baseline length constraint is a row and a group of its own after the double
 //! differences: see [`double_differences`]. Not implemented here: the antenna correction (it
-//! is 0 without antenna data) and the earth tide. The satellites excluded by the options are dropped by the caller before the
-//! records come here.
+//! is 0 without antenna data) and the earth tide. The satellites excluded by the options are
+//! dropped by the caller before the records come here.
 //!
 //! # Look angles
 //!

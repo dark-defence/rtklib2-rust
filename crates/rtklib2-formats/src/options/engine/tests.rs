@@ -327,8 +327,9 @@ fn values_with_no_effect_are_not_listed() {
     assert_eq!(values, 27);
 }
 
-/// The defaults of the file ask for `fix-and-hold` for both keys, and the engine has both.
-/// `autocal` and `fix-and-hold` fill their field, also without GLONASS in the systems.
+/// The defaults of the file ask for `fix-and-hold` for both keys, and the engine has
+/// both. `autocal` and `fix-and-hold` fill their field, also without GLONASS in the
+/// systems.
 #[test]
 fn defaults_of_the_file_ask_for_an_integer_search() {
     use AmbiguityMode::{Continuous, FixAndHold, Instantaneous, Off};

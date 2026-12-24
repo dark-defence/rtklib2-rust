@@ -241,8 +241,8 @@ pub enum GlonassAmbiguity {
     /// between the GLONASS channels for each of the first two frequencies (m for each step of
     /// the channel number), for a rover and a base receiver of different types. The residuals
     /// of phase and code of a pair of GLONASS satellites use it, and
-    /// [`RtkStates::glonass_bias`](super::RtkStates::glonass_bias) shows it. It is estimated in
-    /// every [`AmbiguityMode`], also off. With
+    /// [`RtkStates::glonass_bias`](super::RtkStates::glonass_bias) shows it. It is
+    /// estimated in every [`AmbiguityMode`], also off. With
     /// [`RtkIonosphere::IonoFree`](super::RtkIonosphere::IonoFree) it changes no result.
     ///
     /// The start value is [`AmbiguityOptions::glonass_bias`], the start variance
@@ -620,9 +620,9 @@ pub(super) fn hold(
 
 /// For each of the first two frequencies the channel biases of GLONASS against the first
 /// usable GLONASS satellite (known difference KD-RK19 of the module documentation of
-/// `rtklib2_core::rtk`), then for each frequency those of SBAS against the first usable satellite of GPS and SBAS; the
-/// satellites are in the order of their numbers. Usable: valid in the last pass of the
-/// double differences and a lock count of 0 or more.
+/// `rtklib2_core::rtk`), then for each frequency those of SBAS against the first usable
+/// satellite of GPS and SBAS; the satellites are in the order of their numbers. Usable:
+/// valid in the last pass of the double differences and a lock count of 0 or more.
 fn move_fractions(options: &RtkOptions, states: &mut States, tracks: &mut Tracks) {
     let gain = options.ambiguity.hold_gain;
     for group in [GLONASS_GROUP, GPS_GROUP] {

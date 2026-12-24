@@ -2385,9 +2385,10 @@ fn which_pairs_take_channel_biases() {
 }
 
 /// Auto calibration: a phase and a code row of two GLONASS satellites are reduced by `df`
-/// times the bias of their frequency and get the coefficient `df`, the frequency difference
-/// divided by the channel step of its frequency, for code too. The carriers are 4 channels of the first frequency apart
-/// (step 0.5625 MHz), and 4 of the second (0.4375 MHz).
+/// times the bias of their frequency and get the coefficient `df`, the frequency
+/// difference divided by the channel step of its frequency, for code too. The carriers
+/// are 4 channels of the first frequency apart (step 0.5625 MHz), and 4 of the second
+/// (0.4375 MHz).
 #[test]
 fn an_auto_calibration_bias_reduces_phase_and_code_rows() {
     let glonass = |prn| Satellite::new(System::Glonass, prn).unwrap();

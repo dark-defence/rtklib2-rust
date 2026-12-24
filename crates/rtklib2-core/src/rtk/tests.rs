@@ -97,8 +97,8 @@ fn validate_checks_the_values_of_a_hold() {
     assert_eq!(options.validate(), Ok(()));
 }
 
-/// The variance and the noise of the GLONASS bias refuse a negative value, and each value of
-/// it refuses one that is not finite; the start value may be negative.
+/// The variance and the noise of the GLONASS bias refuse a negative value, and each
+/// value of it refuses one that is not finite; the start value may be negative.
 #[test]
 fn validate_checks_the_values_of_the_glonass_bias() {
     for value in [f64::NAN, f64::INFINITY, -0.1] {
