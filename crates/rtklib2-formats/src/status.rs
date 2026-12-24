@@ -4,7 +4,10 @@
 //!
 //! [`StatusWriter`] writes the lines of one epoch after each solution of the RTK engine,
 //! [`rtklib2_core::rtk::Rtk::solve`]. The file holds what `rnx2rtkp` of RTKLIB-EX writes
-//! with its option `-y`. Lines of single point positioning and of PPP are not written.
+//! with its option `-y`. Three kinds of lines of that file are not written: the lines of
+//! single point positioning, the lines of PPP, and the receiver bias lines (`$HWBIAS`).
+//! RTKLIB-EX writes those only when it estimates the GLONASS receiver bias (option
+//! `pos2-gloarmode=autocal`), and the engine has no such estimate.
 //!
 //! # Lines
 //!

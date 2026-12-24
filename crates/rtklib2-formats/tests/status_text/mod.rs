@@ -46,7 +46,7 @@ pub fn check_writers(
 /// `multi_dop`, which are against the reference satellite (known difference KD-RK8 of the module
 /// documentation of `rtklib2_core::rtk`), and the position, the residuals, the bias and its
 /// variance of `gps_iflc`, which depend on the weights and the bias variances (known
-/// differences KD-RK11 and KD-RK16 of the same documentation).
+/// differences KD-RK11 and KD-RK16 of the module documentation of `rtklib2_core::rtk`).
 pub const STATUS_INFORMATION: [(&str, &[&str]); 2] = [
     ("multi_dop", &["$SAT resp", "$SAT resc"]),
     (
@@ -133,14 +133,14 @@ fn units_apart(port: &str, c: &str) -> Option<u128> {
 
 /// Compares the status text `written` with `expected`, line by line. Returns the number of
 /// lines and the number of lines with a difference in a field of `near`. The fields of
-/// `information` are not compared. A field of `near` (kind of line, numbers of fields) may
-/// be one unit of its last decimal apart also under rule W.
+/// `information` are not compared.
 ///
-/// Rule W (`WHOLE_C_TEXT_RULE`, macOS on ARM64 in a release build): every other field is
-/// equal as text, and the line ends are equal. Rule S (every target and build): the same
-/// count of lines and fields; a field without a point is equal as text; a field with a
-/// point has the same count of decimals and differs by at most one unit of its last one.
-/// Each panic message starts with the run name and the line number.
+/// On every target and build the count of lines and of fields is the same, a field without a
+/// point is equal as text, and a field with a point has the same count of decimals and
+/// differs by at most one unit of its last one. On macOS on ARM64 in a release build
+/// (`WHOLE_C_TEXT_RULE`) every compared field is equal as text and the line ends are equal,
+/// except that a field of `near` (kind of line, numbers of fields) may be one unit of its
+/// last decimal apart. Each panic message starts with the run name and the line number.
 pub fn check_status_text(
     run: &str,
     written: &str,

@@ -43,7 +43,9 @@ version agrees on those targets.
 - The position writer has no velocity columns, no limit of the standard deviation, no
   NMEA sentences and no heights above the geoid.
 - The solution status file is written for RTK runs only: it has no lines of single point
-  positioning or PPP, and there is no reader of it.
+  positioning or PPP, and there is no reader of it. It also has no receiver bias lines
+  (`$HWBIAS`): RTKLIB writes them only with `pos2-gloarmode=autocal`, an estimate of the
+  GLONASS receiver bias that the engine does not have.
 - No post-processing program like `rnx2rtkp`: the caller reads the files, pairs each
   rover epoch with a base epoch and calls the engines (see the
   [library guide](library.md)).
