@@ -533,7 +533,7 @@ fn spoken_at(app: &mut App, label: &str) -> Pos2 {
     super::draw_tests::spoken(app, label)
 }
 
-const BY_ANGLES: &str = "33 without orbit data yet: placed by receiver angles.";
+const BY_ANGLES: &str = "33 without orbit data yet: placed by receiver angles, no path.";
 const SWITCH_ON: &str = "Exact orbits: switch on rtklib2.";
 
 #[test]

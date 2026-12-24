@@ -273,7 +273,6 @@ impl Satellites {
 
     /// The path of the satellite of `entry` around `time`. A path is kept, and made again
     /// in another minute of the time and for changed records.
-    #[cfg_attr(not(test), expect(dead_code, reason = "no view draws paths"))]
     pub(crate) fn path(&mut self, entry: &Entry, time: Time) -> &Path {
         let (week, tow) = time.to_gps_week();
         let minute = (week, (tow / 60.0) as u32);

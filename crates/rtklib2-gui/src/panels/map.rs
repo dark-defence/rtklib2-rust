@@ -337,6 +337,8 @@ struct Buttons {
     satellites: bool,
     /// The button of the signal lines was clicked.
     lines: bool,
+    /// The button of the paths was clicked.
+    paths: bool,
     /// The turn of an arrow key, in parts of the view, as a drag of the globe.
     turn: egui::Vec2,
 }
@@ -387,8 +389,16 @@ struct Offer {
     back: bool,
     /// A satellite has a place.
     satellites: bool,
-    /// Whether the signal lines are on, while the satellites are drawn.
-    lines: Option<bool>,
+    /// The buttons of the layer of the satellites, while it is on.
+    layer: Option<Toggles>,
+}
+
+/// The buttons of the layer of the satellites.
+struct Toggles {
+    /// The eye is far enough for the layer: else they are off.
+    near: bool,
+    lines: bool,
+    paths: bool,
 }
 
 /// The row of buttons over the map. It wraps in a narrow window.
@@ -429,11 +439,17 @@ fn buttons(ui: &mut egui::Ui, offer: &Offer) -> Buttons {
         ui.separator();
         let closer = plain(ui, true, "+", "Zoom in (+)");
         let farther = plain(ui, true, "-", "Zoom out (-)");
-        let lines = offer.lines.is_some_and(|on| {
+        let [lines, paths] = offer.layer.as_ref().map_or([false; 2], |layer| {
             ui.separator();
             ui.add(egui::Label::new("Show").selectable(false));
-            let button = egui::Button::selectable(on, "signal lines");
-            ui.add(button).clicked()
+            let mut toggle = |on, text| {
+                let button = egui::Button::selectable(on, text);
+                ui.add_enabled(layer.near, button).clicked()
+            };
+            [
+                toggle(layer.lines, "signal lines"),
+                toggle(layer.paths, "paths, 1 hour"),
+            ]
         });
         Buttons {
             turn: egui::Vec2::ZERO,
@@ -446,6 +462,7 @@ fn buttons(ui: &mut egui::Ui, offer: &Offer) -> Buttons {
             farther,
             satellites,
             lines,
+            paths,
         }
     })
     .inner
@@ -572,17 +589,24 @@ impl MapView {
         let any = sky
             .as_ref()
             .is_some_and(|sky| sky.placed().any(|(_, place)| place.is_some()));
-        // Whether the layer drew in the frame before, which knew the size of the view.
+        // Whether the eye was far enough in the frame before, which knew the size of the
+        // view.
         let drew = self
             .camera
             .zip(self.kept.as_ref())
             .is_some_and(|(camera, kept)| orbits::in_range(&Projection::new(camera, kept.rect)));
         let offer = Offer {
             satellites: any,
-            lines: sky
+            // They stand in the row by the box alone, so that the row does not change
+            // with the range.
+            layer: sky
                 .as_ref()
-                .filter(|sky| sky.view.shown && any && drew)
-                .map(|sky| sky.view.lines),
+                .filter(|sky| sky.view.shown && sky.sat.is_some())
+                .map(|sky| Toggles {
+                    near: drew,
+                    lines: sky.view.lines,
+                    paths: sky.view.paths,
+                }),
             receiver: receiver_place(tracks.shown).is_some(),
             follow: self.moves.follow,
             known: tracks.known,
@@ -598,6 +622,7 @@ impl MapView {
         if let Some(sky) = sky.as_mut() {
             sky.view.shown |= buttons.satellites;
             sky.view.lines ^= buttons.lines;
+            sky.view.paths ^= buttons.paths;
         }
         let size = ui.available_size();
         if size.x < 1.0 || size.y < 1.0 {
@@ -689,7 +714,7 @@ impl MapView {
         let ink = Ink::new(dark, over_pictures);
         let notice = orbits::notice(&projection, &objects);
         let layer = sky
-            .as_ref()
+            .as_mut()
             .and_then(|sky| layer_of(sky, objects, &projection, dark));
         if let Some(layer) = &layer {
             layer.draw_lines(&painter, &projection);
@@ -880,8 +905,8 @@ struct Layer {
 /// The layer of the satellites, when it draws: its box is on, the eye is far enough and
 /// at least one satellite has a place.
 fn layer_of(
-    sky: &Sky<'_>,
-    objects: Vec<Object>,
+    sky: &mut Sky<'_>,
+    mut objects: Vec<Object>,
     projection: &Projection,
     dark: bool,
 ) -> Option<Layer> {
@@ -893,6 +918,9 @@ fn layer_of(
         sky: Palette::of(dark).space,
         stale: sky.is_stale(),
     };
+    if sky.view.paths {
+        sky.add_paths(&mut objects);
+    }
     (!objects.is_empty()).then_some(Layer {
         objects,
         receiver: sky.receiver,
@@ -903,7 +931,9 @@ fn layer_of(
 }
 
 impl Layer {
+    /// The paths, and the signal lines over them.
     fn draw_lines(&self, painter: &egui::Painter, projection: &Projection) {
+        painter.add(orbits::paths(projection, &self.objects, self.colours));
         if let Some(receiver) = self.receiver.filter(|_| self.lines) {
             let lines = orbits::signal_lines(projection, receiver, &self.objects, self.colours);
             painter.add(lines);

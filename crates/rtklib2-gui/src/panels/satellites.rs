@@ -8,6 +8,7 @@ use std::time::Instant;
 
 use eframe::egui;
 use rtklib2_core::sat::System;
+use rtklib2_core::time::Time;
 use rtklib2_formats::ubx::nav_sat::NavSat;
 
 use crate::map::orbits::{self, LINE_OPACITIES, LINE_STEPS_DBHZ, LINE_WIDTHS, Object};
@@ -48,6 +49,8 @@ pub(crate) struct SatelliteView {
     pub(crate) shown: bool,
     /// The signal lines are drawn.
     pub(crate) lines: bool,
+    /// The paths are drawn.
+    pub(crate) paths: bool,
     /// What the last frame of the view Map counted; `None` while another view is open,
     /// the box is off, the eye is too near or no satellite is seen.
     pub(crate) counts: Option<Counts>,
@@ -58,6 +61,7 @@ impl Default for SatelliteView {
         SatelliteView {
             shown: true,
             lines: true,
+            paths: true,
             counts: None,
         }
     }
@@ -133,7 +137,7 @@ impl SatelliteView {
 /// What the view Map takes of the selected receiver.
 pub(crate) struct Sky<'a> {
     pub(crate) view: &'a mut SatelliteView,
-    pub(crate) satellites: &'a Satellites,
+    pub(crate) satellites: &'a mut Satellites,
     /// The newest NAV-SAT.
     pub(crate) sat: Option<&'a Latest<NavSat>>,
     /// The position of the receiver in ECEF (m).
@@ -146,11 +150,28 @@ impl Sky<'_> {
     /// Each satellite of the newest NAV-SAT with its place. After [`STALE_LIMIT`] with
     /// no new NAV-SAT the places stand still.
     pub(crate) fn placed(&self) -> impl Iterator<Item = (Entry, Option<Place>)> {
-        let time = self
-            .sat
-            .and_then(|sat| self.satellites.time_until(self.now, sat.at + STALE_LIMIT));
+        let time = self.time();
         let all = self.sat.into_iter().flat_map(|sat| entries(&sat.value));
         all.map(move |one| (one, self.satellites.place(&one, self.receiver, time)))
+    }
+
+    /// The time of the places. After [`STALE_LIMIT`] with no new NAV-SAT it stands
+    /// still.
+    fn time(&self) -> Option<Time> {
+        let sat = self.sat?;
+        self.satellites.time_until(self.now, sat.at + STALE_LIMIT)
+    }
+
+    /// Gives each of `objects` that stands by orbit data its path.
+    pub(crate) fn add_paths(&mut self, objects: &mut [Object]) {
+        let Some(time) = self.time() else {
+            return;
+        };
+        for object in objects {
+            if object.from == PlaceFrom::Orbit {
+                object.path = Some(self.satellites.path(&object.entry, time).clone());
+            }
+        }
     }
 
     /// The newest NAV-SAT is old.
@@ -175,16 +196,18 @@ pub(crate) fn objects(placed: &[(Entry, Option<Place>)]) -> Vec<Object> {
     let mut objects: Vec<Object> = placed
         .iter()
         .filter_map(|(one, place)| {
+            let place = place.as_ref()?;
             Some(Object {
                 label: satellite_label(one.satellite, one.key.gnss_id, one.key.sv_id),
                 system: system_of(one.satellite, one.key.gnss_id),
-                place: place.as_ref()?.ecef,
-                cno_dbhz: one.cno_dbhz,
-                used: one.used,
+                place: place.ecef,
+                from: place.from,
+                entry: *one,
+                path: None,
             })
         })
         .collect();
-    objects.sort_by_key(|object| object.cno_dbhz);
+    objects.sort_by_key(|object| object.entry.cno_dbhz);
     objects
 }
 
@@ -286,7 +309,7 @@ fn key(ui: &mut egui::Ui, counts: &Counts, calculating: bool) {
     ui.weak(format!("Signal line: steps at {a}, {b}, {c} dB-Hz."));
     if counts.by_angles > 0 {
         ui.weak(format!(
-            "{} without orbit data yet: placed by receiver angles.",
+            "{} without orbit data yet: placed by receiver angles, no path.",
             counts.by_angles
         ));
         if !calculating {

@@ -10,7 +10,7 @@ use super::labels::{self, beside};
 use super::projection::{Camera, Projection, WIDTH_MAX_M, WIDTH_MIN_M, on_ground};
 use crate::panels::map::{PLATE_CORNER, PLATE_MARGIN, TEXT_SIZE};
 use crate::panels::{STALE_COLOR, system_color};
-use crate::satellites::GLONASS_RADIUS_M;
+use crate::satellites::{Entry, GLONASS_RADIUS_M, Path, PlaceFrom};
 
 /// A satellite is not drawn while the eye is at most this many times as far from the
 /// middle of the Earth as the satellite.
@@ -68,6 +68,20 @@ const DASH: f32 = 5.0;
 /// The radii of the rings of the mark of the receiver (points), from the outer one.
 const RECEIVER_RADII: [f32; 4] = [8.0, 6.5, 4.0, 2.0];
 
+/// The width of the line of the past hour and the parts of it, the newest first.
+const PAST_WIDTH: f32 = 2.0;
+
+/// The opacity of each part of the line of the past hour, the newest first.
+const PAST_OPACITIES: [f32; 6] = [0.8, 0.666, 0.532, 0.398, 0.264, 0.13];
+
+/// The steps of a path in each part of the line of the past hour: ten minutes.
+const PAST_PART_STEPS: usize = 5;
+
+/// The radius and the spacing of the dots of the next hour (points), and their opacity.
+const DOT_RADIUS: f32 = 0.75;
+const DOT_SPACING: f32 = 6.5;
+const DOT_OPACITY: f32 = 0.6;
+
 /// One satellite as the globe draws it.
 pub(crate) struct Object {
     /// The id that stands beside the mark.
@@ -75,8 +89,11 @@ pub(crate) struct Object {
     pub(crate) system: Option<System>,
     /// Its place in ECEF (m).
     pub(crate) place: [f64; 3],
-    pub(crate) cno_dbhz: u8,
-    pub(crate) used: bool,
+    pub(crate) from: PlaceFrom,
+    pub(crate) entry: Entry,
+    /// Where it was and where it goes, when the paths are shown and its place is from
+    /// orbit data.
+    pub(crate) path: Option<Path>,
 }
 
 /// The colours of the layer.
@@ -218,7 +235,8 @@ pub(crate) fn marks(
         };
         let colour = mark_colour(object.system, colours.stale, strength);
         let sky = colours.sky.gamma_multiply(strength);
-        shapes.extend(mark_shapes(object.system, at, object.used, colour, sky));
+        let used = object.entry.used;
+        shapes.extend(mark_shapes(object.system, at, used, colour, sky));
         let side = Vec2::splat(2.0 * (MARK_RADIUS + MARK_EDGE));
         boxes.push(Rect::from_center_size(at, side));
     }
@@ -273,7 +291,8 @@ pub(crate) fn signal_lines(
         if strength <= 0.0 {
             continue;
         }
-        let step = LINE_STEPS_DBHZ.iter().filter(|&&s| object.cno_dbhz >= s);
+        let cno = object.entry.cno_dbhz;
+        let step = LINE_STEPS_DBHZ.iter().filter(|&&s| cno >= s);
         let step = step.count();
         let colour = if colours.stale {
             STALE_COLOR
@@ -283,11 +302,72 @@ pub(crate) fn signal_lines(
         let colour = colour.gamma_multiply(LINE_OPACITIES[step] * strength);
         let stroke = Stroke::new(LINE_WIDTHS[step], colour);
         for piece in pieces(projection, &[from, object.place]) {
-            all.push(if object.used {
+            all.push(if object.entry.used {
                 Shape::line(piece, stroke)
             } else {
                 Shape::Vec(Shape::dashed_line(&piece, stroke, DASH, DASH))
             });
+        }
+    }
+    Shape::Vec(all)
+}
+
+/// The lines of the path of one satellite in ECEF (m).
+pub(crate) struct PathLines {
+    /// The parts of the past hour, the newest first.
+    pub(crate) past: Vec<Vec<[f64; 3]>>,
+    /// The next hour.
+    pub(crate) ahead: Vec<[f64; 3]>,
+}
+
+/// The lines of the path of `object`: the parts of the past hour, the newest
+/// first, and the next hour. Each starts where the part before it ends, and the first
+/// ones at the drawn place.
+pub(crate) fn path_lines(object: &Object) -> Option<PathLines> {
+    let path = object.path.as_ref()?;
+    let from_place = |points: &[[f64; 3]]| {
+        let all = std::iter::once(&object.place).chain(points);
+        all.copied().collect::<Vec<_>>()
+    };
+    let past = from_place(&path.past);
+    // The drawn place is one point before the first step of the path.
+    let parts = (0..PAST_OPACITIES.len()).map_while(|part| {
+        let start = if part == 0 {
+            0
+        } else {
+            part * PAST_PART_STEPS + 1
+        };
+        let end = ((part + 1) * PAST_PART_STEPS + 2).min(past.len());
+        (start + 1 < end).then(|| past[start..end].to_vec())
+    });
+    Some(PathLines {
+        past: parts.collect(),
+        ahead: from_place(&path.ahead),
+    })
+}
+
+/// The paths of `objects`: a line for the past hour, fainter with age, and dots for the
+/// next one.
+pub(crate) fn paths(projection: &Projection, objects: &[Object], colours: Colours) -> Shape {
+    let mut all = Vec::new();
+    for object in objects {
+        let strength = strength(projection, object.place);
+        let Some(PathLines { past, ahead }) = path_lines(object).filter(|_| strength > 0.0) else {
+            continue;
+        };
+        let colour = if colours.stale {
+            STALE_COLOR
+        } else {
+            system_color(object.system)
+        };
+        for (part, opacity) in past.iter().zip(PAST_OPACITIES).rev() {
+            let stroke = Stroke::new(PAST_WIDTH, colour.gamma_multiply(opacity * strength));
+            let pieces = pieces(projection, part).into_iter();
+            all.extend(pieces.map(|piece| Shape::line(piece, stroke)));
+        }
+        let colour = colour.gamma_multiply(DOT_OPACITY * strength);
+        for piece in pieces(projection, &ahead) {
+            all.extend(Shape::dotted_line(&piece, colour, DOT_SPACING, DOT_RADIUS));
         }
     }
     Shape::Vec(all)

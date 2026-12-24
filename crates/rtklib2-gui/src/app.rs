@@ -500,7 +500,7 @@ impl App {
                     };
                     let sky = Sky {
                         view: &mut self.satellites,
-                        satellites: &model.satellites,
+                        satellites: &mut model.satellites,
                         sat: live.sat.as_ref(),
                         receiver: receiver_position(&model.tracks),
                         now,
