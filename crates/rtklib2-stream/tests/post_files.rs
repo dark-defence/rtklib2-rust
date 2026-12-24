@@ -1049,6 +1049,39 @@ fn a_combined_run_with_a_status_file_gives_both_files_of_c() {
     assert_eq!(status.lines().count(), 376);
 }
 
+/// A static run with `out-solstatic` `single` through the files gives the one line of
+/// RTKLIB-EX, and the report counts one solution of the five epochs.
+#[test]
+fn a_static_run_with_one_line_gives_the_file_of_c() {
+    at_root();
+    let temp = Temp::new("one-line");
+    let name = temp.name("out.pos");
+    let path = testdata("reference").join("post_one_comb.conf");
+    let (set, _) = read_options_file(path).expect("option file");
+    let (options, unsupported) = set.post_options();
+    assert_eq!(unsupported, []);
+    assert!(options.one_solution);
+    let base = set.base_position().expect("a base position");
+    let end = Time::from_gps_week(2442, 172_920.0).expect("a time");
+    let report = run_to_files(
+        &files(&MULTI),
+        &span(None, Some(end), 0.0),
+        &BasePosition::Given(base),
+        &output(),
+        &name,
+        &mut |_, _| Ok(options.clone()),
+        &mut |_| ControlFlow::Continue(()),
+    )
+    .expect("run");
+    assert_eq!((report.solutions, report.rover_epochs), (1, 5));
+    let text = std::fs::read_to_string(&name).expect("output");
+    assert_file(
+        "one_comb",
+        &text,
+        &read_stable_or_original_text("post_one_comb.pos"),
+    );
+}
+
 /// A single point run writes the status file of RTKLIB-EX.
 #[test]
 fn a_single_point_run_with_a_status_file_gives_both_files_of_c() {
