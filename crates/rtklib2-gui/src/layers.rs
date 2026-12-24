@@ -693,7 +693,7 @@ impl LayerList {
         let numbers: Vec<u64> = files.rows().map(|row| row.number()).collect();
         self.rows.retain(|&(origin, _)| match origin {
             TrackOrigin::File(number) => numbers.contains(&number),
-            _ => true,
+            TrackOrigin::Raw(_) | TrackOrigin::Processed(_) => true,
         });
         self.kml.retain(|number, _| numbers.contains(number));
         for open in files.kml_files() {
