@@ -1607,6 +1607,27 @@ mod tests {
     // Six looks, then grey. A removed file gives its look to the next one, and the other
     // files keep theirs.
     #[test]
+    fn the_rows_of_a_second_receiver_take_the_next_two_looks() {
+        let first = ReceiverId::FIRST;
+        let second = ReceiverId::SECOND;
+        let mut list = LayerList::default();
+        list.add_receiver(second);
+        let looks: Vec<_> = list
+            .rows
+            .iter()
+            .map(|&(of, state)| (of, state.look))
+            .collect();
+        let slot = |slot| Some(Look::Slot(slot));
+        let expected = [
+            (TrackOrigin::Raw(first), slot(0)),
+            (TrackOrigin::Processed(first), slot(1)),
+            (TrackOrigin::Raw(second), slot(2)),
+            (TrackOrigin::Processed(second), slot(3)),
+        ];
+        assert_eq!(looks, expected);
+    }
+
+    #[test]
     fn a_file_takes_the_first_free_look_and_keeps_it() {
         let (mut files, store) = (opened(&SEVEN), TrackStore::default());
         let mut list = LayerList::default();

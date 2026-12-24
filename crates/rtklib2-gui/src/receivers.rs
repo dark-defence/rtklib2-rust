@@ -8,6 +8,7 @@ use crate::app::{DeviceOptions, request_after_event, wants_idle_repaint};
 use crate::live_spp::{SppSwitch, SwitchStep, spp_outputs_request};
 use crate::model::Model;
 use crate::panels::config::ConfigButton;
+use crate::position::RECEIVER_NAME;
 use crate::session::{Command, Event, Request, SessionHandle, Tag};
 
 /// The number of an entry of the list. A counter gives it, so that it is never used
@@ -18,11 +19,19 @@ pub(crate) struct ReceiverId(u64);
 impl ReceiverId {
     /// The id of the entry that a new list starts with.
     pub(crate) const FIRST: ReceiverId = ReceiverId(0);
+    /// The id of the second entry of a list.
+    #[cfg(test)]
+    pub(crate) const SECOND: ReceiverId = ReceiverId(1);
 }
 
 /// One receiver: what the program knows of it and the connection to it.
 pub(crate) struct Receiver {
     id: ReceiverId,
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "only the tests read a name: no view shows it")
+    )]
+    name: String,
     /// The data of the connection.
     pub(crate) model: Model,
     /// The connection; `None` while no port is open. Only [`Receiver::send`] writes
@@ -36,6 +45,7 @@ impl Receiver {
     fn new(id: ReceiverId) -> Receiver {
         Receiver {
             id,
+            name: RECEIVER_NAME.to_owned(),
             model: Model::of(id),
             session: None,
             spp_switch: SppSwitch::new(),
@@ -201,6 +211,14 @@ impl Receivers {
         id
     }
 
+    /// Takes the entry with `id` out; the last one stays.
+    #[cfg(test)]
+    fn remove(&mut self, id: ReceiverId) {
+        if self.list.len() > 1 {
+            self.list.retain(|one| one.id != id);
+        }
+    }
+
     /// The place of the selected entry.
     fn selected_place(&self) -> usize {
         let place = self.list.iter().position(|one| one.id == self.selected);
@@ -245,7 +263,7 @@ mod tests {
     use crate::message::Decoded;
     use crate::model::tests::{hp, track_lengths, ver_decoded};
     use crate::session::{RequestOutcome, RequestReport, TagIssuer};
-    use crate::track::TrackOrigin;
+    use crate::track::{SolutionKind, TrackOrigin, TrackPoint};
 
     /// A list with the two entries A and B, and their ids; B is selected.
     fn two() -> (Receivers, ReceiverId, ReceiverId) {
@@ -456,5 +474,40 @@ mod tests {
             assert!(other.model.has_ended(), "{fresh}");
         }
         assert!(!Receivers::new().poll(DeviceOptions::default(), now));
+    }
+
+    #[test]
+    fn r6_an_id_is_never_used_again() {
+        let (mut receivers, a, b) = two();
+        assert_eq!(entry(&mut receivers, b).name, "Receiver");
+        let point = TrackPoint::new(None, [6_378_137.0, 0.0, 0.0], SolutionKind::Single);
+        let model = &mut entry(&mut receivers, b).model;
+        model
+            .tracks
+            .push(TrackOrigin::Raw(b), point, Instant::now());
+        receivers.remove(b);
+        let new = receivers.add();
+        assert!(new != a && new != b, "r6 {new:?}");
+        assert!(receivers.get(b).is_none(), "r6 the removed one");
+        let tracks = entry(&mut receivers, new).model.tracks.tracks();
+        assert!(
+            tracks
+                .iter()
+                .all(|track| track.origin().receiver() != Some(b))
+        );
+    }
+
+    #[test]
+    fn r7_a_receiver_without_a_connection_sends_nothing() {
+        let mut receivers = Receivers::new();
+        let one = receivers.selected_mut();
+        let status = one.model.status.clone();
+        each_command(one);
+        one.queue_automatic(spp_outputs_request());
+        one.do_config_button(ConfigButton::Write);
+        one.do_config_button(ConfigButton::ConfirmOk);
+        assert!(!one.has_session() && !one.model.config.busy(), "r7");
+        assert_eq!(one.model.status, status, "r7");
+        assert_eq!(one.model.issue_tag(), Tag::test(0), "r7 no tag was used");
     }
 }

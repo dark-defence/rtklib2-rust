@@ -421,6 +421,23 @@ pub(crate) mod tests {
         Decoded::from_frame(&frame)
     }
 
+    // Times come from outside, so that a recording can keep its own times.
+    #[test]
+    fn r8_the_model_reads_no_clock() {
+        let source = include_str!("model.rs");
+        let (product, _) = source
+            .split_once("\npub(crate) mod tests {")
+            .expect("tests");
+        assert!(
+            product.contains("fn apply("),
+            "r8 the text is that of the model"
+        );
+        assert!(
+            !product.contains("Instant::now"),
+            "r8 the model reads a clock"
+        );
+    }
+
     #[test]
     fn events_update_the_model() {
         let mut model = Model::new();
