@@ -689,6 +689,17 @@ fn a_hold_rounds_a_large_difference() {
     assert!((channel - 0.0025).abs() < 1e-6, "{channel}");
 }
 
+/// Known difference D20: a channel bias that is not finite makes the tracks not finite, so
+/// the engine refuses the call that wrote it.
+#[test]
+fn a_channel_bias_that_is_not_finite_is_seen() {
+    let mut tracks = Tracks::new();
+    tracks.track_mut(glonass(1), 1, 20, 0).channel_bias[1] = 0.5;
+    assert!(tracks.is_finite());
+    tracks.track_mut(glonass(1), 1, 20, 0).channel_bias[1] = f64::NAN;
+    assert!(!tracks.is_finite());
+}
+
 /// Made-up circular GPS orbits and ranges of one time, GPS L1, those of the example of the
 /// module documentation of `rtklib2_core::rtk`, with integer ambiguities: an engine with
 /// the static mode fixes each epoch.

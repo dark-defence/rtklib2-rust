@@ -29,6 +29,7 @@ use rtklib2_core::rtk::{
     AmbiguityAttempt, AmbiguityMode, AmbiguityOptions, AmbiguityOutcome, AmbiguityUse,
     GlonassAmbiguity, Rtk, RtkEvent, RtkIonosphere, RtkMode,
 };
+use rtklib2_core::sat::System;
 use rtklib2_core::spp::{Solution, SolutionStatus};
 
 /// Each epoch of the run `name` gives the stored line: week, time, Q, ns, age, ratio,
@@ -674,6 +675,45 @@ fn the_mode_off_gives_no_search() {
         assert!(!search, "epoch {index}");
     }
     assert_eq!(solved, 115);
+}
+
+/// The GLONASS mode fix-and-hold in the mode continuous: nothing is ever held, so no search
+/// has a GLONASS pair. With the ionosphere-free combination no search and no hold runs. In
+/// both no channel bias is learned. Source: the rules of RTKLIB-EX (source read).
+#[test]
+fn glonass_fix_and_hold_needs_a_hold() {
+    let run = read_rtk_run("multi_ar_glo");
+    for (mode, ionosphere) in [
+        (AmbiguityMode::Continuous, RtkIonosphere::Off),
+        (AmbiguityMode::FixAndHold, RtkIonosphere::IonoFree),
+    ] {
+        let mut options = pair_options(&run);
+        (options.ambiguity.mode, options.ionosphere) = (mode, ionosphere);
+        let mut rtk = Rtk::new(options).expect("valid options");
+        let mut searches = 0;
+        for (index, epoch) in run.rover.iter().enumerate() {
+            let _ = rtk.solve(epoch, &run.engine_base(index), &run.base_position, &run.nav);
+            let pairs = rtk.ambiguity_attempts().iter().flat_map(|a| &a.pairs);
+            for pair in pairs {
+                assert_ne!(pair.satellite.system(), System::Glonass, "epoch {index}");
+            }
+            searches += rtk.ambiguity_attempts().len();
+            let held = rtk.events().iter().any(|event| {
+                matches!(
+                    event,
+                    RtkEvent::AmbiguitiesHeld { .. } | RtkEvent::TooFewToHold { .. }
+                )
+            });
+            assert!(!held, "{mode:?}: epoch {index}");
+            let satellites = rtk.satellites();
+            let mut frequencies = satellites.iter().flat_map(|s| &s.frequencies);
+            assert!(
+                frequencies.all(|f| f.channel_bias.is_none()),
+                "epoch {index}"
+            );
+        }
+        assert_eq!(searches > 0, mode == AmbiguityMode::Continuous, "{mode:?}");
+    }
 }
 
 /// With the ionosphere-free combination and the mode continuous, every value equals that of
