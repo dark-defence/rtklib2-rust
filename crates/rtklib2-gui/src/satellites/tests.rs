@@ -4,11 +4,17 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
+use rtklib2_core::ephemeris::Navigation;
+use rtklib2_core::time::{CalendarFields, Time};
 use rtklib2_formats::rinex::read_nav_file;
 use rtklib2_formats::ubx::Message;
 
 use super::*;
+
+/// The speed of light (m/s).
+const CLIGHT_M_S: f64 = 299_792_458.0;
 
 /// The last satellite number of each system in the trace, in its order: the letter of
 /// the system, the number of satellites and the `gnssId` of UBX.
@@ -32,6 +38,8 @@ fn text(path: &str) -> String {
 
 /// One satellite of one epoch of the stored trace.
 pub(crate) struct Traced {
+    /// The pseudorange (m).
+    pub(crate) pseudorange: f64,
     /// The satellite position in ECEF at the transmission time (m).
     pub(crate) rs: [f64; 3],
 }
@@ -63,10 +71,12 @@ pub(crate) fn traced(clock: &str) -> HashMap<SatelliteKey, Traced> {
         };
         let value = |name: &str| rest.split_once(name).expect("field").1;
         let number = |word: &str| word.parse::<f64>().expect("number");
+        let pseudorange = value("pr=").split_whitespace().next().expect("pr");
         let mut rs = value("rs=").split_whitespace();
         all.insert(
             key,
             Traced {
+                pseudorange: number(pseudorange),
                 rs: std::array::from_fn(|_| number(rs.next().expect("rs"))),
             },
         );
@@ -124,6 +134,29 @@ fn entry(key: SatelliteKey, angles: Option<(i16, i8)>) -> Entry {
         used: true,
         angles,
     }
+}
+
+/// The time `hour:minute:second` (GPS time) of the day of the stored data.
+pub(crate) fn at_clock(hour: u8, minute: u8, second: f64) -> Time {
+    let day = [2026.0, 10.0, 27.0, hour.into(), minute.into(), second];
+    Time::from_calendar(CalendarFields::from_raw(day)).expect("a time of the day")
+}
+
+/// The time when the signal of `traced` left the satellite, for the epoch `epoch`.
+pub(crate) fn sent_at(epoch: Time, traced: &Traced) -> Time {
+    epoch - traced.pseudorange / CLIGHT_M_S
+}
+
+/// The records of the stored file.
+pub(crate) fn day_records() -> Navigation {
+    read_nav_file(testdata("rinex/STR100AUS_R_20263000000_01D_MN.rnx")).expect("records")
+}
+
+/// A store with all records of the stored file.
+fn loaded() -> Satellites {
+    let mut satellites = Satellites::new();
+    satellites.on_records(day_records());
+    satellites
 }
 
 fn key(gnss_id: u8, sv_id: u8) -> SatelliteKey {
@@ -243,4 +276,78 @@ fn a10_satellites_with_a_signal_or_in_use_are_entries() {
     assert_eq!(all[0].angles, Some((90, 45)), "A10 angles");
     let medium = mean_radius(all[1].key).expect("A10");
     assert!((medium - DAY_ORBIT_RADIUS_M).abs() > 1e7, "A10 {medium}");
+}
+
+// This epoch has no two records at the same distance, so the record of a satellite is the
+// one that RTKLIB-EX took.
+#[test]
+fn a1_broadcast_records_give_the_stored_places() {
+    let satellites = loaded();
+    let epoch = at_clock(0, 7, 30.0);
+    let places = traced("00:07:30");
+    assert_eq!(places.len(), 46, "A1 count");
+    let mut worst: f64 = 0.0;
+    for (&key, stored) in &places {
+        let time = Some(sent_at(epoch, stored));
+        let place = satellites
+            .place(&entry(key, None), None, time)
+            .expect("A1 place");
+        assert_eq!(place.from, PlaceFrom::Orbit, "A1");
+        let off = distance(place.ecef, stored.rs);
+        worst = worst.max(off);
+        assert!(off < 1.0, "A1 {} {off}", satellite_of(key));
+    }
+    println!("A1 worst {worst:.4} m");
+}
+
+// G13 has a record with the time of ephemeris 02:00:00; a GPS record holds for 7,201 s.
+#[test]
+fn a7_a_record_holds_only_as_long_as_the_library_takes_it() {
+    let g13 = key(GNSS_GPS, 13);
+    let toe = at_clock(2, 0, 0.0);
+    let record = day_records()
+        .ephemerides()
+        .iter()
+        .find(|r| r.satellite == satellite_of(g13) && r.toe == toe)
+        .cloned()
+        .expect("A7 record");
+    let mut satellites = Satellites::new();
+    satellites.on_records(Navigation::new(vec![record], None));
+    let entry = entry(g13, Some((10, 45)));
+    let from = |second| {
+        let time = Some(at_clock(4, 0, second));
+        satellites
+            .place(&entry, Some(receiver()), time)
+            .map(|place| place.from)
+    };
+    assert_eq!(from(0.0), Some(PlaceFrom::Orbit), "A7");
+    assert_eq!(from(2.0), Some(PlaceFrom::Angles), "A7");
+}
+
+#[test]
+fn a8_the_clock_runs_on_for_five_seconds() {
+    let mut satellites = Satellites::new();
+    let at = Instant::now();
+    let after = |ms| at + Duration::from_millis(ms);
+    assert_eq!(satellites.time(at), None, "A8 before the first time");
+    let time = at_clock(1, 0, 0.0);
+    satellites.on_time(time, at);
+    assert_eq!(satellites.time(after(1_500)), Some(time + 1.5), "A8");
+    assert_eq!(satellites.time(after(4_900)), Some(time + 4.9), "A8");
+    assert_eq!(satellites.time(after(5_100)), None, "A8");
+}
+
+#[test]
+fn a11_without_a_record_a_place_needs_the_receiver_and_the_angles() {
+    let satellites = Satellites::new();
+    let time = Some(at_clock(1, 0, 0.0));
+    let g13 = key(GNSS_GPS, 13);
+    let with_angles = entry(g13, Some((10, 45)));
+    assert_eq!(satellites.place(&with_angles, None, time), None, "A11");
+    let without = entry(g13, None);
+    assert_eq!(
+        satellites.place(&without, Some(receiver()), time),
+        None,
+        "A11"
+    );
 }

@@ -7,8 +7,12 @@
 //! Privacy rule. The satellites and their angles give away roughly where the receiver
 //! is: nothing here prints or logs them.
 
+use std::time::{Duration, Instant};
+
 use rtklib2_core::coord::{EcefPosition, EnuVector, ecef_to_geodetic, enu_to_ecef};
+use rtklib2_core::ephemeris::Navigation;
 use rtklib2_core::sat::Satellite;
+use rtklib2_core::time::Time;
 use rtklib2_formats::ubx::nav_sat::NavSat;
 
 #[cfg(test)]
@@ -47,6 +51,13 @@ const BEIDOU_MEDIUM_RADIUS_M: f64 = 27_906_000.0;
 /// gravity constant and the rotation rate of the Earth: the geostationary and the
 /// inclined satellites of SBAS, QZSS, NavIC and BeiDou.
 const DAY_ORBIT_RADIUS_M: f64 = 42_164_000.0;
+
+/// The longest time without a new time of the receiver for which its clock runs on.
+const CLOCK_LIMIT: Duration = Duration::from_secs(5);
+
+/// Records that are older than this before the time of the receiver go (s): the longest
+/// time for which a record holds is 6 hours, and a path reaches one hour back, with room.
+const RECORD_AGE_MAX_S: f64 = 8.0 * 3600.0;
 
 /// The id of one satellite as UBX-NAV-SAT gives it: a satellite that the library does
 /// not number has a key too.
@@ -105,6 +116,8 @@ pub(crate) fn mean_radius(key: SatelliteKey) -> Option<f64> {
 /// Where the place of a satellite comes from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PlaceFrom {
+    /// A broadcast record.
+    Orbit,
     /// The angles of the receiver and a mean radius.
     Angles,
 }
@@ -147,4 +160,78 @@ fn place_by_angles(entry: &Entry, receiver: [f64; 3]) -> Option<Place> {
         ecef,
         from: PlaceFrom::Angles,
     })
+}
+
+/// What the window holds about the satellites of one receiver: the time of the receiver
+/// and the broadcast records.
+pub(crate) struct Satellites {
+    /// The last time of the receiver, and when it arrived.
+    clock: Option<(Time, Instant)>,
+    records: Navigation,
+}
+
+impl Satellites {
+    pub(crate) fn new() -> Satellites {
+        Satellites {
+            clock: None,
+            records: Navigation::new(Vec::new(), None),
+        }
+    }
+
+    /// Takes the time of the receiver that arrived at `at`.
+    pub(crate) fn on_time(&mut self, time: Time, at: Instant) {
+        self.clock = Some((time, at));
+    }
+
+    /// Adds these records. Then the records that are older than [`RECORD_AGE_MAX_S`]
+    /// before the last time of the receiver go; before the first time nothing goes.
+    pub(crate) fn on_records(&mut self, records: Navigation) {
+        self.records.merge(records);
+        let Some((time, _)) = self.clock else {
+            return;
+        };
+        let young = |reference: Time| time - reference <= RECORD_AGE_MAX_S;
+        let old = &self.records;
+        let kepler = old.ephemerides().iter().filter(|r| young(r.toe));
+        let mut kept = Navigation::new(kepler.cloned().collect(), old.klobuchar().cloned());
+        for record in old.glonass_ephemerides().iter().filter(|r| young(r.toe)) {
+            kept.insert_glonass(record.clone());
+        }
+        for record in old.sbas_ephemerides().iter().filter(|r| young(r.t0)) {
+            kept.insert_sbas(record.clone());
+        }
+        self.records = kept;
+    }
+
+    /// The time of the receiver at `now`: the last one and the time since it arrived.
+    /// `None` before the first one and after [`CLOCK_LIMIT`].
+    pub(crate) fn time(&self, now: Instant) -> Option<Time> {
+        let (time, at) = self.clock?;
+        let since = now.saturating_duration_since(at);
+        (since <= CLOCK_LIMIT).then(|| time + since.as_secs_f64())
+    }
+
+    /// The place of the satellite of `entry` at `time`: by a broadcast record that holds
+    /// for the time, else by its angles from `receiver` (ECEF, m), else none.
+    pub(crate) fn place(
+        &self,
+        entry: &Entry,
+        receiver: Option<[f64; 3]>,
+        time: Option<Time>,
+    ) -> Option<Place> {
+        let orbit = time.and_then(|time| self.orbit(entry.satellite, time));
+        match orbit {
+            Some(ecef) => Some(Place {
+                ecef,
+                from: PlaceFrom::Orbit,
+            }),
+            None => place_by_angles(entry, receiver?),
+        }
+    }
+
+    /// The place by the broadcast record of `satellite` that holds at `time`.
+    fn orbit(&self, satellite: Option<Satellite>, time: Time) -> Option<[f64; 3]> {
+        let state = self.records.satellite_state(satellite?, time, 0.0)?;
+        Some(state.position.into_array())
+    }
 }
