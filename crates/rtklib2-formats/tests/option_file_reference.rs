@@ -16,15 +16,16 @@
 //! and `unusual.conf` are compared with `testdata/reference/options_lists.pos` and
 //! `post_opt_unusual.pos`, output of RTKLIB-EX (`commands.txt`, the section on option
 //! files). The way back takes the options of those tests into a set and reads them
-//! from its written form.
+//! from its written form. The writer options of the stored files of the forms of a
+//! solution file are typed by hand from their lines.
 
 mod common;
 mod rtk_harness;
 
 use common::{
     DEVIATION_BOUND, Largest, POSITION_BOUND, RTK_DYNAMICS_RUN, RTK_FIX_RUNS, RTK_OPTION_RUNS,
-    RTK_RUNS, assert_pos_values, parse_pos_lines, read_bytes, read_reference_text, str1_epochs,
-    str1_nav, testdata,
+    RTK_RUNS, assert_pos_values, header_of, option_lines_of, parse_pos_lines, read_bytes,
+    read_reference_text, str1_epochs, str1_nav, testdata,
 };
 use rtk_harness::{
     WHOLE_C_TEXT_RULE, pair_options, pos_solution_lines, pos_solution_text_lines, read_rtk_run,
@@ -34,6 +35,9 @@ use rtklib2_core::rtk::Rtk;
 use rtklib2_core::spp::{Solution, Spp, SppOptions};
 use rtklib2_formats::options::{
     OptionNoteKind as Kind, OptionSet, UnsupportedOption, read_options, read_options_file,
+};
+use rtklib2_formats::pos::{
+    PosAngleForm, PosForm, PosOptions, PosTimeForm, PosTimeSystem, PosWriter,
 };
 use rtklib2_formats::rinex::{read_nav_file, read_obs_file};
 use std::collections::BTreeSet;
@@ -409,6 +413,85 @@ fn options_with_an_empty_list_are_accepted_by_the_engine() {
     assert!(accepted >= 34, "{accepted} files");
 }
 
+/// A stored option file of the forms of a solution file with the writer options that
+/// differ from the default, and the keys that the writer cannot do. Both are typed by
+/// hand from the lines of the file. `pos_write_enu_dms` has no `out-timeform`, so its
+/// times are date and time, as in the solution file of RTKLIB-EX for it.
+type WriterCase = (&'static str, fn(&mut PosOptions), &'static str);
+
+fn dms(options: &mut PosOptions) {
+    options.angle_form = PosAngleForm::DegreesMinutesSeconds;
+}
+
+fn baseline(options: &mut PosOptions) {
+    options.form = PosForm::Baseline;
+}
+
+fn ecef(options: &mut PosOptions) {
+    options.form = PosForm::Ecef;
+}
+
+fn unchanged(_: &mut PosOptions) {}
+
+#[rustfmt::skip]
+const WRITER_CASES: [WriterCase; 26] = [
+    ("pos_form_geoid", unchanged, "out-height"),
+    ("pos_form_jst", |o| o.time_system = PosTimeSystem::Jst, ""),
+    ("pos_write_dms_south", |o| { dms(o); o.separator = ";".into(); }, "out-outvel"),
+    ("pos_write_enu_dms", |o| {
+        baseline(o);
+        dms(o);
+        (o.time_system, o.time_form) = (PosTimeSystem::Jst, PosTimeForm::Calendar);
+    }, "out-outvel"),
+    ("pos_write_fixed", unchanged, "out-outopt"),
+    ("pos_write_limit", unchanged, "out-maxsolstd"),
+    ("pos_write_moving", baseline, "out-outopt"),
+    ("pos_write_opts", ecef, "out-outopt"),
+    ("pos_write_ppp_fixed", unchanged, "out-outopt"),
+    ("pos_write_ppp_kine", unchanged, "out-outopt"),
+    ("pos_write_ppp_static", unchanged, "out-outopt"),
+    ("pos_write_single_enu", baseline, "out-outopt"),
+    ("pos_write_systems", ecef, "out-outopt"),
+    ("pos_write_vel_llh", unchanged, "out-outvel"),
+    ("pos_write_vel_xyz", ecef, "out-outvel"),
+    ("post_form_bare", unchanged, ""),
+    ("post_form_dec0", |o| o.time_decimals = 0, ""),
+    ("post_form_dec12", |o| {
+        (o.time_form, o.time_decimals) = (PosTimeForm::Calendar, 12);
+    }, ""),
+    ("post_form_dgps", unchanged, "out-outopt"),
+    ("post_form_lc", unchanged, "out-outopt"),
+    ("post_form_maxstd", unchanged, "out-maxsolstd"),
+    ("post_form_only_opts", unchanged, "out-outopt"),
+    ("post_form_rtk", unchanged, "out-outopt"),
+    ("post_form_single", unchanged, "out-outopt"),
+    ("post_form_vel_enu", baseline, "out-outvel"),
+    ("post_form_ztd", unchanged, "out-outopt"),
+];
+
+/// The stored option files without a header.
+const NO_HEADER: [&str; 3] = ["pos_write_opts", "post_form_bare", "post_form_only_opts"];
+
+#[test]
+fn writer_options_of_each_stored_file_of_the_forms() {
+    let forms = ["pos_form_", "post_form_", "pos_write_"];
+    let stored = stored_files()
+        .iter()
+        .filter_map(|name| name.strip_prefix("reference/"))
+        .filter(|name| forms.iter().any(|form| name.starts_with(form)))
+        .count();
+    assert_eq!(stored, WRITER_CASES.len(), "stored files of the forms");
+    for (name, change, unsupported) in WRITER_CASES {
+        let set = read_set(&reference_conf(&format!("{name}.conf")));
+        let mut expected = PosOptions::default();
+        change(&mut expected);
+        let (options, list) = set.pos_options();
+        assert_eq!(options, expected, "{name}");
+        assert_eq!(keys(&list), unsupported, "{name}");
+        assert_eq!(set.writes_header(), !NO_HEADER.contains(&name), "{name}");
+    }
+}
+
 /// The set that the reader makes of the written form of a set.
 fn read_again(set: &OptionSet) -> OptionSet {
     read_options(written(set).as_bytes()).unwrap().0
@@ -562,5 +645,32 @@ fn rtk_run_of_the_unusual_file_is_that_of_c() {
         if WHOLE_C_TEXT_RULE {
             assert_eq!(port, c);
         }
+        assert_written_by_the_writer(&set, &solutions, &text);
+    }
+}
+
+/// The solutions of the run of `unusual.conf` written with the options of its set: the
+/// header lines are those of RTKLIB-EX, and in a release build on macOS ARM64 the whole
+/// text is. The program, file and time lines of the header and the option lines are
+/// taken from the stored file.
+fn assert_written_by_the_writer(set: &OptionSet, solutions: &[Solution], text: &str) {
+    let (mut options, unsupported) = set.pos_options();
+    assert_eq!(keys(&unsupported), "out-outopt", "unusual.conf");
+    options.base = set.base_position();
+    options.option_lines = option_lines_of(text);
+    let header = header_of(text).filter(|_| set.writes_header());
+    let mut writer = PosWriter::with_options(Vec::new(), header.as_ref(), &options).unwrap();
+    for solution in solutions {
+        writer.write(solution).unwrap();
+    }
+    let written = String::from_utf8(writer.into_inner()).unwrap();
+    let comments = |text: &str| {
+        let lines = text.lines().filter(|line| line.starts_with('%'));
+        lines.map(str::to_owned).collect::<Vec<_>>()
+    };
+    assert_eq!(comments(&written), comments(text), "unusual.conf");
+    assert_eq!(written.lines().count(), text.lines().count());
+    if WHOLE_C_TEXT_RULE {
+        assert_eq!(written, text);
     }
 }
