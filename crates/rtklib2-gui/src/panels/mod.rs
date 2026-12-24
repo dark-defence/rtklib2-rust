@@ -50,6 +50,8 @@ pub(crate) fn keep_together(
     let at_start = ui.cursor().left() <= ui.max_rect().left() + 1.0;
     if !at_start && known.is_some_and(|width| width > ui.available_size_before_wrap().x) {
         ui.end_row();
+        // The word stands in the middle of a row as high as the box.
+        ui.set_row_height(ui.spacing().interact_size.y);
     }
     let [word, boxed] = add(ui);
     let width = word.rect.width() + ui.spacing().item_spacing.x + boxed.rect.width();
