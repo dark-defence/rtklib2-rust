@@ -27,7 +27,11 @@
 
 mod common;
 
+mod float_doppler;
+
 mod rtk_harness;
+
+mod status_text;
 
 use rtklib2_core::coord::EcefPosition;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -38,6 +42,7 @@ use common::{
     TRACE_STATE_BOUND, assert_rtk_pos_line, parse_pos_lines, parse_rtk_trace_extract, parse_stat,
     print_largest, read_original_run_file, read_rtk_run_file, satellite_of_c_number,
 };
+use float_doppler::cast_dopplers;
 use rtk_harness::{
     FieldLargest, RtkRun, assert_baseline_residuals, assert_double_differences, assert_events,
     assert_status_views, check_whole_c_text, known_difference, navsys_systems, pair_base_epochs,
@@ -55,6 +60,7 @@ use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::signal::Code;
 use rtklib2_core::spp::{Solution, SolutionStatus, Spp, SppOptions};
 use rtklib2_core::time::Time;
+use status_text::{VIEW_RUN_LINES, check_writers, expected_status, information_of, writers};
 
 /// A deviation bound that no finite difference is above: the six deviations of a run are
 /// information, printed by `print_largest`, because a known difference changes them
@@ -759,25 +765,6 @@ fn assert_status_pairing(
     assert_eq!(c.stat, solution.status.q(), "{name}: epoch {index}: stat");
 }
 
-/// The fields of test T1 that are information for a run, not a rule: the residuals of
-/// `multi_dop`, which are against the reference satellite (known difference KD-RK8 of the module
-/// documentation of `rtklib2_core::rtk`), and the position, the residuals, the bias and its
-/// variance of `gps_iflc`, which depend on the weights and the bias variances (known
-/// differences KD-RK11 and KD-RK16 of the same documentation).
-const STATUS_INFORMATION: [(&str, &[&str]); 2] = [
-    ("multi_dop", &["$SAT resp", "$SAT resc"]),
-    (
-        "gps_iflc",
-        &[
-            "$POS",
-            "$SAT resp",
-            "$SAT resc",
-            "$SAT bias",
-            "$SAT variance",
-        ],
-    ),
-];
-
 /// The fields of `rtk_double_differences_agree_with_the_c_trace` that are information for a run:
 /// the numbers of `gps_iflc` that depend on the weights and the bias variances (known
 /// differences KD-RK11 and KD-RK16 of the module documentation of `rtklib2_core::rtk`). The
@@ -818,15 +805,17 @@ const STATUS_RUNS: [(&str, usize, usize, usize, usize); 19] = [
 /// `multi_l3`, have the velocity of the single point position in `$VELACC`, so the branch
 /// `Some(velocity)` of `assert_status_views` without dynamics is checked): the views of the
 /// engine against the status file of the nineteen runs of [`STATUS_RUNS`] (for every run the
-/// status epochs are the `Ok` epochs, in order). Source of the expected values: the stored
-/// `rtk_<run>.pos.stat`, the state identities of C, and the bounds of `tests/common/mod.rs` (one
+/// status epochs are the `Ok` epochs, in order). The text of `StatusWriter` at both levels is
+/// compared with the whole status file (`check_writers`). Each Doppler is cast to `f32` first,
+/// because RTKLIB-EX holds it so (known difference K8 of `rtklib2_formats::rinex::obs`); the
+/// real path of the Doppler is checked in `status_write_reference.rs`. Source of the expected values: the
+/// stored `rtk_<run>.pos.stat` with the lines of the changed C program (`status_text`), the state identities of C, and the bounds of `tests/common/mod.rs` (one
 /// print step of each C format). The fields are those of `assert_status_pairing` and
 /// `assert_status_views`. The test also asserts the counts of [`STATUS_RUNS`], so that the
 /// comparison is not empty for the target cases: `gps_age` has 42 `Single` solutions and
 /// `gps_reject` has 78 `Dgps` solutions and 764 `$SAT` entries with a reject count of 2 or more.
 /// The field "$SAT variance" is a rule for the eighteen runs other than `gps_iflc`, within
-/// `STAT_VARIANCE_BOUND` (one print step of `%.6f`; `multi_static` has
-/// `MULTI_STATIC_BIAS_VARIANCE_BOUND`); every other field is a rule for all nineteen runs,
+/// `STAT_VARIANCE_BOUND` (one print step of `%.6f`); every other field is a rule for all nineteen runs,
 /// except the fields of `STATUS_INFORMATION`. The test checks every run (helper
 /// `check_status_run`), prints the largest difference of each field with its epoch (information;
 /// for a run that fails, only up to its first failure), and then fails once with the list of the
@@ -843,28 +832,29 @@ const STATUS_RUNS: [(&str, usize, usize, usize, usize); 19] = [
 #[test]
 fn rtk_views_agree_with_the_c_status_file() {
     let mut failed = Vec::new();
+    let mut lines = 0;
     for (name, epochs, singles, dgps, rejects) in STATUS_RUNS {
-        let information = STATUS_INFORMATION
-            .iter()
-            .find(|(run, _)| *run == name)
-            .map_or(&[][..], |(_, fields)| *fields);
-        let mut largest = FieldLargest::with_information(information);
+        let mut largest = FieldLargest::with_information(information_of(name));
         let checked = catch_unwind(AssertUnwindSafe(|| {
-            check_status_run(name, epochs, singles, dgps, rejects, &mut largest);
+            check_status_run(name, epochs, singles, dgps, rejects, &mut largest)
         }));
         largest.print(name);
-        if checked.is_err() {
-            failed.push(name);
+        match checked {
+            Ok(count) => lines += count,
+            Err(_) => failed.push(name),
         }
     }
     assert!(
         failed.is_empty(),
         "T1 fails for the runs {failed:?}; the message of each failure is printed above"
     );
+    assert_eq!(lines, VIEW_RUN_LINES, "T1: lines of the status files");
 }
 
 /// The checks of test T1 for the run `name` of [`STATUS_RUNS`], with its counts. `largest`
-/// gets every difference. Panics at the first difference above its bound.
+/// gets every difference. Panics at the first difference above its bound. Then compares
+/// the text of the status writer with the C status file (`check_writers`) and returns its
+/// number of lines.
 fn check_status_run(
     name: &str,
     epochs: usize,
@@ -872,15 +862,15 @@ fn check_status_run(
     dgps: usize,
     rejects: usize,
     largest: &mut FieldLargest,
-) {
-    let run = read_rtk_run(name);
-    let stat = parse_stat(&read_rtk_run_file(name, ".pos.stat"));
+) -> usize {
+    let mut run = read_rtk_run(name);
+    // the Doppler as C holds it (`cast_dopplers`)
+    cast_dopplers(&mut run.rover);
+    cast_dopplers(&mut run.base);
+    let stat = parse_stat(&expected_status(name));
+    let mut writers = writers();
     assert_eq!(stat.len(), epochs, "{name}: status epochs");
     let mut rtk = Rtk::new(pair_options(&run)).expect("valid options");
-    let variance_bound = match name {
-        "multi_static" => MULTI_STATIC_BIAS_VARIANCE_BOUND,
-        _ => STAT_VARIANCE_BOUND,
-    };
     let mut next = 0;
     let (mut single_count, mut dgps_count, mut reject_count) = (0, 0, 0);
     for (index, rover) in run.rover.iter().enumerate() {
@@ -900,8 +890,11 @@ fn check_status_run(
             &solution,
             c,
             largest,
-            variance_bound,
+            STAT_VARIANCE_BOUND,
         );
+        for writer in &mut writers {
+            writer.write_rtk(&solution, &rtk).expect("written");
+        }
         single_count += usize::from(solution.status == SolutionStatus::Single);
         dgps_count += usize::from(solution.status == SolutionStatus::Dgps);
         reject_count += rtk
@@ -919,12 +912,8 @@ fn check_status_run(
         reject_count, rejects,
         "{name}: entries with 2 or more rejects"
     );
+    check_writers(name, writers, information_of(name))
 }
-
-/// Bound of the `$SAT` variance of `multi_static` (m^2). Its status file is of the unchanged C
-/// program (the folder `stable` has none), which lost digits at epoch 1: the largest
-/// difference, 4.689e-6 m^2, measured on macOS ARM64. The bound is two times that, rounded.
-const MULTI_STATIC_BIAS_VARIANCE_BOUND: f64 = 1e-5;
 
 /// The run of the stored check of known difference KD-RK16 of the module documentation of
 /// `rtklib2_core::rtk` in `rtk_double_differences_agree_with_the_c_trace`, and its number of

@@ -18,6 +18,14 @@ pub fn writers() -> [StatusWriter<Vec<u8>>; 2] {
     [StatusLevel::Residual, StatusLevel::State].map(|level| StatusWriter::new(Vec::new(), level))
 }
 
+/// The entry of [`STATUS_INFORMATION`] for the run `name`.
+pub fn information_of(name: &str) -> &'static [&'static str] {
+    STATUS_INFORMATION
+        .iter()
+        .find(|(run, _)| *run == name)
+        .map_or(&[][..], |(_, fields)| *fields)
+}
+
 /// Compares the text of [`writers`] after the run `run` with the status file of the C
 /// program and returns the number of lines at level `residual`.
 pub fn check_writers(
@@ -33,6 +41,25 @@ pub fn check_writers(
     check_status_text(run, &state, &expected, information);
     lines
 }
+
+/// The fields of the status files that are information for a run, not a rule: the residuals of
+/// `multi_dop`, which are against the reference satellite (known difference KD-RK8 of the module
+/// documentation of `rtklib2_core::rtk`), and the position, the residuals, the bias and its
+/// variance of `gps_iflc`, which depend on the weights and the bias variances (known
+/// differences KD-RK11 and KD-RK16 of the same documentation).
+pub const STATUS_INFORMATION: [(&str, &[&str]); 2] = [
+    ("multi_dop", &["$SAT resp", "$SAT resc"]),
+    (
+        "gps_iflc",
+        &[
+            "$POS",
+            "$SAT resp",
+            "$SAT resc",
+            "$SAT bias",
+            "$SAT variance",
+        ],
+    ),
+];
 
 /// The folder of the status lines of the changed C program.
 pub const STATUS_FOLDER: &str = "stable_status";
