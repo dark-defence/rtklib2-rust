@@ -383,3 +383,79 @@ fn m4_a_cancelled_run_changes_nothing() {
         assert_old_files(&folder, &names);
     }
 }
+
+/// M4: an error of the reader in each pass, also as a panic.
+#[test]
+fn m4_a_failed_read_changes_nothing() {
+    let (folder, plan) = with_old_files("m4-read");
+    let names = folder.names();
+    for pass in 0..3 {
+        let hook: Hook = Rc::new(move |now, _| {
+            if now == pass {
+                Err(ErrorKind::PermissionDenied.into())
+            } else {
+                Ok(())
+            }
+        });
+        let result = run_hooked(&plan, &Progress::default(), hook);
+        assert_eq!(
+            message(result),
+            "The recording cannot be read: no permission. No file was changed.",
+            "{pass}"
+        );
+        assert_old_files(&folder, &names);
+    }
+    for pass in [0, 2] {
+        let hook: Hook = Rc::new(move |now, _| {
+            assert!(now != pass, "made-up panic");
+            Ok(())
+        });
+        let progress = Progress::default();
+        let run = std::panic::AssertUnwindSafe(|| run_hooked(&plan, &progress, hook));
+        assert!(std::panic::catch_unwind(run).is_err(), "{pass}");
+        assert_old_files(&folder, &names);
+    }
+}
+
+/// M4: a name so long that some part names are over the 255 bytes that file systems
+/// allow, so the files cannot be made.
+#[test]
+fn m4_a_part_name_that_is_too_long_leaves_no_file() {
+    let folder = Temp::new("m4-long");
+    // `<stem>.obs.part-<id>` has 255 bytes, `<stem>.gnav.part-<id>` one more.
+    let digits = std::process::id().to_string().len();
+    let stem = "a".repeat(255 - ".obs.part-".len() - digits);
+    let path = folder.put(&format!("{stem}.ubx"), log_bytes());
+    let plan = planned(&path, version(Version::V211));
+    let text = message(run(&plan, &Progress::default()));
+    assert!(text.ends_with("No file was changed."), "{text}");
+    assert_eq!(folder.names(), [format!("{stem}.ubx")]);
+}
+
+/// M4: the guard alone removes each part file that is there.
+#[test]
+fn m4_the_guard_removes_its_files() {
+    let folder = Temp::new("m4-guard");
+    let mut paths: [String; 9] = Default::default();
+    for (path, name) in paths.iter_mut().zip(["a", "b", "c"]) {
+        folder.file(name).to_str().expect("text").clone_into(path);
+    }
+    folder.put("a", OLD);
+    folder.put("c", OLD);
+    folder.put("other", OLD);
+    drop(Parts { paths });
+    assert_eq!(folder.names(), ["other"]);
+}
+
+/// M5: a file of a final name that is made after the plan stays.
+#[test]
+fn m5_a_file_that_appears_meanwhile_stays() {
+    let (folder, plan) = with_log("m5", Choices::default());
+    folder.put("ubx_20080526.sbs", OLD);
+    assert_eq!(
+        message(run(&plan, &Progress::default())),
+        "ubx_20080526.sbs appeared meanwhile. No file was changed."
+    );
+    assert_eq!(folder.text("ubx_20080526.sbs"), OLD);
+    assert_eq!(folder.names(), ["ubx_20080526.sbs", LOG]);
+}
