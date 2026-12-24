@@ -75,3 +75,6 @@ impl Intake {
         (self.bytes_read, self.reader.stats())
     }
 }
+
+#[cfg(test)]
+mod tests;
