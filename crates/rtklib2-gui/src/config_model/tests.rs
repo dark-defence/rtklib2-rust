@@ -2630,3 +2630,35 @@ fn an_unknown_key_is_in_no_write_and_no_delete() {
         assert_eq!(read.keys.len(), 40);
     }
 }
+
+#[test]
+fn a_new_read_ends_the_words_of_an_earlier_write() {
+    let dynmodel = keys::NAVSPG_DYNMODEL;
+    for (held, state) in [
+        (2, RowState::Nothing),
+        (4, RowState::Changed("Car".to_owned())),
+    ] {
+        let (mut model, mut tags, requests) = write_dynmodel(false, false);
+        let none = AckOutcome::NoAnswer;
+        let reads = answer_write(&mut model, &mut tags, requests[0].0, none, false);
+        let silent = report(reads[0].0, read_end(none), false);
+        model.on_report(&mut tags, &silent);
+        assert_eq!(
+            state_text(&model),
+            "No answer. Read again to see the value."
+        );
+        for (tag, request) in model.press_read(&mut tags) {
+            let Request::Read(read) = request else {
+                panic!("a poll");
+            };
+            let mut items = Vec::new();
+            if read.layer == Layer::Ram {
+                items = ram_fixture();
+                items.retain(|(id, _)| *id != dynmodel.id);
+                items.push((dynmodel.id, raw(&dynmodel, held)));
+            }
+            model.on_report(&mut tags, &report(tag, answer(read.layer, items), false));
+        }
+        assert_eq!(model.row_state(&dynmodel), state, "{held}");
+    }
+}

@@ -519,6 +519,10 @@ impl ConfigModel {
     pub(crate) fn press_read(&mut self, tags: &mut TagIssuer) -> Vec<(Tag, Request)> {
         self.auto_read_done = true;
         self.last_write = None;
+        // The read shows what became of an earlier write; an open write keeps its state.
+        if !self.busy() {
+            self.item_job.clear();
+        }
         self.unknown.clear();
         self.reread = [false; 4];
         let mut requests = Vec::new();
