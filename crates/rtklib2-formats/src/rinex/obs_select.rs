@@ -6,15 +6,13 @@
 use super::obs::{RinexObs, sort_epochs};
 use crate::DTTOL;
 use crate::convert::screen::screent;
+use crate::ubx::rawx::LLI_SLIP;
 use rtklib2_core::obs::{CodeSelection, ObsEpoch, SatObs, TimeMark};
 use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::signal::Code;
 use rtklib2_core::time::Time;
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
-
-/// Bit of the loss of lock indicator: cycle slip.
-const LLI_SLIP: u8 = 0x01;
 
 /// What [`read_obs_with`](super::read_obs_with) keeps of a file.
 ///

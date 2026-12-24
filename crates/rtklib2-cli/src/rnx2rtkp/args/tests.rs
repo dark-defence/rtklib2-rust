@@ -146,7 +146,7 @@ fn span_and_step_are_read() {
 }
 
 /// Known difference KD-RX1: RTKLIB-EX reads the leading numbers of these texts,
-/// moves a date that does not exist, or ends after the file is opened.
+/// moves a date that does not exist, or ends with an error text and exit code 0.
 #[test]
 fn times_and_positions_that_c_would_take_are_errors() {
     for (date, time) in [

@@ -3,8 +3,9 @@
 This guide describes the source on this branch. The guide of each release stays on
 the branch `release/<version>` of the repository.
 
-Pages: [library](library.md), [convbin](convbin.md), [rnx2rtkp](rnx2rtkp.md), [str2str](str2str.md),
-[GUI](gui.md), [limits and differences from RTKLIB-EX](differences.md).
+Pages: [library](library.md), [convbin](convbin.md), [rnx2rtkp](rnx2rtkp.md),
+[str2str](str2str.md), [GUI](gui.md),
+[limits and differences from RTKLIB-EX](differences.md).
 
 This page lists the defects of the C reference that rtklib2 fixes. The reference is
 RTKLIB-EX 2.5.1 at commit `62d4677ed8425a4e2748c6d390b500d1afb493fc` of
@@ -1915,15 +1916,19 @@ Programs (8).
 
 - Kind: a value computed from the wrong input.
 - Defined in: program `rtklib2 rnx2rtkp` (file `crates/rtklib2-cli/src/rnx2rtkp/mod.rs`).
-- C place: `app/consapp/rnx2rtkp/rnx2rtkp.c`: function `main`, lines 127-181.
+- C place: `app/consapp/rnx2rtkp/rnx2rtkp.c`: function `main`, lines 127-186.
 - C does: Reads option values with `sscanf`, `atof` and `atoi` and checks nothing. In runs
-  of the C program with made-up command lines: `-ts 2005-04-02 0:10:00` read the year
-  only and solved the whole file; `-sys GR` took GPS only; `-sys S` took the default
-  systems; `-p kinematic` was read as 0, a single point run; `-ti 5m` was read as 5 s;
-  a `-te` date with no day takes day 31, so for a shorter month the end falls in the next
-  one (read from the source).
-- rtklib2 does: Such a value is an option error before any file is opened. `-p` also takes
-  the word of a mode. A `-te` date with no day is the last day of its month.
+  of the C program with made-up command lines: `-ts 2005-04-02 0:10:00` read the year only
+  and solved the whole file; `-sys GR` took GPS only; `-sys S` took the default systems;
+  `-p kinematic` was read as 0, a single point run; `-ti 5m` was read as 5 s; a `-te` date
+  with no day takes day 31, so for a shorter month the end falls in the next one (read
+  from the source). Also read from the source: a day that the month does not have moves
+  into the next month, a step below 0 takes every epoch, and the frequency count of `-f`
+  is not checked. `-te` before `-ts` gives an error text and exit code 0.
+- rtklib2 does: Such a value is an option error before any file is opened, and so are a
+  date or a time of day that the calendar does not have, a frequency count outside 1 to 4,
+  a step below 0 and an end before the start. `-p` also takes the word of a mode. A `-te`
+  date with no day is the last day of its month.
 - Effect: A run never uses a value other than the one typed.
 
 ### KD-RX6

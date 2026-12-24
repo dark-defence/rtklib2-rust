@@ -24,7 +24,8 @@
 //!    only after every output is open; a failure removes the new files.
 //! 8. The header is written, the run is solved, the solutions are written.
 //!
-//! An error in the steps 1 to 7 changes no file.
+//! An error in the steps 1 to 7 changes no file, except a system error while an old
+//! output is emptied: another old output can be empty then.
 //!
 //! # Memory
 //!
@@ -681,7 +682,8 @@ pub fn run_to_writer(
 /// # Errors
 ///
 /// [`PostError`]: an input, the data, the options, the outputs or a write. Only
-/// [`PostError::Write`] can leave a changed file.
+/// [`PostError::Write`], and a system error while an old output is emptied, can leave a
+/// changed file.
 ///
 /// ```no_run
 /// use std::ops::ControlFlow;

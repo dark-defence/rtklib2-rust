@@ -38,7 +38,8 @@ pub(crate) fn value<'a>(args: &'a [String], index: &mut usize) -> Result<&'a str
 
 /// A whole number of ASCII digits. RTKLIB-EX reads these options by their leading
 /// digits and also takes a sign, blanks before the number and text after it; here such
-/// a text is an option error (KD-CL1 of `str2str.rs`, KD-CB1 of `convbin/mod.rs`).
+/// a text is an option error (KD-CL1 of `str2str.rs`, KD-CB1 of `convbin/mod.rs`,
+/// KD-RX1 of `rnx2rtkp/mod.rs`).
 pub(crate) fn number<T: std::str::FromStr>(name: &str, text: &str) -> Result<T, OptionError> {
     let digits = !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
     match text.parse::<T>() {
