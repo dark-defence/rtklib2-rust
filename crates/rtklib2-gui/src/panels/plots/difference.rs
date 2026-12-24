@@ -20,9 +20,10 @@ use crate::compare;
 use crate::cursor;
 use crate::job::{Job, Polled};
 use crate::series::difference::{Differences, difference};
-use crate::series::origin::{Input, NoUp, Source};
+use crate::series::origin::{Input, NoUp};
 use crate::series::{Series, columns};
 use crate::solution_file::LocalPoint;
+use crate::solution_file::Places;
 use crate::track::SolutionKind;
 
 const ONE_FILE_TEXT: &str = "Show two files to see their difference.";
@@ -56,7 +57,7 @@ fn about_own_mean(series: &Series) -> Input {
         kind,
     });
     Input {
-        source: Source::FromBase(Arc::new(points.collect())),
+        places: Places::FromBase(Arc::new(points.collect())),
         base: None,
     }
 }

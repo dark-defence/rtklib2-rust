@@ -3,7 +3,6 @@
 //! A typed place is only drawn: it goes into no status, log, file or `Debug`.
 
 use crate::panels::keep_together;
-use std::sync::Arc;
 
 use eframe::egui;
 use rtklib2_core::coord::Geodetic;
@@ -12,10 +11,8 @@ use super::{PlotFile, Tab};
 use crate::compare::{Summary, rank_value, summary};
 use crate::job::{Job, Polled, Progress};
 use crate::series::Series;
-use crate::series::origin::{
-    About, Input, Missing, NoUp, Origin, Source, TypedPlace, about, mean_place,
-};
-use crate::solution_file::{Heights, LocalPoint, Places};
+use crate::series::origin::{About, Input, Missing, NoUp, Origin, TypedPlace, about, mean_place};
+use crate::solution_file::{Heights, Places};
 use crate::track::SolutionKind;
 
 #[cfg(test)]
@@ -143,16 +140,6 @@ pub(crate) struct Outcome {
     pub(crate) extent: [f64; 2],
 }
 
-fn fix_count(source: &Source) -> (usize, usize) {
-    match source {
-        Source::Earth { points, .. } => (points.len(), points.count(SolutionKind::Fix)),
-        Source::FromBase(points) => {
-            let fix = points.iter().filter(|p| p.kind == SolutionKind::Fix);
-            (points.len(), fix.count())
-        }
-    }
-}
-
 /// Takes each file about `origin`; `reference` is the number of the reference file. It is
 /// not complete when `progress` says to stop.
 pub(crate) fn compute(
@@ -166,7 +153,13 @@ pub(crate) fn compute(
     let entries = files
         .iter()
         .map(|file| {
-            let (epochs, fix) = fix_count(&file.input.source);
+            let places = &file.input.places;
+            let fixed = SolutionKind::ALL.into_iter().zip(places.kind_counts());
+            let fix: usize = fixed
+                .filter(|&(kind, _)| kind == SolutionKind::Fix)
+                .map(|(_, count)| count)
+                .sum();
+            let epochs = places.len();
             let mut numbers = Numbers {
                 epochs,
                 fix_percent: 100.0 * fix as f64 / epochs.max(1) as f64,
@@ -240,8 +233,6 @@ pub(crate) struct Position {
     job: Option<(Key, Job<Outcome>)>,
     /// The key of the work that ended without a result.
     failed: Option<Key>,
-    /// Copies of the vectors of the files that have no place, for the thread.
-    copies: Vec<(u64, Arc<Vec<LocalPoint>>)>,
 }
 
 impl Position {
@@ -338,36 +329,13 @@ impl Position {
         }
     }
 
-    /// The vectors of a file with no place, copied once.
-    fn copy_of(&mut self, number: u64, points: &[LocalPoint]) -> Arc<Vec<LocalPoint>> {
-        if let Some((_, copy)) = self.copies.iter().find(|(of, _)| *of == number) {
-            return Arc::clone(copy);
-        }
-        let copy = Arc::new(points.to_vec());
-        self.copies.push((number, Arc::clone(&copy)));
-        copy
-    }
-
-    fn requests(&mut self, files: &[PlotFile<'_>]) -> Vec<Request> {
+    fn requests(files: &[PlotFile<'_>]) -> Vec<Request> {
         files
             .iter()
-            .map(|plotted| {
-                let (number, file) = (plotted.file.number(), plotted.file.file());
-                let source = match &file.places {
-                    Places::Earth { points, heights } => Source::Earth {
-                        points: Arc::clone(points),
-                        heights: *heights,
-                    },
-                    Places::FromBase(points) => Source::FromBase(self.copy_of(number, points)),
-                };
-                Request {
-                    number,
-                    name: plotted.file.name().to_owned(),
-                    input: Input {
-                        source,
-                        base: file.base,
-                    },
-                }
+            .map(|plotted| Request {
+                number: plotted.file.number(),
+                name: plotted.file.name().to_owned(),
+                input: Input::of(plotted.file.file()),
             })
             .collect()
     }
@@ -397,13 +365,11 @@ impl Position {
             reference,
             origin: self.origin(),
         };
-        self.copies
-            .retain(|(number, _)| key.numbers.contains(number));
         let has = |other: Option<&Key>| other.is_some_and(|other| *other == key);
         if has(self.outcome.as_ref().map(|(of, _)| of)) || has(self.failed.as_ref()) {
             self.job = None;
         } else if !has(self.job.as_ref().map(|(of, _)| of)) {
-            let requests = self.requests(files);
+            let requests = Self::requests(files);
             let (origin, wake) = (key.origin, ctx.clone());
             let job = Job::start(
                 "plot-numbers",
@@ -419,7 +385,6 @@ impl Position {
         self.outcome = None;
         self.job = None;
         self.failed = None;
-        self.copies.clear();
     }
 
     /// The tab, the lists and the fields of the typed place.

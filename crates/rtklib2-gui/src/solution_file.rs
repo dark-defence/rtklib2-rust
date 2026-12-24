@@ -161,7 +161,7 @@ pub(crate) struct LocalPoint {
 }
 
 /// Where the points of a file are.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) enum Places {
     /// Places on Earth. With [`Heights::Geoid`] the positions are not exact in height.
     Earth {
@@ -169,7 +169,7 @@ pub(crate) enum Places {
         heights: Heights,
     },
     /// Vectors from a base station that the file does not name.
-    FromBase(Vec<LocalPoint>),
+    FromBase(Arc<Vec<LocalPoint>>),
 }
 
 impl Places {
@@ -178,6 +178,16 @@ impl Places {
         match self {
             Places::Earth { points, .. } => points.len(),
             Places::FromBase(points) => points.len(),
+        }
+    }
+
+    /// The points of each kind, in the order of [`SolutionKind::ALL`].
+    pub(crate) fn kind_counts(&self) -> [usize; SolutionKind::ALL.len()] {
+        match self {
+            Places::Earth { points, .. } => SolutionKind::ALL.map(|kind| points.count(kind)),
+            Places::FromBase(points) => {
+                SolutionKind::ALL.map(|kind| points.iter().filter(|p| p.kind == kind).count())
+            }
         }
     }
 
@@ -291,14 +301,14 @@ impl Collected {
                 points: Arc::default(),
                 heights,
             },
-            Place::FromBase(_) => Places::FromBase(Vec::new()),
+            Place::FromBase(_) => Places::FromBase(Arc::default()),
         });
         match (places, place) {
             (Places::Earth { points, heights }, Place::Earth(ecef, of)) if *heights == of => {
                 Arc::make_mut(points).push(TrackPoint::new(Some(time), ecef, kind));
             }
             (Places::FromBase(points), Place::FromBase(vector)) => {
-                points.push(LocalPoint { time, vector, kind });
+                Arc::make_mut(points).push(LocalPoint { time, vector, kind });
             }
             _ => return false,
         }
@@ -335,6 +345,7 @@ impl Collected {
                 *points = Arc::new(sorted);
             }
             Places::FromBase(points) => {
+                let points = Arc::make_mut(points);
                 let mut all: Vec<(LocalPoint, Values)> =
                     points.drain(..).zip(self.values.drain(..)).collect();
                 all.sort_by(|a, b| by_time(a.0.time, b.0.time));

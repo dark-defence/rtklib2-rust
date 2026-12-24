@@ -5,10 +5,10 @@
 use rtklib2_core::coord::{EcefPosition, ecef_to_geodetic};
 use rtklib2_core::time::Time;
 
-use super::origin::{Input, NoUp, Source, positions};
+use super::origin::{Input, NoUp, positions};
 use crate::compare::{self, Summary};
 use crate::job::Progress;
-use crate::solution_file::Heights;
+use crate::solution_file::{Heights, Places};
 use crate::track::Gaps;
 
 #[cfg(test)]
@@ -46,10 +46,10 @@ pub(crate) struct Differences {
 }
 
 /// The heights of a file whose places are on Earth.
-fn heights(source: &Source) -> Option<Heights> {
-    match source {
-        Source::Earth { heights, .. } => Some(*heights),
-        Source::FromBase(_) => None,
+fn heights(places: &Places) -> Option<Heights> {
+    match places {
+        Places::Earth { heights, .. } => Some(*heights),
+        Places::FromBase(_) => None,
     }
 }
 
@@ -61,7 +61,7 @@ pub(crate) fn difference(
     second: &Input,
     progress: &Progress,
 ) -> Option<Differences> {
-    let (of_first, of_second) = (heights(&first.source), heights(&second.source));
+    let (of_first, of_second) = (heights(&first.places), heights(&second.places));
     if of_first.is_some() != of_second.is_some() {
         return None;
     }
@@ -71,8 +71,8 @@ pub(crate) fn difference(
         _ => None,
     };
     let vectors = of_first.is_none();
-    let a: Vec<(Time, [f64; 3])> = positions(&first.source).collect();
-    let b: Vec<(Time, [f64; 3])> = positions(&second.source).collect();
+    let a: Vec<(Time, [f64; 3])> = positions(&first.places).collect();
+    let b: Vec<(Time, [f64; 3])> = positions(&second.places).collect();
     let (&(start, _), &(end, _)) = (a.first()?, a.last()?);
     let spans = [[start, end], [b.first()?.0, b.last()?.0]];
     let midnight = super::midnight(start);

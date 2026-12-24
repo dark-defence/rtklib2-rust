@@ -192,7 +192,7 @@ fn vectors_from_a_base_station_are_first_minus_second() {
             kind: SolutionKind::Fix,
         });
         Input {
-            source: Source::FromBase(Arc::new(points.collect())),
+            places: Places::FromBase(Arc::new(points.collect())),
             base: None,
         }
     };

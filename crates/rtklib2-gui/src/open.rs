@@ -261,7 +261,7 @@ impl Files {
                 Polled::Done(Ok((file, series))) => State::Open(OpenFile {
                     number: entry.number,
                     name: entry.name.clone(),
-                    kinds: shares(kind_counts(&file.places)),
+                    kinds: shares(file.places.kind_counts()),
                     track: match &file.places {
                         Places::Earth { points, .. } => Some(Track::of_points(
                             TrackOrigin::File(entry.number),
@@ -381,16 +381,6 @@ fn load(reader: &Reader, path: &Path, limits: Limits, progress: &Progress) -> Lo
     let series = Series::of(&file.places)
         .ok_or_else(|| Failure::Message(solution_file::NO_LINES_TEXT.to_owned()))?;
     Ok((file, series))
-}
-
-/// The points of each kind, in the order of [`SolutionKind::ALL`].
-fn kind_counts(places: &Places) -> [usize; SolutionKind::ALL.len()] {
-    match places {
-        Places::Earth { points, .. } => SolutionKind::ALL.map(|kind| points.count(kind)),
-        Places::FromBase(points) => {
-            SolutionKind::ALL.map(|kind| points.iter().filter(|p| p.kind == kind).count())
-        }
-    }
 }
 
 /// The share of each kind that has a point, largest first, in whole percent.
