@@ -10,6 +10,10 @@
 //! expected value is the C rule that such a record gives no row, so the velocity equals the
 //! one of the same epoch without that Doppler.
 //!
+//! The runs with another Doppler error are `spp_doppler_str1.pos` and
+//! `spp_doppler_zero_str1.pos`, each made with the option file of the same name without
+//! `_str1`, section 51.
+//!
 //! Known difference K8 of `rtklib2_formats::rinex::read_obs`: C stores the Doppler in single
 //! precision. Each Doppler is cast to `f32` and back before the solve, so the input of both
 //! programs is the same value.
@@ -20,7 +24,8 @@ use common::Largest;
 use common::{
     PosLine, RaimEpochBlock, VELOCITY_BOUND, VELOCITY_DEVIATION_BOUND, VelocityLargest,
     VelocityLine, assert_pos_line, compare_velocity_line, parse_pos_lines, print_largest,
-    read_raim_trace_extract, read_velocity_lines, rounding_steps, testdata,
+    read_raim_trace_extract, read_reference_text, read_velocity_lines, rounding_steps,
+    rtk_single_positions, testdata,
 };
 use rtklib2_core::Error;
 use rtklib2_core::ephemeris::Navigation;
@@ -28,6 +33,7 @@ use rtklib2_core::obs::ObsEpoch;
 use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::signal::Code;
 use rtklib2_core::spp::{Solution, Spp, SppOptions};
+use rtklib2_formats::options::read_options_file;
 use rtklib2_formats::rinex::{read_nav_file, read_obs_file};
 use std::sync::OnceLock;
 
@@ -235,6 +241,86 @@ fn the_velocity_with_raim_agrees_with_c() {
     }
     assert_eq!(excluded, RAIM_EPOCHS);
     compare_velocity("spp_raim_vel_fault.pos", &results, &lines, &earlier);
+}
+
+/// The runs with another Doppler error: the option file, the `.pos` file and the value of
+/// the option (Hz).
+const DOPPLER_RUNS: [(&str, &str, f64); 2] = [
+    ("spp_doppler.conf", "spp_doppler_str1.pos", 10.0),
+    ("spp_doppler_zero.conf", "spp_doppler_zero_str1.pos", 0.0),
+];
+
+/// The options that the option file module reads from a stored option file, with the systems
+/// of the runs. The Doppler error of the file is `value`.
+fn doppler_options(conf: &str, value: f64) -> SppOptions {
+    let (set, _) = read_options_file(testdata("reference").join(conf)).unwrap();
+    let (mut options, unsupported) = set.spp_options();
+    assert_eq!(unsupported, [], "{conf}");
+    assert_eq!(options.doppler_error, value, "{conf}");
+    options.systems = SYSTEMS.to_vec();
+    options
+}
+
+/// Position, velocity and deviations of the clean hour agree with the run with the Doppler
+/// error of `conf` in every epoch.
+fn assert_doppler_run((conf, pos, value): (&str, &str, f64)) {
+    let lines = read_velocity_lines(pos);
+    assert_eq!(lines.len(), CLEAN_EPOCHS);
+    let mut spp = Spp::new(doppler_options(conf, value));
+    let results: Vec<_> = clean_epochs()
+        .iter()
+        .map(|epoch| spp.solve(epoch, nav()))
+        .collect();
+    compare_velocity(pos, &results, &lines, &pos_lines("spp_multi_str1.pos"));
+}
+
+#[test]
+fn doppler_error_equals_c() {
+    assert_doppler_run(DOPPLER_RUNS[0]);
+}
+
+/// With the value 0 each range rate has one deviation, so the velocity changes too.
+#[test]
+fn doppler_error_of_zero_equals_c() {
+    assert_doppler_run(DOPPLER_RUNS[1]);
+}
+
+/// The single point position of the RTK engine takes the Doppler error of its options. With
+/// no base record, `output_single` and no dynamics the velocity of the solution is the one
+/// of the single point position.
+#[test]
+fn rtk_gives_the_doppler_error_to_its_single_position() {
+    for (conf, pos, value) in DOPPLER_RUNS {
+        let options = doppler_options(conf, value);
+        let mut solutions = rtk_single_positions(options, clean_epochs(), conf);
+        // The base record has the time of the rover record, so the age is 0; the line of
+        // the run with no base station has no age.
+        for (index, solution) in solutions.iter_mut().enumerate() {
+            assert_eq!(solution.age.take(), Some(0.0), "epoch {index}");
+        }
+        let results: Vec<_> = solutions.into_iter().map(Ok).collect();
+        let lines = read_velocity_lines(pos);
+        compare_velocity(pos, &results, &lines, &pos_lines("spp_multi_str1.pos"));
+    }
+}
+
+/// Each run with another Doppler error differs from the run with the default one in every
+/// line, so an engine that leaves the option out fails its comparison.
+#[test]
+fn doppler_runs_change_every_line() {
+    let solution_lines = |name: &str| -> Vec<String> {
+        let text = read_reference_text(name);
+        let lines = text.lines().filter(|line| !line.starts_with('%'));
+        lines.map(str::to_string).collect()
+    };
+    let default = solution_lines("spp_vel_str1.pos");
+    assert_eq!(default.len(), CLEAN_EPOCHS);
+    for (_, pos, _) in DOPPLER_RUNS {
+        let changed = solution_lines(pos);
+        assert_eq!(changed.len(), CLEAN_EPOCHS, "{pos}");
+        let differing = default.iter().zip(&changed).filter(|(a, b)| a != b).count();
+        assert_eq!(differing, CLEAN_EPOCHS, "{pos}");
+    }
 }
 
 /// The error that the Doppler of the other code gets (Hz): 1000 Hz is about 190 m/s at the GPS
