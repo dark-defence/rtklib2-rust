@@ -11697,9 +11697,9 @@ once, in a folder with a copy of testdata/reference/pos_form_llh.pos (section 39
     <bin>/pos2kml -o pos_form_llh.kml pos_form_llh.pos
 
 The file has one line of 10 places, a folder with the 10 places of the solution and one place
-for the base. The numbers of the 21 places are those of the .pos file, digit by digit: its ten
-solution lines and the line "ref pos". All latitudes are above 10 degrees, so no number is
-padded with a blank.
+for the base. The longitudes and latitudes of the 21 places are those of the .pos file, digit
+by digit: its ten solution lines and the line "ref pos". Every height is 0.000. All longitudes
+are above 100 degrees and all latitudes above 10 degrees, so no number is padded with a blank.
 
 Test: crates/rtklib2-gui/src/kml/tests/real.rs and the test of the open files in
 crates/rtklib2-gui/src/open/tests.rs.

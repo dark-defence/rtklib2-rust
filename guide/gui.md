@@ -34,7 +34,7 @@ The program starts with two cards. **Look at files** has the button **Open files
 panel. The cards go away with a tab, with **Connect** or when a file is opened.
 
 On Linux under Wayland the task bar shows a general icon in place of the one of the
-program: there a program cannot set its own.
+program: the program cannot set it there.
 
 ## Before you connect: what the program changes in the receiver
 
