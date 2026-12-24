@@ -220,7 +220,6 @@ pub(crate) struct SolutionFile {
     #[cfg_attr(not(test), expect(dead_code, reason = "no plot shows them"))]
     pub(crate) values: Vec<Values>,
     /// The base station, when the file names it.
-    #[cfg_attr(not(test), expect(dead_code, reason = "no view takes it as origin"))]
     pub(crate) base: Option<EcefPosition>,
     /// The median time step (s); `None` for fewer than two points.
     #[cfg_attr(not(test), expect(dead_code, reason = "no view compares two files"))]

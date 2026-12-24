@@ -248,8 +248,8 @@ fn frame_of(
     };
     match origin {
         Origin::EachMean => Ok((own(file), None)),
+        Origin::Typed(_) if file_local => Err(lost(false)),
         Origin::Typed(None) => Err(Missing::Untyped),
-        Origin::Typed(Some(_)) if file_local => Err(lost(false)),
         Origin::Typed(Some(typed)) => {
             let place = typed.geodetic();
             let ecef = geodetic_to_ecef(&place).into_array();

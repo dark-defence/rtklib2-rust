@@ -4,12 +4,15 @@
 
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
 use eframe::egui;
 use eframe::egui::epaint::{ClippedShape, ColorMode};
 use eframe::egui::{Color32, Shape};
 
+use super::position::Relative;
 use super::*;
+use crate::layers::LayerList;
 use crate::open::tests::{made, opened, settle, stored};
 use crate::open::{Files, Row};
 
@@ -90,12 +93,34 @@ fn frame(
     }
 }
 
-/// Two frames of a new view in a new context; the second one is given.
+/// Draws frames until the work of the view has ended, then two more; the last one is
+/// given.
+fn settled(
+    ctx: &egui::Context,
+    view: &mut PlotsView,
+    files: &[PlotFile<'_>],
+    any_open: bool,
+    size: egui::Vec2,
+) -> Frame {
+    let end = Instant::now() + Duration::from_secs(60);
+    loop {
+        frame(ctx, view, files, any_open, size, Vec::new());
+        if !view.position.computing() {
+            break;
+        }
+        assert!(Instant::now() < end, "the work goes on");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    frame(ctx, view, files, any_open, size, Vec::new());
+    frame(ctx, view, files, any_open, size, Vec::new())
+}
+
+/// The frames of a new view in a new context until its work has ended; the last one is
+/// given.
 fn drawn(files: &[PlotFile<'_>], any_open: bool, size: egui::Vec2) -> (PlotsView, Frame) {
     let ctx = egui::Context::default();
     let mut view = PlotsView::default();
-    frame(&ctx, &mut view, files, any_open, size, Vec::new());
-    let second = frame(&ctx, &mut view, files, any_open, size, Vec::new());
+    let second = settled(&ctx, &mut view, files, any_open, size);
     for clash in ID_CLASH_TEXTS {
         assert!(!second.text.contains(clash), "{}", second.text);
     }
@@ -217,10 +242,10 @@ fn each_plot_is_at_least_90_points_high() {
             view.heights
         );
     }
-    // A high window is filled.
+    // A high window is filled: the head and the strip take less than a sixth of it.
     let (view, _) = drawn(&plotted(&files), true, egui::vec2(1000.0, 700.0));
     assert!(
-        view.heights.iter().all(|&h| h > 200.0),
+        view.heights.iter().all(|&h| h > 190.0),
         "{:?}",
         view.heights
     );
@@ -464,6 +489,7 @@ fn the_values_of_the_plots_are_those_in_the_range_of_time() {
     let drawing = |points: &[(f64, f64)]| Drawing {
         pieces: vec![points.iter().map(|&(x, y)| PlotPoint::new(x, y)).collect()],
         marks: Vec::new(),
+        kinds: Default::default(),
     };
     let one = drawing(&[(0.0, 100.0), (1.0, 2.0), (2.0, 4.0), (3.0, -100.0)]);
     let y = |range| y_range([&one].into_iter(), range);

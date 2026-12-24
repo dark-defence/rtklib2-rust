@@ -135,7 +135,6 @@ pub(crate) fn rank_value(values: &mut [f64], part: usize, of: usize) -> Option<f
 
 /// What the positions of a file say about an origin: east, north and up (m). A value
 /// that is NaN stays NaN.
-#[cfg_attr(not(test), expect(dead_code, reason = "no view takes it"))]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Summary {
     pub(crate) mean: [f64; 3],
@@ -148,7 +147,6 @@ pub(crate) struct Summary {
 }
 
 /// The [`Summary`] of `points`, which are offsets from the origin; `None` for no point.
-#[cfg_attr(not(test), expect(dead_code, reason = "no view takes it"))]
 pub(crate) fn summary(points: &[[f64; 3]]) -> Option<Summary> {
     let statistics = statistics(points)?;
     let mut distances: Vec<f64> = points.iter().map(|p| p[0].hypot(p[1])).collect();
@@ -161,7 +159,6 @@ pub(crate) fn summary(points: &[[f64; 3]]) -> Option<Summary> {
 }
 
 /// The root of the mean square of each axis about the origin; `None` for no point.
-#[cfg_attr(not(test), expect(dead_code, reason = "no view takes it"))]
 pub(crate) fn rms(points: &[[f64; 3]]) -> Option<[f64; 3]> {
     let n = (!points.is_empty()).then_some(points.len() as f64)?;
     let squares = points.iter().fold([0.0; 3], |sum: [f64; 3], point| {
@@ -181,7 +178,6 @@ pub(crate) struct Statistics {
     pub(crate) std_dev: [f64; 3],
 }
 
-#[cfg_attr(not(test), expect(dead_code, reason = "no view takes it"))]
 impl Statistics {
     /// The standard deviation with the divisor n - 1; `None` for one point.
     pub(crate) fn sample_std_dev(&self) -> Option<[f64; 3]> {
