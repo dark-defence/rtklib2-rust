@@ -11515,7 +11515,8 @@ changed program.
 
 Solution lines: 120, 118 with Q 1 and 2 with Q 2, in both files. Soundness counts of section 14:
 0 and 0. Trace of both programs: 204 searches, 99 calls of the hold, none with too few pairs,
-86 searches that are repeated without the new satellites, 86 failed ratio tests. In a trace a
+86 searches that are repeated without the new satellites, 86 failed ratio tests, 450 lines of
+a delayed satellite ("remove sat"). In a trace a
 line "3 holdamb :" comes at each call of the hold, also when the call ends with too few pairs:
 the holds that change the filter are the calls minus the lines "not enough sats to hold
 ambiguity". The counts of section 38 count the calls.
