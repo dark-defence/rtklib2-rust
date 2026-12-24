@@ -4,6 +4,7 @@
 //! reader ([`rinex::read_obs`]), the RINEX 2 and RINEX 3 navigation reader
 //! ([`rinex::read_nav`]) and the writer of the `.pos` solution file ([`pos::PosWriter`]).
 //! The module [`pos`] also reads that file record by record ([`pos::PosReader`]).
+//! The module [`antex`] reads antenna calibration files (ANTEX).
 //! The module [`ubx`] has the frame codec of the u-blox UBX protocol.
 //! The module [`navmsg`] decodes the navigation messages of the satellites (GPS and QZSS
 //! LNAV, GLONASS, Galileo I/NAV, BeiDou D1/D2 and SBAS); all receiver formats share it.
@@ -67,6 +68,8 @@ pub(crate) const DTTOL: f64 = 0.025;
 
 mod angle;
 mod error;
+
+pub mod antex;
 
 pub mod pos;
 
