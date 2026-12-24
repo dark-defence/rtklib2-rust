@@ -211,6 +211,14 @@ impl Satellites {
         }
     }
 
+    /// Takes `new` in place of its own, and keeps the paths that are made: each holds
+    /// its minute and the number of its records, so one that no longer fits is made
+    /// again.
+    pub(crate) fn replace(&mut self, new: Satellites) {
+        let paths = std::mem::take(&mut self.paths);
+        *self = Satellites { paths, ..new };
+    }
+
     /// Takes the time of the receiver that arrived at `at`.
     pub(crate) fn on_time(&mut self, time: Time, at: Instant) {
         self.clock = Some((time, at));
@@ -281,6 +289,8 @@ impl Satellites {
         let store = self.store;
         let kept = self.paths.get(&entry.key);
         if kept.is_none_or(|kept| kept.minute != minute || kept.store != store) {
+            #[cfg(test)]
+            tests::PATHS_MADE.set(tests::PATHS_MADE.get() + 1);
             let path = self.new_path(entry.satellite, time);
             let kept = KeptPath {
                 minute,

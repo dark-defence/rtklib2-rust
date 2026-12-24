@@ -130,7 +130,7 @@ impl Model {
         self.stats = seen.stats;
         self.live = seen.live;
         self.spp = seen.spp;
-        self.satellites = seen.satellites;
+        self.satellites.replace(seen.satellites);
     }
 
     /// Notes what a request of the program itself is for. It does not take a read: the
