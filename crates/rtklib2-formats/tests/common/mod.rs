@@ -2275,6 +2275,8 @@ pub struct FixTraceEpoch {
     pub searches: Vec<FixTraceAttempt>,
     /// The messages of the lines `2 <time>: `, without the time.
     pub messages: Vec<String>,
+    /// The line `3 holdamb :`: a call of the hold, also one with too few pairs.
+    pub held: bool,
     /// Lines `3 udbias : obs outage counter overflow`.
     pub outages: usize,
     /// The satellites of the lines `3 AR: exclude sat`.
@@ -2352,6 +2354,8 @@ pub fn parse_fix_trace_extract(text: &str) -> Vec<FixTraceEpoch> {
                 search.expect("a search").verdict = Some(parse_verdict(false, message));
             }
             epoch.messages.push(message.to_string());
+        } else if line == "3 holdamb :" {
+            epoch.held = true;
         } else if line.starts_with("3 udbias : obs outage counter overflow") {
             epoch.outages += 1;
         } else if line.starts_with("3 Fix and hold complete") {

@@ -200,6 +200,37 @@ fn gps_ar_gap_agrees_with_the_stored_c_run() {
     check_static_start("gps_ar_gap", 10, 10);
 }
 
+/// The number of holds of the run `name` that change the filter and of those with too few
+/// pairs, against `wanted`: the counts of the trace of the C program.
+fn check_holds(name: &str, wanted: (usize, usize)) {
+    let run = read_rtk_run(name);
+    let mut rtk = Rtk::new(pair_options(&run)).expect("valid options");
+    let (mut held, mut too_few) = (0, 0);
+    for (index, epoch) in run.rover.iter().enumerate() {
+        let _ = rtk.solve(epoch, &run.engine_base(index), &run.base_position, &run.nav);
+        for event in rtk.events() {
+            match event {
+                RtkEvent::AmbiguitiesHeld { .. } => held += 1,
+                RtkEvent::TooFewToHold { .. } => too_few += 1,
+                _ => {}
+            }
+        }
+    }
+    assert_eq!((held, too_few), wanted, "{name}");
+}
+
+#[test]
+fn gps_ar_hold_agrees_with_the_stored_c_run() {
+    check_stored_run("gps_ar_hold", 115, 111, [111, 0, 0, 0, 0, 0]);
+    check_holds("gps_ar_hold", (92, 0));
+}
+
+#[test]
+fn multi_ar_kin_agrees_with_the_stored_c_run() {
+    check_stored_run("multi_ar_kin", 120, 118, [132, 0, 29, 0, 0, 13]);
+    check_holds("multi_ar_kin", (99, 0));
+}
+
 /// The options of the integer search of the stored option file of the run `name`.
 fn file_options(name: &str) -> AmbiguityOptions {
     ambiguity_options(&conf_entries(&read_rtk_run_file(name, ".conf")))
@@ -403,6 +434,21 @@ fn assert_events(what: &str, events: &[RtkEvent], c: &FixTraceEpoch) {
             message("large residual"),
         ),
         (
+            "hold",
+            count(|e| {
+                matches!(
+                    e,
+                    RtkEvent::AmbiguitiesHeld { .. } | RtkEvent::TooFewToHold { .. }
+                )
+            }),
+            usize::from(c.held),
+        ),
+        (
+            "too few to hold",
+            count(|e| matches!(e, RtkEvent::TooFewToHold { .. })),
+            message("not enough sats to hold ambiguity"),
+        ),
+        (
             "static start over",
             count(|e| matches!(e, RtkEvent::StaticStartFinished { .. })),
             usize::from(c.switched),
@@ -444,15 +490,15 @@ fn assert_events(what: &str, events: &[RtkEvent], c: &FixTraceEpoch) {
 
 /// The satellites, the states and the fixed values of each epoch of the run `name` against
 /// the status file of the C program. `wanted`: epochs and rows of `$SAT` by the flag (not
-/// used, left out, used).
-fn check_status_file(name: &str, epochs_wanted: usize, wanted: [usize; 3]) {
+/// used, left out, used, held).
+fn check_status_file(name: &str, epochs_wanted: usize, wanted: [usize; 4]) {
     let run = read_rtk_run(name);
     let stat = parse_stat(&read_rtk_run_file(name, ".pos.stat"));
     let mut rtk = Rtk::new(pair_options(&run)).expect("valid options");
     let mut largest = FieldLargest::default();
     let mut epochs = stat.iter();
-    // rows of `$SAT` by the flag: not used, left out, used
-    let mut flags = [0_usize; 3];
+    // rows of `$SAT` by the flag: not used, left out, used, held
+    let mut flags = [0_usize; 4];
     let mut count = 0;
     for (index, epoch) in run.rover.iter().enumerate() {
         let base = run.engine_base(index);
@@ -474,7 +520,8 @@ fn check_status_file(name: &str, epochs_wanted: usize, wanted: [usize; 3]) {
                 let at = match status.ambiguity {
                     AmbiguityUse::NotUsed => 0,
                     AmbiguityUse::LeftOut => 1,
-                    _ => 2,
+                    AmbiguityUse::Used => 2,
+                    _ => 3,
                 };
                 flags[at] += 1;
             }
@@ -488,12 +535,17 @@ fn check_status_file(name: &str, epochs_wanted: usize, wanted: [usize; 3]) {
 
 #[test]
 fn gps_ar_cont_agrees_with_the_c_status_file() {
-    check_status_file("gps_ar_cont", 115, [56, 0, 1394]);
+    check_status_file("gps_ar_cont", 115, [56, 0, 1394, 0]);
 }
 
 #[test]
 fn gps_ar_gap_agrees_with_the_c_status_file() {
-    check_status_file("gps_ar_gap", 11, [14, 0, 126]);
+    check_status_file("gps_ar_gap", 11, [14, 0, 126, 0]);
+}
+
+#[test]
+fn gps_ar_hold_agrees_with_the_c_status_file() {
+    check_status_file("gps_ar_hold", 115, [56, 0, 266, 1128]);
 }
 
 /// With the mode off the engine searches nothing: no ratio, no attempt, no fixed state and
