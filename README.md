@@ -38,7 +38,7 @@ effort.
 
 - **Checked against C.** Tests compare results epoch by epoch with stored output of
   RTKLIB-EX. In release builds on macOS ARM64, every solution line of all stored RTK
-  float runs but two, and of sixteen stored runs with integer ambiguity search, must equal
+  float runs but two, and of seventeen stored runs with integer ambiguity search, must equal
   the stored text. Where fix KD-RK18 changes a run, that text comes from RTKLIB-EX with
   one function changed, for auto calibration also with one line changed. See [the
   checks](#checks-against-the-c-program).
@@ -356,10 +356,11 @@ and 1717 lines of 15 runs the text of the changed one. Two runs have separate ch
   and deviations. The position check allows 0.15 m per axis from C. The deviations
   are only printed as information.
 
-Sixteen stored runs with integer ambiguity search (continuous, instantaneous,
+Seventeen stored runs with integer ambiguity search (continuous, instantaneous,
 fix-and-hold, also for GLONASS, GLONASS auto calibration, static start, one with
-dynamics and 30 s between the epochs and one with the default options) are compared too.
-In release builds on macOS ARM64 all their 1786 solution lines must equal the C text;
+dynamics and 30 s between the epochs, one with the default options and one of a moving
+receiver) are compared too.
+In release builds on macOS ARM64 all their 2086 solution lines must equal the C text;
 115 of them are text of the unchanged program. On every target the tests require the
 time, status and satellite count of C, ratio, position and deviations within stated
 bounds, and for each search of thirteen runs the satellite pairs, integers and verdict

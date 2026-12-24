@@ -260,6 +260,16 @@
 //! solution does not depend on the reference; the residuals, the outlier test and the
 //! post-fit test of each row, and the last digits of a deviation can.
 //!
+//! The effect can be far larger. A reference with a slip has a bias that just started again,
+//! and RTKLIB-EX then takes a ten times wider outlier limit for every row of its group, so it
+//! keeps rows that rtklib2 rejects. After a loss of signal the two solutions can then differ
+//! by metres. Measured with the default options on a public recording of a receiver that
+//! drives in a city (50 minutes, one epoch each second; see
+//! `testdata/reference/commands.txt`, section 58): of 2999 lines, 932 differ by more than
+//! 1 cm and 278 by more than 1 m, at most 75 m; the status differs in 81 lines; 739 lines
+//! are fixed in rtklib2 and 702 in RTKLIB-EX. No true track is known, so this does not say
+//! which one is nearer.
+//!
 //! KD-RK9: with the ionosphere-free combination, the half-cycle variance (0.01 m2) is added
 //! when the half-cycle flag is set on slot 0 or on the second slot of the combination.
 //! RTKLIB-EX reads only slot 0.
@@ -316,9 +326,10 @@
 //! `(I - K H') P (I - K H')' + K R K'`, with the gain from the factors `L D L'` of
 //! `H' P H + R`. RTKLIB-EX computes `(I - K H') P` with a matrix inverse. With dynamics on
 //! and 15 s or more between the epochs that form can lose every digit: variances become zero
-//! or negative, and later positions can be wrong by kilometres. Without dynamics the
-//! deviations differ by at most 0.006 m in the stored runs. An update whose `H' P H + R` is
-//! not positive definite is refused with an error; RTKLIB-EX goes on.
+//! or negative, and later positions can be wrong by kilometres. The deviations can differ
+//! from 10 s between the epochs on. Without dynamics the deviations differ by at most
+//! 0.006 m in the stored runs. An update whose `H' P H + R` is not positive definite is
+//! refused with an error; RTKLIB-EX goes on.
 //!
 //! KD-RK19: with [`GlonassAmbiguity::FixAndHold`] a hold moves fractions of GLONASS phase
 //! biases into channel biases on the first two frequencies only. A third frequency has one
