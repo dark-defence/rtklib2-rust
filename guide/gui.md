@@ -202,8 +202,8 @@ one counts:
 | State | Means |
 | --- | --- |
 | **off** | the calculation of rtklib2 is off |
-| **not connected** | no port is open |
 | **stopped** | the calculation has stopped; the view **rtklib2** says why |
+| **not connected** | no port is open |
 | **no fix** | the receiver says that it has no fix |
 | **no solution** | the newest epoch of rtklib2 has no solution |
 | **waiting** | no position since **Connect** |
