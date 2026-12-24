@@ -31,8 +31,9 @@ row is complete on its own. Unless a row says so, it makes no claim that the cas
 happens in real data. A row says when a stored run of the tests reaches the case.
 
 Areas of this page, in order: Time and coordinates (1); Navigation data (2); RTK (20);
-Solution and text formats (18); Option files (6); RINEX (11); RTCM 3 (17); UBX (11);
-Converter (5); Streams and stream server (9); NTRIP (5); Programs (6).
+Post-processing (1); Solution and text formats (18); Option files (6); RINEX (11);
+RTCM 3 (17); UBX (11); Converter (5); Streams and stream server (9); NTRIP (5);
+Programs (6).
 
 ## Time and coordinates
 
@@ -417,6 +418,20 @@ Converter (5); Streams and stream server (9); NTRIP (5); Programs (6).
   step of 5 degrees, and names its line.
 - Effect: No correction with values at wrong angles. All 382 receiver antennas of the
   IGS file `igs14.atx` start at 0 with a step of 5 degrees.
+
+## Post-processing
+
+### KD-PP9
+
+- Kind: data loss or damage of a file.
+- Defined in: `rtklib2_stream::post_files` (file
+  `crates/rtklib2-stream/src/post_files.rs`).
+- C place: `src/postpos.c`: function `outhead`, line 996.
+- C does: An output file that is also an input file is emptied and gets the solution. The
+  run ends with no message.
+- rtklib2 does: Compares the files by their identity, not by the text of the name, and
+  refuses such an output. No input is changed.
+- Effect: An input file is not lost. Seen in a run of the C program.
 
 ## Solution and text formats
 

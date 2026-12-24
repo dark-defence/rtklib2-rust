@@ -7,9 +7,10 @@ Pages: [library](library.md), [convbin](convbin.md), [str2str](str2str.md),
 [GUI](gui.md), [fixed C defects](fixed-c-defects.md).
 
 The rows of this page are listed by area, in this order: Time and coordinates (4);
-Navigation data (18); Positioning (3); RTK (11); Solution and text formats (12); Option
-files (2); RINEX (14); RTCM 3 (12); UBX (11); Converter (8); Streams and stream server
-(58); NTRIP (20); Programs (6). The group "Kept as in C" follows them.
+Navigation data (18); Positioning (3); RTK (10); Post-processing (2); Solution and text
+formats (12); Option files (2); RINEX (14); RTCM 3 (12); UBX (11); Converter (8);
+Streams and stream server (58); NTRIP (20); Programs (6). The group "Kept as in C"
+follows them.
 
 ## Reference and what "match" means
 
@@ -639,6 +640,22 @@ Each row below is complete on its own, with the C place at the reference commit.
 - rtklib2 does: The reduction stops after 100000 exchanges with `Error::NotConverged`.
 - Effect: None is known. The largest number seen with real data is 792 (1169 calls, up to 51
   ambiguities).
+
+## Post-processing
+
+### KD-PP8
+
+- Kind: stricter input check.
+- Defined in: `rtklib2_stream::post_files` (file
+  `crates/rtklib2-stream/src/post_files.rs`).
+- C place: `src/rinex.c`: function `readrnxfile`, lines 1690-1697.
+- C place: `src/postpos.c`: function `readobsnav`, lines 733-770.
+- C does: A post-processing run goes on without an input file that is not there or cannot
+  be read, and without a third receiver, with no message.
+- rtklib2 does: Ends the run with an error that names the file, before any output is made.
+  The same holds for a file that is not a RINEX file of the kind of its list.
+- Effect: A run over a wrong file name gives an error where C gives a solution from fewer
+  files.
 
 ### KD-PP10
 

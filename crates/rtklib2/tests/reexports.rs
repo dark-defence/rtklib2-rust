@@ -554,3 +554,13 @@ fn status_writer() {
     let writer = StatusWriter::new(Vec::new(), StatusLevel::Residual);
     assert!(writer.into_inner().is_empty());
 }
+
+#[test]
+fn post_processing_over_files() -> std::io::Result<()> {
+    use rtklib2::stream::post_files::{PostFiles, PostOutput, PostSpan, run_to_writer};
+    let _ = run_to_writer;
+    assert!(PostFiles::default().rover.is_empty());
+    assert!(PostSpan::default().start.is_none() && PostOutput::default().header);
+    assert_eq!(rtklib2::rinex::read_file_type(&b""[..])?, None);
+    Ok(())
+}
