@@ -711,16 +711,16 @@ fn rtk_multi_l3_agrees_with_the_c_program() {
 
 /// Source: the 120 lines of the stored `rtk_gps_kin.pos` (kinematic, dynamics on), and the first
 /// epoch of `rtk_gps_kin.pos.stat` and of `rtk_gps_kin_trace.txt` of the unchanged C program
-/// (`read_original_run_file`). Rules: epoch 0 is `Ok` and its
-/// line passes the checks of `check_pair_run` with `DEVIATION_BOUND`; at epoch 0 the solution pairs
-/// with the first status epoch (`assert_status_pairing`: week, time of week within `TIME_BOUND`,
-/// status) and the views agree with it (`assert_status_views`), the 48 double differences (24 of
-/// `Iteration(0)`, 24 of `PostFit`) agree with the `3 sat=` lines of epoch 0
-/// (`assert_double_differences`), and the engine has no event, as the trace has no message line
-/// (`assert_events`). Why the views, the double differences and the events at epoch 0 only: the
-/// trace of the changed C program holds the messages only, and the status file is of the
-/// unchanged program, which loses the digits of its covariance after this epoch (known
-/// difference KD-RK18 of the module documentation of `rtklib2_core::rtk`).
+/// (`read_original_run_file`). Rules: epoch 0 is `Ok` and its line passes the checks of
+/// `check_pair_run` with `DEVIATION_BOUND`; at epoch 0 the solution pairs with the first status
+/// epoch (`assert_status_pairing`: week, time of week within `TIME_BOUND`, status) and the views
+/// agree with it (`assert_status_views`), the 48 double differences (24 of `Iteration(0)`, 24 of
+/// `PostFit`) agree with the `3 sat=` lines of epoch 0 (`assert_double_differences`), and the
+/// engine has no event, as the trace has no message line (`assert_events`). Why the views, the
+/// double differences and the events at epoch 0 only: the trace of the changed C program holds
+/// the messages only, and the status file is of the unchanged program, which loses the digits of
+/// its covariance after this epoch (known difference KD-RK18 of the module documentation of
+/// `rtklib2_core::rtk`).
 /// Information (printed, not asserted): the number of `Ok` and `Err` epochs with the kinds of
 /// error, the first epoch with a value outside the bounds, the largest difference of each column
 /// over the `Ok` epochs 1 to 119 with its epoch, and the event counts. Rule RT (module doc) holds
