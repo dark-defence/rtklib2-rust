@@ -42,6 +42,7 @@ use rtklib2_formats::ubx::cfg::{KeyId, RawValue, keys};
 
 pub(super) mod names;
 mod positions;
+mod several;
 
 /// A port that no test opens.
 pub(super) const MADE_UP_PORT: &str = "/dev/ttyACM0";
