@@ -468,3 +468,115 @@ fn the_plots_and_the_tabs_fit_a_low_window() {
         }
     }
 }
+
+/// The names of the shown tracks in the order of the list.
+fn shown_names(app: &App) -> Vec<String> {
+    let shown = app.layers.shown(&app.model.tracks, &app.files, false, true);
+    shown.iter().map(|one| one.name.to_owned()).collect()
+}
+
+const THREE: [&str; 3] = ["rtk_gps_age", "rtk_gps_ar_cont", "rtk_multi_ar_cont"];
+
+/// Opens the menu of the row `name` and clicks `item` in it.
+fn menu(app: &mut App, name: &str, item: &str) {
+    let at = spoken(app, &format!("Menu of {name}"));
+    click(app, at);
+    let at = place_of(app, item);
+    click(app, at);
+}
+
+#[test]
+fn remove_in_the_menu_takes_that_file_and_no_other() {
+    let mut app = App::offline();
+    open(&mut app, &THREE);
+    app.view = View::Dashboard;
+    menu(&mut app, "rtk_gps_ar_cont.pos", "Remove");
+    all_text(&mut app);
+    let left = ["rtk_gps_age.pos", "rtk_multi_ar_cont.pos"];
+    assert_eq!(row_names(&app), left);
+    assert_eq!(shown_names(&app), left);
+}
+
+#[test]
+fn move_up_in_the_menu_of_a_file_swaps_it_with_the_one_above() {
+    let mut app = App::offline();
+    open(&mut app, &THREE);
+    app.view = View::Dashboard;
+    menu(&mut app, "rtk_multi_ar_cont.pos", "Move up");
+    let order = [
+        "rtk_gps_age.pos",
+        "rtk_multi_ar_cont.pos",
+        "rtk_gps_ar_cont.pos",
+    ];
+    assert_eq!(shown_names(&app), order);
+}
+
+#[test]
+fn a_double_click_on_the_row_of_a_file_goes_to_its_track() {
+    let mut app = App::offline();
+    open(&mut app, &["rtk_gps_age"]);
+    app.view = View::Dashboard;
+    // The shares of the solution types stand right of the box.
+    let at = spoken(&mut app, "Show rtk_gps_age.pos") + egui::vec2(60.0, 0.0);
+    click(&mut app, at);
+    click(&mut app, at);
+    all_text(&mut app);
+    assert_eq!(app.view, View::Map);
+    let camera = app.map.camera.expect("a camera");
+    let want = over_first_file(&app, 1.0);
+    assert!((camera.lat - want.lat).abs() < 1e-4, "{camera:?}");
+    assert!((camera.lon - want.lon).abs() < 1e-4, "{camera:?}");
+}
+
+#[test]
+fn back_returns_after_go_to_of_a_file() {
+    let mut app = map_window(20.0, 10.0, 1_000_000.0);
+    open(&mut app, &["rtk_gps_age"]);
+    app.map.stay();
+    all_text(&mut app);
+    let before = app.map.camera.expect("a camera");
+    menu(&mut app, "rtk_gps_age.pos", "Go to");
+    all_text(&mut app);
+    assert_ne!(app.map.camera, Some(before));
+    let at = spoken(&mut app, "Back");
+    click(&mut app, at);
+    all_text(&mut app);
+    assert_eq!(app.map.camera, Some(before));
+}
+
+/// The places of every button that opens the dialog.
+fn open_buttons(app: &mut App) -> Vec<egui::Pos2> {
+    window_frame(app, egui::RawInput::default(), SCREEN);
+    let output = window_frame(app, egui::RawInput::default(), SCREEN);
+    output
+        .shapes
+        .iter()
+        .filter_map(|clipped| match &clipped.shape {
+            Shape::Text(text) if text.galley.text() == "Open files..." => {
+                Some(text.visual_bounding_rect().center())
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn the_buttons_of_the_start_card_and_of_the_plots_are_off_while_the_dialog_is_open() {
+    for view in [View::Start, View::Plots] {
+        let mut app = App::offline();
+        app.view = view;
+        let places = open_buttons(&mut app);
+        assert_eq!(places.len(), 2, "{view:?}: the left panel and the view");
+        for &at in &places {
+            app.view = view;
+            click(&mut app, at);
+            assert!(std::mem::take(&mut app.dialog_wish), "{view:?} {at:?}");
+        }
+        app.files.wait_for(Box::pin(pending()));
+        for &at in &places {
+            app.view = view;
+            click(&mut app, at);
+            assert!(!app.dialog_wish, "{view:?} {at:?}");
+        }
+    }
+}
