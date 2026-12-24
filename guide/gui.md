@@ -6,9 +6,11 @@ branch `release/<version>` of the repository.
 Pages: [library](library.md), [convbin](convbin.md), [str2str](str2str.md),
 [limits and differences](differences.md), [fixed C defects](fixed-c-defects.md).
 
-`rtklib2-gui` is a desktop program for u-blox receivers. It is a program, not part of
+`rtklib2-gui` is a desktop program for u-blox receivers and for solution files. It is a
+program, not part of
 the library, and it is not published on crates.io. It runs on Linux, macOS and Windows.
-It needs desktop graphics and access to a serial port.
+It needs desktop graphics, and access to a serial port when a receiver is used. On macOS it
+needs macOS 11 or newer.
 
 ## Start the program
 
@@ -23,6 +25,13 @@ cargo run --locked -p rtklib2-gui --release
 
 The first line starts a program that is on your PATH. The second line builds and starts
 it from a source checkout.
+
+Names of files that follow the program name are opened at the start, for example
+`rtklib2-gui run.pos`. A name that starts with `-` is not read as a file.
+
+The program starts with two cards. **Look at files** has the button **Open files...**.
+**Use a receiver** has the port list, **Connect** and **Refresh**, the same as the left
+panel. The cards go away with a tab, with **Connect** or when a file is opened.
 
 ## Before you connect: what the program changes in the receiver
 
@@ -77,9 +86,41 @@ the right headers.
 3. Choose **Record** to save the bytes that the program receives. Choose **Stop
    recording** to close the file.
 
+## Open solution files
+
+The program reads the solution files (`.pos`) that rtklib2 and RTKLIB write. There are
+three ways to open them, and several files can be open side by side:
+
+- the button **Open files...**, on the first card, in the left panel and in the view
+  **Plots**;
+- files dropped on the window (not under Wayland, where the window gets no dropped file);
+- names of files that follow the program name.
+
+On Linux the button needs `xdg-desktop-portal` with a backend for your desktop, or
+`zenity`. When no file comes back from the dialog, a line below the button says so.
+
+The program does not change a file and does not send it anywhere. It shows the name of the
+file, not its folder. A file that cannot be read stays in the list with the reason, and
+**Remove** takes it away. Lines that cannot be read are counted and named; the other lines
+are used. A file of time marks that have no position says so. All open files together hold
+at most 4,000,000 points.
+
+A file of east, north and up values from a base station has a place on the map only when
+the file names the base station; its plots work without it. A height above the geoid is
+used as if it were a height above the ellipsoid, and the row says so.
+
+The view **Plots** shows the east, north and up of each file against time, each file
+relative to its own mean. Times are in GPS time. Drag a plot or use the wheel to move
+along and to zoom the time axis; the three plots move together. A double click shows the
+whole time again.
+
 ## Layers
 
-The left panel lists the two positions of the receiver under **Layers**:
+The left panel lists the open files and the two positions of the receiver under
+**Layers**. A file row has a box that shows or hides its track, its mark and colour, the
+kinds of its solutions and a menu to change its look, to move it, to go to its track or to
+remove it. A double click on the row goes to its track. A file is added with the first
+mark and colour that no other row has, and after six rows grey.
 
 - **Raw** is the position that the receiver reports (it needs both NAV-PVT and
   NAV-HPPOSLLH). These are not the raw measurements.
@@ -112,15 +153,16 @@ stands still because this position is not measured. The row then shows no distan
 their signals after each start, not from the memory of the receiver. This can take about a
 minute. The row says what it waits for, and until then the map shows only **Raw**.
 
-**Connect** starts new tracks. The tracks stay after a disconnect until the next
+**Connect** starts new tracks of the receiver; open files stay. The tracks stay after a disconnect until the next
 **Connect**. Each new run of **rtklib2 SPP** starts a new track of rtklib2, and so does a
 change of the box **Weight by signal strength**. A track keeps the newest 1,000,000 points,
 almost 28 hours at 10 points a second.
 
 ## Views
 
-The views are **Map**, **Fix and sky**, **Signals**, **Dashboard**, **Device**,
-**Configuration**, **Messages** and **rtklib2**. The program starts with **Fix and sky**.
+The views are **Map**, **Plots**, **Fix and sky**, **Signals**, **Dashboard**, **Device**,
+**Configuration**, **Messages** and **rtklib2**. After the cards of the start, **Connect**
+shows **Fix and sky**, and opening a file shows **Plots** unless **Map** is shown.
 
 - **Fix and sky**, **Signals**, **Dashboard**, **Device** and **Messages** show what the
   receiver sends.
@@ -139,14 +181,14 @@ the whole Earth to a width of half a metre.
 | --- | --- | --- |
 | **Go to receiver** | F | shows the newest position of the receiver, at most 500 m wide: **Raw** when its box is on, else **Processed** |
 | **Follow** | | stays with that position while it moves |
-| **Show all** | A | shows all tracks |
+| **Show all** | A | shows all tracks, also those of files |
 | **Whole Earth** | | zooms out until the whole globe is visible |
 | **Back** | Backspace | returns to the view before a jump, up to 10 jumps back |
 | **+**, **-** | + (or =), - | zooms in or out by 2 |
 | | arrow keys | turns the globe by one eighth of the view |
 
 The keys work in the view **Map** while no field or menu takes the keyboard and no Ctrl, Cmd
-or Alt is held. A double click near the newest mark of a track goes to that position;
+or Alt is held. A double click near the newest mark of a live track goes to that position;
 elsewhere on the globe it zooms in by 2.
 
 **Follow** moves the map only when the receiver leaves the middle of the view. A zoom keeps
