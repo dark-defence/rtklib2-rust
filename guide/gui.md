@@ -90,7 +90,8 @@ of a long name.
 Closing the program ends all connections and closes their recordings.
 
 After a recording has ended, the line **Last recording** with its name and size stands
-under **Recording**, with the button [**Make RINEX...**](#make-rinex-files). The line
+under **Recording**, with the buttons **Open**, which opens it as
+[a recording](#recordings), and [**Make RINEX...**](#make-rinex-files). The line
 stays after **Disconnect**, until the next recording of that receiver ends. Each receiver
 has its own line.
 
@@ -165,11 +166,26 @@ counts as one.
 ### Recordings
 
 A file with a whole UBX message with a right checksum in its first 64 kB is a recording,
-also when its name has another ending. Its row under **Layers** has its name, its size,
-**Make RINEX...** and **Remove**. The program shows nothing of it on the map or in the
-plots, and does not count it in the status bar. When all names that you open end in
-`.ubx`, the view stays as it is. A file that ends in `.ubx`, holds no such message and is
-no other file that the program reads says so in its row.
+also when its name has another ending. A file that ends in `.ubx`, holds no such message
+and is no other file that the program reads says so in its row under **Layers**.
+
+A recording opens as an entry in the list **Receivers**, with the name of the file, and is
+selected. It goes to the view **Map**; from **Map** or **Plots** the view stays. Nothing is
+sent to a receiver, and nothing can be sent from such an entry. The program reads one
+recording at a time and shows a bar with **Cancel** while it does; others wait. Receivers
+and recordings together are at most eight.
+
+The views show the recording at its end. The entry has the rows **Raw** (the position that
+the receiver reported) and **Processed** (the position that rtklib2 computes when the file
+is read, with weight by signal strength on). A position with no point says **no position**.
+Processed needs raw measurements in the recording. To have them, turn on **raw
+measurements in RAM** before you record. Below the list, the block **Recording** shows the
+first and last time (GPS time), the size, the number of positions, **Make RINEX...** and
+**Close**. Close takes the entry away; the file stays.
+
+When the time in a file jumps, the program shows the longest stretch and says how many
+epochs it left out. A file without a time of a week cannot be shown; it can still be made
+into RINEX files.
 
 ### Solution files
 
@@ -205,7 +221,8 @@ the place of your file too: see [Map](#map).
 ## Make RINEX files
 
 The button **Make RINEX...** turns a recording into RINEX files. It stands at **Last
-recording** of a receiver and in the row of a recording that you opened. It opens the
+recording** of a receiver and in the block **Recording** of a recording that you opened.
+It opens the
 window **Make RINEX files**:
 
 - **Version** 3.04 or 2.11;
