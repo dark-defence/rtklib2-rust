@@ -694,24 +694,44 @@ fn runs_with_a_base_position_from_the_data_give_the_files_of_c() {
     }
 }
 
-/// Without an option file the base position is the mean of its single point
-/// solutions. The header lines are those of RTKLIB-EX; its solution lines are of
-/// another ambiguity mode.
+/// Without any option a relative run takes the defaults of RTKLIB-EX: kinematic, the
+/// base position as the mean of the base, the integer search with fix-and-hold and
+/// GLONASS on.
 #[test]
-fn a_plain_run_without_search_takes_the_mean_of_the_base() {
-    let folder = TempDir::new("plain");
-    let output = utf8(&folder.file("out.pos"));
+fn a_plain_run_takes_the_defaults_of_c() {
     let files = [
         "testdata/reference/ubx_20080526_tm2_304.obs",
         "testdata/reference/ubx_20080526_304.obs",
         "testdata/reference/ubx_20080526_304.nav",
     ];
-    let args = join(&[&["-i", "-o", &output], &files]);
-    let (code, _, stderr) = run_in(&workspace(), &args);
-    assert_eq!(code, Some(0), "{stderr}");
-    let c = read_stable_or_original_text("post_flags_none.pos");
-    let port = as_c_program(&text(&folder.file("out.pos")), &c);
-    assert_eq!(lines_of(&port, true), lines_of(&c, true));
+    check("plain", &files, "post_flags_none.pos");
+}
+
+/// Fix-and-hold of an option file and of the option `-h`.
+#[test]
+fn runs_with_fix_and_hold_give_the_files_of_c() {
+    let conf = ["-k", "testdata/reference/rtk_gps_ar_hold.conf"];
+    check("hold", &join(&[&conf, &GPS]), "rtk_gps_ar_hold.pos");
+    let over = [
+        "-k",
+        "testdata/reference/post_base_llh.conf",
+        "-b",
+        "-h",
+        "-v",
+        "60",
+        "-bl",
+        "3335.4",
+        "0.01",
+        "-l",
+        "35.132066140",
+        "139.624302130",
+        "75.8027",
+        "-g",
+        "-te",
+        "2005/4/2",
+        "0:10:00",
+    ];
+    check("over", &join(&[&over, &GPS]), "post_flags_over.pos");
 }
 
 /// A base position of `rtcm` is refused; `posfile` without a station file is refused
