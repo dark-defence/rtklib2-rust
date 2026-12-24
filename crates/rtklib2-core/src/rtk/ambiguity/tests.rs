@@ -443,3 +443,107 @@ fn a_float_epoch_sets_the_count_of_fixed_epochs_to_zero() {
     state.count_epoch(false);
     assert_eq!(state.fixed_epochs, 0);
 }
+
+/// Made-up states of one frequency for a hold: each satellite has the flag used, the
+/// elevation 1 rad and a bias (cycles) of variance 0.25, without covariances.
+fn held_parts(biases: &[(Satellite, f64)]) -> Parts {
+    let mut parts = Parts::new(&[System::Gps, System::Galileo], biases);
+    parts.options.ambiguity.min_hold_pairs = 1;
+    parts.options.ambiguity.hold_variance = 0.5;
+    for &(satellite, bias) in biases {
+        parts.states.init(StateKey::Bias(0, satellite), bias, 0.25);
+        parts.track(satellite).fix[0] = USED;
+    }
+    parts
+}
+
+impl Parts {
+    /// A hold with the fixed biases `fixed` (cycles).
+    fn hold(&mut self, fixed: &[(Satellite, f64)]) {
+        let biases: Vec<(StateKey, f64)> = fixed
+            .iter()
+            .map(|&(satellite, value)| (StateKey::Bias(0, satellite), value))
+            .collect();
+        hold(
+            &self.options,
+            &mut self.states,
+            &mut self.tracks,
+            &biases,
+            &mut self.state,
+            &mut self.events,
+        );
+    }
+
+    fn bias(&self, satellite: Satellite) -> f64 {
+        self.states.value(StateKey::Bias(0, satellite))
+    }
+
+    /// The variance of the difference of the biases of two satellites.
+    fn difference_variance(&self, a: Satellite, b: Satellite) -> f64 {
+        let (a, b) = (StateKey::Bias(0, a), StateKey::Bias(0, b));
+        let p = |x, y| self.states.covariance(x, y);
+        p(a, a) - p(a, b) - p(b, a) + p(b, b)
+    }
+
+    fn flags(&mut self, satellites: &[Satellite]) -> Vec<u8> {
+        satellites.iter().map(|&s| self.track(s).fix[0]).collect()
+    }
+}
+
+/// One pair is one direct measurement of the double difference. Its variance is
+/// P = 0.25 + 0.25 and that of the measurement R = 0.5: the difference 2.5 moves by
+/// P / (P + R) = 1/2 of its distance to the integer 3, to 2.75, and its variance is
+/// P R / (P + R) = 0.25. Source: the Kalman gain of one direct measurement.
+#[test]
+fn a_hold_of_one_pair_moves_it_by_the_gain_of_one_measurement() {
+    let mut parts = held_parts(&[(gps(1), 10.0), (gps(2), 7.5)]);
+    parts.hold(&[(gps(1), 10.0), (gps(2), 7.0)]);
+    assert_eq!(parts.events, [RtkEvent::AmbiguitiesHeld { count: 1 }]);
+    assert_eq!(parts.bias(gps(1)) - parts.bias(gps(2)), 2.75);
+    assert_eq!(parts.difference_variance(gps(1), gps(2)), 0.25);
+    assert!(parts.state.held);
+    assert_eq!(parts.flags(&[gps(1), gps(2)]), [HELD, HELD]);
+}
+
+/// Below the mask of the hold a satellite keeps the flag used, and the first satellite
+/// above it is the reference: G01 is below, so the one pair is G02 and G03. Their fixed
+/// difference is 6 - 4 = 2, the float one 2.5, so it moves to 2.25.
+#[test]
+fn a_satellite_below_the_mask_of_the_hold_is_not_held() {
+    let satellites = [gps(1), gps(2), gps(3)];
+    let mut parts = held_parts(&[(gps(1), 10.0), (gps(2), 6.5), (gps(3), 4.0)]);
+    parts.options.ambiguity.hold_elevation_mask = 0.5;
+    parts.track(gps(1)).azel = Some([0.0, 0.25]);
+    parts.hold(&[(gps(2), 6.0), (gps(3), 4.0)]);
+    assert_eq!(parts.events, [RtkEvent::AmbiguitiesHeld { count: 1 }]);
+    assert_eq!(parts.flags(&satellites), [USED, HELD, HELD]);
+    assert_eq!(parts.bias(gps(1)), 10.0);
+    assert_eq!(parts.bias(gps(2)) - parts.bias(gps(3)), 2.25);
+}
+
+/// Each group of systems has its own reference: two GPS and two Galileo satellites give two
+/// pairs, not three. A satellite that the search left out has no part.
+#[test]
+fn each_group_of_systems_has_its_own_reference() {
+    let galileo = |prn| Satellite::new(System::Galileo, prn).unwrap();
+    let satellites = [gps(1), gps(2), gps(3), galileo(1), galileo(2)];
+    let biases = satellites.map(|satellite| (satellite, 5.0));
+    let mut parts = held_parts(&biases);
+    parts.track(gps(3)).fix[0] = LEFT_OUT;
+    parts.hold(&[]);
+    assert_eq!(parts.events, [RtkEvent::AmbiguitiesHeld { count: 2 }]);
+    assert_eq!(parts.flags(&satellites), [HELD, HELD, LEFT_OUT, HELD, HELD]);
+}
+
+/// With fewer pairs than the least number only the flags change.
+#[test]
+fn too_few_pairs_change_the_flags_only() {
+    let mut parts = held_parts(&[(gps(1), 10.0), (gps(2), 7.5)]);
+    parts.options.ambiguity.min_hold_pairs = 2;
+    let before = parts.states.clone();
+    parts.hold(&[(gps(1), 10.0), (gps(2), 7.0)]);
+    assert_eq!(parts.events, [RtkEvent::TooFewToHold { count: 1 }]);
+    assert_eq!(parts.states, before);
+    assert!(!parts.state.held);
+    assert_eq!(parts.flags(&[gps(1), gps(2)]), [HELD, HELD]);
+}

@@ -843,7 +843,8 @@ fn relative_position(
 
 /// The lock counts of the first `frequencies` frequencies of a satellite after an epoch: a
 /// negative count grows for a valid phase; a count of 0 or more grows only when the epoch is
-/// fixed (`fixed_epochs` above 0) and the search used the satellite and frequency.
+/// fixed (`fixed_epochs` above 0) and the search used the satellite and frequency, held or
+/// not.
 fn count_locks(track: &mut SatTrack, frequencies: usize, fixed_epochs: u32) {
     for f in 0..frequencies {
         let used = fixed_epochs > 0 && track.fix[f] >= ambiguity::USED;
@@ -1696,7 +1697,7 @@ mod tests {
     /// fixed epoch and only for a satellite and frequency that the search used.
     #[test]
     fn a_lock_count_grows_only_for_a_used_pair_of_a_fixed_epoch() {
-        let flags = [0, 1, ambiguity::USED, ambiguity::USED];
+        let flags = [0, 1, ambiguity::USED, ambiguity::HELD];
         for (fixed_epochs, lock, valid, wanted) in [
             (1, 0, true, [0, 0, 1, 1]),
             (0, 0, true, [0, 0, 0, 0]),

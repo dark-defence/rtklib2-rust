@@ -82,7 +82,7 @@ const LEFT_OUT: u8 = 1;
 /// Flag: the last search used it.
 pub(super) const USED: u8 = 2;
 /// Flag: the last search used it, and a hold then took it.
-const HELD: u8 = 3;
+pub(super) const HELD: u8 = 3;
 
 /// What the last search did with a satellite and frequency.
 #[non_exhaustive]
