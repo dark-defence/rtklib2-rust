@@ -939,7 +939,10 @@ pub(crate) mod tests {
         };
         // The screen's RAM answer first: it is not the connect read.
         model.apply(report(ram_tag, answer(Layer::Ram, pairs.clone())));
-        assert_eq!(model.status, "Read of RAM: acknowledged by the receiver");
+        assert_eq!(
+            model.status,
+            "Checking what the receiver kept: acknowledged by the receiver"
+        );
         assert!(model.config.has_ram_read());
         assert!(
             !model

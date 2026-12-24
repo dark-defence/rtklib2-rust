@@ -590,7 +590,7 @@ fn listed_values_show_their_words_and_other_values_are_not_listed() {
     let dynmodel = keys::NAVSPG_DYNMODEL;
     assert_eq!(shown(&dynmodel, 4), "Car");
     assert_eq!(shown(&dynmodel, 2), "Not moving");
-    assert_eq!(shown(&dynmodel, 1), "not listed (1)");
+    assert_eq!(shown(&dynmodel, 1), "unknown value (1)");
     assert_eq!(
         config_text::plain(
             &keys::SIGNAL_GPS_ENA,
@@ -922,7 +922,7 @@ fn state_differs_names_the_layer_and_the_value_that_it_holds() {
     );
     assert_eq!(
         state_text(&model),
-        "The receiver kept Aircraft, gentle flight. (stored value)"
+        "The receiver kept Aircraft, gentle flight for after power off."
     );
 }
 
@@ -1133,10 +1133,7 @@ fn a_write_that_was_written_and_has_no_answer_at_the_disconnect_says_so() {
     model.set_defaults_layers(false, true);
     model.confirm_ok(&mut tags);
     model.on_disconnect(&mut tags);
-    assert_eq!(
-        model.note(),
-        format!("Delete from Flash: {INTERRUPTED_TEXT}")
-    );
+    assert_eq!(model.note(), INTERRUPTED_TEXT);
     assert!(!model.note().contains("not sent"));
     assert!(!model.busy());
 }
@@ -1330,7 +1327,10 @@ fn a_rejected_delete_starts_no_read_and_says_so() {
         )
         .unwrap();
     assert!(effect.follow_up.is_empty());
-    assert_eq!(model.note(), "Delete from Flash rejected by the receiver");
+    assert_eq!(
+        model.note(),
+        "The receiver refused to delete the settings kept for good."
+    );
     assert!(!model.restart_hint());
 }
 
@@ -1344,31 +1344,36 @@ fn the_delete_notes_and_follow_ups_after_every_end() {
         (
             ack(AckOutcome::NoAnswer),
             false,
-            "Delete from BBR: no answer from the receiver".to_owned(),
+            "Deleting the settings kept by the backup battery: no answer from the receiver"
+                .to_owned(),
             true,
         ),
         (
             RequestOutcome::NotSent("gone".to_owned()),
             false,
-            "Delete from BBR was not sent: gone".to_owned(),
+            "Deleting the settings kept by the backup battery was not sent: gone".to_owned(),
             false,
         ),
         (
             ack(AckOutcome::Rejected),
             true,
-            format!("Delete from BBR: rejected, not certain{CLAUSE}"),
+            format!(
+                "The receiver refused to delete the settings kept by the backup battery.{CLAUSE}"
+            ),
             true,
         ),
         (
             ack(AckOutcome::Rejected),
             false,
-            "Delete from BBR rejected by the receiver".to_owned(),
+            "The receiver refused to delete the settings kept by the backup battery.".to_owned(),
             false,
         ),
         (
             ack(AckOutcome::Acked),
             true,
-            format!("Delete from BBR acknowledged. The defaults act after a restart.{CLAUSE}"),
+            format!(
+                "Deleted the settings kept by the backup battery. The factory values act after a restart.{CLAUSE}"
+            ),
             true,
         ),
     ];
@@ -1871,7 +1876,10 @@ fn s4_a_disconnect_with_jobs_of_every_kind_open_builds_nothing() {
     let _ = model.press_read(&mut tags);
     model.on_disconnect(&mut tags);
     assert!(!model.busy());
-    assert!(model.note().contains("may hold the change"));
+    assert_eq!(
+        model.note(),
+        "Connection ended. Read again to see the values."
+    );
 
     // Read-backs and a reset open at the same time.
     let (mut model, mut tags) = loaded();
@@ -1922,7 +1930,7 @@ fn the_reading_note_ends_with_the_last_layer() {
         let requests = model.press_read(&mut tags);
         assert_eq!(requests.len(), 4);
         for (tag, _) in &requests {
-            assert_eq!(model.note(), "Reading all layers");
+            assert_eq!(model.note(), "Reading the settings");
             model.on_report(&mut tags, &report(*tag, end.clone(), false));
         }
         assert_eq!(model.note(), "", "{end:?}");
@@ -1948,7 +1956,7 @@ fn the_end_of_a_read_keeps_a_newer_note() {
     model.on_report(&mut tags, &report(ram.0, outcome, false));
     model.apply_preset(Preset::RawForRecording);
     let note = model.note().to_owned();
-    assert!(note.starts_with("Preset"), "{note}");
+    assert!(note.starts_with("Raw data for recording: "), "{note}");
     for (tag, _) in others {
         let outcome = read_end(AckOutcome::Rejected);
         model.on_report(&mut tags, &report(*tag, outcome, false));
@@ -2098,4 +2106,39 @@ fn a_change_of_the_receiver_type_asks_first_also_until_power_off() {
         dialog.rows,
         [["Receiver type", "Rover", "was Base that measures its point"]]
     );
+}
+
+#[test]
+fn with_backup_battery_writes_ram_and_bbr() {
+    let (mut model, mut tags) = loaded();
+    model.set_named(keys::NAVSPG_DYNMODEL.id, 2).unwrap();
+    model.set_keep(Keep::Battery);
+    let requests = model.press_write(&mut tags);
+    let bytes = request_frame(&requests[0].1).unwrap().to_bytes();
+    assert_eq!(bytes, WRITE_RAM_BBR_DYNMODEL_BYTES);
+    assert_eq!(model.note(), "Writing 1 setting (with backup battery)");
+}
+
+// The words of a read-back that differs, for RAM and for a stored layer.
+#[test]
+fn a_value_that_was_kept_says_where() {
+    let status = |layer| ItemStatus {
+        state: ItemState::Differs {
+            layer,
+            read: Some(raw(&keys::RATE_MEAS, 200)),
+        },
+        uncertain: false,
+        readback_failed: false,
+        answer_note: None,
+    };
+    assert_eq!(
+        status(Layer::Ram).text(&keys::RATE_MEAS),
+        "The receiver kept 5 per second."
+    );
+    for layer in [Layer::Bbr, Layer::Flash] {
+        assert_eq!(
+            status(layer).text(&keys::RATE_MEAS),
+            "The receiver kept 5 per second for after power off."
+        );
+    }
 }

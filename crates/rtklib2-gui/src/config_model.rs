@@ -14,7 +14,7 @@ use rtklib2_formats::ubx::cfg::{
     AckOutcome, KeyId, KeyInfo, Layer, MAX_ITEMS, RawValue, ValGetResult, ValueSize, keys,
 };
 
-use crate::config_text::{self, Entry, Group};
+use crate::config_text::{self, Entry, Group, reset_name};
 use crate::session::{
     GUI_MESSAGE_ITEMS, MSGOUT_ON, RAW_MESSAGE_ITEMS, ReadRequest, Request, RequestOutcome,
     RequestReport, ResetKind, Tag, TagIssuer, UNCERTAIN_CLAUSE, UserRequest,
@@ -41,25 +41,14 @@ pub(crate) const DISCONNECTED_REASON: &str = "disconnected";
 
 /// Said of a write or a delete that has no answer when the connection ends: its frame
 /// may have been written, so the receiver may hold the change (never "not sent").
-pub(crate) const INTERRUPTED_TEXT: &str = "disconnected before the answer: the receiver may hold the change; read again after the next connect";
+pub(crate) const INTERRUPTED_TEXT: &str = "Connection ended. Read again to see the values.";
 
 /// The layers that the screen reads, in the order of the columns (RAM, BBR, Flash,
 /// Default; 6.3).
 pub(crate) const LAYERS: [Layer; 4] = [Layer::Ram, Layer::Bbr, Layer::Flash, Layer::Default];
 
 /// The note while the layers are read.
-const READING_NOTE: &str = "Reading all layers";
-
-/// The name of a layer for the screen.
-pub(crate) fn layer_name(layer: Layer) -> &'static str {
-    match layer {
-        Layer::Ram => "RAM",
-        Layer::Bbr => "BBR",
-        Layer::Flash => "Flash",
-        Layer::Default => "Default",
-        Layer::Other(_) => "other layer",
-    }
-}
+const READING_NOTE: &str = "Reading the settings";
 
 /// The rows of a group, in the order of the screen. The group `Receiver` is the card.
 pub(crate) fn group_rows(group: Group) -> Vec<&'static Entry> {
@@ -203,9 +192,9 @@ impl ItemStatus {
                 );
                 let place = match layer {
                     Layer::Ram => "",
-                    _ => " (stored value)",
+                    _ => " for after power off",
                 };
-                format!("The receiver kept {read}.{place}")
+                format!("The receiver kept {read}{place}.")
             }
             ItemState::NotSent(reason) => format!("Not sent: {reason}. Nothing was written."),
             ItemState::Interrupted => "Connection ended. Read again to see the value.".to_owned(),
@@ -407,6 +396,15 @@ pub(crate) enum Keep {
     ForGood,
 }
 
+/// The choice "Keep" of a write with these layers besides RAM.
+fn keep_of(also_bbr: bool, also_flash: bool) -> Keep {
+    match (also_bbr, also_flash) {
+        (_, true) => Keep::ForGood,
+        (true, false) => Keep::Battery,
+        (false, false) => Keep::PowerOff,
+    }
+}
+
 /// An open dialog. Only `confirm_ok` turns it into requests.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Confirm {
@@ -428,34 +426,6 @@ pub(crate) enum Confirm {
     },
     /// A reset.
     Reset(ResetKind),
-}
-
-/// A word list with "and": `A`, `A and B`, `A, B and C`.
-fn and_list(words: &[&str]) -> String {
-    match words {
-        [] => String::new(),
-        [only] => (*only).to_owned(),
-        [first @ .., last] => format!("{} and {last}", first.join(", ")),
-    }
-}
-
-/// "1 item" or "n items".
-fn count_text(count: usize) -> String {
-    if count == 1 {
-        "1 item".to_owned()
-    } else {
-        format!("{count} items")
-    }
-}
-
-/// The text of a reset kind for the buttons and the dialog.
-pub(crate) fn reset_name(kind: ResetKind) -> &'static str {
-    match kind {
-        ResetKind::Hot => "Hot start",
-        ResetKind::Warm => "Warm start",
-        ResetKind::Cold => "Cold start",
-        ResetKind::Restart => "Restart",
-    }
 }
 
 /// What a report of this model gives the caller.
@@ -651,10 +621,7 @@ impl ConfigModel {
                 purpose,
             } => {
                 self.on_read(layer, &asked, purpose, report);
-                match purpose {
-                    ReadPurpose::Column => format!("Read of {}", layer_name(layer)),
-                    ReadPurpose::ReadBack(_) => format!("Read-back of {}", layer_name(layer)),
-                }
+                "Checking what the receiver kept".to_owned()
             }
             Job::Write(index) => {
                 follow_up = self.on_write_report(tags, index, report);
@@ -662,7 +629,7 @@ impl ConfigModel {
             }
             Job::Delete(layer) => {
                 follow_up = self.on_delete_report(tags, layer, report);
-                format!("Delete from {}", layer_name(layer))
+                format!("Deleting {}", config_text::kept_text(layer))
             }
             Job::Reset(kind) => {
                 self.note = match &report.outcome {
@@ -701,9 +668,8 @@ impl ConfigModel {
                     }
                     continue;
                 }
-                Some(Job::Delete(layer)) => {
-                    let name = layer_name(*layer);
-                    self.note = format!("Delete from {name}: {INTERRUPTED_TEXT}");
+                Some(Job::Delete(_)) => {
+                    self.note = INTERRUPTED_TEXT.to_owned();
                     self.jobs.remove(&tag);
                     continue;
                 }
@@ -873,11 +839,10 @@ impl ConfigModel {
         layer: Layer,
         report: &RequestReport,
     ) -> Vec<(Tag, Request)> {
-        let name = layer_name(layer);
+        let kept = config_text::kept_text(layer);
         match &report.outcome {
             RequestOutcome::Ack(AckOutcome::Acked) => {
-                self.note =
-                    format!("Delete from {name} acknowledged. The defaults act after a restart.");
+                self.note = format!("Deleted {kept}. The factory values act after a restart.");
                 if report.uncertain {
                     self.note.push_str(UNCERTAIN_CLAUSE);
                 }
@@ -887,19 +852,19 @@ impl ConfigModel {
             // A certain rejection is final. An uncertain one can be the late answer of an
             // earlier message, and no answer says nothing: the read of the layer decides.
             RequestOutcome::Ack(AckOutcome::Rejected) if !report.uncertain => {
-                self.note = format!("Delete from {name} rejected by the receiver");
+                self.note = format!("The receiver refused to delete {kept}.");
                 Vec::new()
             }
             RequestOutcome::Ack(AckOutcome::Rejected) => {
-                self.note = format!("Delete from {name}: rejected, not certain{UNCERTAIN_CLAUSE}");
+                self.note = format!("The receiver refused to delete {kept}.{UNCERTAIN_CLAUSE}");
                 self.start_column_read(tags, layer, &screen_keys())
             }
             RequestOutcome::NotSent(reason) => {
-                self.note = format!("Delete from {name} was not sent: {reason}");
+                self.note = format!("Deleting {kept} was not sent: {reason}");
                 Vec::new()
             }
             _ => {
-                self.note = format!("Delete from {name}: no answer from the receiver");
+                self.note = format!("Deleting {kept}: no answer from the receiver");
                 self.start_column_read(tags, layer, &screen_keys())
             }
         }
@@ -1002,7 +967,7 @@ impl ConfigModel {
             return Err("unknown key".to_owned());
         };
         if !self.is_editable(id) {
-            let reason = "this item cannot be edited now".to_owned();
+            let reason = "This setting cannot be changed now.".to_owned();
             self.refuse(id, reason.clone());
             return Err(reason);
         }
@@ -1196,10 +1161,11 @@ impl ConfigModel {
                 set += 1;
             }
         }
+        let them = if set == 1 { "it" } else { "them" };
         self.note = format!(
-            "Preset {}: {} set. Press Write to send.",
+            "{}: {} changed. Press Write to send {them}.",
             preset.name(),
-            count_text(set)
+            config_text::settings_text(set)
         );
         set
     }
@@ -1278,12 +1244,9 @@ impl ConfigModel {
         let Some(job) = self.writes.get(index) else {
             return "Write".to_owned();
         };
-        let names: Vec<&str> = job.layers.iter().map(|layer| layer_name(*layer)).collect();
-        format!(
-            "Write {} to {}",
-            count_text(job.items.len()),
-            and_list(&names)
-        )
+        let bbr = job.layers.contains(&Layer::Bbr);
+        let keep = keep_of(bbr, job.layers.contains(&Layer::Flash));
+        config_text::writing_text(job.items.len(), keep)
     }
 
     /// USER ACTION: the button Write changes. Builds the VALSET requests for RAM and the
@@ -1373,7 +1336,8 @@ impl ConfigModel {
                 }),
             ));
         }
-        self.note = format!("Writing {}", count_text(items.len()));
+        let keep = keep_of(also_bbr, also_flash);
+        self.note = config_text::writing_text(items.len(), keep);
         requests
     }
 
@@ -1455,7 +1419,7 @@ impl ConfigModel {
                         }),
                     ));
                 }
-                self.note = "Deleting the saved values".to_owned();
+                self.note = "Deleting the kept settings".to_owned();
                 requests
             }
             Confirm::Reset(kind) => {

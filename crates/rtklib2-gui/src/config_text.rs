@@ -5,10 +5,10 @@
 //! The limits of a number are the ranges of UBX-22008968 R01 (6.9) or the narrower ones
 //! that the entry names.
 
-use rtklib2_formats::ubx::cfg::{KeyId, KeyInfo, RawValue, ValueKind, keys};
+use rtklib2_formats::ubx::cfg::{KeyId, KeyInfo, Layer, RawValue, ValueKind, keys};
 
+use crate::config_model::Keep;
 use crate::history::SHORTEST_MEASUREMENT_PERIOD;
-use crate::panels::not_listed_text;
 use crate::session::ResetKind;
 
 /// The groups of the view, in the order of the screen. `Receiver` is the card at the top.
@@ -121,7 +121,7 @@ pub(crate) const ENTRIES: [Entry; 41] = {
             Type,
             "Receiver type",
             "A rover moves and finds its position. A base stands still at one point and helps rovers.",
-            "Use Rover for a receiver that you carry or drive. Use Base for a receiver whose antenna is fixed in one place. A base computes no own position: it takes its point as true.",
+            "Use Rover for a receiver that you carry or drive. A base computes no own position: it takes its point as true.",
         ),
         entry(
             keys::RATE_MEAS,
@@ -448,7 +448,7 @@ pub(crate) const ENTRIES: [Entry; 41] = {
             Switch,
             "Send corrections (RTCM 3)",
             "A base needs it to send corrections through USB.",
-            "Off stops all messages of \"Corrections for rovers\" on USB.",
+            "Off stops all correction messages on USB.",
         ),
         entry(
             keys::ITFM_ENABLE,
@@ -501,6 +501,48 @@ pub(crate) const OUTPUT_LIST: [(u64, &str); 5] = [
     (5, "Every 5th position"),
     (10, "Every 10th position"),
 ];
+
+/// The choices of the list "Keep".
+pub(crate) const KEEP_CHOICES: [(Keep, &str); 3] = [
+    (Keep::PowerOff, "Until power off"),
+    (Keep::Battery, "With backup battery"),
+    (Keep::ForGood, "For good"),
+];
+
+/// "1 setting" or "n settings".
+pub(crate) fn settings_text(count: usize) -> String {
+    if count == 1 {
+        "1 setting".to_owned()
+    } else {
+        format!("{count} settings")
+    }
+}
+
+/// What a write of `count` settings is called, with its choice of "Keep".
+pub(crate) fn writing_text(count: usize, keep: Keep) -> String {
+    let kept = KEEP_CHOICES.iter().find(|(choice, _)| *choice == keep);
+    let kept = kept.map_or("", |(_, text)| *text).to_lowercase();
+    format!("Writing {} ({kept})", settings_text(count))
+}
+
+/// The settings that a memory of the receiver keeps, in words.
+pub(crate) fn kept_text(layer: Layer) -> &'static str {
+    match layer {
+        Layer::Bbr => "the settings kept by the backup battery",
+        Layer::Flash => "the settings kept for good",
+        _ => "the settings",
+    }
+}
+
+/// The names of the four restarts, as the menu and the notes say them.
+pub(crate) fn reset_name(kind: ResetKind) -> &'static str {
+    match kind {
+        ResetKind::Hot => "Start again, keep all data",
+        ResetKind::Warm => "Start again, forget the orbits",
+        ResetKind::Cold => "Start again, forget all",
+        ResetKind::Restart => "Restart the receiver",
+    }
+}
 
 /// The entry of a list that opens a number field.
 pub(crate) const OTHER_TEXT: &str = "Other...";
@@ -645,9 +687,9 @@ pub(crate) fn plain(key: &KeyInfo, raw: RawValue) -> String {
         Some(Control::Messages) => {
             listed(&OUTPUT_LIST).unwrap_or_else(|| format!("Every {} positions", raw.bits()))
         }
-        _ if key.kind == ValueKind::E1 => listed(choices(key.id)).unwrap_or_else(|| {
-            u8::try_from(raw.bits()).map_or_else(|_| raw.bits().to_string(), not_listed_text)
-        }),
+        _ if key.kind == ValueKind::E1 => {
+            listed(choices(key.id)).unwrap_or_else(|| format!("unknown value ({})", raw.bits()))
+        }
         _ => number_with_unit(key, raw),
     }
 }
