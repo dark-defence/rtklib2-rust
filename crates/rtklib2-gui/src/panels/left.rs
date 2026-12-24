@@ -52,13 +52,14 @@ pub(crate) struct Asked {
     pub(crate) layer: Option<LayerAction>,
 }
 
-/// The width of the free strip at the right of the list, where its scroll bar lies when
-/// the list scrolls (points): the right margin that a side panel has by default.
+/// The width of the free strip at the right of the list, where its scroll bar
+/// lies when the list scrolls (points): the right margin of a side panel.
 fn bar_room(style: &egui::Style) -> i8 {
     egui::Frame::side_top_panel(style).inner_margin.right
 }
 
-/// The frame of the panel. Its right margin is inside the list, under the scroll bar.
+/// The frame of the panel. Its right margin is inside the list, under the
+/// scroll bar.
 pub(crate) fn frame(style: &egui::Style) -> egui::Frame {
     let mut frame = egui::Frame::side_top_panel(style);
     frame.inner_margin.right = 0;
@@ -85,7 +86,8 @@ pub(crate) fn show(ui: &mut egui::Ui, input: LeftPanel<'_>) -> Asked {
         ui.set_max_width(FIELD_WIDTH);
         ground_map(ui, ground);
     });
-    // The strip is there always: no row changes its width when the bar comes or goes.
+    // The strip is there always: no row changes its width when the bar comes
+    // or goes.
     let room = bar_room(ui.style());
     ui.spacing_mut().scroll.bar_width = f32::from(room);
     let strip = egui::Margin {
@@ -96,7 +98,8 @@ pub(crate) fn show(ui: &mut egui::Ui, input: LeftPanel<'_>) -> Asked {
         .auto_shrink([true, false])
         .show(ui, |ui| {
             egui::Frame::NONE.inner_margin(strip).show(ui, |ui| {
-                // Long texts wrap, so that they do not make the panel wider than the fields.
+                // Long texts wrap, so that they do not make the panel wider than
+                // the fields.
                 ui.set_max_width(FIELD_WIDTH);
                 let entry = receivers_block.show(
                     ui,
