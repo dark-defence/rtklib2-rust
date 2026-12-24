@@ -5,10 +5,12 @@
 mod common;
 
 use common::testdata;
-use rtklib2_core::obs::{CodeSelection, ObsEpoch};
-use rtklib2_core::sat::System;
+use rtklib2_core::obs::{CodeSelection, ObsEpoch, SatObs};
+use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::signal::Code;
+use rtklib2_core::time::Time;
 use rtklib2_formats::rinex::{RinexObs, join_obs, read_obs_file};
+use std::collections::BTreeMap;
 
 const SYSTEMS: [System; 7] = [
     System::Gps,
@@ -113,34 +115,167 @@ fn two_files_that_split_the_systems_give_each_its_choice() {
     }
 }
 
+/// The values that the engines take from one satellite, for the frequency indexes 0 to 3,
+/// asked with the selection of its epoch.
+fn values(sat: &SatObs, epoch: &ObsEpoch) -> String {
+    let selection = epoch.code_selection.as_ref();
+    let by_index: Vec<_> = (0..CodeSelection::FREQUENCY_INDEXES)
+        .map(|index| {
+            (
+                sat.pseudorange(index, selection),
+                sat.phase(index, selection),
+                sat.doppler(index, selection),
+                sat.snr(index, selection),
+                sat.lli(index, selection),
+                sat.pseudorange_std(index, selection),
+                sat.phase_std(index, selection),
+            )
+        })
+        .collect();
+    format!("{by_index:?} {:?}", sat.transmission_pseudorange(selection))
+}
+
+fn epoch_at(file: &RinexObs, time: Time) -> Option<&ObsEpoch> {
+    file.epochs
+        .iter()
+        .find(|epoch| (epoch.time - time).abs() <= 0.025)
+}
+
+/// Each satellite of each epoch of a file is in the joined list, with the values of its
+/// file. The first file that gives a satellite counts. Gives the number of records by
+/// system.
+fn assert_own_values(joined: &RinexObs, parts: &[&RinexObs]) -> BTreeMap<System, usize> {
+    let mut records = BTreeMap::new();
+    for epoch in &joined.epochs {
+        for sat in &epoch.satellites {
+            let (own, record) = parts
+                .iter()
+                .filter_map(|part| epoch_at(part, epoch.time))
+                .find_map(|own| {
+                    let record = own.satellites.iter().find(|s| s.satellite == sat.satellite);
+                    record.map(|record| (own, record))
+                })
+                .unwrap();
+            assert_eq!(
+                values(sat, epoch),
+                values(record, own),
+                "{:?}",
+                sat.satellite
+            );
+            *records.entry(sat.satellite.system()).or_insert(0) += 1;
+        }
+    }
+    for part in parts {
+        for own in &part.epochs {
+            let epoch = epoch_at(joined, own.time).unwrap();
+            for record in &own.satellites {
+                assert!(
+                    epoch
+                        .satellites
+                        .iter()
+                        .any(|s| s.satellite == record.satellite),
+                    "{:?} is lost",
+                    record.satellite
+                );
+            }
+        }
+    }
+    records
+}
+
+/// Keeps the satellites that `keep` takes, and the epochs that still have one.
+fn retain(mut file: RinexObs, keep: impl Fn(Satellite) -> bool) -> RinexObs {
+    for epoch in &mut file.epochs {
+        epoch.satellites.retain(|sat| keep(sat.satellite));
+    }
+    file.epochs.retain(|epoch| !epoch.satellites.is_empty());
+    file
+}
+
+// One log as RINEX 2.11 (no selection) and as 3.04 (with a selection).
 #[test]
-fn satellites_with_another_choice_of_their_system_are_left_out() {
+fn two_versions_of_one_log_split_by_system_lose_no_satellite() {
+    let gps = retain(stored("reference/testglo_211.obs"), |s| {
+        s.system() == System::Gps
+    });
+    let others = retain(stored("reference/testglo_304.obs"), |s| {
+        s.system() != System::Gps
+    });
+    for parts in [[&gps, &others], [&others, &gps]] {
+        let joined = join_obs(parts.map(RinexObs::clone).to_vec());
+        assert_eq!(joined.epochs.len(), 186);
+        // Counted in the text of the two files.
+        let records = assert_own_values(&joined, &parts);
+        let want = [
+            (System::Gps, 1674),
+            (System::Glonass, 1100),
+            (System::Sbas, 372),
+        ];
+        assert_eq!(records, BTreeMap::from(want));
+    }
+}
+
+#[test]
+fn another_choice_of_a_system_keeps_every_satellite() {
     let whole = stored("rinex/STR100AUS_R_20263000000_01H_30S_MO.rnx");
-    let mut first = whole.clone();
+    let first = retain(whole.clone(), |s| {
+        s.system() != System::Gps || s.prn() % 2 == 1
+    });
     let mut second = whole.clone();
-    let dropped = first.epochs[0].satellites.remove(0).satellite;
-    let system = dropped.system();
-    let selection = |epoch: &ObsEpoch| epoch.code_selection.unwrap();
+    for epoch in &mut second.epochs {
+        let mut selection = epoch.code_selection.unwrap();
+        selection.select(System::Gps, &[Code::L1C, Code::L2L]);
+        epoch.code_selection = Some(selection);
+    }
     let joined = join_obs(vec![first.clone(), second.clone()]);
-    assert_eq!(joined.epochs, whole.epochs);
-    // Another choice of the system of the satellite that only the second file has.
-    let mut other = selection(&second.epochs[0]);
-    other.select(system, &[]);
-    second.epochs[0].code_selection = Some(other);
-    let joined = join_obs(vec![first.clone(), second.clone()]);
-    assert!(
-        joined.epochs[0]
-            .satellites
-            .iter()
-            .all(|s| s.satellite != dropped)
-    );
-    // An epoch without a selection is not mixed with one that has it.
-    second.epochs[0].code_selection = None;
-    let joined = join_obs(vec![first, second]);
-    assert_eq!(
-        joined.epochs[0].satellites.len(),
-        whole.epochs[0].satellites.len() - 1
-    );
+    assert_eq!(joined.epochs.len(), whole.epochs.len());
+    assert_own_values(&joined, &[&first, &second]);
+}
+
+// One satellite has no range on its chosen code of L1, but one on another code of L1: a
+// join that drops the selection and keeps that signal would give it a range.
+#[test]
+fn an_epoch_with_no_selection_keeps_the_values_of_the_one_with_it() {
+    let whole = stored("rinex/STR100AUS_R_20263000000_01H_30S_MO.rnx");
+    let mut gps = retain(whole.clone(), |s| s.system() == System::Gps);
+    let mut changed = 0;
+    for epoch in &mut gps.epochs {
+        let found = epoch.satellites.iter_mut().find(|sat| {
+            [Code::L1C, Code::L1W].iter().all(|&code| {
+                sat.signals
+                    .iter()
+                    .any(|s| s.code == code && s.pseudorange.is_some())
+            })
+        });
+        if let Some(sat) = found {
+            for signal in &mut sat.signals {
+                if signal.code == Code::L1C {
+                    signal.pseudorange = None;
+                }
+            }
+            changed += 1;
+        }
+    }
+    assert!(changed > 0);
+    let mut others = retain(whole, |s| s.system() != System::Gps);
+    for epoch in &mut others.epochs {
+        epoch.code_selection = None;
+    }
+    for parts in [[&gps, &others], [&others, &gps]] {
+        let joined = join_obs(parts.map(RinexObs::clone).to_vec());
+        assert!(joined.epochs.iter().all(|e| e.code_selection.is_none()));
+        assert_own_values(&joined, &parts);
+    }
+}
+
+#[test]
+fn a_file_that_adds_no_satellite_changes_no_epoch() {
+    let whole = stored("rinex/STR100AUS_R_20263000000_01H_30S_MO.rnx");
+    let mut second = retain(whole.clone(), |s| s.system() == System::Gps);
+    for epoch in &mut second.epochs {
+        epoch.code_selection = None;
+    }
+    assert_eq!(join_obs(vec![whole.clone(), second]).epochs, whole.epochs);
 }
 
 #[test]
@@ -156,9 +291,5 @@ fn the_station_is_that_of_the_last_file_and_the_counts_add_up() {
     assert_eq!(joined.unread_values, 3 + second.unread_values);
     // The first file wins for a satellite that both give.
     assert_eq!(joined.epochs.len(), first.epochs.len());
-    for (both, one) in joined.epochs.iter().zip(&first.epochs) {
-        for sat in &one.satellites {
-            assert!(both.satellites.contains(sat));
-        }
-    }
+    assert_own_values(&joined, &[&first, &second]);
 }
