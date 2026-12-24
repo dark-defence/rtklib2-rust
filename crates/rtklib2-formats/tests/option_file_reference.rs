@@ -389,3 +389,139 @@ fn options_with_an_empty_list_are_accepted_by_the_engine() {
     }
     assert!(accepted >= 34, "{accepted} files");
 }
+
+/// The set of a stored file, and the set of the text that the writer makes of it.
+fn read_and_written(name: &str) -> [OptionSet; 2] {
+    let set = read_set(name);
+    let again = read_options(written(&set).as_bytes()).unwrap().0;
+    [set, again]
+}
+
+/// The solution lines of a text of RTKLIB-EX with date and time columns, with the GPS
+/// week and the time of week in their place, as `parse_pos_lines` reads them. `week` and
+/// `first` are those of the first line, `step` is the time between two lines (s); the
+/// fields of the text are separated by `separator`, blanks for `None`.
+fn with_week_time(
+    text: &str,
+    separator: Option<char>,
+    week: i32,
+    first: u32,
+    step: u32,
+) -> Vec<common::PosLine> {
+    let lines = text.lines().filter(|line| !line.starts_with('%'));
+    let rebuilt: Vec<String> = lines
+        .zip(0..)
+        .map(|(line, index)| {
+            let values: Vec<&str> = match separator {
+                Some(separator) => line.split(separator).map(str::trim).skip(1).collect(),
+                None => line.split_whitespace().skip(2).collect(),
+            };
+            format!("{week} {} {}", first + step * index, values.join(" "))
+        })
+        .collect();
+    parse_pos_lines(&rebuilt.join("\n"))
+}
+
+/// The single point run of `lists.conf` on every tenth epoch of the observation file of
+/// station STR1 against the output of RTKLIB-EX for that file.
+#[test]
+fn single_point_run_of_the_lists_file_is_that_of_c() {
+    // The file has UTC: its first line is at 172800 s of GPS week 2442.
+    let text = read_reference_text("options_lists.pos");
+    let lines = with_week_time(&text, Some(';'), 2442, 172_800, 300);
+    assert_eq!(lines.len(), 12);
+    let nav = str1_nav();
+    for set in read_and_written("options/lists.conf") {
+        let (options, unsupported) = set.spp_options();
+        assert_eq!(unsupported, []);
+        let mut spp = Spp::new(options);
+        let epochs = str1_epochs();
+        let solutions: Vec<Solution> = epochs
+            .iter()
+            .step_by(10)
+            .map(|epoch| spp.solve(epoch, &nav).unwrap())
+            .collect();
+        assert_eq!(solutions.len(), lines.len());
+        let mut largest = Largest::default();
+        for (index, (solution, line)) in solutions.iter().zip(&lines).enumerate() {
+            assert_pos_values(
+                "lists: ",
+                index,
+                solution,
+                line,
+                &mut largest,
+                POSITION_BOUND,
+                DEVIATION_BOUND,
+            );
+        }
+    }
+}
+
+/// The RTK run of `unusual.conf` with a time step of 1200 s on the data of the run
+/// `gps_static` against the output of RTKLIB-EX for that file.
+#[test]
+fn rtk_run_of_the_unusual_file_is_that_of_c() {
+    let text = read_reference_text("post_opt_unusual.pos");
+    let lines = with_week_time(&text, None, 1316, 518_400, 1200);
+    assert_eq!(lines.len(), 3);
+    let [rover, base, nav] = rtk_run_inputs("gps_static");
+    let nav = read_nav_file(testdata(nav)).unwrap();
+    let [rover, base] = [rover, base].map(|path| {
+        let mut epochs = read_obs_file(testdata(path)).unwrap().epochs;
+        take_time_step(&mut epochs, 1200.0);
+        epochs
+    });
+    assert_eq!((rover.len(), base.len()), (3, 3));
+    for set in read_and_written("options/unusual.conf") {
+        let (options, unsupported) = set.rtk_options();
+        assert_eq!(unsupported, []);
+        let base_position = set.base_position().unwrap();
+        let mut rtk = Rtk::new(options).unwrap();
+        let solutions: Vec<Solution> = rover
+            .iter()
+            .zip(&base)
+            .map(|(rover, base)| {
+                assert!((rover.time - base.time).abs() < 0.025);
+                rtk.solve(rover, base, &base_position, &nav).unwrap()
+            })
+            .collect();
+        let mut largest = Largest::default();
+        for (index, (solution, line)) in solutions.iter().zip(&lines).enumerate() {
+            assert_pos_values(
+                "unusual: ",
+                index,
+                solution,
+                line,
+                &mut largest,
+                POSITION_BOUND,
+                DEVIATION_BOUND,
+            );
+            let age = solution.age.unwrap();
+            assert_eq!(format!("{age:.2}"), format!("{:.2}", line.age), "{index}");
+        }
+        // The text of the values: the port writes the week and the time of week.
+        let values = |line: &str| {
+            line.split_whitespace()
+                .skip(2)
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        let references: Vec<&Solution> = solutions.iter().collect();
+        let port: Vec<String> = pos_solution_lines(&references)
+            .iter()
+            .map(|line| values(line))
+            .collect();
+        let c: Vec<String> = pos_solution_text_lines(&text)
+            .into_iter()
+            .map(values)
+            .collect();
+        let equal = port.iter().zip(&c).filter(|(a, b)| a == b).count();
+        println!(
+            "unusual: lines with the whole C text: {equal} of {}",
+            c.len()
+        );
+        if WHOLE_C_TEXT_RULE {
+            assert_eq!(port, c);
+        }
+    }
+}
