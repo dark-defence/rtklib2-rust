@@ -2627,11 +2627,16 @@ These behaviors of the C code are kept on purpose.
 - Kind: kept as in C.
 - Defined in: `rtklib2_formats::status` (file
   `crates/rtklib2-formats/src/status.rs`).
-- C place: `src/rtkpos.c`: function `rtkoutstat`, lines 217-323.
-- C does: The position and velocity lines print the states of the filter also when the
-  status of the epoch is single point. The fields of the fixed states keep the last fix in
+- C place: `src/rtkpos.c`: function `rtkoutstat`, lines 217-323; function `rtkpos`,
+  lines 2412-2415; function `relpos`, lines 2000-2007 and 2031-2034; `src/pntpos.c`:
+  function `pntpos`, lines 670-676 and 699-711.
+- C does: The position, velocity, ionosphere and troposphere lines print the states of
+  the filter also when the status of the epoch is single point. The fields of the fixed states keep the last fix in
   the float epochs after it. The ambiguity number of a satellite stays until the next
-  integer search. No mark stands between two passes over the data.
+  integer search. In an epoch with the status single point, the satellite lines can keep
+  the slip, lock, outage and count fields, the bias and the residuals of the frequencies
+  after the first of an earlier epoch. Without a base epoch the valid mark is old too. No
+  mark stands between two passes over the data.
 - rtklib2 does: Does the same.
 - Effect: The status file has the values that C writes. A reader must not take them all
   as values of the epoch.
