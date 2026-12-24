@@ -1,5 +1,5 @@
 //! Core of the Rust rewrite of RTKLIB: time, constants, models, ephemerides, the single
-//! point positioning engine and the RTK engine (float and fixed solutions, forward run).
+//! point positioning engine and the RTK engine (float and fixed solutions).
 //!
 //! This crate does no file or network input or output.
 //!
@@ -54,11 +54,12 @@
 //! Use [`time`] and [`coord`] for time scales and coordinate values, [`sat`], [`signal`]
 //! and [`obs`] for measurements, then [`ephemeris::Navigation`] for broadcast records.
 //! [`spp::Spp::solve`] computes Single. [`rtk`] has a runnable Single and Float example.
-//! [`post::process`] runs one of these engines over all epochs, forward or backward.
-//! [`atmos`] supplies atmosphere models. [`geometry`] gives range, look angles and DOP.
-//! [`lambda`] solves the integer least squares step of carrier phase ambiguities.
-//! [`consts`] defines physical constants. [`Error`] describes failed inputs and solves.
-//! Values retain their source frame and epoch. Caller must supply compatible data.
+//! [`post::process`] runs one of these engines over all epochs: RTK forward or backward,
+//! single point always forward. [`atmos`] supplies atmosphere models. [`geometry`] gives
+//! range, look angles and DOP. [`lambda`] solves the integer least squares step of
+//! carrier phase ambiguities. [`consts`] defines physical constants. [`Error`] describes
+//! failed inputs and solves. Values retain their source frame and epoch. Caller must
+//! supply compatible data. [`antenna`] corrects ranges for the antenna of a receiver.
 //!
 #![doc(html_root_url = "https://docs.rs/rtklib2-core/0.1.1")]
 #![forbid(unsafe_code)]
@@ -94,6 +95,7 @@ extern crate alloc;
 mod error;
 mod math;
 
+pub mod antenna;
 pub mod atmos;
 pub mod consts;
 pub mod coord;

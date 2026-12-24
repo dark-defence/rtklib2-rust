@@ -487,3 +487,63 @@ fn option_files() -> Result<(), rtklib2::FormatsError> {
     assert_eq!(read_options(&file[..])?.0, set);
     Ok(())
 }
+
+#[test]
+fn antenna_types_and_readers() -> Result<(), rtklib2::FormatsError> {
+    use rtklib2::antenna::{PhaseCenter, ReceiverAntenna, VARIATION_STEP_DEG, VARIATION_VALUES};
+    use rtklib2::antex::{
+        AntennaFile, AntennaNote, AntennaNoteKind, CalibratedAntenna, read_antenna_file,
+        read_antex, read_ngs,
+    };
+
+    let _: fn(&ReceiverAntenna, f64, f64, bool) -> [f64; 4] = ReceiverAntenna::range_corrections;
+    let _: fn(&'static str) -> Result<AntennaFile, rtklib2::FormatsError> =
+        read_antenna_file::<&str>;
+    let _: Option<(PhaseCenter, AntennaNote, AntennaNoteKind, CalibratedAntenna)> = None;
+    assert_eq!(VARIATION_VALUES, 19);
+    assert_eq!(VARIATION_STEP_DEG, 5.0);
+    for read in [read_antex::<&[u8]>, read_ngs::<&[u8]>] {
+        assert_eq!(read(b"")?, AntennaFile::default());
+    }
+    assert_eq!(
+        ReceiverAntenna::default().range_corrections(0.0, 1.0, true),
+        [0.0; 4]
+    );
+    Ok(())
+}
+
+#[test]
+fn station_of_an_observation_file() {
+    use rtklib2::rinex::{ObsStation, RinexObs};
+
+    let _: fn(&RinexObs) -> &ObsStation = |obs| &obs.station;
+    let station = ObsStation::default();
+    assert!(station.antenna_type.is_empty());
+    assert_eq!(station.antenna_delta.into_array(), [0.0; 3]);
+}
+
+#[test]
+fn post_processing_types_and_function() -> Result<(), rtklib2::CoreError> {
+    use rtklib2::ephemeris::Navigation;
+    use rtklib2::post::{
+        Direction, PostInput, PostMethod, PostOptions, PostPass, PostSolution, PostStep, process,
+    };
+
+    let _: Option<(Direction, PostMethod, PostPass, PostStep<'static>)> = None;
+    let navigation = Navigation::new(Vec::new(), None);
+    let options = PostOptions::single(rtklib2::spp::SppOptions::default());
+    let result: PostSolution =
+        process(&PostInput::single(&[], &navigation), &options, &mut |_| {
+            core::ops::ControlFlow::Continue(())
+        })?;
+    assert!(result.solutions.is_empty() && !result.stopped);
+    Ok(())
+}
+
+#[test]
+fn status_writer() {
+    use rtklib2::status::{StatusLevel, StatusWriter};
+
+    let writer = StatusWriter::new(Vec::new(), StatusLevel::Residual);
+    assert!(writer.into_inner().is_empty());
+}

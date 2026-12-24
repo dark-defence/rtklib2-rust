@@ -20,6 +20,8 @@
 
 mod common;
 
+mod float_doppler;
+
 use common::Largest;
 use common::{
     PosLine, RaimEpochBlock, VELOCITY_BOUND, VELOCITY_DEVIATION_BOUND, VelocityLargest,
@@ -27,6 +29,7 @@ use common::{
     read_raim_trace_extract, read_reference_text, read_velocity_lines, rounding_steps,
     rtk_single_positions, testdata,
 };
+use float_doppler::cast_dopplers;
 use rtklib2_core::Error;
 use rtklib2_core::ephemeris::Navigation;
 use rtklib2_core::obs::ObsEpoch;
@@ -72,14 +75,7 @@ fn epochs_with_float_dopplers(name: &str) -> Vec<ObsEpoch> {
     let mut epochs = read_obs_file(testdata("rinex").join(name))
         .expect("stored observation file")
         .epochs;
-    for sat in epochs
-        .iter_mut()
-        .flat_map(|epoch| epoch.satellites.iter_mut())
-    {
-        for signal in &mut sat.signals {
-            signal.doppler = signal.doppler.map(|doppler| f64::from(doppler as f32));
-        }
-    }
+    cast_dopplers(&mut epochs);
     epochs
 }
 

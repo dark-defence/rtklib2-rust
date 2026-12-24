@@ -80,8 +80,9 @@ A usual file run has these steps.
 3. For relative positioning, make one `rtklib2::rtk::Rtk` for the whole run and call
    `Rtk::solve` for each rover epoch. You pair the epochs: you choose the base epoch for
    each rover epoch, and you give the base position as an ECEF position in metres.
-   With all epochs in memory, `rtklib2::post::process` does steps 2 and 3 for you,
-   forward or backward, and pairs the epochs.
+   With all epochs in memory, `rtklib2::post::process` does steps 2 and 3 for you and
+   pairs the epochs. An RTK run goes forward or backward; a single point run is always
+   forward.
 4. Write the positions with `rtklib2::pos::PosWriter`. It writes the `.pos` text of
    RTKLIB, without velocity columns.
 
@@ -104,6 +105,28 @@ stored run with 30 s epochs and surveyed marks, rtklib2 stays within 0.46 m of t
 surveyed position. With 300 s or more between the epochs and dynamics on, the precision
 of `f64` is at its limit and some epochs can give an error (`Error::SingularMatrix`):
 then set `options.dynamics` to `false`.
+
+## Solution status files
+
+`rtklib2::status::StatusWriter` writes the status file (`.stat`) of RTKLIB for an RTK
+run: the states of the filter in each epoch, and with the level `Residual` one line for
+each satellite and frequency. Call it right after each `Ok` of `Rtk::solve`.
+In a run of `rtklib2::post::process`, call it in the observer with the engine of the step
+(`PostStep::rtk`).
+
+```rust,ignore
+let file = BufWriter::new(File::create("run.pos.stat")?);
+let mut writer = StatusWriter::new(file, StatusLevel::Residual);
+for (rover, base) in &pairs {
+    if let Ok(solution) = rtk.solve(rover, base, &base_position, &nav) {
+        writer.write_rtk(&solution, &rtk)?;
+    }
+}
+writer.into_inner().flush()?;
+```
+
+The [documentation of the module](../crates/rtklib2-formats/src/status.rs) lists each
+line with its fields and units.
 
 ## Fixed ambiguities
 
@@ -543,6 +566,14 @@ at 0 for them.
   back into them.
 - `PosWriter::with_options` writes the further forms of a solution file from
   `PosOptions`. `PosWriter::new` writes the same text as before.
+- The new module `rtklib2::antenna` corrects ranges for a receiver antenna, and the new
+  module `rtklib2::antex` reads antenna calibration files (ANTEX and NGS). The engines do
+  not use them.
+- `RinexObs` has the new public field `station` (`ObsStation`: antenna type and antenna
+  delta of the header). A comparison of two `RinexObs` with `==` compares it too.
+- The new module `rtklib2::post` runs an engine over all epochs that are in memory (RTK
+  forward or backward, single point forward), and the new module `rtklib2::status` writes
+  the solution status file of an RTK run.
 
 ## Changes for code written against source before version 0.1.0
 
