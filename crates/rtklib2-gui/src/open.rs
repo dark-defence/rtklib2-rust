@@ -1,8 +1,9 @@
 //! The files that are open: solution files, KML files and recordings of a u-blox
 //! receiver. The ones that wait, the one that is read in a thread of its own, the open
-//! ones and those that were not read stand in the order in which they were added. It has no drawing code. A path lives only here and
-//! in the thread that reads the file: it goes into no name, text or log. The files can
-//! come from the "open file" dialog of the system.
+//! ones and those that were not read stand in the order in which they were added. It has
+//! no drawing code. A path lives only here and in the thread that reads the file: it goes
+//! into no name, text or log. The files can come from the "open file" dialog of the
+//! system.
 
 use std::future::Future;
 use std::io::{self, BufReader, Read, Seek};
