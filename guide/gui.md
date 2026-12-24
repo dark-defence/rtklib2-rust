@@ -30,7 +30,8 @@ Names of files that follow the program name are opened at the start, for example
 
 The program starts with two cards. **Look at files** has the button **Open files...**.
 **Use a receiver** has the port list, **Connect** and **Refresh**, the same as the left
-panel. The cards go away with a tab, with **Connect** or when a file is opened.
+panel. The cards go away with a tab, with **Connect** or when you open a file whose name
+does not end in `.ubx`.
 
 ## Before you connect: what the program changes in the receiver
 
@@ -222,9 +223,11 @@ no data is not made, and an old file of that name then stays. The recording stay
 While the files are made, the program stays usable, and the other buttons **Make
 RINEX...** are grey. The work writes files that end in `.part-` and a number, and gives
 them their names when all of them are complete. **Cancel**, an error and the end of the
-program remove the part files and leave the old files as they are. A part file can stay
-after a crash; you can delete it. At the end the window lists the files with their counts
-and the first and last time of the observations.
+program remove the part files and leave the old files as they are. One case is different:
+when a complete file cannot get its name, files before it in the list can be new already,
+and the window names them. A part file can stay after a crash; you can delete it. At the
+end the window lists the files with their counts and the first and last time of the
+observations.
 
 The files are those of this command, run in the folder of the recording (with `-v 2.11`
 for that version):
