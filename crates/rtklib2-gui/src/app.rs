@@ -472,7 +472,12 @@ impl App {
                 self.view = View::Map;
                 self.map.go_to(origin);
             }
-            Some(LayerAction::GoToKml(..)) => {}
+            Some(LayerAction::GoToKml(number, row)) => {
+                self.view = View::Map;
+                if let Some(corners) = self.layers.kml_corners(&self.files, number, row) {
+                    self.map.go_to_corners(corners);
+                }
+            }
             Some(LayerAction::Remove(number)) => self.files.stop(number),
             Some(LayerAction::OpenFiles) => self.dialog_wish = true,
             // A row of a file starts no calculation and copies no place.

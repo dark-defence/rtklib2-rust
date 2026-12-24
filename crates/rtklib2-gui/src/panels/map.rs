@@ -133,6 +133,9 @@ const LINK_GAP: f32 = 4.0;
 const SOURCES_WIDTH_MAX: f32 = 420.0;
 
 /// The source of the built-in map, and what is said when the program can not read it.
+/// What is said when the view holds more of KML files than is drawn.
+const MISSING_TEXT: &str = "Zoom in to see all lines and areas.";
+
 const BUILT_IN_SOURCE: &str = "Made with Natural Earth";
 const UNREADABLE_TEXT: &str = "The built-in map cannot be read.";
 
@@ -235,6 +238,13 @@ impl Palette {
     }
 }
 
+/// What a row asks the view to show.
+enum Target {
+    Track(TrackOrigin),
+    /// The box of these corners (ECEF, m).
+    Corners([[f64; 3]; 2]),
+}
+
 /// The state of the view. It stays when the user changes the view and when a connection
 /// starts or ends.
 #[derive(Default)]
@@ -254,8 +264,8 @@ pub(crate) struct MapView {
     placed: bool,
     /// The views to go back to.
     moves: Moves,
-    /// The track that a row of the list asked the view to go to.
-    wanted: Option<TrackOrigin>,
+    /// What a row of the list asked the view to go to.
+    wanted: Option<Target>,
     /// What the view asks of the map service.
     sheets: Sheets,
     /// The shapes of the KML files of the last frame.
@@ -585,7 +595,12 @@ impl MapView {
 
     /// Makes the next frame show the track of `origin`.
     pub(crate) fn go_to(&mut self, origin: TrackOrigin) {
-        self.wanted = Some(origin);
+        self.wanted = Some(Target::Track(origin));
+    }
+
+    /// Makes the next frame show the box of `corners`.
+    pub(crate) fn go_to_corners(&mut self, corners: [[f64; 3]; 2]) {
+        self.wanted = Some(Target::Corners(corners));
     }
 
     /// The camera after the moves that the program makes: once to the tracks, and then
@@ -627,10 +642,15 @@ impl MapView {
         {
             camera = self.jump(camera, moves::focus(camera, place));
         }
-        if let Some(origin) = self.wanted.take()
-            && let Some(one) = shown.iter().position(|s| s.track.origin() == origin)
-            && let Some(to) = camera_on(camera, &shown[one..=one], size)
-        {
+        let wanted = match self.wanted.take() {
+            Some(Target::Track(origin)) => shown
+                .iter()
+                .position(|s| s.track.origin() == origin)
+                .and_then(|one| camera_on(camera, &shown[one..=one], size)),
+            Some(Target::Corners(corners)) => camera_at(camera, ball_of(corners.into_iter()), size),
+            None => None,
+        };
+        if let Some(to) = wanted {
             camera = self.jump(camera, to);
         }
         camera
@@ -804,7 +824,7 @@ impl MapView {
             },
         });
         painter.extend(globe.shapes);
-        self.draw_kml(&painter, camera, &projection, tracks.kml, dark);
+        let missing = self.draw_kml(&painter, camera, &projection, tracks.kml, dark);
         let over_pictures = !globe.drawn.is_empty();
         let ink = Ink::new(dark, over_pictures);
         let notice = orbits::notice(&projection, &objects);
@@ -827,6 +847,8 @@ impl MapView {
             .sheets
             .state_text(ground, pictures, tracks.now, over_pictures);
         repaint_after(ui, after);
+        // The text on what does not fit gives way to one on the pictures.
+        let state = state.or_else(|| (missing > 0).then(|| MISSING_TEXT.to_owned()));
         let mut taken = vec![scale.area];
         let top = top_texts(
             &painter,
@@ -857,7 +879,7 @@ impl MapView {
             let shapes = layer.shapes(&painter, &projection, tracks, &mut taken);
             painter.set(over_tracks, egui::Shape::Vec(shapes));
         }
-        let used = names(&painter, &projection, tracks.shown, &newest, taken, dark);
+        let used = names(&painter, &projection, tracks, &newest, taken, dark);
         if !over_pictures && layer.is_none() {
             cities(&painter, &projection, &used, ink.colour);
         }
@@ -922,7 +944,8 @@ impl MapView {
     }
 
     /// Draws the shapes of the KML files: all areas, then all lines, then all dots. They
-    /// are made again only when the view, the look of the map or a box changes.
+    /// are made again only when the view, the look of the map or a box changes. Returns
+    /// how much does not fit.
     fn draw_kml(
         &mut self,
         painter: &egui::Painter,
@@ -930,10 +953,10 @@ impl MapView {
         projection: &Projection,
         files: &[KmlShown<'_>],
         dark: bool,
-    ) {
+    ) -> usize {
         if files.is_empty() {
             self.kml = None;
-            return;
+            return 0;
         }
         let rect = projection.rect();
         let same =
@@ -953,10 +976,12 @@ impl MapView {
             let wanted: Vec<Wanted<'_>> = files
                 .iter()
                 .rev()
-                .flat_map(|file| &file.parts)
-                .map(|&shapes| Wanted {
-                    shapes,
-                    named: true,
+                .flat_map(|file| {
+                    // A file that shows as a ring has no names of places.
+                    let ball = ball_of(kml_points(std::slice::from_ref(file)));
+                    let named = small_ball(projection, ball).is_none();
+                    let parts = file.parts.iter();
+                    parts.map(move |&shapes| Wanted { shapes, named })
                 })
                 .collect();
             KeptKml {
@@ -974,7 +999,9 @@ impl MapView {
         for shapes in [&drawing.areas, &drawing.lines, &drawing.dots] {
             painter.extend(shapes.iter().cloned());
         }
+        let missing = drawing.missing;
         self.kml = Some(kept);
+        missing
     }
 
     /// Draws the shown tracks: the last one of the list first, then the newest points.
@@ -1367,7 +1394,12 @@ fn small<'a>(
     projection: &Projection,
     thing: impl Iterator<Item = &'a Shown<'a>>,
 ) -> Option<Option<egui::Pos2>> {
-    let ball = ball_around(thing)?;
+    small_ball(projection, ball_around(thing))
+}
+
+/// [`small`] for the things in `ball`.
+fn small_ball(projection: &Projection, ball: Option<Ball>) -> Option<Option<egui::Pos2>> {
+    let ball = ball?;
     if 2.0 * ball.radius_m / projection.metres_per_point() >= RING_BELOW_POINTS {
         return None;
     }
@@ -1392,7 +1424,7 @@ fn newest_of<'a>(
 }
 
 /// Draws the names of the things on the map: each receiver, with all its shown tracks,
-/// and each file. A thing that is small on the screen gets a ring, one for all that are
+/// and each file, a KML file among them. A thing that is small on the screen gets a ring, one for all that are
 /// near, with their names beside it; a receiver that is not small has names at its
 /// newest points (`newest`, one for each track of `shown`). No name covers a mark, a
 /// ring, another name or a box of `taken`; one that finds no place is left out. Returns
@@ -1400,11 +1432,12 @@ fn newest_of<'a>(
 fn names(
     painter: &egui::Painter,
     projection: &Projection,
-    shown: &[Shown<'_>],
+    tracks: Tracks<'_>,
     newest: &[Option<egui::Pos2>],
     mut taken: Vec<egui::Rect>,
     dark: bool,
 ) -> Vec<egui::Rect> {
+    let shown = tracks.shown;
     let ink = Ink::new(dark, true);
     let square = |at, half: f32| egui::Rect::from_center_size(at, egui::Vec2::splat(2.0 * half));
     let marks = newest.iter().flatten();
@@ -1446,6 +1479,11 @@ fn names(
     }
     for file in shown.iter().filter(of_file) {
         let middle = small(projection, std::iter::once(file)).flatten();
+        rings.extend(middle.map(|at| (at, file.name.to_owned())));
+    }
+    for file in tracks.kml {
+        let ball = ball_of(kml_points(std::slice::from_ref(file)));
+        let middle = small_ball(projection, ball).flatten();
         rings.extend(middle.map(|at| (at, file.name.to_owned())));
     }
 
