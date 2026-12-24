@@ -1062,3 +1062,52 @@ fn further_files_of_an_archive_are_named_after_the_letters() {
          2 more KML files in the archive are not opened."
     );
 }
+
+const COMMAS: &str = "Some coordinates have no blanks between the places: every three numbers are read as one place.";
+
+#[test]
+fn places_that_only_commas_part_are_read_by_threes() {
+    for (coordinates, places) in [
+        ("1,2,0,3,4,0", 2),
+        ("1,2,0, 3,4,0", 2),
+        ("1,2,0,3,4,0 5,6", 3),
+        ("1,2,0,3,4,0,5,6,0", 3),
+    ] {
+        let file = file(&placemark(&line_string(coordinates)));
+        let expected = [[1.0, 2.0], [3.0, 4.0], [5.0, 6.0]][..places].to_vec();
+        assert!(
+            geometries(&file) == [&Geometry::Line(expected)],
+            "{coordinates}"
+        );
+        assert_eq!(file.coordinates, places, "{coordinates}");
+        assert_eq!(file.notes, [COMMAS], "{coordinates}");
+    }
+}
+
+#[test]
+fn other_runs_of_commas_leave_out_their_shape() {
+    for bad in [
+        line_string("1,2,0,3"),
+        line_string("1,2,0,3,4"),
+        line_string("1,2,0,3,4,0,5"),
+        line_string("1,2,0,3,4,0,5,6"),
+        line_string("1,2,0,3,91,0"),
+        point("1,2,0,3,4,0"),
+    ] {
+        let file = file(&format!("{}{}", place("1,2"), placemark(&bad)));
+        assert_eq!(shapes(&file).len(), 1, "{bad}");
+        assert!(
+            file.notes[0].starts_with("Not shown: 1 shape with bad coordinates"),
+            "{bad}"
+        );
+    }
+}
+
+#[test]
+fn each_place_of_a_run_counts_for_the_limit() {
+    let text = kml(&placemark(&line_string("1,2,0,3,4,0"))).into_bytes();
+    let progress = Progress::default();
+    assert!(read_text(text.clone(), 2, &progress).is_ok());
+    let limit = "Too many points: the limit for all open files is 1.";
+    assert_eq!(said(read_text(text, 1, &progress)), limit);
+}

@@ -44,6 +44,9 @@ pub(crate) const HEIGHTS_TEXT: &str = "Heights are not shown: the map is flat.";
 /// The note for text with bytes that are not UTF-8.
 pub(crate) const LETTERS_TEXT: &str = "Some letters cannot be read.";
 
+/// The note for places that only commas part.
+const COMMAS_TEXT: &str = "Some coordinates have no blanks between the places: every three numbers are read as one place.";
+
 /// The elements that are not shown: their names, and the words for one and for more.
 const LEFT_OUT: [(&[&str], &str, &str); 6] = [
     (
@@ -86,6 +89,8 @@ const LOOK_EVERY_ELEMENTS: usize = 1_000;
 
 /// The blanks of KML between numbers and tuples.
 const BLANKS: [char; 4] = [' ', '\t', '\r', '\n'];
+/// The numbers of a place with a height.
+const NUMBERS_MAX: usize = 3;
 
 /// The largest latitude, north or south (degrees).
 const LATITUDE_MAX: f64 = 90.0;
@@ -224,6 +229,7 @@ pub(crate) fn read(
     }
     let mut notes = Vec::from_iter(not_shown);
     notes.extend(tally.heights.then(|| HEIGHTS_TEXT.to_owned()));
+    notes.extend(tally.commas.then(|| COMMAS_TEXT.to_owned()));
     notes.extend(replaced.then(|| LETTERS_TEXT.to_owned()));
     notes.extend(more_files);
     notes.extend(counted_note(
@@ -327,6 +333,8 @@ struct Tally {
     /// The lines of the first bad shapes.
     bad_lines: Vec<u32>,
     heights: bool,
+    /// Some places are apart by commas only.
+    commas: bool,
     /// Lines that stand for a track without usable times.
     untimed: usize,
 }
@@ -391,7 +399,7 @@ struct Placemark {
 /// The numbers of one place while they are read: longitude, latitude, height.
 #[derive(Default)]
 struct Tuple {
-    numbers: [f64; 3],
+    numbers: [f64; NUMBERS_MAX],
     count: usize,
 }
 
@@ -556,6 +564,10 @@ impl<'a, 'input> Reader<'a, 'input> {
 
     /// The `coordinates` element of `node` and its places. Tuples are apart by blanks,
     /// numbers by a comma (KML 2.2, 16.9); blanks beside a comma belong to the tuple.
+    ///
+    /// Some files hold no blank between places, and every three numbers are one place
+    /// then. A run of numbers that commas join is read so when it has 6, 9, 12 and so
+    /// on; with another count above three it is bad.
     fn places(
         &mut self,
         node: Node<'a, 'input>,
@@ -565,9 +577,14 @@ impl<'a, 'input> Reader<'a, 'input> {
         let text = text_of(element);
         let mut places = Vec::new();
         let mut tuple = Tuple::default();
-        let mut finish = |reader: &mut Self, tuple: &Tuple| {
+        // Whether the run of the tuple was parted, and whether any run was.
+        let (mut parted, mut commas) = (false, false);
+        let mut finish = |reader: &mut Self, tuple: &Tuple, parted: bool| {
             if tuple.count == 0 {
                 return Ok(());
+            }
+            if parted && tuple.count != NUMBERS_MAX {
+                return Err(Fault::Bad(element));
             }
             let (place, height) = tuple.place().ok_or(Fault::Bad(element))?;
             reader.take(height, raised)?;
@@ -583,15 +600,19 @@ impl<'a, 'input> Reader<'a, 'input> {
             for (word_at, word) in words.enumerate() {
                 // The first word behind a comma goes on with the tuple before it.
                 if at == 0 || word_at > 0 {
-                    finish(self, &tuple)?;
-                    tuple = Tuple::default();
+                    finish(self, &tuple, parted)?;
+                    (tuple, parted) = (Tuple::default(), false);
+                } else if tuple.count == NUMBERS_MAX {
+                    finish(self, &tuple, parted)?;
+                    (tuple, parted, commas) = (Tuple::default(), true, true);
                 }
                 if !tuple.push(word) {
                     return Err(Fault::Bad(element));
                 }
             }
         }
-        finish(self, &tuple)?;
+        finish(self, &tuple, parted)?;
+        self.tally.commas |= commas;
         Ok((element, places))
     }
 
