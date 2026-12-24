@@ -101,8 +101,8 @@ pub struct PostSpan {
     pub start: Option<Time>,
     /// Last time of the run (GPST). `None`: to the end of the rover files.
     pub end: Option<Time>,
-    /// Step of the epochs (s) of both receivers. `None`, 0 or a negative value: every
-    /// epoch. A value that is not a number keeps no epoch.
+    /// Step of the epochs (s) of both receivers. `None`, or 0 or less: every epoch. NaN: no
+    /// epoch. See [`ObsReadOptions::interval`] for a step longer than a week.
     pub interval: Option<f64>,
 }
 
