@@ -12,9 +12,11 @@ const NONE_TEXT: &str = "none";
 /// the most files whose names share the width, in points.
 const ROW_NAMES_WIDTH: f32 = 110.0;
 const NAME_WIDTH_MIN: f32 = 50.0;
+const FILES_IN_VIEW: usize = 4;
+
 /// The room of the mark left of a name, in points.
 const MARK_WIDTH: f32 = 24.0;
-const FILES_IN_VIEW: usize = 4;
+
 const WHOLE_TEXT: &str = "Whole file, not only the times on screen.";
 
 /// The name of each row and the sentence that says what its number is.
