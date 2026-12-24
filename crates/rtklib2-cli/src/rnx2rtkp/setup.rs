@@ -147,7 +147,8 @@ pub(super) fn set_antennas(
         };
         let _ = writeln!(
             messages,
-            "{receiver}: no calibration of {asked}: only the antenna delta is used"
+            "{receiver}: no calibration of {}: only the antenna delta is used",
+            asked.escape_debug()
         );
     }
 }

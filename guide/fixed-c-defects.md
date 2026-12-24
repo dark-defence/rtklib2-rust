@@ -522,9 +522,14 @@ Programs (8).
   `combres`, lines 652-663.
 - C place: `src/solution.c`: function `outsols`, lines 1737-1746.
 - C place: `src/rinex.c`: function `readrnxobs`, lines 1149-1157.
-- C does: C writes no line for a time mark when no epoch follows it, when the position of
-  the mark is above the limit of the deviation, for output as east, north and up, and in a
-  combined run for many epochs without a solution.
+- C place: `src/rtkpos.c`: function `rtkpos`, lines 2402-2404, 2412-2415 and 2451-2456.
+- C does: C writes no line for a time mark when no epoch follows it, when the epoch behind
+  it is the first one that the run solves, when the position of the mark is above the limit
+  of the deviation, for output as east, north and up, and in a combined run for many epochs
+  without a solution. In a relative run in one direction with a fixed base and without
+  `out-outsingle`, an epoch with a single point position but no relative solution takes away
+  two more lines: that of a mark right before it, and that of a mark right before the next
+  solved epoch.
 - rtklib2 does: Each mark inside the span has one line: a position, or the words
   `Q=0, Time mark is not valid`.
 - Effect: No time of an event is lost. The marks of the tests are made up, not from a
@@ -786,8 +791,8 @@ Programs (8).
 
 - Kind: a field read from or written to the wrong place.
 - Defined in: `rtklib2_formats::status` (file `crates/rtklib2-formats/src/status.rs`).
-- C place: `src/rtkpos.c`: function `rtkoutstat`, lines 296-301, with the macros `NL` and
-  `IL`, lines 85 and 92, and `NFREQGLO`, `src/rtklib.h` line 161.
+- C place: `src/rtkpos.c`: function `rtkoutstat`, lines 296-301, with the macros `NL`,
+  `NR`, `IL` and `IB`, lines 83, 85, 91 and 92, and `NFREQGLO`, `src/rtklib.h` line 161.
 - C does: With GLONASS auto calibration the status file has one receiver bias line
   (`$HWBIAS`) for each frequency, but there are receiver bias states for the first two
   only. With three or more frequencies the third line prints the phase bias of satellite
@@ -943,9 +948,9 @@ Programs (8).
   read, as the positioning of C uses it. The last printed digit of a velocity from the
   Doppler can differ. In each status file of three stored runs, 12 of 120 velocity lines
   differ by 0.0001 m/s (measured on macOS on ARM64). C drops the epoch after a time mark
-  where the step in time changes there, as at a gap of the file, so one computed position
-  after such a mark is missing; rtklib2 keeps it. This case was seen only in a made-up test
-  file (2 of 22 positions are missing there), in no real recording.
+  where the step in time changes there, as at a gap of the file or at its first epoch, so
+  one computed position after such a mark is missing; rtklib2 keeps it. This case was seen
+  only in a made-up test file (2 of 22 positions are missing there), in no real recording.
 
 ### D4
 

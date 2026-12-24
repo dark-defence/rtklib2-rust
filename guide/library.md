@@ -288,9 +288,10 @@ options.antenna_variation = true;
 [options.antenna_rover, options.antenna_base] = setups.map(|setup| setup.antenna);
 ```
 
-- With a delta, the solution and the base position are those of the station mark. The
-  single point positions, also those of `out-outsingle`, have no antenna term: they are
-  positions of the antenna phase center.
+- With a delta, the solution is that of the station mark, and the base position must be
+  that of the mark of the base. The single point positions, also those of `out-outsingle`
+  and the base position of `ant2-postype=single`, have no antenna term: they are positions
+  of the antenna phase center.
 - A frequency with no calibration gets the delta only. So does an antenna that is not in
   the file: the library prints nothing, and `matched` is `None`.
 - For an option set, `rtk_options_with_antennas` does both set-ups from
