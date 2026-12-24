@@ -561,7 +561,7 @@ fn escape_closes_in_order() {
     let drawn = screen.key(&mut model, egui::Key::Escape);
     assert!(!drawn.has("4 per second"));
     assert!(model.changes().is_empty());
-    let drawn = screen.click(&mut model, "Restart and reset");
+    let drawn = screen.click(&mut model, RESTART_MENU);
     assert!(drawn.has("Back to factory settings..."));
     let drawn = screen.key(&mut model, egui::Key::Escape);
     assert!(!drawn.has("Back to factory settings..."));
@@ -601,4 +601,80 @@ fn a_two_receiver_dialog_names_the_receiver() {
         named(Some("Base"), "Change from base to rover?"),
         "Base: change from base to rover?"
     );
+}
+
+/// The contrast of two colours, WCAG 2.1, "contrast ratio": (L1 + 0.05) / (L2 + 0.05)
+/// with the relative luminance L of the same document, L1 the lighter one.
+fn contrast(one: egui::Color32, other: egui::Color32) -> f32 {
+    let luminance = |color: egui::Color32| {
+        let linear = |value: u8| {
+            let value = f32::from(value) / 255.0;
+            if value <= 0.04045 {
+                value / 12.92
+            } else {
+                ((value + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * linear(color.r()) + 0.7152 * linear(color.g()) + 0.0722 * linear(color.b())
+    };
+    let (one, other) = (luminance(one), luminance(other));
+    (one.max(other) + 0.05) / (one.min(other) + 0.05)
+}
+
+#[test]
+fn the_contrast_formula_gives_the_values_of_the_document() {
+    // Black on white is 21 to 1, the largest value.
+    let ratio = contrast(egui::Color32::BLACK, egui::Color32::WHITE);
+    assert!((ratio - 21.0).abs() < 0.01, "{ratio}");
+}
+
+#[test]
+fn the_words_of_the_second_rank_have_a_contrast_of_4_5_in_both_themes() {
+    for theme in [egui::Theme::Dark, egui::Theme::Light] {
+        let ctx = egui::Context::default();
+        ctx.set_theme(theme);
+        let visuals = ctx.global_style().visuals.clone();
+        assert_eq!(visuals.dark_mode, theme == egui::Theme::Dark);
+        // Premultiplied colours: the fill of the card lies over the panel.
+        let over = |top: egui::Color32| visuals.panel_fill.blend(top);
+        for back in [
+            visuals.panel_fill,
+            visuals.window_fill,
+            over(card_fill(&visuals)),
+        ] {
+            let ratio = contrast(quiet(&visuals), back);
+            assert!(ratio >= 4.5, "{theme:?}: {ratio} on {back:?}");
+        }
+        let accent = contrast(visuals.selection.stroke.color, visuals.selection.bg_fill);
+        assert!(accent >= 4.5, "{theme:?}: {accent} on the accent");
+    }
+}
+
+#[test]
+fn a_write_that_is_off_says_the_true_reason() {
+    let (mut model, mut tags) = read_model();
+    assert_eq!(write_reason(&model, false), Some("Not connected."));
+    assert_eq!(write_reason(&model, true), Some("Nothing changed."));
+    assert!(
+        model
+            .set_number_text(keys::NAVSPG_INFIL_MINELEV.id, "95")
+            .is_err()
+    );
+    let wrong = Some("Correct the wrong value first.");
+    assert_eq!(write_reason(&model, true), wrong);
+    model.undo_all();
+    model.set_number(keys::RATE_MEAS.id, 0.2).unwrap();
+    assert_eq!(write_reason(&model, true), None);
+    model.press_write(&mut tags);
+    assert_eq!(write_reason(&model, true), Some("The receiver is busy."));
+}
+
+#[test]
+fn the_arrow_of_the_menu_button_has_a_glyph() {
+    let screen = Screen::new(SCREEN);
+    let (mut model, _) = read_model();
+    screen.settle(&mut model);
+    let font = egui::TextStyle::Button.resolve(&screen.ctx.global_style());
+    let arrow = RESTART_MENU.chars().next_back().expect("an arrow");
+    assert!(screen.ctx.fonts_mut(|fonts| fonts.has_glyph(&font, arrow)));
 }

@@ -8,7 +8,7 @@ use eframe::egui;
 use rtklib2_formats::ubx::cfg::{KeyId, Layer, RawValue, keys};
 
 use crate::config_model::{ConfigModel, Confirm, Keep, LAYERS, Preset, RowState, group_rows};
-use crate::config_text::{self, Control, Entry, Group};
+use crate::config_text::{self, Control, Entry, Group, KEEP_CHOICES};
 use crate::panels::keep_together;
 
 mod switch;
@@ -60,18 +60,68 @@ const LAYER_TITLES: [&str; 4] = [
     "Factory",
 ];
 
-/// The choices of the list "Keep".
-const KEEP_CHOICES: [(Keep, &str); 3] = [
-    (Keep::PowerOff, "Until power off"),
-    (Keep::Battery, "With backup battery"),
-    (Keep::ForGood, "For good"),
-];
+/// The size of the help lines, group counts, layer titles and u-blox names, points:
+/// below the names of the settings, which have the body size.
+const QUIET_SIZE: f32 = 11.0;
+
+/// The colour of the second rank of words in this view. The weak colour of egui has
+/// less than 4.5 to 1 against the panel, so the rank shows by size only.
+fn quiet(visuals: &egui::Visuals) -> egui::Color32 {
+    visuals.text_color()
+}
+
+/// The share of the text colour in the fill of the card of the receiver type.
+const CARD_TINT: f32 = 0.05;
+
+/// The fill of the card of the receiver type: a light tint over the panel.
+fn card_fill(visuals: &egui::Visuals) -> egui::Color32 {
+    visuals.text_color().gamma_multiply(CARD_TINT)
+}
+
+/// Words of the second rank.
+fn quiet_text(ui: &egui::Ui, text: impl Into<String>) -> egui::RichText {
+    egui::RichText::new(text).color(quiet(ui.visuals()))
+}
+
+/// A line of words of the second rank in the small size.
+fn small(ui: &mut egui::Ui, text: impl Into<String>) {
+    let text = quiet_text(ui, text).size(QUIET_SIZE);
+    ui.add(egui::Label::new(text).wrap());
+}
+
+/// A button for the action that changes the receiver, in the accent colours.
+fn accent(visuals: &egui::Visuals, text: &str) -> egui::Button<'static> {
+    let text = egui::RichText::new(text).color(visuals.selection.stroke.color);
+    egui::Button::new(text).fill(visuals.selection.bg_fill)
+}
+
+/// Why "Write" is off.
+fn write_reason(model: &ConfigModel, connected: bool) -> Option<&'static str> {
+    if !connected {
+        Some("Not connected.")
+    } else if model.busy() {
+        Some("The receiver is busy.")
+    } else if model.wrong_count() > 0 {
+        Some("Correct the wrong value first.")
+    } else if !model.has_ram_read() || model.changes().is_empty() {
+        Some("Nothing changed.")
+    } else {
+        None
+    }
+}
+
+/// The button of the menu. The blanks leave room for its arrow.
+const RESTART_MENU: &str = "Restart and reset     ";
+
+/// The size of the arrow of the menu button and its distance from the right edge, points.
+const ARROW_SIZE: egui::Vec2 = egui::vec2(8.0, 5.0);
+const ARROW_MARGIN: f32 = 6.0;
 
 /// Said when no receiver is connected.
 const CONNECT_TEXT: &str = "Connect a receiver to see and change its settings.";
 
 /// [`show_for`] with a dialog that names no receiver.
-#[cfg(test)]
+#[cfg(all(test, debug_assertions))]
 pub(crate) fn show(
     ui: &mut egui::Ui,
     model: &mut ConfigModel,
@@ -95,13 +145,13 @@ pub(crate) fn show_for(
         ui.label(CONNECT_TEXT);
     }
     if !model.note().is_empty() {
-        ui.weak(model.note());
+        ui.label(quiet_text(ui, model.note()));
     }
     if model.restart_hint() {
-        ui.label("The factory values act after a restart. Use Restart and reset.");
+        ui.label("To get the factory values, use Restart and reset.");
     }
     if let Some(clause) = model.column_note(Layer::Ram) {
-        ui.weak(format!("Values{clause}"));
+        ui.label(quiet_text(ui, format!("Values{clause}")));
     }
     if connected || model.has_ram_read() {
         egui::Panel::bottom(ui.scope_id().with("config_bar"))
@@ -131,9 +181,9 @@ fn top_line(
 ) {
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
         ui.add_enabled_ui(connected, |ui| {
-            egui::containers::menu::MenuButton::new("Restart and reset").ui(ui, |ui| {
-                menu(ui, model);
-            });
+            let button = egui::containers::menu::MenuButton::new(RESTART_MENU);
+            let (button, _) = button.ui(ui, |ui| menu(ui, model));
+            menu_arrow(ui, &button);
         });
         if ui
             .add_enabled(connected, egui::Button::new("Read again"))
@@ -144,19 +194,32 @@ fn top_line(
     });
 }
 
+/// The arrow of a menu, painted: the fonts of the program have no such sign.
+fn menu_arrow(ui: &egui::Ui, button: &egui::Response) {
+    let right = button.rect.right() - ARROW_MARGIN;
+    let center = egui::pos2(right - ARROW_SIZE.x / 2.0, button.rect.center().y);
+    let arrow = egui::Rect::from_center_size(center, ARROW_SIZE);
+    let color = ui.style().interact(button).fg_stroke.color;
+    ui.painter().add(egui::Shape::convex_polygon(
+        vec![arrow.left_top(), arrow.right_top(), arrow.center_bottom()],
+        color,
+        egui::Stroke::NONE,
+    ));
+}
+
 fn menu(ui: &mut egui::Ui, model: &mut ConfigModel) {
     for (kind, title, help) in config_text::RESET_MENU {
         if ui.button(title).clicked() {
             model.ask_reset(kind);
         }
-        ui.weak(help);
+        small(ui, help);
     }
     let (title, help) = config_text::FACTORY_MENU;
     let factory = egui::Button::new(title);
     if ui.add_enabled(!model.busy(), factory).clicked() {
         model.ask_defaults();
     }
-    ui.weak(help);
+    small(ui, help);
 }
 
 /// The line of changes with "Undo all", "Keep" and "Write".
@@ -177,20 +240,14 @@ fn bar(
             model.undo_all();
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let can_write = connected
-                && model.has_ram_read()
-                && !model.busy()
-                && !model.changes().is_empty()
-                && model.wrong_count() == 0;
-            if ui
-                .add_enabled(can_write, egui::Button::new("Write"))
-                .on_disabled_hover_text(if line.wrong {
-                    "Correct the wrong value first."
-                } else {
-                    "Nothing to write now."
-                })
-                .clicked()
-            {
+            let reason = write_reason(model, connected);
+            let write = accent(ui.visuals(), "Write");
+            let write = ui.add_enabled(reason.is_none(), write);
+            let write = match reason {
+                Some(reason) => write.on_disabled_hover_text(reason),
+                None => write,
+            };
+            if write.clicked() {
                 *pressed = Some(ConfigButton::Write);
             }
             if line.edits {
@@ -277,7 +334,7 @@ fn state(ui: &mut egui::Ui, model: &mut ConfigModel, entry: &Entry) {
             undo(ui, model, entry);
         }
         RowState::Writing(text) => {
-            ui.weak(text);
+            ui.label(quiet_text(ui, text));
         }
         RowState::Problem(text) => {
             ui.colored_label(ui.visuals().warn_fg_color, text);
@@ -290,7 +347,7 @@ fn state(ui: &mut egui::Ui, model: &mut ConfigModel, entry: &Entry) {
             undo(ui, model, entry);
         }
         RowState::AfterPowerOff(later) => {
-            ui.weak(format!("after power off: {later}"));
+            ui.label(quiet_text(ui, format!("after power off: {later}")));
         }
     }
 }
@@ -301,7 +358,8 @@ fn card(ui: &mut egui::Ui, model: &mut ConfigModel, connected: bool) {
         return;
     };
     let id = entry.key.id;
-    egui::Frame::group(ui.style()).show(ui, |ui| {
+    let fill = card_fill(ui.visuals());
+    egui::Frame::group(ui.style()).fill(fill).show(ui, |ui| {
         ui.set_width(ui.available_width());
         let mode = model.current_value(id);
         ui.horizontal_wrapped(|ui| {
@@ -315,7 +373,7 @@ fn card(ui: &mut egui::Ui, model: &mut ConfigModel, connected: bool) {
                     ui.strong("Rover");
                 }
                 None => {
-                    ui.weak(model.cell_text(Layer::Ram, &entry.key));
+                    ui.label(quiet_text(ui, model.cell_text(Layer::Ram, &entry.key)));
                 }
             }
             if mode.is_some_and(|mode| mode.bits() != 0) {
@@ -386,8 +444,8 @@ fn show_group(ui: &mut egui::Ui, model: &mut ConfigModel, group: Group, connecte
             text = format!("{text}, {changed} changed");
         }
         let place = response.header_response.rect.right_center() + egui::vec2(BAR_INDENT, 0.0);
-        let font = egui::TextStyle::Small.resolve(ui.style());
-        let color = ui.visuals().weak_text_color();
+        let font = egui::FontId::proportional(QUIET_SIZE);
+        let color = quiet(ui.visuals());
         ui.painter()
             .text(place, egui::Align2::LEFT_CENTER, text, font, color);
     }
@@ -446,7 +504,7 @@ fn row(ui: &mut egui::Ui, model: &mut ConfigModel, entry: &Entry, connected: boo
                     ui.label(entry.name);
                     about(ui, model, entry);
                 });
-                ui.add(egui::Label::new(egui::RichText::new(entry.help).weak()).wrap());
+                small(ui, entry.help);
             });
             column(ui, control_width, |ui| {
                 control(ui, model, entry, connected);
@@ -491,11 +549,11 @@ fn column(ui: &mut egui::Ui, width: f32, content: impl FnOnce(&mut egui::Ui)) {
 fn control(ui: &mut egui::Ui, model: &mut ConfigModel, entry: &Entry, connected: bool) {
     let id = entry.key.id;
     if !model.has_ram_read() {
-        ui.weak(model.cell_text(Layer::Ram, &entry.key));
+        ui.label(quiet_text(ui, model.cell_text(Layer::Ram, &entry.key)));
         return;
     }
     let Some(current) = model.current_value(id) else {
-        ui.weak("not in this receiver");
+        ui.label(quiet_text(ui, "not in this receiver"));
         return;
     };
     let editable = connected && model.is_editable(id);
@@ -506,7 +564,7 @@ fn control(ui: &mut egui::Ui, model: &mut ConfigModel, entry: &Entry, connected:
             ui.horizontal(|ui| {
                 let response = ui.add_enabled(editable, switch::Switch { on: &mut on });
                 speak(ui, response.id, entry.name, None, None);
-                ui.weak(if on { "On" } else { "Off" });
+                ui.label(quiet_text(ui, if on { "On" } else { "Off" }));
                 if response.changed() {
                     // A refusal shows beside the setting.
                     let _ = model.set_bool(id, on);
@@ -646,13 +704,13 @@ fn number_field(ui: &mut egui::Ui, model: &mut ConfigModel, entry: &Entry, edita
                 .rect_stroke(response.rect, 2.0, stroke, egui::StrokeKind::Outside);
         }
         if let Some(unit) = entry.key.unit {
-            ui.weak(unit);
+            ui.label(quiet_text(ui, unit));
         }
     });
     if id == keys::RATE_NAV.id
         && let Some(text) = model.positions_text()
     {
-        ui.weak(text);
+        ui.label(quiet_text(ui, text));
     }
 }
 
@@ -670,7 +728,8 @@ fn details(ui: &mut egui::Ui, model: &mut ConfigModel, entry: &Entry, connected:
         }
         egui::Grid::new(("config_details", id.value())).show(ui, |ui| {
             for title in LAYER_TITLES {
-                ui.weak(title);
+                let title = quiet_text(ui, title).size(QUIET_SIZE);
+                ui.add(egui::Label::new(title).extend());
             }
             ui.end_row();
             for layer in LAYERS {
@@ -687,7 +746,7 @@ fn details(ui: &mut egui::Ui, model: &mut ConfigModel, entry: &Entry, connected:
             }
             let constant = current.and_then(|raw| keys::value_name(id, raw.bits()));
             let constant = constant.map(|name| format!(", {name}")).unwrap_or_default();
-            ui.weak(format!("u-blox name: {}{constant}", entry.key.name));
+            small(ui, format!("u-blox name: {}{constant}", entry.key.name));
         });
     });
 }
@@ -730,7 +789,7 @@ fn show_dialog(
                     for [setting, new, was] in &dialog.rows {
                         ui.label(setting);
                         ui.strong(new);
-                        ui.weak(was);
+                        ui.label(quiet_text(ui, was));
                         ui.end_row();
                     }
                 });
@@ -744,7 +803,7 @@ fn show_dialog(
         // The action stands at the right, Cancel left of it.
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
             let ready = connected && model.confirm_ready();
-            let ok = ui.add_enabled(ready, egui::Button::new(&dialog.ok));
+            let ok = ui.add_enabled(ready, accent(ui.visuals(), &dialog.ok));
             if ok.clicked() {
                 pressed = Some(ConfigButton::ConfirmOk);
             }
