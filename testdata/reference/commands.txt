@@ -11485,3 +11485,45 @@ out-outsingle=on and pos1-dynamics=off gives the lines of the runs with -p 0 but
 column age, for the Doppler errors 1, 10 and 0.
 
 Tests: crates/rtklib2-formats/tests/spp_options_reference.rs and spp_velocity_reference.rs.
+
+53. Run of rnx2rtkp with slips of GLONASS satellites that have a channel bias
+
+The working folder is the repository root. <bin> and <out> are as in section 4. Date of the
+run: 2026-12-24. Platform: as section 3. Programs: the one of section 38 and the one with one
+changed function of section 45. Input files: those of the multi runs of section 38.
+
+Option file: testdata/reference/rtk_multi_ar_slip.conf is rtk_multi_ar_glo.conf with two lines
+changed, pos2-arfilter=on and pos2-slipthres=0.006. The low threshold makes jumps of real data
+count as slips, so that GLONASS satellites with an inter-channel bias get one.
+
+  <bin>/rnx2rtkp -k testdata/reference/rtk_multi_ar_slip.conf -y 2 -x 3 \
+    -o <out>/rtk_multi_ar_slip.pos \
+    testdata/rinex/STR100AUS_R_20263000000_01H_30S_MO.rnx \
+    testdata/rinex/STR200AUS_R_20263000000_01H_30S_MO.rnx \
+    testdata/rinex/STR100AUS_R_20263000000_01D_MN.rnx
+  awk -F, 'BEGIN{OFS=","} $1=="$SAT" && $20+0!=0 {print $3,$4,$5,$13,$20}' \
+    <out>/rtk_multi_ar_slip.pos.stat > rtk_multi_ar_slip_icbias.txt
+
+Exit status 0; a second run gives equal bytes. The .pos file of a run without -y and -x is
+equal to it. The status file (832003 bytes) and the trace are not stored.
+
+The extract has one line for each row $SAT whose inter-channel bias is not 0: time of week (s),
+satellite, frequency, slip flags and the bias (cycles, 5 decimals). It has 818 lines; in 48 of
+them the slip flags have the bit of a cycle slip (all of GLONASS). It is equal for both
+programs. The .pos files differ in the deviations of 3 lines, so stable/ has the one of the
+changed program.
+
+Solution lines: 120, 118 with Q 1 and 2 with Q 2, in both files. Soundness counts of section 14:
+0 and 0. Trace of both programs: 204 searches, 99 calls of the hold, none with too few pairs,
+86 searches that are repeated without the new satellites, 86 failed ratio tests. In a trace a
+line "3 holdamb :" comes at each call of the hold, also when the call ends with too few pairs:
+the holds that change the filter are the calls minus the lines "not enough sats to hold
+ambiguity". The counts of section 38 count the calls.
+
+Size and SHA-256:
+4bb579192d3484313747cf827d6d3ea9baa2e061c27f36de4bd9dbe825b73250    2325 rtk_multi_ar_slip.conf
+27c55e926ef4a8268f1c7a10f357fc01d9ec06c0e54ec154f115387911d6b90d   16730 rtk_multi_ar_slip.pos
+672a5a9b0c3a3c3115b3043f25582e0f04213f6d9671d424904e3998076d4d75   22102 rtk_multi_ar_slip_icbias.txt
+ad4c18fb567aad64214e61b01593766265b4c009499f29c368be6b4599f578ce   16730 stable/rtk_multi_ar_slip.pos
+
+Tests: crates/rtklib2-formats/tests/rtk_fix_reference.rs and rtk_fix_reference_data.rs.
