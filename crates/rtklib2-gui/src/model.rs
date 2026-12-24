@@ -452,12 +452,9 @@ pub(crate) mod tests {
             .expect("tests");
         assert!(
             product.contains("fn apply("),
-            "r8 the text is that of the model"
+            "the text is that of the model"
         );
-        assert!(
-            !product.contains("Instant::now"),
-            "r8 the model reads a clock"
-        );
+        assert!(!product.contains("Instant::now"), "the model reads a clock");
     }
 
     /// A NAV-PVT of 12:00:00 GPST on Tuesday 2026-10-27: 216,000 s of its week, and

@@ -869,7 +869,7 @@ fn the_box_of_all_receivers_takes_every_row() {
     let (mut app, _ends) = three_on_the_map();
     let second = ids(&app)[1];
     app.layers.hide(TrackOrigin::Raw(second));
-    open_places(&mut app, "a1", &[("kept.pos", 1.0, 1.0)]);
+    open_places(&mut app, "all-boxes", &[("kept.pos", 1.0, 1.0)]);
     let shown_files = map_order(&mut app);
     assert!(shown_files.contains(&"kept.pos".to_owned()));
     map_frame(&mut app, Vec::new());

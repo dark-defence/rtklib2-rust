@@ -688,12 +688,16 @@ mod tests {
         receivers.poll(DeviceOptions::default(), now);
         alone.poll(DeviceOptions::default(), now);
         let one = data(alone.selected(), now);
-        assert_eq!(one, (3, 1, 1, 2, true, true, true), "r1 one receiver");
-        assert_eq!(data(entry(&mut receivers, a), now), one, "r1 A");
+        assert_eq!(one, (3, 1, 1, 2, true, true, true), "one receiver");
+        assert_eq!(data(entry(&mut receivers, a), now), one, "receiver A");
         let none = (0, 0, 0, 0, false, false, false);
-        assert_eq!(data(entry(&mut receivers, b), now), none, "r1 B");
+        assert_eq!(data(entry(&mut receivers, b), now), none, "receiver B");
         let of_a = [(TrackOrigin::Raw(a), 1), (TrackOrigin::Processed(a), 1)];
-        assert_eq!(track_lengths(&entry(&mut receivers, a).model), of_a, "r1");
+        assert_eq!(
+            track_lengths(&entry(&mut receivers, a).model),
+            of_a,
+            "tracks of A"
+        );
     }
 
     /// A short name for each command.
@@ -745,8 +749,8 @@ mod tests {
             "queue",
             "disconnect",
         ];
-        assert_eq!(sent, expected, "r2 A");
-        assert_eq!(of_b.try_iter().count(), 0, "r2 B");
+        assert_eq!(sent, expected, "receiver A");
+        assert_eq!(of_b.try_iter().count(), 0, "receiver B");
     }
 
     /// The report of a read with no answer.
@@ -776,15 +780,15 @@ mod tests {
             tags.push(asked.collect::<Vec<_>>());
             (commands, events)
         });
-        assert_eq!(tags[0], tags[1], "r3 both have the same tag numbers");
+        assert_eq!(tags[0], tags[1], "both have the same tag numbers");
         let status = entry(&mut receivers, b).model.status.clone();
         for &tag in &tags[0] {
             ends[0].1.send(no_answer(tag)).expect("room");
         }
         receivers.poll(DeviceOptions::default(), Instant::now());
-        assert!(!entry(&mut receivers, a).model.config.busy(), "r3 A");
-        assert!(entry(&mut receivers, b).model.config.busy(), "r3 B");
-        assert_eq!(entry(&mut receivers, b).model.status, status, "r3 B");
+        assert!(!entry(&mut receivers, a).model.config.busy(), "receiver A");
+        assert!(entry(&mut receivers, b).model.config.busy(), "receiver B");
+        assert_eq!(entry(&mut receivers, b).model.status, status, "receiver B");
     }
 
     // A third entry is selected, so that what goes to the selected one instead of its
@@ -797,8 +801,8 @@ mod tests {
         let status = entry(&mut receivers, b).model.status.clone();
         let other_stays = |receivers: &mut Receivers| {
             let other = entry(receivers, b);
-            assert!(other.has_session() && other.model.connected, "r4 B");
-            assert_eq!(other.model.status, status, "r4 B");
+            assert!(other.has_session() && other.model.connected, "receiver B");
+            assert_eq!(other.model.status, status, "receiver B");
         };
         // An event of B waits while A ends.
         let waits = Event::Message(ver_decoded(), Instant::now());
@@ -810,17 +814,27 @@ mod tests {
         drop(events);
         receivers.poll(DeviceOptions::default(), Instant::now());
         let ended = entry(&mut receivers, a);
-        assert!(!ended.has_session() && ended.model.has_ended(), "r4 A");
-        assert_eq!(ended.model.status, "Disconnected: gone", "r4 A");
+        assert!(
+            !ended.has_session() && ended.model.has_ended(),
+            "receiver A"
+        );
+        assert_eq!(ended.model.status, "Disconnected: gone", "receiver A");
         other_stays(&mut receivers);
-        assert_eq!(entry(&mut receivers, b).model.counts.total(), 1, "r4 B");
+        assert_eq!(
+            entry(&mut receivers, b).model.counts.total(),
+            1,
+            "receiver B"
+        );
         // Again A, now with a thread that is gone with no last event.
         drop(connect(entry(&mut receivers, a)).1);
         receivers.poll(DeviceOptions::default(), Instant::now());
         let ended = entry(&mut receivers, a);
-        assert!(!ended.has_session() && ended.model.has_ended(), "r4 A");
+        assert!(
+            !ended.has_session() && ended.model.has_ended(),
+            "receiver A"
+        );
         let gone = "Disconnected: the connection thread ended";
-        assert_eq!(ended.model.status, gone, "r4 A");
+        assert_eq!(ended.model.status, gone, "receiver A");
         other_stays(&mut receivers);
     }
 
@@ -835,11 +849,22 @@ mod tests {
         for _ in 0..1024 {
             events_a.try_send(message()).expect("room");
         }
-        assert!(events_a.try_send(message()).is_err(), "r5 A is full");
+        assert!(
+            events_a.try_send(message()).is_err(),
+            "the queue of A is full"
+        );
         events_b.send(message()).expect("room");
         receivers.poll(DeviceOptions::default(), now);
-        assert_eq!(entry(&mut receivers, b).model.counts.total(), 1, "r5 B");
-        assert_eq!(entry(&mut receivers, a).model.counts.total(), 1024, "r5 A");
+        assert_eq!(
+            entry(&mut receivers, b).model.counts.total(),
+            1,
+            "receiver B"
+        );
+        assert_eq!(
+            entry(&mut receivers, a).model.counts.total(),
+            1024,
+            "receiver A"
+        );
     }
 
     // Both threads are gone: the poll of the second one comes after the end of the
@@ -852,7 +877,7 @@ mod tests {
         drop(connect(entry(&mut receivers, b)).1);
         receivers.poll(DeviceOptions::default(), Instant::now());
         for id in [a, b] {
-            assert!(entry(&mut receivers, id).model.has_ended(), "r4 {id:?}");
+            assert!(entry(&mut receivers, id).model.has_ended(), "{id:?}");
         }
     }
 
@@ -979,8 +1004,8 @@ mod tests {
             .push(TrackOrigin::Raw(b), point, Instant::now());
         receivers.remove(b);
         let new = receivers.add();
-        assert!(new != a && new != b, "r6 {new:?}");
-        assert!(receivers.get(b).is_none(), "r6 the removed one");
+        assert!(new != a && new != b, "{new:?}");
+        assert!(receivers.get(b).is_none(), "the removed one");
         let tracks = entry(&mut receivers, new).model.tracks.tracks();
         assert!(
             tracks
@@ -998,9 +1023,12 @@ mod tests {
         one.queue_automatic(spp_outputs_request());
         one.do_config_button(ConfigButton::Write);
         one.do_config_button(ConfigButton::ConfirmOk);
-        assert!(!one.has_session() && !one.model.config.busy(), "r7");
-        assert_eq!(one.model.status, status, "r7");
-        assert_eq!(one.model.issue_tag(), Tag::test(0), "r7 no tag was used");
+        assert!(
+            !one.has_session() && !one.model.config.busy(),
+            "nothing was done"
+        );
+        assert_eq!(one.model.status, status, "nothing was done");
+        assert_eq!(one.model.issue_tag(), Tag::test(0), "no tag was used");
     }
 
     /// The stored public log of a receiver.
