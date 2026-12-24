@@ -20,8 +20,10 @@ mod rtk_harness;
 use std::ops::ControlFlow;
 
 use rtklib2_core::coord::{EcefPosition, EcefVector, ecef_to_enu, ecef_to_geodetic};
+use rtklib2_core::obs::TimeMark;
 use rtklib2_core::post::{Direction, PostInput, PostMethod, PostOptions, PostPass, process};
 use rtklib2_core::spp::{Solution, Spp, SppOptions};
+use rtklib2_core::time::Time;
 use rtklib2_formats::options::{OptionSet, read_options_file};
 use rtklib2_formats::pos::PosWriter;
 use rtklib2_formats::rinex::{read_nav_file, read_obs_file};
@@ -100,6 +102,18 @@ const KEEP_FIX: PostCase = case("keep_fix", GPS, 115);
 const COMB_VALID: PostCase = case("comb_valid", MULTI, 120);
 /// The C file has 92 lines; 6 epochs that the forward pass alone solved are lost there.
 const COMB_GAP: PostCase = case("comb_gap", MULTI, 92);
+/// One line for a static run, `-te` at 00:02:00 (`commands.txt`, section 42).
+const fn one(name: &'static str) -> PostCase {
+    PostCase {
+        name,
+        inputs: MULTI,
+        end: Some((2442, 172_920.0)),
+        lines: 1,
+    }
+}
+const ONE_FORE: PostCase = one("one_fore");
+const ONE_BACK: PostCase = one("one_back");
+const ONE_COMB: PostCase = one("one_comb");
 
 /// Checks solutions against the C file of the run and prints the count of equal lines.
 fn check_case(case: &PostCase, solutions: &[Solution]) {
@@ -512,6 +526,9 @@ fn option_set_gives_the_options_of_each_run() {
         COMB_INTP,
         COMB_MIXED,
         COMB_VALID,
+        ONE_FORE,
+        ONE_BACK,
+        ONE_COMB,
         KEEP_FLOAT,
         KEEP_FIX,
         KEEP_INTP,
@@ -561,4 +578,89 @@ fn options_of_the_default_set_run() {
     let run = read_rtk_run("gps_nodyn");
     let input = PostInput::relative(&run.rover, &run.base, run.base_position, &run.nav);
     assert!(process(&input, &options, &mut |_| ControlFlow::Continue(())).is_ok());
+}
+
+/// The time of week (s) of the first solution.
+fn first_tow(solutions: &[Solution]) -> f64 {
+    solutions[0].time.to_gps_week().1
+}
+
+#[test]
+fn one_line_for_a_static_run_is_that_of_c() {
+    for case in [ONE_FORE, ONE_BACK, ONE_COMB] {
+        let solutions = check_run(&case);
+        assert!(
+            (first_tow(&solutions) - 172_800.0).abs() < 0.01,
+            "{}",
+            case.name
+        );
+    }
+}
+
+/// The base starts 5 minutes after the rover (`commands.txt`, section 62, part (b)). The
+/// forward and the combined run give the time of the first rover epoch, which has no
+/// solution; the backward run that of the earliest solution.
+#[test]
+fn one_line_has_the_time_of_the_first_epoch_that_reached_the_filter() {
+    for (name, late, tow) in [
+        ("one_fore", "one_late_fore", 172_800.0),
+        ("one_back", "one_late_back", 173_070.0),
+        ("one_comb", "one_late_comb", 172_800.0),
+    ] {
+        let (mut run, _) = read_post_run(name, MULTI, Some((2442, 173_160.0)));
+        let start = Time::from_gps_week(2442, 173_100.0).expect("a time");
+        run.base.retain(|epoch| epoch.time - start > -0.025);
+        let (options, unsupported) = option_set(name).post_options();
+        assert_eq!(unsupported, [], "{late}");
+        let input = PostInput::relative(&run.rover, &run.base, run.base_position, &run.nav);
+        let result = process(&input, &options, &mut |_| ControlFlow::Continue(())).expect("run");
+        check_case(&case(late, MULTI, 1), &result.solutions);
+        assert!((first_tow(&result.solutions) - tow).abs() < 0.01, "{late}");
+    }
+}
+
+/// The option counts for a relative run in a static mode only.
+#[test]
+fn one_solution_changes_nothing_outside_a_static_run() {
+    let kinematic = read_rtk_run("gps_kin");
+    for mut options in [
+        PostOptions::relative(pair_options(&kinematic)),
+        PostOptions::single(SppOptions::default()),
+    ] {
+        let input = PostInput::relative(
+            &kinematic.rover,
+            &kinematic.base,
+            kinematic.base_position,
+            &kinematic.nav,
+        );
+        let all = process(&input, &options, &mut |_| ControlFlow::Continue(())).expect("run");
+        options.one_solution = true;
+        let one = process(&input, &options, &mut |_| ControlFlow::Continue(())).expect("run");
+        assert!(all.solutions.len() > 1);
+        assert_eq!(one, all);
+    }
+}
+
+/// Marks take their positions from the solutions of the epochs, with one line or all.
+#[test]
+fn one_solution_keeps_the_marks() {
+    for case in [ONE_FORE, ONE_BACK, ONE_COMB] {
+        let (run, _) = read_post_run(case.name, case.inputs, case.end);
+        let (mut options, _) = option_set(case.name).post_options();
+        let time = run.rover[2].time - 10.0;
+        let marks = [TimeMark { time, epoch: 2 }];
+        let mut input = PostInput::relative(&run.rover, &run.base, run.base_position, &run.nav);
+        input.marks = &marks;
+        let one = process(&input, &options, &mut |_| ControlFlow::Continue(())).expect("run");
+        options.one_solution = false;
+        let all = process(&input, &options, &mut |_| ControlFlow::Continue(())).expect("run");
+        assert!(all.marks[0].solution.is_some(), "{}", case.name);
+        assert_eq!(one.marks, all.marks, "{}", case.name);
+        assert_eq!(
+            (one.solutions.len(), all.solutions.len()),
+            (1, 5),
+            "{}",
+            case.name
+        );
+    }
 }
