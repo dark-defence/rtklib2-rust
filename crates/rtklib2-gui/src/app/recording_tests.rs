@@ -454,6 +454,28 @@ fn the_plots_take_the_two_tracks_of_a_recording() {
     assert!(!text.contains("Walk, raw"), "{text}");
 }
 
+// The strips have little room: a long name is cut, and the word that tells which track
+// it is stays whole.
+#[test]
+fn a_cut_name_of_a_strip_keeps_the_word_of_its_track() {
+    let (mut app, _file) = opened("plot-words", &mixed_dated());
+    app.view = View::Plots;
+    let id = app.entry().id();
+    app.receivers
+        .rename(id, "A very long name of the recording of a long walk");
+    for size in SIZES {
+        let found = texts(&mut app, size);
+        for word in ["raw", "processed"] {
+            let tail = format!(", {word}");
+            let cut = |text: &str| text.contains("...") && text.ends_with(&tail);
+            assert!(
+                found.iter().any(|(text, _)| cut(text)),
+                "{size:?} {word}: {found:?}"
+            );
+        }
+    }
+}
+
 // The last recording of a receiver can be opened from its line.
 #[test]
 fn the_button_of_the_last_recording_opens_it() {

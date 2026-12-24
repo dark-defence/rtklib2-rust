@@ -20,6 +20,7 @@ use crate::panels::distance_text;
 use crate::panels::plots::PlotFile;
 use crate::position::{Names, PositionState, States};
 use crate::receivers::ReceiverId;
+use crate::recording::TRACK_TAILS;
 use crate::solution_file::{Heights, Places};
 use crate::track::{BLOCK_POINTS, SolutionKind, Track, TrackOrigin, TrackPoint, TrackStore};
 
@@ -361,12 +362,14 @@ fn is_base(track: &Track) -> bool {
 
 /// The name of the track on the map, with what its newest point is.
 fn map_name<'a>(track: &Track, names: &'a Names) -> &'a str {
+    let of_origin = match track.origin() {
+        TrackOrigin::Processed(_) => &names.processed,
+        TrackOrigin::Raw(_) | TrackOrigin::File(_) | TrackOrigin::Part { .. } => &names.raw,
+    };
     if is_base(track) {
         &names.base
-    } else if matches!(track.origin(), TrackOrigin::Processed(_)) {
-        &names.processed
     } else {
-        &names.raw
+        of_origin
     }
 }
 
@@ -1412,8 +1415,30 @@ fn heading(ui: &mut egui::Ui, files: &Files) -> Option<LayerAction> {
     asked
 }
 
-/// `name`, or its ends around [`CUT_MARK`] with as much of it as `fits` allows.
+/// `name`, or its ends around [`CUT_MARK`] with as much of it as `fits` allows. A word of
+/// [`TRACK_TAILS`] at the end stays whole: only what is before it is cut, and when even
+/// the mark before it does not fit, the word is all that is left.
 pub(crate) fn cut_middle(name: &str, fits: impl Fn(&str) -> bool) -> String {
+    if fits(name) {
+        return name.to_owned();
+    }
+    let parts = TRACK_TAILS
+        .iter()
+        .find_map(|&tail| Some((name.strip_suffix(tail)?, tail)));
+    let Some((head, tail)) = parts else {
+        return cut_any(name, fits);
+    };
+    let cut = cut_any(head, |text| fits(&format!("{text}{tail}")));
+    let whole = format!("{cut}{tail}");
+    if fits(&whole) {
+        whole
+    } else {
+        tail.trim_start_matches(", ").to_owned()
+    }
+}
+
+/// [`cut_middle`] of a text with no word to keep.
+fn cut_any(name: &str, fits: impl Fn(&str) -> bool) -> String {
     if fits(name) {
         return name.to_owned();
     }
