@@ -60,8 +60,9 @@
 //!
 //! Some values are those of an earlier epoch, as in RTKLIB-EX:
 //!
-//! - `$POS`, `$ION`, `$TROP`, `$HWBIAS` and, with dynamics, `$VELACC` print the states of the filter
-//!   also when the status of the epoch is single point, so they can be old values.
+//! - `$POS`, `$ION`, `$TROP`, `$HWBIAS` and, with dynamics, `$VELACC` print the states of
+//!   the filter also when the status of the epoch is single point, so they can be old
+//!   values.
 //! - The fields of the fixed states keep the last fix in the float epochs after it.
 //! - The `ambiguity` number stays until the next integer search.
 //! - `$SAT` in an epoch with the status single point: when the relative step ended before

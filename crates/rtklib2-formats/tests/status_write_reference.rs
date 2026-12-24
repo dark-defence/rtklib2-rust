@@ -4,10 +4,10 @@
 //! (`testdata/reference/rtk_*.pos.stat`) with the lines of the C program with one changed
 //! function (`testdata/reference/stable_status/`), described in
 //! `testdata/reference/commands.txt`, sections 14, 45 and 46. The single point run is
-//! `post_stat_single.pos.stat` with the options of `post_stat_single.conf` (section 42). The
-//! run of level `state` with receiver bias lines is `post_stat_state.pos.stat` with the
-//! options of `post_stat_state.conf` (section 42); the C program with the changed lines of
-//! section 45 writes the same bytes.
+//! `post_stat_single.pos.stat` with the options of `post_stat_single.conf` (section 42).
+//! The run of level `state` with receiver bias lines is `post_stat_state.pos.stat` with
+//! the options of `post_stat_state.conf` (section 42); the C program with the changed
+//! lines of section 45 writes the same bytes.
 
 mod common;
 
