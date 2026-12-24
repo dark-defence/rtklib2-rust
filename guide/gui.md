@@ -109,10 +109,60 @@ A file of east, north and up values from a base station has a place on the map o
 the file names the base station; its plots work without it. A height above the geoid is
 used as if it were a height above the ellipsoid, and the row says so.
 
-The view **Plots** shows the east, north and up of each file against time, each file
-relative to its own mean. Times are in GPS time. Drag a plot or use the wheel to move
-along and to zoom the time axis; the three plots move together. A double click shows the
-whole time again.
+## Plots
+
+The view **Plots**, tab **Position**, shows the east, north and up of each file against
+time. Times are in GPS time. Drag a plot or use the wheel to move along and to zoom the
+time axis; the three plots move together. A double click shows the whole time again.
+
+Above the plots each shown file has a strip: for each moment on screen the worst kind of
+solution (other, single, corrected, float, fix, in this order). So one bad epoch among many
+good ones stays visible. A gap in time stays empty. With more than 12 files, the first 12
+have a strip.
+
+The list **Relative to** says from where the positions are measured. A value is a distance
+from that reference.
+
+- **mean of each file**, the choice at the start: each file about its own mean.
+- **mean**, **first point** or **last point of reference file**: the same place for all
+  files. With two files or more, the list **Reference file** picks the file; the first
+  shown one is the choice at the start.
+- **straight line of reference file**: a least squares line over time through its points,
+  all with the same weight. The reference moves with time.
+- **base station of reference file**: the base station that its header names.
+- **typed point**: latitude and longitude in degrees and height above the ellipsoid in
+  metres. The fields start with the mean of the reference file. The program does not keep
+  the point and writes it into no file.
+
+The program does not change reference frames. It takes the positions as the files give
+them.
+
+Where a height is above the geoid and the reference height is not, there is no Up; east and
+north can then move by up to 2 cm for each km from the reference. A file that names no base
+station has no known place: it shows only about itself. A line under the plots says which
+file lacks what.
+
+The list **Colour** colours the points **by file** or **by solution type**, with a grey line
+below them.
+
+The ground plot at the right shows east and north of the times on screen, with a cross at
+the reference. Its grid step stands above it. At the start it shows 99.5 % of the distances
+of the whole files; a double click shows all, and the number of points outside stands below
+it.
+
+The table counts each whole file, not only the times on screen:
+
+| Row | Value |
+| --- | --- |
+| Epochs | the solution lines of the file that have a place |
+| Share of fix | the epochs with a fixed solution, in percent of all |
+| Mean E, N, U | the mean offset from the reference |
+| Std E, N, U | the spread about the mean, with the divisor n - 1 |
+| RMS E, N, U | the root of the mean square about the reference, with the divisor n |
+| Horizontal 95% | 95 of 100 epochs are no farther from the reference on the ground |
+
+In a narrow window the ground plot and the table stand below the plots, and the view
+scrolls. The wheel over a plot zooms time, so scroll with the bar at the right.
 
 ## Layers
 
