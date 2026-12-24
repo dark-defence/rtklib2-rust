@@ -158,13 +158,46 @@ pub(crate) struct ItemRow {
     pub(crate) indented: bool,
 }
 
+/// Keys of the library that the screen has no row for, so it does not read or delete
+/// them either. Without this list the base point would show as raw numbers, and
+/// "Back to defaults" would delete a stored base point.
+const KEYS_WITHOUT_ROW: [KeyId; 22] = [
+    keys::TMODE_POS_TYPE.id,
+    keys::TMODE_ECEF_X.id,
+    keys::TMODE_ECEF_Y.id,
+    keys::TMODE_ECEF_Z.id,
+    keys::TMODE_ECEF_X_HP.id,
+    keys::TMODE_ECEF_Y_HP.id,
+    keys::TMODE_ECEF_Z_HP.id,
+    keys::TMODE_LAT.id,
+    keys::TMODE_LON.id,
+    keys::TMODE_HEIGHT.id,
+    keys::TMODE_LAT_HP.id,
+    keys::TMODE_LON_HP.id,
+    keys::TMODE_HEIGHT_HP.id,
+    keys::TMODE_FIXED_POS_ACC.id,
+    keys::TMODE_SVIN_MIN_DUR.id,
+    keys::TMODE_SVIN_ACC_LIMIT.id,
+    keys::MSGOUT_RTCM_3X_TYPE1005_USB.id,
+    keys::MSGOUT_RTCM_3X_TYPE1074_USB.id,
+    keys::MSGOUT_RTCM_3X_TYPE1084_USB.id,
+    keys::MSGOUT_RTCM_3X_TYPE1094_USB.id,
+    keys::MSGOUT_RTCM_3X_TYPE1124_USB.id,
+    keys::MSGOUT_RTCM_3X_TYPE1230_USB.id,
+];
+
+/// True when the screen has a row for the key.
+fn has_row(id: KeyId) -> bool {
+    !KEYS_WITHOUT_ROW.contains(&id)
+}
+
 /// The rows of a group, in the order of the screen. The signals of the group `Systems`
 /// stand under their constellation (6.9.23).
 pub(crate) fn group_rows(group: Group) -> Vec<ItemRow> {
     let in_group: Vec<KeyInfo> = keys::ALL
         .iter()
         .copied()
-        .filter(|info| Group::of(info.id) == Some(group))
+        .filter(|info| Group::of(info.id) == Some(group) && has_row(info.id))
         .collect();
     if group != Group::Systems {
         return in_group
@@ -197,9 +230,14 @@ pub(crate) fn group_rows(group: Group) -> Vec<ItemRow> {
     rows
 }
 
-/// The keys that the screen reads, writes and deletes: every key of the library.
+/// The keys that the screen reads and deletes: the keys of the library that have a
+/// row (see [`KEYS_WITHOUT_ROW`]).
 fn screen_keys() -> Vec<KeyId> {
-    keys::ALL.iter().map(|info| info.id).collect()
+    keys::ALL
+        .iter()
+        .map(|info| info.id)
+        .filter(|id| has_row(*id))
+        .collect()
 }
 
 /// The info of a key of the library (see [`keys::info`]).
@@ -207,8 +245,9 @@ fn info_of(id: KeyId) -> Option<KeyInfo> {
     keys::info(id).copied()
 }
 
-/// The most decimals of a number on the screen. The smallest scale of an item is
-/// 0.001 (CFG-RATE-MEAS, 6.9.18), so 6 decimals show every value without rounding.
+/// The most decimals of a number on the screen. The smallest scale of an item with a
+/// row is 0.001 (CFG-RATE-MEAS, 6.9.18), so 6 decimals show every value without
+/// rounding.
 const NUMBER_DECIMALS: usize = 6;
 
 /// A number without trailing zeros: at most [`NUMBER_DECIMALS`] decimals.
