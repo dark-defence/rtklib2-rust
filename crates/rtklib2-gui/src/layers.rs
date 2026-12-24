@@ -1,6 +1,6 @@
-//! The list under "Layers" in the left panel: the two positions of the receiver, each with
-//! its mark, its name and how much its points spread, and the open solution files, each
-//! with its name, its mark and the shares of its solution types.
+//! The list under "Layers" in the left panel: the two positions of the receiver, each
+//! with its mark, its name and how much its points spread, and the open solution files,
+//! each with its name, its mark and the shares of its solution types.
 
 use std::time::{Duration, Instant};
 
@@ -547,8 +547,8 @@ impl LayerList {
     }
 
     /// Makes the rows follow the files: a new file gets a row at the end, a removed one
-    /// loses its row, and a file that is open gets the first free look. A look stays when
-    /// other rows come or go. `listed`: the rows of the receiver are on the screen.
+    /// loses its row, and a file that is open gets the first free look. A look stays
+    /// when other rows come or go. `listed`: the rows of the receiver are on the screen.
     pub(crate) fn sync(&mut self, files: &Files, listed: bool) {
         let numbers: Vec<u64> = files.rows().map(|row| row.number()).collect();
         self.rows.retain(|&(origin, _)| match origin {
@@ -732,8 +732,8 @@ impl LayerList {
         None
     }
 
-    /// Moves the row of `origin` by `step` places among the rows on the screen; at an end
-    /// it stays.
+    /// Moves the row of `origin` by `step` places among the rows on the screen; at an
+    /// end it stays.
     fn move_row(&mut self, origin: TrackOrigin, step: isize) {
         let on_screen: Vec<usize> = (0..self.rows.len())
             .filter(|&i| self.listed(self.rows[i].0))
@@ -969,8 +969,8 @@ fn file_notes(open: &OpenFile) -> Vec<String> {
     notes
 }
 
-/// Draws the row of an open file: its name, then its box, mark, shares and menu, then what
-/// there is to say about it.
+/// Draws the row of an open file: its name, then its box, mark, shares and menu, then
+/// what there is to say about it.
 fn open_row(ui: &mut egui::Ui, open: &OpenFile, look: &RowLook) -> Option<RowChange> {
     let mut change = None;
     let response = ui

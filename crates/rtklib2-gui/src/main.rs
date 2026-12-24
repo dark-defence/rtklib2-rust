@@ -23,7 +23,8 @@ mod track;
 /// Title of the main window.
 const WINDOW_TITLE: &str = "rtklib2 GUI";
 
-/// The files among the arguments: each argument that does not start with `-`.
+/// The files among the arguments: each argument
+/// that does not start with `-`.
 fn file_arguments(args: impl Iterator<Item = std::ffi::OsString>) -> Vec<std::path::PathBuf> {
     args.filter(|arg| !arg.as_encoded_bytes().starts_with(b"-"))
         .map(Into::into)

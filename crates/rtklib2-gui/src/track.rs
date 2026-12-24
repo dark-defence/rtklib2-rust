@@ -1,6 +1,6 @@
-//! Tracks: every position of the receiver and of rtklib2 of a connection, and the points
-//! of each open solution file, kept in blocks. It has no drawing code. A position is drawn
-//! only: it goes into no status text, log or file name.
+//! Tracks: every position of the receiver and of rtklib2 of a connection, and the
+//! points of each open solution file, kept in blocks. It has no drawing code. A position
+//! is drawn only: it goes into no status text, log or file name.
 
 use std::collections::VecDeque;
 use std::sync::Arc;

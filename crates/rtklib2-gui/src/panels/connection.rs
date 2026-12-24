@@ -128,8 +128,8 @@ impl ConnectionPanel {
         self.auto_record_path = fresh;
     }
 
-    /// The list of the ports, `width` wide. The left panel and the card at program start
-    /// share it.
+    /// The list of the ports, `width` wide. The left panel and the card at
+    /// program start share it.
     pub(crate) fn port_list(&mut self, ui: &mut egui::Ui, width: f32) {
         egui::ComboBox::from_id_salt("port_list")
             .selected_text(if self.path.is_empty() {

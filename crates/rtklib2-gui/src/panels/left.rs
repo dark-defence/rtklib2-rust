@@ -1,6 +1,7 @@
 //! The left panel: the connection, the recording, the two switches of the message
-//! outputs and the list of the tracks and files. It scrolls, so that a low window reaches all of
-//! it. The choice of the ground map stands below it and stays in view.
+//! outputs and the list of the tracks and files. It scrolls, so that a low
+//! window reaches all of it. The choice of the ground map stands below it and stays in
+//! view.
 
 use std::time::Instant;
 
