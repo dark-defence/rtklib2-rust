@@ -11294,3 +11294,39 @@ dec3ce38be0447561b8f12d6d73481e258499524830dc813e3e985f9a57eb426   16730 stable/
 b599cf06c67790933f7c1e4abc4c6f6f39180c554ff8c03150fd4eeac1ad0cfa    4192 rtk_multi_ar_dyn.pos
 
 Tests: crates/rtklib2-formats/tests/rtk_reference_data.rs and post_reference_data.rs.
+
+47. Runs of rnx2rtkp with one direction of a run with a high elevation mask
+
+The working folder is the repository root. <bin>, <out> and the line ends are as in section 4.
+Date of the runs: 2026-12-24. Platform: as section 3. The two programs are the one of
+section 14 (SHA-256 97d6283f52a5980da795fa72075d33f8e8126973a735a991f7099e5dc3d695d6) and the
+one with the changed function of section 45. The two runs are the directions of the run
+comb_gap of section 42, part (b): each has fewer solutions than the whole span.
+
+Each option file post_<run>.conf is a copy of rtk_multi_kin.conf. A key that the file has
+keeps its line and gets the new value:
+
+  comb_gap_fore    pos1-soltype=forward, pos1-elmask=43, pos1-navsys=1
+  comb_gap_back    pos1-soltype=backward, pos1-elmask=43, pos1-navsys=1
+
+Commands (sh), for each program:
+
+  r=testdata/rinex
+  MULTI="$r/STR100AUS_R_20263000000_01H_30S_MO.rnx $r/STR200AUS_R_20263000000_01H_30S_MO.rnx $r/STR100AUS_R_20263000000_01D_MN.rnx"
+  for n in comb_gap_fore comb_gap_back; do <bin> -k testdata/reference/post_$n.conf -o <out>/post_$n.pos $MULTI; done
+
+Results: each command ends with exit code 0. The .pos files have 87 and 92 solution lines, all
+with Q 2. The files _events.pos have no line after the header and are not stored. The files of
+the unchanged program are stored in testdata/reference, the files of the changed program in
+testdata/reference/stable.
+
+Size and SHA-256:
+
+4bde61565b572b581526bb8e91ab05a364bb6d6a5c3fe3b805320619a27358fe    1986 post_comb_gap_fore.conf
+12d372d5d3b06bb7e7379270f619353709728e50d6de8d617f6aad4e30ffa6b6    1987 post_comb_gap_back.conf
+ef1149ac9580d3a44c330d5a7a643827a79bce6c0350dd0c0b7281f921a592f5   12308 post_comb_gap_fore.pos
+327aababfd4db66e8f341fff743a86be711059b98605f86abd8e4205853513be   12978 post_comb_gap_back.pos
+e4bde2b39a024c62db4d021b49280f8cbb9ac67a0cbc544006290ab81291085a   12308 stable/post_comb_gap_fore.pos
+f0f31b2cebf7923c2273509511957aebc78ce03a0e5268ab9a1b828ad0f02b14   12978 stable/post_comb_gap_back.pos
+
+Tests: crates/rtklib2-formats/tests/post_reference_data.rs and post_run_reference.rs.
