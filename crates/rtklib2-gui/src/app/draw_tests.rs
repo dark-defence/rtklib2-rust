@@ -3226,7 +3226,7 @@ impl Bench {
                     pictures: &mut self.pictures,
                     dark: self.ground.dark(ui.visuals().dark_mode),
                 };
-                self.map.show(ui, tracks, map);
+                self.map.show(ui, tracks, map, None);
             });
         });
         output.textures_delta.clear();

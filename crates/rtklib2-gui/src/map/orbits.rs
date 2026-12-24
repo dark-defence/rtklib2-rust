@@ -1,9 +1,15 @@
 //! The satellites on the globe: how strong they are drawn, the parts of a line that the
 //! Earth does not hide, and the camera that shows the whole set.
 
-use eframe::egui::{Pos2, Rect, Vec2};
+use eframe::egui::emath::Rot2;
+use eframe::egui::{self, Color32, Pos2, Rect, Shape, Stroke, Vec2, vec2};
+use rtklib2_core::coord::geodetic_to_ecef;
+use rtklib2_core::sat::System;
 
+use super::labels::{self, beside};
 use super::projection::{Camera, Projection, WIDTH_MAX_M, WIDTH_MIN_M, on_ground};
+use crate::panels::map::{PLATE_CORNER, PLATE_MARGIN, TEXT_SIZE};
+use crate::panels::{STALE_COLOR, system_color};
 use crate::satellites::GLONASS_RADIUS_M;
 
 /// A satellite is not drawn while the eye is at most this many times as far from the
@@ -36,6 +42,265 @@ const TOP_MARGIN: f64 = 32.0;
 
 /// The halvings of the search for the width of the camera.
 const WIDTH_HALVINGS: u8 = 40;
+
+/// The radius of the mark of a satellite (points).
+pub(crate) const MARK_RADIUS: f32 = 5.0;
+
+/// The width of the edge in the colour of the sky around a mark (points).
+pub(crate) const MARK_EDGE: f32 = 1.5;
+
+/// The width of the outline of the mark of a satellite that is not used (points).
+const OUTLINE_WIDTH: f32 = 2.0;
+
+/// From these signal strengths on (dB-Hz) a signal line is one step stronger.
+pub(crate) const LINE_STEPS_DBHZ: [u8; 3] = [25, 35, 45];
+
+/// The width of a signal line by its step (points).
+pub(crate) const LINE_WIDTHS: [f32; 4] = [0.7, 1.1, 1.8, 2.8];
+
+/// The opacity of a signal line by its step.
+pub(crate) const LINE_OPACITIES: [f32; 4] = [0.27, 0.40, 0.54, 0.70];
+
+/// The length of a dash and of the gap after it, in a line to a satellite that is not
+/// used (points).
+const DASH: f32 = 5.0;
+
+/// The radii of the rings of the mark of the receiver (points), from the outer one.
+const RECEIVER_RADII: [f32; 4] = [8.0, 6.5, 4.0, 2.0];
+
+/// One satellite as the globe draws it.
+pub(crate) struct Object {
+    /// The id that stands beside the mark.
+    pub(crate) label: String,
+    pub(crate) system: Option<System>,
+    /// Its place in ECEF (m).
+    pub(crate) place: [f64; 3],
+    pub(crate) cno_dbhz: u8,
+    pub(crate) used: bool,
+}
+
+/// The colours of the layer.
+#[derive(Clone, Copy)]
+pub(crate) struct Colours {
+    /// Of the lines and of the mark of the receiver.
+    pub(crate) ink: Color32,
+    /// Of the space behind the globe: the edges of the marks.
+    pub(crate) sky: Color32,
+    /// The newest data are old: marks and lines are grey.
+    pub(crate) stale: bool,
+}
+
+/// The corners of the mark of a satellite of `system` around its middle, at `radius`.
+/// A system with no shape of its own gets a circle: `None`.
+fn corners(system: Option<System>, radius: f32) -> Option<Vec<Vec2>> {
+    let around = |count: u8, turn: f32| {
+        let step = std::f32::consts::TAU / f32::from(count);
+        let corner = move |i| Rot2::from_angle(turn + f32::from(i) * step) * vec2(0.0, -radius);
+        (0..count).map(corner).collect()
+    };
+    Some(match system? {
+        System::Glonass => around(4, 0.0),
+        System::Galileo => around(3, 0.0),
+        System::BeiDou => around(4, std::f32::consts::FRAC_PI_4),
+        System::Sbas => around(3, std::f32::consts::PI),
+        System::Qzss => around(5, 0.0),
+        System::Navic => cross(radius),
+        _ => return None,
+    })
+}
+
+/// The corners of a cross with arms along the diagonals.
+fn cross(radius: f32) -> Vec<Vec2> {
+    let (long, short) = (radius, 0.35 * radius);
+    let arm = [vec2(-short, -long), vec2(short, -long), vec2(short, -short)];
+    let turn = |quarter: u8, p: Vec2| {
+        Rot2::from_angle(f32::from(quarter) * std::f32::consts::FRAC_PI_2) * p
+    };
+    let eighth = std::f32::consts::FRAC_PI_4;
+    let all = (0..4).flat_map(|quarter| arm.map(|p| Rot2::from_angle(eighth) * turn(quarter, p)));
+    all.collect()
+}
+
+/// The shapes of the mark of a satellite of `system` at `at`: filled when it is used,
+/// else an outline, each on an edge in the colour of the sky.
+pub(crate) fn mark_shapes(
+    system: Option<System>,
+    at: Pos2,
+    used: bool,
+    colour: Color32,
+    sky: Color32,
+) -> Vec<Shape> {
+    let points = |radius| {
+        let corners = corners(system, radius)?;
+        Some(corners.into_iter().map(|c| at + c).collect::<Vec<_>>())
+    };
+    if used {
+        let filled = |radius, colour: Color32| match points(radius) {
+            None => Shape::circle_filled(at, radius, colour),
+            Some(points) => Shape::Path(egui::epaint::PathShape {
+                points,
+                closed: true,
+                fill: colour,
+                stroke: Stroke::NONE.into(),
+            }),
+        };
+        vec![
+            filled(MARK_RADIUS + MARK_EDGE, sky),
+            filled(MARK_RADIUS, colour),
+        ]
+    } else {
+        let outline = |width: f32, colour: Color32| match points(MARK_RADIUS) {
+            None => Shape::circle_stroke(at, MARK_RADIUS, Stroke::new(width, colour)),
+            Some(points) => Shape::closed_line(points, Stroke::new(width, colour)),
+        };
+        vec![
+            outline(OUTLINE_WIDTH + 2.0 * MARK_EDGE, sky),
+            outline(OUTLINE_WIDTH, colour),
+        ]
+    }
+}
+
+/// The colour of a mark: that of the system, grey when stale, weaker as the eye comes
+/// near the satellite.
+fn mark_colour(system: Option<System>, stale: bool, strength: f32) -> Color32 {
+    let colour = if stale {
+        STALE_COLOR
+    } else {
+        system_color(system)
+    };
+    colour.gamma_multiply(strength)
+}
+
+/// Where the mark of `object` is drawn: `None` when the eye is too near, when the Earth
+/// hides it and outside of the view. With its strength.
+pub(crate) fn mark_at(projection: &Projection, object: &Object) -> Option<(Pos2, f32)> {
+    let strength = strength(projection, object.place);
+    let seen = strength > 0.0 && !projection.hides(object.place);
+    let pos = seen.then(|| projection.to_screen(object.place)).flatten()?;
+    projection.rect().contains(pos).then_some((pos, strength))
+}
+
+/// Said while the whole globe is in view and the eye is too near for the satellites.
+pub(crate) const FARTHER_TEXT: &str = "Satellites are farther than the eye. Zoom out to see them.";
+
+/// Said while the whole globe is in view and every satellite that the Earth does not
+/// hide lies beside the view.
+pub(crate) const OUTSIDE_TEXT: &str = "Satellites are outside the view. Zoom out to see them.";
+
+/// What the view says when it shows the whole globe and no mark of `objects`.
+pub(crate) fn notice(projection: &Projection, objects: &[Object]) -> Option<&'static str> {
+    if !projection.sees_whole_earth() || objects.is_empty() {
+        return None;
+    }
+    let faded = |one: &Object| strength(projection, one.place) <= 0.0;
+    if !in_range(projection) || objects.iter().all(faded) {
+        return Some(FARTHER_TEXT);
+    }
+    let beside = |one: &Object| {
+        let pos = projection.to_screen(one.place);
+        !projection.hides(one.place) && !pos.is_some_and(|p| projection.rect().contains(p))
+    };
+    let none_drawn = objects.iter().all(|one| mark_at(projection, one).is_none());
+    (none_drawn && objects.iter().any(beside)).then_some(OUTSIDE_TEXT)
+}
+
+/// The marks of `objects`, in their order, and the box of each.
+pub(crate) fn marks(
+    projection: &Projection,
+    objects: &[Object],
+    colours: Colours,
+) -> (Vec<Shape>, Vec<Rect>) {
+    let mut shapes = Vec::new();
+    let mut boxes = Vec::new();
+    for object in objects {
+        let Some((at, strength)) = mark_at(projection, object) else {
+            continue;
+        };
+        let colour = mark_colour(object.system, colours.stale, strength);
+        let sky = colours.sky.gamma_multiply(strength);
+        shapes.extend(mark_shapes(object.system, at, object.used, colour, sky));
+        let side = Vec2::splat(2.0 * (MARK_RADIUS + MARK_EDGE));
+        boxes.push(Rect::from_center_size(at, side));
+    }
+    (shapes, boxes)
+}
+
+/// The ids beside the marks of `objects`, the strongest first. An id that would cover a
+/// box of `taken` on each side of its mark is left out. The boxes of the ids are added
+/// to `taken`.
+pub(crate) fn ids(
+    painter: &egui::Painter,
+    projection: &Projection,
+    objects: &[Object],
+    taken: &mut Vec<Rect>,
+    text: Color32,
+    plate: Color32,
+) -> Vec<Shape> {
+    let mut shapes = Vec::new();
+    for object in objects.iter().rev() {
+        let Some((at, strength)) = mark_at(projection, object) else {
+            continue;
+        };
+        let font = egui::FontId::proportional(TEXT_SIZE);
+        let colour = text.gamma_multiply(strength);
+        let galley = painter.layout_no_wrap(object.label.clone(), font, colour);
+        let size = galley.size() + Vec2::splat(2.0 * PLATE_MARGIN);
+        let keep = MARK_RADIUS + MARK_EDGE + labels::GAP;
+        let Some(place) = beside(projection.rect(), taken, at, keep, size) else {
+            continue;
+        };
+        let fill = plate.gamma_multiply(strength);
+        shapes.push(Shape::rect_filled(place, PLATE_CORNER, fill));
+        let corner = place.min + Vec2::splat(PLATE_MARGIN);
+        shapes.push(Shape::galley(corner, galley, colour));
+        taken.push(place);
+    }
+    shapes
+}
+
+/// The signal lines from the ground point of `receiver` (ECEF, m) to each of `objects`,
+/// in their order.
+pub(crate) fn signal_lines(
+    projection: &Projection,
+    receiver: [f64; 3],
+    objects: &[Object],
+    colours: Colours,
+) -> Shape {
+    let from = geodetic_to_ecef(&on_ground(receiver)).into_array();
+    let mut all = Vec::new();
+    for object in objects {
+        let strength = strength(projection, object.place);
+        if strength <= 0.0 {
+            continue;
+        }
+        let step = LINE_STEPS_DBHZ.iter().filter(|&&s| object.cno_dbhz >= s);
+        let step = step.count();
+        let colour = if colours.stale {
+            STALE_COLOR
+        } else {
+            colours.ink
+        };
+        let colour = colour.gamma_multiply(LINE_OPACITIES[step] * strength);
+        let stroke = Stroke::new(LINE_WIDTHS[step], colour);
+        for piece in pieces(projection, &[from, object.place]) {
+            all.push(if object.used {
+                Shape::line(piece, stroke)
+            } else {
+                Shape::Vec(Shape::dashed_line(&piece, stroke, DASH, DASH))
+            });
+        }
+    }
+    Shape::Vec(all)
+}
+
+/// The mark of the receiver where the signal lines start.
+pub(crate) fn receiver_mark(at: Pos2, colours: Colours) -> Vec<Shape> {
+    let fills = [colours.sky, colours.ink, colours.sky, colours.ink];
+    let rings = RECEIVER_RADII.into_iter().zip(fills);
+    rings
+        .map(|(radius, fill)| Shape::circle_filled(at, radius, fill))
+        .collect()
+}
 
 /// The distance of an ECEF point from the middle of the Earth (m).
 fn from_centre(p: [f64; 3]) -> f64 {

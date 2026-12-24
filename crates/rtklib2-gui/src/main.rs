@@ -23,7 +23,6 @@ mod panels;
 mod position;
 mod receivers;
 mod recorder;
-#[cfg_attr(not(test), expect(dead_code, reason = "no view draws satellites"))]
 mod satellites;
 mod series;
 mod session;

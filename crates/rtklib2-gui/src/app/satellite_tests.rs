@@ -1,0 +1,949 @@
+//! Draw tests of the satellites on the view Map. The satellites, their angles and their
+//! places come from stored public data and from the stored output of RTKLIB-EX; the
+//! signal strengths and the use are made up.
+//!
+//! Each assert message starts with the id of its check; search the id in this file to
+//! find the check.
+
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
+
+use eframe::egui::{self, Color32, Pos2, Rect, Shape, pos2, vec2};
+use rtklib2_core::coord::geodetic_to_ecef;
+use rtklib2_core::ephemeris::Navigation;
+use rtklib2_core::sat::System;
+use rtklib2_formats::ubx::Message;
+use rtklib2_formats::ubx::nav::{UtcDate, UtcTime};
+use rtklib2_formats::ubx::nav_sat::NavSat;
+
+use super::draw_tests::collect_text;
+use super::draw_tests::names::open_places;
+use super::*;
+use crate::live_spp::RecordsCopy;
+use crate::live_spp::tests::{pvt, update};
+use crate::map::ground::Base;
+use crate::map::orbits;
+use crate::map::projection::{Camera, Projection, on_ground};
+use crate::map::world;
+use crate::message::Decoded;
+use crate::panels::{STALE_COLOR, satellite_label, system_color, system_of};
+use crate::satellites::tests::{c_angles, day_records, distance, receiver, satellite_of, traced};
+use crate::satellites::{Entry, SatelliteKey, entries, mean_radius};
+use crate::session::{SessionHandle, TagIssuer};
+use crate::track::{SolutionKind, TrackPoint};
+
+/// Time of week of 00:07:30 of 2026-10-27, a Tuesday (ms).
+const ITOW_MS: u32 = 173_250_000;
+
+/// The size of the made-up window of most tests, and of a low and of a high one (points).
+const WIDE: egui::Vec2 = vec2(1280.0, 800.0);
+const LOW: egui::Vec2 = vec2(800.0, 500.0);
+const HIGH: egui::Vec2 = vec2(800.0, 1050.0);
+
+/// A window so high that the left panel shows the whole key without a scroll.
+const TALL: egui::Vec2 = vec2(1280.0, 1600.0);
+
+/// The widths of the signal lines from the weakest to the strongest (points).
+const WIDTHS: [f32; 4] = [0.7, 1.1, 1.8, 2.8];
+
+/// The satellites of the made-up NAV-SAT: the 33 with angles in the stored output,
+/// in the order of their names. The first 20 are used.
+fn stored_keys() -> Vec<SatelliteKey> {
+    let mut keys: Vec<SatelliteKey> = c_angles().into_keys().collect();
+    keys.sort_by_key(|&key| satellite_of(key).to_string());
+    assert_eq!(keys.len(), 33, "bench count");
+    keys
+}
+
+/// The made-up signal strength of the satellite at `place` of the list (dB-Hz).
+fn signal(place: usize) -> u8 {
+    20 + u8::try_from(place * 7 % 35).expect("small")
+}
+
+/// A NAV-SAT of the satellites of `keys` with the angles of the stored output as whole
+/// degrees.
+fn nav_sat(keys: &[SatelliteKey]) -> NavSat {
+    let angles = c_angles();
+    let count = u8::try_from(keys.len()).expect("few");
+    let mut payload = vec![0, 0, 0, 0, 1, count, 0, 0];
+    for (place, key) in keys.iter().enumerate() {
+        let (azimuth, elevation) = angles[key];
+        let elevation = elevation.round() as i8;
+        payload.extend([key.gnss_id, key.sv_id, signal(place)]);
+        payload.extend(elevation.to_le_bytes());
+        payload.extend((azimuth.round() as i16).to_le_bytes());
+        payload.extend([0, 0]);
+        payload.extend((u32::from(place < 20) << 3).to_le_bytes());
+    }
+    NavSat::from_payload(&payload).expect("made-up message")
+}
+
+/// The NAV-PVT of the epoch of the stored data, `after_s` later.
+fn time_message(after_s: u32) -> Decoded {
+    let mut fix = pvt(ITOW_MS + 1000 * after_s, true, None);
+    fix.utc_date = Some(UtcDate {
+        year: 2026,
+        month: 10,
+        day: 27,
+    });
+    // GPS time is 18 s ahead of UTC.
+    let second = 12 + after_s;
+    fix.utc_time = Some(UtcTime {
+        hour: 0,
+        minute: u8::try_from(7 + second / 60).expect("minute"),
+        second: u8::try_from(second % 60).expect("second"),
+        fraction_s: 0.0,
+    });
+    Decoded::NavPvt(Box::new(fix))
+}
+
+/// The time and the satellites of `keys`, arrived at `at`.
+fn feed(app: &mut App, keys: &[SatelliteKey], at: Instant) {
+    let model = &mut app.entry_mut().model;
+    model.apply(Event::Message(time_message(0), at));
+    model.apply(Event::Message(Decoded::NavSat(nav_sat(keys)), at));
+}
+
+fn feed_records(app: &mut App, records: Navigation) {
+    let mut computed = update(1, Vec::new(), Instant::now());
+    computed.records = Some(RecordsCopy(Box::new(records)));
+    app.entry_mut().model.apply(Event::Spp(computed));
+}
+
+/// The position of the receiver of the stored data as the newest point of its track.
+fn feed_position(app: &mut App) {
+    let id = app.entry().model.tracks.tracks().len();
+    assert_eq!(id, 0, "bench: one position");
+    let point = TrackPoint::new(None, receiver(), SolutionKind::Single);
+    let origin = TrackOrigin::RAW;
+    let tracks = &mut app.entry_mut().model.tracks;
+    tracks.push(origin, point, Instant::now());
+}
+
+/// A window on the view Map with the stored satellites; `records`: with their orbits.
+fn bench(records: bool) -> App {
+    let mut app = App::offline();
+    app.view = View::Map;
+    feed(&mut app, &stored_keys(), Instant::now());
+    feed_position(&mut app);
+    if records {
+        feed_records(&mut app, day_records());
+    }
+    app
+}
+
+/// One frame of `app` in a window of `size`.
+fn one(app: &mut App, size: egui::Vec2, events: Vec<egui::Event>) -> Vec<Shape> {
+    let ctx = app.ctx.clone();
+    let input = egui::RawInput {
+        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+        events,
+        ..egui::RawInput::default()
+    };
+    let mut output = ctx.run_ui(input, |ui| app.draw(ui));
+    output.textures_delta.clear();
+    output.shapes.into_iter().map(|one| one.shape).collect()
+}
+
+/// The shapes after two frames without input.
+fn drawn(app: &mut App, size: egui::Vec2) -> Vec<Shape> {
+    one(app, size, Vec::new());
+    one(app, size, Vec::new())
+}
+
+/// The texts of a frame in a window of [`TALL`], with the whole key.
+fn all_words(app: &mut App) -> String {
+    words(&drawn(app, TALL))
+}
+
+fn words(shapes: &[Shape]) -> String {
+    let mut text = String::new();
+    for shape in shapes {
+        collect_text(shape, &mut text);
+    }
+    text
+}
+
+fn flat<'a>(shapes: &'a [Shape], out: &mut Vec<&'a Shape>) {
+    for shape in shapes {
+        match shape {
+            Shape::Vec(inner) => flat(inner, out),
+            other => out.push(other),
+        }
+    }
+}
+
+/// The texts with their boxes.
+fn texts(shapes: &[Shape]) -> Vec<(String, Rect)> {
+    let mut all = Vec::new();
+    flat(shapes, &mut all);
+    all.into_iter()
+        .filter_map(|shape| match shape {
+            Shape::Text(text) => Some((text.galley.text().to_owned(), text.visual_bounding_rect())),
+            _ => None,
+        })
+        .collect()
+}
+
+fn click_at(app: &mut App, size: egui::Vec2, at: Pos2) {
+    let button = |pressed| egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    one(app, size, vec![egui::Event::PointerMoved(at)]);
+    one(app, size, vec![button(true)]);
+    one(app, size, vec![button(false)]);
+    one(app, size, vec![egui::Event::PointerGone]);
+}
+
+/// Clicks the button `label` of the row over the map: the text beside the left panel.
+fn press(app: &mut App, size: egui::Vec2, label: &str) {
+    let shapes = drawn(app, size);
+    let map = app.map.rect().expect("a map");
+    let found = texts(&shapes);
+    let (_, rect) = found
+        .iter()
+        .find(|(text, rect)| text == label && rect.left() >= map.left())
+        .unwrap_or_else(|| panic!("no button {label}"));
+    let at = rect.center();
+    click_at(app, size, at);
+    drawn(app, size);
+}
+
+/// One mark of a satellite as drawn.
+#[derive(Clone, Copy, Debug)]
+struct Mark {
+    system: System,
+    at: Pos2,
+    filled: bool,
+    /// 0 for a circle.
+    corners: usize,
+    grey: bool,
+}
+
+const SYSTEMS: [System; 7] = [
+    System::Gps,
+    System::Glonass,
+    System::Galileo,
+    System::BeiDou,
+    System::Qzss,
+    System::Sbas,
+    System::Navic,
+];
+
+fn middle(points: &[Pos2]) -> Pos2 {
+    let sum = points
+        .iter()
+        .fold(vec2(0.0, 0.0), |sum, p| sum + p.to_vec2());
+    (sum / points.len() as f32).to_pos2()
+}
+
+/// The marks on the map. The colour of a mark is that of its system, or grey.
+fn marks(app: &App, shapes: &[Shape]) -> Vec<Mark> {
+    let map = app.map.rect().expect("a map");
+    let mut all = Vec::new();
+    flat(shapes, &mut all);
+    let mut found = Vec::new();
+    for shape in all {
+        let (at, corners, fill, stroke, width) = match shape {
+            Shape::Circle(c) if c.radius == 5.0 => {
+                (c.center, 0, c.fill, c.stroke.color, c.stroke.width)
+            }
+            Shape::Path(p) if p.closed => {
+                let egui::epaint::ColorMode::Solid(stroke) = p.stroke.color else {
+                    continue;
+                };
+                let at = middle(&p.points);
+                (at, p.points.len(), p.fill, stroke, p.stroke.width)
+            }
+            _ => continue,
+        };
+        let filled = fill != Color32::TRANSPARENT;
+        let colour = if filled { fill } else { stroke };
+        if !filled && width != 2.0 || !map.contains(at) {
+            continue;
+        }
+        // Grey is the colour of an old NAV-SAT, whatever the system.
+        let system = SYSTEMS
+            .into_iter()
+            .find(|&s| system_color(Some(s)) == colour);
+        if system.is_none() && colour != STALE_COLOR {
+            continue;
+        }
+        found.push(Mark {
+            system: system.unwrap_or(System::Gps),
+            at,
+            filled,
+            corners,
+            grey: system.is_none(),
+        });
+    }
+    found
+}
+
+/// The signal lines: the start, the end, the width and whether it is dashed.
+fn lines(shapes: &[Shape]) -> Vec<(Pos2, Pos2, f32, bool)> {
+    let mut found = Vec::new();
+    for shape in shapes {
+        let Shape::Vec(inner) = shape else {
+            continue;
+        };
+        for line in inner {
+            match line {
+                Shape::Path(p) if !p.closed && WIDTHS.contains(&p.stroke.width) => {
+                    let (first, last) = (p.points[0], p.points[p.points.len() - 1]);
+                    found.push((first, last, p.stroke.width, false));
+                }
+                Shape::Vec(dashes) => {
+                    let ends: Vec<(Pos2, Pos2, f32)> = dashes
+                        .iter()
+                        .filter_map(|dash| match dash {
+                            Shape::LineSegment { points, stroke } => {
+                                Some((points[0], points[1], stroke.width))
+                            }
+                            _ => None,
+                        })
+                        .collect();
+                    if let (Some(first), Some(last)) = (ends.first(), ends.last())
+                        && WIDTHS.contains(&first.2)
+                    {
+                        found.push((first.0, last.1, first.2, true));
+                    }
+                }
+                _ => {}
+            }
+        }
+        found.extend(lines(inner));
+    }
+    found
+}
+
+fn projection(app: &App) -> Projection {
+    let camera = app.map.camera.expect("a frame was drawn");
+    Projection::new(camera, app.map.rect().expect("a map"))
+}
+
+/// Where the ground point of the receiver is seen.
+fn receiver_seen(app: &App) -> Pos2 {
+    let ground = geodetic_to_ecef(&on_ground(receiver())).into_array();
+    projection(app).to_screen(ground).expect("seen")
+}
+
+/// Whether the mark of the receiver is drawn: the ring of radius 8.
+fn has_receiver_mark(shapes: &[Shape]) -> bool {
+    let mut all = Vec::new();
+    flat(shapes, &mut all);
+    all.iter()
+        .any(|shape| matches!(shape, Shape::Circle(c) if c.radius == 8.0))
+}
+
+/// The places of the stored output of the satellites on the screen.
+fn stored_places(app: &App) -> HashMap<SatelliteKey, Pos2> {
+    let projection = projection(app);
+    let all = traced("00:07:30");
+    let seen = stored_keys().into_iter().map(|key| {
+        let pos = projection.to_screen(all[&key].rs).expect("beside the eye");
+        (key, pos)
+    });
+    seen.collect()
+}
+
+/// The mark that lies within a point of `at`.
+fn mark_near(marks: &[Mark], at: Pos2) -> Option<Mark> {
+    marks.iter().copied().find(|m| m.at.distance(at) <= 1.0)
+}
+
+#[test]
+fn w1_the_button_shows_each_satellite_at_its_stored_place() {
+    let mut app = bench(true);
+    press(&mut app, WIDE, "Satellites");
+    let shapes = drawn(&mut app, WIDE);
+    let marks = marks(&app, &shapes);
+    assert_eq!(marks.len(), 33, "w1 marks");
+    let angles = stored_keys();
+    for (key, at) in stored_places(&app) {
+        let place = angles.iter().position(|&k| k == key).expect("w1");
+        let mark = mark_near(&marks, at).unwrap_or_else(|| panic!("w1 {key:?}"));
+        assert_eq!(mark.filled, place < 20, "w1 used {key:?}");
+        assert!(!mark.grey, "w1");
+        let system = system_of(None, key.gnss_id).expect("w1");
+        assert_eq!(mark.system, system, "w1 {key:?}");
+        let corners = match system {
+            System::Gps => 0,
+            System::Galileo => 3,
+            System::Qzss => 5,
+            _ => 4,
+        };
+        assert_eq!(mark.corners, corners, "w1 {key:?}");
+    }
+    let shapes_of = |system| marks.iter().filter(|m| m.system == system).count();
+    let counts = [
+        System::Gps,
+        System::Glonass,
+        System::Galileo,
+        System::BeiDou,
+        System::Qzss,
+    ]
+    .map(shapes_of);
+    assert_eq!(counts, [8, 6, 4, 12, 3], "w1 systems");
+    let filled = marks.iter().filter(|m| m.filled).count();
+    assert_eq!(filled, 20, "w1 filled");
+    let text = words(&shapes);
+    assert!(text.contains("33 satellites seen, 20 used"), "w1 {text}");
+    assert!(!text.contains("behind the Earth"), "w1 {text}");
+    assert!(text.contains("20 of 33"), "w1 row {text}");
+    assert!(text.contains(" km at the Earth"), "w1 scale {text}");
+    assert!(app.satellites.lines && text.contains("signal lines"), "w1");
+}
+
+#[test]
+fn w2_a_signal_line_goes_to_each_satellite() {
+    let mut app = bench(true);
+    press(&mut app, WIDE, "Satellites");
+    let shapes = drawn(&mut app, WIDE);
+    let found = lines(&shapes);
+    assert_eq!(found.len(), 33, "w2 lines");
+    let start = receiver_seen(&app);
+    let places = stored_places(&app);
+    let step = |place| [25, 35, 45].iter().filter(|&&s| signal(place) >= s).count();
+    for (place, key) in stored_keys().into_iter().enumerate() {
+        // A dashed line can end with a gap.
+        let dashed = place >= 20;
+        let reach = if dashed { 10.0 } else { 1.0 };
+        let ends_there = found
+            .iter()
+            .filter(|line| line.3 == dashed && line.1.distance(places[&key]) <= reach);
+        let widths: Vec<f32> = ends_there.map(|line| line.2).collect();
+        assert!(
+            widths.contains(&WIDTHS[step(place)]),
+            "w2 {key:?} {widths:?}"
+        );
+    }
+    assert!(found.iter().all(|l| l.0.distance(start) < 0.5), "w2 start");
+    assert_eq!(found.iter().filter(|l| l.3).count(), 13, "w2 dashed");
+    let of_width = WIDTHS.map(|w| found.iter().filter(|l| l.2 == w).count());
+    let expected = WIDTHS.map(|w| (0..33).filter(|&place| WIDTHS[step(place)] == w).count());
+    assert_eq!(of_width, expected, "w2 widths");
+    // The box of the lines: off, no line; the marks stay.
+    press(&mut app, WIDE, "signal lines");
+    let shapes = drawn(&mut app, WIDE);
+    assert_eq!(lines(&shapes).len(), 0, "w2 off");
+    assert_eq!(marks(&app, &shapes).len(), 33, "w2 marks stay");
+}
+
+/// The camera over `lat`, `lon` (deg) whose eye is `eye_m` from the middle of the Earth
+/// in the map of `app`.
+fn look_from(app: &mut App, lat: f64, lon: f64, eye_m: f64) {
+    app.map.stay();
+    let (mut narrow, mut wide): (f64, f64) = (1_000.0, 250_000_000.0);
+    for _ in 0..3 {
+        drawn(app, WIDE);
+        let rect = app.map.rect().expect("a map");
+        for _ in 0..60 {
+            let width_m = (narrow * wide).sqrt();
+            let camera = Camera {
+                lat: lat.to_radians(),
+                lon: lon.to_radians(),
+                width_m,
+            };
+            let eye = distance(Projection::new(camera, rect).eye(), [0.0; 3]);
+            if eye < eye_m {
+                narrow = width_m;
+            } else {
+                wide = width_m;
+            }
+        }
+        app.map.camera = Some(Camera {
+            lat: lat.to_radians(),
+            lon: lon.to_radians(),
+            width_m: wide,
+        });
+        (narrow, wide) = (1_000.0, 250_000_000.0);
+    }
+}
+
+#[test]
+fn w3_the_earth_hides_the_satellites_behind_it() {
+    let mut app = bench(true);
+    look_from(&mut app, 35.0, -31.0, 102_377_000.0);
+    let eye = distance(projection(&app).eye(), [0.0; 3]);
+    assert!((eye - 102_377_000.0).abs() < 1_000.0, "w3 eye {eye}");
+    let shapes = drawn(&mut app, WIDE);
+    let marks = marks(&app, &shapes);
+    assert_eq!(marks.len(), 29, "w3 marks");
+    let mut hidden: Vec<String> = stored_places(&app)
+        .into_iter()
+        .filter(|&(_, at)| mark_near(&marks, at).is_none())
+        .map(|(key, _)| satellite_of(key).to_string())
+        .collect();
+    hidden.sort();
+    assert_eq!(hidden, ["E23", "G25", "J02", "R15"], "w3");
+    assert!(!has_receiver_mark(&shapes), "w3 receiver");
+    let text = words(&shapes);
+    assert!(text.contains("4 behind the Earth"), "w3 {text}");
+}
+
+#[test]
+fn w4_the_whole_earth_says_that_satellites_are_farther() {
+    for size in [WIDE, LOW] {
+        let mut app = bench(true);
+        press(&mut app, size, "Whole Earth");
+        let shapes = drawn(&mut app, size);
+        assert!(words(&shapes).contains(orbits::FARTHER_TEXT), "w4 {size:?}");
+        assert!(marks(&app, &shapes).is_empty(), "w4 {size:?}");
+        let text = words(&shapes);
+        for part in ["used in position", "satellites seen", "at the Earth"] {
+            assert!(!text.contains(part), "w4 {size:?}: {part}");
+        }
+        assert!(app.satellites.counts.is_none(), "w4 {size:?} key");
+        app.map.camera = map_window_camera(1_000_000.0);
+        let shapes = drawn(&mut app, size);
+        let text = words(&shapes);
+        assert!(!text.contains("Satellites are"), "w4 near {size:?}");
+        assert!(marks(&app, &shapes).is_empty(), "w4 near {size:?}");
+    }
+}
+
+fn map_window_camera(width_m: f64) -> Option<Camera> {
+    super::draw_tests::map_window(0.0, 0.0, width_m).map.camera
+}
+
+#[test]
+fn w5_the_box_switches_the_layer_off_and_the_button_on() {
+    let mut app = bench(true);
+    press(&mut app, WIDE, "Satellites");
+    let tick = spoken_at(&mut app, "Show Satellites");
+    click_at(&mut app, WIDE, tick);
+    assert!(!app.satellites.shown, "w5 off");
+    let shapes = drawn(&mut app, WIDE);
+    assert!(marks(&app, &shapes).is_empty(), "w5");
+    let text = all_words(&mut app);
+    for part in ["used in position", "satellites seen", "signal lines"] {
+        assert!(!text.contains(part), "w5 {part}");
+    }
+    press(&mut app, WIDE, "Satellites");
+    let shapes = drawn(&mut app, WIDE);
+    assert!(app.satellites.shown, "w5 on");
+    assert_eq!(marks(&app, &shapes).len(), 33, "w5 again");
+}
+
+fn spoken_at(app: &mut App, label: &str) -> Pos2 {
+    super::draw_tests::spoken(app, label)
+}
+
+const BY_ANGLES: &str = "33 without orbit data yet: placed by receiver angles.";
+const SWITCH_ON: &str = "Exact orbits: switch on rtklib2.";
+
+#[test]
+fn w6_without_records_the_angles_place_the_satellites() {
+    for calculating in [false, true] {
+        let mut app = bench(false);
+        app.entry_mut().spp_switch.set(calculating, false);
+        press(&mut app, WIDE, "Satellites");
+        let shapes = drawn(&mut app, WIDE);
+        assert_eq!(marks(&app, &shapes).len(), 33, "w6");
+        let text = all_words(&mut app);
+        assert!(text.contains(BY_ANGLES), "w6 {text}");
+        assert_eq!(text.contains(SWITCH_ON), !calculating, "w6 {calculating}");
+    }
+}
+
+#[test]
+fn w7_without_a_receiver_position_only_orbits_give_places() {
+    for records in [true, false] {
+        let mut app = App::offline();
+        app.view = View::Map;
+        feed(&mut app, &stored_keys(), Instant::now());
+        if records {
+            feed_records(&mut app, day_records());
+            press(&mut app, WIDE, "Satellites");
+            let shapes = drawn(&mut app, WIDE);
+            assert!(!marks(&app, &shapes).is_empty(), "w7");
+            assert!(words(&shapes).contains("33 satellites seen"), "w7");
+            assert!(lines(&shapes).is_empty(), "w7 lines");
+            assert!(!has_receiver_mark(&shapes), "w7 receiver");
+        } else {
+            // The row is there while a connection is.
+            app.entry_mut().model.connected = true;
+            app.map.camera = map_window_camera(100_000_000.0);
+            app.map.stay();
+            let shapes = drawn(&mut app, WIDE);
+            assert!(marks(&app, &shapes).is_empty(), "w7 none");
+            let text = all_words(&mut app);
+            assert!(text.contains("33 without a place yet."), "w7 {text}");
+            let before = app.map.camera;
+            press(&mut app, WIDE, "Satellites");
+            assert_eq!(app.map.camera, before, "w7 button off");
+        }
+    }
+}
+
+#[test]
+fn w8_orbits_stay_at_a_new_run_and_go_with_a_new_connection() {
+    let mut app = bench(true);
+    app.entry_mut().spp_switch.set(true, false);
+    press(&mut app, WIDE, "Satellites");
+    let weighted = !app.entry().spp_switch.is_weighted();
+    let steps = app.entry_mut().spp_switch.set_weight(weighted, true);
+    app.entry_mut().do_spp_steps(steps);
+    let check = |app: &mut App, step: &str| {
+        let shapes = drawn(app, WIDE);
+        let marks = marks(app, &shapes);
+        for (key, at) in stored_places(app) {
+            assert!(mark_near(&marks, at).is_some(), "w8 {step} {key:?}");
+        }
+        assert!(!all_words(app).contains("without orbit data"), "w8 {step}");
+    };
+    check(&mut app, "weight");
+    let steps = app.entry_mut().spp_switch.set(false, true);
+    app.entry_mut().do_spp_steps(steps);
+    check(&mut app, "off");
+    let model = &mut app.entry_mut().model;
+    model.begin_connect("/dev/x", TagIssuer::default(), &[]);
+    let shapes = drawn(&mut app, WIDE);
+    assert!(marks(&app, &shapes).is_empty(), "w8 new");
+    feed(&mut app, &stored_keys(), Instant::now());
+    feed_position(&mut app);
+    assert!(
+        all_words(&mut app).contains(BY_ANGLES),
+        "w8 records are gone"
+    );
+}
+
+#[test]
+fn w9_the_satellites_are_those_of_the_selected_receiver() {
+    let mut app = bench(true);
+    press(&mut app, WIDE, "Satellites");
+    let first = app.entry().model.tracks.tracks()[0].origin().receiver();
+    let first = first.expect("w9");
+    let other = app.receivers.add_selected();
+    let few: Vec<SatelliteKey> = stored_keys().into_iter().step_by(7).collect();
+    assert_eq!(few.len(), 5, "w9");
+    feed(&mut app, &few, Instant::now());
+    feed_records(&mut app, day_records());
+    let point = TrackPoint::new(None, receiver(), SolutionKind::Single);
+    let tracks = &mut app.receivers.selected_mut().model.tracks;
+    tracks.push(TrackOrigin::Raw(other), point, Instant::now());
+    let check = |app: &mut App, expected: &[SatelliteKey]| {
+        let shapes = drawn(app, WIDE);
+        let marks = marks(app, &shapes);
+        assert_eq!(marks.len(), expected.len(), "w9");
+        let places = stored_places(app);
+        for key in expected {
+            assert!(mark_near(&marks, places[key]).is_some(), "w9 {key:?}");
+        }
+        let rows = texts(&shapes);
+        let rows = rows
+            .iter()
+            .filter(|(t, r)| t == "Satellites" && r.right() < 300.0);
+        assert_eq!(rows.count(), 1, "w9 one row");
+    };
+    check(&mut app, &few);
+    app.receivers.select(first);
+    check(&mut app, &stored_keys());
+}
+
+#[test]
+fn w10_after_a_loss_of_data_the_satellites_are_grey_and_stand_still() {
+    let now = Instant::now();
+    let ago = |ms: u64| now.checked_sub(Duration::from_millis(ms)).expect("a clock");
+    let mut found: Vec<Vec<Mark>> = Vec::new();
+    let cases = [(3_100, None), (60_000, None), (60_000, Some(60))];
+    for (age_ms, time_goes_on) in cases {
+        let mut app = App::offline();
+        app.view = View::Map;
+        feed(&mut app, &stored_keys(), ago(age_ms));
+        feed_records(&mut app, day_records());
+        feed_position(&mut app);
+        if let Some(after) = time_goes_on {
+            // The time of the receiver goes on, only NAV-SAT is lost.
+            app.entry_mut()
+                .model
+                .apply(Event::Message(time_message(after), now));
+        }
+        press(&mut app, WIDE, "Satellites");
+        let shapes = drawn(&mut app, WIDE);
+        let marks = marks(&app, &shapes);
+        assert_eq!(marks.len(), 33, "w10 {age_ms}");
+        assert!(marks.iter().all(|m| m.grey), "w10 grey {age_ms}");
+        let text = all_words(&mut app);
+        assert!(!text.contains("without orbit data"), "w10 {age_ms}");
+        found.push(marks);
+    }
+    for (case, other) in found.iter().enumerate().skip(1) {
+        for mark in &found[0] {
+            let away = other.iter().map(|m| m.at.distance(mark.at));
+            let away = away.fold(f32::INFINITY, f32::min);
+            assert!(away < 0.01, "w10 moved {away} {case}");
+        }
+    }
+}
+
+#[test]
+fn w11_a_satellite_without_a_record_is_placed_by_its_angles() {
+    let g05 = stored_keys()
+        .into_iter()
+        .find(|&key| satellite_of(key).to_string() == "G05")
+        .expect("w11 G05 is among them");
+    let all = day_records();
+    let others = all.ephemerides().iter();
+    let others = others.filter(|r| r.satellite != satellite_of(g05));
+    let mut records = Navigation::new(others.cloned().collect(), None);
+    for record in all.glonass_ephemerides() {
+        records.insert_glonass(record.clone());
+    }
+    let mut app = bench(false);
+    feed_records(&mut app, records);
+    press(&mut app, WIDE, "Satellites");
+    let shapes = drawn(&mut app, WIDE);
+    let text = all_words(&mut app);
+    assert!(text.contains("1 without orbit data yet"), "w11 {text}");
+    assert_eq!(marks(&app, &shapes).len(), 33, "w11");
+    let one = entries(&nav_sat(&stored_keys()))
+        .into_iter()
+        .find(|one: &Entry| one.key == g05)
+        .expect("w11");
+    let satellites = &app.entry().model.satellites;
+    let time = satellites.time(Instant::now());
+    let place = satellites.place(&one, Some(receiver()), time).expect("w11");
+    let away = distance(place.ecef, traced("00:07:30")[&g05].rs);
+    assert!((1.0..700_000.0).contains(&away), "w11 {away}");
+}
+
+#[test]
+fn w12_every_state_draws_in_both_themes_and_sizes() {
+    for theme in [egui::Theme::Dark, egui::Theme::Light] {
+        for size in [WIDE, LOW] {
+            for records in [true, false] {
+                let mut app = bench(records);
+                app.ctx.set_theme(theme);
+                app.ctx.enable_accesskit();
+                press(&mut app, size, "Satellites");
+                for state in ["layer", "far", "off", "near"] {
+                    match state {
+                        "far" => press(&mut app, size, "Whole Earth"),
+                        "off" => app.satellites.shown = false,
+                        "near" => app.map.camera = map_window_camera(100.0),
+                        _ => (),
+                    }
+                    let shapes = drawn(&mut app, size);
+                    let text = words(&shapes);
+                    for clash in ["Double use of", "First use of", "Second use of"] {
+                        assert!(!text.contains(clash), "w12 {state} {size:?}");
+                    }
+                    assert!(!app.entry().has_session(), "w12");
+                    assert!(app.entry_mut().model.take_outbox().is_empty(), "w12");
+                }
+                // The end of the key is reached by the wheel in the left panel.
+                app.satellites.shown = true;
+                press(&mut app, size, "Satellites");
+                let at = pos2(100.0, 250.0);
+                for _ in 0..40 {
+                    let wheel = egui::Event::MouseWheel {
+                        unit: egui::MouseWheelUnit::Point,
+                        delta: vec2(0.0, -100.0),
+                        phase: egui::TouchPhase::Move,
+                        source: egui::MouseWheelSource::Wheel,
+                        modifiers: egui::Modifiers::NONE,
+                    };
+                    one(&mut app, size, vec![egui::Event::PointerMoved(at), wheel]);
+                }
+                let shapes = drawn(&mut app, size);
+                let end = texts(&shapes);
+                let end = end.iter().find(|(t, _)| t.starts_with("Signal line:"));
+                let (_, rect) = end.expect("w12 key");
+                let in_view = rect.bottom() <= size.y && rect.top() >= 0.0;
+                assert!(in_view, "w12 {size:?} {rect:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn w13_no_id_covers_another_one_or_a_mark_or_a_text() {
+    let mut app = bench(true);
+    press(&mut app, WIDE, "Satellites");
+    let shapes = drawn(&mut app, WIDE);
+    let labels: Vec<String> = stored_keys()
+        .into_iter()
+        .map(|key| satellite_label(Some(satellite_of(key)), key.gnss_id, key.sv_id))
+        .collect();
+    let all = texts(&shapes);
+    let map = app.map.rect().expect("a map");
+    let ids: Vec<(&String, Rect)> = all
+        .iter()
+        .filter(|(text, rect)| labels.contains(text) && map.contains(rect.center()))
+        .map(|(text, rect)| (text, *rect))
+        .collect();
+    assert!(ids.len() > 20, "w13 {}", ids.len());
+    let marks = marks(&app, &shapes);
+    let others = all.iter().filter(|(t, _)| {
+        t.ends_with("at the Earth") || t.starts_with("Made with") || t.starts_with("Powered")
+    });
+    let others: Vec<Rect> = others.map(|(_, rect)| *rect).collect();
+    assert_eq!(others.len(), 2, "w13 texts");
+    for (i, (id, rect)) in ids.iter().enumerate() {
+        for (other, taken) in &ids[i + 1..] {
+            assert!(!rect.intersects(*taken), "w13 {id} {other}");
+        }
+        for mark in &marks {
+            let square = Rect::from_center_size(mark.at, vec2(10.0, 10.0));
+            assert!(!rect.intersects(square), "w13 {id} mark");
+        }
+        for taken in &others {
+            assert!(!rect.intersects(*taken), "w13 {id} text");
+        }
+    }
+    // The strongest satellite has its id.
+    let strongest = (0..33).max_by_key(|&place| signal(place)).expect("w13");
+    let strongest = &labels[strongest];
+    assert!(ids.iter().any(|(id, _)| *id == strongest), "w13 strongest");
+}
+
+#[test]
+fn w14_nothing_is_sent_to_the_receiver() {
+    let mut app = bench(true);
+    let (session, commands, _events) = SessionHandle::fed();
+    app.entry_mut().set_session(session);
+    press(&mut app, WIDE, "Satellites");
+    let shapes = drawn(&mut app, WIDE);
+    assert_eq!(marks(&app, &shapes).len(), 33, "w14");
+    assert_eq!(commands.try_iter().count(), 0, "w14");
+}
+
+#[test]
+fn w15_no_text_of_the_program_tells_where_a_satellite_is() {
+    let mut app = bench(true);
+    let mut said = vec![app.satellites.status().join(" ")];
+    for label in ["Satellites", "Whole Earth"] {
+        press(&mut app, WIDE, label);
+        said.push(app.satellites.status().join(" "));
+        said.push(format!("{:?}", app.satellites));
+    }
+    assert!(said.iter().any(|text| text.contains("33")), "w15 counts");
+    for text in &said {
+        assert!(!text.contains('.'), "w15 a fraction: {text}");
+        for key in stored_keys() {
+            let label = satellite_of(key).to_string();
+            assert!(!text.contains(&label), "w15 {text}");
+        }
+    }
+}
+
+/// The names of the cities of the built-in map that are drawn.
+fn city_names(app: &App, shapes: &[Shape]) -> Vec<String> {
+    let map = app.map.rect().expect("a map");
+    let world = world::built_in().expect("the built-in map");
+    let known: Vec<&str> = world.cities.iter().map(|city| city.name.as_str()).collect();
+    let on_map = texts(shapes).into_iter();
+    let on_map = on_map.filter(|(_, rect)| map.contains(rect.center()));
+    let names = on_map.map(|(text, _)| text);
+    names
+        .filter(|text| known.contains(&text.as_str()))
+        .collect()
+}
+
+/// The fills of the circles of the frame.
+fn fills(shapes: &[Shape]) -> Vec<Color32> {
+    let mut all = Vec::new();
+    flat(shapes, &mut all);
+    let fills = all.into_iter().filter_map(|shape| match shape {
+        Shape::Circle(circle) => Some(circle.fill),
+        _ => None,
+    });
+    fills.collect()
+}
+
+/// The window of [`HIGH`] after **Go to receiver** and **Whole Earth**.
+fn high_and_whole(app: &mut App) -> Vec<Shape> {
+    press(app, HIGH, "Go to receiver");
+    press(app, HIGH, "Whole Earth");
+    drawn(app, HIGH)
+}
+
+#[test]
+fn w16_a_high_window_says_that_the_satellites_are_beside_the_view() {
+    let mut app = bench(true);
+    app.ground.base = Base::World;
+    let shapes = high_and_whole(&mut app);
+    let eye = distance(projection(&app).eye(), [0.0; 3]);
+    assert!((34e6..43e6).contains(&eye), "w16 eye {eye}");
+    assert!(marks(&app, &shapes).is_empty(), "w16 marks");
+    let text = words(&shapes);
+    for part in [
+        orbits::OUTSIDE_TEXT,
+        "used in position",
+        "33 satellites seen, 20 used",
+    ] {
+        assert!(text.contains(part), "w16 {part}: {text}");
+    }
+    let map = app.map.rect().expect("a map");
+    for key in stored_keys() {
+        let label = satellite_of(key).to_string();
+        let id = texts(&shapes)
+            .into_iter()
+            .any(|(t, r)| t == label && map.contains(r.center()));
+        assert!(!id, "w16 id {label}");
+    }
+    let found = lines(&shapes);
+    assert_eq!(found.len(), 24, "w16 lines");
+    for line in &found {
+        assert!(!map.contains(line.1), "w16 {line:?}");
+    }
+    let day_orbit = stored_keys()
+        .into_iter()
+        .filter(|&key| mean_radius(key) == Some(42_164_000.0));
+    assert_eq!(day_orbit.count(), 9, "w16 day orbits");
+    // With the box off the same view has city names; with the layer it has none.
+    app.satellites.shown = false;
+    let without = drawn(&mut app, HIGH);
+    let cities = city_names(&app, &without);
+    assert!(!cities.is_empty(), "w16 the view has cities");
+    let found: Vec<&String> = cities
+        .iter()
+        .filter(|c| text.contains(c.as_str()))
+        .collect();
+    assert!(found.is_empty(), "w16 cities {found:?}");
+}
+
+#[test]
+fn w17_the_button_shows_them_all_in_a_high_window() {
+    let mut app = bench(true);
+    high_and_whole(&mut app);
+    press(&mut app, HIGH, "Satellites");
+    let shapes = drawn(&mut app, HIGH);
+    assert_eq!(marks(&app, &shapes).len(), 33, "w17");
+    let text = words(&shapes);
+    assert!(!text.contains("Satellites are"), "w17 {text}");
+}
+
+#[test]
+fn w18_without_a_drawn_layer_the_map_is_as_before() {
+    let places = [("london.pos", 51.5, -0.1), ("cairo.pos", 30.0, 31.2)];
+    let mut shown = Vec::new();
+    for layer in [true, false] {
+        let mut app = App::offline();
+        app.view = View::Map;
+        app.ground.base = Base::World;
+        app.satellites.shown = layer;
+        open_places(&mut app, "satellites", &places);
+        press(&mut app, HIGH, "Whole Earth");
+        let shapes = drawn(&mut app, HIGH);
+        assert!(!city_names(&app, &shapes).is_empty(), "w18 cities");
+        shown.push((words(&shapes), fills(&shapes)));
+    }
+    assert_eq!(shown[0], shown[1], "w18 no receiver");
+    // A receiver with the box off: the same as above, but its own row.
+    let mut app = bench(true);
+    app.ground.base = Base::World;
+    app.satellites.shown = false;
+    let shapes = high_and_whole(&mut app);
+    assert!(marks(&app, &shapes).is_empty(), "w18");
+    assert!(lines(&shapes).is_empty(), "w18");
+    let text = words(&shapes) + &all_words(&mut app);
+    for part in ["Satellites are", "satellites seen", "used in position"] {
+        assert!(!text.contains(part), "w18 {part}");
+    }
+}

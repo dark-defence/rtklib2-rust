@@ -184,6 +184,19 @@ impl Receiver {
     }
 }
 
+#[cfg(all(test, debug_assertions))]
+impl Receivers {
+    /// Adds an entry, selects it and gives its id.
+    pub(crate) fn add_selected(&mut self) -> ReceiverId {
+        self.selected = self.add();
+        self.selected
+    }
+
+    pub(crate) fn select(&mut self, id: ReceiverId) {
+        self.selected = id;
+    }
+}
+
 /// The list of receivers. There is always one entry, and one is selected.
 pub(crate) struct Receivers {
     list: Vec<Receiver>,

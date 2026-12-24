@@ -30,6 +30,7 @@ use crate::panels::left::{self, Asked, LeftPanel};
 use crate::panels::map::{GroundMap, MapView, Tracks};
 use crate::panels::plots::PlotsView;
 use crate::panels::rtklib2::SwitchChange;
+use crate::panels::satellites::{SatelliteView, Sky, receiver_position};
 use crate::panels::{device, fix, messages, rtklib2, signals, sky, start};
 #[cfg(test)]
 use crate::receivers::Receiver;
@@ -216,6 +217,8 @@ pub(crate) struct App {
     ground: Ground,
     /// The view Map: its camera stays across connections.
     map: MapView,
+    /// The layer of the satellites of the view Map.
+    satellites: SatelliteView,
     /// The pictures of the map service. Those used last are kept, in memory only.
     pictures: Pictures,
     /// Every receiver: its data, its connection and its calculation.
@@ -243,6 +246,7 @@ impl App {
             dialog_wish: false,
             ground: Ground::default(),
             map: MapView::default(),
+            satellites: SatelliteView::default(),
             pictures,
             receivers: Receivers::new(),
         }
@@ -385,6 +389,10 @@ impl App {
                     ui.separator();
                     ui.label(version_text(ver));
                 }
+                for text in self.satellites.status() {
+                    ui.separator();
+                    ui.label(text);
+                }
                 if let Some(error) = &self.connection.list_error {
                     ui.separator();
                     ui.label(error);
@@ -414,6 +422,8 @@ impl App {
                         listed: receiver.has_session() || model.has_ended(),
                         calculating: receiver.spp_switch.is_on(),
                         spp: &model.spp,
+                        satellites: &mut self.satellites,
+                        sat: model.live.sat.as_ref(),
                         ground: &mut self.ground,
                         now,
                     },
@@ -462,6 +472,7 @@ impl App {
             ui.separator();
             if self.view != View::Map {
                 self.map.leave(&mut self.pictures);
+                self.satellites.counts = None;
             }
             let live = &model.live;
             match self.view {
@@ -487,7 +498,14 @@ impl App {
                         pictures: &mut self.pictures,
                         dark,
                     };
-                    self.map.show(ui, tracks, map);
+                    let sky = Sky {
+                        view: &mut self.satellites,
+                        satellites: &model.satellites,
+                        sat: live.sat.as_ref(),
+                        receiver: receiver_position(&model.tracks),
+                        now,
+                    };
+                    self.map.show(ui, tracks, map, Some(sky));
                 }
                 View::Plots => {
                     let dark = ui.visuals().dark_mode;
@@ -572,6 +590,9 @@ mod file_tests;
 
 #[cfg(all(test, debug_assertions))]
 mod guide_images;
+
+#[cfg(all(test, debug_assertions))]
+mod satellite_tests;
 
 #[cfg(test)]
 mod tests {
