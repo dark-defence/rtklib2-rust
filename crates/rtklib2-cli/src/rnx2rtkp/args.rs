@@ -75,13 +75,13 @@ const FREQUENCIES: std::ops::RangeInclusive<u8> = 1..=4;
 
 /// The keys that the command sets without `-k`: the mode is the kinematic one of
 /// the option file, the base position is the mean of its single point solutions,
-/// GLONASS ambiguities are fixed, the time is week and seconds and the systems are
-/// GPS, GLONASS, Galileo and BeiDou (RTKLIB-EX values).
+/// GLONASS ambiguities are fixed, the time is week and seconds and no system is
+/// named, so that a run without `-sys` gets the default systems (RTKLIB-EX values).
 const START_KEYS: [(&str, &str); 4] = [
     ("ant2-postype", "single"),
     ("pos2-gloarmode", "on"),
     ("out-timeform", "tow"),
-    ("pos1-navsys", DEFAULT_SYSTEMS),
+    ("pos1-navsys", "0"),
 ];
 
 /// Help text of the command.
