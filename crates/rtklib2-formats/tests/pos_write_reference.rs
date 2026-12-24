@@ -57,8 +57,8 @@ const CUT_PART: &str = "ABCDEFGHIJKLMNOP";
 
 /// Number of files and of lines that the test compares. A change of the stored files
 /// changes them.
-const FILES_COMPARED: usize = 230;
-const LINES_COMPARED: usize = 17794;
+const FILES_COMPARED: usize = 232;
+const LINES_COMPARED: usize = 18414;
 
 /// The options of the runs that differ from the default. A file not named here is in
 /// degrees, GPS week and time of week with 3 decimals, with blanks.

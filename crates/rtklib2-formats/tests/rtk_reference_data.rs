@@ -644,7 +644,7 @@ const CHANNEL_STEP_BOUND: f64 = 2e-3;
 const METRES_PER_DEGREE: f64 = 111_000.0;
 
 /// Number of solution files of `stable/` that the base line test compares.
-const BASE_LINE_RUNS: usize = 29;
+const BASE_LINE_RUNS: usize = 30;
 
 /// Largest difference of latitude and longitude in the base line test (deg): one print step of
 /// 9 decimals, with a float margin.
@@ -661,7 +661,7 @@ fn stable_solution_files() -> Vec<String> {
 #[test]
 fn every_stable_file_has_a_file_of_the_unchanged_program_and_differs_from_it() {
     let names = stable_file_names();
-    assert_eq!(names.len(), 78, "files of stable/");
+    assert_eq!(names.len(), 79, "files of stable/");
     for name in names {
         let stable = read_bytes(&format!("reference/stable/{name}"));
         assert_ne!(stable, read_bytes(&format!("reference/{name}")), "{name}");
@@ -784,6 +784,7 @@ fn files_of_the_changed_program_have_the_listed_sizes() {
         "\n52. Runs of rnx2rtkp",
         "\n53. Run of rnx2rtkp",
         "\n57. Run of rnx2rtkp",
+        "\n58. Run of rnx2rtkp",
     ] {
         let later = commands
             .split_once(section)

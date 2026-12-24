@@ -11067,8 +11067,11 @@ patch alone has 918984 bytes; its own bytes depend on the folder of the sources.
 
 Two shell scripts (sh), both with the working folder at the repository root. Their arguments
 are <bin>, the folder of the changed program, and <out>, a new empty folder. Run both into the
-same <out>: 72 files are left, the ones of stable/ without the patches. A script keeps a file
-only when it differs from the file of the unchanged program in testdata/reference/.
+same <out>: 77 files are left. 75 of them are files of stable/; the other four post_ files of
+stable/ are made by the commands of later sections. The other two are trace extracts of runs
+that store no trace, rtk_gps_ar_default_trace.txt and rtk_multi_ar_slip_trace.txt. A script
+keeps a file only when it differs from the file of the unchanged program in
+testdata/reference/, or when there is no such file.
 
 The first script makes the files of the RTK runs (option files rtk_*.conf):
 
@@ -11078,11 +11081,12 @@ The first script makes the files of the RTK runs (option files rtk_*.conf):
   GPS="$r/07590920.05o $r/30400920.05o $r/07590920.05n"
   GPS60="$r/07590920.05o $r/30400920_60s.05o $r/07590920.05n"
   STR="$r/STR100AUS_R_20263000000_01H_30S_MO.rnx $r/STR200AUS_R_20263000000_01H_30S_MO.rnx $r/STR100AUS_R_20263000000_01D_MN.rnx"
+  MOVE="$r/WUT000XXX_R_20253310857_05M_01S_MO.rnx $r/JOZE00XXX_R_20253310857_05M_01S_MO.rnx $r/JOZE3310_cut.25P"
   A='^(2 [0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{2}: |2 reset rtk position|3 rtkpos  : time=|3 udbias : obs outage counter overflow)'
   D='^(2 [0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{2}: |2 reset rtk position|3 rtkpos  : time=|3 udbias : obs outage counter overflow|3 posvar=|3 prevRatios= |3 num ambiguities used last AR: |3 Skip AR|3 ddidx: |3 refSats=|3 fixSats=|3 N\([012]\)=|3 Qb\*1000=|3 resamb : |3 AR: |3 low ratio: |3 remove sat |3 rerun AR |3 holdamb|3 Fix and hold complete|3 No data for > 5 min)'
   for conf in testdata/reference/rtk_*.conf; do
     run=$(basename "$conf" .conf); run=${run#rtk_}; o=$out/rtk_$run.pos; step=
-    case $run in gps_intp) f=$GPS60;; gps_*) f=$GPS;; *) f=$STR;; esac
+    case $run in gps_intp) f=$GPS60;; gps_*) f=$GPS;; move_*) f=$MOVE;; *) f=$STR;; esac
     case $run in gps_ar_gap) step='-ti 330';; esac
     "$bin/rnx2rtkp" -k "$conf" -y 2 -x 3 $step -o "$o" $f 2> /dev/null
     case $run in *_ar_dyn) ;; *_ar_*) LC_ALL=C grep -E "$D" "$o.trace" > "$out/rtk_${run}_trace.txt";; gps_kin) LC_ALL=C grep -E "$A" "$o.trace" > "$out/rtk_${run}_trace.txt";; esac
@@ -11113,8 +11117,8 @@ section 42, part (c), from this file:
   done
 
 A second run into another folder gives equal bytes in each file (cmp). With the unchanged
-program the second script leaves no file. The first one leaves only rtk_gps_kin_trace.txt:
-it cuts the extract of this run to fewer line kinds than the stored extract of section 14 has
+program the second script leaves no file. The first one leaves the two trace extracts above
+and rtk_gps_kin_trace.txt: it cuts the extract of this run to fewer line kinds than the stored extract of section 14 has
 (extract A, pattern A of the script), and the lines are equal to those of the stored extract.
 
 (c) Runs of one more option file
@@ -11789,5 +11793,136 @@ bf8f8b0f856d4835ffd169ad3f4b8ff043deca8331d795206905ea0cd56b51f6   16658 rtk_gps
 f6526f8650d97a8300d719f4886160228cf8345f8bfd6c5f8fda7373c6a0687a   16656 stable/rtk_gps_ar_default.pos
 
 The scripts of section 45, part (b), take each rtk_*.conf, so they make this file too.
+
+Tests: crates/rtklib2-formats/tests/rtk_fix_reference.rs.
+
+
+58. Run of rnx2rtkp with a moving receiver
+
+The run compares rtklib2 with the C program on a moving receiver. No true track is known. It
+says nothing about accuracy.
+
+(a) Source
+
+"Borio, Daniele; Węzka, Kinga; Susi, Melania: Multi-constellation, multi-frequency GNSS
+observations from a kinematic receiver and a static reference station. Version 1.0,
+2026-03-31. Zenodo. https://doi.org/10.5281/zenodo.19347614. License: Creative Commons
+Attribution 4.0 International, https://creativecommons.org/licenses/by/4.0/".
+
+Size and SHA-256 of the source files:
+fc1f2f28e26f064ec21b83dce4629b381d7a5c833672b2fabc8274641e2e939d 33590259 WUT000XXX_R_20253310800_50M_01S_MO.rnx
+382003a94d215a19ad4c57bd47b14feffb61bb4892ab7d00d8a259004c85816d 37610975 JOZE00XXX_R_20253310800_50M_01S_MO.rnx
+eb32a8d98f2549642cb3e04bdcf5192a02e28595ef40c7c0d8c2b73cf17ff5be   548914 JOZE3310.25P
+
+(b) Changed copy
+
+Changed copy: 5 of 50 minutes, fewer signals, satellites and navigation records. The source
+files hold 2025-11-27, 08:40:00 to 09:29:59 GPST, one epoch each second, of GPS, Galileo and
+BeiDou. The rover drives in a city, the base stands still.
+
+The cut is 08:57:00 to 09:01:59. It was chosen before any RTK run: of all windows of 300 s
+that start at a full minute, the one with the longest path of the rover (single point
+positions of the C program, one each 10 s). The path is 3785 m, 9.3 to 5.6 km from the base.
+
+Kept, everything else dropped:
+- the epochs of the window, with every satellite row of the rover, also rows with blank
+  fields, which the C program counts as tracked;
+- GPS 1C and 2W, Galileo 1C and 7Q, BeiDou 2I and 7I: code, phase and Doppler of the rover,
+  code and phase of the base;
+- base rows of satellites that the rover has at the same epoch;
+- navigation records of satellites of the cut, record hour 07 to 10.
+In the header, the signal lists and the first and last time are changed, the satellite counts
+and the epoch count are dropped, and one comment line "CHANGED COPY: ..." is added.
+
+The solution lines of both programs for the cut equal those for a copy of the source files that
+is cut in time only. They do not equal those of a run of the whole files with -ts and -te: the C
+program then carries loss of lock marks from before the window into the first epoch.
+
+The script, run as python3 -I cut_moving.py <source folder> <output folder>:
+
+  # usage: python3 -I cut_moving.py <folder of the three source files> <output folder>
+  import sys
+  src,out=sys.argv[1:3]
+  SIG={'G':('1C','2W'),'E':('1C','7Q'),'C':('2I','7I')}
+  KIND={'WUT0':'CLD','JOZE':'CL'}
+  FIRST,LAST=(8,57),(9,1)
+  def read(name): return open(f'{src}/{name}',encoding='ascii').read().split('\n')[:-1]
+  def write(name,lines): open(f'{out}/{name}','w',encoding='ascii',newline='\n').write('\n'.join(lines)+'\n')
+  def header(lines): return 1+next(i for i,l in enumerate(lines) if l[60:].strip()=='END OF HEADER')
+  NOTE='CHANGED COPY: 5 MINUTES, FEWER SIGNALS AND SATELLITES'.ljust(60)+'COMMENT'
+  def observations(name,site,sats):
+      L=read(name); h=header(L); types={}; H=[]
+      for l in L[:h]:
+          label=l[60:].strip()
+          if label=='SYS / # / OBS TYPES':
+              if l[0]!=' ': system=l[0]; types[system]=[]
+              types[system]+=l[7:60].split()
+              continue
+          if label in ('PRN / # OF OBS','# OF SATELLITES') or l.startswith('GFZRNX.NUM_EPOCHS'): continue
+          if label=='TIME OF FIRST OBS': l=l[:18]+'%6d%6d'%FIRST+l[30:]
+          if label=='TIME OF LAST OBS': l=l[:18]+'%6d%6d'%LAST+l[30:]
+          H.append(l)
+      want={s:[k+c for k in KIND[site] for c in SIG[s]] for s in SIG}
+      rows=[(s+'%5d '%len(want[s])+' '.join(want[s])).ljust(60)+'SYS / # / OBS TYPES' for s in 'CEG']
+      at=1+next(i for i,l in enumerate(H) if l[60:].strip()=='APPROX POSITION XYZ')
+      R=H[:3]+[NOTE]+H[3:at]+rows+H[at:]
+      seen={}; i=h
+      while i<len(L):
+          epoch,n=L[i],int(L[i][32:35]); time=(int(epoch[13:15]),int(epoch[16:18]),float(epoch[18:29]))
+          if FIRST<=time[:2]<=LAST:
+              keep=[]
+              for l in L[i+1:i+1+n]:
+                  if sats is not None and l[:3] not in sats[time]: continue
+                  l=l.ljust(3+16*len(types[l[0]])); at=[3+16*types[l[0]].index(t) for t in want[l[0]]]
+                  keep.append((l[:3]+''.join(l[a:a+16] for a in at)).rstrip())
+              seen[time]={r[:3] for r in keep}
+              R+=[epoch[:32]+'%3d'%len(keep)+epoch[35:]]+keep
+          i+=1+n
+      write(f'{site}00XXX_R_20253310857_05M_01S_MO.rnx',R)
+      return seen
+  seen=observations('WUT000XXX_R_20253310800_50M_01S_MO.rnx','WUT0',None)
+  observations('JOZE00XXX_R_20253310800_50M_01S_MO.rnx','JOZE',seen)
+  L=read('JOZE3310.25P'); h=header(L); tracked=set().union(*seen.values())
+  NAV='CHANGED COPY: RECORDS OF FEWER SATELLITES, HOURS 07 TO 10'.ljust(60)+'COMMENT'
+  R=L[:2]+[NAV]+L[2:h]; i=h
+  while i<len(L):
+      j=i+1
+      while j<len(L) and L[j][0]==' ': j+=1
+      if L[i][:3] in tracked and 7<=int(L[i][15:17])<=10: R+=L[i:j]
+      i=j
+  write('JOZE3310_cut.25P',R)
+
+(c) Run
+
+The working folder is the repository root. <bin> and <out> are as in section 4. Date of the
+run: 2026-12-24. Platform: as section 3. Programs: the one of section 38 and the one of
+section 45, part (a).
+
+Option file: testdata/reference/rtk_move_default.conf holds the values that the program takes
+without an option file, written out. The BeiDou search is off there, as in the program. Base
+position: the header APPROX POSITION XYZ of the base file, 3664939.6857 1409153.9908
+5009571.1962.
+
+  <bin>/rnx2rtkp -k testdata/reference/rtk_move_default.conf -o <out>/rtk_move_default.pos \
+    testdata/rinex/WUT000XXX_R_20253310857_05M_01S_MO.rnx \
+    testdata/rinex/JOZE00XXX_R_20253310857_05M_01S_MO.rnx \
+    testdata/rinex/JOZE3310_cut.25P
+
+Exit status 0; a second run gives equal bytes. No status file and no trace is stored.
+
+Solution lines: 300 in both files, 89 with Q 1 and 211 with Q 2. 23 lines of the two programs
+differ by one last step: 0.11 mm horizontal and 0.1 mm up; the deviations are equal. The stable/
+file is the one the tests compare with.
+
+Size and SHA-256:
+6b5756f926bb2005e42e1cf756fa8d81805e5b4992b2c8efbc3c2f4dd6c1406c 913419 testdata/rinex/WUT000XXX_R_20253310857_05M_01S_MO.rnx
+f7377146a8f907004c39f45e688aebd440d34a85500afda5e4023a1494e2e83e 626310 testdata/rinex/JOZE00XXX_R_20253310857_05M_01S_MO.rnx
+d46964bea2b69470775c88217191f0429bf6deaab83b31c65214e345a89aeb77 176586 testdata/rinex/JOZE3310_cut.25P
+3e45e285874df55ade9c655d3aec4083993b649583a68b35dc8e7e5f502b2621     2326 rtk_move_default.conf
+66e7606e4016b3c937b8a661fbec3bb5b2dd6b177b95f16737c6424ab725f005    40832 rtk_move_default.pos
+99ddb8fb38408a7b1f5ae219aa465e3de43349766eea26f6e1f4cad15f92cc98    40832 stable/rtk_move_default.pos
+
+The script of section 45, part (b), for the RTK runs takes each rtk_*.conf, so it makes these
+files too.
 
 Tests: crates/rtklib2-formats/tests/rtk_fix_reference.rs.
