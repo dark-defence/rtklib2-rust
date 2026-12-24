@@ -96,7 +96,8 @@ the run ends before any data is read. The list is in the
   replaces an existing file, but only after the inputs and the base position are known.
 - Without `-o`, the same text goes to standard output and no file is made.
 - An output that names an input, an option file or a data file that the options name is
-  refused, also by another name of the same file. No byte of it changes.
+  refused, also when the name is written another way. No byte of it changes. On Windows a
+  hard link to an input is not seen as the same file.
 - The header of the file is as RTKLIB-EX writes it; the program line is
   `rtklib2 <version>`.
 - Names with `%r`, `%b` or time key words are refused.
