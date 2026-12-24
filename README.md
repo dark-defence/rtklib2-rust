@@ -214,7 +214,7 @@ Table counts public C API of RTKLIB-EX v2.5.1 (commit 62d4677): 296 of 334 funct
 `src/rtklib.h`. Left out 38: Rust or its standard library replaces them, or they are
 dead code or stubs in C. All 1729 C functions: `testdata/port-map/port-map.tsv`.
 
-🟩🟩🟩🟨🟨⬜⬜⬜⬜⬜ 82 ported, 72 partly, 142 not yet.
+🟩🟩🟩🟨🟨⬜⬜⬜⬜⬜ 83 ported, 71 partly, 142 not yet.
 
 <details>
 <summary>Table by area</summary>
@@ -223,7 +223,7 @@ dead code or stubs in C. All 1729 C functions: `testdata/port-map/port-map.tsv`.
 
 | Area | Status | ported | partly | not yet | total |
 |:---|:---|---:|---:|---:|---:|
-| **All** | 🟩🟩🟩🟨🟨⬜⬜⬜⬜⬜ | 82 | 72 | 142 | 296 |
+| **All** | 🟩🟩🟩🟨🟨⬜⬜⬜⬜⬜ | 83 | 71 | 142 | 296 |
 | Atmosphere models | 🟩🟩🟩🟩🟩🟩🟩🟩⬜⬜ | 4 | 0 | 1 | 5 |
 | Broadcast orbits, almanac, TLE | 🟩🟩🟩🟩🟨🟨🟨⬜⬜⬜ | 4 | 4 | 4 | 12 |
 | Common utilities | 🟩🟩🟩🟨🟨⬜⬜⬜⬜⬜ | 13 | 8 | 22 | 43 |
@@ -246,7 +246,7 @@ dead code or stubs in C. All 1729 C functions: `testdata/port-map/port-map.tsv`.
 | Receiver: other makers | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 17 | 17 |
 | Receiver: u-blox | 🟨🟨🟨🟨🟨🟨🟨⬜⬜⬜ | 0 | 2 | 1 | 3 |
 | SBAS | 🟩🟩🟩🟩🟨🟨⬜⬜⬜⬜ | 5 | 2 | 5 | 12 |
-| Satellites, signals, obs data | 🟩🟩🟩🟩🟩🟩🟩🟨🟨⬜ | 11 | 4 | 1 | 16 |
+| Satellites, signals, obs data | 🟩🟩🟩🟩🟩🟩🟩🟨🟨⬜ | 12 | 3 | 1 | 16 |
 | Single point positioning | 🟨🟨🟨🟨🟨🟨🟨🟨🟨🟨 | 0 | 3 | 0 | 3 |
 | Solution output | 🟨🟨🟨🟨⬜⬜⬜⬜⬜⬜ | 0 | 6 | 8 | 14 |
 | Solution reading and export | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 12 | 12 |
@@ -265,16 +265,16 @@ them, all but the left-out ones (last item below), and shows the 29 of 30 areas 
 have a counted function. Squares split by largest remainder; status above 0 gets one
 square at least. A test makes table and this text from the data file.
 
-Whole data file: 1729 C function definitions in 69 files, 30 areas: `Done` 340, `Partly`
-242, `Planned` 90, `New` 810, `Out` 247.
+Whole data file: 1729 C function definitions in 69 files, 30 areas: `Done` 343, `Partly`
+242, `Planned` 90, `New` 804, `Out` 250.
 
-- Ported (82, `Done` in data file): Rust code in a library crate does the work of the C
+- Ported (83, `Done` in data file): Rust code in a library crate does the work of the C
   function. Named test (column `check`) checks result against output of C program built
   from reference commit, C unit test (`test/utest`), or cited standard. Some tests need
   receiver logs not in repo; their names start with `local_`. Port differs from C on
   purpose in a case its checks do not have, or inside stated tolerance of a check;
   rustdoc in the file of the Rust item (column `rust`) names the known difference.
-- Partly ported (72, `Partly`): Rust code does part of the work, or all of it without
+- Partly ported (71, `Partly`): Rust code does part of the work, or all of it without
   named check. Column `note`: what is missing.
 - Not ported yet (142, `Planned`, `New` or `Out`): data file does not count the work as
   ported. Rust code for a part can exist without check; column `note` says so where
