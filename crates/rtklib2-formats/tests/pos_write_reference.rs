@@ -327,6 +327,28 @@ fn the_fields_before_the_velocity_of_a_baseline_are_those_of_the_stored_files() 
     }
 }
 
+/// The limit of the deviation: the solutions of the run with no limit give the files of
+/// the runs with a limit. The limit of 0.34 m tells the largest deviation of x, y and z
+/// from that of east, north, up and from the three-dimensional one.
+#[test]
+fn a_limit_of_the_deviation_leaves_out_the_lines_of_rtklib() {
+    let file = |name: &str| fs::read_to_string(testdata("reference").join(name)).unwrap();
+    let source = "pos_write_no_limit.pos";
+    let (solutions, base) = read(&testdata("reference").join(source), &file(source));
+    for (name, limit, lines) in [
+        ("pos_write_limit.pos", 0.34, 7),
+        ("post_form_maxstd.pos", 0.6, 10),
+    ] {
+        let text = file(name);
+        let mut options = PosOptions::default();
+        (options.base, options.max_deviation) = (base, Some(limit));
+        let ours = written(header_of(&text).as_ref(), &options, &solutions);
+        assert_eq!(ours, text, "{name}");
+        let count = ours.lines().filter(|line| !line.starts_with('%')).count();
+        assert_eq!((solutions.len(), count), (12, lines), "{name}");
+    }
+}
+
 #[test]
 fn a_long_separator_is_written_whole() {
     let file = |name: &str| fs::read_to_string(testdata("reference").join(name)).unwrap();

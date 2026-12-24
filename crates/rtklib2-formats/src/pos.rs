@@ -279,7 +279,7 @@ pub use options::{PosAngleForm, PosForm, PosOptions, PosTimeForm, PosTimeSystem}
 pub use read::{PosDeviations, PosPosition, PosReader, PosRecord, PosVelocity};
 
 use crate::Error;
-use rtklib2_core::coord::EcefPosition;
+use rtklib2_core::coord::{EcefPosition, covariance_roots};
 use rtklib2_core::spp::Solution;
 use rtklib2_core::time::Time;
 use std::io::Write;
@@ -461,7 +461,8 @@ impl<W: Write> PosWriter<W> {
         Ok(writer)
     }
 
-    /// Writes one solution line.
+    /// Writes one solution line, or none when the solution is above
+    /// [`PosOptions::max_deviation`].
     ///
     /// The time and the position are written as [`PosOptions`] says. In the week form a
     /// time of week that is half a print step or less before the week end goes to the next
@@ -480,6 +481,9 @@ impl<W: Write> PosWriter<W> {
     /// wider than its column is written as the module documentation says; it is never
     /// an error.
     pub fn write(&mut self, solution: &Solution) -> Result<(), Error> {
+        if above_limit(solution, self.options.max_deviation) {
+            return Ok(());
+        }
         let text = solution_text(solution, &self.options);
         self.out.write_all(text.as_bytes())?;
         Ok(())
@@ -607,6 +611,15 @@ fn legend_text(legend: bool, options: &PosOptions) -> String {
     text
 }
 
+/// Whether the largest standard deviation of x, y and z is above the limit. A limit
+/// that is 0, negative or NaN is none.
+fn above_limit(solution: &Solution, limit: Option<f64>) -> bool {
+    limit.is_some_and(|limit| {
+        let (axes, _) = covariance_roots(&solution.covariance);
+        limit > 0.0 && axes.into_iter().fold(0.0, f64::max) > limit
+    })
+}
+
 /// One solution line: the time, then the other fields.
 fn solution_text(solution: &Solution, options: &PosOptions) -> String {
     let mut fields = vec![time_text(solution.time, options)];
@@ -629,6 +642,24 @@ mod tests {
             inputs: vec!["a.obs".to_string(), "b.nav".to_string()],
             first_epoch: Time::from_gps_week(1316, 518400.0).unwrap(),
             last_epoch: Time::from_gps_week(1317, 3600.5).unwrap(),
+        }
+    }
+
+    /// The limit of the deviation: a deviation equal to the limit is not above it, the
+    /// largest of x, y and z counts, and a limit that is 0, negative or NaN is none.
+    /// Source: RTKLIB-EX source, read. The largest deviation is that of x, 4 m.
+    #[test]
+    fn a_solution_above_the_limit_is_left_out() {
+        let solution = equator_solution(DISTINCT);
+        for (limit, written) in [
+            (None, true),
+            (Some(4.0), true),
+            (Some(3.999), false),
+            (Some(0.0), true),
+            (Some(-1.0), true),
+            (Some(f64::NAN), true),
+        ] {
+            assert_eq!(!above_limit(&solution, limit), written, "{limit:?}");
         }
     }
 

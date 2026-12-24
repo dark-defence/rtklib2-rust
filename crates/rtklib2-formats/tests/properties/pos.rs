@@ -442,11 +442,16 @@ fn any_solution_and_any_options_are_written_or_refused() {
         prop::option::of(prop::array::uniform3(any_value())),
         (any::<usize>(), ".{0,24}"),
         (1_u8..=6, any::<usize>()),
-        prop::option::of((any_value(), any_value())),
+        (
+            prop::option::of((any_value(), any_value())),
+            prop::option::of(any_value()),
+        ),
     );
     check(512, 0x0070_616e_6963, strategy, |input| {
-        let (mut options, (a, b, c, shift), base, (decimals, separator), (q, satellites), moving) =
+        let (mut options, (a, b, c, shift), base, (decimals, separator), (q, satellites), more) =
             input;
+        let (moving, limit) = more;
+        options.max_deviation = limit;
         options.base = base.map(EcefPosition::from_raw);
         options.time_decimals = decimals;
         options.separator = separator;
