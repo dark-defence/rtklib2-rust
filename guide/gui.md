@@ -495,6 +495,18 @@ point**, and it is grey in every other state. All points are drawn on the ellips
 without their height. Distances in the left panel use the full position. Move the pointer
 over the globe to read its latitude and longitude.
 
+The list **Colour** above the map chooses what the colours of the tracks tell. **by
+track**, the choice at the start, gives each track its own colour. **by solution type**
+gives each point the colour of its type: fix, float, corrected, single or other. The line
+between the points turns thin and grey, the shape of a mark still tells the track, and a
+legend at the lower left names the colours of the types that the shown tracks have. Very
+many marks are drawn as small squares, which do not tell the track. Where several points
+of one track share a mark, it shows the type that comes first in the order other, single,
+corrected, float, fix, and marks of those types lie on top. So a short bad stretch does
+not disappear in a long good track. The marks of the left panel keep the colours of the
+tracks, and KML files keep their own colours. While the satellites are drawn, the tracks
+have no marks and there is no legend.
+
 ## Satellites
 
 **Satellites** above the map shows the Earth from far away, with every satellite from
