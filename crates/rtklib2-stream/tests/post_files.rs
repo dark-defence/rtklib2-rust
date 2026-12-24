@@ -1147,3 +1147,83 @@ fn the_mean_position_leaves_out_epochs_between_whole_seconds() {
     let bits = |position: EcefPosition| position.into_array().map(f64::to_bits);
     assert_eq!(bits(mean), bits(again));
 }
+
+/// A base position that cannot be found stops the run before any output, with an error that
+/// names what is missing.
+#[test]
+fn a_run_without_a_base_position_names_why_and_makes_no_file() {
+    at_root();
+    let temp = Temp::new("position");
+    let name = temp.name("out.pos");
+    std::fs::write(&name, "old").expect("old output");
+    let other = temp.name("other.pos");
+    std::fs::write(&other, "1 2 3 OTHER\n").expect("station file");
+    let bare = temp.name("bare.05o");
+    let text = std::fs::read_to_string(GPS[1]).expect("base file");
+    let lines: Vec<&str> = text
+        .split_inclusive('\n')
+        .filter(|line| !line.contains("APPROX POSITION XYZ"))
+        .collect();
+    std::fs::write(&bare, lines.concat()).expect("copy");
+    let (mut options, _) = options("post_base_llh.conf");
+    let none = temp.name("none.pos");
+    let refused = |base: &str, source: BasePosition, options: &PostOptions| {
+        let before = folder(&temp);
+        let error = run_to_files(
+            &files(&[GPS[0], base, GPS[2]]),
+            &PostSpan::default(),
+            &source,
+            &output(),
+            &name,
+            &mut |_, _| Ok(options.clone()),
+            &mut |_| panic!("no epoch is solved"),
+        )
+        .expect_err("a run that fails");
+        assert_eq!(folder(&temp), before, "{error}");
+        error.to_string()
+    };
+    let station = BasePosition::StationFile(other.clone());
+    let text = refused(GPS[1], station, &options);
+    assert_eq!(text, format!("no position of 3040 in {other}"));
+    let text = refused(&bare, BasePosition::Header, &options);
+    assert_eq!(text, format!("{bare}: no position in the header"));
+    let text = refused(GPS[1], BasePosition::StationFile(none.clone()), &options);
+    assert!(text.starts_with(&format!("cannot open {none}: ")), "{text}");
+    let PostMethod::Relative(rtk) = &mut options.method else {
+        panic!("a relative run")
+    };
+    rtk.elevation_mask = 89.0_f64.to_radians();
+    let text = refused(GPS[1], BasePosition::MeanOfSinglePoints, &options);
+    let expected = "no base position: no single point solution of the base";
+    assert_eq!(text, expected);
+}
+
+/// An output that names an input is refused, also the station file that gave the base
+/// position and is not in the protected files.
+#[test]
+fn an_output_that_names_the_navigation_or_station_file_is_refused() {
+    at_root();
+    let temp = Temp::new("station-alias");
+    let navigation = temp.name("brdc.nav");
+    std::fs::copy(GPS[2], &navigation).expect("copy");
+    let station = temp.name("stations.pos");
+    std::fs::copy("testdata/station/stations.pos", &station).expect("copy");
+    let inputs = files(&[GPS[0], GPS[1], &navigation]);
+    assert!(inputs.protected.is_empty());
+    let (options, _) = options("post_base_file.conf");
+    for name in [&navigation, &station] {
+        let before = folder(&temp);
+        let error = run_to_files(
+            &inputs,
+            &PostSpan::default(),
+            &BasePosition::StationFile(station.clone()),
+            &output(),
+            name,
+            &mut |_, _| Ok(options.clone()),
+            &mut |_| panic!("no epoch is solved"),
+        )
+        .expect_err("a run that fails");
+        assert!(matches!(error, PostError::Output { .. }), "{error}");
+        assert_eq!(folder(&temp), before);
+    }
+}
