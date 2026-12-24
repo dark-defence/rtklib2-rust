@@ -33,6 +33,17 @@ pub(super) struct Cloud<'a> {
     pub(super) shift: f64,
 }
 
+/// The kinds in the order in which the marks of one file are painted, so the last lies
+/// on top. Bad points lie far out and show anyway; the fixed ones gather in a small
+/// spot that the others would hide.
+const PAINT_ORDER: [SolutionKind; 5] = [
+    SolutionKind::Other,
+    SolutionKind::Single,
+    SolutionKind::Corrected,
+    SolutionKind::Float,
+    SolutionKind::Fix,
+];
+
 /// The marks of the plot, one for each cell that has a point of a file (and kind).
 #[derive(Default)]
 pub(super) struct Marks {
@@ -94,12 +105,19 @@ pub(super) fn marks(
     }
     let step = side / cells as f32;
     let mut marks = Vec::new();
-    for (place, grid) in grids.iter().enumerate() {
-        let kind = SolutionKind::ALL[place % kinds];
-        for (i, _) in grid.iter().enumerate().filter(|(_, set)| **set) {
-            let (x, y) = ((i % cells) as f32, (i / cells) as f32);
-            let at = egui::vec2(x + 0.5, y + 0.5) * step;
-            marks.push((place / kinds, kind, at));
+    let order: &[SolutionKind] = if by_kind {
+        &PAINT_ORDER
+    } else {
+        &SolutionKind::ALL[..1]
+    };
+    for (file, grids) in grids.chunks(kinds).enumerate() {
+        for &kind in order {
+            let grid = &grids[if by_kind { kind as usize } else { 0 }];
+            for (i, _) in grid.iter().enumerate().filter(|(_, set)| **set) {
+                let (x, y) = ((i % cells) as f32, (i / cells) as f32);
+                let at = egui::vec2(x + 0.5, y + 0.5) * step;
+                marks.push((file, kind, at));
+            }
         }
     }
     Marks { marks, outside }

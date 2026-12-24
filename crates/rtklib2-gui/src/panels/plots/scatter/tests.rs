@@ -62,11 +62,12 @@ fn only_points_of_the_times_on_screen_have_marks_and_each_kind_its_own() {
         .iter()
         .map(|&(_, kind, at)| (kind, at.x > 50.0, at.y < 50.0))
         .collect();
+    // Marks are painted in this order, so the fixed one is on top.
     assert_eq!(
         places,
         [
-            (SolutionKind::Fix, true, true),
-            (SolutionKind::Single, false, false)
+            (SolutionKind::Single, false, false),
+            (SolutionKind::Fix, true, true)
         ]
     );
     assert_eq!(
@@ -77,6 +78,34 @@ fn only_points_of_the_times_on_screen_have_marks_and_each_kind_its_own() {
     );
     let nothing = marks(&[None], [0.0, 1.0], 1.0, 100.0, false);
     assert!(nothing.marks.is_empty() && nothing.outside == 0);
+}
+
+#[test]
+fn a_fixed_mark_lies_over_the_others_of_its_file_and_the_last_file_on_top() {
+    use SolutionKind::{Corrected, Fix, Float, Other, Single};
+    let kinds = [Fix, Float, Corrected, Single, Other];
+    let times = [0.0, 1.0, 2.0, 3.0, 4.0];
+    let place = [0.0; 5];
+    let cloud = || {
+        Some(Cloud {
+            times: &times,
+            east: &place,
+            north: &place,
+            kinds: &kinds,
+            shift: 0.0,
+        })
+    };
+    let drawn = marks(&[cloud(), cloud()], [0.0, 4.0], 1.0, 100.0, true);
+    let order: Vec<(usize, SolutionKind)> = drawn
+        .marks
+        .iter()
+        .map(|&(file, kind, _)| (file, kind))
+        .collect();
+    let painted = [Other, Single, Corrected, Float, Fix];
+    let expected: Vec<(usize, SolutionKind)> = (0..2)
+        .flat_map(|file| painted.map(|kind| (file, kind)))
+        .collect();
+    assert_eq!(order, expected);
 }
 
 #[test]
