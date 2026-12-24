@@ -240,3 +240,31 @@ fn backward_interpolated_base_run_is_that_of_c() {
     let solutions = check_run(&BACK_INTP);
     assert_times_fall(&solutions);
 }
+
+#[test]
+fn forward_tie_takes_the_later_base_epoch() {
+    let solutions = check_run(&tie("fore_tie"));
+    let ages: Vec<f64> = solutions.iter().map(|s| s.age.expect("an age")).collect();
+    assert!(ages.iter().all(|&age| age == 0.0 || age == -30.0));
+    assert!(ages.contains(&-30.0));
+}
+
+#[test]
+fn backward_tie_takes_the_earlier_base_epoch() {
+    let solutions = check_run(&tie("back_tie"));
+    assert_times_fall(&solutions);
+    let ages: Vec<f64> = solutions.iter().map(|s| s.age.expect("an age")).collect();
+    assert!(ages.iter().all(|&age| age == 0.0 || age == 30.0));
+    assert!(ages.contains(&30.0));
+}
+
+#[test]
+fn forward_run_with_a_high_mask_is_that_of_c() {
+    check_run(&COMB_GAP_FORE);
+}
+
+#[test]
+fn backward_run_with_a_high_mask_is_that_of_c() {
+    let solutions = check_run(&COMB_GAP_BACK);
+    assert_times_fall(&solutions);
+}
