@@ -71,6 +71,64 @@ fn track(places: &[[f64; 2]]) -> String {
     format!("<gx:Track>{whens}{coords}</gx:Track>")
 }
 
+/// All points that are made of the lines and areas of a file.
+fn made(prepared: &Prepared) -> usize {
+    let groups = prepared.groups.iter();
+    groups
+        .flat_map(|g| [&g.places, &g.lines, &g.areas])
+        .flat_map(|shapes| &shapes.items)
+        .map(|item| item.form.points().count())
+        .sum()
+}
+
+/// `count` lines around the equator, each of three arcs of 120 degrees.
+fn long_lines(count: usize) -> String {
+    let around = [[0.0, 0.0], [120.0, 0.0], [240.0, 0.0], [360.0, 0.0]];
+    placemark(&line_string(&around)).repeat(count)
+}
+
+// An arc of 120 degrees is 13,358.3 km long. At 1 km 60 lines have 2,404,680 points,
+// so the piece is 4 km: 60 times 1 and 3 times 3,340 points. 120 lines need 8 km:
+// 120 times 1 and 3 times 1,670.
+#[test]
+fn long_lines_get_longer_pieces_and_a_note_above_4_km() {
+    for (count, points, noted) in [(60, 601_260, false), (120, 601_320, true)] {
+        let prepared = prepared(&long_lines(count));
+        assert_eq!(made(&prepared), points, "{count}");
+        assert_eq!(
+            prepared.notes.iter().any(|n| n == LONG_LINES_TEXT),
+            noted,
+            "{count}"
+        );
+    }
+}
+
+/// A ring whose longitude goes to and fro between 90 W and 90 E, its latitude by
+/// steps of 0.0005 degrees.
+fn zigzag_ring(places: u32) -> String {
+    let ring: Vec<_> = (0..places)
+        .map(|i| {
+            [
+                if i % 2 == 0 { -90.0 } else { 90.0 },
+                f64::from(i) / 2_000.0,
+            ]
+        })
+        .collect();
+    placemark(&polygon(&ring, &[]))
+}
+
+// A side of 180 degrees of longitude has 180 points at any length of a piece. 5,500
+// sides are 990,000 points, at pieces of 128 km; 5,556 sides are 1,000,080.
+#[test]
+fn a_file_that_needs_pieces_over_128_km_is_refused() {
+    let prepared = prepared(&zigzag_ring(5_500));
+    assert_eq!(made(&prepared), 990_000);
+    for places in [5_556, 100_000] {
+        let result = prepare(kml_file(&zigzag_ring(places)), &Progress::default());
+        assert_eq!(result.err(), Some(message(TOO_LONG_TEXT)), "{places}");
+    }
+}
+
 #[test]
 fn a_cancelled_file_is_not_prepared() {
     let progress = Progress::default();
