@@ -484,3 +484,130 @@ fn w3_the_earth_hides_the_satellites_behind_it() {
     let text = words(&shapes);
     assert!(text.contains("4 behind the Earth"), "w3 {text}");
 }
+
+#[test]
+fn w4_the_whole_earth_says_that_satellites_are_farther() {
+    for size in [WIDE, LOW] {
+        let mut app = bench(true);
+        press(&mut app, size, "Whole Earth");
+        let shapes = drawn(&mut app, size);
+        assert!(words(&shapes).contains(orbits::FARTHER_TEXT), "w4 {size:?}");
+        assert!(marks(&app, &shapes).is_empty(), "w4 {size:?}");
+        let text = words(&shapes);
+        for part in ["used in position", "satellites seen", "at the Earth"] {
+            assert!(!text.contains(part), "w4 {size:?}: {part}");
+        }
+        assert!(app.satellites.counts.is_none(), "w4 {size:?} key");
+        app.map.camera = map_window_camera(1_000_000.0);
+        let shapes = drawn(&mut app, size);
+        let text = words(&shapes);
+        assert!(!text.contains("Satellites are"), "w4 near {size:?}");
+        assert!(marks(&app, &shapes).is_empty(), "w4 near {size:?}");
+    }
+}
+
+fn map_window_camera(width_m: f64) -> Option<Camera> {
+    super::draw_tests::map_window(0.0, 0.0, width_m).map.camera
+}
+
+#[test]
+fn w5_the_box_switches_the_layer_off_and_the_button_on() {
+    let mut app = bench(true);
+    press(&mut app, WIDE, "Satellites");
+    let tick = spoken_at(&mut app, "Show Satellites");
+    click_at(&mut app, WIDE, tick);
+    assert!(!app.satellites.shown, "w5 off");
+    let shapes = drawn(&mut app, WIDE);
+    assert!(marks(&app, &shapes).is_empty(), "w5");
+    let text = all_words(&mut app);
+    for part in ["used in position", "satellites seen", "signal lines"] {
+        assert!(!text.contains(part), "w5 {part}");
+    }
+    press(&mut app, WIDE, "Satellites");
+    let shapes = drawn(&mut app, WIDE);
+    assert!(app.satellites.shown, "w5 on");
+    assert_eq!(marks(&app, &shapes).len(), 33, "w5 again");
+}
+
+fn spoken_at(app: &mut App, label: &str) -> Pos2 {
+    super::draw_tests::spoken(app, label)
+}
+
+const BY_ANGLES: &str = "33 without orbit data yet: placed by receiver angles.";
+const SWITCH_ON: &str = "Exact orbits: switch on rtklib2.";
+
+#[test]
+fn w6_without_records_the_angles_place_the_satellites() {
+    for calculating in [false, true] {
+        let mut app = bench(false);
+        app.entry_mut().spp_switch.set(calculating, false);
+        press(&mut app, WIDE, "Satellites");
+        let shapes = drawn(&mut app, WIDE);
+        assert_eq!(marks(&app, &shapes).len(), 33, "w6");
+        let text = all_words(&mut app);
+        assert!(text.contains(BY_ANGLES), "w6 {text}");
+        assert_eq!(text.contains(SWITCH_ON), !calculating, "w6 {calculating}");
+    }
+}
+
+#[test]
+fn w7_without_a_receiver_position_only_orbits_give_places() {
+    for records in [true, false] {
+        let mut app = App::offline();
+        app.view = View::Map;
+        feed(&mut app, &stored_keys(), Instant::now());
+        if records {
+            feed_records(&mut app, day_records());
+            press(&mut app, WIDE, "Satellites");
+            let shapes = drawn(&mut app, WIDE);
+            assert!(!marks(&app, &shapes).is_empty(), "w7");
+            assert!(words(&shapes).contains("33 satellites seen"), "w7");
+            assert!(lines(&shapes).is_empty(), "w7 lines");
+            assert!(!has_receiver_mark(&shapes), "w7 receiver");
+        } else {
+            // The row is there while a connection is.
+            app.entry_mut().model.connected = true;
+            app.map.camera = map_window_camera(100_000_000.0);
+            app.map.stay();
+            let shapes = drawn(&mut app, WIDE);
+            assert!(marks(&app, &shapes).is_empty(), "w7 none");
+            let text = all_words(&mut app);
+            assert!(text.contains("33 without a place yet."), "w7 {text}");
+            let before = app.map.camera;
+            press(&mut app, WIDE, "Satellites");
+            assert_eq!(app.map.camera, before, "w7 button off");
+        }
+    }
+}
+
+#[test]
+fn w8_orbits_stay_at_a_new_run_and_go_with_a_new_connection() {
+    let mut app = bench(true);
+    app.entry_mut().spp_switch.set(true, false);
+    press(&mut app, WIDE, "Satellites");
+    let weighted = !app.entry().spp_switch.is_weighted();
+    let steps = app.entry_mut().spp_switch.set_weight(weighted, true);
+    app.entry_mut().do_spp_steps(steps);
+    let check = |app: &mut App, step: &str| {
+        let shapes = drawn(app, WIDE);
+        let marks = marks(app, &shapes);
+        for (key, at) in stored_places(app) {
+            assert!(mark_near(&marks, at).is_some(), "w8 {step} {key:?}");
+        }
+        assert!(!all_words(app).contains("without orbit data"), "w8 {step}");
+    };
+    check(&mut app, "weight");
+    let steps = app.entry_mut().spp_switch.set(false, true);
+    app.entry_mut().do_spp_steps(steps);
+    check(&mut app, "off");
+    let model = &mut app.entry_mut().model;
+    model.begin_connect("/dev/x", TagIssuer::default(), &[]);
+    let shapes = drawn(&mut app, WIDE);
+    assert!(marks(&app, &shapes).is_empty(), "w8 new");
+    feed(&mut app, &stored_keys(), Instant::now());
+    feed_position(&mut app);
+    assert!(
+        all_words(&mut app).contains(BY_ANGLES),
+        "w8 records are gone"
+    );
+}
