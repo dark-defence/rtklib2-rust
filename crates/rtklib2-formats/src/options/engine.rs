@@ -122,6 +122,9 @@ enum State {
     Field,
     /// The value decides, by the rule of the key, whether the engine can do it.
     Judged(fn(&OptionSet, Run) -> bool),
+    /// As `Judged`, for a key with no field: the way back from engine options gives it
+    /// its default, which is what an engine does.
+    NoField(fn(&OptionSet, Run) -> bool),
     /// The same for a key of the solution file, judged for a whole run only.
     Output(fn(&OptionSet) -> bool),
     /// The value changes no result, for the given reason.
@@ -197,14 +200,14 @@ fn single_static(set: &OptionSet, run: Run) -> bool {
     run == Run::Post && fixed && set.word("out-solstatic") == "single"
 }
 
-use State::{Field, Judged, NoEffect, Output};
+use State::{Field, Judged, NoEffect, NoField, Output};
 
 /// Every key of an option file with its state, in the order of the file.
 #[rustfmt::skip]
 const STATES: [(&str, State); 128] = [
     ("pos1-posmode", Judged(position_mode)),
     ("pos1-frequency", Field),
-    ("pos1-soltype", Judged(solution_type)),
+    ("pos1-soltype", NoField(solution_type)),
     ("pos1-elmask", Field),
     ("pos1-snrmask_r", Field),
     ("pos1-snrmask_b", Field),
@@ -213,10 +216,10 @@ const STATES: [(&str, State); 128] = [
     ("pos1-snrmask_L5", Field),
     ("pos1-snrmask_L6", Field),
     ("pos1-dynamics", Field),
-    ("pos1-tidecorr", Judged(|s, r| r != Run::Single && s.whole("pos1-tidecorr") != 0)),
+    ("pos1-tidecorr", NoField(|s, r| r != Run::Single && s.whole("pos1-tidecorr") != 0)),
     ("pos1-ionoopt", Judged(|s, r| r == Run::Single && s.word("pos1-ionoopt") != "brdc")),
     ("pos1-tropopt", Judged(|s, r| r == Run::Single && ["off", "sbas"].contains(&s.word("pos1-tropopt")))),
-    ("pos1-sateph", Judged(|s, _| s.word("pos1-sateph") != "brdc")),
+    ("pos1-sateph", NoField(|s, _| s.word("pos1-sateph") != "brdc")),
     ("pos1-posopt1", NoEffect(PPP)),
     ("pos1-posopt2", NoEffect(ANTENNA)),
     ("pos1-posopt3", NoEffect(PPP)),
@@ -281,7 +284,7 @@ const STATES: [(&str, State); 128] = [
     ("stats-errphase", Field),
     ("stats-errphaseel", Field),
     ("stats-errphasebl", Field),
-    ("stats-errdoppler", Judged(doppler_error)),
+    ("stats-errdoppler", NoField(doppler_error)),
     ("stats-snrmax", Field),
     ("stats-errsnr", Field),
     ("stats-errrcv", Field),
@@ -299,31 +302,31 @@ const STATES: [(&str, State); 128] = [
     ("ant1-pos1", Judged(|s, r| bad_angle(s, r, "ant1-postype", "ant1-pos1", true))),
     ("ant1-pos2", Judged(|s, r| bad_angle(s, r, "ant1-postype", "ant1-pos2", false))),
     ("ant1-pos3", Field),
-    ("ant1-anttype", Judged(|s, r| relative_text(s, r, "ant1-anttype"))),
-    ("ant1-antdele", Judged(|s, r| relative_offset(s, r, "ant1-antdele"))),
-    ("ant1-antdeln", Judged(|s, r| relative_offset(s, r, "ant1-antdeln"))),
-    ("ant1-antdelu", Judged(|s, r| relative_offset(s, r, "ant1-antdelu"))),
+    ("ant1-anttype", NoField(|s, r| relative_text(s, r, "ant1-anttype"))),
+    ("ant1-antdele", NoField(|s, r| relative_offset(s, r, "ant1-antdele"))),
+    ("ant1-antdeln", NoField(|s, r| relative_offset(s, r, "ant1-antdeln"))),
+    ("ant1-antdelu", NoField(|s, r| relative_offset(s, r, "ant1-antdelu"))),
     ("ant2-postype", Judged(|s, r| r != Run::Single && !["llh", "xyz"].contains(&s.word("ant2-postype")))),
     ("ant2-pos1", Judged(|s, r| bad_angle(s, r, "ant2-postype", "ant2-pos1", true))),
     ("ant2-pos2", Judged(|s, r| bad_angle(s, r, "ant2-postype", "ant2-pos2", false))),
     ("ant2-pos3", Field),
-    ("ant2-anttype", Judged(|s, r| relative_text(s, r, "ant2-anttype"))),
-    ("ant2-antdele", Judged(|s, r| relative_offset(s, r, "ant2-antdele"))),
-    ("ant2-antdeln", Judged(|s, r| relative_offset(s, r, "ant2-antdeln"))),
-    ("ant2-antdelu", Judged(|s, r| relative_offset(s, r, "ant2-antdelu"))),
+    ("ant2-anttype", NoField(|s, r| relative_text(s, r, "ant2-anttype"))),
+    ("ant2-antdele", NoField(|s, r| relative_offset(s, r, "ant2-antdele"))),
+    ("ant2-antdeln", NoField(|s, r| relative_offset(s, r, "ant2-antdeln"))),
+    ("ant2-antdelu", NoField(|s, r| relative_offset(s, r, "ant2-antdelu"))),
     ("ant2-maxaveep", NoEffect(REAL_TIME)),
     ("ant2-initrst", NoEffect(REAL_TIME)),
     ("misc-timeinterp", Field),
     ("misc-sbasatsel", NoEffect(BEHIND)),
-    ("misc-rnxopt1", Judged(|s, _| !s.text("misc-rnxopt1").is_empty())),
-    ("misc-rnxopt2", Judged(|s, _| !s.text("misc-rnxopt2").is_empty())),
+    ("misc-rnxopt1", NoField(|s, _| !s.text("misc-rnxopt1").is_empty())),
+    ("misc-rnxopt2", NoField(|s, _| !s.text("misc-rnxopt2").is_empty())),
     ("misc-pppopt", NoEffect(PPP)),
     ("file-satantfile", NoEffect(PPP)),
     ("file-rcvantfile", NoEffect(ANTENNA)),
     ("file-staposfile", NoEffect(BEHIND)),
     ("file-geoidfile", NoEffect(BEHIND)),
     ("file-ionofile", NoEffect(BEHIND)),
-    ("file-dcbfile", Judged(|s, _| !s.text("file-dcbfile").is_empty())),
+    ("file-dcbfile", NoField(|s, _| !s.text("file-dcbfile").is_empty())),
     ("file-eopfile", NoEffect(PPP)),
     ("file-blqfile", NoEffect(PPP)),
     ("file-tempdir", NoEffect(NO_SOLUTION)),
@@ -339,7 +342,7 @@ impl OptionSet {
         STATES
             .iter()
             .filter(|(_, state)| match state {
-                Judged(rule) => rule(self, run),
+                Judged(rule) | NoField(rule) => rule(self, run),
                 Output(rule) => output && rule(self),
                 Field | NoEffect(_) => false,
             })
