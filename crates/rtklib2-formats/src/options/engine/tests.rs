@@ -394,6 +394,14 @@ fn defaults_of_the_file_ask_for_an_integer_search() {
     }
 }
 
+/// The defaults of the integer search stand in two places, the table of the keys and the
+/// options of the engine: they are equal.
+#[test]
+fn the_keys_and_the_engine_have_the_same_defaults_of_the_search() {
+    let (options, _) = OptionSet::default().rtk_options();
+    assert_eq!(options.ambiguity, RtkOptions::default().ambiguity);
+}
+
 /// Each key with a field has a value of its own here, so a field that takes the value of
 /// another key differs.
 #[test]
@@ -577,11 +585,7 @@ fn values_without_a_field_keep_the_default_of_the_engine() {
     assert_eq!(options.mode, RtkMode::Kinematic);
     assert_eq!(options.max_outage, default.max_outage);
     assert_eq!(options.iterations, default.iterations);
-    let mut ambiguity = default.ambiguity;
-    // the defaults of a file, not of the engine
-    ambiguity.mode = AmbiguityMode::FixAndHold;
-    ambiguity.glonass = GlonassAmbiguity::FixAndHold;
-    assert_eq!(options.ambiguity, ambiguity);
+    assert_eq!(options.ambiguity, default.ambiguity);
     let off = set_of(&[("pos2-dopthres", "-1"), ("pos2-baselen", "-1")])
         .rtk_options()
         .0;

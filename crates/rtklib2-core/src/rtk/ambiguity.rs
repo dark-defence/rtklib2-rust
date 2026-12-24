@@ -185,8 +185,7 @@ pub struct AmbiguityAttempt {
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum AmbiguityMode {
-    /// No search: the solution stays float. This is the default.
-    #[default]
+    /// No search: the solution stays float.
     Off,
     /// A search in every epoch, on the float ambiguities that the filter carries from epoch
     /// to epoch.
@@ -220,6 +219,11 @@ pub enum AmbiguityMode {
     /// With [`RtkIonosphere::IonoFree`](super::RtkIonosphere::IonoFree) no search and so no
     /// hold runs (known difference KD-RK17 of the module documentation of
     /// `rtklib2_core::rtk`).
+    ///
+    /// This is the default, as in RTKLIB-EX: the epochs whose integers pass the ratio test
+    /// are `Fix`, so code that takes only `Float` solutions must take `Fix` ones too.
+    /// [`AmbiguityMode::Off`] keeps every solution float.
+    #[default]
     FixAndHold,
 }
 
@@ -229,13 +233,12 @@ pub enum AmbiguityMode {
 pub enum GlonassAmbiguity {
     /// GLONASS satellites stay float.
     Off,
-    /// GLONASS satellites are searched. This is the default.
+    /// GLONASS satellites are searched.
     ///
     /// No bias between the GLONASS channels is estimated, as RTKLIB-EX. This is right only
     /// when the rover and the base receiver have the same bias, as two receivers of one
     /// type mostly have; for receivers of different types see
     /// [`GlonassAmbiguity::AutoCalibration`] and [`GlonassAmbiguity::FixAndHold`].
-    #[default]
     On,
     /// Auto calibration: GLONASS satellites are searched, and the filter estimates one bias
     /// between the GLONASS channels for each of the first two frequencies (m for each step of
@@ -268,19 +271,24 @@ pub enum GlonassAmbiguity {
     /// ([`FrequencyStatus::channel_bias`](super::FrequencyStatus::channel_bias)), and the
     /// residuals of phase and code use it. SBAS satellites are treated in the same way,
     /// against GPS.
+    ///
+    /// This is the default, as in RTKLIB-EX without a key `pos2-gloarmode` in an option file.
+    #[default]
     FixAndHold,
 }
 
-/// The options of the integer ambiguity resolution. The defaults are those of `rnx2rtkp`,
-/// except that [`AmbiguityOptions::mode`] is off.
+/// The options of the integer ambiguity resolution. The defaults are those of RTKLIB-EX:
+/// the search runs and the integers are held ([`AmbiguityMode::FixAndHold`]), GLONASS with
+/// [`GlonassAmbiguity::FixAndHold`]. The program `rnx2rtkp` without an option file takes
+/// [`GlonassAmbiguity::On`].
 ///
 /// Each field names its RTKLIB-EX option key and its default.
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq)]
 pub struct AmbiguityOptions {
-    /// The search mode. RTKLIB-EX option `pos2-armode`, default off here.
+    /// The search mode. RTKLIB-EX option `pos2-armode`, default fix-and-hold.
     pub mode: AmbiguityMode,
-    /// GLONASS. RTKLIB-EX option `pos2-gloarmode`, default on.
+    /// GLONASS. RTKLIB-EX option `pos2-gloarmode`, default fix-and-hold.
     pub glonass: GlonassAmbiguity,
     /// Whether BeiDou satellites are searched. RTKLIB-EX option `pos2-bdsarmode`, default
     /// off: BeiDou satellites stay float until this is switched on.
@@ -352,8 +360,8 @@ pub struct AmbiguityOptions {
 impl Default for AmbiguityOptions {
     fn default() -> AmbiguityOptions {
         AmbiguityOptions {
-            mode: AmbiguityMode::Off,
-            glonass: GlonassAmbiguity::On,
+            mode: AmbiguityMode::FixAndHold,
+            glonass: GlonassAmbiguity::FixAndHold,
             beidou: false,
             filter_new_satellites: true,
             ratio_threshold: DEFAULT_RATIO_THRESHOLD,

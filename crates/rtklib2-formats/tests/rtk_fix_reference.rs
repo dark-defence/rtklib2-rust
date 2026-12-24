@@ -14,24 +14,24 @@ mod common;
 mod rtk_harness;
 
 use common::{
-    DEVIATION_BOUND, FixTraceEpoch, Largest, POSITION_BOUND, PosLine, RTK_DYNAMICS_RUN,
-    RTK_FIX_RUNS, RTK_RATIO_BOUND, STAT_CHANNEL_BIAS_BOUND, STAT_VARIANCE_BOUND, assert_pos_values,
-    conf_entries, conf_value, parse_fix_trace_extract, parse_pos_lines, parse_stat, print_largest,
-    read_original_run_file, read_rtk_run_file, satellite_of_c_number, soundness_counts,
-    vector_errors,
+    DEVIATION_BOUND, FixTraceEpoch, Largest, POSITION_BOUND, PosLine, RTK_DEFAULT_RUN,
+    RTK_DYNAMICS_RUN, RTK_FIX_RUNS, RTK_RATIO_BOUND, STAT_CHANNEL_BIAS_BOUND, STAT_VARIANCE_BOUND,
+    assert_pos_values, conf_entries, conf_value, parse_fix_trace_extract, parse_pos_lines,
+    parse_stat, print_largest, read_original_run_file, read_rtk_run_file, satellite_of_c_number,
+    soundness_counts, vector_errors,
 };
 mod status_text;
 use status_text::expected_status;
 
 use rtk_harness::{
-    FieldLargest, WHOLE_C_TEXT_RULE, ambiguity_options, assert_status_views, check_whole_c_text,
-    pair_options, pos_solution_lines, read_rtk_run, run_engine,
+    FieldLargest, RtkRun, WHOLE_C_TEXT_RULE, ambiguity_options, assert_status_views,
+    check_whole_c_text, pair_options, pos_solution_lines, read_rtk_run, run_engine,
 };
 use rtklib2_core::Error;
 use rtklib2_core::coord::EcefPosition;
 use rtklib2_core::rtk::{
     AmbiguityAttempt, AmbiguityMode, AmbiguityOptions, AmbiguityOutcome, AmbiguityUse,
-    GlonassAmbiguity, Rtk, RtkEvent, RtkIonosphere, RtkMode,
+    GlonassAmbiguity, Rtk, RtkEvent, RtkIonosphere, RtkMode, RtkOptions,
 };
 use rtklib2_core::sat::System;
 use rtklib2_core::spp::{Solution, SolutionStatus};
@@ -40,8 +40,20 @@ use rtklib2_core::spp::{Solution, SolutionStatus};
 /// position and deviations within their bounds, and the whole text where rule RT holds.
 fn check_run(name: &str, lines_wanted: usize, fixed_wanted: usize) {
     let run = read_rtk_run(name);
+    let options = pair_options(&run);
+    check_lines(name, &run, options, lines_wanted, fixed_wanted);
+}
+
+/// [`check_run`] for the engine with `options`.
+fn check_lines(
+    name: &str,
+    run: &RtkRun,
+    options: RtkOptions,
+    lines_wanted: usize,
+    fixed_wanted: usize,
+) {
     let lines = parse_pos_lines(&read_rtk_run_file(name, ".pos"));
-    let outcome = run_engine(&run, pair_options(&run));
+    let outcome = run_engine(run, options);
     let solutions: Vec<&Solution> = outcome
         .results
         .iter()
@@ -329,6 +341,28 @@ fn multi_ar_slip_has_the_channel_biases_of_the_c_program() {
 fn multi_ar_kin_agrees_with_the_stored_c_run() {
     check_stored_run("multi_ar_kin", 120, 118, [132, 0, 29, 0, 0, 13]);
     check_holds("multi_ar_kin", (99, 0));
+}
+
+/// The default options give the lines of the run `gps_ar_default`, whose option file holds
+/// the values that the C program takes without one. Only the base position and the data come
+/// from the run.
+#[test]
+fn the_default_options_give_the_lines_of_the_stored_c_run() {
+    let run = read_rtk_run(RTK_DEFAULT_RUN);
+    check_lines(RTK_DEFAULT_RUN, &run, RtkOptions::default(), 120, 116);
+}
+
+/// The default options of the integer search are those of the option file of the run
+/// `gps_ar_default`, but for GLONASS: the file switches it off, the pair has GPS only.
+#[test]
+fn the_default_search_differs_from_the_option_file_in_glonass_only() {
+    let defaults = AmbiguityOptions::default();
+    assert_eq!(defaults.mode, AmbiguityMode::FixAndHold);
+    assert_eq!(defaults.glonass, GlonassAmbiguity::FixAndHold);
+    let mut file = file_options(RTK_DEFAULT_RUN);
+    assert_eq!(file.glonass, GlonassAmbiguity::Off);
+    file.glonass = defaults.glonass;
+    assert_eq!(file, defaults);
 }
 
 /// The options of the integer search of the stored option file of the run `name`.

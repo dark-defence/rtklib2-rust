@@ -13,15 +13,20 @@
 //! [`RtkOptions::output_single`] it can be a single point solution when the relative step
 //! ends early or its iteration fails.
 //!
-//! With [`RtkOptions::ambiguity`] on (off by default) a float epoch is followed by a search
-//! for the integers of the double-differenced phase biases, in each epoch on its own: a
-//! search that passes the ratio test gives a `Fix` solution. The search can leave one
+//! With [`RtkOptions::ambiguity`] on, as it is by default, a float epoch is followed by a
+//! search for the integers of the double-differenced phase biases, in each epoch on its own:
+//! a search that passes the ratio test gives a `Fix` solution. The search can leave one
 //! satellite out in turn and can be repeated without new satellites. BeiDou satellites are
 //! searched only when [`AmbiguityOptions::beidou`] is on, as in RTKLIB-EX it is off by
 //! default. With [`AmbiguityMode::Instantaneous`] the phase biases start new in each epoch,
 //! and with [`RtkMode::StaticStart`] the rover is static until enough epochs are fixed.
 //! With [`AmbiguityMode::FixAndHold`] the integers of the fixed epochs are held for the later
 //! epochs. A fixed solution is not proof that the integers are right.
+//!
+//! The default is [`AmbiguityMode::FixAndHold`] with [`GlonassAmbiguity::FixAndHold`], as in
+//! RTKLIB-EX. So the status of a solution is `Fix` in the fixed epochs, and code that takes
+//! only `Float` solutions must take `Fix` ones too. To switch the search off, set
+//! `options.ambiguity.mode` to [`AmbiguityMode::Off`].
 //!
 //! This module holds the engine [`Rtk`] and the types that the engine and its callers
 //! share: [`RtkOptions`], [`RtkEvent`] (the messages of the engine), the status views
@@ -57,7 +62,7 @@
 //! use rtklib2_core::coord::EcefPosition;
 //! use rtklib2_core::ephemeris::{Ephemeris, GroupDelay, Navigation};
 //! use rtklib2_core::obs::{ObsEpoch, SatObs, SignalObs};
-//! use rtklib2_core::rtk::{DoubleDifferencePass, ResidualKind, Rtk, RtkOptions};
+//! use rtklib2_core::rtk::{AmbiguityMode, DoubleDifferencePass, ResidualKind, Rtk, RtkOptions};
 //! use rtklib2_core::sat::{Satellite, System};
 //! use rtklib2_core::signal::Code;
 //! use rtklib2_core::spp::{SolutionStatus, Spp, SppOptions};
@@ -105,6 +110,7 @@
 //!
 //! let mut options = RtkOptions::default();
 //! options.frequencies = 1; // One L1 signal; keep default masks and residual limits.
+//! options.ambiguity.mode = AmbiguityMode::Off; // No integer search: a float solution.
 //! assert!(!options.output_single);
 //! let mut rtk = Rtk::new(options)?;
 //! let base_position = EcefPosition::from_raw([6_378_137.0, 0.0, 0.0]);
@@ -383,7 +389,7 @@ const DEFAULT_ACCELERATION_NOISE_VERTICAL: f64 = 1e-2;
 const DEFAULT_POSITION_VARIANCE_LIMIT: f64 = 0.25;
 
 /// The RTK engine: one rover and one base station. The solution is float,
-/// or fixed when [`RtkOptions::ambiguity`] is on and the integer search passes.
+/// or fixed when [`RtkOptions::ambiguity`] is on (the default) and the integer search passes.
 ///
 /// Make it with [`Rtk::new`] and call [`Rtk::solve`] once for each rover epoch, in time
 /// order or from the last epoch to the first. The engine keeps the filter states, the
@@ -871,7 +877,7 @@ pub enum ResidualKind {
     BaselineLength,
 }
 
-/// The options of the RTK engine. The defaults are the RTKLIB-EX defaults of `rnx2rtkp`.
+/// The options of the RTK engine. The defaults are the RTKLIB-EX defaults.
 ///
 /// Each field names its RTKLIB-EX option key and its default.
 #[non_exhaustive]
@@ -1084,7 +1090,8 @@ pub struct RtkOptions {
     /// term only below it, and the integer search runs only up to it (the mean of the three
     /// variances). RTKLIB-EX option `pos2-arthres1`, default 0.25.
     pub position_variance_limit: f64,
-    /// The integer ambiguity resolution. Default: off.
+    /// The integer ambiguity resolution. By default the integers are searched and held
+    /// ([`AmbiguityMode::FixAndHold`]); [`AmbiguityMode::Off`] keeps the solutions float.
     pub ambiguity: AmbiguityOptions,
 }
 
