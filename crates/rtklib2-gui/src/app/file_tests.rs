@@ -365,9 +365,10 @@ fn row_names(app: &App) -> Vec<String> {
         .map(|row| match row {
             Row::Open(open) => open.name().to_owned(),
             Row::Kml(open) => open.name().to_owned(),
-            Row::Waiting { name, .. } | Row::Reading { name, .. } | Row::Failed { name, .. } => {
-                name.to_owned()
-            }
+            Row::Waiting { name, .. }
+            | Row::Reading { name, .. }
+            | Row::Failed { name, .. }
+            | Row::Recording { name, .. } => name.to_owned(),
         })
         .collect()
 }

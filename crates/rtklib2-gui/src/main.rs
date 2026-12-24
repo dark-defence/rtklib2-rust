@@ -27,7 +27,6 @@ mod receivers;
 mod recorder;
 #[cfg_attr(not(test), expect(dead_code, reason = "no view opens a recording"))]
 mod recording_clock;
-#[cfg_attr(not(test), expect(dead_code, reason = "no view makes RINEX files"))]
 mod rinex;
 mod satellites;
 mod series;

@@ -49,6 +49,8 @@ pub(crate) struct ConnectionView {
     pub(crate) recorded_bytes: u64,
     /// The name of the receiver.
     pub(crate) name: String,
+    /// `Some`: RINEX files are being made, and why no other ones can be.
+    pub(crate) busy: Option<&'static str>,
 }
 
 /// The index of the port that is pre-selected: the first path that contains

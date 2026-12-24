@@ -129,7 +129,8 @@ pub(crate) fn show(ui: &mut egui::Ui, input: LeftPanel<'_>) -> Asked {
                 )
                 .on_hover_text(format!("Used when a recording starts. {OUTPUTS_STAY_TEXT}"));
                 ui.separator();
-                let layer = layers.show_files(ui, files, receivers.iter().any(is_listed));
+                let listed = receivers.iter().any(is_listed);
+                let layer = layers.show_files(ui, files, listed, view.busy);
                 Asked {
                     connection: action,
                     entry,

@@ -18,10 +18,6 @@ pub(crate) mod map;
 pub(crate) mod messages;
 pub(crate) mod plots;
 pub(crate) mod receivers;
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "no view opens the window of RINEX files")
-)]
 pub(crate) mod rinex;
 pub(crate) mod rtklib2;
 

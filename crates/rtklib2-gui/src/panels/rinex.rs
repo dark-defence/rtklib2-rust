@@ -267,6 +267,17 @@ fn middle_cut(ui: &egui::Ui, name: &str, width: f32) -> Option<String> {
     Some(cut(low))
 }
 
+/// The button that opens this window at a recording; true when it was clicked. With
+/// `busy` it is grey and says why on hover.
+pub(crate) fn make_rinex_button(ui: &mut egui::Ui, busy: Option<&'static str>) -> bool {
+    let button = ui.add_enabled(busy.is_none(), egui::Button::new(text::BUTTON));
+    match busy {
+        Some(why) => button.on_disabled_hover_text(why),
+        None => button,
+    }
+    .clicked()
+}
+
 /// A file name in one line of at most `width` points; a cut one shows whole on hover.
 fn name_label(ui: &mut egui::Ui, name: &str, width: f32) {
     match middle_cut(ui, name, width) {

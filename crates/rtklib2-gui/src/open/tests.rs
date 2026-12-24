@@ -110,6 +110,7 @@ fn rows(files: &Files) -> Vec<(&'static str, String, String)> {
                 open.file().places.len().to_string(),
             ),
             Row::Failed { name, text, .. } => ("failed", name.to_owned(), text.to_owned()),
+            Row::Recording { name, bytes, .. } => ("recording", name.to_owned(), bytes.to_string()),
             Row::Kml(open) => {
                 let prepared = open.prepared();
                 let coordinates = prepared.coordinates.to_string();
