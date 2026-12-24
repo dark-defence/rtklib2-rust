@@ -278,7 +278,7 @@ stays, and the next epoch starts from no position. A stopped session stays stopp
 
 `rtklib2::options` reads and writes the option files (`.conf`) of RTKLIB. The set keeps
 all 128 keys under their RTKLIB names, also the keys that this library does not use. The
-set does not yet go into the engines by itself: read the values that you need with `get`.
+set does not go into the engines by itself: read the values that you need with `get`.
 
 ```rust
 use rtklib2::options::read_options_file;
