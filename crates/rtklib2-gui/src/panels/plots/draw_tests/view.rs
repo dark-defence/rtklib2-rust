@@ -111,7 +111,7 @@ fn right_after_the_reference_file_is_removed_the_texts_still_name_it() {
     let line = "pos_form_geoid.pos: heights above the geoid";
     assert!(last.text.contains(sentence), "{}", last.text);
     assert!(last.text.contains(line), "{}", last.text);
-    // The work for the file that is left starts in this frame and has no result yet.
+    // The work for the file that is left starts in this frame and is not done in it.
     let next = frame(&ctx, &mut view, &all[1..], true, SCREEN, Vec::new());
     assert!(view.position.computing());
     assert!(next.text.contains(sentence), "{}", next.text);
