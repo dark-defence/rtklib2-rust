@@ -4,9 +4,15 @@
 
 use eframe::egui::{Pos2, Rect, Vec2, pos2, vec2};
 
+use crate::position::{BASE_TEXT, PositionState, RECEIVER_NAME};
+
 /// Small things whose middles are nearer than this to the first one of a group join it
 /// (points, start value, `untested`).
 const GROUP_POINTS: f32 = 24.0;
+
+/// The two positions of a receiver get their own names when their marks are farther
+/// apart than this (points, start value, `untested`).
+const APART_POINTS: f32 = 40.0;
 
 /// The most lines of names beside a ring; with more things, the last line counts the
 /// rest.
@@ -108,4 +114,32 @@ pub(crate) fn place(view: Rect, taken: &[Rect], wishes: &[Wish]) -> Vec<Option<P
         placed
     };
     wishes.iter().map(free).collect()
+}
+
+/// The newest point of a position of the receiver on the screen.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Newest<'a> {
+    /// Its place.
+    pub(crate) at: Pos2,
+    /// Its own name.
+    pub(crate) name: &'a str,
+    /// Its state.
+    pub(crate) state: PositionState,
+}
+
+/// The names at the newest points of a receiver, each with its place. Two points that are
+/// near share the name of the receiver, unless the first one is held as a base.
+pub(crate) fn receiver_names(
+    raw: Option<Newest<'_>>,
+    processed: Option<Newest<'_>>,
+) -> Vec<(Pos2, String)> {
+    let own = |one: Newest<'_>| (one.at, one.state.after_name(one.name));
+    match (raw, processed) {
+        (Some(raw), Some(processed))
+            if !raw.name.ends_with(BASE_TEXT) && raw.at.distance(processed.at) <= APART_POINTS =>
+        {
+            vec![(raw.at, raw.state.after_name(RECEIVER_NAME))]
+        }
+        (raw, processed) => [raw, processed].into_iter().flatten().map(own).collect(),
+    }
 }

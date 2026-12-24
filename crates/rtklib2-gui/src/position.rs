@@ -13,6 +13,10 @@ const MINUTES_FROM: Duration = Duration::from_secs(120);
 /// The seconds of a minute.
 const SECONDS_PER_MINUTE: u64 = 60;
 
+/// The name of the receiver: at the head of its rows, and on the map for its two
+/// positions together.
+pub(crate) const RECEIVER_NAME: &str = "Receiver";
+
 /// What the word of a position that the receiver holds as a base says.
 pub(crate) const BASE_TEXT: &str = "base point";
 
