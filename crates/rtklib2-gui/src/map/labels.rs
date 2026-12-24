@@ -314,7 +314,7 @@ mod tests {
     }
 
     #[test]
-    fn l6_an_id_stands_right_left_above_or_below_its_mark() {
+    fn an_id_stands_right_left_above_or_below_its_mark() {
         let at = pos2(270.0, 190.0);
         let size = vec2(30.0, 12.0);
         let square = |x: f32, y: f32| Rect::from_center_size(pos2(x, y), size);

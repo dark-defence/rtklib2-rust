@@ -159,7 +159,7 @@ fn names_stay_with_the_numbers_while_a_swap_or_a_removal_is_computed() {
 }
 
 #[test]
-fn v1_the_satellites_age_and_ratio_of_the_files() {
+fn the_satellites_age_and_ratio_of_the_files() {
     let files = opened(&["pos_form_geoid", "rtk_gps_ar_cont"]);
     let all = plotted(&files);
     let ctx = egui::Context::default();
@@ -195,7 +195,7 @@ fn a_column_that_no_file_has_is_said_to_be_missing() {
 }
 
 #[test]
-fn d1_each_tab_draws_in_both_themes_and_both_windows() {
+fn each_tab_draws_in_both_themes_and_both_windows() {
     let small = egui::vec2(800.0, 500.0);
     for count in [0, 1, 2, 3] {
         let files = opened(&["rtk_gps_age", "rtk_gps_ar_cont", "rtk_gps_mask"][..count]);
@@ -244,7 +244,7 @@ fn d1_each_tab_draws_in_both_themes_and_both_windows() {
 }
 
 #[test]
-fn e8_the_mean_of_each_file_is_a_choice_of_this_tab() {
+fn the_mean_of_each_file_is_a_choice_of_this_tab() {
     let files = opened(&["pos_form_enu_nobase", "pos_form_llh"]);
     let all = plotted(&files);
     let ctx = egui::Context::default();
@@ -292,7 +292,7 @@ fn e8_the_mean_of_each_file_is_a_choice_of_this_tab() {
 }
 
 #[test]
-fn e8_back_at_none_the_numbers_are_those_of_before() {
+fn back_at_none_the_numbers_are_those_of_before() {
     let files = opened(&["rtk_gps_age", "rtk_gps_ar_cont"]);
     let all = plotted(&files);
     let ctx = egui::Context::default();

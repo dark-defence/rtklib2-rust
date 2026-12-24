@@ -458,7 +458,7 @@ mod tests {
     }
 
     #[test]
-    fn e3_ten_hertz_against_one_takes_the_nearest_epoch_once() {
+    fn ten_hertz_against_one_takes_the_nearest_epoch_once() {
         let a = tenths(31);
         assert_eq!(
             pairs(&a, &[0.04, 1.04, 2.04], 0.5),
@@ -477,7 +477,7 @@ mod tests {
     }
 
     #[test]
-    fn e3_the_earlier_epoch_wins_at_one_distance() {
+    fn the_earlier_epoch_wins_at_one_distance() {
         assert_eq!(pairs(&[0.0, 1.0], &[0.5], 0.5), [(0, 0)]);
         assert_eq!(pairs(&[0.5], &[0.0, 1.0], 0.5), [(0, 0)]);
         // One point has no usual step: 0.5 s holds.
@@ -488,7 +488,7 @@ mod tests {
     // The fast file has no epoch at 5.0 s: its next one is 0.1 s away, more than half of
     // its step of 0.1 s.
     #[test]
-    fn e3_a_missing_epoch_gives_no_pair_from_its_neighbor() {
+    fn a_missing_epoch_gives_no_pair_from_its_neighbor() {
         let mut a = tenths(81);
         a.remove(50);
         let b: Vec<f64> = (0..8).map(f64::from).collect();
@@ -498,7 +498,7 @@ mod tests {
     }
 
     #[test]
-    fn e3_equal_times_pair_only_when_equal_and_once() {
+    fn equal_times_pair_only_when_equal_and_once() {
         let times = [1.0, 1.0, 1.0, 1.0];
         assert_eq!(pairs(&times, &times, 0.5), [(0, 0)]);
         // One point: 0.5 s holds. Two files with a usual step of 0: equal times only.
@@ -510,7 +510,7 @@ mod tests {
     // A day at 10 Hz against a day at 1 Hz, times made directly. Each time is asked for
     // at most 3 times, so the walk is one pass.
     #[test]
-    fn e7_a_day_at_ten_hertz_is_walked_once() {
+    fn a_day_at_ten_hertz_is_walked_once() {
         let fast: Vec<f64> = (0..864_000).map(|i| f64::from(i) / 10.0).collect();
         let slow: Vec<f64> = (0..86_400).map(f64::from).collect();
         for (a, b) in [(&fast, &slow), (&slow, &fast)] {

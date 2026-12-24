@@ -86,7 +86,7 @@ fn rims(frame: &Frame) -> usize {
 }
 
 #[test]
-fn k1_the_line_values_and_marks_stand_at_the_epochs_of_one_moment() {
+fn the_line_values_and_marks_stand_at_the_epochs_of_one_moment() {
     let files = two_starts();
     let all = plotted(&files);
     let ctx = egui::Context::default();
@@ -123,7 +123,7 @@ fn k1_the_line_values_and_marks_stand_at_the_epochs_of_one_moment() {
 }
 
 #[test]
-fn k1_between_epochs_and_in_a_gap_the_moment_is_an_epoch() {
+fn between_epochs_and_in_a_gap_the_moment_is_an_epoch() {
     let epochs = [(0, 1), (30, 1), (60, 2), (660, 5), (690, 5)];
     let files = file_at("gap", &epochs);
     let all = plotted(&files);
@@ -143,7 +143,7 @@ fn k1_between_epochs_and_in_a_gap_the_moment_is_an_epoch() {
 }
 
 #[test]
-fn k2_the_moment_stays_and_the_values_go_with_their_file() {
+fn the_moment_stays_and_the_values_go_with_their_file() {
     let files = two_starts();
     let all = plotted(&files);
     let ctx = egui::Context::default();

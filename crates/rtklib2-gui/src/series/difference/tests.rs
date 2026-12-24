@@ -117,7 +117,7 @@ const ROWS: [Row; 7] = [
 ];
 
 #[test]
-fn e1_the_numbers_of_each_pair_of_files_and_e4() {
+fn the_numbers_of_each_pair_of_files_and_e4() {
     for (first, second, pairs, [mean, std, rms], h95) in ROWS {
         let got = of(first, second).expect("a common place");
         assert_eq!(got.times.len(), pairs, "{first}");
@@ -132,7 +132,7 @@ fn e1_the_numbers_of_each_pair_of_files_and_e4() {
 }
 
 #[test]
-fn e1_the_first_and_the_last_pair() {
+fn the_first_and_the_last_pair() {
     let got = of("spp_multi_str1", "rtk_multi_ar_cont").expect("a common place");
     assert!(near(pair(&got, 0), [0.200994, -0.518739, -1.708500]));
     assert!(near(pair(&got, 119), [0.733857, -0.638466, -1.457200]));
@@ -142,7 +142,7 @@ fn e1_the_first_and_the_last_pair() {
 }
 
 #[test]
-fn e2_swapped_files_give_the_same_pairs_and_the_other_sign() {
+fn swapped_files_give_the_same_pairs_and_the_other_sign() {
     let one = of("spp_multi_str1", "rtk_multi_ar_cont").expect("a common place");
     let other = of("rtk_multi_ar_cont", "spp_multi_str1").expect("a common place");
     assert_eq!(one.times, other.times);
@@ -154,7 +154,7 @@ fn e2_swapped_files_give_the_same_pairs_and_the_other_sign() {
 }
 
 #[test]
-fn e5_files_of_two_days_have_no_moment_in_common() {
+fn files_of_two_days_have_no_moment_in_common() {
     let got = of("spp_multi_str1", "rtk_gps_age").expect("a common place");
     assert!(got.times.is_empty() && got.summary.is_none());
     let [[first, last], [other, _]] = got.spans;
@@ -163,7 +163,7 @@ fn e5_files_of_two_days_have_no_moment_in_common() {
 
 // The geoid file differs from the other one in its heights only, by about 36 m.
 #[test]
-fn e6_a_height_above_the_geoid_gives_no_up_against_another_height() {
+fn a_height_above_the_geoid_gives_no_up_against_another_height() {
     let got = of("pos_form_geoid", "pos_form_llh").expect("a common place");
     assert_eq!((got.times.len(), got.no_up), (10, Some(NoUp::File)));
     let summary = got.summary.expect("pairs");
@@ -175,7 +175,7 @@ fn e6_a_height_above_the_geoid_gives_no_up_against_another_height() {
 }
 
 #[test]
-fn e6_vectors_from_a_base_station_have_a_difference_among_themselves_only() {
+fn vectors_from_a_base_station_have_a_difference_among_themselves_only() {
     let got = of("pos_form_enu_nobase", "pos_form_enu_nobase").expect("vectors");
     assert!(got.vectors && got.times.len() == 5);
     assert!(got.values.iter().flatten().all(|&v| v == 0.0));

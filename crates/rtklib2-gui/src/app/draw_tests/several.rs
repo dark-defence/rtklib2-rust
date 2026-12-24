@@ -68,7 +68,7 @@ fn says(app: &mut App, wanted: &str) -> bool {
 }
 
 #[test]
-fn n1_add_gives_the_next_number_up_to_eight() {
+fn add_gives_the_next_number_up_to_eight() {
     let mut app = with_receivers(1);
     for number in 2..=RECEIVERS_MAX {
         press(&mut app, "Add");
@@ -80,7 +80,7 @@ fn n1_add_gives_the_next_number_up_to_eight() {
 }
 
 #[test]
-fn n2_a_name_is_cleaned_and_stays_unique() {
+fn a_name_is_cleaned_and_stays_unique() {
     let mut app = with_receivers(2);
     let [first, second] = [ids(&app)[0], ids(&app)[1]];
     let cases = [
@@ -99,7 +99,7 @@ fn n2_a_name_is_cleaned_and_stays_unique() {
 }
 
 #[test]
-fn n2_the_menu_renames_in_place_and_escape_leaves_the_name() {
+fn the_menu_renames_in_place_and_escape_leaves_the_name() {
     let pressed = |key, modifiers| egui::Event::Key {
         key,
         physical_key: None,
@@ -124,7 +124,7 @@ fn n2_the_menu_renames_in_place_and_escape_leaves_the_name() {
 }
 
 #[test]
-fn n3_another_port_keeps_the_entry_and_starts_new_tracks() {
+fn another_port_keeps_the_entry_and_starts_new_tracks() {
     let mut app = window_with_two_tracks();
     let id = ids(&app)[0];
     app.receivers.rename(id, "Rover");
@@ -156,7 +156,7 @@ fn n3_another_port_keeps_the_entry_and_starts_new_tracks() {
 }
 
 #[test]
-fn n4_a_port_of_another_receiver_is_refused_before_a_thread() {
+fn a_port_of_another_receiver_is_refused_before_a_thread() {
     let mut app = with_receivers(2);
     let [first, second] = [ids(&app)[0], ids(&app)[1]];
     app.receivers.rename(first, "Rover");
@@ -178,7 +178,7 @@ fn n4_a_port_of_another_receiver_is_refused_before_a_thread() {
 }
 
 #[test]
-fn n4_the_paths_of_one_port_are_one() {
+fn the_paths_of_one_port_are_one() {
     let one = PortSystem::MacOs;
     assert!(one.same_port("/dev/tty.usb1", "/dev/cu.usb1"));
     assert!(!one.same_port("/dev/tty.usb1", "/dev/cu.usb2"));
@@ -189,7 +189,7 @@ fn n4_the_paths_of_one_port_are_one() {
 
 #[cfg(unix)]
 #[test]
-fn n4_a_link_and_its_device_are_one_port_on_linux() {
+fn a_link_and_its_device_are_one_port_on_linux() {
     let name = format!("rtklib2-gui-n4-{}", std::process::id());
     let folder = std::env::temp_dir().join(name);
     std::fs::create_dir_all(&folder).expect("a folder");
@@ -203,7 +203,7 @@ fn n4_a_link_and_its_device_are_one_port_on_linux() {
 }
 
 #[test]
-fn n5_a_port_is_free_again_after_the_end_of_its_connection() {
+fn a_port_is_free_again_after_the_end_of_its_connection() {
     let mut app = with_receivers(2);
     let (commands, events) = connect(&mut app, MADE_UP_PORT);
     let user = |app: &App| {
@@ -247,7 +247,7 @@ fn answer_reads((commands, events): &Ends) -> usize {
 }
 
 #[test]
-fn n8_an_answer_goes_to_the_receiver_that_asked() {
+fn an_answer_goes_to_the_receiver_that_asked() {
     let mut app = with_receivers(2);
     let [first, second] = [ids(&app)[0], ids(&app)[1]];
     app.receivers.select(second);
@@ -269,7 +269,7 @@ fn n8_an_answer_goes_to_the_receiver_that_asked() {
 }
 
 #[test]
-fn n9_the_dialog_names_its_receiver_and_ok_goes_to_it() {
+fn the_dialog_names_its_receiver_and_ok_goes_to_it() {
     let mut app = with_receivers(2);
     let second = ids(&app)[1];
     let first_ends = connect(&mut app, "/dev/a");
@@ -290,7 +290,7 @@ fn n9_the_dialog_names_its_receiver_and_ok_goes_to_it() {
 }
 
 #[test]
-fn n10_remove_takes_the_receiver_of_its_menu() {
+fn remove_takes_the_receiver_of_its_menu() {
     let mut app = with_receivers(3);
     let [first, second, third] = [ids(&app)[0], ids(&app)[1], ids(&app)[2]];
     app.receivers.select(second);
@@ -318,7 +318,7 @@ fn n10_remove_takes_the_receiver_of_its_menu() {
 }
 
 #[test]
-fn n10_the_neighbour_of_a_removed_receiver_is_selected_and_its_points_go() {
+fn the_neighbour_of_a_removed_receiver_is_selected_and_its_points_go() {
     let mut app = window_with_two_tracks();
     let first = ids(&app)[0];
     app.receivers.add_selected();
@@ -359,7 +359,7 @@ fn map_order(app: &mut App) -> Vec<String> {
 }
 
 #[test]
-fn n11_the_order_of_the_list_is_the_order_on_the_map() {
+fn the_order_of_the_list_is_the_order_on_the_map() {
     let mut app = window_with_two_tracks();
     let second = app.receivers.add_selected();
     app.entry_mut().spp_switch.set(true, false);
@@ -381,7 +381,7 @@ fn n11_the_order_of_the_list_is_the_order_on_the_map() {
 const PANEL: f32 = 237.0;
 
 #[test]
-fn n12_every_count_of_receivers_draws_in_every_view_theme_and_size() {
+fn every_count_of_receivers_draws_in_every_view_theme_and_size() {
     for count in [1, 2, 4, RECEIVERS_MAX] {
         for theme in [egui::Theme::Light, egui::Theme::Dark] {
             let mut app = with_receivers(count);
@@ -415,7 +415,7 @@ fn n12_every_count_of_receivers_draws_in_every_view_theme_and_size() {
 }
 
 #[test]
-fn n12_views_of_two_receivers_keep_their_own_scroll() {
+fn views_of_two_receivers_keep_their_own_scroll() {
     let mut app = with_receivers(2);
     let [first, second] = [ids(&app)[0], ids(&app)[1]];
     app.view = View::Configuration;
@@ -449,7 +449,7 @@ fn n12_views_of_two_receivers_keep_their_own_scroll() {
 }
 
 #[test]
-fn n13_one_receiver_is_not_named_at_the_views_and_the_status() {
+fn one_receiver_is_not_named_at_the_views_and_the_status() {
     let mut app = with_receivers(1);
     let ends = connect(&mut app, MADE_UP_PORT);
     for view in [View::Receiver, View::Signals, View::Configuration] {
@@ -464,7 +464,7 @@ fn n13_one_receiver_is_not_named_at_the_views_and_the_status() {
 }
 
 #[test]
-fn n13_two_receivers_are_named_at_the_views_and_the_status() {
+fn two_receivers_are_named_at_the_views_and_the_status() {
     let mut app = with_receivers(2);
     let ends = connect(&mut app, MADE_UP_PORT);
     app.view = View::Signals;
@@ -479,7 +479,7 @@ fn n13_two_receivers_are_named_at_the_views_and_the_status() {
 // its failure under its name ("Cannot open <path>: ..."): the user chose that port. This
 // connection has no failure, so no text holds the path.
 #[test]
-fn n14_the_port_and_the_file_of_a_receiver_show_only_in_its_fields() {
+fn the_port_and_the_file_of_a_receiver_show_only_in_its_fields() {
     let mut app = with_receivers(2);
     let [first, second] = [ids(&app)[0], ids(&app)[1]];
     app.receivers.select(second);
@@ -501,7 +501,7 @@ fn n14_the_port_and_the_file_of_a_receiver_show_only_in_its_fields() {
 
 // The states that only a receiver with a session has, in the least window.
 #[test]
-fn n12_the_states_of_a_second_receiver_list_are_whole() {
+fn the_states_of_a_second_receiver_list_are_whole() {
     let size = egui::vec2(800.0, 500.0);
     for theme in [egui::Theme::Light, egui::Theme::Dark] {
         let mut app = window_with_two_tracks();
@@ -538,7 +538,7 @@ fn n12_the_states_of_a_second_receiver_list_are_whole() {
 }
 
 #[test]
-fn n14_the_status_of_a_second_receiver_holds_no_path_port_or_place() {
+fn the_status_of_a_second_receiver_holds_no_path_port_or_place() {
     let mut app = window_with_two_tracks();
     app.receivers.add_selected();
     let [first, second] = [ids(&app)[0], ids(&app)[1]];
@@ -601,7 +601,7 @@ fn selected_place(app: &App) -> usize {
 }
 
 #[test]
-fn n2_a_click_on_the_entry_below_takes_the_name_and_selects() {
+fn a_click_on_the_entry_below_takes_the_name_and_selects() {
     let mut app = with_receivers(2);
     start_rename(&mut app, "Receiver 1");
     press(&mut app, "Receiver 2");
@@ -610,7 +610,7 @@ fn n2_a_click_on_the_entry_below_takes_the_name_and_selects() {
 }
 
 #[test]
-fn n2_a_click_on_the_entry_above_takes_the_name_and_selects() {
+fn a_click_on_the_entry_above_takes_the_name_and_selects() {
     let mut app = with_receivers(2);
     let second = ids(&app)[1];
     app.receivers.select(second);
@@ -621,7 +621,7 @@ fn n2_a_click_on_the_entry_above_takes_the_name_and_selects() {
 }
 
 #[test]
-fn n2_a_click_on_add_takes_the_name_and_adds() {
+fn a_click_on_add_takes_the_name_and_adds() {
     let mut app = with_receivers(2);
     start_rename(&mut app, "Receiver 1");
     press(&mut app, "Add");
@@ -629,7 +629,7 @@ fn n2_a_click_on_add_takes_the_name_and_adds() {
 }
 
 #[test]
-fn n2_a_click_on_a_box_of_another_receiver_takes_the_name_and_the_box() {
+fn a_click_on_a_box_of_another_receiver_takes_the_name_and_the_box() {
     let mut app = window_with_two_tracks();
     app.receivers.add_selected();
     let [first, second] = [ids(&app)[0], ids(&app)[1]];

@@ -47,7 +47,7 @@ const ROWS: [Row; 4] = [
 ];
 
 #[test]
-fn e8_the_numbers_about_the_mean_of_each_file() {
+fn the_numbers_about_the_mean_of_each_file() {
     for (names, pairs, expected) in ROWS {
         let files = opened(&names);
         let inputs: Vec<Input> = files

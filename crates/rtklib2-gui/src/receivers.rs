@@ -997,7 +997,7 @@ mod tests {
     }
 
     #[test]
-    fn n6_the_failure_of_one_connection_leaves_the_other() {
+    fn the_failure_of_one_connection_leaves_the_other() {
         let alone = messages_alone();
         assert!(alone > 0);
         let (mut receivers, a, b) = two();
@@ -1025,7 +1025,7 @@ mod tests {
     }
 
     #[test]
-    fn n7_a_slow_connection_holds_no_other_back() {
+    fn a_slow_connection_holds_no_other_back() {
         let alone = messages_alone();
         let (mut receivers, a, b) = two();
         let first = link(&mut receivers, a, "/dev/a", usize::MAX, Duration::ZERO);
