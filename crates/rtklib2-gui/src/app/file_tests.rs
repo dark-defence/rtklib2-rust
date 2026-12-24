@@ -664,6 +664,31 @@ fn a_recording_has_a_row_with_the_button_of_the_rinex_window() {
     assert_eq!(app.files.rows().count(), 0);
 }
 
+// The button in the row of an opened recording sends nothing to a connected receiver.
+#[test]
+fn the_button_in_the_row_of_a_recording_sends_the_receiver_nothing() {
+    let recording = Recorded::new("row-sends");
+    let mut app = App::offline();
+    let (session, commands, _events) = SessionHandle::fed();
+    app.entry_mut().set_session(session);
+    app.connected("/dev/x", TagIssuer::default(), &[]);
+    app.view = View::Dashboard;
+    app.open(vec![recording.path()]);
+    settle(&mut app.files, &app.ctx);
+    all_text(&mut app);
+    // The poll of the version that a connection sends.
+    while commands.try_recv().is_ok() {}
+    let at = place_of(&mut app, "Make RINEX...");
+    click(&mut app, at);
+    let text = all_text(&mut app);
+    assert!(text.contains("Make RINEX files"), "{text}");
+    assert!(
+        commands.try_recv().is_err(),
+        "a request went to the receiver"
+    );
+    assert!(app.entry_mut().model.take_outbox().is_empty());
+}
+
 // The last recording of a receiver has a line and the button in the left panel. While
 // its files are made, every button of the window is grey, and the receiver gets no
 // request.
