@@ -337,3 +337,6 @@ fn numbers<const N: usize>(data: &[u8]) -> Option<[f64; N]> {
     }
     Some(values)
 }
+
+#[cfg(test)]
+mod tests;
