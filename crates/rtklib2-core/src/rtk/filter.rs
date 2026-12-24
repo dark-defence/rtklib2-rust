@@ -404,11 +404,42 @@ mod tests {
         assert_eq!((s.value(key(0)), s.variance(key(0))), (2.0, 2.0));
     }
 
+    /// Three states and two correlated measurements with values that are not exact in
+    /// binary: the covariance of two states is the same number on both sides.
+    ///
+    /// Source: the documentation of `update` (one side is computed and written to both).
+    #[test]
+    fn the_covariance_is_exactly_symmetric() {
+        let mut s = States::new();
+        for i in 0..3 {
+            s.init(key(i), 1.0, 0.1 + i as f64);
+        }
+        for (i, j, c) in [(0, 1, 0.03), (0, 2, -0.07), (1, 2, 0.11)] {
+            s.set_covariance(key(i), key(j), c);
+            s.set_covariance(key(j), key(i), c);
+        }
+        let rows = [
+            row(0.3, &[(key(0), 0.7), (key(1), -0.3)]),
+            row(0.1, &[(key(1), 0.9), (key(2), 0.2)]),
+        ];
+        update(&mut s, &rows, &[0.013, 0.004, 0.004, 0.017]).unwrap();
+        for i in 0..3 {
+            for j in 0..3 {
+                let (one, other) = (s.covariance(key(i), key(j)), s.covariance(key(j), key(i)));
+                assert_eq!(one.to_bits(), other.to_bits(), "states {i} and {j}");
+            }
+        }
+    }
+
     #[test]
     fn the_buffers_have_the_exact_capacity() {
         // Each buffer of `update` has the capacity of its length, and the builder
-        // writes column by column.
-        for (rows, cols) in [(29, 29), (29, 36), (36, 36), (3, 1)] {
+        // writes column by column. The shapes are those of `P`, `B` and `A` (n x n), `H`,
+        // `F` which becomes `K`, and `G` (n x m), `Q` (m x m), and `x` (n x 1), for the two
+        // sizes of the module documentation of `rtk`.
+        let shapes = [(29, 29), (29, 36), (36, 36), (29, 1)];
+        let large = [(89, 89), (89, 144), (144, 144), (89, 1)];
+        for (rows, cols) in shapes.into_iter().chain(large) {
             let matrix = Matrix::from_fn(rows, cols, |i, j| (i + j * rows) as f64);
             assert_eq!(matrix.data.len(), rows * cols);
             assert_eq!(matrix.data.capacity(), rows * cols);
