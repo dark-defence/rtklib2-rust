@@ -670,10 +670,11 @@ Each row below is complete on its own, with the C place at the reference commit.
   `crates/rtklib2-stream/src/post_files.rs`).
 - C place: `src/rinex.c`: function `readrnxfile`, lines 1690-1697.
 - C place: `src/postpos.c`: function `readobsnav`, lines 733-775.
+- C place: `src/rtkpos.c`: function `rtkpos`, lines 2402-2416.
 - C does: A post-processing run goes on without an input file that is not there or cannot
   be read, and without a third receiver, with no message. RTKLIB-EX takes the base as the
-  rover when the rover has none, and writes a file with the header only when the base has
-  none.
+  rover when the rover has no epoch in the span. When the base has none, it writes a file
+  with the header only, or with `out-outsingle` on the single point solutions of the rover.
 - rtklib2 does: Ends the run with an error that names the file, before any output is made.
   The same holds for a file that is not a RINEX file of the kind of its list. A receiver
   with no epoch in the span is an error too.
