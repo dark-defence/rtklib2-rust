@@ -404,6 +404,10 @@ at 0 for them.
 - The new module `rtklib2::options` reads and writes option files of RTKLIB.
 - `PosWriter::with_options` writes the further forms of a solution file from
   `PosOptions`. `PosWriter::new` writes the same text as before.
+- The new module `rtklib2::antenna` corrects ranges for a receiver antenna, and the new
+  module `rtklib2::antex` reads antenna calibration files (ANTEX and NGS).
+- `RinexObs` has the new public field `station` (`ObsStation`: antenna type and antenna
+  delta of the header). A comparison of two `RinexObs` with `==` compares it too.
 
 ## Changes for code written against source before version 0.1.0
 

@@ -800,7 +800,8 @@ Converter (5); Streams and stream server (9); NTRIP (5); Programs (6).
   is an empty `Navigation`. A blank line between records is skipped. The observation
   reader also gives `Error::Header` for a header with no observation type list, a RINEX
   2 type count of 0 or below, and a type count so large that the file ends in the
-  header.
+  header. The antenna delta of an observation header is the exception: a number that is
+  blank or does not parse reads as 0, as in C.
 - Effect: A valid file gives the same data. A damaged file is refused and does not give
   data that C invents or reads from old buffer bytes. The defect is the cast of a value
   outside `int`; the other points are design choices.
