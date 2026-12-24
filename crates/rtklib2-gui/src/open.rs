@@ -233,7 +233,7 @@ impl Files {
     /// Opens the dialog of the system over the window `parent`; the files that the user
     /// chooses join the list in [`Files::poll`]. Call it on the main thread. While a
     /// dialog is open it does nothing. There is no filter of endings: the content of a
-    /// file says whether it is a solution.
+    /// file says what it is.
     pub(crate) fn ask(&mut self, parent: &eframe::Frame) {
         if self.asking() {
             return;

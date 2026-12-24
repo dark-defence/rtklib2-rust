@@ -157,8 +157,8 @@ fn circle_in(shape: &Shape, colour: Color32) -> bool {
 #[test]
 fn areas_lines_and_places_are_drawn_in_that_order_under_the_tracks() {
     let body = [place(0.0, RED), line(0.2, GREEN), area(BLUE)].concat();
-    let mut app = kml_app("m1", &[("a.kml", body)]);
-    let folder = folder("m1");
+    let mut app = kml_app("draw-order", &[("a.kml", body)]);
+    let folder = folder("draw-order");
     let pos = folder.join("track.pos");
     let text = "%  GPST  latitude(deg) longitude(deg)  height(m)   Q  ns\n\
                 2026/01/01 12:00:00.000 47.4002 8.4995 10.0 5 8\n\
@@ -213,7 +213,7 @@ fn the_first_file_of_the_list_lies_on_top() {
 #[test]
 fn the_shapes_are_made_again_only_when_something_changes() {
     let files = [("a.kml", place(0.0, RED) + &line(0.2, GREEN))];
-    let mut app = kml_app("m2", &files);
+    let mut app = kml_app("made-again", &files);
     let made = |app: &mut App| {
         for _ in 0..10 {
             shapes(app);
@@ -228,13 +228,13 @@ fn the_shapes_are_made_again_only_when_something_changes() {
     let light = made(&mut app);
     app.ctx.set_theme(egui::Theme::Dark);
     assert_eq!(made(&mut app), light + 1);
-    add(&mut app, "m2", &[("b.kml", place(0.3, BLUE))]);
+    add(&mut app, "made-again", &[("b.kml", place(0.3, BLUE))]);
     let two = made(&mut app);
     assert_eq!(two, light + 2);
     // The other file takes the place of one with the same boxes, in one frame.
     let number = app.files.rows().nth(1).expect("the second file").number();
     app.files.stop(number);
-    add(&mut app, "m2", &[("c.kml", place(-0.3, GREEN))]);
+    add(&mut app, "made-again", &[("c.kml", place(-0.3, GREEN))]);
     assert_eq!(made(&mut app), two + 1);
     let colours: Vec<Color32> = dots(&mut app).iter().map(|dot| dot.0).collect();
     assert_eq!(colours, [GREEN.1, RED.1]);
@@ -243,7 +243,7 @@ fn the_shapes_are_made_again_only_when_something_changes() {
 #[test]
 fn a_box_takes_its_shapes_from_the_map_and_gives_them_back() {
     let body = [place(0.0, RED), place(0.3, RED), line(0.2, GREEN)].concat();
-    let mut app = kml_app("r4", &[("a.kml", body)]);
+    let mut app = kml_app("boxes", &[("a.kml", body)]);
     let drawn = |app: &mut App| {
         let lines = shapes(app)
             .iter()
@@ -268,7 +268,7 @@ fn a_box_takes_its_shapes_from_the_map_and_gives_them_back() {
 #[test]
 fn boxes_stay_when_another_file_goes_and_a_new_file_starts_fresh() {
     let files = [("a.kml", place(0.0, RED)), ("b.kml", place(0.3, GREEN))];
-    let mut app = kml_app("r5", &files);
+    let mut app = kml_app("boxes-stay", &files);
     let tick = spoken(&mut app, "Show place of b.kml");
     click(&mut app, tick);
     let first = app.files.rows().next().expect("a row").number();
@@ -277,7 +277,7 @@ fn boxes_stay_when_another_file_goes_and_a_new_file_starts_fresh() {
     let second = app.files.rows().next().expect("a row").number();
     app.files.stop(second);
     shapes(&mut app);
-    add(&mut app, "r5", &files[1..]);
+    add(&mut app, "boxes-stay", &files[1..]);
     assert_eq!(dots(&mut app).len(), 1);
 }
 
@@ -298,7 +298,7 @@ fn folders_past_thirty_are_on_the_map_and_go_with_their_one_box() {
             format!("<Folder>{hidden}{}</Folder>", place(east, colour))
         })
         .collect();
-    let mut app = kml_app("r8", &[("a.kml", body)]);
+    let mut app = kml_app("more-folders", &[("a.kml", body)]);
     let green = |app: &mut App| {
         let dots = dots(app);
         let count = |colour| dots.iter().filter(|dot| dot.0 == colour).count();
@@ -410,6 +410,18 @@ fn a_row_goes_to_its_shapes_and_not_when_it_is_off() {
     assert!(near(middle(&app), (10.0, 20.0)));
 }
 
+// A box of a kind that the file does not hold stays on; it gives nothing to go to.
+#[test]
+fn a_file_with_no_shape_left_on_has_nothing_to_go_to() {
+    let body = [place(0.0, RED), place(0.3, BLUE)].concat();
+    let mut app = kml_app("places-off", &[("a.kml", body)]);
+    let tick = spoken(&mut app, "Show places of a.kml");
+    click(&mut app, tick);
+    app.view = View::Plots;
+    double_click(&mut app, "a.kml");
+    assert!(app.view == View::Plots);
+}
+
 fn double_click(app: &mut App, text: &str) {
     // A click soon after another one would count with it.
     for _ in 0..30 {
@@ -423,7 +435,7 @@ fn double_click(app: &mut App, text: &str) {
 
 #[test]
 fn the_first_view_show_all_and_back_count_kml_files() {
-    let mut app = kml_app("m4", &[("a.kml", place(0.0, RED))]);
+    let mut app = kml_app("show-all", &[("a.kml", place(0.0, RED))]);
     app.map.camera = None;
     shapes(&mut app);
     assert!(near(middle(&app), (LAT, LON)));
@@ -445,7 +457,7 @@ fn rings(app: &mut App) -> usize {
 #[test]
 fn a_file_that_is_small_on_the_screen_has_a_ring_with_its_name() {
     let files = [("plan.kml", place(0.0, RED) + &line(0.2, GREEN))];
-    let mut app = kml_app("m3", &files);
+    let mut app = kml_app("ring", &files);
     assert_eq!(rings(&mut app), 0);
     let near_names = window_text(&mut app).matches("plan.kml").count();
     app.map.camera = map_window(LAT, LON, 500_000.0).map.camera;
@@ -468,7 +480,7 @@ fn a_view_with_too_many_lines_says_that_some_are_missing() {
         })
         .collect();
     let said = "Zoom in to see all lines and areas.";
-    let mut app = kml_app("d13", &[("a.kml", lines)]);
+    let mut app = kml_app("many-lines", &[("a.kml", lines)]);
     // The first frame moves to the file; the view is then set again.
     shapes(&mut app);
     app.map.camera = map_window(LAT, LON, 1_000.0).map.camera;
@@ -504,7 +516,7 @@ fn other() -> String {
 
 #[test]
 fn a_name_stands_right_of_its_dot_or_left_of_it_or_not_at_all() {
-    let mut app = kml_app("m5", &[("a.kml", named("Spring", 0.0) + &other())]);
+    let mut app = kml_app("name-side", &[("a.kml", named("Spring", 0.0) + &other())]);
     // The first frame moves to the file; the view is then set again.
     shapes(&mut app);
     app.map.camera = map_window(LAT, LON, 1_000.0).map.camera;
@@ -530,7 +542,7 @@ fn a_name_with_no_room_beside_its_dot_is_left_out() {
         named("East", 0.3),
     ]
     .concat();
-    let mut app = kml_app("m5b", &[("a.kml", body)]);
+    let mut app = kml_app("name-no-room", &[("a.kml", body)]);
     shapes(&mut app);
     app.map.camera = map_window(LAT, LON, 1_000.0).map.camera;
     assert_eq!(dots(&mut app).len(), 3);
@@ -558,7 +570,7 @@ fn of_two_names_on_one_spot_that_of_the_upper_file_is_shown() {
 #[test]
 fn a_file_with_a_ring_has_no_names_of_places() {
     let body = named("Spring", 0.0) + &named("Well", 0.2);
-    let mut app = kml_app("m10", &[("a.kml", body)]);
+    let mut app = kml_app("ring-no-names", &[("a.kml", body)]);
     shapes(&mut app);
     app.map.camera = map_window(LAT, LON, 500_000.0).map.camera;
     assert_eq!(rings(&mut app), 1);
@@ -633,7 +645,7 @@ fn a_city_name_gives_way_to_the_name_of_a_place() {
     );
     let other = "<Placemark><name>Far</name><Point><coordinates>9.4,47.4</coordinates>\
                  </Point></Placemark>";
-    let mut app = kml_app("m6", &[("a.kml", format!("{place}{other}"))]);
+    let mut app = kml_app("city", &[("a.kml", format!("{place}{other}"))]);
     shapes(&mut app);
     app.map.camera = map_window(lat, lon, 200_000.0).map.camera;
     assert!(texts(&mut app, city).is_empty());
@@ -645,7 +657,7 @@ fn a_city_name_gives_way_to_the_name_of_a_place() {
 #[test]
 fn a_place_keeps_the_colour_of_a_dark_map_over_satellite_pictures() {
     let body = "<Placemark><Point><coordinates>8.5,47.4</coordinates></Point></Placemark>";
-    let mut app = kml_app("m7", &[("a.kml", body.to_owned())]);
+    let mut app = kml_app("own-colour", &[("a.kml", body.to_owned())]);
     app.ground.base = Base::Satellite;
     app.ctx.set_theme(egui::Theme::Light);
     let dark = crate::map::shapes::Colours::of(true).own;
@@ -659,7 +671,7 @@ fn a_place_keeps_the_colour_of_a_dark_map_over_satellite_pictures() {
 
 #[test]
 fn a_kml_name_shows_the_map_and_other_files_the_plots() {
-    let folder = folder("o6");
+    let folder = folder("first-view");
     let kml = folder.join("a.KML");
     let kmz = folder.join("a.kmz");
     let text = format!("<kml><Document>{}</Document></kml>", place(0.0, RED));
@@ -713,7 +725,7 @@ fn with_receiver(app: &mut App) {
 #[test]
 fn a_receiver_and_a_kml_file_share_a_ring_and_the_name_of_the_receiver_stays() {
     let body = named("Spring", 0.0) + &named("Well", 3.0);
-    let mut app = kml_app("m3r", &[("plan.kml", body)]);
+    let mut app = kml_app("ring-receiver", &[("plan.kml", body)]);
     with_receiver(&mut app);
     shapes(&mut app);
     app.map.camera = map_window(LAT, LON, 500_000.0).map.camera;

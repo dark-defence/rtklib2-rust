@@ -448,11 +448,7 @@ fn a_low_window_scrolls_to_the_list_of_files() {
         }
         assert!(last.has("\nLayers\n"), "{}", last.text);
         assert!(last.has("\nGround map\n"), "{}", last.text);
-        assert!(
-            last.has("Open a solution file to see it here."),
-            "{}",
-            last.text
-        );
+        assert!(last.has("Open a file to see it here."), "{}", last.text);
     }
 }
 

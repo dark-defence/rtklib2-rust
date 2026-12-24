@@ -1,6 +1,7 @@
 //! The rows of the left panel: the two positions of each receiver, each with its mark,
-//! its name and how much its points spread, and under "Layers" the open solution files,
-//! each with its name, its mark and the shares of its solution types.
+//! its name and how much its points spread, and under "Layers" the open files: a
+//! solution file with its name, its mark and the shares of its solution types, a KML
+//! file with a row for each of its boxes.
 
 mod kml_rows;
 
@@ -29,7 +30,7 @@ const HEADING: &str = "Layers";
 const EMPTY_TEXT: &str = "Open a file, or connect a receiver.";
 
 /// Said while there is no file, but a receiver with rows.
-const NO_FILE_TEXT: &str = "Open a solution file to see it here.";
+const NO_FILE_TEXT: &str = "Open a file to see it here.";
 
 /// The button that opens the dialog of the system.
 pub(crate) const OPEN_TEXT: &str = "Open files...";
@@ -270,7 +271,7 @@ fn polygon(
 pub(crate) struct RowTexts {
     /// The name of the row.
     pub(crate) name: &'static str,
-    /// The spread; `None` for fewer than two points.
+    /// The spread; `None` for fewer than two points and before it is calculated.
     pub(crate) number: Option<String>,
     /// The second line.
     pub(crate) note: Option<String>,
@@ -773,7 +774,7 @@ impl LayerList {
     /// costs time, so a track that grows while `connected` gets a new value only after
     /// [`SPREAD_PERIOD`] for each started [`SPREAD_STEP_POINTS`] points, and a track
     /// with more than that many points gets none while the user is `busy` with the
-    /// pointer or the wheel. The first value comes at once. A base point has no spread.
+    /// pointer or the wheel. The first value is due at once. A base point has no spread.
     fn spread_is_due(&self, track: &Track, connected: bool, busy: bool, now: Instant) -> bool {
         let Some(index) = receiver_index(track.origin()) else {
             return false;
@@ -1202,7 +1203,11 @@ impl LayerList {
             return (None, None);
         };
         look.kml = true;
-        look.has_point = boxes.contains(&true);
+        // A box of a kind that the file does not hold has no shape to go to.
+        look.has_point = (0..boxes.len())
+            .filter(|&at| boxes[at])
+            .flat_map(|at| kml_rows::shapes_of(open.prepared(), at))
+            .any(|shapes| shapes.corners().is_some());
         match kml_rows::show(ui, open, boxes, look) {
             Some(Chosen::File(change)) => (Some(change), None),
             Some(Chosen::Boxes(which, on)) => {

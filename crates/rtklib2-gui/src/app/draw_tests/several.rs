@@ -876,7 +876,7 @@ fn the_box_of_all_receivers_takes_every_row() {
     let (mut app, _ends) = three_on_the_map();
     let second = ids(&app)[1];
     app.layers.hide(TrackOrigin::Raw(second));
-    open_places(&mut app, "a1", &[("kept.pos", 1.0, 1.0)]);
+    open_places(&mut app, "all-boxes", &[("kept.pos", 1.0, 1.0)]);
     let shown_files = map_order(&mut app);
     assert!(shown_files.contains(&"kept.pos".to_owned()));
     map_frame(&mut app, Vec::new());
@@ -1205,4 +1205,63 @@ fn a_change_of_the_receiver_sets_keep_back() {
     app.receivers.add_selected();
     app.receivers.select(first);
     assert_eq!(app.entry().model.config.keep(), Keep::PowerOff);
+}
+
+/// An empty frame of `ctx`: what it says of the repaints of the frame before.
+fn next_frame(ctx: &egui::Context) -> (Vec<egui::RepaintCause>, Duration) {
+    let mut causes = Vec::new();
+    let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+        causes = ui.ctx().repaint_causes();
+    });
+    output.textures_delta.clear();
+    let delay = output.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+    (causes, delay)
+}
+
+// One frame calculates one spread, so the other row waits and the program asks for one
+// more frame.
+#[test]
+fn a_row_that_waits_for_its_spread_asks_for_another_frame() {
+    let mut app = with_receivers(2);
+    for id in ids(&app) {
+        app.receivers.select(id);
+        for lat in [47.4_f64, 47.400_01] {
+            let place = Geodetic::from_raw([lat.to_radians(), 8.5_f64.to_radians(), 0.0]);
+            let place = geodetic_to_ecef(&place).into_array();
+            let point = TrackPoint::new(None, place, SolutionKind::Single);
+            let tracks = &mut app.entry_mut().model.tracks;
+            tracks.push(TrackOrigin::Raw(id), point, test_now());
+        }
+    }
+    map_frame(&mut app, Vec::new());
+    let (causes, _) = next_frame(&app.ctx);
+    let own = causes.iter().any(|cause| cause.file.ends_with("app.rs"));
+    assert!(own, "{causes:?}");
+}
+
+// One poll takes at most one channel of events; the rest is taken at once, not after the
+// wait of a window that is at rest.
+#[test]
+fn events_that_still_wait_ask_for_a_frame_at_once() {
+    let mut app = App::offline();
+    let (session, _commands, events) = SessionHandle::fed_with(4_000);
+    app.receivers.selected_mut().attach(session, "/dev/x");
+    for _ in 0..3_000 {
+        events.send(Event::Opened).expect("room");
+    }
+    // A new context asks for frames of its own at the start.
+    let ctx = app.ctx.clone();
+    for _ in 0..3 {
+        next_frame(&ctx);
+    }
+    assert!(next_frame(&ctx).1 > Duration::ZERO);
+    let mut frame = eframe::Frame::_new_kittest();
+    let mut output = ctx.run_ui(egui::RawInput::default(), |_| {
+        eframe::App::logic(&mut app, &ctx, &mut frame);
+    });
+    output.textures_delta.clear();
+    let delay = output.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+    assert_eq!(delay, Duration::ZERO);
+    // The sender goes first: the end of a connection reads until its channel closes.
+    drop(events);
 }

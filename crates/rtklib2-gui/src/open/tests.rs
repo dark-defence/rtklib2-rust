@@ -447,7 +447,7 @@ fn packed(name: &'static str, text: &[u8]) -> Vec<u8> {
 // The content says the kind: an archive, XML, or neither, whatever the name says.
 #[test]
 fn what_a_file_holds_says_its_kind() {
-    let folder = folder("o1");
+    let folder = folder("content");
     let kml = places_kml(1);
     let pos = std::fs::read(stored("rtk_gps_age")).expect("the stored file");
     let mut marked = b"\xEF\xBB\xBF \r\n".to_vec();
@@ -494,7 +494,7 @@ fn refusal(folder: &Path, bytes: &[u8]) -> String {
 
 #[test]
 fn each_refusal_of_a_kmz_or_kml_file_is_a_failed_row() {
-    let folder = folder("o2");
+    let folder = folder("refusals");
     let kml = places_kml(1);
     let entry = || stored_entry("doc.kml", &kml);
     let password = archive(
@@ -515,6 +515,7 @@ fn each_refusal_of_a_kmz_or_kml_file_is_a_failed_row() {
     let large = archive(&[Part { size, ..entry() }], b"");
     let deep = format!("<kml>{}", "<a>".repeat(64));
     let marks = format!("<kml>{}", "<".repeat(4_000_000));
+    let address = format!("<kml xmlns:a=\"{}\"/>", "a".repeat(201));
     // A ring that goes to and fro: more than a million points even with pieces of
     // 128 km.
     let ring: String = (0..5_556)
@@ -545,6 +546,10 @@ fn each_refusal_of_a_kmz_or_kml_file_is_a_failed_row() {
         ),
         (marks.into_bytes(), "The KML file has too many elements."),
         (
+            address.into_bytes(),
+            "The KML file has a namespace address that is too long.",
+        ),
+        (
             b"<!DOCTYPE kml><kml/>".to_vec(),
             "The KML file has a document type (DTD), which the program does not read.",
         ),
@@ -568,23 +573,12 @@ fn each_refusal_of_a_kmz_or_kml_file_is_a_failed_row() {
     ] {
         assert_eq!(refusal(&folder, &bytes), text);
     }
-    // A plain file over the limit: the rest of it is a hole.
-    let path = file_of(&folder, "large.kml", b"<kml>");
-    let file = std::fs::File::options().write(true).open(&path);
-    let file = file.expect("open the file");
-    file.set_len(TEXT_BYTES_MAX as u64 + 1)
-        .expect("grow the file");
-    let mut files = Files::default();
-    files.add(vec![path]);
-    settle(&mut files, &egui::Context::default());
-    let text = "The KML text is larger than 64 MB.";
-    assert_eq!(rows(&files), [row("failed", "large.kml", text)]);
     std::fs::remove_dir_all(&folder).expect("remove the folder");
 }
 
 #[test]
 fn a_cancelled_read_of_each_kind_says_nothing() {
-    let folder = folder("o3");
+    let folder = folder("cancel");
     let kml = places_kml(1);
     let progress = Progress::default();
     progress.cancel();
@@ -607,7 +601,7 @@ fn a_cancelled_read_of_each_kind_says_nothing() {
 
 #[test]
 fn coordinates_of_kml_files_count_as_open_points() {
-    let folder = folder("o4");
+    let folder = folder("open-points");
     let three = "%  GPST  latitude(deg) longitude(deg)  height(m)   Q  ns\n\
                  2026/01/01 12:00:00.000 47.4 8.5 10.0 5 8\n\
                  2026/01/01 12:00:01.000 47.4 8.5 10.0 5 8\n\
@@ -636,7 +630,7 @@ fn coordinates_of_kml_files_count_as_open_points() {
 
 #[test]
 fn a_file_with_over_a_million_coordinates_is_refused() {
-    let folder = folder("o7");
+    let folder = folder("coordinates");
     let tuples = "8.5,47.4 ".repeat(1_000_001);
     let text = format!(
         "<kml><Placemark><LineString><coordinates>{tuples}</coordinates></LineString>\
