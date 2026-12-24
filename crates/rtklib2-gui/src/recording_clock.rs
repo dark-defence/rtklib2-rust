@@ -5,6 +5,12 @@
 use std::time::{Duration, Instant};
 
 use rtklib2_core::time::Time;
+use rtklib2_formats::ubx::Frame;
+use rtklib2_formats::ubx::rawx::Rawx;
+use rtklib2_formats::ubx::rxm_raw::RxmRaw;
+
+use crate::message::Decoded;
+use crate::track::receiver_time;
 
 /// A step back of the time by more than this many seconds begins a new stretch (start
 /// value, `untested`). A smaller step back is the difference between the clock of the
@@ -53,6 +59,23 @@ pub(crate) struct RecordingClock {
 }
 
 impl RecordingClock {
+    /// What the message of `frame`, decoded as `decoded`, says about the time.
+    pub(crate) fn tick(frame: &Frame, decoded: &Decoded) -> Tick {
+        match decoded {
+            Decoded::NavPvt(pvt) => {
+                receiver_time(pvt).map_or(Tick::OfWeek(pvt.itow_ms), Tick::Position)
+            }
+            Decoded::NavHpPosLlh(hp) => Tick::OfWeek(hp.itow_ms),
+            Decoded::NavDop(dop) => Tick::OfWeek(dop.itow_ms),
+            Decoded::NavSat(sat) => Tick::OfWeek(sat.itow_ms),
+            Decoded::NavSig(sig) => Tick::OfWeek(sig.itow_ms),
+            Decoded::Other { .. } => raw_time(frame).map_or(Tick::None, Tick::Raw),
+            Decoded::AckAck(_) | Decoded::AckNak(_) | Decoded::MonRf(_) | Decoded::MonVer(_) => {
+                Tick::None
+            }
+        }
+    }
+
     /// Takes the next tick of the log. A time of week before the first full time says
     /// nothing: it has no week.
     pub(crate) fn on(&mut self, tick: Tick) -> Step {
@@ -127,6 +150,21 @@ fn push_later(times: &mut Vec<Time>, time: Time) {
     if times.last().is_none_or(|last| time > *last) {
         times.push(time);
     }
+}
+
+/// The measurement time of a message of raw measurements. A week of 0 and a time of
+/// week that the library refuses give no time.
+fn raw_time(frame: &Frame) -> Option<Time> {
+    let (week, tow_s) = if let Some(Ok(rawx)) = frame.decode::<Rawx>() {
+        (rawx.week, rawx.rcv_tow_s)
+    } else {
+        let raw = frame.decode::<RxmRaw>()?.ok()?;
+        (raw.week, f64::from(raw.itow_ms) / MS_PER_SECOND)
+    };
+    if week == 0 {
+        return None;
+    }
+    Time::from_gps_week(i32::from(week), tow_s).ok()
 }
 
 #[cfg(test)]
