@@ -21,9 +21,9 @@
 //! - [`ack`] decodes UBX-ACK-ACK and UBX-ACK-NAK (3.9).
 //!
 //! The decoders take byte slices and use only `core` and `alloc` items. The message
-//! decoders live in the modules `nav`, `nav_sat`, `nav_svin`, `mon`, `cfg`, `rawx`, `sfrbx`,
-//! `rxm_raw`, `rxm_sfrb`, `nav_time` and `tim`; each module documents the messages
-//! that it decodes.
+//! decoders live in the modules `nav`, `nav_sat`, `nav_svin`, `mon`, `cfg`, `rawx`,
+//! `sfrbx`, `rxm_raw`, `rxm_sfrb`, `nav_time` and `tim`; each module documents the
+//! messages that it decodes.
 //!
 //! [`decoder::UbxDecoder`] routes bytes or frames to epochs and navigation events.
 //! Default: unchanged ephemerides suppressed. Call
@@ -147,8 +147,8 @@ mod tests {
     // ACK-ACK 05 01 (3.9.1), ACK-NAK 05 00 (3.9.2), CFG-VALGET 06 8b (3.10.25),
     // MON-RF 0a 38 (3.14.9), MON-VER 0a 04 (3.14.15), NAV-DOP 01 04 (3.15.3),
     // NAV-HPPOSLLH 01 14 (3.15.7), NAV-PVT 01 07 (3.15.13), NAV-SAT 01 35
-    // (3.15.16), NAV-SIG 01 43 (3.15.18), NAV-SVIN 01 3b (3.15.21), RXM-RAWX 02 15 (3.17.6), RXM-SFRBX 02 13
-    // (3.17.9), TIM-TM2 0d 03 (3.19.1), NAV-TIMEGPS 01 20 (3.15.25). RXM-RAW 02 10,
+    // (3.15.16), NAV-SIG 01 43 (3.15.18), NAV-SVIN 01 3b (3.15.21), RXM-RAWX
+    // 02 15 (3.17.6), RXM-SFRBX 02 13 (3.17.9), TIM-TM2 0d 03 (3.19.1), NAV-TIMEGPS 01 20 (3.15.25). RXM-RAW 02 10,
     // RXM-SFRB 02 11 and NAV-SOL 01 06 are not in the document: ids and names as
     // RTKLIB-EX uses them.
     #[test]

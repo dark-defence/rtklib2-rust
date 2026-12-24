@@ -151,8 +151,8 @@ pub(crate) struct LiveData {
 }
 
 impl LiveData {
-    /// True when at least one of the seven messages is not stale at `now`. Only then can
-    /// the window change by itself (a value turns grey).
+    /// True when at least one of the seven messages is not stale at `now`. Only then
+    /// can the window change by itself (a value turns grey).
     pub(crate) fn any_fresh(&self, now: Instant) -> bool {
         let ages = [
             self.pvt.as_ref().map(|l| l.at),
