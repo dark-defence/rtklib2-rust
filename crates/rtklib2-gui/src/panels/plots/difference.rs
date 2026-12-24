@@ -152,8 +152,8 @@ impl DifferenceTab {
     }
 
     /// The numbers of the first and second file among the shown `files`: the picked ones
-    /// while they are shown, else the first shown ones that are not the other side; `None`
-    /// for fewer than two.
+    /// while they are shown, else the first shown ones that are not the other side;
+    /// `None` for fewer than two.
     fn selected(&self, files: &[PlotFile<'_>]) -> Option<[u64; 2]> {
         if files.len() < 2 {
             return None;
