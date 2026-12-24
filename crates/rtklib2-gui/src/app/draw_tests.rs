@@ -668,10 +668,11 @@ fn the_pointer_on_a_row_shows_the_points_of_its_track() {
 }
 
 // A low window scrolls its left panel down to the list of the files. At 900 points the
-// whole panel fits; at 300 points the list is below the edge until the wheel moves.
+// whole panel fits; at 600 and at 300 points the list is below the edge until the wheel
+// moves. The block of the ground map stays at the bottom.
 #[test]
 fn a_low_window_scrolls_to_the_list_of_files() {
-    for (height, hidden_before) in [(900.0, false), (300.0, true)] {
+    for (height, hidden_before) in [(900.0, false), (600.0, true), (300.0, true)] {
         let size = egui::vec2(800.0, height);
         let mut app = window_with_two_tracks();
         let ctx = app.ctx.clone();
@@ -691,6 +692,7 @@ fn a_low_window_scrolls_to_the_list_of_files() {
             last = frame_of(&ctx, size, Vec::new(), |ui| app.draw(ui));
         }
         assert!(last.has("\nLayers\n"), "{}", last.text);
+        assert!(last.has("\nGround map\n"), "{}", last.text);
         assert!(
             last.has("Open a solution file to see it here."),
             "{}",
