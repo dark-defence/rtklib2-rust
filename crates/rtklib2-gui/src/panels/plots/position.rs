@@ -366,7 +366,12 @@ impl Position {
             origin: self.origin(),
         };
         let has = |other: Option<&Key>| other.is_some_and(|other| *other == key);
-        if has(self.outcome.as_ref().map(|(of, _)| of)) || has(self.failed.as_ref()) {
+        let held = has(self.outcome.as_ref().map(|(of, _)| of));
+        if held {
+            // The numbers on screen are good: no text of a failed run stays beside them.
+            self.failed = None;
+        }
+        if held || has(self.failed.as_ref()) {
             self.job = None;
         } else if !has(self.job.as_ref().map(|(of, _)| of)) {
             let requests = Self::requests(files);

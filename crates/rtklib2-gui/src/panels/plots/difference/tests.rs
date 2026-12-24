@@ -68,3 +68,28 @@ fn the_numbers_about_the_mean_of_each_file() {
         }
     }
 }
+
+#[test]
+fn a_return_to_a_held_result_takes_the_text_of_a_failed_run_away() {
+    let files = opened(&["pos_form_llh", "pos_form_geoid"]);
+    let plotted: Vec<PlotFile<'_>> = files
+        .open_files()
+        .map(|file| PlotFile {
+            file,
+            mark: crate::layers::Mark::Circle,
+            color: egui::Color32::RED,
+        })
+        .collect();
+    let numbers = [plotted[0].file.number(), plotted[1].file.number()];
+    let (ctx, key) = (egui::Context::default(), (numbers, false));
+    let mut tab = DifferenceTab::default();
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while tab.outcome.is_none() {
+        tab.update(&ctx, &plotted, key);
+        assert!(std::time::Instant::now() < end, "the work goes on");
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    tab.failed = Some((numbers, true));
+    tab.update(&ctx, &plotted, key);
+    assert!(tab.failed.is_none() && tab.job.is_none());
+}

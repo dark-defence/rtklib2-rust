@@ -156,7 +156,12 @@ impl DifferenceTab {
             }
         }
         let has = |of: Option<Key>| of == Some(key);
-        if has(self.outcome.as_ref().map(|(of, _)| *of)) || has(self.failed) {
+        let held = has(self.outcome.as_ref().map(|(of, _)| *of));
+        if held {
+            // The numbers on screen are good: no text of a failed run stays beside them.
+            self.failed = None;
+        }
+        if held || has(self.failed) {
             self.job = None;
         } else if !has(self.job.as_ref().map(|(of, _)| *of)) {
             let of = |number| files.iter().find(|f| f.file.number() == number);

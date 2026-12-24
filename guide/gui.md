@@ -284,8 +284,8 @@ several fit, the first one counts:
 | **stopped** | the calculation has stopped; the view **rtklib2** says why |
 | **not connected** | no port is open |
 | **no fix** | the receiver says that it has no fix |
-| **no solution** | rtklib2 had a solution before, but its newest epoch has none |
 | **waiting** | no position since **Connect**, or since the calculation started again |
+| **no solution** | rtklib2 had a solution before, but its newest epoch, not older than 3 seconds, has none |
 | **no data for 12 s** | the newest position is older than 3 seconds; from two minutes on in whole minutes |
 | **base point** | the receiver is in base mode, see below |
 | **live** | new positions come |
