@@ -251,3 +251,5 @@ impl OptionSet {
     }
 }
 
+#[cfg(test)]
+mod tests;
