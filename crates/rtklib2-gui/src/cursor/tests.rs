@@ -530,8 +530,9 @@ fn a_moment_outside_its_layers_does_not_hold_play_up() {
     assert_eq!(play.at(), Some(1_010.0));
 }
 
-/// The large marks of `layers` at `at` seconds: the time of each, and the age of a held
-/// one, both rounded to a millisecond.
+/// The large marks of `layers` at `at` seconds: the time
+/// of each, and the age of a held one, both rounded to a
+/// millisecond.
 fn marked(layers: &[&dyn Epochs], at: f64) -> Vec<Option<(f64, Option<f64>)>> {
     let round = |value: f64| (value * 1000.0).round() / 1000.0;
     let found = marks(layers, midnight() + at);
@@ -557,7 +558,8 @@ fn held(time: f64, age: f64) -> Option<(f64, Option<f64>)> {
     Some((time, Some(age)))
 }
 
-// Only epochs of the moment would leave the slow layers without a mark at 5.1 and 5.9.
+// Only epochs of the moment would leave the slow layers
+// without a mark at 5.1 and 5.9.
 #[test]
 fn a_slow_layer_holds_its_mark_between_its_epochs() {
     let made = Made::new();
@@ -577,7 +579,8 @@ fn a_slow_layer_holds_its_mark_between_its_epochs() {
         at_moment(5.3),
     ];
     assert_eq!(marked(&all, 5.1), at_5_1);
-    // The layer of one epoch has no usual step, so it is never held.
+    // The layer of one epoch has no usual step, so it is
+    // never held.
     let at_5_9 = [held(5.0, 0.9), at_moment(5.9), held(5.4, 0.5), None];
     assert_eq!(marked(&all, 5.9), at_5_9);
 }
@@ -626,7 +629,8 @@ fn the_mark_ends_a_step_after_the_last_epoch_and_starts_at_the_first() {
     assert_eq!(marked(&[&b, &c], 0.1)[1], None);
 }
 
-// Outside the times of all layers there is no moment, and still one entry for each layer.
+// Outside the times of all layers there is no moment,
+// and still one entry for each layer.
 #[test]
 fn a_moment_outside_all_layers_has_an_entry_for_each() {
     let made = Made::new();
@@ -656,8 +660,9 @@ fn a_slow_file_holds_its_mark_for_its_own_step() {
     assert_eq!(of_slow(90.0), at_moment(90.0));
 }
 
-// The times of a live track may go back: the latest time before the moment counts, not
-// the last point of the list before it.
+// The times of a live track may go back: the latest time
+// before the moment counts, not the last point of the
+// list before it.
 #[test]
 fn a_held_mark_of_times_that_go_back_is_found_by_time() {
     let mut points = Points::default();

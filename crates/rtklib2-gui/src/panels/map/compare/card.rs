@@ -1,5 +1,5 @@
-//! The card of the comparison at the top right of the map: the reference, what is drawn,
-//! and a row of numbers for each shown track.
+//! The card of the comparison at the top right of the map: the reference, what is
+//! drawn, and a row of numbers for each shown track.
 
 use eframe::egui;
 
@@ -9,8 +9,8 @@ use crate::layers::{cut_middle, kind_name, paint_mark};
 use crate::panels::distance_text;
 use crate::panels::map::{Colouring, Tracks};
 
-/// The head of the rows: while the time stands at a moment, while Play runs or without a
-/// moment, and on a narrow map.
+/// The head of the rows: while the time stands at a moment, while Play runs or without
+/// a moment, and on a narrow map.
 const HEAD_AT_MOMENT: &str = "Metres at this moment";
 const HEAD_AT_LAST: &str = "Metres at the last common epoch";
 const HEAD_NARROW: &str = "Metres";
@@ -76,8 +76,8 @@ pub(crate) fn estimate_text(estimate: Estimate) -> String {
     }
 }
 
-/// The cells of the numbers East, North, Up and Horizontal of a row; `Err` holds the one
-/// text that stands over them.
+/// The cells of the numbers East, North, Up and Horizontal of a row; `Err` holds the
+/// one text that stands over them.
 fn numbers(distance: Distance) -> Result<[String; 4], &'static str> {
     match distance {
         Distance::Of { offset, up } => {

@@ -1,5 +1,5 @@
-//! Tests of the rows of the comparison on made-up tracks. Each assert message starts with
-//! the id of its check; search the id in this file to find the check.
+//! Tests of the rows of the comparison on made-up tracks. Each assert message starts
+//! with the id of its check; search the id in this file to find the check.
 
 use std::sync::Arc;
 use std::time::Instant;

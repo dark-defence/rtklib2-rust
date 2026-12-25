@@ -498,8 +498,8 @@ fn the_keys_hold_with_a_recording_while_the_pointer_rests_on_a_plot() {
     keys_hold_on_a_resting_pointer(&mut app, last - midnight());
 }
 
-// A moment of a recording that no shown track has: no large mark, and the newest points
-// of a live receiver are not drawn as if they were of the moment.
+// A moment of a recording that no shown track has: no large mark, and the newest
+// points of a live receiver are not drawn as if they were of the moment.
 #[test]
 fn a_moment_outside_all_shown_tracks_shows_no_large_mark() {
     let (mut app, _file) = opened("outside");

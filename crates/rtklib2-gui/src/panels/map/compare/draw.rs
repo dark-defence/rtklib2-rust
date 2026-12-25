@@ -59,8 +59,8 @@ fn ellipse(middle: [f64; 3], axes: Axes) -> Vec<[f64; 3]> {
     points.collect()
 }
 
-/// The ellipse of one large mark, when its size on the screen allows it: filled, with an
-/// edge, and dashed for a radius that a receiver reports.
+/// The ellipse of one large mark, when its size on the screen allows it: filled, with
+/// an edge, and dashed for a radius that a receiver reports.
 fn shapes_of(projection: &Projection, one: Around, out: &mut Vec<egui::Shape>) {
     let (axes, reported) = match (one.estimate, one.estimate.axes()) {
         (_, Some(axes)) => (axes, false),
@@ -133,8 +133,8 @@ mod tests {
     use rtklib2_core::coord::{Geodetic, ecef_to_enu, geodetic_to_ecef};
 
     // The estimate of the first line of the file of the single point solution of the
-    // checks: half axes 4.201537799 m and 3.858606039 m, the long one 92.166042 deg from
-    // east to north. Its far point is that far, and nearly north of the middle.
+    // checks: half axes 4.201537799 m and 3.858606039 m, the long one 92.166042 deg
+    // from east to north. Its far point is that far, and nearly north of the middle.
     #[test]
     fn the_points_of_an_ellipse_lie_on_it() {
         let place = Geodetic::from_raw([35.0_f64.to_radians(), 139.0_f64.to_radians(), 0.0]);

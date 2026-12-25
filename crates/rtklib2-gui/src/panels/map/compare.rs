@@ -1,9 +1,9 @@
-//! The comparison of the shown tracks with one of them on the map: for each one, how far
-//! it is from the reference at one moment. The distances are not errors: the reference
-//! can be wrong too.
+//! The comparison of the shown tracks with one of them on the map: for each one, how
+//! far it is from the reference at one moment. The distances are not errors: the
+//! reference can be wrong too.
 //!
-//! The two positions of a row are of one moment that both tracks have. A held large mark
-//! of a slow track is never compared with a position of another time.
+//! The two positions of a row are of one moment that both tracks have. A held large
+//! mark of a slow track is never compared with a position of another time.
 
 use rtklib2_core::coord::{EcefPosition, ecef_to_geodetic};
 use rtklib2_core::time::Time;
@@ -47,7 +47,8 @@ pub(crate) struct Compared<'a> {
 pub(crate) struct Compare {
     /// The card is shown, with its lines and ellipses.
     pub(crate) on: bool,
-    /// The track that the user chose to compare with. It holds while that track is shown.
+    /// The track that the user chose to compare with. It holds while that track is
+    /// shown.
     pub(crate) reference: Option<TrackOrigin>,
     /// Lines lead from the reference to the other tracks.
     pub(crate) lines: bool,
@@ -90,8 +91,8 @@ pub(crate) struct Row {
     /// The type and the estimate of the position of the row, when it has one.
     pub(crate) kind: Option<SolutionKind>,
     pub(crate) estimate: Estimate,
-    /// How long before the moment the positions of the row are (s), when the time stands
-    /// and they are older.
+    /// How long before the moment the positions of the row are (s), when the time
+    /// stands and they are older.
     pub(crate) age_s: Option<f64>,
     /// The ground points of the reference and of the track that are compared.
     pub(crate) ends: Option<[[f64; 3]; 2]>,
