@@ -157,8 +157,8 @@ All messages go to standard error. At the end of a run one line says
 `SIGINT` (Ctrl-C) and `SIGTERM` stop a run once its inputs are read: the solutions of the
 epochs before the stop are written, the last line is `stopped: <n> of <m> epochs` and the
 exit code is 1. A combined run that is stopped has no solution line, only the header; it
-solves each epoch twice, so `<m>` is twice the count of rover epochs. Before the inputs are read, the signal ends the program and nothing is
-written.
+solves each epoch twice, so `<m>` is twice the count of rover epochs. Before the inputs are
+read, the signal ends the program and nothing is written.
 
 ## Examples
 

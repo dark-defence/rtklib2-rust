@@ -327,9 +327,9 @@
 //! `H' P H + R`. RTKLIB-EX computes `(I - K H') P` with a matrix inverse. With dynamics on
 //! and 15 s or more between the epochs that form can lose every digit: variances become zero
 //! or negative, and later positions can be wrong by kilometres. The deviations can differ
-//! from 10 s between the epochs on. Without dynamics the deviations differ by at most
-//! 0.006 m in the stored runs. An update whose `H' P H + R` is not positive definite is
-//! refused with an error; RTKLIB-EX goes on.
+//! from 10 s between the epochs on, seldom from 5 s on. Without dynamics the deviations
+//! differ by at most 0.006 m in the stored runs. An update whose `H' P H + R` is not
+//! positive definite is refused with an error; RTKLIB-EX goes on.
 //!
 //! KD-RK19: with [`GlonassAmbiguity::FixAndHold`] a hold moves fractions of GLONASS phase
 //! biases into channel biases on the first two frequencies only. A third frequency has one
