@@ -763,16 +763,20 @@ them: think of this before you share a picture of the window.
 point with the position that the receiver reports, and the accuracy with its estimate. It
 writes nothing: **Write** and **Undo** work as for typed numbers. From **Measure the
 point** it also chooses **Known point**, so a finished survey becomes a point that stays.
-The button is off, with the reason beside it, when the receiver has no fix, when no
+The button is off, with the reason beside it, when the receiver has no 3D fix, when no
 position came in the last 3 seconds, and when the receiver works with a known point
-already. When a typed point is more than 50 m from the position of now, a warning says so.
+already. A single position is some metres off: the best source is an RTK result. When a
+typed point is more than 50 m from the position of now, a warning says so. A receiver that
+works with a known point reports that point, so there is no warning then.
 
 While the receiver measures its point, the card shows the time that has passed and the
-accuracy that is reached. The survey goes on until both limits are met, and the card
-says which one is open. When the survey is done, the card says so. For this the program
-turns the message UBX-NAV-SVIN on, in RAM only, while the card of **Measure the point**
-is shown, and off again after that. A receiver that had it on before keeps it on. It
-stays on in RAM when the connection ends while the card is shown, until power off.
+accuracy that is reached. The survey goes on until both limits are met, and the card says
+which one is open. When the survey is done, the card says so. A limit of 0 that the
+receiver holds already gets a warning, and other settings can still be written. For this
+the program turns the message UBX-NAV-SVIN on, in RAM only, while the card of
+**Measure the point** is shown, and off again after that. A receiver that had it on before
+keeps it on. It stays on in RAM when the connection ends while the card is shown, until
+power off.
 
 When the USB port is set to send no corrections, the card says so and can switch them on.
 
