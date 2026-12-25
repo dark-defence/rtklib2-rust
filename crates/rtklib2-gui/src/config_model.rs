@@ -1481,7 +1481,7 @@ fn asks_first(id: KeyId) -> bool {
     base::of_card(id) || config_base::CORRECTIONS.iter().any(|key| key.id == id)
 }
 
-pub(crate) mod base;
+mod base;
 mod live;
 #[cfg(test)]
 pub(crate) use base::tests as card_tests;

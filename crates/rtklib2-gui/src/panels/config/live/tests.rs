@@ -5,12 +5,13 @@ use std::time::{Duration, Instant};
 
 use eframe::egui;
 use rtklib2_formats::ubx::Message;
-use rtklib2_formats::ubx::nav::{HpPosition, NavHpPosLlh};
+use rtklib2_formats::ubx::nav::{FixType, HpPosition, NavHpPosLlh, NavPvt};
 use rtklib2_formats::ubx::nav_svin::NavSvin;
 
 use super::super::tests::{SMALL, Screen, TALL};
 use super::*;
-use crate::config_model::base::tests::{ram, read};
+use crate::config_model::card_tests::{ram, read};
+use crate::config_model::{NO_END_TEXT, NO_TIME_TEXT};
 use crate::live_spp::tests::pvt;
 use crate::message::Latest;
 
@@ -27,7 +28,10 @@ fn live(fix_ok: bool, at: Instant) -> LiveData {
     (hp.h_acc_m, hp.v_acc_m) = (0.3, 0.4);
     LiveData {
         pvt: Some(Latest {
-            value: pvt(1000, fix_ok, Some(0.0)),
+            value: NavPvt {
+                fix_type: FixType::Fix3D,
+                ..pvt(1000, fix_ok, Some(0.0))
+            },
             at,
         }),
         hp_pos: Some(Latest { value: hp, at }),
@@ -179,7 +183,7 @@ fn the_progress_says_when_the_survey_is_done_or_not_running() {
         lines(Some(svin(303, 0.834, true, false))),
         [
             "Survey done: 5 min 3 s, 0.83 m reached.",
-            "\"Take the position of now\" keeps this point as a known point.",
+            "\"Take the position of now\" and Write keep this point as a known point.",
         ]
     );
     assert_eq!(
@@ -255,8 +259,9 @@ fn a_base_says_when_the_usb_port_sends_no_corrections() {
 #[test]
 fn the_survey_card_with_its_longest_words_fits_800_by_500() {
     let at = Instant::now();
-    for (dark, scale) in [(true, 1.0), (false, 2.0)] {
-        let mut data = live(false, at);
+    // With a fix the words about the best source stand beside the button.
+    for (dark, scale, fix_ok) in [(true, 1.0, false), (false, 2.0, false), (true, 2.0, true)] {
+        let mut data = live(fix_ok, at);
         data.svin = Some(Latest {
             value: svin(130, 6.2, false, true),
             at,
@@ -274,4 +279,115 @@ fn the_survey_card_with_its_longest_words_fits_800_by_500() {
             assert!(rect.right() <= SMALL.x + 0.5, "{text}");
         }
     }
+}
+
+// Only a fix from satellites with a height gives the position of now.
+#[test]
+fn only_a_3d_fix_gives_the_position_of_now() {
+    let at = Instant::now();
+    for (fix_type, taken) in [
+        (FixType::NoFix, false),
+        (FixType::DeadReckoning, false),
+        (FixType::Fix2D, false),
+        (FixType::Fix3D, true),
+        (FixType::GnssDeadReckoning, true),
+        (FixType::TimeOnly, true),
+        (FixType::Other(6), false),
+    ] {
+        let mut data = live(true, at);
+        data.pvt.as_mut().expect("there").value.fix_type = fix_type;
+        let screen = screen(data, at, Duration::ZERO);
+        let mut model = read(&ram(1, 0, true)).0;
+        assert_eq!(button_is_off(&screen, &mut model), !taken, "{fix_type:?}");
+        let said = screen.settle(&mut model).has(NO_FIX_TEXT);
+        assert_eq!(said, !taken, "{fix_type:?}");
+    }
+}
+
+#[test]
+fn the_button_names_the_best_source_until_a_survey_is_done() {
+    let at = Instant::now();
+    let said = |state: Option<NavSvin>, mode, fix_ok| {
+        let mut data = live(fix_ok, at);
+        data.svin = state.map(|value| Latest { value, at });
+        let screen = screen(data, at, Duration::ZERO);
+        screen
+            .settle(&mut read(&ram(mode, 0, true)).0)
+            .has(SOURCE_TEXT)
+    };
+    assert!(said(None, 1, true));
+    assert!(said(Some(svin(60, 6.0, false, true)), 1, true));
+    assert!(!said(Some(svin(303, 0.8, true, false)), 1, true));
+    assert!(!said(None, 1, false), "the reason stands there");
+    assert!(!said(None, 2, true), "a base with a known point");
+}
+
+/// A receiver that surveys with these limits, in s and in steps of 0.1 mm.
+fn surveying(time: i64, limit: i64) -> crate::config_model::card_tests::Ram {
+    let mut values = ram(1, 2, false);
+    for (key, number) in [
+        (keys::TMODE_SVIN_MIN_DUR, time),
+        (keys::TMODE_SVIN_ACC_LIMIT, limit),
+    ] {
+        let raw = crate::config_base::raw(&key, number).expect("fits");
+        values.insert(key.id, raw);
+    }
+    values
+}
+
+// A zero that the receiver holds is said, and stops no write of another setting.
+#[test]
+fn a_limit_of_zero_that_the_receiver_holds_is_said_and_blocks_nothing() {
+    let at = Instant::now();
+    for (time, limit, words) in [
+        (300, 0, NO_END_TEXT),
+        (0, 0, NO_END_TEXT),
+        (0, 50_000, NO_TIME_TEXT),
+    ] {
+        let mut data = live(true, at);
+        data.svin = Some(Latest {
+            value: svin(60, 6.0, false, true),
+            at,
+        });
+        let screen = screen(data, at, Duration::ZERO);
+        let mut model = read(&surveying(time, limit)).0;
+        model.set_number(keys::RATE_MEAS.id, 0.2).expect("a rate");
+        let drawn = screen.settle(&mut model);
+        assert!(drawn.has(words), "{time} {limit}");
+        assert!(!drawn.has("0 m or better"), "{time} {limit}");
+        assert!(!drawn.has(crate::config_base::ZERO_TEXT));
+        let bar = model.bar();
+        assert!(bar.edits && !bar.wrong, "{time} {limit}");
+    }
+}
+
+// A zero that the user types is the error of its field, as before.
+#[test]
+fn a_typed_limit_of_zero_is_an_error_of_the_field() {
+    let at = Instant::now();
+    for (key, words) in [
+        (keys::TMODE_SVIN_ACC_LIMIT, NO_END_TEXT),
+        (keys::TMODE_SVIN_MIN_DUR, NO_TIME_TEXT),
+    ] {
+        let screen = screen(live(true, at), at, Duration::ZERO);
+        let mut model = read(&surveying(300, 50_000)).0;
+        model.set_field(key.id, "0");
+        let drawn = screen.settle(&mut model);
+        assert!(drawn.has(crate::config_base::ZERO_TEXT), "{}", key.name);
+        assert!(!drawn.has(words), "{}", key.name);
+        assert!(model.bar().wrong, "{}", key.name);
+    }
+}
+
+// The mode is edited: the zero is an error, not only words.
+#[test]
+fn a_zero_limit_under_a_changed_mode_is_an_error() {
+    let mut values = surveying(300, 0);
+    let known = crate::config_base::raw(&keys::TMODE_MODE, 2).expect("fits");
+    values.insert(keys::TMODE_MODE.id, known);
+    let mut model = read(&values).0;
+    model.set_mode(crate::config_base::SURVEY);
+    model.set_field(keys::TMODE_SVIN_ACC_LIMIT.id, "0");
+    assert_eq!(model.survey_warning(), None);
+    assert!(model.bar().wrong);
 }
