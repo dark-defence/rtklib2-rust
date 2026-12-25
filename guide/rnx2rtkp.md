@@ -113,6 +113,13 @@ the run ends before any data is read. The list is in the
 `combined-nophasereset` the filter of the forward pass goes on in the backward pass; no
 command line option gives it.
 
+With `out-solstatic` `single` a run in the mode static or static start writes one solution
+line: the last solution, in the order of the run, whose quality is as good as that of the
+one before or better. Its time is that of the first epoch that the relative step took up,
+also when that epoch has no solution; a backward run gives the time of the solution. The
+end line then reads `solutions: 1 of <n> epochs`. Time marks give the same lines as in a
+run without this value. The other modes take no note of it.
+
 ## Antennas
 
 An option file can name the antennas: `ant1-anttype` and `ant2-anttype`, a name or `*`

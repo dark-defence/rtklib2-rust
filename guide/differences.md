@@ -2770,6 +2770,19 @@ These behaviors of the C code are kept on purpose.
   `pos1-tidecorr`).
 - Effect: Old files read as in C, and the caller can see each guess.
 
+### KD-PP4
+
+- Kind: kept as in C.
+- Defined in: `rtklib2_core::post` (file `crates/rtklib2-core/src/post.rs`).
+- C place: `src/postpos.c`: function `procpos`, lines 481-489 and 519-521; function
+  `combres`, lines 577-580 and 642-651.
+- C does: The one line of a static run with `out-solstatic` `single` has the time of the
+  first epoch that reached the filter, also when that epoch has no solution. In a run that
+  goes back, a later solution with an earlier time takes that place.
+- rtklib2 does: Does the same.
+- Effect: The time of the line can be that of an epoch without a solution: with a base
+  that starts late, a forward run writes the time of the first rover epoch and the age 0.
+
 ### K14
 
 - Kind: kept as in C.

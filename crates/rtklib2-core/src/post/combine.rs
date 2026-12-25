@@ -106,7 +106,7 @@ pub(super) fn merge(
 }
 
 /// The place of a status in the choice between two passes: the lower number is the better.
-fn rank(status: SolutionStatus) -> u8 {
+pub(super) fn rank(status: SolutionStatus) -> u8 {
     match status {
         SolutionStatus::Ppp => SolutionStatus::Fix.q(),
         other => other.q(),

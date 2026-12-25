@@ -274,6 +274,7 @@ pub(super) fn solve(
     rtk.double_differences.clear();
     rtk.baseline_residuals.clear();
     rtk.attempts.clear();
+    rtk.processed = None;
     // an epoch without records is skipped (known difference D15)
     let excluded = &rtk.options.excluded_satellites;
     let rover = prepare(rover, &rtk.options.systems, excluded);
@@ -343,6 +344,7 @@ fn solve_epoch(
             return Err(error.clone());
         }
     }
+    rtk.processed = rtk.solution.time;
     if let (Some(previous), Some(time)) = (previous, rtk.solution.time) {
         rtk.tt = time - previous;
     }

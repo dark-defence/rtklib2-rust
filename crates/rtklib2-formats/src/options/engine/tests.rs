@@ -150,16 +150,7 @@ fn values_of_the_engines_are_listed() {
 #[test]
 fn values_that_depend_on_another_key_are_listed() {
     let single = ("pos1-posmode", "single");
-    let one = ("out-solstatic", "single");
-    let listed = "out-solstatic";
     check(&[
-        (&[one], ["", "", "", ""]),
-        (&[one, ("pos1-posmode", "static")], ["", "", listed, listed]),
-        (
-            &[one, ("pos1-posmode", "static-start")],
-            ["", "", listed, listed],
-        ),
-        (&[one, single], ["pos1-posmode", "", "", ""]),
         (
             &[("pos1-soltype", "combined"), single],
             ["pos1-posmode pos1-soltype", "", "", ""],
@@ -681,4 +672,16 @@ fn deltas_and_the_variation_switch_go_into_the_options() {
     assert!(options.antenna_rover.phase_centers.is_empty());
     let keys: Vec<_> = unsupported.iter().map(|value| value.key).collect();
     assert_eq!(keys, ["ant1-anttype"]);
+}
+
+/// `out-solstatic` asks a run over whole files for one solution; the run itself takes no
+/// note of it outside the static modes.
+#[test]
+fn the_solution_of_a_static_run_gives_its_option() {
+    for (word, one) in [("all", false), ("single", true)] {
+        let set = set_of(&[("out-solstatic", word)]);
+        let (options, unsupported) = set.post_options();
+        assert_eq!(options.one_solution, one, "{word}");
+        assert_eq!(unsupported, [], "{word}");
+    }
 }

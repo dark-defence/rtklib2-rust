@@ -344,6 +344,20 @@ fn combined_runs_give_the_files_of_c() {
     assert_eq!(last, "solutions: 4 of 4 epochs");
 }
 
+/// `out-solstatic` `single` in a static run: one line, and the end line counts it.
+#[test]
+fn a_static_run_with_one_line_gives_the_file_of_c() {
+    let words = [
+        "-k",
+        "testdata/reference/post_one_comb.conf",
+        "-te",
+        "2026/10/27",
+        "0:02:00",
+    ];
+    let last = check("one-line", &join(&[&words, &MULTI]), "post_one_comb.pos");
+    assert_eq!(last, "solutions: 1 of 5 epochs");
+}
+
 /// A single point run is forward, so `-c` changes nothing.
 #[test]
 fn a_single_point_run_does_not_change_with_the_option_of_a_combined_run() {

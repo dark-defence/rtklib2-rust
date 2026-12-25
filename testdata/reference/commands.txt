@@ -12067,10 +12067,41 @@ positions in the x/y/z form. Commands (sh):
 
 Exit code 0. The empty file of time marks is not stored.
 
+(b) One line for a static run with a base that starts late
+
+The three runs one_fore, one_back and one_comb of section 42 with a base file that lacks its
+epochs before 00:05:00 of 2026/10/27, and the rover file up to 00:06:00. The base file is made
+by the script below and is not stored; the header of each output has its name. Commands (sh),
+in a new folder with a link to testdata, so that the folder late/ stays outside of the
+repository; late/ holds the script output:
+
+  u=testdata/reference; r=testdata/rinex
+  O=$r/STR100AUS_R_20263000000_01H_30S_MO.rnx; B=$r/STR200AUS_R_20263000000_01H_30S_MO.rnx
+  N=$r/STR100AUS_R_20263000000_01D_MN.rnx
+  python3 -I late.py $B late/STR200AUS_late.rnx
+  for n in fore back comb; do <bin>/rnx2rtkp -k $u/post_one_$n.conf -o <out>/post_one_late_$n.pos -te 2026/10/27 0:06:00 $O late/STR200AUS_late.rnx $N; done
+
+late.py:
+
+  import sys
+  L=open(sys.argv[1],'rb').read().split(b'\n')[:-1]
+  h=next(i for i,l in enumerate(L) if l[60:73]==b'END OF HEADER')+1
+  out=L[:h]; keep=False
+  for l in L[h:]:
+      if l[:1]==b'>': keep=int(l[13:15])*3600+int(l[16:18])*60+float(l[19:29])>=300
+      if keep: out.append(l)
+  open(sys.argv[2],'wb').write(b'\n'.join(out)+b'\n')
+
+Exit code 0 in each run. The empty files of time marks are not stored. The program of section
+45 gives the same bytes, so stable/ has no file of these runs.
+
 Size and SHA-256:
 
 eff0babc90d04dfdcc9dac295832e8069132ecfbf9d371c1a04e1cf8f8992d72    2326 post_comb_enu_xyz.conf
 0b1df31b780ed2307f96452a0792af6f989117851b75b7ce5ca9e8d44ad2e543   17203 post_comb_enu_xyz.pos
 3e44febe54ac6000475f27e87543680a659b47965adfdfea4c3a199909dbd00e   17203 stable/post_comb_enu_xyz.pos
+48ba5a46e9f2a943a01c754e0657c1941e5b7bc32d0fff933d9375fc493e3c7f     754 post_one_late_fore.pos
+a13de9a87a822aab1eafd5e4baa6aab1e7501e1f9d7373898cb415d428a610f9     754 post_one_late_back.pos
+ab9949761de44d3904e73eeea6187746b31ae9712f6fcbee1e2ffa37538fea54     754 post_one_late_comb.pos
 
 Tests: crates/rtklib2-formats/tests/post_reference_data.rs and post_run_reference.rs.

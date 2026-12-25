@@ -183,12 +183,6 @@ fn base_position_type(set: &OptionSet, run: Run) -> bool {
     }
 }
 
-/// One solution for a static run.
-fn single_static(set: &OptionSet, run: Run) -> bool {
-    let fixed = ["static", "static-start"].contains(&set.word("pos1-posmode"));
-    run == Run::Post && fixed && set.word("out-solstatic") == "single"
-}
-
 use State::{Field, Judged, NoEffect, NoField, Output};
 
 /// Every key of an option file with its state, in the order of the file.
@@ -262,7 +256,7 @@ const STATES: [(&str, State); 128] = [
     ("out-maxsolstd", Field),
     ("out-height", Output(|s| s.word("out-height") == "geodetic")),
     ("out-geoid", NoEffect(BEHIND)),
-    ("out-solstatic", Judged(single_static)),
+    ("out-solstatic", Field),
     ("out-nmeaintv1", NoEffect(BEHIND)),
     ("out-nmeaintv2", NoEffect(BEHIND)),
     ("out-outstat", NoEffect(NO_SOLUTION)),
@@ -642,10 +636,11 @@ impl OptionSet {
     ///
     /// With `pos1-posmode` `single` the options are those of
     /// [`OptionSet::spp_options`] and the run is forward; `pos1-soltype` and
-    /// `out-solstatic` then change nothing. In each other case the options are those of
-    /// [`OptionSet::rtk_options`], and `forward`, `backward`, `combined` and
-    /// `combined-nophasereset` of `pos1-soltype` give [`Direction::Forward`],
-    /// [`Direction::Backward`], [`Direction::Combined`] and
+    /// `out-solstatic` then change nothing. `out-solstatic` `single` gives
+    /// [`PostOptions::one_solution`], which a run takes note of in a static mode only. In
+    /// each other case the options are those of [`OptionSet::rtk_options`], and `forward`,
+    /// `backward`, `combined` and `combined-nophasereset` of `pos1-soltype` give
+    /// [`Direction::Forward`], [`Direction::Backward`], [`Direction::Combined`] and
     /// [`Direction::CombinedKeepFilter`]. With the `ant2-postype` `single`, `posfile` or
     /// `rinexhead`, [`OptionSet::base_position`] gives `None`: the run over files
     /// (`post_files` of the crate `rtklib2-stream`) finds the position.
@@ -661,6 +656,7 @@ impl OptionSet {
             "combined-nophasereset" => Direction::CombinedKeepFilter,
             _ => Direction::Forward,
         };
+        options.one_solution = self.word("out-solstatic") == "single";
         (options, self.listed(Run::Post, false))
     }
 
