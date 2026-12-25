@@ -5,7 +5,7 @@ use eframe::egui;
 use rtklib2_core::time::Time;
 
 use super::PlotFile;
-use crate::layers::paint_mark;
+use crate::layers::{cut_middle, paint_mark};
 use crate::panels::kind_color;
 use crate::series::strip;
 use crate::track::SolutionKind;
@@ -98,10 +98,10 @@ impl Strips {
         let mut top = area.top();
         for (plotted, line) in files.iter().zip(&self.lines) {
             let font = egui::FontId::proportional(height.min(HEIGHT) + 1.0);
-            let name = plotted.file.name().to_owned();
-            let mut job = egui::text::LayoutJob::simple_singleline(name, font, text_color);
-            job.wrap = egui::text::TextWrapping::truncate_at_width(names.width() - MARK_WIDTH);
-            let galley = painter.layout_job(job);
+            let layout = |text| painter.layout_no_wrap(text, font.clone(), text_color);
+            let room = names.width() - MARK_WIDTH;
+            let fits = |text: &str| layout(text.to_owned()).size().x <= room;
+            let galley = layout(cut_middle(plotted.file.name(), fits));
             let at = egui::pos2(
                 area.left() + MARK_WIDTH,
                 top + (height - galley.size().y) / 2.0,

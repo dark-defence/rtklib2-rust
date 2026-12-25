@@ -151,7 +151,7 @@ fn a_tab_leaves_the_start_view() {
     let at = place_of(&mut app, "Plots");
     click(&mut app, at);
     assert_eq!(app.view, View::Plots);
-    assert!(all_text(&mut app).contains("Open a solution file to see its plots."));
+    assert!(all_text(&mut app).contains("Open a solution file or a recording to see its plots."));
 }
 
 #[test]
@@ -366,10 +366,9 @@ fn row_names(app: &App) -> Vec<String> {
         .map(|row| match row {
             Row::Open(open) => open.name().to_owned(),
             Row::Kml(open) => open.name().to_owned(),
-            Row::Waiting { name, .. }
-            | Row::Reading { name, .. }
-            | Row::Failed { name, .. }
-            | Row::Recording { name, .. } => name.to_owned(),
+            Row::Waiting { name, .. } | Row::Reading { name, .. } | Row::Failed { name, .. } => {
+                name.to_owned()
+            }
         })
         .collect()
 }
@@ -598,6 +597,30 @@ fn the_buttons_of_the_start_card_and_of_the_plots_are_off_while_the_dialog_is_op
     }
 }
 
+/// Opens `paths`, polls and draws frames until every file and recording is read.
+pub(super) fn open_and_read(app: &mut App, paths: Vec<PathBuf>) {
+    app.open(paths);
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    loop {
+        let ctx = app.ctx.clone();
+        app.poll(&ctx);
+        window_frame(app, egui::RawInput::default(), SCREEN);
+        let files = app
+            .files
+            .rows()
+            .any(|row| matches!(row, Row::Waiting { .. } | Row::Reading { .. }));
+        let recordings = app.receivers.iter().any(|one| {
+            let recording = one.recording();
+            recording.is_some_and(|r| r.is_waiting() || r.is_reading())
+        });
+        if !files && !recordings {
+            return;
+        }
+        assert!(std::time::Instant::now() < end, "a file is still read");
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+}
+
 /// A recording in a folder of its own, with a made-up message of a receiver.
 struct Recorded(PathBuf);
 
@@ -627,66 +650,12 @@ impl Drop for Recorded {
 fn the_card_of_files_names_recordings() {
     let mut app = App::offline();
     let text = all_text(&mut app);
-    for part in [".ubx", "Recording of a u-blox receiver: make RINEX files"] {
+    for part in [
+        ".ubx",
+        "Recording of a u-blox receiver: map, plots, all views, RINEX",
+    ] {
         assert!(text.contains(part), "{part}: {text}");
     }
-}
-
-// A recording alone leaves the view as it is. Its row has its size and the button of
-// the window, and it is not counted as an open file.
-#[test]
-fn a_recording_has_a_row_with_the_button_of_the_rinex_window() {
-    let recording = Recorded::new("row");
-    for view in [View::Start, View::Dashboard] {
-        let mut app = App::offline();
-        app.view = view;
-        app.open(vec![recording.path()]);
-        settle(&mut app.files, &app.ctx);
-        assert_eq!(app.view, view);
-        assert_eq!(app.files.open_count(), 0);
-    }
-    let mut app = App::offline();
-    app.view = View::Dashboard;
-    app.open(vec![recording.path()]);
-    settle(&mut app.files, &app.ctx);
-    let text = all_text(&mut app);
-    for part in ["log.ubx", "Recording, 0.8 MB", "Make RINEX...", "Remove"] {
-        assert!(text.contains(part), "{part}: {text}");
-    }
-    assert!(!text.contains(" file, "), "{text}");
-    let at = place_of(&mut app, "Make RINEX...");
-    click(&mut app, at);
-    let text = all_text(&mut app);
-    assert!(text.contains("Make RINEX files"), "{text}");
-    assert!(!app.entry().has_session());
-    let at = place_of(&mut app, "Remove");
-    click(&mut app, at);
-    assert_eq!(app.files.rows().count(), 0);
-}
-
-// The button in the row of an opened recording sends nothing to a connected receiver.
-#[test]
-fn the_button_in_the_row_of_a_recording_sends_the_receiver_nothing() {
-    let recording = Recorded::new("row-sends");
-    let mut app = App::offline();
-    let (session, commands, _events) = SessionHandle::fed();
-    app.entry_mut().set_session(session);
-    app.connected("/dev/x", TagIssuer::default(), &[]);
-    app.view = View::Dashboard;
-    app.open(vec![recording.path()]);
-    settle(&mut app.files, &app.ctx);
-    all_text(&mut app);
-    // The poll of the version that a connection sends.
-    while commands.try_recv().is_ok() {}
-    let at = place_of(&mut app, "Make RINEX...");
-    click(&mut app, at);
-    let text = all_text(&mut app);
-    assert!(text.contains("Make RINEX files"), "{text}");
-    assert!(
-        commands.try_recv().is_err(),
-        "a request went to the receiver"
-    );
-    assert!(app.entry_mut().model.take_outbox().is_empty());
 }
 
 // The last recording of a receiver has a line and the button in the left panel. While
@@ -721,8 +690,10 @@ fn the_last_recording_of_a_receiver_has_the_button_and_sends_it_nothing() {
     assert!(commands.try_recv().is_err());
 
     app.view = View::Dashboard;
-    app.open(vec![recording.path()]);
-    settle(&mut app.files, &app.ctx);
+    open_and_read(&mut app, vec![recording.path()]);
+    // The recording is selected; the connection of the receiver has the line.
+    app.receivers.select(ReceiverId::FIRST);
+    app.view = View::Dashboard;
     let text = all_text(&mut app);
     assert!(text.contains("Last recording: log.ubx, 3.9 MB"), "{text}");
     let at = place_of(&mut app, "Make RINEX...");
@@ -757,8 +728,8 @@ fn the_last_recording_of_a_receiver_has_the_button_and_sends_it_nothing() {
             _ => None,
         })
         .collect();
-    // The one of the recording and the one of the row of the file.
-    assert_eq!(found.len(), 2, "{found:?}");
+    // The one of the last recording.
+    assert_eq!(found.len(), 1, "{found:?}");
     // egui shows no tooltip right after a click: some frames pass before the pointer
     // moves on.
     for _ in 0..20 {

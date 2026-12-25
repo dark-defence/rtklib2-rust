@@ -36,9 +36,8 @@ use crate::panels::rinex::RinexWindow;
 use crate::panels::rtklib2::SwitchChange;
 use crate::panels::satellites::{SatelliteView, Sky, receiver_position};
 use crate::panels::{device, fix, messages, rtklib2, signals, sky, start, status_bar};
-#[cfg(test)]
 use crate::receivers::Receiver;
-use crate::receivers::{PortSystem, ReceiverId, Receivers};
+use crate::receivers::{FULL_TEXT, PortSystem, ReceiverId, Receivers};
 use crate::session::{
     Command, Event, GUI_MESSAGE_ITEMS, MessageSet, RAW_MESSAGE_ITEMS, ReadRequest, Request,
     SessionHandle, Tag, TagIssuer,
@@ -48,6 +47,10 @@ use crate::track::TrackOrigin;
 /// How long the status bar says that a place was copied, in place of the status of the
 /// selected receiver.
 const NOTICE_TIME: Duration = Duration::from_secs(5);
+
+/// Said in the view Configuration of a recording.
+const RECORDING_CONFIG_TEXT: &str = "This is a recording. There is no receiver to configure.";
+const RECORDING_CONFIG_HINT: &str = "Select a connected receiver, or connect one.";
 
 /// Said on both switches: the program writes to RAM only and never turns off.
 pub(crate) const OUTPUTS_STAY_TEXT: &str = "The receiver keeps these outputs until it restarts or loses power. The program does not turn them off.";
@@ -287,8 +290,21 @@ impl App {
         }
     }
 
+    /// Opens the recording at `path` as an entry of the list, selected. The view Map and
+    /// the view Plots show its tracks, so another view gives way to the map.
+    fn open_recording(&mut self, path: PathBuf) {
+        let now = self.now();
+        if self.receivers.open_recording(path, now).is_none() {
+            self.notice = Some((FULL_TEXT.to_owned(), now + NOTICE_TIME));
+        } else if !matches!(self.view, View::Map | View::Plots) {
+            self.view = View::Map;
+        }
+        // It is read from the next frame on.
+        self.ctx.request_repaint();
+    }
+
     /// After files were added: the view Map when one is named like a KML file, which
-    /// has no plots. Recordings alone have no view of their own: the view stays. Else a
+    /// has no plots. A recording picks its view when it is found to be one. Else a
     /// view that shows files stays, and any other one gives way to the plots.
     fn show_files(&mut self) {
         match self.files.added() {
@@ -305,9 +321,16 @@ impl App {
         if self.files.poll(ctx) {
             self.show_files();
         }
+        for path in self.files.take_recordings() {
+            self.open_recording(path);
+        }
     }
 
     fn connect(&mut self, path: String, baud_rate: u32) {
+        // No port is opened on the entry of a recording.
+        if self.receivers.selected().recording().is_some() {
+            return;
+        }
         // Two connections of one port would each get a part of its bytes.
         if let Some(name) = self.receivers.port_user(&path, PortSystem::HERE) {
             let text = format!("This port is in use by {name}.");
@@ -360,6 +383,7 @@ impl App {
                     self.rinex.open(&last.path);
                 }
             }
+            Action::OpenRecording(path) => self.open_recording(path),
             Action::Invalid(text) => self.receivers.selected_mut().model.status = text,
         }
     }
@@ -399,14 +423,7 @@ impl App {
 
 impl eframe::App for App {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        let now = self.now();
-        let polled = self.receivers.poll(self.options, now);
-        if polled.more {
-            ctx.request_repaint();
-        } else if polled.idle {
-            ctx.request_repaint_after(IDLE_REPAINT);
-        }
-        self.poll_files(ctx);
+        self.poll(ctx);
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
@@ -418,6 +435,19 @@ impl eframe::App for App {
 }
 
 impl App {
+    /// Takes what the connections, the recordings and the files have to give.
+    /// `App::logic` calls it; tests call it without an `eframe::Frame`.
+    fn poll(&mut self, ctx: &egui::Context) {
+        let now = self.now();
+        let polled = self.receivers.poll(self.options, now);
+        if polled.more {
+            ctx.request_repaint();
+        } else if polled.idle {
+            ctx.request_repaint_after(IDLE_REPAINT);
+        }
+        self.poll_files(ctx);
+    }
+
     /// Draws the window and does the actions of the user. `App::ui` calls it; tests call
     /// it without an `eframe::Frame`.
     fn draw(&mut self, ui: &mut egui::Ui) {
@@ -502,11 +532,6 @@ impl App {
                 }
             }
             Some(LayerAction::Remove(number)) => self.files.stop(number),
-            Some(LayerAction::MakeRinex(number)) => {
-                if let Some(path) = self.files.recording_path(number) {
-                    self.rinex.open(path);
-                }
-            }
             Some(LayerAction::OpenFiles) => self.dialog_wish = true,
             // A row of a file starts no calculation and copies no place.
             Some(LayerAction::StartCalculation | LayerAction::Copy(_)) | None => {}
@@ -551,8 +576,15 @@ impl App {
                 View::Map => self.map_view(ui, now),
                 View::Plots => {
                     let dark = ui.visuals().dark_mode;
-                    let plotted = self.layers.plot_files(&self.files, dark);
-                    let any_open = self.files.open_files().next().is_some();
+                    // Recordings lie on top, as on the map.
+                    let mut plotted = Vec::new();
+                    let mut recorded = false;
+                    for (origin, file) in self.receivers.iter().flat_map(Receiver::plots) {
+                        recorded = true;
+                        plotted.extend(self.layers.plot_of(origin, file, dark));
+                    }
+                    plotted.extend(self.layers.plot_files(&self.files, dark));
+                    let any_open = recorded || self.files.open_files().next().is_some();
                     self.plots.only_kml = !any_open && self.files.open_count() > 0;
                     // Without a file the view holds the button, off while the dialog
                     // is open.
@@ -608,15 +640,25 @@ impl App {
             .collect();
         self.layers.follow(&self.files, &listed);
         for one in self.receivers.iter() {
-            let states = one.model.position_states(one.spp_switch.is_on(), now);
-            self.layers.note_states(one.id(), states);
+            if one.recording().is_some() {
+                self.layers.note_recording(one.id());
+            } else {
+                let states = one.model.position_states(one.spp_switch.is_on(), now);
+                self.layers.note_states(one.id(), states);
+            }
         }
         let ids: Vec<ReceiverId> = listed.iter().map(|&(id, _)| id).collect();
         self.connection.set_in_use(self.receivers.ports_in_use());
         let selected = self.receivers.selected();
         let id = selected.id();
+        // A recording has no connection fields.
+        if selected.recording().is_some() {
+            return;
+        }
         // One receiver alone keeps the plain file name.
-        let receiver = (ids.len() > 1).then(|| (selected.name(), id.number() + 1));
+        let receivers = self.receivers.iter();
+        let several = receivers.filter(|one| one.recording().is_none()).count() > 1;
+        let receiver = several.then(|| (selected.name(), id.number() + 1));
         self.connection.look_at(id, &ids, receiver);
     }
 
@@ -639,6 +681,9 @@ impl App {
     /// Draws the view Map: every receiver and every file.
     fn map_view(&mut self, ui: &mut egui::Ui, now: Instant) {
         let dark = self.ground.dark(ui.visuals().dark_mode);
+        // The satellites of a recording are seen at its end.
+        let (_, seen_at) = self.receivers.selected().times(now);
+        let recording = self.receivers.selected().recording().is_some();
         let (sources, selected) = self.receivers.for_map();
         let shown = self.layers.shown_all(&sources, &self.files, dark);
         let kml = self.layers.kml_shown(&self.files);
@@ -661,7 +706,8 @@ impl App {
             satellites: selected.satellites,
             sat: selected.sat,
             receiver: receiver.and_then(|one| receiver_position(one.tracks)),
-            now,
+            now: seen_at,
+            recording,
         };
         if let Some((position, on)) = self.map.show(ui, tracks, map, Some(sky)) {
             for id in self.layers.set_all(position, on) {
@@ -682,34 +728,45 @@ impl App {
     ) -> (Option<ConfigButton>, Option<SwitchChange>) {
         let name = (self.receivers.len() > 1).then(|| self.receivers.selected().name().to_owned());
         let receiver = self.receivers.selected_mut();
+        let (view_time, now) = receiver.times(now);
+        let recording = receiver.recording().is_some();
         let switch = &receiver.spp_switch;
         let model = &mut receiver.model;
-        let view_time = model.view_time(now);
         let ended = model.has_ended();
         let live = &model.live;
         match view {
             View::Receiver => {
                 ui.columns(2, |columns| {
-                    fix::show(&mut columns[0], live, now);
+                    fix::show(&mut columns[0], live, now, recording);
                     let chosen = &mut self.satellites.chosen;
-                    sky::show(&mut columns[1], live.sat.as_ref(), now, chosen);
+                    sky::show(&mut columns[1], live.sat.as_ref(), now, chosen, recording);
                 });
             }
             View::Signals => {
                 let chosen = &mut self.satellites.chosen;
-                signals::show(ui, live.sig.as_ref(), now, chosen);
+                signals::show(ui, live.sig.as_ref(), now, chosen, recording);
             }
             View::Dashboard => {
-                dashboard::show(ui, &model.history, &mut self.reference, view_time, now);
+                let reference = &mut self.reference;
+                dashboard::show(ui, &model.history, reference, view_time, now, recording);
             }
-            View::Device => device::show(ui, model.mon_ver.as_ref(), live.rf.as_ref(), ended, now),
+            View::Device => {
+                let ver = model.mon_ver.as_ref();
+                device::show(ui, ver, live.rf.as_ref(), ended, recording, now);
+            }
+            View::Configuration if recording => {
+                ui.heading("Configuration");
+                ui.label(RECORDING_CONFIG_TEXT);
+                ui.label(RECORDING_CONFIG_HINT);
+            }
             View::Configuration => {
                 let connected = model.connected;
                 let button = config::show_for(ui, &mut model.config, connected, name.as_deref());
                 return (button, None);
             }
             View::Messages => {
-                messages::show(ui, &model.counts, model.stats.as_ref(), view_time, ended);
+                let stats = model.stats.as_ref();
+                messages::show(ui, &model.counts, stats, view_time, ended, recording);
             }
             View::Rtklib2 => {
                 let change = rtklib2::show(
@@ -717,7 +774,7 @@ impl App {
                     &model.spp,
                     &model.history,
                     switch,
-                    model.connected,
+                    (!recording).then_some(model.connected),
                     view_time,
                     now,
                 );
@@ -753,6 +810,12 @@ impl App {
             EntryAction::Move(id, step) => self.receivers.move_by(id, step),
             EntryAction::Remove(id) => self.receivers.remove(id),
             EntryAction::Row(id, action) => self.do_row(ctx, id, action),
+            EntryAction::MakeRinex(id) => {
+                let recording = self.receivers.get(id).and_then(Receiver::recording);
+                if let Some(recording) = recording {
+                    self.rinex.open(recording.path());
+                }
+            }
         }
     }
 
@@ -765,10 +828,7 @@ impl App {
             }
             LayerAction::StartCalculation => self.receivers.start_calculation(id),
             LayerAction::Copy(origin) => self.copy_place(ctx, origin),
-            LayerAction::GoToKml(..)
-            | LayerAction::MakeRinex(_)
-            | LayerAction::Remove(_)
-            | LayerAction::OpenFiles => {}
+            LayerAction::GoToKml(..) | LayerAction::Remove(_) | LayerAction::OpenFiles => {}
         }
     }
 
@@ -805,6 +865,9 @@ mod file_tests;
 
 #[cfg(all(test, debug_assertions))]
 mod kml_tests;
+
+#[cfg(all(test, debug_assertions))]
+mod recording_tests;
 
 #[cfg(all(test, debug_assertions))]
 mod guide_images;

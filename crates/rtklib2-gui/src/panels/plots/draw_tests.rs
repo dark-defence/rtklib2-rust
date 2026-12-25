@@ -206,7 +206,7 @@ fn with_no_open_file_the_view_has_a_button() {
         assert!(
             frame
                 .text
-                .contains("Open a solution file to see its plots.")
+                .contains("Open a solution file or a recording to see its plots.")
         );
         assert!(!frame.pressed);
     }
@@ -554,7 +554,6 @@ fn the_folder_of_a_file_is_in_no_text() {
                 Row::Failed { name, text, .. } => format!("{name} {text}"),
                 Row::Open(open) => format!("{} {} {:?}", open.name(), open.kinds(), open.file()),
                 Row::Kml(open) => open.name().to_owned(),
-                Row::Recording { name, .. } => name.to_owned(),
             })
             .collect()
     };
@@ -1120,6 +1119,7 @@ fn the_first_file_is_drawn_over_the_others() {
 
 mod cursor;
 mod difference;
+mod recording;
 mod rows;
 mod values_axis;
 mod view;

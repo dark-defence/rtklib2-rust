@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use rtklib2_formats::ubx::cfg::{KeyId, Layer, RawValue, keys};
 
 use super::screen::{Dialog, bbr_wins_line};
-use super::{Column, ConfigModel, Confirm, NOT_SET_TEXT, POLL_REJECTED_TEXT, info_of};
+use super::{Column, ConfigModel, Confirm, NOT_SET_TEXT, POLL_REJECTED_TEXT, fields_of, info_of};
 use crate::config_text;
 
 /// The keys of the base point: its form, its numbers and its accuracy (6.9.28).
@@ -48,7 +48,8 @@ pub(crate) fn factory_keys(
 const FLASH_HIDDEN_LINE: &str = "The receiver does not show the settings kept for good. A value \
     there would act after a restart.";
 
-/// What the dialog would delete, fixed when it opens.
+/// What the dialog would delete, fixed when it opens. The lists hold the keys of the
+/// base point too; [`FactoryLists::keys`] leaves them out.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct FactoryLists {
     /// The keys for the backup battery.
@@ -58,6 +59,20 @@ pub(crate) struct FactoryLists {
     /// The memory was read.
     pub(crate) bbr_read: bool,
     pub(crate) flash_read: bool,
+}
+
+impl FactoryLists {
+    /// The keys that go out for a memory, with the base point or without it.
+    pub(crate) fn keys(&self, layer: Layer, point: bool) -> Vec<KeyId> {
+        let keys = if layer == Layer::Bbr {
+            &self.bbr
+        } else {
+            &self.flash
+        };
+        let mut keys = keys.clone();
+        keys.retain(|id| point || !BASE_POINT_KEYS.contains(id));
+        keys
+    }
 }
 
 /// One box of the dialog.
@@ -75,7 +90,7 @@ fn label(layer: Layer, keys: &[KeyId], read: bool) -> String {
     } else if keys.is_empty() {
         NOT_SET_TEXT.to_owned()
     } else {
-        keys.len().to_string()
+        fields_of(keys.iter().copied()).to_string()
     };
     format!("Delete {}: {state}", config_text::kept_text(layer))
 }
@@ -94,14 +109,15 @@ impl ConfigModel {
         };
         let (bbr, flash) = (stored(Layer::Bbr), stored(Layer::Flash));
         let lists = FactoryLists {
-            bbr: factory_keys(bbr, &known, false),
-            flash: factory_keys(flash, &known, false),
+            bbr: factory_keys(bbr, &known, true),
+            flash: factory_keys(flash, &known, true),
             bbr_read: bbr.is_some(),
             flash_read: flash.is_some(),
         };
         self.open_dialog(Confirm::Defaults {
-            bbr: lists.bbr_read && !lists.bbr.is_empty(),
-            flash: lists.flash_read && !lists.flash.is_empty(),
+            bbr: lists.bbr_read && !lists.keys(Layer::Bbr, false).is_empty(),
+            flash: lists.flash_read && !lists.keys(Layer::Flash, false).is_empty(),
+            point: false,
             lists,
         });
     }
@@ -111,37 +127,78 @@ impl ConfigModel {
         if let Some(Confirm::Defaults {
             bbr: now_bbr,
             flash: now_flash,
+            point,
             lists,
         }) = &mut self.confirm
         {
-            *now_bbr = bbr && !lists.bbr.is_empty();
-            *now_flash = flash && !lists.flash.is_empty();
+            *now_bbr = bbr && !lists.keys(Layer::Bbr, *point).is_empty();
+            *now_flash = flash && !lists.keys(Layer::Flash, *point).is_empty();
         }
+    }
+
+    /// The box "Delete the stored base point too". A memory that has nothing left
+    /// to delete loses its tick.
+    pub(crate) fn set_factory_point(&mut self, on: bool) {
+        if let Some(Confirm::Defaults {
+            bbr, flash, point, ..
+        }) = &mut self.confirm
+        {
+            *point = on;
+            let (bbr, flash) = (*bbr, *flash);
+            self.set_defaults_layers(bbr, flash);
+        }
+    }
+
+    /// The state of the box of the base point and whether a memory holds one, or
+    /// could not be read; `None` for another dialog.
+    pub(crate) fn factory_point(&self) -> Option<(bool, bool)> {
+        let Some(Confirm::Defaults { point, lists, .. }) = &self.confirm else {
+            return None;
+        };
+        let holds = |layer| lists.keys(layer, true) != lists.keys(layer, false);
+        Some((*point, holds(Layer::Bbr) || holds(Layer::Flash)))
     }
 
     /// The boxes of the open dialog, Flash first; `None` for another dialog.
     pub(crate) fn factory_boxes(&self) -> Option<[FactoryBox; 2]> {
-        let Some(Confirm::Defaults { bbr, flash, lists }) = &self.confirm else {
+        let Some(Confirm::Defaults {
+            bbr,
+            flash,
+            point,
+            lists,
+        }) = &self.confirm
+        else {
             return None;
         };
-        let one = |layer, keys: &Vec<KeyId>, read, checked| FactoryBox {
-            layer,
-            label: label(layer, keys, read),
-            checked,
-            enabled: !keys.is_empty(),
+        let one = |layer, read, checked| {
+            let keys = lists.keys(layer, *point);
+            FactoryBox {
+                layer,
+                label: label(layer, &keys, read),
+                checked,
+                enabled: !keys.is_empty(),
+            }
         };
         Some([
-            one(Layer::Flash, &lists.flash, lists.flash_read, *flash),
-            one(Layer::Bbr, &lists.bbr, lists.bbr_read, *bbr),
+            one(Layer::Flash, lists.flash_read, *flash),
+            one(Layer::Bbr, lists.bbr_read, *bbr),
         ])
     }
 
     /// The words of the dialog for the ticked memories.
-    pub(super) fn factory_dialog(&self, bbr: bool, flash: bool, lists: &FactoryLists) -> Dialog {
+    pub(super) fn factory_dialog(
+        &self,
+        bbr: bool,
+        flash: bool,
+        point: bool,
+        lists: &FactoryLists,
+    ) -> Dialog {
+        let of_bbr = lists.keys(Layer::Bbr, point);
+        let of_flash = lists.keys(Layer::Flash, point);
         let ids: Vec<KeyId> = keys::ALL
             .iter()
             .map(|info| info.id)
-            .filter(|id| bbr && lists.bbr.contains(id) || flash && lists.flash.contains(id))
+            .filter(|id| bbr && of_bbr.contains(id) || flash && of_flash.contains(id))
             .collect();
         let mut dialog = Dialog {
             title: "Back to factory settings?".to_owned(),
@@ -149,7 +206,7 @@ impl ConfigModel {
             ..Dialog::default()
         };
         if ids.is_empty() {
-            let line = if lists.bbr.is_empty() && lists.flash.is_empty() {
+            let line = if of_bbr.is_empty() && of_flash.is_empty() {
                 "The receiver holds no kept settings."
             } else {
                 "Choose what to delete. Nothing is deleted until you press Delete."
@@ -160,6 +217,7 @@ impl ConfigModel {
         dialog.intro = Some("Values after the next restart:".to_owned());
         dialog.rows = ids
             .iter()
+            .filter(|id| !BASE_POINT_KEYS.contains(id))
             .filter_map(|id| info_of(*id))
             .map(|info| {
                 let name = config_text::name_of(info.id);
@@ -173,9 +231,27 @@ impl ConfigModel {
                 }
             })
             .collect();
-        dialog
-            .lines
-            .push("The base point stays in the receiver. This cannot be undone.".to_owned());
+        // The numbers of the point are not named.
+        let of_point: Vec<KeyId> = ids
+            .iter()
+            .copied()
+            .filter(|id| BASE_POINT_KEYS.contains(id))
+            .collect();
+        if !of_point.is_empty() {
+            let held = of_point.iter().find_map(|id| self.holder(*id, bbr, flash));
+            let end = held.map_or_else(
+                || "deleted".to_owned(),
+                |(_, holds)| format!("stays: {holds}"),
+            );
+            dialog
+                .rows
+                .push(["Stored base point".to_owned(), end, String::new()]);
+        }
+        let mut line = "Deleted settings cannot be brought back.".to_owned();
+        if !point {
+            line = format!("The stored base point stays in the receiver. {line}");
+        }
+        dialog.lines.push(line);
         // A memory that cannot be read gets no row that could say what it holds.
         if flash && !bbr && !lists.bbr_read {
             dialog.lines.push(bbr_wins_line());
@@ -183,7 +259,8 @@ impl ConfigModel {
         if bbr && !flash && !lists.flash_read {
             dialog.lines.push(FLASH_HIDDEN_LINE.to_owned());
         }
-        dialog.ok = format!("Delete {}", config_text::settings_text(ids.len()));
+        let count = fields_of(ids.into_iter());
+        dialog.ok = format!("Delete {}", config_text::settings_text(count));
         dialog
     }
 

@@ -273,6 +273,16 @@ pub(crate) fn health_text(health: Health) -> String {
     }
 }
 
+/// What a view says when it has no `what`. A recording is seen at its end, so nothing
+/// more comes from it.
+pub(crate) fn none_text(what: &str, recording: bool) -> String {
+    if recording {
+        format!("No {what} in this recording")
+    } else {
+        format!("No {what} yet")
+    }
+}
+
 /// A text label, grey when the value is stale.
 pub(crate) fn value_label(
     ui: &mut egui::Ui,
@@ -359,6 +369,13 @@ mod tests {
         ] {
             assert_eq!(distance_text(m), text, "{m}");
         }
+    }
+
+    // A connection can still send it; a recording cannot.
+    #[test]
+    fn the_words_for_a_missing_thing() {
+        assert_eq!(none_text("NAV-SAT", false), "No NAV-SAT yet");
+        assert_eq!(none_text("NAV-SAT", true), "No NAV-SAT in this recording");
     }
 
     #[test]

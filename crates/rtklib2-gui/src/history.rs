@@ -174,7 +174,6 @@ pub(crate) struct History {
 
 impl History {
     /// The history of a recording: it keeps the samples of the whole log.
-    #[cfg_attr(not(test), expect(dead_code, reason = "no view opens a recording"))]
     pub(crate) fn whole() -> History {
         History::with_limit(WHOLE_SAMPLES_MAX)
     }

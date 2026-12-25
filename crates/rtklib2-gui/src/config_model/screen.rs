@@ -3,7 +3,8 @@
 
 use rtklib2_formats::ubx::cfg::{KeyId, KeyInfo, Layer, RawValue, keys};
 
-use super::{Column, ConfigModel, Confirm, ItemState, Keep, info_of, screen_keys};
+use super::{Column, ConfigModel, Confirm, ItemState, Keep, base, fields_of, info_of, screen_keys};
+use crate::config_base::{self, ROVER, SURVEY};
 use crate::config_text::{self, Entry, Group};
 use crate::session::ResetKind;
 
@@ -89,39 +90,60 @@ const PAIRS: [(KeyId, KeyId); 4] = [
 impl ConfigModel {
     // ---- states ----------------------------------------------------------------
 
-    /// What stands beside the setting.
+    /// What stands beside the setting. A value of two parts has one state.
     pub(crate) fn row_state(&self, info: &KeyInfo) -> RowState {
         let id = info.id;
+        if let Some(reason) = self.field_error(id) {
+            return RowState::Wrong(reason);
+        }
         if let Some(reason) = self.refused(id)
             && self.is_editable(id)
         {
             return RowState::Wrong(reason.to_owned());
         }
-        if let Some(status) = self.item_status(id)
-            && status.state != ItemState::Confirmed
-        {
-            let waits = !status.readback_failed
-                && matches!(
-                    status.state,
-                    ItemState::Pending | ItemState::Acknowledged | ItemState::NoAnswer
-                );
-            let text = status.text(info);
-            return if waits {
-                RowState::Writing(text)
-            } else {
-                RowState::Problem(text)
-            };
+        let fine = config_base::fine_of(id).map(|fine| fine.id);
+        for part in [Some(id), fine].into_iter().flatten() {
+            if let Some(status) = self.item_status(part)
+                && status.state != ItemState::Confirmed
+            {
+                let waits = !status.readback_failed
+                    && matches!(
+                        status.state,
+                        ItemState::Pending | ItemState::Acknowledged | ItemState::NoAnswer
+                    );
+                let text = status.text(info);
+                return if waits {
+                    RowState::Writing(text)
+                } else {
+                    RowState::Problem(text)
+                };
+            }
         }
         if self.is_changed(id)
-            && let Some(was) = self.ram_value(id)
+            && let Some(was) = self.value_in_words(info, |id| self.ram_value(id))
         {
-            return RowState::Changed(config_text::plain(info, was));
+            return RowState::Changed(was);
         }
-        match (self.after_power_off(id), self.ram_value(id)) {
-            (Some(later), Some(now)) if later != now => {
-                RowState::AfterPowerOff(config_text::plain(info, later))
+        let later = self.value_in_words(info, |id| self.after_power_off(id));
+        let now = self.value_in_words(info, |id| self.ram_value(id));
+        match (later, now) {
+            (Some(later), Some(now)) if later != now && !self.hidden(id) => {
+                RowState::AfterPowerOff(later)
             }
             _ => RowState::Nothing,
+        }
+    }
+
+    /// The value of a setting in words, from the values of its keys.
+    fn value_in_words(
+        &self,
+        info: &KeyInfo,
+        value: impl Fn(KeyId) -> Option<RawValue>,
+    ) -> Option<String> {
+        if config_base::fine_of(info.id).is_some() {
+            config_base::steps(info.id, value).map(|steps| config_base::plain(info.id, steps))
+        } else {
+            value(info.id).map(|raw| config_text::plain(info, raw))
         }
     }
 
@@ -167,9 +189,9 @@ impl ConfigModel {
         }
     }
 
-    /// The settings that lose their value at power off, in the order of the key list.
-    /// The messages to this computer do not count: the program sets them at each
-    /// Connect.
+    /// The keys whose value is lost at power off, in the order of the key list: both
+    /// keys of a value of two parts. The messages to this computer do not count: the
+    /// program sets them at each Connect.
     pub(crate) fn lost_keys(&self) -> Vec<KeyId> {
         screen_keys()
             .into_iter()
@@ -177,26 +199,34 @@ impl ConfigModel {
             .collect()
     }
 
-    /// True when the setting is one of [`ConfigModel::lost_keys`]. The type of a base
-    /// does not count: the view does not read its point, and a type kept without it
-    /// would start a base with no point or an old one.
+    /// True when the setting is one of [`ConfigModel::lost_keys`]. A point or a
+    /// survey that the type of the receiver does not use is not lost.
     pub(crate) fn is_lost(&self, id: KeyId) -> bool {
-        let base =
-            id == keys::TMODE_MODE.id && self.ram_value(id).is_some_and(|raw| raw.bits() != 0);
-        !base
-            && config_text::entry_of(id).is_some_and(|entry| entry.group != Group::Messages)
-            && matches!(
+        let differs = |id| {
+            matches!(
                 (self.after_power_off(id), self.ram_value(id)),
                 (Some(later), Some(now)) if later != now
             )
+        };
+        config_text::entry_of(id).is_some_and(|entry| entry.group != Group::Messages)
+            && (!config_base::of_time_mode(id) || self.keys_of_read_base().contains(&id))
+            && (differs(id) || config_base::partner(id).is_some_and(differs))
     }
 
-    /// The number of fields that hold a wrong text.
+    /// The number of fields that hold a wrong text, and the point when no base can
+    /// have it.
     pub(crate) fn wrong_count(&self) -> usize {
-        screen_keys()
+        let texts = screen_keys()
             .into_iter()
-            .filter(|id| self.refused(*id).is_some() && self.is_editable(*id))
-            .count()
+            .filter(|id| {
+                if base::of_card(*id) {
+                    self.field_error(*id).is_some()
+                } else {
+                    self.refused(*id).is_some() && self.is_editable(*id)
+                }
+            })
+            .count();
+        texts + usize::from(self.point_error().is_some())
     }
 
     /// The number of settings of a group that are changed or wrong.
@@ -224,7 +254,8 @@ impl ConfigModel {
     /// The line of the bar at the bottom.
     pub(crate) fn bar(&self) -> Bar {
         let wrong = self.wrong_count();
-        let changes = self.changes().len() + wrong;
+        let changed = fields_of(self.changes().into_iter().map(|(id, _)| id));
+        let changes = changed + wrong;
         let mut lost = false;
         let text = if self.busy() {
             "Waiting for the receiver.".to_owned()
@@ -235,7 +266,7 @@ impl ConfigModel {
         } else if let Some(count) = self.written_count() {
             format!("{} written and read back", many(count, "change"))
         } else {
-            let count = self.lost_keys().len();
+            let count = fields_of(self.lost_keys().into_iter());
             lost = count > 0;
             match count {
                 0 => "Nothing changed".to_owned(),
@@ -255,11 +286,20 @@ impl ConfigModel {
 
     /// Takes back every edit.
     pub(crate) fn undo_all(&mut self) {
-        for id in screen_keys() {
-            if self.is_changed(id) || self.drafts.contains_key(&id) {
-                self.undo(id);
-            }
+        let ids: Vec<KeyId> = self
+            .edited
+            .keys()
+            .chain(self.drafts.keys())
+            .copied()
+            .collect();
+        for id in ids {
+            self.item_job.remove(&id);
         }
+        self.edited.clear();
+        self.drafts.clear();
+        self.other.clear();
+        self.forget_card();
+        self.last_write = None;
     }
 
     /// Sets the factory value of a setting as an edit.
@@ -394,7 +434,10 @@ impl ConfigModel {
         let listed = !self.only
             || self.drafts.contains_key(&id)
             || if self.bar().edits {
-                self.is_changed(id) || self.refused(id).is_some() && self.is_editable(id)
+                self.is_changed(id)
+                    || self.refused(id).is_some() && self.is_editable(id)
+                    // A field of the card that stops the write.
+                    || self.field_error(id).is_some()
             } else {
                 self.is_lost(id)
             };
@@ -404,15 +447,24 @@ impl ConfigModel {
     // ---- dialogs ----------------------------------------------------------------
 
     /// The button "Keep for good...": asks to keep the values of now of the settings
-    /// that would be lost, or of `one` of them. It writes nothing itself.
+    /// that would be lost, or of `one` of them. A base keeps its type only together
+    /// with its point or its survey. It writes nothing itself.
     pub(crate) fn ask_keep(&mut self, one: Option<KeyId>) {
         if self.busy() {
             return;
         }
-        let mut lost = self.lost_keys();
-        lost.retain(|id| one.is_none_or(|one| one == *id));
-        let items: Vec<(KeyId, RawValue)> = lost
+        let mut ids = self.lost_keys();
+        if let Some(one) = one {
+            ids.retain(|id| config_base::main_of(*id) == one);
+        }
+        if ids.iter().any(|id| base::of_card(*id))
+            && self.ram_mode().is_some_and(|mode| mode != ROVER)
+        {
+            ids.extend(self.keys_of_read_base());
+        }
+        let items: Vec<(KeyId, RawValue)> = screen_keys()
             .into_iter()
+            .filter(|id| ids.contains(id))
             .filter_map(|id| Some((id, self.ram_value(id)?)))
             .collect();
         if items.is_empty() {
@@ -424,16 +476,23 @@ impl ConfigModel {
     }
 
     fn keep_dialog(&self, items: &[(KeyId, RawValue)]) -> Dialog {
-        let rows = items
+        let value = |wanted| {
+            items
+                .iter()
+                .find(|(id, _)| *id == wanted)
+                .map(|(_, raw)| *raw)
+        };
+        let rows: Vec<[String; 3]> = items
             .iter()
-            .filter_map(|(id, now)| Some((info_of(*id)?, *now)))
-            .map(|(info, now)| {
-                let later = self.after_power_off(info.id).unwrap_or(now);
-                [
-                    config_text::name_of(info.id),
-                    config_text::plain(&info, now),
-                    format!("else {} after power off", config_text::plain(&info, later)),
-                ]
+            .filter(|(id, _)| config_base::main_of(*id) == *id)
+            .filter_map(|(id, _)| {
+                let info = info_of(*id)?;
+                let now = self.value_in_words(&info, value)?;
+                let later = self
+                    .value_in_words(&info, |id| self.after_power_off(id))
+                    .filter(|later| *later != now)
+                    .map(|later| format!("else {later} after power off"));
+                Some([config_text::name_of(*id), now, later.unwrap_or_default()])
             })
             .collect();
         let mut lines = vec![
@@ -441,13 +500,14 @@ impl ConfigModel {
                 .to_owned(),
         ];
         lines.extend(self.without_bbr_line());
+        let ok = format!("Keep {}", config_text::settings_text(rows.len()));
         Dialog {
             title: "Keep these settings for good?".to_owned(),
             intro: None,
             rows,
             points: Vec::new(),
             lines,
-            ok: format!("Keep {}", config_text::settings_text(items.len())),
+            ok,
         }
     }
 
@@ -468,36 +528,77 @@ impl ConfigModel {
                 also_bbr,
                 also_flash,
                 items,
-            } => self.write_dialog(*also_bbr, *also_flash, items),
-            Confirm::Defaults { bbr, flash, lists } => self.factory_dialog(*bbr, *flash, lists),
+                with_base,
+            } => self.write_dialog(*also_bbr, *also_flash, items, &with_base.keys),
+            Confirm::Defaults {
+                bbr,
+                flash,
+                point,
+                lists,
+            } => self.factory_dialog(*bbr, *flash, *point, lists),
             Confirm::KeepForGood { items, .. } => self.keep_dialog(items),
             Confirm::Reset(kind) => reset_dialog(*kind),
         })
     }
 
-    fn write_dialog(&self, bbr: bool, flash: bool, items: &[(KeyId, RawValue)]) -> Dialog {
+    fn write_dialog(
+        &self,
+        bbr: bool,
+        flash: bool,
+        items: &[(KeyId, RawValue)],
+        with_base: &[KeyId],
+    ) -> Dialog {
         let mode = keys::TMODE_MODE.id;
-        let to_rover = items
+        let bits = |wanted| {
+            items
+                .iter()
+                .zip(&self.confirm_was)
+                .find(|((id, _), _)| *id == wanted)
+                .map(|((_, raw), was)| (raw.bits(), was.bits()))
+        };
+        let to_rover = matches!(bits(mode), Some((ROVER, was)) if was != ROVER);
+        let to_base = matches!(bits(mode), Some((new, ROVER)) if new != ROVER);
+        // A switch to base shows the messages that it turns on in one line.
+        let turned_on = |id| {
+            to_base
+                && config_base::CORRECTIONS.iter().any(|key| key.id == id)
+                && matches!(bits(id), Some((new, 0)) if new != 0)
+        };
+        let new = |id| items.iter().find(|item| item.0 == id).map(|item| item.1);
+        let was = |id| {
+            items
+                .iter()
+                .position(|item| item.0 == id)
+                .and_then(|index| self.confirm_was.get(index).copied())
+        };
+        let mut rows: Vec<[String; 3]> = items
             .iter()
-            .zip(&self.confirm_was)
-            .any(|((id, raw), was)| *id == mode && raw.bits() == 0 && was.bits() != 0);
-        let rows = items
-            .iter()
-            .zip(&self.confirm_was)
-            .map(|((id, raw), was)| {
-                let text = |raw: RawValue| {
-                    info_of(*id).map_or_else(
-                        || raw.bits().to_string(),
-                        |info| config_text::plain(&info, raw),
-                    )
-                };
-                [
-                    config_text::name_of(*id),
-                    text(*raw),
-                    format!("was {}", text(*was)),
-                ]
+            .filter(|(id, _)| config_base::main_of(*id) == *id && !turned_on(*id))
+            .filter(|(id, _)| !with_base.contains(id))
+            .filter_map(|(id, _)| {
+                let info = info_of(*id)?;
+                let now = self.value_in_words(&info, new)?;
+                let before = self.value_in_words(&info, was)?;
+                Some([config_text::name_of(*id), now, format!("was {before}")])
             })
             .collect();
+        let on = items.iter().filter(|(id, _)| turned_on(*id)).count();
+        if on > 0 {
+            rows.push([
+                "Corrections for rovers".to_owned(),
+                format!("{} on", many(on, "message")),
+                String::new(),
+            ]);
+        }
+        // What is kept with the base is named in one line, without its numbers.
+        if !with_base.is_empty() {
+            let what = if self.mode() == Some(SURVEY) {
+                "Settings of the survey"
+            } else {
+                "Base point"
+            };
+            rows.push([what, "kept with it", ""].map(str::to_owned));
+        }
         let kept = if flash {
             "Kept: for good. After a restart the receiver starts with these values."
         } else if bbr {
@@ -505,16 +606,55 @@ impl ConfigModel {
         } else {
             "Kept: until power off. After power off the receiver works as before."
         };
-        let mut lines = vec![kept.to_owned()];
+        // A memory gets a new point of a base and keeps the type of a rover.
+        let new_point = items
+            .iter()
+            .any(|(id, _)| config_base::of_time_mode(*id) && !with_base.contains(id));
+        let stays_rover = (bbr || flash)
+            && new_point
+            && bits(mode).is_none()
+            && self.mode() != Some(ROVER)
+            && self
+                .after_power_off(mode)
+                .is_some_and(|raw| raw.bits() == ROVER);
+        let kept = if stays_rover {
+            let prefix = if flash {
+                "Kept: for good."
+            } else {
+                "Kept: with backup battery."
+            };
+            format!("{prefix} {ROVER_AFTER_RESTART}")
+        } else {
+            kept.to_owned()
+        };
+        let mut lines = vec![kept];
         lines.extend(self.without_bbr_line());
         let (title, points, ok) = if to_rover {
-            (
-                "Change from base to rover?",
-                vec![
-                    "The receiver stops sending its base point. Rovers that use this base lose their RTK result.",
-                ],
-                "Change to rover",
-            )
+            let mut points = vec![
+                "The receiver stops sending its base point. Rovers that use this base lose their RTK result.",
+            ];
+            if self.point_stored() {
+                points.push(
+                    "The stored base point stays in the receiver. Switch back to Base to use it again.",
+                );
+            }
+            let others_on = config_base::CORRECTIONS[1..].iter().any(|key| {
+                self.current_value(key.id)
+                    .is_some_and(|raw| raw.bits() != 0)
+            });
+            if others_on {
+                points.push(
+                    "The other correction messages on USB stay on. You can switch them off under Corrections for rovers.",
+                );
+            }
+            ("Change from base to rover?", points, "Change to rover")
+        } else if to_base {
+            let point = if bits(mode).is_some_and(|(new, _)| new == SURVEY) {
+                "The survey starts at once. The receiver sends its base point when the survey has ended."
+            } else {
+                "Check the numbers: an error of the point goes into every rover position."
+            };
+            ("Change from rover to base?", vec![point], "Change to base")
         } else {
             ("Write to the receiver?", Vec::new(), "Write")
         };
@@ -528,6 +668,11 @@ impl ConfigModel {
         }
     }
 }
+
+/// In place of "After a restart the receiver starts with these values", when the
+/// point is kept and the type of a base is not.
+const ROVER_AFTER_RESTART: &str = "After a restart the receiver is a rover: its type is kept until \
+power off only. To keep the type too, use \"Keep for good...\" in the details of Receiver type.";
 
 fn reset_dialog(kind: ResetKind) -> Dialog {
     let (title, line, ok) = match kind {

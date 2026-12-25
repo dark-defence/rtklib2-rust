@@ -20,7 +20,7 @@ use rtklib2_stream::session::SessionStats;
 
 use super::dashboard::{LineData, Mark, PlotSpec, line_data, time_plot, x_seconds};
 use super::fix::{PVT_DEGREE_DECIMALS, PVT_METRE_DECIMALS, fix_type_text};
-use super::{STALE_COLOR, place_text, system_name, yes_no};
+use super::{STALE_COLOR, none_text, place_text, system_name, yes_no};
 use crate::app::OUTPUTS_STAY_TEXT;
 use crate::compare::Difference;
 use crate::history::History;
@@ -49,9 +49,6 @@ const RESTART_TEXT: &str = "Turn rtklib2 SPP off, then on to start a new run.";
 /// The label of the plot and its id.
 const PLOT_TITLE: &str = "rtklib2 minus receiver";
 const PLOT_ID: &str = "rtklib2_spp_difference";
-
-/// Shown in the title of the plot while no pair exists.
-const PLOT_EMPTY_TEXT: &str = "no pair yet";
 
 /// The labels of the marks of the plot: the new state of the signal strength weight.
 const WEIGHT_ON_MARK: &str = "weight on";
@@ -430,38 +427,46 @@ fn difference_plot(history: &History, view_time: Instant) -> DifferencePlot {
 }
 
 /// Draws the view. Returns the check box that the user changed. The program does the
-/// steps; nothing here makes a request.
+/// steps; nothing here makes a request. `connected` is `None` for a recording.
 pub(crate) fn show(
     ui: &mut egui::Ui,
     spp: &SppModel,
     history: &History,
     switch: &SppSwitch,
-    connected: bool,
+    connected: Option<bool>,
     view_time: Instant,
     now: Instant,
 ) -> Option<SwitchChange> {
-    let view = spp_view(spp, switch, connected, now);
+    let recording = connected.is_none();
+    let view = match connected {
+        Some(connected) => spp_view(spp, switch, connected, now),
+        None => recorded_view(spp, switch, now),
+    };
     let mut change = None;
     // A low window scrolls the view: the plot lies below the rows.
     egui::ScrollArea::vertical()
         .auto_shrink([false, false])
         .show(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                let mut on = switch.is_on();
-                let response = ui
-                    .checkbox(&mut on, SWITCH_LABEL)
-                    .on_hover_text(hover_text());
-                if response.changed() {
-                    change = Some(SwitchChange::Run(on));
-                }
-                let mut weighted = switch.is_weighted();
-                let response = ui
-                    .checkbox(&mut weighted, WEIGHT_LABEL)
-                    .on_hover_text(weight_hover_text());
-                if response.changed() {
-                    change = Some(SwitchChange::Weight(weighted));
-                }
-            });
+            if recording {
+                ui.label(RECORDED_TEXT);
+            } else {
+                ui.horizontal_wrapped(|ui| {
+                    let mut on = switch.is_on();
+                    let response = ui
+                        .checkbox(&mut on, SWITCH_LABEL)
+                        .on_hover_text(hover_text());
+                    if response.changed() {
+                        change = Some(SwitchChange::Run(on));
+                    }
+                    let mut weighted = switch.is_weighted();
+                    let response = ui
+                        .checkbox(&mut weighted, WEIGHT_LABEL)
+                        .on_hover_text(weight_hover_text());
+                    if response.changed() {
+                        change = Some(SwitchChange::Weight(weighted));
+                    }
+                });
+            }
             ui.label(&view.options);
             if view.ephemerides.is_some() {
                 ui.horizontal_wrapped(|ui| {
@@ -485,6 +490,8 @@ pub(crate) fn show(
             }
             if view.plot {
                 let plot = difference_plot(history, view_time);
+                // Shown in the title of the plot while no pair exists.
+                let no_pair = none_text("pair", recording).to_lowercase();
                 time_plot(
                     ui,
                     &PlotSpec {
@@ -492,8 +499,9 @@ pub(crate) fn show(
                         title: PLOT_TITLE,
                         decimals: PVT_METRE_DECIMALS,
                         unit: UNIT,
-                        empty_text: PLOT_EMPTY_TEXT,
+                        empty_text: &no_pair,
                         marks: &plot.marks,
+                        recorded: recording,
                     },
                     &[
                         (HORIZONTAL_NAME, &plot.horizontal, HORIZONTAL_COLOR),
@@ -504,6 +512,30 @@ pub(crate) fn show(
             }
         });
     change
+}
+
+/// Said of a recording in place of the two boxes.
+const RECORDED_TEXT: &str = "Computed when the recording was opened, weight by signal strength on.";
+/// Said of a recording that gave rtklib2 no epoch.
+const NO_RAW_TEXT: &str = "No raw measurements in this recording. Turn on raw \
+    measurements in RAM before you record.";
+
+/// Said of a recording with measurements and no whole orbit data.
+const NO_ORBITS_TEXT: &str = "Not enough orbit data (RXM-SFRBX) in this recording for a \
+    solution.";
+
+/// The texts of the view of a recording: as of a run with an open port, but nothing
+/// that waits for more data or asks to start again.
+fn recorded_view(spp: &SppModel, switch: &SppSwitch, now: Instant) -> SppView {
+    let mut view = spp_view(spp, switch, true, now);
+    if spp.newest().is_none() && spp.stopped().is_none() {
+        NO_RAW_TEXT.clone_into(&mut view.state);
+    } else if spp.state(switch.is_on(), true) == SppState::WaitsForOrbits {
+        NO_ORBITS_TEXT.clone_into(&mut view.state);
+    } else if let Some(reason) = view.state.strip_suffix(RESTART_TEXT) {
+        view.state = reason.trim_end().to_owned();
+    }
+    view
 }
 
 #[cfg(test)]
@@ -757,6 +789,27 @@ mod tests {
             assert!(!view.state.contains(&format!("{error:?}")));
             assert_eq!(spp_view(&model, &boxes(false), true, now).state, OFF_TEXT);
         }
+    }
+
+    // Nothing more comes from a recording: its view waits for no data and asks for no
+    // new start.
+    #[test]
+    fn the_view_of_a_recording_waits_for_nothing() {
+        let now = Instant::now();
+        let mut model = started();
+        let error = Error::TooFewSatellites { used: 0 };
+        model.on_update(update(1, vec![failed(1.0, error)], now));
+        let view = recorded_view(&model, &boxes(true), now);
+        assert_eq!(view.state, NO_ORBITS_TEXT);
+        assert!(!view.state.contains("Waiting"));
+        let mut model = started();
+        let error = LiveNavigationError::InvalidTime;
+        model.on_update(with_store(
+            vec![rtklib2_stream::session::SessionEvent::Stopped { error }],
+            now,
+        ));
+        let view = recorded_view(&model, &boxes(true), now);
+        assert_eq!(view.state, "Calculation stopped: invalid observation time.");
     }
 
     // The options text and the row 1 texts.

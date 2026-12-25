@@ -52,6 +52,9 @@ pub(crate) enum TrackOrigin {
     Processed(ReceiverId),
     /// The solution file with this number. The track is not in a [`TrackStore`].
     File(u64),
+    /// A track with times of a KML file: the number of the file and the place of the
+    /// track among its tracks. The track is not in a [`TrackStore`].
+    Part { file: u64, part: u32 },
 }
 
 impl TrackOrigin {
@@ -59,7 +62,7 @@ impl TrackOrigin {
     pub(crate) fn receiver(self) -> Option<ReceiverId> {
         match self {
             TrackOrigin::Raw(id) | TrackOrigin::Processed(id) => Some(id),
-            TrackOrigin::File(_) => None,
+            TrackOrigin::File(_) | TrackOrigin::Part { .. } => None,
         }
     }
 }
@@ -570,7 +573,6 @@ impl Track {
     }
 
     /// A handle on the points that does not keep them.
-    #[cfg(all(test, debug_assertions))]
     pub(crate) fn weak_points(&self) -> std::sync::Weak<Points> {
         Arc::downgrade(&self.points)
     }

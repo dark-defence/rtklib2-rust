@@ -34,6 +34,7 @@ use rtklib2_core::ephemeris::Navigation;
 
 use super::draw_tests::collect_text;
 use super::draw_tests::names::open_places;
+use super::file_tests::open_and_read;
 use super::*;
 use crate::config_model::tests::loaded_with;
 use crate::live_spp::tests::{ecef, pvt as test_pvt, solution, update};
@@ -45,6 +46,7 @@ use crate::map::source::{Source, TileId};
 use crate::message::Decoded;
 use crate::net::Answer;
 use crate::panels::satellites::receiver_position;
+use crate::recording::tests::{LogFile, mixed_dated};
 use crate::satellites::tests::{day_records, ray_point};
 use crate::satellites::{SatelliteKey, entries, mean_radius};
 use crate::session::{StreamStats, TagIssuer};
@@ -307,7 +309,7 @@ fn version() -> Decoded {
 }
 
 /// The value of a key in one layer. RAM turns on the message outputs that the program
-/// turns on; the other keys equal their default.
+/// turns on; no correction message is on, and the other keys equal their default.
 fn value(info: &KeyInfo, layer: Layer) -> RawValue {
     let bits = if info.id == keys::RATE_MEAS.id {
         1000
@@ -322,6 +324,9 @@ fn value(info: &KeyInfo, layer: Layer) -> RawValue {
     } else if info.id == keys::NAVSPG_DYNMODEL.id
         || info.id == keys::TMODE_MODE.id
         || info.id == keys::ITFM_ENABLE.id
+        || crate::config_base::CORRECTIONS
+            .iter()
+            .any(|key| key.id == info.id)
     {
         0
     } else if info.kind != ValueKind::L && info.name.starts_with("CFG-MSGOUT-") {
@@ -1499,6 +1504,52 @@ fn picture_satellites() {
                     &format!("satellites-{name}-{window}-{theme_name}.png"),
                     &shot.image,
                 );
+            }
+        }
+    }
+}
+
+// Pictures of an open recording for a look at it; the guide does not show them.
+#[test]
+#[ignore = "draws pictures for the guide"]
+fn picture_recording_views() {
+    let folder = std::env::var_os(OUTPUT_VARIABLE)
+        .map(PathBuf::from)
+        .expect("RTKLIB2_GUIDE_IMAGES names the output folder");
+    assert!(
+        folder.is_absolute(),
+        "a relative folder is inside the crate"
+    );
+    std::fs::create_dir_all(&folder).expect("make the folder");
+    let state = renderer();
+    let log = LogFile::new("pictures", &mixed_dated());
+    let poll = rtklib2_formats::ubx::Frame::poll(0x0a, 0x04).to_bytes();
+    let no_time = LogFile::new("picturesfail", &poll);
+    let sizes = [
+        (egui::vec2(1280.0, 800.0), "1280"),
+        (egui::vec2(800.0, 500.0), "800"),
+    ];
+    let views = [
+        ("map", View::Map),
+        ("plots", View::Plots),
+        ("receiver", View::Receiver),
+        ("device", View::Device),
+        ("rtklib2", View::Rtklib2),
+        ("failed", View::Dashboard),
+    ];
+    for (theme, theme_name) in [(egui::Theme::Dark, "dark"), (egui::Theme::Light, "light")] {
+        for (size, size_name) in sizes {
+            for (name, view) in views {
+                let mut app = App::offline();
+                // The built-in map asks nobody.
+                app.ground.base = Base::World;
+                let file = if name == "failed" { &no_time } else { &log };
+                open_and_read(&mut app, vec![file.path()]);
+                app.view = view;
+                let shot = shoot(&state, &mut app, theme, size, 1.0);
+                assert!(!app.entry().has_session(), "{name}");
+                let file = format!("recording-{name}-{size_name}-{theme_name}.png");
+                write(&folder, &file, &shot.image);
             }
         }
     }

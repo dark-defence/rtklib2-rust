@@ -15,11 +15,11 @@ use crate::live_spp::spp_options;
 use crate::session::{ByteLink, Command, Event, EventSink, Flow, Session};
 
 /// The public UBX log of a receiver.
-const LOG: &[u8] = include_bytes!("../../../../testdata/raw/ubx_20080526.ubx");
+pub(crate) const LOG: &[u8] = include_bytes!("../../../../testdata/raw/ubx_20080526.ubx");
 
 /// The epochs of the log: its RXM-RAW messages, counted in the stored run of
 /// RTKLIB-EX.
-const LOG_EPOCHS: usize = 242;
+pub(crate) const LOG_EPOCHS: usize = 242;
 
 /// Text that is no frame, put between the frames of the mixed log.
 const NO_FRAME: &[u8] = b"$GNGGA,1,2*5A\r\n";
@@ -84,7 +84,7 @@ impl Outcome {
 }
 
 /// A port that gives these reads and takes no write.
-struct Link(VecDeque<Vec<u8>>);
+pub(crate) struct Link(pub(crate) VecDeque<Vec<u8>>);
 
 impl ByteLink for Link {
     fn read(&mut self, buffer: &mut [u8]) -> Result<usize, Error> {

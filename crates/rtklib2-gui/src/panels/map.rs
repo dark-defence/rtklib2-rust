@@ -29,7 +29,7 @@ use crate::map::thin::{Kept as KeptTrack, Limits, Thinned};
 use crate::map::tiles;
 use crate::map::world::{self, Ball, Block, Chain, Piece, World};
 use crate::panels::satellites::{self, CardState, Choice, Counts, Sky, chosen_colour};
-use crate::panels::{STALE_COLOR, distance_text, keep_group, place_text};
+use crate::panels::{STALE_COLOR, distance_text, keep_group, none_text, place_text};
 use crate::position::PositionState;
 use crate::track::{SolutionKind, TrackOrigin};
 
@@ -437,6 +437,8 @@ struct Offer {
     back: bool,
     /// A satellite has a place.
     satellites: bool,
+    /// The selected receiver is a recording.
+    recording: bool,
     /// The buttons of the layer of the satellites, while it is on.
     layer: Option<Toggles>,
     all: Option<AllBoxes>,
@@ -526,7 +528,10 @@ fn buttons(ui: &mut egui::Ui, offer: &Offer, colouring: &mut Colouring) -> Butto
         let show_all = plain(ui, offer.any, "Show all", "Show all (A)");
         let response = ui
             .add_enabled(offer.satellites, egui::Button::new("Satellites"))
-            .on_disabled_hover_text("No satellite with a place yet.");
+            .on_disabled_hover_text(format!(
+                "{}.",
+                none_text("satellite with a place", offer.recording)
+            ));
         let satellites = response
             .on_hover_text("Shows the Earth and all satellites of the receiver.")
             .clicked();
@@ -712,6 +717,7 @@ impl MapView {
             .is_some_and(|(camera, kept)| orbits::in_range(&Projection::new(camera, kept.rect)));
         let offer = Offer {
             satellites: any,
+            recording: sky.as_ref().is_some_and(|sky| sky.recording),
             // They stand in the row by the box alone, so that the row does not change
             // with the range.
             layer: sky
@@ -1007,7 +1013,7 @@ impl MapView {
                 .flat_map(|(file, name)| {
                     // A file that shows as a ring has no names of places. A file that is
                     // one dot never does: its dot carries a name.
-                    let one_dot = shapes::is_one_dot(&file.parts);
+                    let one_dot = file.is_one_dot();
                     let ball = ball_of(kml_points(std::slice::from_ref(file)));
                     let named = one_dot || small_ball(projection, ball).is_none();
                     let unnamed = one_dot.then_some(name);
@@ -1216,8 +1222,12 @@ impl Layer {
         taken: &mut Vec<egui::Rect>,
     ) -> Vec<egui::Shape> {
         let mut shapes = Vec::new();
-        // The mark of the selected receiver is drawn below.
-        let tracks_of_others = tracks.shown.iter().filter(|one| !one.selected);
+        // The mark of the selected receiver is drawn below. A track of a KML file is
+        // part of the dot of its file.
+        let tracks_of_others = tracks
+            .shown
+            .iter()
+            .filter(|one| !one.selected && !matches!(one.track.origin(), TrackOrigin::Part { .. }));
         let others = tracks_of_others.filter_map(|one| ball_around(std::iter::once(one)));
         let kml = tracks.kml.iter();
         let kml = kml.filter_map(|one| ball_of(kml_points(std::slice::from_ref(one))));
@@ -1419,10 +1429,13 @@ fn track_points<'a>(
     blocks.flat_map(|block| block.corners())
 }
 
-/// The corners around the shapes of the KML files.
+/// The corners around the shapes and the tracks of the KML files.
 fn kml_points<'a>(files: &'a [KmlShown<'a>]) -> impl Iterator<Item = [f64; 3]> + 'a {
     let parts = files.iter().flat_map(|file| &file.parts);
-    parts.filter_map(|shapes| Shapes::corners(shapes)).flatten()
+    let shapes = parts.filter_map(|shapes| Shapes::corners(shapes));
+    let tracks = files.iter().flat_map(|file| &file.tracks);
+    let blocks = tracks.flat_map(|track| track.blocks().map(|block| block.corners()));
+    shapes.chain(blocks).flatten()
 }
 
 /// The ball around the box of `points`; `None` without a point.
@@ -1565,10 +1578,7 @@ fn names(
         let middle = small(projection, std::iter::once(file)).flatten();
         rings.extend(middle.map(|at| (at, file.name.to_owned())));
     }
-    let ringed = tracks
-        .kml
-        .iter()
-        .filter(|one| !shapes::is_one_dot(&one.parts));
+    let ringed = tracks.kml.iter().filter(|one| !one.is_one_dot());
     for file in ringed {
         let ball = ball_of(kml_points(std::slice::from_ref(file)));
         let middle = small_ball(projection, ball).flatten();
