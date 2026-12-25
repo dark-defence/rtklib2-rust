@@ -129,8 +129,8 @@ pub(crate) fn under(
 
 #[cfg(test)]
 mod tests {
-    //! Each assert message starts with the id of its check; search the id in this file to
-    //! find the check.
+    //! Each assert message starts with the id of its check; search the id in this file
+    //! to find the check.
     use super::*;
     use crate::map::projection::Camera;
     use rtklib2_core::coord::{Geodetic, ecef_to_enu, geodetic_to_ecef};
