@@ -426,6 +426,8 @@ struct Draft {
 }
 
 pub(crate) use live::Place;
+#[cfg(all(test, debug_assertions))]
+pub(crate) use live::{NO_END_TEXT, NO_TIME_TEXT};
 
 /// The model of the configuration screen.
 #[derive(Debug, Default)]

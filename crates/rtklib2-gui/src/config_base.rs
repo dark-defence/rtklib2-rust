@@ -184,6 +184,21 @@ fn range(id: KeyId) -> (i64, i64) {
     }
 }
 
+/// Steps of a field in one unit.
+fn scale(id: KeyId) -> f64 {
+    10_f64.powi(unit(id).1 as i32)
+}
+
+/// A number of the unit of a field as whole steps of that field.
+pub(crate) fn to_steps(id: KeyId, number: f64) -> i64 {
+    (number * scale(id)).round() as i64
+}
+
+/// Steps of a field as a number of its unit.
+pub(crate) fn to_number(id: KeyId, steps: i64) -> f64 {
+    steps as f64 / scale(id)
+}
+
 /// A number of steps as text, with every decimal of the step.
 pub(crate) fn text(id: KeyId, steps: i64) -> String {
     let decimals = unit(id).1;
@@ -229,16 +244,15 @@ pub(crate) fn parse(id: KeyId, typed: &str) -> Result<i64, String> {
         .ok()
         .filter(|number: &f64| number.is_finite())
         .ok_or_else(|| NOT_A_NUMBER_TEXT.to_owned())?;
-    let (name, decimals) = unit(id);
-    let scale = 10_f64.powi(decimals as i32);
-    let steps = (number * scale).round();
+    let steps = to_steps(id, number);
     let (low, high) = range(id);
-    if (low as f64..=high as f64).contains(&steps) {
-        Ok(steps as i64)
-    } else if low == 1 && steps <= 0.0 {
+    if (low..=high).contains(&steps) {
+        Ok(steps)
+    } else if low == 1 && steps <= 0 {
         Err(ZERO_TEXT.to_owned())
     } else {
-        let shown = |limit: i64| trim_number(limit as f64 / scale);
+        let shown = |limit: i64| trim_number(to_number(id, limit));
+        let name = unit(id).0;
         Err(format!("From {} to {} {name}.", shown(low), shown(high)))
     }
 }
