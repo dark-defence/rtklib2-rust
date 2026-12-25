@@ -2192,3 +2192,15 @@ fn a_click_between_the_texts_of_a_signal_row_chooses_its_satellite() {
     single_click_in(&mut app, TALL, free);
     assert_eq!(app.satellites.chosen, Choice::default());
 }
+
+#[test]
+fn the_card_of_the_comparison_goes_while_satellites_are_drawn() {
+    let mut app = bench(false);
+    app.map.compare.on = true;
+    drawn(&mut app, WIDE);
+    assert!(app.map.card.is_some(), "K11 before");
+    press(&mut app, WIDE, "Satellites");
+    drawn(&mut app, WIDE);
+    assert!(app.satellites.counts.is_some(), "K11 drawn");
+    assert!(app.map.card.is_none(), "K11");
+}
