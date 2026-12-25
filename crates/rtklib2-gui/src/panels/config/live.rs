@@ -30,7 +30,8 @@ const FAR_TEXT: &str =
 /// The link that sets the USB port to send corrections.
 const SWITCH_ON_NAME: &str = "Switch on";
 
-/// Said beside the button while no survey is finished: a single fix is metres off.
+/// Said beside the button while no survey is finished: a single fix is metres
+/// off.
 const SOURCE_TEXT: &str = "The best source is an RTK result.";
 
 /// The live data of the receiver and the time of the program.
@@ -40,7 +41,8 @@ pub(crate) struct Seen<'a> {
 }
 
 /// The place that the receiver reports now, or why there is none. NAV-PVT says
-/// whether the fix is one from satellites with a height and NAV-HPPOSLLH where it is.
+/// whether the fix is one from satellites with a height and NAV-HPPOSLLH where
+/// it is.
 fn place(seen: &Seen) -> Result<Place, &'static str> {
     let fresh_pvt = seen.live.pvt.as_ref().filter(|one| !one.is_stale(seen.now));
     let fresh_hp = seen
