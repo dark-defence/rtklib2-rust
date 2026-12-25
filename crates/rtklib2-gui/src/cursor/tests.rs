@@ -529,3 +529,151 @@ fn a_moment_outside_its_layers_does_not_hold_play_up() {
     assert!(!play.cursor.playing());
     assert_eq!(play.at(), Some(1_010.0));
 }
+
+/// The large marks of `layers` at `at` seconds: the time of each, and the age of a held
+/// one, both rounded to a millisecond.
+fn marked(layers: &[&dyn Epochs], at: f64) -> Vec<Option<(f64, Option<f64>)>> {
+    let round = |value: f64| (value * 1000.0).round() / 1000.0;
+    let found = marks(layers, midnight() + at);
+    found
+        .into_iter()
+        .zip(layers)
+        .map(|(mark, layer)| {
+            mark.map(|mark| {
+                // The index is that of the time.
+                let near = layer.nearest(mark.time).expect("an epoch");
+                assert_eq!(near.index, mark.index);
+                (round(mark.time - midnight()), mark.age_s.map(round))
+            })
+        })
+        .collect()
+}
+
+fn at_moment(time: f64) -> Option<(f64, Option<f64>)> {
+    Some((time, None))
+}
+
+fn held(time: f64, age: f64) -> Option<(f64, Option<f64>)> {
+    Some((time, Some(age)))
+}
+
+// Only epochs of the moment would leave the slow layers without a mark at 5.1 and 5.9.
+#[test]
+fn a_slow_layer_holds_its_mark_between_its_epochs() {
+    let made = Made::new();
+    let (a, b, c, d) = (made.layer(A), made.layer(B), made.layer(C), made.layer(D));
+    let all: [&dyn Epochs; 4] = [&a, &b, &c, &d];
+    let at_5_0 = [
+        at_moment(5.0),
+        at_moment(5.0),
+        at_moment(5.4),
+        at_moment(5.3),
+    ];
+    assert_eq!(marked(&all, 5.0), at_5_0);
+    let at_5_1 = [
+        held(5.0, 0.1),
+        at_moment(5.1),
+        held(4.4, 0.7),
+        at_moment(5.3),
+    ];
+    assert_eq!(marked(&all, 5.1), at_5_1);
+    // The layer of one epoch has no usual step, so it is never held.
+    let at_5_9 = [held(5.0, 0.9), at_moment(5.9), held(5.4, 0.5), None];
+    assert_eq!(marked(&all, 5.9), at_5_9);
+}
+
+// The nearest epoch, 5.4, lies after the moment.
+#[test]
+fn a_held_mark_is_never_after_the_moment() {
+    let made = Made::new();
+    let (b, c) = (made.layer(B), made.layer(C));
+    let got = marked(&[&b, &c], 5.3);
+    assert_eq!(got[1], held(4.4, 0.9));
+}
+
+#[test]
+fn a_missing_epoch_ends_the_mark_at_one_whole_step() {
+    let made = Made::new();
+    let gapped = [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 7.0, 8.0, 9.0, 10.0];
+    let a = FileEpochs {
+        midnight: midnight(),
+        times: &gapped,
+        step_s: Some(1.0),
+    };
+    let b = made.layer(B);
+    let of_a = |at| marked(&[&a, &b], at)[0];
+    assert_eq!(of_a(5.9), held(5.0, 0.9));
+    assert_eq!(of_a(6.0), None);
+    assert_eq!(of_a(6.5), None);
+    assert_eq!(of_a(7.0), at_moment(7.0));
+}
+
+#[test]
+fn the_mark_ends_a_step_after_the_last_epoch_and_starts_at_the_first() {
+    let made = Made::new();
+    let tenths: Vec<f64> = (0..=150).map(|i| f64::from(i) / 10.0).collect();
+    let long = FileEpochs {
+        midnight: midnight(),
+        times: &tenths,
+        step_s: Some(0.1),
+    };
+    let a = made.layer(A);
+    let of_a = |at| marked(&[&a, &long], at)[0];
+    assert_eq!(of_a(10.0), at_moment(10.0));
+    assert_eq!(of_a(10.9), held(10.0, 0.9));
+    assert_eq!(of_a(11.0), None);
+    let (b, c) = (made.layer(B), made.layer(C));
+    assert_eq!(marked(&[&b, &c], 0.1)[1], None);
+}
+
+// Outside the times of all layers there is no moment, and still one entry for each layer.
+#[test]
+fn a_moment_outside_all_layers_has_an_entry_for_each() {
+    let made = Made::new();
+    let a = made.layer(A);
+    assert_eq!(marked(&[&a], 10.6), [held(10.0, 0.6)]);
+    assert_eq!(marked(&[&a], 11.0), [None]);
+}
+
+#[test]
+fn a_slow_file_holds_its_mark_for_its_own_step() {
+    let slow = FileEpochs {
+        midnight: midnight(),
+        times: &[0.0, 30.0, 90.0],
+        step_s: Some(30.0),
+    };
+    let seconds: Vec<f64> = (0..=100).map(f64::from).collect();
+    let fast = FileEpochs {
+        midnight: midnight(),
+        times: &seconds,
+        step_s: Some(1.0),
+    };
+    let of_slow = |at| marked(&[&slow, &fast], at)[0];
+    assert_eq!(of_slow(29.0), held(0.0, 29.0));
+    assert_eq!(of_slow(30.0), at_moment(30.0));
+    assert_eq!(of_slow(59.0), held(30.0, 29.0));
+    assert_eq!(of_slow(60.0), None);
+    assert_eq!(of_slow(90.0), at_moment(90.0));
+}
+
+// The times of a live track may go back: the latest time before the moment counts, not
+// the last point of the list before it.
+#[test]
+fn a_held_mark_of_times_that_go_back_is_found_by_time() {
+    let mut points = Points::default();
+    for second in [0.0, 1.0, 2.0, 10.0, 3.0, 4.0, 5.0, 6.0] {
+        let time = Some(midnight() + second);
+        points.push(TrackPoint::new(
+            time,
+            [6_378_137.0, 0.0, 0.0],
+            SolutionKind::Fix,
+        ));
+    }
+    points.set_step(Some(1.0));
+    let made = Made::new();
+    let b = made.layer(B);
+    let found = marks(&[&points, &b], midnight() + 4.3)[0].expect("a mark");
+    assert_eq!((found.index, found.time - midnight()), (5, 4.0));
+    let age = found.age_s.expect("held");
+    assert!((age - 0.3).abs() < 1e-9, "{age}");
+}
