@@ -135,10 +135,11 @@ println!("{} solutions", report.solutions);
 - `PostOutput::status` asks for the status file `<name>.stat` of an RTK or single point run.
 - `run_to_writer` writes the `.pos` text into a writer and makes no file.
 - `read_data` gives the data in memory, for a run with `rtklib2::post::process`.
-- `run_to_files` writes no file of time marks. To get the position at each mark (epoch flag
-  5 of the rover file), give `RinexObs::marks` to `PostInput::marks`, run
-  `rtklib2::post::process` and write `PostSolution::marks` with `PosWriter::write_mark`
-  into a second writer.
+- When the rover files have time marks (epoch flag 5) in the span, `run_to_files` also
+  writes the events file `<name without extension>_events.pos` with the position at each
+  mark. `PostReport::marks` has the count. A writer gets no events file: there, give
+  `RinexObs::marks` to `PostInput::marks`, run `rtklib2::post::process` and write
+  `PostSolution::marks` with `PosWriter::write_mark` into a second writer.
 - No file is made or changed before all inputs are read, the options are checked and the
   base position is found. An output that names an input is refused (on Windows not through
   a hard link).
@@ -743,8 +744,8 @@ at 0 for them.
 - `read_obs_with` reads an observation file with a time span, a step or only the signals
   of the engines, and `join_obs` joins the files of one receiver.
 - The new module `rtklib2::stream::post_files` runs post-processing over files and writes
-  the `.pos` file and the status file. The new function `rinex::read_file_type` gives the
-  kind of a RINEX file.
+  the `.pos` file, the status file and the events file of time marks. The new function
+  `rinex::read_file_type` gives the kind of a RINEX file.
 
 ## Changes for code written against source before version 0.1.0
 

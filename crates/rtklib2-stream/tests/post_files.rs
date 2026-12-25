@@ -1526,3 +1526,225 @@ fn a_failed_flush_and_an_empty_output_name_are_errors() {
     .expect_err("an empty name");
     assert_eq!(error.to_string(), "no output name");
 }
+
+/// Rover with time marks (made up) and navigation file of one recording.
+const MARKED: [&str; 3] = [
+    "testdata/reference/ubx_20080526_tm2_304.obs",
+    "testdata/reference/ubx_20080526_304.obs",
+    "testdata/reference/ubx_20080526_304.nav",
+];
+
+/// Time marks in the rover file of `MARKED`.
+const MARKS: usize = 6;
+
+/// A single point run of the marked rover into `name`; the observer stops the run after
+/// `stop` epochs.
+fn marked_run(name: &str, stop: Option<usize>) -> Result<PostReport, PostError> {
+    at_root();
+    let [rover, _, navigation] = MARKED;
+    let mut seen = 0;
+    run_to_files(
+        &files(&[rover, navigation]),
+        &PostSpan::default(),
+        &BasePosition::Header,
+        &output(),
+        name,
+        &mut |_, _| Ok(PostOptions::single(SppOptions::default())),
+        &mut |_| {
+            seen += 1;
+            if stop == Some(seen) {
+                ControlFlow::Break(())
+            } else {
+                ControlFlow::Continue(())
+            }
+        },
+    )
+}
+
+/// The lines of an events file that are not of the header.
+fn event_lines(name: &str) -> Vec<String> {
+    let text = std::fs::read_to_string(name).expect("events file");
+    text.lines()
+        .filter(|line| !line.starts_with('%'))
+        .map(String::from)
+        .collect()
+}
+
+#[test]
+fn the_events_file_is_named_after_the_file_name_of_the_output() {
+    for (index, (output, events)) in [
+        ("folder.1/res", "folder.1/res_events.pos"),
+        ("a.b.pos", "a.b_events.pos"),
+        (".res", ".res_events.pos"),
+        ("res.", "res_events.pos"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let temp = Temp::new(&format!("events-name-{index}"));
+        let [name, events] = [output, events].map(|file| temp.name(file));
+        let report = marked_run(&name, None).expect("run");
+        assert_eq!(report.files, [name.clone(), events.clone()], "{output}");
+        assert_eq!(report.marks, MARKS);
+        assert_eq!(report.earlier_events_file, None);
+        assert_eq!(event_lines(&events).len(), MARKS, "{output}");
+        let pos = std::fs::read_to_string(&name).expect("output");
+        let marks = std::fs::read_to_string(&events).expect("events");
+        assert_eq!(header_of(&marks), header_of(&pos), "{output}");
+    }
+}
+
+#[test]
+fn a_run_without_marks_leaves_an_earlier_events_file() {
+    at_root();
+    let temp = Temp::new("events-earlier");
+    let [name, events] = ["out.pos", "out_events.pos"].map(|file| temp.name(file));
+    let run = || {
+        let (options, conf) = options("post_base_llh.conf");
+        run_to_files(
+            &files(&GPS),
+            &span(None, None, 900.0),
+            &BasePosition::Given(base_position(&conf)),
+            &output(),
+            &name,
+            &mut |_, _| Ok(options.clone()),
+            &mut |_| ControlFlow::Continue(()),
+        )
+        .expect("run")
+    };
+    let report = run();
+    assert_eq!((report.marks, report.earlier_events_file), (0, None));
+    assert_eq!(folder(&temp).len(), 1);
+    std::fs::write(&events, "old").expect("an earlier events file");
+    let report = run();
+    assert_eq!(report.earlier_events_file.as_deref(), Some(events.as_str()));
+    assert_eq!(report.files, std::slice::from_ref(&name));
+    assert_eq!(std::fs::read_to_string(&events).expect("events"), "old");
+}
+
+#[test]
+fn a_stopped_run_keeps_the_marks_of_the_solved_epochs() {
+    let temp = Temp::new("events-stop");
+    let [name, events] = ["out.pos", "out_events.pos"].map(|file| temp.name(file));
+    let report = marked_run(&name, Some(5)).expect("run");
+    assert!(report.stopped);
+    assert_eq!(report.marks, 1);
+    let lines = event_lines(&events);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].starts_with("1481 107967.300 "), "{lines:?}");
+
+    // A combined run that is stopped has no solution and no mark.
+    let (mut options, conf) = options("post_base_llh.conf");
+    options.direction = Direction::Combined;
+    let mut seen = 0;
+    let report = run_to_files(
+        &files(&MARKED),
+        &PostSpan::default(),
+        &BasePosition::Given(base_position(&conf)),
+        &output(),
+        &name,
+        &mut |_, _| Ok(options.clone()),
+        &mut |_| {
+            seen += 1;
+            if seen == 30 {
+                ControlFlow::Break(())
+            } else {
+                ControlFlow::Continue(())
+            }
+        },
+    )
+    .expect("run");
+    assert_eq!((report.stopped, report.marks), (true, 0));
+    assert_eq!(event_lines(&events), Vec::<String>::new());
+    let text = std::fs::read_to_string(&events).expect("events");
+    assert!(text.starts_with("% program"));
+}
+
+#[test]
+fn a_writer_gets_the_count_of_marks_and_no_events_file() {
+    at_root();
+    let [rover, _, navigation] = MARKED;
+    let mut out = Vec::new();
+    let report = run_to_writer(
+        &files(&[rover, navigation]),
+        &PostSpan::default(),
+        &BasePosition::Header,
+        &output(),
+        &mut out,
+        &mut |_, _| Ok(PostOptions::single(SppOptions::default())),
+        &mut |_| ControlFlow::Continue(()),
+    )
+    .expect("run");
+    assert_eq!((report.marks, report.earlier_events_file), (MARKS, None));
+    assert!(report.files.is_empty());
+    let text = String::from_utf8(out).expect("text");
+    assert!(!text.contains("Time mark"), "{text}");
+}
+
+#[test]
+fn an_events_file_that_would_be_another_file_of_the_run_is_refused() {
+    let temp = Temp::new("events-alias");
+    let [name, events] = ["out.pos", "out_events.pos"].map(|file| temp.name(file));
+    // A folder has the name: no file of the run is made.
+    std::fs::create_dir(&events).expect("folder");
+    let before = folder(&temp);
+    match marked_run(&name, None).expect_err("a folder") {
+        PostError::Output { name, .. } => assert_eq!(name, events),
+        other => panic!("{other}"),
+    }
+    assert_eq!(folder(&temp), before);
+    std::fs::remove_dir(&events).expect("remove");
+    // The events file and the status file are one file.
+    #[cfg(unix)]
+    {
+        at_root();
+        let status_name = format!("{name}.stat");
+        std::fs::write(&events, "old").expect("old");
+        std::fs::hard_link(&events, &status_name).expect("link");
+        let before = folder(&temp);
+        let mut status = output();
+        status.status = Some(StatusLevel::State);
+        let [rover, _, navigation] = MARKED;
+        let error = run_to_files(
+            &files(&[rover, navigation]),
+            &PostSpan::default(),
+            &BasePosition::Header,
+            &status,
+            &name,
+            &mut |_, _| Ok(PostOptions::single(SppOptions::default())),
+            &mut |_| panic!("no epoch is solved"),
+        )
+        .expect_err("one file twice");
+        match error {
+            PostError::Output { name, .. } => assert_eq!(name, events),
+            other => panic!("{other}"),
+        }
+        assert_eq!(folder(&temp), before);
+    }
+}
+
+/// The system gives a write error for every write to `/dev/full`.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_write_error_names_the_events_file() {
+    let temp = Temp::new("events-full");
+    let [name, events] = ["out.pos", "out_events.pos"].map(|file| temp.name(file));
+    std::os::unix::fs::symlink("/dev/full", &events).expect("link");
+    let error = marked_run(&name, None).expect_err("a full device");
+    let named = matches!(&error, PostError::Write { name: Some(name), .. } if *name == events);
+    assert!(named, "{error}");
+}
+
+#[cfg(unix)]
+#[test]
+fn an_output_that_is_a_device_gets_no_events_file() {
+    let temp = Temp::new("events-device");
+    let link = temp.name("link.pos");
+    std::os::unix::fs::symlink("/dev/null", &link).expect("link");
+    for name in ["/dev/null", link.as_str()] {
+        let report = marked_run(name, None).expect("run");
+        assert_eq!(report.files, [name], "{name}");
+        assert_eq!((report.marks, report.earlier_events_file), (MARKS, None));
+    }
+    assert_eq!(std::fs::read_dir(&temp.0).expect("folder").count(), 1);
+}

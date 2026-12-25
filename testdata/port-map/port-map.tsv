@@ -287,7 +287,7 @@ src/postpos.c	943	setpcv	Precise products and antennas	Partly	crates/rtklib2-for
 src/postpos.c	987	readotl	Earth models, geoid, datums	New				
 src/postpos.c	996	outhead	Post-processing (rnx2rtkp)	Done	crates/rtklib2-stream/src/post_files.rs::run_to_files	crates/rtklib2-stream/tests/post_files.rs::a_run_with_a_step_and_a_span_gives_the_files_of_c		
 src/postpos.c	1019	openfile	Post-processing (rnx2rtkp)	Out			replaced by Rust means: a run keeps its output open, so no file is opened again to append	
-src/postpos.c	1026	namefiletm	Post-processing (rnx2rtkp)	New				
+src/postpos.c	1026	namefiletm	Post-processing (rnx2rtkp)	Done	crates/rtklib2-stream/src/post_files.rs::events_name	crates/rtklib2-stream/tests/post_files.rs::the_events_file_is_named_after_the_file_name_of_the_output	only the file name is cut	
 src/postpos.c	1043	execses	Post-processing (rnx2rtkp)	Partly	crates/rtklib2-stream/src/post_files.rs::run_to_files	crates/rtklib2-stream/tests/post_files.rs::a_run_with_a_step_and_a_span_gives_the_files_of_c	one run over given files; missing: IONEX, ERP and bias files, ocean loading	
 src/postpos.c	1229	execses_r	Post-processing (rnx2rtkp)	New				
 src/postpos.c	1280	execses_b	Post-processing (rnx2rtkp)	New				
