@@ -85,6 +85,13 @@ pub(crate) const RAW_MESSAGE_ITEMS: [KeyInfo; 2] = [
     keys::MSGOUT_UBX_RXM_SFRBX_USB,
 ];
 
+/// The `CFG-MSGOUT-*_USB` item of the progress of a survey: NAV-SVIN. The program
+/// turns it on only while the card of a base that measures its point is shown.
+pub(crate) const SURVEY_MESSAGE_ITEMS: [KeyInfo; 1] = [keys::MSGOUT_UBX_NAV_SVIN_USB];
+
+/// The value of a `CFG-MSGOUT` item that turns a message off (6.9.11).
+const MSGOUT_OFF: f64 = 0.0;
+
 /// The position of every VALGET poll of the program: the answer starts at the first
 /// pair (3.10.25.1). A key list of at most [`cfg::MAX_ITEMS`] keys needs no other.
 const READ_POSITION: u16 = 0;
@@ -123,6 +130,8 @@ pub(crate) enum MessageSet {
     Gui,
     /// RXM-RAWX and RXM-SFRBX ([`RAW_MESSAGE_ITEMS`]).
     Raw,
+    /// NAV-SVIN ([`SURVEY_MESSAGE_ITEMS`]).
+    Survey,
 }
 
 impl MessageSet {
@@ -131,6 +140,7 @@ impl MessageSet {
         match self {
             MessageSet::Gui => &GUI_MESSAGE_ITEMS,
             MessageSet::Raw => &RAW_MESSAGE_ITEMS,
+            MessageSet::Survey => &SURVEY_MESSAGE_ITEMS,
         }
     }
 }
@@ -205,18 +215,21 @@ pub(crate) enum Request {
     VersionPoll,
     /// A VALSET to the RAM layer only, that turns on the messages of the set.
     MessagesOn(MessageSet),
+    /// A VALSET to the RAM layer only, that turns off the messages of the set. The
+    /// program sends it only for messages that it turned on itself.
+    MessagesOff(MessageSet),
     /// A VALGET poll; it changes nothing in the receiver.
     Read(ReadRequest),
     /// A request that needs a user action.
     User(UserRequest),
 }
 
-/// One UBX-CFG-VALSET to the RAM layer only, that sets every item to [`MSGOUT_ON`].
+/// One UBX-CFG-VALSET to the RAM layer only, that sets every item to `value`.
 /// The program never writes BBR or Flash on its own.
-fn msgout_frame(items: &[KeyInfo]) -> Result<Frame, rtklib2_formats::Error> {
+fn msgout_frame(items: &[KeyInfo], value: f64) -> Result<Frame, rtklib2_formats::Error> {
     let mut values = Vec::with_capacity(items.len());
     for item in items {
-        values.push((item.id, item.raw_from_number(MSGOUT_ON)?));
+        values.push((item.id, item.raw_from_number(value)?));
     }
     let ram_only = Layers {
         ram: true,
@@ -265,7 +278,8 @@ fn user_frame(request: &UserRequest) -> Result<Frame, rtklib2_formats::Error> {
 pub(crate) fn request_frame(request: &Request) -> Result<Frame, rtklib2_formats::Error> {
     match request {
         Request::VersionPoll => Ok(mon_ver_poll()),
-        Request::MessagesOn(set) => msgout_frame(set.items()),
+        Request::MessagesOn(set) => msgout_frame(set.items(), MSGOUT_ON),
+        Request::MessagesOff(set) => msgout_frame(set.items(), MSGOUT_OFF),
         Request::Read(read) => cfg::valget(read.layer, READ_POSITION, &read.keys),
         Request::User(user) => user_frame(user),
     }

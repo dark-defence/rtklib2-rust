@@ -75,6 +75,7 @@ use rtklib2_formats::ubx::decoder::UbxDecoder;
 use rtklib2_formats::ubx::mon::{MonRf, MonVer};
 use rtklib2_formats::ubx::nav::{NavDop, NavHpPosLlh, NavPvt};
 use rtklib2_formats::ubx::nav_sat::{NavSat, NavSig};
+use rtklib2_formats::ubx::nav_svin::NavSvin;
 use rtklib2_formats::ubx::nav_time::{NavSol, NavTimeGps};
 use rtklib2_formats::ubx::rawx::{CodeChoice, Rawx};
 use rtklib2_formats::ubx::rxm_raw::RxmRaw;
@@ -218,7 +219,7 @@ const CHUNK_SIZES: usize = 64;
 const RTCM_PAYLOAD_LIMIT: usize = 1024;
 
 /// Number of UBX message types that the library decodes.
-const UBX_TYPES: usize = 17;
+const UBX_TYPES: usize = 18;
 
 /// Makes `UBX_ROWS` and `decode_types` from one list of the UBX types.
 macro_rules! ubx_types {
@@ -255,6 +256,7 @@ ubx_types!(
     NavSol,
     NavTimeGps,
     TimTm2,
+    NavSvin,
 );
 
 /// A harness function: takes the bytes of one fuzzer input and gives a count of
@@ -535,7 +537,7 @@ pub fn ubx_stream(data: &[u8]) -> usize {
 }
 
 /// UBX decoders on frames with a valid checksum. A selector byte picks one of the
-/// 17 known types (class and id from the list), or, for the other values, class
+/// 18 known types (class and id from the list), or, for the other values, class
 /// and id are the next two bytes. A 16 bit length (little endian) follows; it
 /// counts modulo `MAX_PAYLOAD` plus 1, so each frame can be built. Gives, summed
 /// over the frames, the number of message types that decoded a frame plus the

@@ -1415,9 +1415,9 @@ fn heading(ui: &mut egui::Ui, files: &Files) -> Option<LayerAction> {
     asked
 }
 
-/// `name`, or its ends around [`CUT_MARK`] with as much of it as `fits` allows. A word of
-/// [`TRACK_TAILS`] at the end stays whole: only what is before it is cut, and when even
-/// the mark before it does not fit, the word is all that is left.
+/// `name`, or its ends around [`CUT_MARK`] with as much of it as `fits` allows. A word
+/// of [`TRACK_TAILS`] at the end stays whole: only what is before it is cut, and when
+/// even the mark before it does not fit, the word is all that is left.
 pub(crate) fn cut_middle(name: &str, fits: impl Fn(&str) -> bool) -> String {
     if fits(name) {
         return name.to_owned();

@@ -7,6 +7,7 @@ use rtklib2_formats::ubx::ack::{AckAck, AckNak};
 use rtklib2_formats::ubx::mon::{MonRf, MonVer};
 use rtklib2_formats::ubx::nav::{NavDop, NavHpPosLlh, NavPvt};
 use rtklib2_formats::ubx::nav_sat::{NavSat, NavSig};
+use rtklib2_formats::ubx::nav_svin::NavSvin;
 use rtklib2_formats::ubx::{Frame, Message};
 
 /// Width of the window of the rate counter (start value, `untested`).
@@ -38,6 +39,8 @@ pub(crate) enum Decoded {
     NavSat(NavSat),
     /// UBX-NAV-SIG.
     NavSig(NavSig),
+    /// UBX-NAV-SVIN.
+    NavSvin(NavSvin),
     /// Any other frame, and a frame of a known kind whose payload does not decode.
     Other {
         /// Class of the frame.
@@ -78,6 +81,9 @@ impl Decoded {
         if let Some(Ok(sig)) = frame.decode::<NavSig>() {
             return Decoded::NavSig(sig);
         }
+        if let Some(Ok(svin)) = frame.decode::<NavSvin>() {
+            return Decoded::NavSvin(svin);
+        }
         Decoded::Other {
             class: frame.class(),
             id: frame.id(),
@@ -96,6 +102,7 @@ impl Decoded {
             Decoded::NavDop(_) => (NavDop::CLASS, NavDop::ID),
             Decoded::NavSat(_) => (NavSat::CLASS, NavSat::ID),
             Decoded::NavSig(_) => (NavSig::CLASS, NavSig::ID),
+            Decoded::NavSvin(_) => (NavSvin::CLASS, NavSvin::ID),
             Decoded::Other { class, id } => (*class, *id),
         }
     }
@@ -139,11 +146,13 @@ pub(crate) struct LiveData {
     pub(crate) sig: Option<Latest<NavSig>>,
     /// The last UBX-MON-RF.
     pub(crate) rf: Option<Latest<MonRf>>,
+    /// The last UBX-NAV-SVIN.
+    pub(crate) svin: Option<Latest<NavSvin>>,
 }
 
 impl LiveData {
-    /// True when at least one of the six messages is not stale at `now`. Only then can
-    /// the window change by itself (a value turns grey).
+    /// True when at least one of the seven messages is not stale at `now`. Only then
+    /// can the window change by itself (a value turns grey).
     pub(crate) fn any_fresh(&self, now: Instant) -> bool {
         let ages = [
             self.pvt.as_ref().map(|l| l.at),
@@ -152,13 +161,14 @@ impl LiveData {
             self.sat.as_ref().map(|l| l.at),
             self.sig.as_ref().map(|l| l.at),
             self.rf.as_ref().map(|l| l.at),
+            self.svin.as_ref().map(|l| l.at),
         ];
         ages.into_iter()
             .flatten()
             .any(|at| !is_stale(at, now, STALE_LIMIT))
     }
 
-    /// Keeps `decoded` when it is one of the six messages and returns `None`; gives
+    /// Keeps `decoded` when it is one of the seven messages and returns `None`; gives
     /// any other message back.
     pub(crate) fn take(&mut self, decoded: Decoded, at: Instant) -> Option<Decoded> {
         match decoded {
@@ -168,6 +178,7 @@ impl LiveData {
             Decoded::NavSat(value) => self.sat = Some(Latest { value, at }),
             Decoded::NavSig(value) => self.sig = Some(Latest { value, at }),
             Decoded::MonRf(value) => self.rf = Some(Latest { value, at }),
+            Decoded::NavSvin(value) => self.svin = Some(Latest { value, at }),
             other => return Some(other),
         }
         None

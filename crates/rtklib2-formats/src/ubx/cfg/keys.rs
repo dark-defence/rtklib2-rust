@@ -3,7 +3,9 @@
 //! Every key has its name, Key ID, type, scale and unit as in the configuration item
 //! tables of 6.9: RATE (6.9.18), SIGNAL (6.9.23), NAVSPG (6.9.14), NAVHPG (6.9.13),
 //! USBINPROT (6.9.38), USBOUTPROT (6.9.39), MSGOUT (6.9.11), TMODE (6.9.28) and ITFM
-//! (6.9.8). [`ALL`] lists them.
+//! (6.9.8). [`ALL`] lists them, the settings of a receiver. One key stands beside the
+//! list: [`MSGOUT_UBX_NAV_SVIN_USB`], which a program turns on only while it watches a
+//! survey.
 //!
 //! [`value_names`] and [`value_name`] give the constant names of the coded values of
 //! five keys, [`constellation_enable`] gives the constellation key of a signal key, and
@@ -125,6 +127,16 @@ keys! {
     /// Output rate of RTCM 1230, GLONASS code-phase biases, on USB.
     MSGOUT_RTCM_3X_TYPE1230_USB, "CFG-MSGOUT-RTCM_3X_TYPE1230_USB", 0x20910306, U1, None, None;
 }
+
+/// CFG-MSGOUT-UBX_NAV_SVIN_USB: Key ID 0x2091008b, type U1 (6.9.11). The output rate
+/// of NAV-SVIN, the progress of a survey-in, on USB. It is not in [`ALL`].
+pub const MSGOUT_UBX_NAV_SVIN_USB: KeyInfo = KeyInfo {
+    name: "CFG-MSGOUT-UBX_NAV_SVIN_USB",
+    id: KeyId::new(0x2091_008b),
+    kind: ValueKind::U1,
+    scale: None,
+    unit: None,
+};
 
 /// CFG-NAVHPG-DGNSSMODE, Table 23 (6.9.13). The names are the Constant column.
 const DGNSSMODE_NAMES: &[(u64, &str)] = &[(2, "RTK_FLOAT"), (3, "RTK_FIXED")];

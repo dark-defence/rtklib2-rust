@@ -967,7 +967,10 @@ impl App {
             }
             View::Configuration => {
                 let connected = model.connected;
-                let button = config::show_for(ui, &mut model.config, connected, name.as_deref());
+                let seen = config::Seen { live, now };
+                let name = name.as_deref();
+                let button = config::show_for(ui, &mut model.config, connected, name, &seen);
+                model.note_configuration_drawn();
                 return (button, None);
             }
             View::Messages => {

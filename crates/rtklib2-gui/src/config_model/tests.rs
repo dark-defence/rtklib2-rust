@@ -210,6 +210,24 @@ fn stored_all() -> (ConfigModel, TagIssuer) {
     loaded_with(|_| ram_fixture())
 }
 
+/// A model that has read the fixture with the time mode `mode`.
+pub(crate) fn read_with_mode(mode: u64) -> ConfigModel {
+    let key = keys::TMODE_MODE;
+    let value = (key.id, raw(&key, mode));
+    let items: Vec<_> = ram_fixture()
+        .into_iter()
+        .map(|item| if item.0 == key.id { value } else { item })
+        .collect();
+    let layers = |layer| {
+        if layer == Layer::Ram {
+            items.clone()
+        } else {
+            Vec::new()
+        }
+    };
+    loaded_with(layers).0
+}
+
 /// A model that has read all four layers; `items` gives the values of each layer.
 pub(crate) fn loaded_with(
     items: impl Fn(Layer) -> Vec<(KeyId, RawValue)>,

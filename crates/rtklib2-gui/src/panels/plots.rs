@@ -1,9 +1,9 @@
 //! The view Plots, tab Position: east, north and up of each shown solution file and of
-//! each track of a recording over time, one plot below the other with one time axis, a strip of the solution types above
-//! them, and at the right a ground plot and a table of numbers. At the start a file is
-//! drawn about the mean of its own points, so no place is needed; the user can pick
-//! another origin. Positions are only drawn: no status, log or `Debug` of this view holds
-//! one.
+//! each track of a recording over time, one plot below the other with one time axis, a
+//! strip of the solution types above them, and at the right a ground plot and a table of
+//! numbers. At the start a file is drawn about the mean of its own points, so no place is
+//! needed; the user can pick another origin. Positions are only drawn: no status, log or
+//! `Debug` of this view holds one.
 
 use std::cell::Cell;
 use std::fmt;
