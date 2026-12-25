@@ -142,11 +142,15 @@ fn content(ui: &mut egui::Ui, card: &Card<'_, '_>, compare: &mut Compare, narrow
         let name = shown[table.reference].name;
         label(ui, format!("{name} has no position at this moment."));
     }
+    // The head stays in view while the rows scroll.
+    ui.spacing_mut().item_spacing.x = COLUMN_GAP;
+    let layout = layout(ui, card, table, narrow);
+    head(ui, card, &layout, narrow);
     let used = ui.cursor().top() - top + FRAME_HEIGHT;
     egui::ScrollArea::vertical()
         .max_height((most - used).max(0.0))
         .show(ui, |ui| {
-            rows(ui, card, table, narrow);
+            rows(ui, card, table, &layout, narrow);
             if !narrow {
                 ui.scope(|ui| {
                     ui.set_max_width(NOTE_WIDTH);
@@ -252,15 +256,27 @@ fn cells(ui: &egui::Ui, card: &Card<'_, '_>, row: &Row, narrow: bool) -> Cells {
     }
 }
 
-/// The head and the rows of the tracks.
-fn rows(ui: &mut egui::Ui, card: &Card<'_, '_>, table: &Table, narrow: bool) {
-    let tracks = card.tracks;
-    let stands = tracks.compared.at.is_some() && !tracks.playing;
-    let head = match (narrow, stands) {
-        (true, _) => HEAD_NARROW,
-        (false, true) => HEAD_AT_MOMENT,
-        (false, false) => HEAD_AT_LAST,
-    };
+/// The texts of the rows and the widths of the columns.
+struct Layout {
+    all: Vec<Cells>,
+    name: f32,
+    numbers: Vec<f32>,
+    kind: f32,
+    estimate: f32,
+}
+
+impl Layout {
+    /// The width of all columns of numbers, with the space between them.
+    fn over(&self) -> f32 {
+        spans(&self.numbers)
+    }
+}
+
+fn spans(widths: &[f32]) -> f32 {
+    widths.iter().sum::<f32>() + COLUMN_GAP * (widths.len() as f32 - 1.0)
+}
+
+fn layout(ui: &egui::Ui, card: &Card<'_, '_>, table: &Table, narrow: bool) -> Layout {
     let all: Vec<Cells> = table
         .rows
         .iter()
@@ -287,8 +303,6 @@ fn rows(ui: &mut egui::Ui, card: &Card<'_, '_>, table: &Table, narrow: bool) {
             widest(&mut texts.chain([NUMBER_NAMES[number]]))
         })
         .collect();
-    let spans =
-        |widths: &[f32]| widths.iter().sum::<f32>() + COLUMN_GAP * (widths.len() as f32 - 1.0);
     let over = all
         .iter()
         .filter_map(|one| one.numbers.as_ref().err().copied());
@@ -299,30 +313,51 @@ fn rows(ui: &mut egui::Ui, card: &Card<'_, '_>, table: &Table, narrow: bool) {
     let kind_width = widest(&mut all.iter().map(|one| one.kind).chain(["Type"]));
     let estimates = all.iter().map(|one| one.estimate.as_str());
     let estimate_width = widest(&mut estimates.chain(["Own estimate"]));
-    ui.spacing_mut().item_spacing.x = COLUMN_GAP;
+    Layout {
+        all,
+        name: name_width,
+        numbers: number_widths,
+        kind: kind_width,
+        estimate: estimate_width,
+    }
+}
+
+/// The head of the columns.
+fn head(ui: &mut egui::Ui, card: &Card<'_, '_>, layout: &Layout, narrow: bool) {
+    let tracks = card.tracks;
+    let stands = tracks.compared.at.is_some() && !tracks.playing;
+    let text = match (narrow, stands) {
+        (true, _) => HEAD_NARROW,
+        (false, true) => HEAD_AT_MOMENT,
+        (false, false) => HEAD_AT_LAST,
+    };
     ui.horizontal(|ui| {
-        let response = cell(ui, name_width, false, head);
+        let response = cell(ui, layout.name, false, text);
         if narrow {
             response.on_hover_text(format!("{NOTE_TEXT}\n\n{ESTIMATE_HOVER}"));
         }
-        for (&number, &width) in columns(narrow).iter().zip(&number_widths) {
+        for (&number, &width) in columns(narrow).iter().zip(&layout.numbers) {
             cell(ui, width, true, NUMBER_NAMES[number]);
         }
-        cell(ui, kind_width, false, "Type");
+        cell(ui, layout.kind, false, "Type");
         if !narrow {
-            cell(ui, estimate_width, true, "Own estimate").on_hover_text(ESTIMATE_HOVER);
+            cell(ui, layout.estimate, true, "Own estimate").on_hover_text(ESTIMATE_HOVER);
         }
     });
-    for (row, texts) in table.rows.iter().zip(&all) {
+}
+
+/// The rows of the tracks.
+fn rows(ui: &mut egui::Ui, card: &Card<'_, '_>, table: &Table, layout: &Layout, narrow: bool) {
+    for (row, texts) in table.rows.iter().zip(&layout.all) {
         ui.horizontal(|ui| {
-            let name = name_cell(ui, card, row, name_width, &texts.name);
+            let name = name_cell(ui, card, row, layout.name, &texts.name);
             if narrow {
                 name.on_hover_text(hover_text(row));
             }
             match &texts.numbers {
                 Ok(numbers) => {
                     let up = columns(narrow).iter().position(|&i| i == 2);
-                    let parts = numbers.iter().zip(&number_widths).enumerate();
+                    let parts = numbers.iter().zip(&layout.numbers).enumerate();
                     for (column, (text, &width)) in parts {
                         let response = cell(ui, width, true, text);
                         if Some(column) == up && text == NONE_TEXT {
@@ -331,12 +366,12 @@ fn rows(ui: &mut egui::Ui, card: &Card<'_, '_>, table: &Table, narrow: bool) {
                     }
                 }
                 Err(over) => {
-                    cell(ui, spans(&number_widths), true, over);
+                    cell(ui, layout.over(), true, over);
                 }
             }
-            cell(ui, kind_width, false, texts.kind);
+            cell(ui, layout.kind, false, texts.kind);
             if !narrow {
-                cell(ui, estimate_width, true, &texts.estimate);
+                cell(ui, layout.estimate, true, &texts.estimate);
             }
         });
     }
