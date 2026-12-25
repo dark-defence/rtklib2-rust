@@ -151,7 +151,6 @@ impl TrackPoint {
     }
 
     /// What the source of the point says about its error.
-    #[cfg_attr(not(test), expect(dead_code, reason = "no view draws an estimate"))]
     pub(crate) fn estimate(&self) -> Estimate {
         self.estimate
     }

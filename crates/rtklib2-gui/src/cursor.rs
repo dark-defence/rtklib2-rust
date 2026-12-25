@@ -411,7 +411,6 @@ pub(crate) fn marks(layers: &[&dyn Epochs], at: Time) -> Vec<Option<Held>> {
 
 /// The newest moment that the layers have in common: of the layers that end at most
 /// [`NEWEST_APART_S`] before the latest end, the earliest end. `None` for no epoch.
-#[cfg_attr(not(test), expect(dead_code, reason = "no view asks for it"))]
 pub(crate) fn newest(layers: &[&dyn Epochs]) -> Option<Time> {
     let ends = || layers.iter().filter_map(|layer| Some(layer.span()?[1]));
     let latest = ends().max_by(in_time)?;

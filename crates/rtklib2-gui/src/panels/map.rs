@@ -14,6 +14,7 @@ use rtklib2_core::coord::{
 };
 use rtklib2_core::time::Time;
 
+pub(crate) use self::compare::Compared;
 use self::legend::Colouring;
 
 use crate::cursor::Held;
@@ -36,6 +37,7 @@ use crate::panels::{STALE_COLOR, distance_text, keep_group, none_text, place_tex
 use crate::position::{PositionState, with_age};
 use crate::track::{SolutionKind, TrackOrigin, TrackPoint};
 
+mod compare;
 mod legend;
 
 /// The first target of the camera, latitude and longitude in degrees (start values,
@@ -376,6 +378,8 @@ pub(crate) struct Tracks<'a> {
     pub(crate) playing: bool,
     /// The text at the top that says that a moment of a live track is shown.
     pub(crate) shows: Option<&'a str>,
+    /// What the comparison of the tracks needs beside them.
+    pub(crate) compared: Compared<'a>,
 }
 
 /// The point of `one` that gets the large mark: with a moment, that of `mark`, else the

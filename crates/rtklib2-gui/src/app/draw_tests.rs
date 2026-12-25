@@ -2932,6 +2932,7 @@ impl Bench {
                 let tracks = crate::panels::map::Tracks {
                     moment: None,
                     playing: false,
+                    compared: Default::default(),
                     shows: None,
                     all: None,
                     shown: &[],

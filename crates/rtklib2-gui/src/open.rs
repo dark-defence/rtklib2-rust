@@ -93,6 +93,15 @@ impl OpenFile {
         &self.series
     }
 
+    /// What the heights of the points are measured from; `None` for a file with vectors
+    /// from a base station.
+    pub(crate) fn heights(&self) -> Option<Heights> {
+        match self.file.places {
+            Places::Earth { heights, .. } => Some(heights),
+            Places::FromBase(_) => None,
+        }
+    }
+
     /// The file as a layer of epochs.
     pub(crate) fn epochs(&self) -> FileEpochs<'_> {
         FileEpochs {
