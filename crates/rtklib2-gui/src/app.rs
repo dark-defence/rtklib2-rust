@@ -884,6 +884,7 @@ impl App {
         });
         let tracks = Tracks {
             moment: marks.as_deref(),
+            playing: self.cursor.playing(),
             shows: shows.as_deref(),
             shown: &shown,
             kml: &kml,

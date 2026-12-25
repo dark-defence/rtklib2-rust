@@ -387,7 +387,7 @@ the whole Earth to a width of half a metre.
 
 | Button | Key | Does |
 | --- | --- | --- |
-| **Go to receiver** | F | shows the position of the selected receiver, at most 500 m wide: its newest one, or with a moment (see **Time bar**) the one of that moment; **Raw** when its box is on, else **Processed** |
+| **Go to receiver** | F | shows the position of the selected receiver, at most 500 m wide: its newest one, or with a moment (see **Time bar**) that of its large mark; **Raw** when its box is on, else **Processed** |
 | **Follow** | | stays with that position while it moves |
 | **Show all** | A | shows all tracks and all files |
 | **Satellites** | | shows the Earth and all satellites of the receiver |
@@ -540,10 +540,13 @@ On the map, point at a mark of a track to read its name, time and solution type,
 it to pick its moment. A double click zooms or goes to a mark as without the bar, and
 keeps the moment. While the satellites are drawn, a click is for them.
 
-With a moment, the map draws a large mark with a name at the epoch of each shown track
-that has one, in place of the newest point. A track without an epoch of that moment, by
-the rule of the tab **Difference**, has no large mark. Receivers go on receiving, and when
-a live track is shown, a line at the top says that the map does not show the newest data.
+With a moment, the map draws a large mark with a name for each shown track: at its epoch
+of that moment, by the rule of the tab **Difference**, else at its last epoch before it,
+as long as that is less than one usual step of the track old. So the mark of a track with
+one epoch a second stays beside a track with ten. When the time stands, such a mark is
+hollow and its name says how old it is, for example `0.3 s before`; while **Play** runs it
+looks like the others. In a gap, before its start and one step after its end a track has
+no large mark. Receivers go on receiving, and when a live track is shown, a line at the top says that the map does not show the newest data.
 **Live** goes back to the newest data. While a recording is selected there is no
 **Live**: select the live receiver to have it again. The views of a receiver (**Fix and sky**,
 **Signals** and the others) and the satellites of a live receiver show the newest data.

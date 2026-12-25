@@ -33,7 +33,7 @@ use crate::map::world::{self, Ball, Block, Chain, Piece, World};
 use crate::panels::satellites::{self, CardState, Choice, Counts, Sky, chosen_colour};
 use crate::panels::time_bar;
 use crate::panels::{STALE_COLOR, distance_text, keep_group, none_text, place_text};
-use crate::position::PositionState;
+use crate::position::{PositionState, with_age};
 use crate::track::{SolutionKind, TrackOrigin, TrackPoint};
 
 mod legend;
@@ -170,6 +170,10 @@ const TEXT_GAP: f32 = 2.0;
 const TRACK_MARK_RADIUS: f32 = 3.5;
 const NEWEST_MARK_RADIUS: f32 = 6.0;
 const TRACK_EDGE: f32 = 1.5;
+
+/// The part of the radius of a large mark that a hollow one has in the colour of the edge
+/// (start value, `untested`).
+const HOLLOW_PART: f32 = 0.5;
 
 /// The width of the line of a track (points, start value, `untested`).
 const TRACK_LINE_WIDTH: f32 = 1.5;
@@ -367,6 +371,9 @@ pub(crate) struct Tracks<'a> {
     /// The moment that the user looks at: the large mark of each track of `shown`, in
     /// its order, and `None` for a track that has none. `None` shows the newest points.
     pub(crate) moment: Option<&'a [Option<Held>]>,
+    /// Play runs: a held mark and its name look like the others, so that nothing comes
+    /// and goes between two epochs.
+    pub(crate) playing: bool,
     /// The text at the top that says that a moment of a live track is shown.
     pub(crate) shows: Option<&'a str>,
 }
@@ -388,6 +395,13 @@ impl Tracks<'_> {
     fn mark(&self, index: usize) -> Option<Option<Held>> {
         let moment = self.moment?;
         Some(moment.get(index).copied().flatten())
+    }
+
+    /// How long before the moment the mark of the track at `index` is (s), when the map
+    /// says so: a held one while the time stands.
+    fn held_age(&self, index: usize) -> Option<f64> {
+        let age = self.mark(index)??.age_s;
+        age.filter(|_| !self.playing)
     }
 }
 
@@ -1181,7 +1195,14 @@ impl MapView {
                     edge,
                 };
                 let mark = tracks.mark(index);
-                marks.then(|| large_mark(painter, projection, shown, mark, ink))?
+                let hollow = tracks.held_age(index).is_some();
+                let large = || large_mark(painter, projection, shown, mark, ink);
+                let at = marks.then(large)??;
+                if hollow {
+                    let inner = NEWEST_MARK_RADIUS * HOLLOW_PART;
+                    paint_mark(painter, at, inner, shown.mark, edge);
+                }
+                Some(at)
             })
             .collect();
         newest.reverse();
@@ -1672,6 +1693,7 @@ fn newest_of<'a>(
     Some(Newest {
         at: newest[index]?,
         name: one.name,
+        age_s: tracks.held_age(index),
         state: one
             .state
             .filter(|_| tracks.moment.is_none())
@@ -1744,10 +1766,14 @@ fn names(
     }
     // With a moment, the mark of a track of a file has its name too.
     if tracks.moment.is_some() {
-        let files = shown.iter().zip(newest);
-        let files = files.filter(|(one, _)| one.track.origin().receiver().is_none());
-        let large = files.filter(|(one, _)| small(projection, std::iter::once(*one)).is_none());
-        texts.extend(large.filter_map(|(one, &at)| Some((at?, one.name.to_owned()))));
+        let files = shown.iter().zip(newest).enumerate();
+        let files = files.filter(|(_, (one, _))| one.track.origin().receiver().is_none());
+        let large =
+            files.filter(|(_, (one, _))| small(projection, std::iter::once(*one)).is_none());
+        texts.extend(large.filter_map(|(index, (one, &at))| {
+            let name = with_age(one.name.to_owned(), tracks.held_age(index));
+            Some((at?, name))
+        }));
     }
     let ringed = tracks.kml.iter().filter(|one| !one.is_one_dot());
     for file in ringed {

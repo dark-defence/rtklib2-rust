@@ -2931,6 +2931,7 @@ impl Bench {
             egui::CentralPanel::default().show(ui, |ui| {
                 let tracks = crate::panels::map::Tracks {
                     moment: None,
+                    playing: false,
                     shows: None,
                     all: None,
                     shown: &[],
