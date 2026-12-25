@@ -161,15 +161,22 @@ fn texts_on_map(shapes: &[egui::Shape]) -> Vec<(String, egui::Rect)> {
 
 /// The painted circles of the radius of a large mark.
 fn large_circles(shapes: &[egui::Shape]) -> Vec<egui::Pos2> {
-    fn walk(shape: &egui::Shape, out: &mut Vec<egui::Pos2>) {
+    circles_of(shapes, 6.0)
+}
+
+/// The middles of the painted circles of `radius`.
+fn circles_of(shapes: &[egui::Shape], radius: f32) -> Vec<egui::Pos2> {
+    fn walk(shape: &egui::Shape, radius: f32, out: &mut Vec<egui::Pos2>) {
         match shape {
-            egui::Shape::Circle(circle) if circle.radius == 6.0 => out.push(circle.center),
-            egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| walk(shape, out)),
+            egui::Shape::Circle(circle) if circle.radius == radius => out.push(circle.center),
+            egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| walk(s, radius, out)),
             _ => (),
         }
     }
     let mut out = Vec::new();
-    shapes.iter().for_each(|shape| walk(shape, &mut out));
+    shapes
+        .iter()
+        .for_each(|shape| walk(shape, radius, &mut out));
     out
 }
 
@@ -1113,6 +1120,11 @@ fn seen(app: &App, row: usize, index: usize) -> egui::Pos2 {
     seen_at(&projection, point.ground()).expect("seen")
 }
 
+/// The middles of the inner shapes of the hollow marks of the first look.
+fn hollow(shapes: &[egui::Shape]) -> Vec<egui::Pos2> {
+    circles_of(shapes, 3.0)
+}
+
 /// Sets the speed of Play to one.
 fn play_at_one(app: &mut App) {
     let list = place_of(app, "10x");
@@ -1138,6 +1150,7 @@ fn a_slow_file_keeps_its_mark_while_play_runs_over_a_faster_one() {
         let mark = app.map.large[0].unwrap_or_else(|| panic!("no mark at {now}"));
         assert!(mark.distance(seen(&app, 0, index)) < 0.01, "at {now}");
         assert_eq!(slow_names(&shapes), ["slow.pos"], "{now}");
+        assert!(hollow(&shapes).is_empty(), "{now}");
     }
     assert!(app.cursor.playing());
     assert!(moment(&app).expect("a moment") > 4.0);
@@ -1201,4 +1214,31 @@ fn a_click_on_a_held_mark_keeps_the_time_of_its_point() {
     let mark = app.map.large[0].expect("a mark");
     click_at(&mut app, mark);
     assert_eq!(moment(&app), Some(3.0));
+}
+
+// When the time stands a held mark is hollow and its name says its age.
+#[test]
+fn a_held_mark_says_its_age_when_the_time_stands() {
+    let mut app = map_app();
+    two_rates(&mut app, &TEN);
+    shown(&mut app, HIGH);
+    play_at_one(&mut app);
+    app.cursor.keep(midnight());
+    hit(&mut app, egui::Key::Space);
+    pass(&mut app, 30);
+    while moment(&app).expect("a moment") < 3.25 {
+        pass(&mut app, 1);
+    }
+    hit(&mut app, egui::Key::Space);
+    assert!(!app.cursor.playing());
+    app.cursor.keep(midnight() + 3.3);
+    let (text, shapes) = shown(&mut app, HIGH);
+    assert_eq!(slow_names(&shapes), ["slow.pos, 0.3 s before"]);
+    assert_eq!(hollow(&shapes), [app.map.large[0].expect("a mark")]);
+    assert!(text.lines().any(|line| line == "fast.pos"), "{text}");
+    app.cursor.keep(midnight() + 4.0);
+    let (_, shapes) = shown(&mut app, HIGH);
+    assert_eq!(slow_names(&shapes), ["slow.pos"]);
+    assert!(hollow(&shapes).is_empty());
+    assert!(app.map.large[0].is_some());
 }
