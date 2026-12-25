@@ -91,7 +91,9 @@ fn a_press_of_the_button_only_fills_the_fields() {
     let at = Instant::now();
     let screen = screen(live(true, at), at, Duration::ZERO);
     let mut model = read(&ram(1, 2, false)).0;
-    let drawn = screen.click(&mut model, TAKE_NAME);
+    let button = screen.press(&mut model, TAKE_NAME);
+    assert!(button.is_none(), "the press asks for no request");
+    let drawn = screen.settle(&mut model);
     assert_eq!(model.mode(), Some(KNOWN));
     assert!(drawn.has("0.5000"), "the accuracy");
     assert!(drawn.has("10.0000"), "the height");

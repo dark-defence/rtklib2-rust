@@ -187,7 +187,7 @@ impl Screen {
     }
 
     /// [`Screen::click_at`] in the middle of the text `wanted`.
-    fn press(&self, model: &mut ConfigModel, wanted: &str) -> Option<ConfigButton> {
+    pub(super) fn press(&self, model: &mut ConfigModel, wanted: &str) -> Option<ConfigButton> {
         let drawn = self.settle(model);
         let rect = drawn.rect_of(wanted);
         let place = rect.unwrap_or_else(|| panic!("no text {wanted}")).center();
