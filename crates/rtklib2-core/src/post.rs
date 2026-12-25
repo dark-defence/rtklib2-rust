@@ -379,6 +379,13 @@ struct PassResult {
     stopped: bool,
 }
 
+/// What an engine gave for one rover epoch: the solution with the satellites of a single
+/// point solution, and the base epoch of the pair.
+type Answer<'a> = (
+    Result<(Solution, Vec<SppSatellite>), Error>,
+    Option<&'a ObsEpoch>,
+);
+
 /// The engine of a run.
 enum Engine<'a> {
     Single(Box<Spp>),
@@ -392,14 +399,7 @@ enum Engine<'a> {
 impl<'a> Engine<'a> {
     /// Solves one rover epoch. The satellites are those of a single point solution, the base
     /// epoch is that of the pair.
-    fn solve(
-        &mut self,
-        rover: &ObsEpoch,
-        navigation: &Navigation,
-    ) -> (
-        Result<(Solution, Vec<SppSatellite>), Error>,
-        Option<&'a ObsEpoch>,
-    ) {
+    fn solve(&mut self, rover: &ObsEpoch, navigation: &Navigation) -> Answer<'a> {
         match self {
             Engine::Single(spp) => (spp.solve_with_satellites(rover, navigation), None),
             Engine::Relative {
