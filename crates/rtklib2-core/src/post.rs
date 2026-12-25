@@ -58,7 +58,9 @@
 //! and an earlier time of a solution that replaces the kept one takes its place. In a
 //! combined run the first epoch is that of time order, and it counts when one pass got
 //! that far; with both, the time is the middle of the two, unless the combined list has a
-//! solution of that epoch. As RTKLIB-EX.
+//! solution of that epoch. As RTKLIB-EX, but for a first epoch that neither pass solves and
+//! that has no single point position or no velocity: with dynamics on RTKLIB-EX leaves it
+//! out.
 //!
 //! The other runs take no note of the option. Time marks take their positions from the
 //! solutions of the epochs, so the option does not change them.

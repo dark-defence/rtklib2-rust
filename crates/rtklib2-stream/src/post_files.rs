@@ -22,7 +22,8 @@
 //!    output is refused, by the identity of the files. On Windows the identity is the
 //!    canonical path, so a hard link to such a file is not seen there. Old files are cut
 //!    only after every output is open; a failure removes the new files.
-//! 8. The header is written, the run is solved, the solutions are written.
+//! 8. The header is written, the run is solved, the solutions are written, then the events
+//!    file.
 //!
 //! An error in the steps 1 to 7 changes no file, except a system error while an old
 //! output is emptied: another old output can be empty then.
@@ -35,8 +36,8 @@
 //! `_events.pos` added: `folder.1/res` gives `folder.1/res_events.pos`, and a name such as
 //! `.res` is not cut. It has the header and the form of the `.pos` file and one line for
 //! each mark, as [`PosWriter::write_mark`] writes it ([`rtklib2_core::post`] says how the
-//! positions are found). After a stopped run it has the marks whose next epoch was
-//! solved; after a stopped combined run it has the header only. A run without a mark
+//! positions are found). After a stopped run it has the marks whose next epoch the run
+//! took up; after a stopped combined run it has the header only. A run without a mark
 //! leaves an events file of an earlier run as it is and names it in
 //! [`PostReport::earlier_events_file`]. An output that is there and is no regular file,
 //! for example a device or a named pipe, gets no events file.
@@ -76,7 +77,9 @@
 //! - KD-PP14: RTKLIB-EX names the events file by cutting the output name at the last dot of
 //!   the whole path, so the output `folder.1/res` gives `folder_events.pos` in another
 //!   folder. Here only the file name is cut.
-//! - KD-PP16: RTKLIB-EX makes the events file at every run, also with no mark.
+//! - KD-PP16: RTKLIB-EX makes the events file at every run, also with no mark and for
+//!   standard output. Here there is one only with a mark, and none beside a device or a
+//!   named pipe.
 
 use std::error::Error as StdError;
 use std::fmt;

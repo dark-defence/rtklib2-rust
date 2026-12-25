@@ -12078,6 +12078,7 @@ repository; late/ holds the script output:
   u=testdata/reference; r=testdata/rinex
   O=$r/STR100AUS_R_20263000000_01H_30S_MO.rnx; B=$r/STR200AUS_R_20263000000_01H_30S_MO.rnx
   N=$r/STR100AUS_R_20263000000_01D_MN.rnx
+  mkdir late
   python3 -I late.py $B late/STR200AUS_late.rnx
   for n in fore back comb; do <bin>/rnx2rtkp -k $u/post_one_$n.conf -o <out>/post_one_late_$n.pos -te 2026/10/27 0:06:00 $O late/STR200AUS_late.rnx $N; done
 

@@ -54,8 +54,7 @@ changes do not prove that the current version agrees on those targets.
   refuses the values named in this list that the engines cannot do, a solution status
   file, NMEA output, receiver names (`--rover`, `--base`), key words in names, wildcards
   (`*`) in input names, packed input files (`.gz`, `.Z`, `.zip`, `.tar`, Hatanaka) and the
-  trace file (`-x`). A
-  single point run is always forward, as in RTKLIB-EX.
+  trace file (`-x`). A single point run is always forward, as in RTKLIB-EX.
 - An option file is read whole, but not every value of it works: the engines and the
   position writer cannot do some (see [option values that are not
   supported](library.md#option-values-that-are-not-supported)).
@@ -706,9 +705,12 @@ Each row below is complete on its own, with the C place at the reference commit.
   `crates/rtklib2-stream/src/post_files.rs`).
 - C place: `src/postpos.c`: function `execses`, lines 1150-1153.
 - C does: A run makes the events file `_events.pos`, also when the rover file has no time
-  mark. It then has the header only.
+  mark. It then has the header only. Without an output name it makes `_events.pos` in the
+  working folder. When the events file cannot be made, for example beside `/dev/null`, it
+  solves nothing (read in the source).
 - rtklib2 does: Makes the file only when there is a time mark in the time span. An events
-  file of an earlier run stays as it is, and the command names it.
+  file of an earlier run stays as it is, and the command names it. It makes none for
+  standard output, a device or a named pipe.
 - Effect: A run without marks writes one file less.
 
 ### KD-PP18
@@ -2775,11 +2777,14 @@ These behaviors of the C code are kept on purpose.
 - Kind: kept as in C.
 - Defined in: `rtklib2_core::post` (file `crates/rtklib2-core/src/post.rs`).
 - C place: `src/postpos.c`: function `procpos`, lines 481-489 and 519-521; function
-  `combres`, lines 577-580 and 642-651.
+  `combres`, lines 584-586, 606-633, 642-651 and 667-669.
 - C does: The one line of a static run with `out-solstatic` `single` has the time of the
   first epoch that reached the filter, also when that epoch has no solution. In a run that
   goes back, a later solution with an earlier time takes that place.
-- rtklib2 does: Does the same.
+- rtklib2 does: Does the same but in one case: in a combined run with dynamics, when neither
+  pass solves the first epoch and the forward pass has no single point position or no
+  velocity there, RTKLIB-EX takes the time of a later epoch and rtklib2 that of the first.
+  Read in the source, seen in no data.
 - Effect: The time of the line can be that of an epoch without a solution: with a base
   that starts late, a forward run writes the time of the first rover epoch and the age 0.
 

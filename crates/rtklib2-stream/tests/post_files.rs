@@ -1603,9 +1603,12 @@ fn event_lines(name: &str) -> Vec<String> {
         .collect()
 }
 
+/// The first pair of names is that of a stored run of the C program; the others follow from
+/// the rule that only the file name is cut.
 #[test]
 fn the_events_file_is_named_after_the_file_name_of_the_output() {
     for (index, (output, events)) in [
+        ("post_mark_comb.pos", "post_mark_comb_events.pos"),
         ("folder.1/res", "folder.1/res_events.pos"),
         ("a.b.pos", "a.b_events.pos"),
         (".res", ".res_events.pos"),

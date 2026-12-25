@@ -85,7 +85,8 @@ A usual file run has these steps.
    pairs the epochs. An RTK run goes forward, backward or both ways with one combined
    result; a single point run is always forward. With `PostOptions::one_solution` a static
    run gives one solution in place of one for each epoch; the time of that solution is
-   that of the first epoch that the relative step took up.
+   that of the first epoch that the relative step took up; a backward run gives the time
+   of the solution.
 4. Write the positions with `rtklib2::pos::PosWriter`. It writes the `.pos` text of
    RTKLIB, with velocity columns on request.
 
@@ -139,9 +140,10 @@ println!("{} solutions", report.solutions);
 - `read_data` gives the data in memory, for a run with `rtklib2::post::process`.
 - When the rover files have time marks (epoch flag 5) in the span, `run_to_files` also
   writes the events file `<name without extension>_events.pos` with the position at each
-  mark. `PostReport::marks` has the count. A writer gets no events file: there, give
-  `RinexObs::marks` to `PostInput::marks`, run `rtklib2::post::process` and write
-  `PostSolution::marks` with `PosWriter::write_mark` into a second writer.
+  mark. `PostReport::marks` has the count. A run without marks leaves an events file of an
+  earlier run as it is; `PostReport::earlier_events_file` names it. A writer gets no events
+  file: there, give `RinexObs::marks` to `PostInput::marks`, run `rtklib2::post::process`
+  and write `PostSolution::marks` with `PosWriter::write_mark` into a second writer.
 - No file is made or changed before all inputs are read, the options are checked and the
   base position is found. An output that names an input is refused (on Windows not through
   a hard link).

@@ -24,9 +24,10 @@
 //! - KD-RX4: no status line for each epoch. Each note of the option file reader
 //!   goes to standard error as `<file>: <note>`, and one line at the end says how
 //!   many epochs have a solution: `solutions: <n> of <m> epochs`. A run with
-//!   time marks ends with `time marks: <n>`, the lines of the events file of
-//!   `rtklib2_stream::post_files`; without `-o` no such file is made. A run
-//!   without a mark names an events file of an earlier run that is at its place.
+//!   time marks that is not stopped ends with `time marks: <n>`, the lines of the
+//!   events file of `rtklib2_stream::post_files`; without `-o` no such file is
+//!   made. A run without a mark names an events file of an earlier run that is
+//!   at its place.
 //! - KD-RX5: `SIGINT` and `SIGTERM` stop a run cleanly once its inputs are read:
 //!   the solutions of the epochs before the stop are written, the last line is
 //!   `stopped: <n> of <m> epochs` and the exit code is 1. A combined run that is
