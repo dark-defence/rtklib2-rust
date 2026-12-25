@@ -703,11 +703,11 @@ Each row below is complete on its own, with the C place at the reference commit.
 - Kind: design choice.
 - Defined in: `rtklib2_stream::post_files` (file
   `crates/rtklib2-stream/src/post_files.rs`).
-- C place: `src/postpos.c`: function `execses`, lines 1150-1153.
+- C place: `src/postpos.c`: function `execses`, lines 1150-1213.
 - C does: A run makes the events file `_events.pos`, also when the rover file has no time
   mark. It then has the header only. Without an output name it makes `_events.pos` in the
   working folder. When the events file cannot be made, for example beside `/dev/null`, it
-  solves nothing (read in the source).
+  writes no solution (read in the source).
 - rtklib2 does: Makes the file only when there is a time mark in the time span. An events
   file of an earlier run stays as it is, and the command names it. It makes none for
   standard output, a device or a named pipe.
