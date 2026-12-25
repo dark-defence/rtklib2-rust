@@ -16,6 +16,7 @@ use rtklib2_core::time::Time;
 
 use self::legend::Colouring;
 
+use crate::cursor::Held;
 use crate::layers::{AllBox, AllBoxes, KmlShown, Position, Shown, kind_name, paint_mark};
 use crate::map::ground::{self, Closer, Ground, Sheets};
 use crate::map::labels::{self, Newest, Wish};
@@ -363,18 +364,18 @@ pub(crate) struct Tracks<'a> {
     pub(crate) now: Instant,
     /// The boxes of all receivers, with two receivers or more.
     pub(crate) all: Option<AllBoxes>,
-    /// The moment that the user looks at: the epoch of each track of `shown`, in its
-    /// order, and `None` for a track that has none. `None` shows the newest points.
-    pub(crate) moment: Option<&'a [Option<usize>]>,
+    /// The moment that the user looks at: the large mark of each track of `shown`, in
+    /// its order, and `None` for a track that has none. `None` shows the newest points.
+    pub(crate) moment: Option<&'a [Option<Held>]>,
     /// The text at the top that says that a moment of a live track is shown.
     pub(crate) shows: Option<&'a str>,
 }
 
-/// The point of `one` that gets the large mark: with a moment, `epoch` of it, else the
+/// The point of `one` that gets the large mark: with a moment, that of `mark`, else the
 /// newest one of a track that grows.
-fn large_point<'a>(one: &Shown<'a>, epoch: Option<Option<usize>>) -> Option<&'a TrackPoint> {
-    match epoch {
-        Some(epoch) => one.track.epochs().get(epoch?),
+fn large_point<'a>(one: &Shown<'a>, mark: Option<Option<Held>>) -> Option<&'a TrackPoint> {
+    match mark {
+        Some(mark) => one.track.epochs().get(mark?.index),
         None => {
             one.track.newest_at()?;
             one.track.points().next_back()
@@ -383,8 +384,8 @@ fn large_point<'a>(one: &Shown<'a>, epoch: Option<Option<usize>>) -> Option<&'a 
 }
 
 impl Tracks<'_> {
-    /// The epoch of the track at `index` of `shown`; `None` without a moment.
-    fn epoch(&self, index: usize) -> Option<Option<usize>> {
+    /// The mark of the track at `index` of `shown`; `None` without a moment.
+    fn mark(&self, index: usize) -> Option<Option<Held>> {
         let moment = self.moment?;
         Some(moment.get(index).copied().flatten())
     }
@@ -637,8 +638,8 @@ fn receiver_place(tracks: Tracks<'_>) -> Option<(TrackOrigin, [f64; 3])> {
     let places = places.filter_map(|(index, one)| {
         let origin = one.track.origin();
         origin.receiver()?;
-        let point = match tracks.epoch(index) {
-            Some(epoch) => one.track.epochs().get(epoch?)?,
+        let point = match tracks.mark(index) {
+            Some(mark) => one.track.epochs().get(mark?.index)?,
             None => one.track.points().next_back()?,
         };
         Some((origin, point.ground()))
@@ -1179,8 +1180,8 @@ impl MapView {
                     dark,
                     edge,
                 };
-                let epoch = tracks.epoch(index);
-                marks.then(|| large_mark(painter, projection, shown, epoch, ink))?
+                let mark = tracks.mark(index);
+                marks.then(|| large_mark(painter, projection, shown, mark, ink))?
             })
             .collect();
         newest.reverse();
@@ -1229,7 +1230,7 @@ impl MapView {
             }
         };
         for (index, one) in tracks.shown.iter().enumerate() {
-            let large = large_point(one, tracks.epoch(index));
+            let large = large_point(one, tracks.mark(index));
             if let Some(point) = large
                 && let Some(at) = seen_inside(projection, point.ground())
             {
@@ -1310,7 +1311,7 @@ fn large_near(projection: &Projection, tracks: Tracks<'_>, pos: egui::Pos2) -> O
         .iter()
         .enumerate()
         .filter_map(|(index, one)| {
-            let ground = large_point(one, tracks.epoch(index))?.ground();
+            let ground = large_point(one, tracks.mark(index))?.ground();
             let at = seen_inside(projection, ground)?;
             let away = at.distance(pos);
             (away <= MARK_REACH_POINTS).then_some((away, one.track.origin(), ground))
@@ -1559,12 +1560,12 @@ fn large_mark(
     painter: &egui::Painter,
     projection: &Projection,
     shown: &Shown<'_>,
-    epoch: Option<Option<usize>>,
+    mark: Option<Option<Held>>,
     ink: MarkInk,
 ) -> Option<egui::Pos2> {
-    let point = large_point(shown, epoch)?;
+    let point = large_point(shown, mark)?;
     let pos = seen_inside(projection, point.ground())?;
-    let grey = epoch.is_none() && shown.state.is_some_and(|state| !state.is_current());
+    let grey = mark.is_none() && shown.state.is_some_and(|state| !state.is_current());
     let color = if grey {
         STALE_COLOR
     } else {

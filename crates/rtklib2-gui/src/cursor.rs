@@ -380,7 +380,6 @@ pub(crate) struct Held {
 /// the moment by [`moment`], else its last epoch before `at` while that is less than
 /// [`HELD_STEPS`] usual steps of the layer old. Never an epoch after the moment, but for
 /// one of the moment.
-#[cfg_attr(not(test), expect(dead_code, reason = "no view asks for it"))]
 pub(crate) fn marks(layers: &[&dyn Epochs], at: Time) -> Vec<Option<Held>> {
     let found = moment(layers, at);
     let of_moment = |number: usize, layer: &dyn Epochs| {

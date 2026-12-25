@@ -875,15 +875,15 @@ impl App {
             ui.ctx().request_repaint();
         }
         let moment = self.cursor.at();
-        let moment = moment.and_then(|at| cursor::moment(&layers, at));
-        let shows = moment.as_ref().filter(|_| has_live(&shown, &sources));
-        let shows = shows.map(|moment| {
+        let marks = moment.map(|at| cursor::marks(&layers, at));
+        let shows = moment.filter(|_| has_live(&shown, &sources));
+        let shows = shows.map(|at| {
             let days = scale.as_ref().is_some_and(time_bar::days);
-            let time = time_bar::short_text(moment.time, days);
+            let time = time_bar::short_text(at, days);
             format!("Shows {time}, not live")
         });
         let tracks = Tracks {
-            moment: moment.as_ref().map(|moment| moment.epochs.as_slice()),
+            moment: marks.as_deref(),
             shows: shows.as_deref(),
             shown: &shown,
             kml: &kml,
