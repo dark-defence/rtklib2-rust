@@ -14,6 +14,8 @@ use rtklib2_core::coord::{
 };
 use rtklib2_core::time::Time;
 
+#[cfg(all(test, debug_assertions))]
+pub(crate) use self::compare::Distance;
 pub(crate) use self::compare::{Compare, Compared};
 use self::compare::{card, draw};
 pub(crate) use self::legend::Colouring;

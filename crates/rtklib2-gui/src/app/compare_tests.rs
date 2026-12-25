@@ -19,6 +19,7 @@ use super::*;
 use crate::map::moves::seen_at;
 use crate::map::projection::Projection;
 use crate::open::tests::settle;
+use crate::panels::map::Distance;
 
 /// 35 deg north, 139 deg east, 60 m: where the made-up tracks start.
 fn start() -> Geodetic {
@@ -217,6 +218,23 @@ fn a_row_holds_while_play_runs() {
     assert_eq!(widths.len(), 1, "K15 {widths:?}");
 }
 
+/// East, north, up and horizontal of the row that is not the reference, within 1e-6 m
+/// of `wanted`.
+fn near_table(app: &App, wanted: [f64; 4]) {
+    let table = app.map.card.as_ref().and_then(|card| card.1.as_ref());
+    let rows = &table.expect("a table").rows;
+    let offset = rows.iter().find_map(|row| match row.distance {
+        Distance::Of { offset, .. } => Some(offset),
+        _ => None,
+    });
+    let offset = offset.expect("a distance");
+    let flat = offset.east.hypot(offset.north);
+    let got = [offset.east, offset.north, offset.up, flat];
+    for (got, wanted) in got.into_iter().zip(wanted) {
+        assert!((got - wanted).abs() < 1e-6, "K2 {got} {wanted}");
+    }
+}
+
 // The two stored output files of RTKLIB-EX at 174570 s: single point minus relative.
 #[test]
 fn the_stored_files_give_the_distance_of_the_table() {
@@ -237,12 +255,14 @@ fn the_stored_files_give_the_distance_of_the_table() {
     );
     let reference = row(&app, &shapes, "rtk_multi_ar_cont.pos");
     assert_eq!(reference[..2], ["reference", "fix"], "K1");
+    near_table(&app, [0.843994858, -0.446060418, -1.756200070, 0.954618886]);
     // The first epoch of the single point solution: its own estimate.
     app.cursor
         .keep(Time::from_gps_week(2442, 172_800.0).expect("a time"));
     let (_, shapes) = shown(&mut app, HIGH);
     let got = row(&app, &shapes, "spp_multi_str1.pos");
     assert_eq!(got.last().expect("cells"), "4.20 m x 3.86 m (95%)", "K8");
+    near_table(&app, [0.200994466, -0.518739389, -1.708500030, 0.556317651]);
 }
 
 // A reference of another day: its text, types without distances and no line. A file of

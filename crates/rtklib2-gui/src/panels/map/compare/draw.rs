@@ -129,8 +129,38 @@ pub(crate) fn under(
 
 #[cfg(test)]
 mod tests {
+    //! Each assert message starts with the id of its check; search the id in this file to
+    //! find the check.
     use super::*;
+    use crate::map::projection::Camera;
     use rtklib2_core::coord::{Geodetic, ecef_to_enu, geodetic_to_ecef};
+
+    // A half axis of 7.9 points on the screen is under the mark, one of 8.1 is drawn.
+    #[test]
+    fn an_estimate_is_drawn_from_eight_points_on() {
+        let camera = Camera {
+            lat: 35.0_f64.to_radians(),
+            lon: 139.0_f64.to_radians(),
+            width_m: 100.0,
+        };
+        let size = egui::vec2(800.0, 500.0);
+        let projection = Projection::new(camera, egui::Rect::from_min_size(egui::Pos2::ZERO, size));
+        let place = Geodetic::from_raw([camera.lat, camera.lon, 0.0]);
+        let middle = geodetic_to_ecef(&place).into_array();
+        let drawn = |points: f64| {
+            let radius = points * projection.metres_per_point_at(middle);
+            let around = Around {
+                middle,
+                estimate: Estimate::Reported(radius as f32),
+                color: egui::Color32::RED,
+            };
+            let mut out = Vec::new();
+            shapes_of(&projection, around, &mut out);
+            !out.is_empty()
+        };
+        assert!(!drawn(7.9), "K9 7.9");
+        assert!(drawn(8.1), "K9 8.1");
+    }
 
     // The estimate of the first line of the file of the single point solution of the
     // checks: half axes 4.201537799 m and 3.858606039 m, the long one 92.166042 deg
