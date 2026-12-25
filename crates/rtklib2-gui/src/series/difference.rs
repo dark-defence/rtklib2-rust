@@ -53,6 +53,17 @@ fn heights(places: &Places) -> Option<Heights> {
     }
 }
 
+/// The file that keeps Up out of a comparison of two files on Earth with these heights:
+/// the one whose heights are above the geoid while those of the other are not.
+/// [`NoUp::File`] is the first one, [`NoUp::Reference`] the second.
+pub(crate) fn no_up(first: Option<Heights>, second: Option<Heights>) -> Option<NoUp> {
+    match (first, second) {
+        (Some(Heights::Geoid), Some(Heights::Ellipsoid)) => Some(NoUp::File),
+        (Some(Heights::Ellipsoid), Some(Heights::Geoid)) => Some(NoUp::Reference),
+        _ => None,
+    }
+}
+
 /// `first` minus `second`; `None` when one file has places on Earth and the other one
 /// vectors from a base station: they have no common place. It is not complete when
 /// `progress` says to stop.
@@ -65,11 +76,7 @@ pub(crate) fn difference(
     if of_first.is_some() != of_second.is_some() {
         return None;
     }
-    let no_up = match (of_first, of_second) {
-        (Some(Heights::Geoid), Some(Heights::Ellipsoid)) => Some(NoUp::File),
-        (Some(Heights::Ellipsoid), Some(Heights::Geoid)) => Some(NoUp::Reference),
-        _ => None,
-    };
+    let no_up = no_up(of_first, of_second);
     let vectors = of_first.is_none();
     let a: Vec<(Time, [f64; 3])> = positions(&first.places).collect();
     let b: Vec<(Time, [f64; 3])> = positions(&second.places).collect();

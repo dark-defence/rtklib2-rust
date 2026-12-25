@@ -56,10 +56,10 @@ pub(crate) fn enu_offset(
     ecef_to_enu(reference_geodetic, &EcefVector::from_raw(delta)).into_array()
 }
 
-/// The difference of the rtklib2 solution to the receiver position: rtklib2 minus
-/// receiver, east, north and up in m, in the local frame at the receiver position. The
-/// receiver position is in the datum of the receiver (WGS 84 by default); no datum
-/// transformation is applied.
+/// The difference of a position to a reference: position minus reference, east, north and
+/// up in m, in the local frame at the reference. In the view of rtklib2 the position is
+/// its solution and the reference the position of the receiver, which is in the datum of
+/// the receiver (WGS 84 by default); no datum transformation is applied.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Difference {
     /// East in m.
@@ -82,8 +82,8 @@ impl Difference {
     }
 }
 
-/// The difference of a solution (ECEF in m) to the position of the receiver: solution
-/// minus receiver, in the local frame at the receiver.
+/// The difference of a solution (ECEF in m) to a reference, for example the position of
+/// the receiver: solution minus reference, in the local frame at the reference.
 pub(crate) fn difference(solution_ecef: &[f64; 3], receiver: GeoPoint) -> Difference {
     let [east, north, up] = enu_offset(solution_ecef, &receiver.ecef(), &receiver.geodetic());
     Difference { east, north, up }
