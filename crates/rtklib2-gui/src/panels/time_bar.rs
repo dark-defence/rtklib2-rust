@@ -342,8 +342,8 @@ impl TimeBar {
             revision,
             pieces: bar.scale.pieces().iter().map(|piece| piece.span).collect(),
         };
-        // A track that grows changes all the time, and a connected receiver moves the end
-        // of the scale: the strip is then made once a second.
+        // A track that grows changes all the time, and a connected receiver moves the
+        // end of the scale: the strip is then made once a second.
         let kept = self.strip.as_ref().filter(|strip| {
             let same_thing = strip.key.of == of && strip.key.columns == columns;
             let young = bar.now.saturating_duration_since(strip.at) < LIVE_STRIP_AGE;

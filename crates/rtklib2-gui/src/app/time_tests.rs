@@ -529,8 +529,8 @@ fn a_growing_track_gets_one_strip_a_second() {
     assert_eq!(app.bar.made, 2);
 }
 
-// A file beside a live receiver: new epochs move the end of the slider, and the strip of
-// the file is still made once a second only.
+// A file beside a live receiver: new epochs move the end of the slider, and the
+// strip of the file is still made once a second only.
 #[test]
 fn the_strip_of_a_file_beside_a_live_track_is_made_once_a_second() {
     let mut app = map_app();
@@ -804,8 +804,8 @@ fn play_goes_on_when_the_file_that_it_is_in_is_hidden() {
     assert_eq!(moment(&app), Some(1_001.0));
 }
 
-/// Leaves the pointer on the East plot of the files of [`hundred`], clicks there and gives
-/// the moment that the click kept.
+/// Leaves the pointer on the East plot of the files of [`hundred`], clicks there and
+/// gives the moment that the click kept.
 fn rest_on_a_plot(app: &mut App) -> (egui::Pos2, f64) {
     app.view = View::Plots;
     shown(app, HIGH);
