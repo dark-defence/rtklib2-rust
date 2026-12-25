@@ -14,8 +14,9 @@ use rtklib2_core::coord::{
 };
 use rtklib2_core::time::Time;
 
-pub(crate) use self::compare::Compared;
-use self::legend::Colouring;
+use self::compare::card;
+pub(crate) use self::compare::{Compare, Compared};
+pub(crate) use self::legend::Colouring;
 
 use crate::cursor::Held;
 use crate::layers::{AllBox, AllBoxes, KmlShown, Position, Shown, kind_name, paint_mark};
@@ -293,6 +294,11 @@ pub(crate) struct MapView {
     anchor: Option<[f64; 2]>,
     /// What the colours of the tracks tell. It stays until the program ends.
     pub(crate) colour: Colouring,
+    /// The comparison of the tracks. It stays until the program ends.
+    pub(crate) compare: Compare,
+    /// The box of the card of the comparison and its rows in the last frame.
+    #[cfg(all(test, debug_assertions))]
+    pub(crate) card: Option<(egui::Rect, Option<compare::Table>)>,
     /// The box of the legend in the last frame.
     #[cfg(all(test, debug_assertions))]
     pub(crate) legend: Option<egui::Rect>,
@@ -571,7 +577,12 @@ fn all_boxes(ui: &mut egui::Ui, all: AllBoxes) -> Option<(Position, bool)> {
 }
 
 /// The row of buttons over the map. It wraps in a narrow window.
-fn buttons(ui: &mut egui::Ui, offer: &Offer, colouring: &mut Colouring) -> Buttons {
+fn buttons(
+    ui: &mut egui::Ui,
+    offer: &Offer,
+    colouring: &mut Colouring,
+    compare: &mut Compare,
+) -> Buttons {
     let plain = |ui: &mut egui::Ui, enabled: bool, text: &str, hover: &str| {
         let response = ui.add_enabled(enabled, egui::Button::new(text));
         response.on_hover_text(hover).clicked()
@@ -614,6 +625,14 @@ fn buttons(ui: &mut egui::Ui, offer: &Offer, colouring: &mut Colouring) -> Butto
         let closer = plain(ui, true, "+", "Zoom in (+)");
         let farther = plain(ui, true, "-", "Zoom out (-)");
         legend::list(ui, colouring);
+        let button = egui::Button::selectable(compare.on, "Compare");
+        let response = ui.add(button);
+        if response
+            .on_hover_text("Distances between the shown tracks.")
+            .clicked()
+        {
+            compare.on = !compare.on;
+        }
         let all = offer.all.and_then(|all| all_boxes(ui, all));
         let [lines, paths] = offer.layer.as_ref().map_or([false; 2], |layer| {
             let toggle = |ui: &mut egui::Ui, on, text| {
@@ -819,7 +838,7 @@ impl MapView {
             back: self.moves.can_go_back(),
             all: tracks.all,
         };
-        let mut buttons = buttons(ui, &offer, &mut self.colour);
+        let mut buttons = buttons(ui, &offer, &mut self.colour, &mut self.compare);
         keys(ui, &mut buttons);
         // A key does nothing while its button is off.
         buttons.show_all &= offer.any;
@@ -985,6 +1004,27 @@ impl MapView {
         let below = top.iter().map(|text| text.bottom() + TEXT_GAP);
         let card_top = below.fold(rect.top() + MARGIN, f32::max);
         taken.extend(top);
+        // Over a satellite the card of the satellite stands there.
+        let corner = egui::pos2(rect.right() - MARGIN, card_top);
+        #[cfg(all(test, debug_assertions))]
+        {
+            self.card = None;
+        }
+        if self.compare.on && marks {
+            let table = compare::table(tracks, self.compare.reference);
+            let card = card::Card {
+                tracks,
+                table: table.as_ref(),
+                colouring: self.colour,
+                dark,
+            };
+            let area = card::show(ui, rect, corner, &card, &mut self.compare);
+            taken.push(area);
+            #[cfg(all(test, debug_assertions))]
+            {
+                self.card = Some((area, table));
+            }
+        }
         let above = if over_pictures {
             let around = attribution(ui, &painter, &projection, &globe.drawn, scale, ink);
             taken.push(around);
@@ -1034,7 +1074,6 @@ impl MapView {
                 paths: layer.paths,
                 stale: layer.colours.stale,
             };
-            let corner = egui::pos2(rect.right() - MARGIN, card_top);
             satellites::card(ui, rect, corner, one, state);
         }
         if let Some(sky) = sky {

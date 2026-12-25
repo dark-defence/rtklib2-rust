@@ -5,9 +5,6 @@
 //! The two positions of a row are of one moment that both tracks have. A held large mark
 //! of a slow track is never compared with a position of another time.
 
-// Until the card is drawn, only tests ask for the table.
-#![cfg_attr(not(test), expect(dead_code, reason = "no view asks for it"))]
-
 use rtklib2_core::coord::{EcefPosition, ecef_to_geodetic};
 use rtklib2_core::time::Time;
 
@@ -20,6 +17,7 @@ use crate::series::difference::no_up;
 use crate::solution_file::{Heights, grouped};
 use crate::track::{SolutionKind, TrackOrigin, TrackPoint};
 
+pub(super) mod card;
 #[cfg(test)]
 mod tests;
 
@@ -41,6 +39,30 @@ pub(crate) struct Compared<'a> {
     /// What the heights of each shown track are measured from; `None` when its source
     /// does not say.
     pub(crate) heights: &'a [Option<Heights>],
+}
+
+/// The choice of the user for the comparison. It stays until the program ends.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Compare {
+    /// The card is shown, with its lines and ellipses.
+    pub(crate) on: bool,
+    /// The track that the user chose to compare with. It holds while that track is shown.
+    pub(crate) reference: Option<TrackOrigin>,
+    /// Lines lead from the reference to the other tracks.
+    pub(crate) lines: bool,
+    /// The estimates of the tracks are drawn.
+    pub(crate) ellipses: bool,
+}
+
+impl Default for Compare {
+    fn default() -> Compare {
+        Compare {
+            on: false,
+            reference: None,
+            lines: true,
+            ellipses: true,
+        }
+    }
 }
 
 /// The distance columns of a row.
