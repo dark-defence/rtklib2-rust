@@ -497,3 +497,33 @@ fn the_keys_hold_with_a_recording_while_the_pointer_rests_on_a_plot() {
     let last = *epochs(&app).last().expect("epochs");
     keys_hold_on_a_resting_pointer(&mut app, last - midnight());
 }
+
+// A moment of a recording that no shown track has: no large mark, and the newest points
+// of a live receiver are not drawn as if they were of the moment.
+#[test]
+fn a_moment_outside_all_shown_tracks_shows_no_large_mark() {
+    let (mut app, _file) = opened("outside");
+    let recording = app.entry().id();
+    let epochs = epochs(&app);
+    app.receivers.select(ReceiverId::FIRST);
+    live(&mut app, 0.0, 11);
+    app.receivers.select(recording);
+    app.view = View::Map;
+    shown(&mut app, HIGH);
+    for origin in [
+        TrackOrigin::Raw(recording),
+        TrackOrigin::Processed(recording),
+    ] {
+        app.layers.hide(origin);
+    }
+    app.cursor.keep(epochs[20]);
+    settle(&mut app);
+    let (text, _) = shown(&mut app, HIGH);
+    assert!(
+        app.map.large.iter().all(Option::is_none),
+        "{:?}",
+        app.map.large
+    );
+    assert!(!app.map.large.is_empty());
+    assert!(text.contains("not live"), "{text}");
+}
