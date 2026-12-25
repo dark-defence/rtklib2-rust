@@ -2295,8 +2295,8 @@ pub const RTK_FIX_RUNS: [&str; 14] = [
 pub const RTK_DYNAMICS_RUN: &str = "multi_ar_dyn";
 
 /// The stored run of `commands.txt`, the section on the run with dynamics and fix-and-hold
-/// on the GPS pair: its values are those that the C program takes without an option file. It
-/// has no trace and no status file.
+/// on the GPS pair: its mode, dynamics and integer mode are those that the C program takes
+/// without an option file. It has no trace and no status file.
 pub const RTK_DEFAULT_RUN: &str = "gps_ar_default";
 
 /// The stored run of `commands.txt`, the section on the moving receiver: five minutes of a

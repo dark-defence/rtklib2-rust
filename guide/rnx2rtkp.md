@@ -169,7 +169,8 @@ This version refuses, each with a message:
   supported](library.md#option-values-that-are-not-supported), for example precise
   ephemerides.
 
-A single point run is always forward, so `-b` changes nothing there, as in RTKLIB-EX.
+A single point run is always forward, so `-b` and `-c` change nothing there, as in
+RTKLIB-EX.
 
 It does not have receiver name lists (`--rover`, `--base`), an events file of time marks
 or the trace file (`-x`).

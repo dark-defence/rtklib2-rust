@@ -384,18 +384,18 @@ fn multi_ar_kin_agrees_with_the_stored_c_run() {
     check_holds("multi_ar_kin", (99, 0));
 }
 
-/// The default options give the lines of the run `gps_ar_default`, whose option file holds
-/// the values that the C program takes without one. Only the base position and the data come
-/// from the run.
+/// The default options give the lines of the run `gps_ar_default`: the mode, dynamics and
+/// integer mode of its option file are those that the C program takes without one. Only the
+/// base position and the data come from the run.
 #[test]
 fn the_default_options_give_the_lines_of_the_stored_c_run() {
     let run = read_rtk_run(RTK_DEFAULT_RUN);
     check_lines(RTK_DEFAULT_RUN, &run, RtkOptions::default(), 120, 116);
 }
 
-/// What the integer search does in a run: fixed epochs, searches, searches with too few
-/// pairs, delayed, left out, given back, failed ratio tests, search errors, holds and holds
-/// with too few pairs.
+/// What the integer search does in a run: solution lines, fixed epochs, searches, searches
+/// with too few pairs, delayed, left out, given back, failed ratio tests, search errors,
+/// holds and holds with too few pairs.
 #[derive(Debug, Default, PartialEq)]
 struct SearchCounts {
     lines: usize,
@@ -428,7 +428,7 @@ const MOVE_COUNTS: SearchCounts = SearchCounts {
 };
 
 /// The counts of the first epochs of the same run, for a build with debug assertions, where
-/// the whole run takes too long.
+/// the whole run takes too long: the trace of the C program that ends after these epochs.
 const MOVE_DEBUG_COUNTS: SearchCounts = SearchCounts {
     lines: 45,
     fixed: 4,

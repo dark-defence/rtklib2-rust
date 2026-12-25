@@ -11119,8 +11119,9 @@ section 42, part (c), from this file:
 
 A second run into another folder gives equal bytes in each file (cmp). With the unchanged
 program the second script leaves no file. The first one leaves the two trace extracts above
-and rtk_gps_kin_trace.txt: it cuts the extract of this run to fewer line kinds than the stored extract of section 14 has
-(extract A, pattern A of the script), and the lines are equal to those of the stored extract.
+and rtk_gps_kin_trace.txt: it cuts the extract of this run to fewer line kinds than the stored
+extract of section 14 has (extract A, pattern A of the script), and the lines are equal to
+those of the stored extract.
 
 (c) Runs of one more option file
 
@@ -11789,8 +11790,7 @@ changed function of section 45. Input files: those of the gps runs of section 38
 
 Option file: testdata/reference/rtk_gps_ar_default.conf is rtk_gps_ar_hold.conf with one line
 changed, pos1-dynamics=on. Its mode, dynamics and integer mode are those that the program takes
-without an option file: kinematic, dynamics on, fix-and-hold. No other run with an integer$
-search on this pair has dynamics on.
+without an option file: kinematic, dynamics on, fix-and-hold.
 
   <bin>/rnx2rtkp -k testdata/reference/rtk_gps_ar_default.conf \
     -o <out>/rtk_gps_ar_default.pos \
@@ -11915,9 +11915,9 @@ run: 2026-12-24. Platform: as section 3. Programs: the one of section 38 and the
 section 45, part (a).
 
 Option file: testdata/reference/rtk_move_default.conf holds the values that the program takes
-without an option file, written out. The BeiDou search is off there, as in the program. Base
-position: the header APPROX POSITION XYZ of the base file, 3664939.6857 1409153.9908
-5009571.1962.
+for the keys that an option file does not have, written out. The BeiDou search is off there, as
+in the program. Base position: the header APPROX POSITION XYZ of the base file, 3664939.6857
+1409153.9908 5009571.1962.
 
   <bin>/rnx2rtkp -k testdata/reference/rtk_move_default.conf -o <out>/rtk_move_default.pos \
     testdata/rinex/WUT000XXX_R_20253310857_05M_01S_MO.rnx \

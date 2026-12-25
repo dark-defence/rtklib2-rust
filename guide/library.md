@@ -324,11 +324,12 @@ Positioning:
   The checks against RTKLIB-EX cover GPS, GLONASS, Galileo, BeiDou and QZSS. SBAS type 9
   broadcast records can supply the positions of SBAS satellites. SBAS corrections are
   not applied.
-- Forward relative positioning with a fixed base, static, kinematic or static start, on
-  one to three frequencies. An integer ambiguity search in each epoch, continuous or
-  instantaneous, can fix the solution. Options include base interpolation, cycle slip
-  checks, a baseline length constraint, an estimated ionosphere or the ionosphere-free
-  combination, and a troposphere model or estimation with gradients.
+- Relative positioning with a fixed base, static, kinematic or static start, on one to
+  three frequencies, over stored epochs forward, backward or combined. An integer ambiguity
+  search in each epoch, continuous, instantaneous or fix-and-hold (the default), can fix the
+  solution. Options include base interpolation, cycle slip checks, a baseline length
+  constraint, an estimated ionosphere or the ionosphere-free combination, and a troposphere
+  model or estimation with gradients.
 
 Receiver data:
 
