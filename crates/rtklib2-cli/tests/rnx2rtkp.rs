@@ -304,7 +304,6 @@ fn runs_with_options_alone_give_the_files_of_c() {
     check("flags-enu", &join(&[&enu, &GPS]), "post_flags_enu.pos");
 }
 
-/// `-b` over a forward copy of an option file of a backward run is that run.
 /// `-c` and the two combined words of an option file give the files of RTKLIB-EX.
 #[test]
 fn combined_runs_give_the_files_of_c() {
@@ -359,6 +358,7 @@ fn a_single_point_run_does_not_change_with_the_option_of_a_combined_run() {
     assert_eq!(combined, plain);
 }
 
+/// `-b` over a forward copy of an option file of a backward run is that run.
 #[test]
 fn an_option_on_the_command_line_stands_over_the_option_file() {
     let folder = TempDir::new("back-option");

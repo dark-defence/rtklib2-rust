@@ -262,7 +262,7 @@ Programs (8).
   `(I - K H') P (I - K H')' + K R K'`. A matrix that is not positive definite gives an
   error.
 - Effect: Runs with dynamics on: the positions from 15 s between the epochs on, the
-  deviations from 10 s on. In the stored run
+  deviations from 10 s on, and one line of a run with 5 s (by 0.046 m). In the stored run
   `multi_ar_dyn` (30 s) RTKLIB-EX writes 26 of 120 lines, with an error of up to 40 km;
   rtklib2 writes 120 lines, at most 0.46 m from the surveyed position. In `gps_kin` (30 s)
   one line of RTKLIB-EX is 253 m from the line of rtklib2, the others are within 0.7 m. In
