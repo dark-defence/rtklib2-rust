@@ -525,12 +525,13 @@ one day.
 
 **Play** goes through the epochs, and **Pause** stops it. The list beside it gives the
 speed: 1x, 10x, 60x or 600x of the time of the clock, 10x at the start. **Play** starts at
-the moment, or at the beginning when there is none or it is the end. At the end it stops:
-with a live track the map shows the newest data again, else the last epoch stays. A long
-empty time that the slider draws short is jumped over. The slider and the steps work while
-it plays, and it goes on from there. The pointer over a plot does not move the moment
-while it plays; a click does. It pauses when you leave the views that hold the bar: **Map**
-and **Plots**, and the views of a selected recording (see below).
+the moment. It starts at the beginning when there is no moment, when the moment is the
+end, or when it lies outside what the bar goes over. At the end it stops: with a live
+track the map shows the newest data again, else the last epoch stays. A long empty time
+that the slider draws short is jumped over. The slider and the steps work while it plays,
+and it goes on from there. The pointer over a plot does not move the moment while it
+plays; a click does. It pauses when you leave the views that hold the bar: **Map** and
+**Plots**, and the views of a selected recording (see below).
 
 In the views **Map** and **Plots** the key Space plays and pauses, and `,` and `.` step to
 the epoch before and after. The keys work while no field, button or menu has the keyboard,
@@ -544,8 +545,8 @@ With a moment, the map draws a large mark with a name at the epoch of each shown
 that has one, in place of the newest point. A track without an epoch of that moment, by
 the rule of the tab **Difference**, has no large mark. Receivers go on receiving, and when
 a live track is shown, a line at the top says that the map does not show the newest data.
-**Live** goes back to the newest data. While a recording is selected there is no
-**Live**: select the live receiver to have it again. The views of a receiver (**Fix and sky**,
+**Live** goes back to the newest data. While a recording is selected there is no **Live**:
+select the live receiver to have it again. The views of a receiver (**Fix and sky**,
 **Signals** and the others) and the satellites of a live receiver show the newest data.
 
 While a recording is selected, the bar goes over the epochs of that recording alone, also
@@ -555,7 +556,7 @@ keys of the bar work as well. These views and the satellites of the map show the
 at the moment: the values, counts and states as they were then, and the plots over time up
 to there. A new moment can take a short while, and the views keep the one before until it
 is there. A recording is not live, so **Play** stops at its last epoch. The times are GPS
-time.
+time. A recording of one epoch has no bar of its own.
 
 | What is shown | What the time bar does |
 | --- | --- |
