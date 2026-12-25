@@ -14,8 +14,8 @@ use rtklib2_core::coord::{
 };
 use rtklib2_core::time::Time;
 
-use self::compare::card;
 pub(crate) use self::compare::{Compare, Compared};
+use self::compare::{card, draw};
 pub(crate) use self::legend::Colouring;
 
 use crate::cursor::Held;
@@ -977,7 +977,20 @@ impl MapView {
             orbits::hit(&projection, &layer.objects, pos)
         });
         let marks = layer.is_none();
-        let newest = self.draw_tracks(&painter, camera, &projection, tracks, dark, marks);
+        let (newest, under) = self.draw_tracks(&painter, camera, &projection, tracks, dark, marks);
+        let table =
+            (self.compare.on && marks).then(|| compare::table(tracks, self.compare.reference));
+        let table = table.flatten();
+        if self.compare.on && marks {
+            let ink = draw::LineInk {
+                color: Ink::new(dark, false).colour,
+                rim: edge_colour(dark),
+                rim_width: TRACK_EDGE,
+            };
+            let around = estimates_of(tracks, self.colour, dark);
+            let shapes = draw::under(&projection, &self.compare, table.as_ref(), &around, ink);
+            painter.set(under, egui::Shape::Vec(shapes));
+        }
         #[cfg(all(test, debug_assertions))]
         {
             self.large.clone_from(&newest);
@@ -1011,7 +1024,6 @@ impl MapView {
             self.card = None;
         }
         if self.compare.on && marks {
-            let table = compare::table(tracks, self.compare.reference);
             let card = card::Card {
                 tracks,
                 table: table.as_ref(),
@@ -1192,7 +1204,8 @@ impl MapView {
     }
 
     /// Draws the shown tracks: the last one of the list first, then the large marks.
-    /// Returns where the large mark of each shown track is drawn, when it is.
+    /// Returns where the large mark of each shown track is drawn, when it is, and the
+    /// place under the large marks for what the comparison draws.
     fn draw_tracks(
         &mut self,
         painter: &egui::Painter,
@@ -1201,16 +1214,12 @@ impl MapView {
         tracks: Tracks<'_>,
         dark: bool,
         marks: bool,
-    ) -> Vec<Option<egui::Pos2>> {
+    ) -> (Vec<Option<egui::Pos2>>, egui::layers::ShapeIdx) {
         let visible = tracks.shown;
         let colouring = self.colour;
         self.drawn
             .retain(|origin, _| visible.iter().any(|s| s.track.origin() == *origin));
-        let edge = if dark {
-            egui::Color32::from_rgb(11, 13, 16)
-        } else {
-            egui::Color32::WHITE
-        };
+        let edge = edge_colour(dark);
         let limits = Limits::shared(visible.len());
         let shapes_max = SHAPES_MAX / visible.len().max(1);
         for shown in visible.iter().rev() {
@@ -1227,6 +1236,7 @@ impl MapView {
                 track_marks(painter, thinned, shown, ink, shapes_max);
             }
         }
+        let under = painter.add(egui::Shape::Noop);
         let mut newest: Vec<_> = visible
             .iter()
             .enumerate()
@@ -1249,7 +1259,7 @@ impl MapView {
             })
             .collect();
         newest.reverse();
-        newest
+        (newest, under)
     }
 
     /// The camera after a double click at `pos`: to the large mark of a track near
@@ -1629,14 +1639,51 @@ fn large_mark(
 ) -> Option<egui::Pos2> {
     let point = large_point(shown, mark)?;
     let pos = seen_inside(projection, point.ground())?;
-    let grey = mark.is_none() && shown.state.is_some_and(|state| !state.is_current());
-    let color = if grey {
-        STALE_COLOR
-    } else {
-        ink.colouring.mark(shown.color, point.kind(), ink.dark)
-    };
+    let color = large_colour(shown, mark, point, ink.colouring, ink.dark);
     edged_mark(painter, pos, NEWEST_MARK_RADIUS, shown, color, ink.edge);
     Some(pos)
+}
+
+/// The colour of the large mark of `shown` at `point`: the newest point is grey when its
+/// position is not live.
+fn large_colour(
+    shown: &Shown<'_>,
+    mark: Option<Option<Held>>,
+    point: &TrackPoint,
+    colouring: Colouring,
+    dark: bool,
+) -> egui::Color32 {
+    let grey = mark.is_none() && shown.state.is_some_and(|state| !state.is_current());
+    if grey {
+        STALE_COLOR
+    } else {
+        colouring.mark(shown.color, point.kind(), dark)
+    }
+}
+
+/// The edge around marks and lines on a map that looks `dark`.
+fn edge_colour(dark: bool) -> egui::Color32 {
+    if dark {
+        egui::Color32::from_rgb(11, 13, 16)
+    } else {
+        egui::Color32::WHITE
+    }
+}
+
+/// The estimate of each large mark of the shown tracks, the last one of the list first.
+fn estimates_of(tracks: Tracks<'_>, colouring: Colouring, dark: bool) -> Vec<draw::Around> {
+    let shown = tracks.shown.iter().enumerate().rev();
+    shown
+        .filter_map(|(index, shown)| {
+            let mark = tracks.mark(index);
+            let point = large_point(shown, mark)?;
+            Some(draw::Around {
+                middle: point.ground(),
+                estimate: point.estimate(),
+                color: large_colour(shown, mark, point, colouring, dark),
+            })
+        })
+        .collect()
 }
 
 /// Where `place` is seen in the view; `None` on the far side and outside of it.

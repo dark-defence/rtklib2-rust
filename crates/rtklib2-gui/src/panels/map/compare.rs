@@ -18,6 +18,7 @@ use crate::solution_file::{Heights, grouped};
 use crate::track::{SolutionKind, TrackOrigin, TrackPoint};
 
 pub(super) mod card;
+pub(super) mod draw;
 #[cfg(test)]
 mod tests;
 
