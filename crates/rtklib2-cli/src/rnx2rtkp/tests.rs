@@ -177,3 +177,60 @@ fn signal_handlers_that_cannot_be_set_end_the_run_with_no_file() {
     );
     assert!(!folder.file("out.pos").exists());
 }
+
+/// The times of the position lines of a status file, one for each epoch.
+fn status_times(text: &str) -> Vec<&str> {
+    let positions = text.lines().filter(|line| line.starts_with("$POS,"));
+    positions
+        .map(|line| line.split(',').nth(2).expect("a time"))
+        .collect()
+}
+
+/// A stopped run has in the status file the epochs that it has in the solution
+/// file. A combined run has no solution then, and its status file has the epochs
+/// that were solved, forward first.
+#[test]
+fn a_stop_keeps_the_status_lines_of_the_solved_epochs() {
+    let folder = TempDir::new("stop-status");
+    let relative =
+        ["07590920.05o", "30400920.05o", "07590920.05n"].map(|name| data(&format!("rinex/{name}")));
+    let base = ["-r", "-3978242.4", "3382841.2", "3649902.8"];
+    for (name, options) in [
+        ("forward", &[][..]),
+        ("backward", &["-b"]),
+        ("comb", &["-c"]),
+    ] {
+        let output = folder.file(name).to_str().unwrap().to_owned();
+        let mut args: Vec<String> = options.iter().chain(&base).map(|a| a.to_string()).collect();
+        args.extend(["-y", "2", "-o", &output].map(str::to_owned));
+        args.extend(relative.clone());
+        let config = front(&args, &mut Vec::new()).expect("a run");
+        // The status text of the run that is stopped after `calls` epochs.
+        let status = |calls: usize| {
+            let flag = Arc::new(AtomicBool::new(false));
+            let raised = Arc::clone(&flag);
+            let stop = Stop {
+                flag,
+                listen: &mut |_| Ok(()),
+                epoch: &mut |seen| {
+                    if seen == calls {
+                        raised.store(true, Ordering::SeqCst);
+                    }
+                },
+            };
+            execute(&config, &mut Vec::new(), &mut Vec::new(), stop);
+            std::fs::read_to_string(format!("{output}.stat")).expect("status file")
+        };
+        let whole = status(usize::MAX);
+        let stopped = status(EPOCHS_BEFORE_STOP);
+        assert!(whole.starts_with(&stopped), "{name}");
+        assert_eq!(status_times(&stopped).len(), EPOCHS_BEFORE_STOP, "{name}");
+        let solutions = std::fs::read_to_string(&output).expect("solution file");
+        let lines = if name == "comb" {
+            0
+        } else {
+            EPOCHS_BEFORE_STOP
+        };
+        assert_eq!(solution_lines(&solutions).len(), lines, "{name}");
+    }
+}
