@@ -260,7 +260,7 @@ impl Block {
 }
 
 /// The kind of a NAV-PVT solution.
-fn receiver_kind(pvt: &NavPvt) -> SolutionKind {
+pub(crate) fn receiver_kind(pvt: &NavPvt) -> SolutionKind {
     match pvt.fix_type {
         FixType::NoFix | FixType::DeadReckoning | FixType::TimeOnly | FixType::Other(_) => {
             SolutionKind::Other

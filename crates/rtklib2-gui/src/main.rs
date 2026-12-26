@@ -23,6 +23,7 @@ mod map;
 mod message;
 mod model;
 mod net;
+mod ntrip_session;
 mod open;
 mod panels;
 mod position;
