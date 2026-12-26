@@ -358,9 +358,24 @@ impl Ink {
             let plate = egui::Color32::from_white_alpha(PLATE_LIGHT_ALPHA);
             (egui::Visuals::light(), plate)
         };
+        // Pictures can be white or black anywhere, so the weak colour of the theme is
+        // too faint on the plate over them.
+        let colour = match over_pictures {
+            true => visuals.strong_text_color(),
+            false => visuals.text_color(),
+        };
         Ink {
-            colour: visuals.text_color(),
+            colour,
             plate: over_pictures.then_some(plate),
+        }
+    }
+
+    /// As [`Ink::new`], with the plate also where there are no pictures.
+    fn plated(dark: bool, over_pictures: bool) -> Ink {
+        let plate = Ink::new(dark, true).plate;
+        Ink {
+            plate,
+            ..Ink::new(dark, over_pictures)
         }
     }
 }
@@ -1007,12 +1022,14 @@ impl MapView {
         // The text on what does not fit gives way to one on the pictures.
         let state = state.or_else(|| (missing > 0).then(|| MISSING_TEXT.to_owned()));
         let mut taken = vec![scale.area];
+        // Names and the lines at the top have their plate without pictures too.
+        let named = Ink::plated(dark, over_pictures);
         let top = top_texts(
             &painter,
             &projection,
             [tracks.shows.map(str::to_owned), state],
             notice,
-            Ink::new(dark, true),
+            named,
             ink,
         );
         // The card stands below the texts at the top.
@@ -1062,11 +1079,11 @@ impl MapView {
         }
         // The names of things give way to the texts above, and the cities to all.
         if let Some(layer) = &layer {
-            let shapes = layer.shapes(&painter, &projection, tracks, &mut taken);
+            let shapes = layer.shapes(&painter, &projection, tracks, &mut taken, named);
             painter.set(over_tracks, egui::Shape::Vec(shapes));
         }
-        let used = names(&painter, &projection, tracks, &newest, taken, dark);
-        let used = place_names(&painter, &projection, &places, used, dark);
+        let used = names(&painter, &projection, tracks, &newest, taken, named);
+        let used = place_names(&painter, &projection, &places, used, named);
         if !over_pictures && layer.is_none() {
             cities(&painter, &projection, &used, ink.colour);
         }
@@ -1403,7 +1420,6 @@ struct Layer {
     lines: bool,
     paths: bool,
     colours: Colours,
-    dark: bool,
 }
 
 /// The layer of the satellites, when it draws: its box is on, the eye is far enough and
@@ -1433,7 +1449,6 @@ fn layer_of(
         lines: sky.view.lines,
         paths: sky.view.paths,
         colours,
-        dark,
     })
 }
 
@@ -1457,6 +1472,7 @@ impl Layer {
         projection: &Projection,
         tracks: Tracks<'_>,
         taken: &mut Vec<egui::Rect>,
+        ink: Ink,
     ) -> Vec<egui::Shape> {
         let mut shapes = Vec::new();
         // The mark of the selected receiver is drawn below. A track of a KML file is
@@ -1486,7 +1502,6 @@ impl Layer {
         let (marks, boxes) = orbits::marks(projection, &self.objects, self.colours);
         shapes.extend(marks);
         taken.extend(boxes);
-        let ink = Ink::new(self.dark, true);
         if let Some(plate) = ink.plate {
             shapes.extend(orbits::ids(
                 painter,
@@ -1806,10 +1821,9 @@ fn names(
     tracks: Tracks<'_>,
     newest: &[Option<egui::Pos2>],
     mut taken: Vec<egui::Rect>,
-    dark: bool,
+    ink: Ink,
 ) -> Vec<egui::Rect> {
     let shown = tracks.shown;
-    let ink = Ink::new(dark, true);
     let square = |at, half: f32| egui::Rect::from_center_size(at, egui::Vec2::splat(2.0 * half));
     let marks = newest.iter().flatten();
     taken.extend(marks.map(|&at| square(at, MARK_HALF)));
@@ -1927,9 +1941,8 @@ fn place_names(
     projection: &Projection,
     places: &[Name],
     mut taken: Vec<egui::Rect>,
-    dark: bool,
+    ink: Ink,
 ) -> Vec<egui::Rect> {
-    let ink = Ink::new(dark, true);
     let dot = egui::Vec2::splat(PLACE_DOT_BOX);
     taken.extend(
         places
@@ -2778,7 +2791,24 @@ mod tests {
     use super::*;
     use crate::layers::LayerList;
     use crate::map::world::Ball;
+    #[cfg(debug_assertions)]
+    use crate::panels::config::tests::contrast;
     use crate::track::{SolutionKind, TrackPoint, TrackStore};
+
+    // A picture can be of any colour under the plate, white and black at the ends.
+    #[cfg(debug_assertions)]
+    #[test]
+    fn a_text_over_pictures_has_a_contrast_of_4_5_on_white_and_black() {
+        for dark in [true, false] {
+            for ink in [Ink::new(dark, true), Ink::plated(dark, true)] {
+                let plate = ink.plate.expect("a plate");
+                for ground in [egui::Color32::WHITE, egui::Color32::BLACK] {
+                    let ratio = contrast(ink.colour, ground.blend(plate));
+                    assert!(ratio >= 4.5, "dark {dark} on {ground:?}: {ratio}");
+                }
+            }
+        }
+    }
 
     // The 1, 2 and 5 steps that are at least 60 points wide, worked out by hand.
     #[test]
