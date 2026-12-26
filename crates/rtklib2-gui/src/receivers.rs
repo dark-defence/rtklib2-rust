@@ -16,7 +16,7 @@ use crate::model::Model;
 use crate::open::OpenFile;
 use crate::panels::config::ConfigButton;
 use crate::position::{Names, RECEIVER_NAME};
-use crate::recording::{self, NOTHING_SENT_TEXT, Plot, Recording, UNWEIGHTED_TAIL};
+use crate::recording::{self, Again, NOTHING_SENT_TEXT, Plot, Recording, UNWEIGHTED_TAIL};
 use crate::replay::{Replay, Timeline, Wake};
 use crate::satellites::Satellites;
 use crate::session::{
@@ -299,6 +299,24 @@ impl Receiver {
         }
     }
 
+    /// Whether **Compute without weight** can be asked for: a recording with a position
+    /// of rtklib2 that has no track without the weight, and with a file that was not
+    /// changed.
+    pub(crate) fn offers_again(&self) -> bool {
+        let Some(recording) = self.recording() else {
+            return false;
+        };
+        let tracks = self.model.tracks.tracks();
+        let has = |origin| tracks.iter().any(|track| track.origin() == origin);
+        matches!(recording.again, Again::Idle | Again::Failed(_))
+            && has(TrackOrigin::Processed(self.id))
+            && !has(TrackOrigin::Unweighted(self.id))
+            && !recording
+                .replay
+                .as_ref()
+                .is_some_and(|replay| replay.changed())
+    }
+
     /// True while a connection thread is kept.
     pub(crate) fn has_session(&self) -> bool {
         matches!(self.link, Link::Port { .. })
@@ -478,14 +496,21 @@ impl Receiver {
             if let Some(replay) = &mut recording.replay {
                 replay.poll(&mut self.model);
             }
-            if new {
+            let second = recording.poll_again();
+            let second_new = second.is_some();
+            if let Some(track) = second {
+                self.model.tracks.take_in(track);
+            }
+            if new || second_new {
                 self.follow_plots();
             }
             // Only the progress of a reading moves; the job of a moment wakes the
             // window by itself.
-            let idle = self
-                .recording()
-                .is_some_and(|recording| recording.is_waiting() || recording.is_reading());
+            let idle = self.recording().is_some_and(|recording| {
+                recording.is_waiting()
+                    || recording.is_reading()
+                    || matches!(recording.again, Again::Waiting | Again::Running(_))
+            });
             return Polled { idle, more: false };
         }
         // The card of a survey was drawn, or not, since the last call. Before the
@@ -767,23 +792,52 @@ impl Receivers {
         all
     }
 
-    /// Starts to read the first recording that waits, when none is read.
+    /// Asks for the computation without the weight of the recording `id`.
+    pub(crate) fn compute_again(&mut self, id: ReceiverId) {
+        let found = self.list.iter_mut().find(|one| one.id == id);
+        let Some(one) = found.filter(|one| one.offers_again()) else {
+            return;
+        };
+        if let Link::Recording(recording) = &mut one.link {
+            recording.compute_again();
+        }
+    }
+
+    /// Takes the track without the weight of the recording `id` away, and ends the
+    /// computation that makes it.
+    pub(crate) fn drop_again(&mut self, id: ReceiverId) {
+        let Some(one) = self.list.iter_mut().find(|one| one.id == id) else {
+            return;
+        };
+        if let Link::Recording(recording) = &mut one.link {
+            recording.drop_again();
+            one.model.tracks.clear(TrackOrigin::Unweighted(id));
+            one.follow_plots();
+        }
+    }
+
+    /// Starts to read the first recording that waits, when none is read, else the first
+    /// computation without the weight that waits.
     fn start_reading(&mut self) {
         let recordings = self.list.iter_mut().filter_map(|one| match &mut one.link {
             Link::Recording(recording) => Some((one.id, recording)),
             Link::None | Link::Port { .. } => None,
         });
-        let mut waiting = None;
+        let (mut waiting, mut second) = (None, None);
         for (id, recording) in recordings {
-            if recording.is_reading() {
+            if recording.is_reading() || matches!(recording.again, Again::Running(_)) {
                 return;
             }
             if waiting.is_none() && recording.is_waiting() {
                 waiting = Some((id, recording));
+            } else if second.is_none() && matches!(recording.again, Again::Waiting) {
+                second = Some((id, recording));
             }
         }
         if let Some((id, recording)) = waiting {
             recording.start(id);
+        } else if let Some((id, recording)) = second {
+            recording.start_again(id);
         }
     }
 

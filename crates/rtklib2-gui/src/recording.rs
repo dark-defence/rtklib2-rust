@@ -26,6 +26,9 @@ use crate::session::{Event, StreamStats};
 use crate::solution_file::{self, Failure};
 use crate::track::{TrackOrigin, TrackStore};
 
+mod again;
+pub(crate) use again::Again;
+
 #[cfg(test)]
 pub(crate) mod tests;
 
@@ -34,6 +37,10 @@ pub(crate) const BLOCK_BYTES: usize = 64 * 1024;
 
 /// The status of an entry of a recording.
 pub(crate) const NOTHING_SENT_TEXT: &str = "Nothing is sent to a receiver";
+
+/// Said of a recording whose file is not the one that was read.
+pub(crate) const CHANGED_TEXT: &str =
+    "The file was changed, removed or cannot be read. Open it again.";
 
 /// Said of a recording whose reading ended without a result.
 const FAILED_TEXT: &str = "The file was not read: an error in the program.";
@@ -471,6 +478,8 @@ pub(crate) struct Recording {
     pub(crate) state: State,
     /// The moments of a recording that was read.
     pub(crate) replay: Option<Box<Replay>>,
+    /// The computation without the weight.
+    pub(crate) again: Again,
 }
 
 /// Where the reading of a recording stands.
@@ -489,6 +498,7 @@ impl Recording {
             base,
             state: State::Waiting,
             replay: None,
+            again: Again::Idle,
         }
     }
 

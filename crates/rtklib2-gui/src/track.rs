@@ -718,6 +718,15 @@ impl TrackStore {
         }
     }
 
+    /// Takes the tracks of `other`, each in place of one of the same origin.
+    pub(crate) fn take_in(&mut self, other: TrackStore) {
+        for track in other.tracks {
+            self.clear(track.origin);
+            let at = self.tracks.partition_point(|one| one.origin < track.origin);
+            self.tracks.insert(at, track);
+        }
+    }
+
     /// Removes the track of `origin`.
     pub(crate) fn clear(&mut self, origin: TrackOrigin) {
         self.tracks.retain(|track| track.origin != origin);

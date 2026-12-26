@@ -1056,10 +1056,8 @@ impl App {
             }
             LayerAction::StartCalculation => self.receivers.start_calculation(id),
             LayerAction::Copy(origin) => self.copy_place(ctx, origin),
-            LayerAction::GoToKml(..)
-            | LayerAction::Remove(_)
-            | LayerAction::OpenFiles
-            | LayerAction::DropUnweighted(_) => {}
+            LayerAction::DropUnweighted(id) => self.receivers.drop_again(id),
+            LayerAction::GoToKml(..) | LayerAction::Remove(_) | LayerAction::OpenFiles => {}
         }
     }
 
