@@ -367,8 +367,9 @@ fn planned(
 impl PlanTemplate {
     /// Sorts arguments that hold `*` or keywords into the lists of [`PlanTemplate::files`],
     /// as [`PostFiles::from_arguments`] sorts names of files: by the first header line of
-    /// the first file that an argument names in any run. The other fields are set first.
-    /// The lists keep the arguments as given.
+    /// the first file that an argument names in any run and that has a kind of a run, so
+    /// that a bad file of one station fails the runs of that station only. The other
+    /// fields are set first. The lists keep the arguments as given.
     ///
     /// # Errors
     ///
@@ -386,26 +387,43 @@ impl PlanTemplate {
             ..PostFiles::default()
         };
         for (at, argument) in arguments.iter().enumerate() {
-            let first = first_file(&runs, at)?.ok_or_else(|| no_file(argument))?;
-            files.list_by_type(argument, &first)?;
+            let mut first_error = None;
+            let mut listed = false;
+            for file in named_files(&runs, at) {
+                match files.list_by_type(argument, &file?) {
+                    Ok(()) => listed = true,
+                    Err(error @ PostError::ThirdReceiver { .. }) => return Err(error),
+                    Err(error) => {
+                        first_error.get_or_insert(error);
+                    }
+                }
+                if listed {
+                    break;
+                }
+            }
+            if !listed {
+                return Err(first_error.unwrap_or_else(|| no_file(argument)));
+            }
         }
         self.files = files;
         Ok(())
     }
 }
 
-/// The first file that the argument at place `at` of the navigation list names in any run.
-fn first_file(runs: &[PlannedRun], at: usize) -> Result<Option<String>, PostError> {
-    for run in runs {
+/// The files that the argument at place `at` of the navigation list names, run by run.
+fn named_files(
+    runs: &[PlannedRun],
+    at: usize,
+) -> impl Iterator<Item = Result<String, PostError>> + '_ {
+    let names = runs.iter().flat_map(move |run| {
         let before: usize = run.groups[2].iter().take(at).sum();
         let names = run.files.navigation.iter().skip(before);
-        for name in names.take(run.groups[2][at]) {
-            if let Some(file) = one_argument(name)?.into_iter().next() {
-                return Ok(Some(file));
-            }
-        }
-    }
-    Ok(None)
+        names.take(run.groups[2][at])
+    });
+    names.flat_map(|name| match one_argument(name) {
+        Ok(files) => files.into_iter().map(Ok).collect(),
+        Err(error) => vec![Err(error)],
+    })
 }
 
 /// The error of a name that gives no file.

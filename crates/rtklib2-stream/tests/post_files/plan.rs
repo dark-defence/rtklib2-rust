@@ -657,6 +657,22 @@ fn arguments_with_patterns_and_key_words_are_sorted_by_their_files() {
     assert_eq!(sorted.files.navigation, arguments[..1]);
     assert_eq!(sorted.files.rover, arguments[1..2]);
     assert_eq!(sorted.files.base, arguments[2..]);
+    // A rover file that is no RINEX gives way to that of the next rover.
+    let temp = Temp::new("plan-sort-garbage");
+    std::fs::write(temp.name("r_9999.obs"), "x").expect("made file");
+    std::fs::copy(ROVER, temp.name("r_0759.obs")).expect("copy");
+    let mixed = texts(&[&temp.name("r_%r.obs"), "testdata/rinex/07*.05n"]);
+    sorted.sort_arguments(&mixed).expect("sorted");
+    assert_eq!(sorted.files.rover, mixed[..1]);
+    assert_eq!(sorted.files.navigation, mixed[1..]);
+    // With no good file the error is that of the first one.
+    sorted.rovers = texts(&["9999"]);
+    let error = sorted.sort_arguments(&mixed);
+    assert!(
+        matches!(&error, Err(PostError::Read { name, .. } | PostError::FileKind { name })
+            if name.ends_with("r_9999.obs")),
+        "{error:?}"
+    );
     sorted.rovers.clear();
     let error = sorted.sort_arguments(&texts(&["testdata/rinex/none*"]));
     assert!(matches!(error, Err(PostError::Open { .. })));
