@@ -79,8 +79,8 @@ pub(crate) enum CasterEvent {
     },
 }
 
-#[allow(dead_code, reason = "read by the window of the caster")]
 /// The messages of one number whose arrival times are gone.
+#[allow(dead_code, reason = "read by the window of the caster")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Older {
     /// How many.
