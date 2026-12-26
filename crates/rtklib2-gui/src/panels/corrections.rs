@@ -24,6 +24,7 @@ use crate::track::SolutionKind;
 
 #[cfg(all(test, debug_assertions))]
 mod tests;
+mod timeline;
 
 /// The heading of the view.
 const HEADING: &str = "Corrections from an NTRIP caster";
@@ -130,6 +131,7 @@ pub(crate) fn show(
             ui.separator();
             let range = range_choice(ui, corrections);
             data_rate(ui, corrections, range, seen.now);
+            timeline::show(ui, &corrections.received, range, seen.now);
             ui.separator();
             messages(ui, corrections, seen.now);
             ui.separator();

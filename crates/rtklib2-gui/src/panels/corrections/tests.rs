@@ -1,6 +1,7 @@
 use std::sync::mpsc;
 use std::time::Duration;
 
+use super::timeline::{left_out_text, one_per_column};
 use super::*;
 use crate::common::{read_bytes, read_rtcm3_frames};
 use crate::corrections::tests::fed;
@@ -186,4 +187,159 @@ fn the_rate_line_gives_its_newest_value_and_stands_after_the_end() {
         rate_line(&connected(), SHORT_RANGE, at(90_000)),
         LineData::default()
     );
+}
+
+/// The shapes of the view after three frames in a window of `size` points, seen at
+/// `now`.
+fn shapes_of(corrections: &mut Corrections, size: egui::Vec2, now: Instant) -> Vec<egui::Shape> {
+    let ctx = egui::Context::default();
+    let live = LiveData::default();
+    let mut shapes = Vec::new();
+    for _ in 0..3 {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+            ..egui::RawInput::default()
+        };
+        let mut output = ctx.run_ui(input, |ui| {
+            let seen = Seen {
+                recording: false,
+                live: &live,
+                receiver: None,
+                now,
+            };
+            show(ui, corrections, &seen);
+        });
+        output.textures_delta.clear();
+        shapes = output.shapes.into_iter().map(|c| c.shape).collect();
+    }
+    shapes
+}
+
+/// All shapes, with those of lists among them.
+fn flat(shapes: &[egui::Shape]) -> Vec<&egui::Shape> {
+    let mut all = Vec::new();
+    for shape in shapes {
+        match shape {
+            egui::Shape::Vec(inner) => all.extend(flat(inner)),
+            one => all.push(one),
+        }
+    }
+    all
+}
+
+/// The x places of the ticks of the timeline.
+fn ticks(shapes: &[egui::Shape]) -> Vec<f32> {
+    flat(shapes)
+        .into_iter()
+        .filter_map(|shape| match shape {
+            egui::Shape::LineSegment { points, stroke }
+                if stroke.color == LINE_COLOR && stroke.width == 1.5 =>
+            {
+                Some(points[0].x)
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// The left and right edge of the frames of the plots: the wide rectangles that have
+/// the fill of a plot.
+fn frames(shapes: &[egui::Shape]) -> Vec<(f32, f32)> {
+    let fill = egui::Visuals::dark().extreme_bg_color;
+    flat(shapes)
+        .into_iter()
+        .filter_map(|shape| match shape {
+            egui::Shape::Rect(rect) if rect.fill == fill && rect.rect.width() > 300.0 => {
+                Some((rect.rect.left(), rect.rect.right()))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// A connection that started at `start` and got `bytes` bytes and a message 1004
+/// 0.2 s after each whole second to 120 s, but the one of `missing`.
+fn two_minutes(start: Instant, bytes: usize, missing: u64) -> Corrections {
+    let mut corrections = Corrections::default();
+    corrections.open(fed().0);
+    corrections.take(CasterEvent::Connected(start));
+    let mut data = crate::ntrip_session::CasterData::default();
+    for second in (0..120).filter(|&second| second != missing) {
+        let at = start + Duration::from_millis(second * 1000 + 200);
+        data.reads.push_back((at, bytes));
+        data.messages.push_back((at, 1004));
+    }
+    corrections.take(CasterEvent::Data(Box::new(data)));
+    corrections
+}
+
+// 119 arrivals: one step between two ticks is twice as long, at the missing second
+// 60. The frames of the two plots stand in line, also with a rate of 7 digits.
+#[test]
+fn the_timeline_has_a_hole_and_stands_in_line_with_the_rate() {
+    let start = Instant::now();
+    for bytes in [500, 9_000_000] {
+        let mut corrections = two_minutes(start, bytes, 60);
+        let now = start + Duration::from_secs(120);
+        let shapes = shapes_of(&mut corrections, egui::vec2(520.0, 2000.0), now);
+        let frames = frames(&shapes);
+        assert_eq!(frames.len(), 2, "{frames:?}");
+        assert!((frames[0].0 - frames[1].0).abs() < 0.5, "{frames:?}");
+        assert!((frames[0].1 - frames[1].1).abs() < 0.5, "{frames:?}");
+        let places = ticks(&shapes);
+        assert_eq!(places.len(), 119);
+        let steps: Vec<f32> = places.windows(2).map(|w| w[1] - w[0]).collect();
+        let step = (places[118] - places[0]) / 119.0;
+        let long: Vec<usize> = (0..steps.len())
+            .filter(|&i| steps[i] > 1.5 * step)
+            .collect();
+        assert_eq!(long, [59], "{step}");
+    }
+}
+
+#[test]
+fn many_message_numbers_give_bounded_rows_and_ticks() {
+    let start = Instant::now();
+    let mut corrections = two_minutes(start, 10, 200);
+    let mut data = crate::ntrip_session::CasterData::default();
+    for number in 0..4096 {
+        data.messages
+            .push_back((start + Duration::from_secs(120), number));
+    }
+    for i in 0..2000 {
+        let at = start + Duration::from_millis(120_000 + i * 50);
+        data.messages.push_back((at, 0));
+    }
+    // Fresh data: the ticks are not grey.
+    data.reads.push_back((start + Duration::from_secs(220), 1));
+    corrections.take(CasterEvent::Data(Box::new(data)));
+    let now = start + Duration::from_secs(220);
+    let size = egui::vec2(520.0, 3000.0);
+    let shapes = shapes_of(&mut corrections, size, now);
+    let count = ticks(&shapes).len();
+    assert!(count > 0 && count <= 16 * 520, "{count}");
+    let text: String = flat(&shapes)
+        .iter()
+        .filter_map(|shape| match shape {
+            egui::Shape::Text(text) => Some(format!("{}\n", text.galley.text())),
+            _ => None,
+        })
+        .collect();
+    // 4096 numbers, 1004 among them, and rows for 16.
+    assert!(
+        text.contains("4080 more message numbers have no row."),
+        "{text}"
+    );
+    assert_eq!(
+        left_out_text(2),
+        "2 more message numbers have no row. The table below counts them."
+    );
+}
+
+// Two places in one column of pixels give one tick.
+#[test]
+fn at_most_one_tick_stands_in_a_column() {
+    let places = [1.0, 1.2, 1.4, 2.0, 5.5];
+    assert_eq!(one_per_column(places.into_iter(), 1.0), [1.0, 2.0, 5.5]);
+    assert_eq!(one_per_column(places.into_iter(), 10.0), places);
 }
