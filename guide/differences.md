@@ -9,7 +9,7 @@ Pages: [library](library.md), [convbin](convbin.md), [rnx2rtkp](rnx2rtkp.md),
 The rows of this page are listed by area, in this order: Time and coordinates (4);
 Navigation data (18); Positioning (3); RTK (9); Post-processing (7); Solution and text
 formats (12); Option files (2); RINEX (14); RTCM 3 (12); UBX (11); Converter (8);
-Streams and stream server (58); NTRIP (20); Programs (11). The group "Kept as in C"
+Streams and stream server (58); NTRIP (20); Programs (13). The group "Kept as in C"
 follows them.
 
 ## Reference and what "match" means
