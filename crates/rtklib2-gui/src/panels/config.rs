@@ -4,17 +4,25 @@
 //! model calls. Only the buttons of [`ConfigButton`] need tags; the model builds their
 //! requests.
 
+#[cfg(all(test, debug_assertions))]
+use std::time::Instant;
+
 use eframe::egui::{self, AtomExt as _};
 use rtklib2_formats::ubx::cfg::{KeyId, Layer, RawValue, keys};
 
 use crate::config_base::{self, Form};
 use crate::config_model::{ConfigModel, Keep, LAYERS, Preset, RowState, group_rows, hit};
 use crate::config_text::{self, Control, Entry, Group, KEEP_CHOICES};
+#[cfg(all(test, debug_assertions))]
+use crate::message::LiveData;
 use crate::panels::keep_together;
 
 mod card;
+mod live;
 mod search;
 mod switch;
+
+pub(crate) use live::Seen;
 
 #[cfg(all(test, debug_assertions))]
 pub(crate) mod tests;
@@ -192,7 +200,12 @@ pub(crate) fn show(
     model: &mut ConfigModel,
     connected: bool,
 ) -> Option<ConfigButton> {
-    show_for(ui, model, connected, None)
+    let live = LiveData::default();
+    let seen = Seen {
+        live: &live,
+        now: Instant::now(),
+    };
+    show_for(ui, model, connected, None, &seen)
 }
 
 /// Draws the screen and the open dialog, whose title names the receiver `name`.
@@ -203,6 +216,7 @@ pub(crate) fn show_for(
     model: &mut ConfigModel,
     connected: bool,
     name: Option<&str>,
+    seen: &Seen,
 ) -> Option<ConfigButton> {
     let mut pressed = model.auto_read(connected).then_some(ConfigButton::Read);
     search::escape(ui, model);
@@ -227,7 +241,7 @@ pub(crate) fn show_for(
             .auto_shrink(false)
             .show(ui, |ui| {
                 ui.set_max_width(ui.available_width().min(CONTENT_WIDTH));
-                settings(ui, model, connected);
+                settings(ui, model, connected, seen);
             });
     }
     if let Some(button) = show_dialog(ui, model, connected, name) {
@@ -237,10 +251,10 @@ pub(crate) fn show_for(
 }
 
 /// The card and the groups, or the words that the search found nothing.
-fn settings(ui: &mut egui::Ui, model: &mut ConfigModel, connected: bool) {
+fn settings(ui: &mut egui::Ui, model: &mut ConfigModel, connected: bool, seen: &Seen) {
     let mut shown = false;
     if let Some((entry, fields)) = card::shown(model) {
-        card::card(ui, model, connected, entry, &fields);
+        card::card(ui, model, (connected, seen), entry, &fields);
         shown = true;
     }
     for group in Group::LISTED {

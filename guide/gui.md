@@ -182,15 +182,21 @@ from such an entry. The program reads one recording at a time and shows a bar wi
 **Cancel** while it does; others wait. Receivers and recordings together are at most
 eight.
 
-The views show the recording at its end. **Configuration** shows no settings for it: a
-recording has no receiver to write to. The time axis of the plots in **Dashboard** and
-**rtklib2** reads **s before the end**. The entry has the rows **Raw** (the position that
+The views show the recording at the moment of the [time bar](#time-bar), and at its end
+while none is picked. **Configuration** shows no settings for it: a recording has no
+receiver to write to. The time axis of the plots in **Dashboard** and **rtklib2** reads
+**s before the shown time**. The entry has the rows **Raw** (the position that
 the receiver reported) and **Processed** (the position that rtklib2 computes when the
 file is read, with weight by signal strength on). A position with no point says **no
 position**. Processed needs raw measurements in the recording. To have them, turn on
 **raw measurements in RAM** before you record. Below the list, the block **Recording**
 shows the first and last time (GPS time), the size, the number of positions, **Make
 RINEX...** and **Close**. Close takes the entry away; the file stays.
+
+To show a moment, the program reads the file again from a place before it, so the file
+must stay as it was. When it was changed or removed, the block **Recording** says so and
+the views keep the last moment; open the file again. A file that another program still
+writes shows its end only.
 
 When the time in a file jumps, the program shows the longest stretch and says how many
 epochs it left out. A file without a time of a week cannot be shown; it can still be made
@@ -381,7 +387,7 @@ the whole Earth to a width of half a metre.
 
 | Button | Key | Does |
 | --- | --- | --- |
-| **Go to receiver** | F | shows the newest position of the selected receiver, at most 500 m wide: **Raw** when its box is on, else **Processed** |
+| **Go to receiver** | F | shows the position of the selected receiver, at most 500 m wide: its newest one, or with a moment (see **Time bar**) the one of that moment; **Raw** when its box is on, else **Processed** |
 | **Follow** | | stays with that position while it moves |
 | **Show all** | A | shows all tracks and all files |
 | **Satellites** | | shows the Earth and all satellites of the receiver |
@@ -391,7 +397,7 @@ the whole Earth to a width of half a metre.
 | | arrow keys | turns the globe by one eighth of the view |
 
 The keys work in the view **Map** while no field or menu takes the keyboard and no Ctrl, Cmd
-or Alt is held. A double click near the newest mark of a live track goes to that position;
+or Alt is held. A double click near the large mark of a track goes to that position;
 elsewhere on the globe it zooms in by 2.
 
 **Follow** moves the map only when the receiver leaves the middle of the view. A zoom keeps
@@ -504,12 +510,71 @@ The box **Satellites** in the left panel shows or hides them. The numbers beside
 as **24 of 26**, are the satellites that the receiver uses and all from which it has a
 signal.
 
+## Time bar
+
+The bar under the views **Map** and **Plots** picks one moment for all that they show: the
+receivers, the recordings, the solution files and the tracks of KML files that have times.
+It is there when the shown layers have two or more moments. **<** and **>** go to the
+epoch before and after; the slider goes to the epoch that is nearest to the place of the
+pointer, and the left and right arrow keys step while the slider has the keyboard. A long
+empty time between two layers is drawn short, so that layers of different days stay usable.
+The line under the slider shows the worst solution type of each moment of the top shown
+solution file, or of the selected receiver when no file is shown; point at it to read its
+name. The time at the right is in GPS time, with the date when the layers lie on more than
+one day.
+
+**Play** goes through the epochs, and **Pause** stops it. The list beside it gives the
+speed: 1x, 10x, 60x or 600x of the time of the clock, 10x at the start. **Play** starts at
+the moment. It starts at the beginning when there is no moment, when the moment is the
+end, or when it lies outside what the bar goes over. At the end it stops: with a live
+track the map shows the newest data again, else the last epoch stays. A long empty time
+that the slider draws short is jumped over. The slider and the steps work while it plays,
+and it goes on from there. The pointer over a plot does not move the moment while it
+plays; a click does. It pauses when you leave the views that hold the bar: **Map** and
+**Plots**, and the views of a selected recording (see below).
+
+In the views **Map** and **Plots** the key Space plays and pauses, and `,` and `.` step to
+the epoch before and after. The keys work while no field, button or menu has the keyboard,
+the window that makes RINEX files is closed and no Ctrl, Cmd or Alt is held.
+
+On the map, point at a mark of a track to read its name, time and solution type, and click
+it to pick its moment. A double click zooms or goes to a mark as without the bar, and
+keeps the moment. While the satellites are drawn, a click is for them.
+
+With a moment, the map draws a large mark with a name at the epoch of each shown track
+that has one, in place of the newest point. A track without an epoch of that moment, by
+the rule of the tab **Difference**, has no large mark. Receivers go on receiving, and when
+a live track is shown, a line at the top says that the map does not show the newest data.
+**Live** goes back to the newest data. While a recording is selected there is no **Live**:
+select the live receiver to have it again. The views of a receiver (**Fix and sky**,
+**Signals** and the others) and the satellites of a live receiver show the newest data.
+
+While a recording is selected, the bar goes over the epochs of that recording alone, also
+when its rows are off, and it stands under every view of it: **Fix and sky**, **Signals**,
+**Dashboard**, **Device**, **Configuration**, **Messages** and **rtklib2** too. There the
+keys of the bar work as well. These views and the satellites of the map show the recording
+at the moment: the values, counts and states as they were then, and the plots over time up
+to there. A new moment can take a short while, and the views keep the one before until it
+is there. A recording is not live, so **Play** stops at its last epoch. The times are GPS
+time. A recording of one epoch has no bar of its own. On the map, the distance in the card
+of a satellite, the signal lines, the mark of the receiver among the satellites and the
+look at the Earth that the button **Satellites** starts with use the last position of the
+recording, not that of the moment.
+
+| What is shown | What the time bar does |
+| --- | --- |
+| A live receiver, no moment picked | No moment: the newest data, the slider stands at its end |
+| You move the slider, step, play or click in a plot or on a mark | That epoch for all, live tracks show the past too |
+| Solution files only, no moment picked | No moment: the slider stands at its end, no large marks |
+| A live receiver and solution files | The slider goes over all of them |
+| A recording is selected | The slider goes from its first epoch to its last one |
+
 ## Plots
 
 The view **Plots**, tab **Position**, shows the east, north and up of each solution file,
 and of each position of a recording, against time. Times are in GPS time. Drag a plot or
 use the wheel to move along and to zoom the time axis; the three plots move together. A
-double click shows the whole time again.
+double click shows the whole time again and keeps the moment of before.
 
 Above the plots each shown file has a strip: for each moment on screen the worst kind of
 solution (other, single, corrected, float, fix, in this order). So one bad epoch among many
@@ -599,15 +664,17 @@ no line.
 ### Cursor
 
 Point at a time plot to set the cursor. It stands at the epoch that is nearest to the
-pointer, so in a gap of all files it stands at the edge of the gap. All plots of a tab
-show the line. A file that has an epoch of that moment, by the rule of **Difference**, has
-its value at the top right of each plot and a mark on its line and in the ground plot,
-where the tab has one. A file without such an epoch has neither: beside a file of 10
+pointer, so in a gap of all files it stands at the edge of the gap. A pointer that rests
+leaves the cursor where a step or **Play** put it. All plots of a tab show the line. A
+file that has an epoch of that moment, by the rule of **Difference**, has its value at the
+top right of each plot and a mark on its line and in the ground plot, where the tab has
+one. A file without such an epoch has neither: beside a file of 10
 epochs a second, a file of one epoch a second has a value at one of ten places. In the tab
 **Difference** the value is the difference, at the moments that both files have, and the
 pointer goes to the epochs of its two files only. The time, and the type of solution of
 each shown file that has an epoch of that moment, stand below the plots. The cursor stays
-when the pointer leaves, also when you change the tab.
+when the pointer leaves, also when you change the tab. A click keeps the moment for the
+view **Map** too; without a click it holds in the plots only, see **Time bar**.
 
 ## Configuration
 
@@ -694,6 +761,27 @@ A change to Rover sets the time mode off. It also sets **Kind of movement** to g
 use if it was "Not moving". The stored base point stays in the receiver, and a change back
 to Base uses it again. The card of a rover shows no coordinates. The card of a base shows
 them: think of this before you share a picture of the window.
+
+**Take the position of now** stands in the card of a base. It fills the fields of a known
+point with the position that the receiver reports, and the accuracy with its estimate. It
+writes nothing: **Write** and **Undo** work as for typed numbers. From **Measure the
+point** it also chooses **Known point**, so a finished survey becomes a point that stays.
+The button is off, with the reason beside it, when the receiver has no 3D fix, when no
+position came in the last 3 seconds, and when the receiver works with a known point
+already. A single position is some metres off: the best source is an RTK result. When a
+typed point is more than 50 m from the position of now, a warning says so. A receiver that
+works with a known point reports that point, so there is no warning then.
+
+While the receiver measures its point, the card shows the time that has passed and the
+accuracy that is reached. The survey goes on until both limits are met, and the card says
+which one is open. When the survey is done, the card says so. A limit of 0 that the
+receiver holds already gets a warning, and other settings can still be written. To show
+the progress, the program turns the message UBX-NAV-SVIN on, in RAM only, while the card
+of **Measure the point** is shown, and off again after that. A receiver that had it on
+before keeps it on. It stays on in RAM when the connection ends while the card is shown,
+until power off.
+
+When the USB port is set to send no corrections, the card says so and can switch them on.
 
 ## The live single point solution
 

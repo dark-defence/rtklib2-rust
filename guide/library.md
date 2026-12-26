@@ -340,10 +340,10 @@ Receiver data:
 
 - Observation and navigation input from UBX covers RXM-RAWX, RXM-RAW, RXM-SFRBX,
   RXM-SFRB, NAV-SOL, NAV-TIMEGPS and TIM-TM2. The module `rtklib2::ubx` also decodes
-  other messages, among them NAV-PVT, NAV-HPPOSLLH, NAV-DOP, NAV-SAT, NAV-SIG, MON-VER,
-  MON-RF, CFG-VALGET answers and ACK. Navigation messages cover GPS and QZSS LNAV,
-  GLONASS, Galileo I/NAV, BeiDou D1 and D2, and SBAS type 9. Galileo F/NAV comes through
-  RTCM 1045, not through UBX.
+  other messages, among them NAV-PVT, NAV-HPPOSLLH, NAV-DOP, NAV-SAT, NAV-SIG, NAV-SVIN,
+  MON-VER, MON-RF, CFG-VALGET answers and ACK. Navigation messages cover GPS and QZSS
+  LNAV, GLONASS, Galileo I/NAV, BeiDou D1 and D2, and SBAS type 9. Galileo F/NAV comes
+  through RTCM 1045, not through UBX.
 - RTCM 3 decoding and encoding cover different message sets.
 
 | Data | Decode | Encode |

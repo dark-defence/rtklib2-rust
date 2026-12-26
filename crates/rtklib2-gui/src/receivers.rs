@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::TryRecvError;
 use std::time::Instant;
 
+use rtklib2_core::time::Time;
 use rtklib2_formats::ubx::nav_sat::NavSat;
 
 use crate::app::{DeviceOptions, request_after_event, wants_idle_repaint};
@@ -16,6 +17,7 @@ use crate::open::OpenFile;
 use crate::panels::config::ConfigButton;
 use crate::position::{Names, RECEIVER_NAME};
 use crate::recording::{self, NOTHING_SENT_TEXT, Plot, Recording};
+use crate::replay::{Replay, Timeline, Wake};
 use crate::satellites::Satellites;
 use crate::session::{
     Command, DISCONNECTED_TEXT, EVENT_CHANNEL_SIZE, Event, Request, SessionHandle, Tag,
@@ -241,13 +243,39 @@ impl Receiver {
     }
 
     /// The time of the values that the views show, and the time at which they
-    /// are seen, at `now` of the program. A recording is seen at its end, so
-    /// that nothing of it is old only because it was recorded long ago.
+    /// are seen, at `now` of the program. A recording is seen at its moment, or at its
+    /// end, so that nothing of it is old only because it was recorded long ago.
     pub(crate) fn times(&self, now: Instant) -> (Instant, Instant) {
         let view_time = self.model.view_time(now);
         match self.link {
-            Link::Recording(_) => (view_time, view_time),
+            Link::Recording(_) => {
+                let shown = self.replay().and_then(Replay::shown);
+                let at = shown.map_or(view_time, |(_, at)| at);
+                (at, at)
+            }
             Link::None | Link::Port { .. } => (view_time, now),
+        }
+    }
+
+    /// The moments of a recording that was read.
+    pub(crate) fn replay(&self) -> Option<&Replay> {
+        self.recording()?.replay.as_deref()
+    }
+
+    /// The epochs over which the time bar goes while this entry is selected; `None`
+    /// for a receiver, for a recording that was not read and for one that has no two
+    /// epochs to choose from.
+    pub(crate) fn timeline(&self) -> Option<Timeline> {
+        let timeline = self.replay().map(Replay::timeline);
+        timeline.filter(|timeline| timeline.has_choice()).cloned()
+    }
+
+    /// Wishes the views of a recording to show it at `to`; `None`: at its end.
+    pub(crate) fn show_moment(&mut self, to: Option<Time>, wake: Wake) {
+        // Without a bar of its own a recording is shown at its end.
+        let to = to.filter(|_| self.timeline().is_some());
+        if let Link::Recording(recording) = &mut self.link {
+            recording.wish(to, &mut self.model, wake);
         }
     }
 
@@ -433,17 +461,29 @@ impl Receiver {
     /// Takes what the connection or the reading of the recording has to give.
     pub(crate) fn poll(&mut self, options: DeviceOptions, now: Instant) -> Polled {
         if let Link::Recording(recording) = &mut self.link {
-            if let Some((model, plots)) = recording.poll() {
+            let read = recording.poll();
+            let new = read.is_some();
+            if let Some((model, plots)) = read {
                 self.model = *model;
                 self.plots = plots;
+            }
+            if let Some(replay) = &mut recording.replay {
+                replay.poll(&mut self.model);
+            }
+            if new {
                 self.follow_plots();
             }
-            // Only the progress of a reading moves: the data of a recording stays.
+            // Only the progress of a reading moves; the job of a moment wakes the
+            // window by itself.
             let idle = self
                 .recording()
                 .is_some_and(|recording| recording.is_waiting() || recording.is_reading());
             return Polled { idle, more: false };
         }
+        // The card of a survey was drawn, or not, since the last call. Before the
+        // events, so that an answer counts for the card of now.
+        let survey = self.model.follow_survey_card();
+        self.queue_all(survey.into_iter().collect());
         let (events, thread_gone) = self.drain();
         let more = events.len() == EVENT_CHANNEL_SIZE;
         self.take(events, thread_gone, options, now);
@@ -770,18 +810,22 @@ mod tests {
     use std::time::Duration;
 
     use rtklib2_formats::ubx::Frame;
-    use rtklib2_formats::ubx::cfg::{AckOutcome, ValGetResult};
+    use rtklib2_formats::ubx::cfg::{AckOutcome, Layer, RawValue, ValGet, ValGetResult, keys};
     use rtklib2_formats::ubx::nav::{UtcDate, UtcTime};
     use rtklib2_stream::Error;
 
     use super::*;
+    use crate::config_base::{KNOWN, ROVER, SURVEY};
+    use crate::config_model::tests::read_with_mode;
     use crate::live_spp::tests::{ecef, pvt, solved, update};
     use crate::live_spp::{RecordsCopy, SppRun};
     use crate::message::Decoded;
     use crate::model::tests::{hp, track_lengths, ver_decoded};
     use crate::satellites::tests::{at_clock, day_records};
     use crate::satellites::{Entry, SatelliteKey};
-    use crate::session::{ByteLink, RequestOutcome, RequestReport, TagIssuer};
+    use crate::session::{
+        ByteLink, MessageSet, ReadRequest, RequestOutcome, RequestReport, TagIssuer,
+    };
     use crate::track::{SolutionKind, TrackOrigin, TrackPoint};
 
     /// A list with the two entries A and B, and their ids; B is selected.
@@ -1213,6 +1257,159 @@ mod tests {
                 .iter()
                 .all(|track| track.origin().receiver() != Some(b))
         );
+    }
+
+    /// Gives `receiver` a connection whose RAM was read: the time mode `mode`.
+    fn connect_with_mode(receiver: &mut Receiver, mode: u64) -> Ends {
+        let ends = connect(receiver);
+        receiver.model.config = read_with_mode(mode);
+        ends
+    }
+
+    /// The requests that were queued since the last call.
+    fn queued(ends: &Ends) -> Vec<(Tag, Request)> {
+        std::iter::from_fn(|| ends.0.try_recv().ok())
+            .filter_map(|command| match command {
+                Command::Queue(tag, request) => Some((tag, request)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The read of the survey output answers with `value`.
+    fn answer_survey_read(ends: &Ends, tag: Tag, value: u64) {
+        let key = keys::MSGOUT_UBX_NAV_SVIN_USB;
+        let raw = RawValue::new(key.kind.size(), value).expect("fits");
+        let report = RequestReport {
+            tag,
+            class_id: None,
+            outcome: RequestOutcome::Read(ValGetResult {
+                answer: Some(ValGet {
+                    layer: Layer::Ram,
+                    position: 0,
+                    items: vec![(key.id, raw)],
+                }),
+                outcome: AckOutcome::Acked,
+            }),
+            uncertain: false,
+        };
+        ends.1.send(Event::Report(report)).expect("room");
+    }
+
+    /// One frame of the view Configuration and the look of the program after it.
+    fn frame_and_poll(receivers: &mut Receivers, now: Instant) {
+        receivers.selected_mut().model.note_configuration_drawn();
+        receivers.poll(DeviceOptions::default(), now);
+    }
+
+    fn read_of_the_output() -> Request {
+        Request::Read(ReadRequest {
+            layer: Layer::Ram,
+            keys: vec![keys::MSGOUT_UBX_NAV_SVIN_USB.id],
+        })
+    }
+
+    #[test]
+    fn the_survey_message_is_on_only_while_the_card_of_a_survey_is_shown() {
+        let now = Instant::now();
+        let mut receivers = Receivers::new();
+        let ends = connect_with_mode(receivers.selected_mut(), SURVEY);
+        frame_and_poll(&mut receivers, now);
+        let asked = queued(&ends);
+        assert_eq!(asked.len(), 1);
+        assert_eq!(asked[0].1, read_of_the_output());
+        frame_and_poll(&mut receivers, now);
+        assert!(queued(&ends).is_empty(), "asked once");
+        answer_survey_read(&ends, asked[0].0, 0);
+        frame_and_poll(&mut receivers, now);
+        let on: Vec<Request> = queued(&ends).into_iter().map(|one| one.1).collect();
+        assert_eq!(on, [Request::MessagesOn(MessageSet::Survey)]);
+        // A poll with no frame of the view: the card went.
+        receivers.poll(DeviceOptions::default(), now);
+        let off: Vec<Request> = queued(&ends).into_iter().map(|one| one.1).collect();
+        assert_eq!(off, [Request::MessagesOff(MessageSet::Survey)]);
+        receivers.poll(DeviceOptions::default(), now);
+        assert!(queued(&ends).is_empty(), "off once");
+    }
+
+    #[test]
+    fn a_recording_selected_over_the_card_of_a_survey_turns_the_output_off() {
+        let now = Instant::now();
+        let mut receivers = Receivers::new();
+        let ends = connect_with_mode(receivers.selected_mut(), SURVEY);
+        frame_and_poll(&mut receivers, now);
+        let tag = queued(&ends)[0].0;
+        answer_survey_read(&ends, tag, 0);
+        frame_and_poll(&mut receivers, now);
+        let on: Vec<Request> = queued(&ends).into_iter().map(|one| one.1).collect();
+        assert_eq!(on, [Request::MessagesOn(MessageSet::Survey)]);
+        // The view Configuration goes on to be drawn, now for the recording.
+        let id = receivers.open_recording(PathBuf::from("none.ubx"), now);
+        assert_eq!(id, Some(receivers.selected().id()));
+        frame_and_poll(&mut receivers, now);
+        frame_and_poll(&mut receivers, now);
+        let off: Vec<Request> = queued(&ends).into_iter().map(|one| one.1).collect();
+        assert_eq!(off, [Request::MessagesOff(MessageSet::Survey)]);
+        let recording = receivers.selected();
+        assert!(!recording.has_session());
+        assert_ne!(recording.model.status, NOT_SENT_TEXT, "nothing was tried");
+    }
+
+    #[test]
+    fn an_output_that_was_on_or_did_not_answer_stays_as_it_is() {
+        let now = Instant::now();
+        for value in [Some(1), None] {
+            let mut receivers = Receivers::new();
+            let ends = connect_with_mode(receivers.selected_mut(), SURVEY);
+            frame_and_poll(&mut receivers, now);
+            let tag = queued(&ends)[0].0;
+            match value {
+                Some(value) => answer_survey_read(&ends, tag, value),
+                None => {
+                    let report = RequestReport {
+                        tag,
+                        class_id: None,
+                        outcome: RequestOutcome::Read(ValGetResult {
+                            answer: None,
+                            outcome: AckOutcome::NoAnswer,
+                        }),
+                        uncertain: false,
+                    };
+                    ends.1.send(Event::Report(report)).expect("room");
+                }
+            }
+            frame_and_poll(&mut receivers, now);
+            receivers.poll(DeviceOptions::default(), now);
+            assert!(queued(&ends).is_empty(), "{value:?}");
+        }
+    }
+
+    #[test]
+    fn a_card_gone_before_the_answer_turns_nothing_on() {
+        let now = Instant::now();
+        let mut receivers = Receivers::new();
+        let ends = connect_with_mode(receivers.selected_mut(), SURVEY);
+        frame_and_poll(&mut receivers, now);
+        let tag = queued(&ends)[0].0;
+        answer_survey_read(&ends, tag, 0);
+        receivers.poll(DeviceOptions::default(), now);
+        assert!(queued(&ends).is_empty());
+    }
+
+    #[test]
+    fn a_card_with_no_survey_and_no_connection_ask_nothing() {
+        let now = Instant::now();
+        for mode in [ROVER, KNOWN] {
+            let mut receivers = Receivers::new();
+            let ends = connect_with_mode(receivers.selected_mut(), mode);
+            frame_and_poll(&mut receivers, now);
+            assert!(queued(&ends).is_empty(), "mode {mode}");
+        }
+        let mut receivers = Receivers::new();
+        let ends = connect_with_mode(receivers.selected_mut(), SURVEY);
+        receivers.selected_mut().model.connected = false;
+        frame_and_poll(&mut receivers, now);
+        assert!(queued(&ends).is_empty(), "not connected");
     }
 
     #[test]

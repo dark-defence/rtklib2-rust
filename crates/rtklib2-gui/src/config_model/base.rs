@@ -45,9 +45,9 @@ pub(super) struct Card {
     /// The coordinates that were typed, by their place in the point. It counts for a
     /// receiver that holds no point: the other fields are empty.
     entered: [bool; 3],
-    /// The edits that the switch of the receiver type made: the value that it set
-    /// and the edit that was there before.
-    pub(super) made: HashMap<KeyId, (RawValue, Option<RawValue>)>,
+    /// The keys that the switch of the receiver type edited, each with the edit
+    /// that was there before.
+    pub(super) made: HashMap<KeyId, Option<RawValue>>,
     /// The long words of the corrections switch are shown.
     pub(super) corrections_info: bool,
 }
@@ -155,7 +155,13 @@ impl ConfigModel {
         };
         let changes_side = (was == ROVER) != (mode == ROVER);
         if changes_side {
-            self.take_back_switch();
+            if (ram == ROVER) == (was == ROVER) {
+                // The receiver is on the side that is left: the switch to it was
+                // written.
+                self.card.made.clear();
+            } else {
+                self.take_back_switch();
+            }
         }
         let id = keys::TMODE_MODE.id;
         self.card.made.remove(&id);
@@ -211,13 +217,9 @@ impl ConfigModel {
         }
     }
 
-    /// Removes the edits that the switch made and brings back what was there. An
-    /// edit whose value the receiver holds by now was written: it stays.
+    /// Removes the edits that the switch made and brings back what was there.
     fn take_back_switch(&mut self) {
-        for (id, (set, before)) in std::mem::take(&mut self.card.made) {
-            if self.ram_value(id) == Some(set) {
-                continue;
-            }
+        for (id, before) in std::mem::take(&mut self.card.made) {
             self.drafts.remove(&id);
             self.item_job.remove(&id);
             match before {
@@ -239,7 +241,7 @@ impl ConfigModel {
         let before = self.edited.get(&id).copied();
         self.drafts.remove(&id);
         self.accept(id, raw);
-        self.card.made.insert(id, (raw, before));
+        self.card.made.insert(id, before);
     }
 
     /// The correction messages that the receiver has.

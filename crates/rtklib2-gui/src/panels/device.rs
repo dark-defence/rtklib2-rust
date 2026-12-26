@@ -181,8 +181,9 @@ pub(crate) fn show(
                     }
                 });
         }
+        // The version is that of the whole recording, at every moment of it.
         None if recording => {
-            let none = none_text(MonVer::NAME, recording);
+            let none = format!("No {} in this recording", MonVer::NAME);
             ui.label(format!("{none}. {NO_RECORDED_VERSION_TEXT}"));
         }
         None => {

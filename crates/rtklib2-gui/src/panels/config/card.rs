@@ -4,6 +4,7 @@
 use eframe::egui;
 use rtklib2_formats::ubx::cfg::keys;
 
+use super::live::{self, Seen};
 use super::{
     BAR_INDENT, CONTROL_WIDTH, NARROW_CONTROL_WIDTH, NARROW_WIDTH, STATE_WIDTH, about, card_fill,
     column, details, error_color, heading, key_line, link, quiet, quiet_text, row, search, small,
@@ -43,7 +44,7 @@ pub(super) fn shown(model: &ConfigModel) -> Option<(&'static Entry, Vec<&'static
 pub(super) fn card(
     ui: &mut egui::Ui,
     model: &mut ConfigModel,
-    connected: bool,
+    (connected, seen): (bool, &Seen),
     entry: &Entry,
     fields: &[&Entry],
 ) {
@@ -68,7 +69,7 @@ pub(super) fn card(
                     "A base point is stored in the receiver. It stays there while the receiver works as a rover.",
                 );
             }
-            Some(mode) if mode != ROVER => base(ui, model, connected, mode, fields),
+            Some(mode) if mode != ROVER => base(ui, model, (connected, seen), mode, fields),
             _ => (),
         }
     });
@@ -156,7 +157,13 @@ fn not_written(ui: &mut egui::Ui, model: &mut ConfigModel, entry: &Entry) {
 }
 
 /// Where the base is, its fields and its corrections.
-fn base(ui: &mut egui::Ui, model: &mut ConfigModel, connected: bool, mode: u64, fields: &[&Entry]) {
+fn base(
+    ui: &mut egui::Ui,
+    model: &mut ConfigModel,
+    (connected, seen): (bool, &Seen),
+    mode: u64,
+    fields: &[&Entry],
+) {
     ui.separator();
     ui.horizontal_wrapped(|ui| {
         ui.label("Where is the base?");
@@ -180,11 +187,18 @@ fn base(ui: &mut egui::Ui, model: &mut ConfigModel, connected: bool, mode: u64, 
     if let Some(error) = model.point_error() {
         ui.colored_label(error_color(ui.visuals()), error);
     }
+    if mode == KNOWN {
+        live::far_warning(ui, model, seen);
+    }
     if mode == SURVEY {
+        live::survey_progress(ui, model, seen);
         ui.colored_label(
             warn_color(ui.visuals()),
             "After each start the receiver measures again and gets a slightly different point. For a base that stays, use Known point.",
         );
+    }
+    if !model.filtered() {
+        live::take_button(ui, model, seen, connected);
     }
     if !model.filtered() || model.only() && model.corrections_changed() {
         corrections(ui, model, connected);
@@ -246,6 +260,7 @@ fn corrections(ui: &mut egui::Ui, model: &mut ConfigModel, connected: bool) {
             ui.add(egui::Label::new(CORRECTIONS_INFO).wrap());
         });
     }
+    live::usb_off(ui, model, connected);
 }
 
 fn corrections_state(ui: &mut egui::Ui, model: &mut ConfigModel) {

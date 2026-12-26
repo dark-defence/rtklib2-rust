@@ -12,6 +12,7 @@ use eframe::egui::{self, Color32, Pos2, Rect, Shape, pos2, vec2};
 use rtklib2_core::coord::{EcefPosition, Geodetic, ecef_to_geodetic, geodetic_to_ecef};
 use rtklib2_core::ephemeris::Navigation;
 use rtklib2_core::sat::System;
+use rtklib2_core::time::Time;
 use rtklib2_formats::ubx::nav::{UtcDate, UtcTime};
 use rtklib2_formats::ubx::nav_sat::{NavSat, NavSig};
 use rtklib2_formats::ubx::{Frame, Message};
@@ -225,6 +226,76 @@ fn the_legend_of_the_solution_types_goes_while_satellites_are_drawn() {
     assert!(app.map.legend.is_some(), "a track with a legend");
     press(&mut app, WIDE, "Satellites");
     assert_eq!(app.map.legend, None);
+}
+
+// While the satellites are drawn a click is theirs: it keeps no moment of a track.
+#[test]
+fn a_click_on_a_track_keeps_no_moment_while_satellites_are_drawn() {
+    let mut app = App::offline();
+    app.view = View::Map;
+    feed(&mut app, &stored_keys(), test_now());
+    let start = Time::from_gps_week(2399, 1000.0).expect("a time");
+    let origin = TrackOrigin::RAW;
+    for i in 0..3 {
+        let point = TrackPoint::new(Some(start + f64::from(i)), receiver(), SolutionKind::Single);
+        let tracks = &mut app.entry_mut().model.tracks;
+        tracks.push(origin, point, test_now());
+    }
+    feed_records(&mut app, day_records());
+    press(&mut app, WIDE, "Satellites");
+    drawn(&mut app, WIDE);
+    let mark = app.map.marks_of(origin)[0];
+    click_at(&mut app, WIDE, mark);
+    drawn(&mut app, WIDE);
+    assert_eq!(app.cursor.at(), None);
+    app.satellites.shown = false;
+    drawn(&mut app, WIDE);
+    let mark = app.map.marks_of(origin)[0];
+    click_at(&mut app, WIDE, mark);
+    assert!(app.cursor.at().is_some(), "without satellites it does");
+}
+
+// A double click while the satellites are drawn does not go to the mark of a click of
+// before, which was made while they were not.
+#[test]
+fn a_double_click_among_satellites_forgets_the_mark_of_an_older_click() {
+    let mut app = App::offline();
+    app.view = View::Map;
+    feed(&mut app, &stored_keys(), test_now());
+    let start = Time::from_gps_week(2399, 1000.0).expect("a time");
+    // Two epochs: with one the moment is not kept.
+    for i in 0..2 {
+        let point = TrackPoint::new(Some(start + f64::from(i)), receiver(), SolutionKind::Single);
+        let tracks = &mut app.entry_mut().model.tracks;
+        tracks.push(TrackOrigin::RAW, point, test_now());
+    }
+    feed_records(&mut app, day_records());
+    drawn(&mut app, WIDE);
+    let mark = app.map.marks_of(TrackOrigin::RAW)[0];
+    click_at(&mut app, WIDE, mark);
+    assert!(app.cursor.at().is_some(), "a click on the mark");
+    press(&mut app, WIDE, "Satellites");
+    for _ in 0..60 {
+        drawn(&mut app, WIDE);
+    }
+    let beside = receiver_seen(&app) + vec2(20.0, 20.0);
+    let width = app.map.camera.expect("a camera").width_m;
+    let button = |pressed| egui::Event::PointerButton {
+        pos: beside,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    one(&mut app, WIDE, vec![egui::Event::PointerMoved(beside)]);
+    for pressed in [true, false, true, false] {
+        one(&mut app, WIDE, vec![button(pressed)]);
+    }
+    drawn(&mut app, WIDE);
+    let after = app.map.camera.expect("a camera").width_m;
+    assert!(
+        (after - width / 2.0).abs() < 1e-6 * width,
+        "{width} {after}"
+    );
 }
 
 /// One mark of a satellite as drawn.

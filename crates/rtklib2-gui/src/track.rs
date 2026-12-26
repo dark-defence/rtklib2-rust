@@ -440,10 +440,6 @@ impl Points {
 
     /// The point `index` from the first point that is kept. Every block but the newest
     /// is full.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "no view asks for a point by index")
-    )]
     pub(crate) fn get(&self, index: usize) -> Option<&TrackPoint> {
         let block = self.blocks.get(index / BLOCK_POINTS)?;
         block.points.get(index % BLOCK_POINTS)
@@ -570,6 +566,11 @@ impl Track {
             limit: LIVE_POINTS_MAX,
             newest_at: Some(at),
         }
+    }
+
+    /// The points as a layer of epochs.
+    pub(crate) fn epochs(&self) -> &Points {
+        &self.points
     }
 
     /// A handle on the points that does not keep them.

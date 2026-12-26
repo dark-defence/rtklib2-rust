@@ -27,6 +27,7 @@ pub(crate) mod signals;
 pub(crate) mod sky;
 pub(crate) mod start;
 pub(crate) mod status_bar;
+pub(crate) mod time_bar;
 
 /// A plot that the user cannot move: zoom, drag, scroll and boxed zoom are off. The
 /// plots of live values start from it.
@@ -273,11 +274,11 @@ pub(crate) fn health_text(health: Health) -> String {
     }
 }
 
-/// What a view says when it has no `what`. A recording is seen at its end, so nothing
-/// more comes from it.
+/// What a view says when it has no `what`. A recording is seen at the shown time, and
+/// the text speaks of the data up to it.
 pub(crate) fn none_text(what: &str, recording: bool) -> String {
     if recording {
-        format!("No {what} in this recording")
+        format!("No {what} in this recording up to this time")
     } else {
         format!("No {what} yet")
     }
@@ -375,7 +376,10 @@ mod tests {
     #[test]
     fn the_words_for_a_missing_thing() {
         assert_eq!(none_text("NAV-SAT", false), "No NAV-SAT yet");
-        assert_eq!(none_text("NAV-SAT", true), "No NAV-SAT in this recording");
+        assert_eq!(
+            none_text("NAV-SAT", true),
+            "No NAV-SAT in this recording up to this time"
+        );
     }
 
     #[test]

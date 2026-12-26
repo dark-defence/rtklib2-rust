@@ -4,6 +4,7 @@
 //! draws from the state and sends commands. Neither of them blocks.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use eframe::egui;
@@ -12,7 +13,8 @@ use rtklib2_formats::ubx::cfg::{KeyId, Layer};
 use crate::compare::Reference;
 #[cfg(all(test, debug_assertions))]
 use crate::config_model::ConfigModel;
-use crate::layers::{LayerAction, LayerList, place_to_copy};
+use crate::cursor::{self, Epochs, FileEpochs, TimeCursor};
+use crate::layers::{LayerAction, LayerList, Shown, Source, place_to_copy};
 #[cfg(all(test, debug_assertions))]
 use crate::live_spp::spp_outputs_request;
 use crate::map::ground::Ground;
@@ -27,17 +29,19 @@ use crate::panels::config::{self, ConfigButton};
 use crate::panels::connection::{Action, ConnectionPanel, ConnectionView};
 use crate::panels::dashboard::{self, START_REFERENCE};
 use crate::panels::left::{self, Asked, LeftPanel};
-use crate::panels::map::{GroundMap, MapView, Tracks};
-use crate::panels::plots::PlotsView;
+use crate::panels::map::{GroundMap, MapView, MarkClick, Tracks};
+use crate::panels::plots::{PlotFile, PlotsView};
 use crate::panels::receivers::{
     self, EntryAction, ReceiversPanel, copy_origin, go_to_origin, is_listed,
 };
 use crate::panels::rinex::RinexWindow;
-use crate::panels::rtklib2::SwitchChange;
+use crate::panels::rtklib2::{Feed, SwitchChange};
 use crate::panels::satellites::{SatelliteView, Sky, receiver_position};
+use crate::panels::time_bar::{self, Bar, StripSource, TimeBar};
 use crate::panels::{device, fix, messages, rtklib2, signals, sky, start, status_bar};
 use crate::receivers::Receiver;
 use crate::receivers::{FULL_TEXT, PortSystem, ReceiverId, Receivers};
+use crate::replay::{Replay, Timeline};
 use crate::session::{
     Command, Event, GUI_MESSAGE_ITEMS, MessageSet, RAW_MESSAGE_ITEMS, ReadRequest, Request,
     SessionHandle, Tag, TagIssuer,
@@ -165,6 +169,66 @@ fn drop_veil(ui: &egui::Ui, area: egui::Rect) {
     );
 }
 
+/// The solution files of the plots that have no track on the map, as layers of epochs.
+fn without_track<'a>(plotted: &[PlotFile<'a>]) -> Vec<FileEpochs<'a>> {
+    let files = plotted.iter().map(|plotted| plotted.file);
+    files
+        .filter(|file| file.track().is_none())
+        .map(crate::open::OpenFile::epochs)
+        .collect()
+}
+
+/// The layers of the moments: each track of `shown`, then the files of `based`.
+fn time_layers<'a>(shown: &'a [Shown<'a>], based: &'a [FileEpochs<'a>]) -> Vec<&'a dyn Epochs> {
+    let tracks = shown.iter().map(|one| one.track.epochs() as &dyn Epochs);
+    tracks
+        .chain(based.iter().map(|one| one as &dyn Epochs))
+        .collect()
+}
+
+/// The layers over which the time bar goes: those of all, and while a recording is
+/// selected, its epochs `own` alone.
+fn bar_layers<'a>(own: Option<&'a FileEpochs<'a>>, all: &[&'a dyn Epochs]) -> Vec<&'a dyn Epochs> {
+    match own {
+        Some(own) => vec![own],
+        None => all.to_vec(),
+    }
+}
+
+/// Whether a connected receiver has a track in `shown`.
+fn has_live(shown: &[Shown<'_>], sources: &[Source<'_>]) -> bool {
+    shown.iter().any(|one| {
+        let id = one.track.origin().receiver();
+        one.state.is_some()
+            && sources
+                .iter()
+                .any(|source| source.connected && Some(source.id) == id)
+    })
+}
+
+/// What the strip of the time bar shows: the top shown solution file, else the track of
+/// rtklib2 of the selected receiver, else its own track.
+fn strip_of<'a>(
+    plotted: &[PlotFile<'a>],
+    shown: &[Shown<'a>],
+    sources: &[Source<'_>],
+) -> Option<StripSource<'a>> {
+    if let Some(top) = plotted.first() {
+        return Some(StripSource::File {
+            number: top.file.number(),
+            name: top.file.name(),
+            series: top.file.series(),
+        });
+    }
+    let selected = shown.iter().filter(|one| one.selected);
+    let one = selected.max_by_key(|one| one.track.origin())?;
+    Some(StripSource::Track {
+        name: one.name,
+        track: one.track,
+        live: has_live(std::slice::from_ref(one), sources),
+    })
+}
+
 /// The views of the central panel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum View {
@@ -217,6 +281,13 @@ pub(crate) struct App {
     files: Files,
     /// The view Plots.
     plots: PlotsView,
+    /// The moment that the user looks at, one for the whole window.
+    cursor: TimeCursor,
+    /// The bar under the views Map and Plots, and under each view of a selected
+    /// recording.
+    bar: TimeBar,
+    /// The window that makes RINEX files was drawn in the last frame.
+    rinex_shown: bool,
     /// The user asked for the dialog of the system; `ui` opens it, which has the window.
     dialog_wish: bool,
     /// The ground map that the user chose. It stays until the program ends.
@@ -259,6 +330,9 @@ impl App {
             layers: LayerList::default(),
             files: Files::default(),
             plots: PlotsView::default(),
+            cursor: TimeCursor::default(),
+            bar: TimeBar::default(),
+            rinex_shown: false,
             dialog_wish: false,
             ground: Ground::default(),
             map: MapView::default(),
@@ -500,6 +574,10 @@ impl App {
             last: receiver.last_recording().cloned(),
             busy: self.rinex.busy(),
         };
+        let (view_before, selected_before) = (self.view, self.receivers.selected().id());
+        let barred = self.time_bar(ui, now);
+        // After the bar, which moves the cursor, and before the views are drawn.
+        self.follow_moment(ui.ctx());
         egui::Panel::left("connection")
             .frame(left::frame(ui.style()))
             .resizable(false)
@@ -566,6 +644,18 @@ impl App {
                 self.map.leave(&mut self.pictures);
                 self.satellites.counts = None;
             }
+            // The moment under the pointer of a plot holds only while the plots show.
+            if self.view != View::Plots {
+                let before = self.cursor.at();
+                self.cursor.leave();
+                if self.cursor.at() != before {
+                    ui.ctx().request_repaint();
+                }
+            }
+            // The bar of this frame is drawn already.
+            if barred && !self.holds_bar() {
+                ui.ctx().request_repaint();
+            }
             match self.view {
                 View::Start => {
                     let asking = self.files.asking();
@@ -573,7 +663,7 @@ impl App {
                     self.dialog_wish |= chosen.open;
                     start_action = chosen.connection;
                 }
-                View::Map => self.map_view(ui, now),
+                View::Map => self.map_view(ui, now, barred),
                 View::Plots => {
                     let dark = ui.visuals().dark_mode;
                     // Recordings lie on top, as on the map.
@@ -591,7 +681,9 @@ impl App {
                     let enabled = any_open || !self.files.asking();
                     let plots = &mut self.plots;
                     let wish = ui
-                        .add_enabled_ui(enabled, |ui| plots.show(ui, &plotted, any_open))
+                        .add_enabled_ui(enabled, |ui| {
+                            plots.show_with(&mut self.cursor, ui, &plotted, any_open)
+                        })
                         .inner;
                     self.dialog_wish |= wish;
                 }
@@ -627,7 +719,11 @@ impl App {
         if let Some(id) = chosen {
             self.receivers.select(id);
         }
-        self.rinex.show(ui.ctx());
+        // The bar and the moment of another view or entry come with the next frame.
+        if (view_before, selected_before) != (self.view, self.receivers.selected().id()) {
+            ui.ctx().request_repaint();
+        }
+        self.rinex_shown = self.rinex.show(ui.ctx()).is_some();
     }
 
     /// Makes the rows of the left panel, their states and the fields of the connection
@@ -678,17 +774,117 @@ impl App {
         }
     }
 
-    /// Draws the view Map: every receiver and every file.
-    fn map_view(&mut self, ui: &mut egui::Ui, now: Instant) {
+    /// Whether the view is one that holds the time bar: Map and Plots, and while a
+    /// recording is selected, every view but that of the start.
+    fn holds_bar(&self) -> bool {
+        match self.view {
+            View::Map | View::Plots => true,
+            View::Start => false,
+            _ => self.receivers.selected().timeline().is_some(),
+        }
+    }
+
+    /// Fits the moment to the layers of the bar, and draws the time bar in the views
+    /// that hold it when they give two or more moments. Returns whether it is drawn.
+    fn time_bar(&mut self, ui: &mut egui::Ui, now: Instant) -> bool {
+        let dark = ui.visuals().dark_mode;
+        let holds = self.holds_bar();
+        let own = self.receivers.selected().timeline();
+        let own = own.as_ref().map(Timeline::layer);
+        let (sources, _) = self.receivers.for_map();
+        let shown = self.layers.shown_all(&sources, &self.files, dark);
+        let plotted = self.layers.plot_files(&self.files, dark);
+        let based = without_track(&plotted);
+        let all = time_layers(&shown, &based);
+        let layers = bar_layers(own.as_ref(), &all);
+        // A plot shows every file also while a recording is selected, so a moment of
+        // any of them stays there.
+        if self.view == View::Plots && own.is_some() {
+            let any: Vec<_> = all.iter().chain(&layers).copied().collect();
+            self.cursor.settle(&any);
+        } else {
+            self.cursor.settle(&layers);
+        }
+        let scale = time_bar::range(&layers);
+        // One moment leaves nothing to choose, and there is no bar to go back with.
+        if scale.is_none() {
+            self.cursor.forget();
+        }
+        // Nothing runs that is not seen.
+        if !holds {
+            self.cursor.pause();
+            return false;
+        }
+        let Some(scale) = scale else {
+            return false;
+        };
+        let bar = Bar {
+            layers: &layers,
+            scale,
+            // The strip of a recording is that of its own track, not of a file.
+            strip: match own {
+                Some(_) => strip_of(&[], &shown, &sources),
+                None => strip_of(&plotted, &shown, &sources),
+            },
+            // A recording ends at its last epoch and has no newer data to go to.
+            live: own.is_none() && has_live(&shown, &sources),
+            keys: !self.rinex_shown,
+            now,
+        };
+        self.bar.show(ui, &mut self.cursor, &bar);
+        true
+    }
+
+    /// Asks the selected recording for the moment of the cursor, when the view shows
+    /// its data at a moment: a view of the receiver, or the satellites of the map.
+    fn follow_moment(&mut self, ctx: &egui::Context) {
+        let wanted = match self.view {
+            View::Start | View::Plots => false,
+            View::Map => self.satellites.shown,
+            _ => true,
+        };
+        if wanted {
+            let (at, ctx) = (self.cursor.at(), ctx.clone());
+            let wake = Arc::new(move || ctx.request_repaint());
+            self.receivers.selected_mut().show_moment(at, wake);
+        }
+    }
+
+    /// Draws the view Map: every receiver and every file. `barred`: the time bar is
+    /// drawn in this frame.
+    fn map_view(&mut self, ui: &mut egui::Ui, now: Instant, barred: bool) {
         let dark = self.ground.dark(ui.visuals().dark_mode);
-        // The satellites of a recording are seen at its end.
+        // The satellites of a recording are seen at the moment of the bar, else at its
+        // end.
         let (_, seen_at) = self.receivers.selected().times(now);
         let recording = self.receivers.selected().recording().is_some();
+        let own = self.receivers.selected().timeline();
+        let own = own.as_ref().map(Timeline::layer);
         let (sources, selected) = self.receivers.for_map();
         let shown = self.layers.shown_all(&sources, &self.files, dark);
         let kml = self.layers.kml_shown(&self.files);
         let all = self.layers.all_boxes(&sources);
+        // A box of the left panel may have changed since the bar was drawn.
+        let plotted = self.layers.plot_files(&self.files, dark);
+        let based = without_track(&plotted);
+        let layers = time_layers(&shown, &based);
+        let of_bar = bar_layers(own.as_ref(), &layers);
+        self.cursor.settle(&of_bar);
+        let scale = time_bar::range(&of_bar);
+        if scale.is_some() != barred {
+            ui.ctx().request_repaint();
+        }
+        let moment = self.cursor.at();
+        let moment = moment.and_then(|at| cursor::moment(&layers, at));
+        let shows = moment.as_ref().filter(|_| has_live(&shown, &sources));
+        let shows = shows.map(|moment| {
+            let days = scale.as_ref().is_some_and(time_bar::days);
+            let time = time_bar::short_text(moment.time, days);
+            format!("Shows {time}, not live")
+        });
         let tracks = Tracks {
+            moment: moment.as_ref().map(|moment| moment.epochs.as_slice()),
+            shows: shows.as_deref(),
             shown: &shown,
             kml: &kml,
             known: sources.iter().any(|one| !one.tracks.tracks().is_empty()),
@@ -709,7 +905,16 @@ impl App {
             now: seen_at,
             recording,
         };
-        if let Some((position, on)) = self.map.show(ui, tracks, map, Some(sky)) {
+        let asked = self.map.show(ui, tracks, map, Some(sky));
+        let changed = match self.map.click.take() {
+            Some(MarkClick::One(mark)) => self.cursor.click(mark),
+            Some(MarkClick::Double) => self.cursor.take_back(),
+            None => false,
+        };
+        if changed {
+            ui.ctx().request_repaint();
+        }
+        if let Some((position, on)) = asked {
             for id in self.layers.set_all(position, on) {
                 self.receivers.start_calculation(id);
             }
@@ -730,6 +935,7 @@ impl App {
         let receiver = self.receivers.selected_mut();
         let (view_time, now) = receiver.times(now);
         let recording = receiver.recording().is_some();
+        let has_epochs = receiver.replay().is_some_and(Replay::has_epochs);
         let switch = &receiver.spp_switch;
         let model = &mut receiver.model;
         let ended = model.has_ended();
@@ -761,7 +967,10 @@ impl App {
             }
             View::Configuration => {
                 let connected = model.connected;
-                let button = config::show_for(ui, &mut model.config, connected, name.as_deref());
+                let seen = config::Seen { live, now };
+                let name = name.as_deref();
+                let button = config::show_for(ui, &mut model.config, connected, name, &seen);
+                model.note_configuration_drawn();
                 return (button, None);
             }
             View::Messages => {
@@ -774,7 +983,12 @@ impl App {
                     &model.spp,
                     &model.history,
                     switch,
-                    (!recording).then_some(model.connected),
+                    match recording {
+                        true => Feed::Recording { has_epochs },
+                        false => Feed::Port {
+                            connected: model.connected,
+                        },
+                    },
                     view_time,
                     now,
                 );
@@ -873,7 +1087,13 @@ mod recording_tests;
 mod guide_images;
 
 #[cfg(all(test, debug_assertions))]
+mod replay_tests;
+
+#[cfg(all(test, debug_assertions))]
 mod satellite_tests;
+
+#[cfg(all(test, debug_assertions))]
+mod time_tests;
 
 #[cfg(test)]
 mod tests {

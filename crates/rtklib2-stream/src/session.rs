@@ -195,7 +195,9 @@ pub struct SessionStats {
 }
 
 /// The live SPP session of a u-blox receiver. See the module documentation.
-#[derive(Debug)]
+///
+/// A clone is independent: what one of the two takes does not reach the other.
+#[derive(Clone, Debug)]
 pub struct UbxSppSession {
     reader: FrameReader,
     decoder: UbxDecoder,
@@ -1430,5 +1432,34 @@ mod tests {
         assert_eq!(epoch_results(&events), expected);
         assert_eq!(events.len(), 2);
         assert!(epoch_results(&events).iter().all(Result::is_err));
+    }
+
+    // Two sessions that go on from one state with the same frames give the same
+    // events, and what one of them takes does not reach the other.
+    #[test]
+    fn a_clone_goes_on_as_the_session_and_apart_from_it() {
+        let bytes = std::fs::read(testdata("../raw/ubx_20080526.ubx")).unwrap();
+        let mut reader = FrameReader::new();
+        reader.push(&bytes);
+        let frames: Vec<Frame> = std::iter::from_fn(|| reader.next_frame()).collect();
+        let (first, rest) = frames.split_at(frames.len() / 2);
+        let mut session = UbxSppSession::new(SppOptions::default());
+        let mut events = Vec::new();
+        for frame in first {
+            session.push_frame(frame, &mut events);
+        }
+        let mut copy = session.clone();
+        let stats = session.stats();
+        let (mut of_session, mut of_copy) = (Vec::new(), Vec::new());
+        for frame in rest {
+            copy.push_frame(frame, &mut of_copy);
+        }
+        assert_eq!(session.stats(), stats, "the copy reached the session");
+        for frame in rest {
+            session.push_frame(frame, &mut of_session);
+        }
+        assert!(of_session.len() > 100, "{}", of_session.len());
+        assert_eq!(of_session, of_copy);
+        assert_eq!(session.stats(), copy.stats());
     }
 }

@@ -1,9 +1,10 @@
 //! A recording as an entry of the list of receivers. The file is read once, as a whole,
 //! into the data that a connection fills: the model takes the same events. The times are
 //! those of the messages, moved so that the first one stands at an instant that the
-//! caller gives; the views show the end of the recording. A log whose time jumps is read
-//! as stretches of time, and the one with the most epochs is shown. The file is only
-//! read, and nothing goes to a receiver. It has no drawing code.
+//! caller gives; the views show the moment of the time bar, and the end of the recording
+//! while none is picked. A log whose time jumps is read as stretches of time, and the
+//! one with the most epochs is shown. The file is only read, and nothing goes to a
+//! receiver. It has no drawing code.
 
 use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
@@ -20,6 +21,7 @@ use crate::model::Model;
 use crate::open::OpenFile;
 use crate::receivers::ReceiverId;
 use crate::recording_clock::{RecordingClock, Step};
+use crate::replay::{self, Replay, State as Kept, Wake};
 use crate::session::{Event, StreamStats};
 use crate::solution_file::{self, Failure};
 use crate::track::{TrackOrigin, TrackStore};
@@ -28,7 +30,7 @@ use crate::track::{TrackOrigin, TrackStore};
 pub(crate) mod tests;
 
 /// The bytes that are read at a time.
-const BLOCK_BYTES: usize = 64 * 1024;
+pub(crate) const BLOCK_BYTES: usize = 64 * 1024;
 
 /// The status of an entry of a recording.
 pub(crate) const NOTHING_SENT_TEXT: &str = "Nothing is sent to a receiver";
@@ -69,6 +71,8 @@ pub(crate) struct Pass {
     pub(crate) facts: Facts,
     /// The tracks as the plots take them, with no name of the entry.
     pub(crate) plots: Vec<Plot>,
+    /// What shows the recording at a moment.
+    pub(crate) replay: Replay,
 }
 
 /// The first number of the files that stand for tracks in the plots: no open file ever
@@ -141,11 +145,11 @@ pub(crate) fn follow_plots(plots: &mut Vec<Plot>, tracks: &TrackStore, id: Recei
 }
 
 /// The data of one stretch of time, as far as it is read.
-struct Stretch {
-    model: Box<Model>,
-    clock: RecordingClock,
+pub(crate) struct Stretch {
+    pub(crate) model: Box<Model>,
+    pub(crate) clock: RecordingClock,
     /// The instant of the newest message.
-    end_at: Instant,
+    pub(crate) end_at: Instant,
 }
 
 impl Stretch {
@@ -160,8 +164,18 @@ impl Stretch {
         }
     }
 
+    /// The data that the views read and the time of the clock, without the samples,
+    /// the tracks and the lists of epochs.
+    pub(crate) fn brief(&self) -> Stretch {
+        Stretch {
+            model: Box::new(self.model.seen()),
+            clock: self.clock.brief(),
+            end_at: self.end_at,
+        }
+    }
+
     /// Takes one message and what rtklib2 says after it, at the time of the clock.
-    fn take(&mut self, decoded: Decoded, intake: &mut Intake, base: Instant) {
+    pub(crate) fn take(&mut self, decoded: Decoded, intake: &mut Intake, base: Instant) {
         self.end_at = self.clock.at(base);
         self.model.apply(Event::Message(decoded, self.end_at));
         if let Some(update) = intake.take_spp_update(self.end_at) {
@@ -178,12 +192,43 @@ impl Stretch {
     }
 }
 
+/// A stretch as the pass reads it, with its states for the moments.
+struct Reading {
+    stretch: Stretch,
+    states: Vec<Kept>,
+    /// The place of the last kept state.
+    kept_at: u64,
+}
+
+impl Reading {
+    /// The stretch that begins here: its first state goes on from `intake`, with
+    /// `held` as its first frame.
+    fn new(stretch: Stretch, intake: Intake, held: Option<Frame>) -> Reading {
+        let kept_at = intake.place();
+        let mut first = Kept::kept(&stretch, &intake);
+        first.held = held;
+        Reading {
+            stretch,
+            states: vec![first],
+            kept_at,
+        }
+    }
+
+    /// Keeps a state when `spacing` bytes came since the last one.
+    fn keep(&mut self, intake: &Intake, spacing: u64) {
+        if intake.place() - self.kept_at >= spacing {
+            self.kept_at = intake.place();
+            self.states.push(Kept::kept(&self.stretch, intake));
+        }
+    }
+}
+
 /// Keeps `next` when it has more epochs than the best one so far: of equal ones the
 /// earlier stays.
-fn keep_longer(best: &mut Option<Stretch>, next: Stretch) {
+fn keep_longer(best: &mut Option<Reading>, next: Reading) {
     if best
         .as_ref()
-        .is_none_or(|best| next.epochs() > best.epochs())
+        .is_none_or(|best| next.stretch.epochs() > best.stretch.epochs())
     {
         *best = Some(next);
     }
@@ -216,13 +261,27 @@ pub(crate) fn read(
     base: Instant,
     progress: &Progress,
 ) -> Result<Pass, Unread> {
+    read_spaced(path, id, base, progress, replay::spacing)
+}
+
+/// [`read`] with `spacing`, which gives the bytes between two kept states of a file.
+pub(crate) fn read_spaced(
+    path: &Path,
+    id: ReceiverId,
+    base: Instant,
+    progress: &Progress,
+    spacing: fn(u64) -> u64,
+) -> Result<Pass, Unread> {
     let file = solution_file::regular_file(path, progress).map_err(unread)?;
+    let changed = file.metadata().ok().and_then(|data| data.modified().ok());
+    let spacing = spacing(progress.total());
     // The length at the start: a file that grows is read as it was.
     let mut input = file.take(progress.total());
     let run = first_run();
     let mut intake = Intake::new();
     intake.start_spp(run);
-    let mut current = Stretch::new(id, run, base);
+    let first = Stretch::new(id, run, base);
+    let mut current = Reading::new(first, intake.cut(), None);
     let mut best = None;
     let (mut all_epochs, mut jumped) = (0, false);
     let mut block = vec![0u8; BLOCK_BYTES];
@@ -240,26 +299,33 @@ pub(crate) fn read(
         intake.push(&block[..read]);
         while let Some((frame, decoded)) = intake.next() {
             let tick = RecordingClock::tick(&frame, &decoded);
-            if current.clock.on(tick) == Step::NewStretch {
-                all_epochs += current.epochs();
+            if current.stretch.clock.on(tick) == Step::NewStretch {
+                all_epochs += current.stretch.epochs();
                 jumped = true;
                 keep_longer(&mut best, current);
-                current = Stretch::new(id, run, base);
+                let next = Stretch::new(id, run, base);
+                let mut here = intake.cut();
+                here.start_spp(run);
+                current = Reading::new(next, here, Some(frame.clone()));
                 restart(&mut intake, run, &frame);
                 // A new clock takes any tick as part of its stretch.
-                current.clock.on(tick);
+                current.stretch.clock.on(tick);
             }
-            current.take(decoded, &mut intake, base);
+            current.stretch.take(decoded, &mut intake, base);
+            current.keep(&intake, spacing);
         }
     }
-    all_epochs += current.epochs();
+    all_epochs += current.stretch.epochs();
     keep_longer(&mut best, current);
     let best = best.expect("the last stretch was kept or a longer one");
-    let (Some(start), Some(end)) = (best.clock.start(), best.clock.time()) else {
+    let Reading {
+        stretch, states, ..
+    } = best;
+    let (Some(start), Some(end)) = (stretch.clock.start(), stretch.clock.time()) else {
         return Err(Unread::NoTime);
     };
-    let left_out = jumped.then(|| all_epochs - best.epochs());
-    let mut model = best.model;
+    let left_out = jumped.then(|| all_epochs - stretch.epochs());
+    let mut model = stretch.model;
     let (bytes_read, reader) = intake.counters();
     model.apply(Event::Stats(StreamStats {
         bytes_read,
@@ -267,7 +333,7 @@ pub(crate) fn read(
         dropped_events: 0,
         recorded_bytes: 0,
     }));
-    model.mark_ended(best.end_at);
+    model.mark_ended(stretch.end_at);
     // After the last message: an old answer in the log writes a status.
     NOTHING_SENT_TEXT.clone_into(&mut model.status);
     let lengths = [TrackOrigin::Raw(id), TrackOrigin::Processed(id)].map(|origin| {
@@ -283,10 +349,19 @@ pub(crate) fn read(
     };
     let mut plots = Vec::new();
     follow_plots(&mut plots, &model.tracks, id, "");
+    let source = replay::Source {
+        path: path.to_owned(),
+        len: bytes_read,
+        changed,
+        base,
+        start,
+    };
+    let replay = Replay::new(source, states, stretch.clock.epochs(), &model);
     Ok(Pass {
         model,
         facts,
         plots,
+        replay,
     })
 }
 
@@ -305,6 +380,8 @@ pub(crate) struct Recording {
     /// The instant that stands for the first time of the messages.
     base: Instant,
     pub(crate) state: State,
+    /// The moments of a recording that was read.
+    pub(crate) replay: Option<Box<Replay>>,
 }
 
 /// Where the reading of a recording stands.
@@ -322,6 +399,7 @@ impl Recording {
             path,
             base,
             state: State::Waiting,
+            replay: None,
         }
     }
 
@@ -331,6 +409,13 @@ impl Recording {
 
     pub(crate) fn is_reading(&self) -> bool {
         matches!(self.state, State::Reading(_))
+    }
+
+    /// Wishes the views of `model` to show the recording at `to`; `None`: its end.
+    pub(crate) fn wish(&mut self, to: Option<Time>, model: &mut Model, wake: Wake) {
+        if let Some(replay) = &mut self.replay {
+            replay.wish(to, model, wake);
+        }
     }
 
     /// The facts of a recording that was read.
@@ -369,7 +454,10 @@ impl Recording {
         };
         let (state, data) = match job.poll() {
             Polled::Running => return None,
-            Polled::Done(Ok(pass)) => (State::Ready(pass.facts), Some((pass.model, pass.plots))),
+            Polled::Done(Ok(pass)) => {
+                self.replay = Some(Box::new(pass.replay));
+                (State::Ready(pass.facts), Some((pass.model, pass.plots)))
+            }
             Polled::Done(Err(unread)) => (State::Failed(unread), None),
             Polled::Failed => (State::Failed(Unread::Text(FAILED_TEXT.to_owned())), None),
         };

@@ -1395,3 +1395,14 @@ fn poll_ignores_other_frames_and_a_second_answer() {
         Some(mode_answer(Layer::Ram, 0, 1))
     );
 }
+
+// 6.9.11 of UBX-22008968 R01: CFG-MSGOUT-UBX_NAV_SVIN_USB is 0x2091008b, U1.
+#[test]
+fn the_survey_output_key_is_as_in_the_document() {
+    let key = keys::MSGOUT_UBX_NAV_SVIN_USB;
+    assert_eq!(key.name, "CFG-MSGOUT-UBX_NAV_SVIN_USB");
+    assert_eq!(key.id, KeyId::new(0x2091_008b));
+    assert_eq!(key.kind, ValueKind::U1);
+    assert_eq!((key.scale, key.unit), (None, None));
+    assert!(keys::info(key.id).is_none());
+}

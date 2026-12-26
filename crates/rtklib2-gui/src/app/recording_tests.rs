@@ -146,7 +146,10 @@ fn the_views_of_a_recording_say_their_own_words() {
     );
     app.view = View::Messages;
     let messages = all(&mut app);
-    has(&messages, &["Recording: the values are those at its end"]);
+    has(
+        &messages,
+        &["Recording: the values are those at the shown time"],
+    );
     assert!(!messages.contains("Disconnected"), "{messages}");
     app.view = View::Rtklib2;
     let rtklib2 = all(&mut app);
@@ -240,7 +243,7 @@ fn the_empty_views_of_a_recording_name_the_recording() {
     has(&all(&mut connection), &["No data yet"]);
     recording.view = View::Dashboard;
     connection.view = View::Dashboard;
-    has(&all(&mut recording), &["s before the end"]);
+    has(&all(&mut recording), &["s before the shown time"]);
     has(&all(&mut connection), &["s before now"]);
 }
 
@@ -493,4 +496,15 @@ fn the_button_of_the_last_recording_opens_it() {
     let at = place_of(&mut app, "Open");
     click(&mut app, at);
     assert!(app.entry().recording().is_some());
+}
+
+// A recording is a layer of the time bar, but it is not live.
+#[test]
+fn a_recording_has_a_time_bar_without_live() {
+    let (mut app, _file) = opened("bar", &mixed_dated());
+    app.view = View::Map;
+    let text = all(&mut app);
+    assert!(app.bar.slider.is_some(), "{text}");
+    assert!(text.contains(" GPST\n"), "{text}");
+    assert!(!text.contains("\nLive\n"), "{text}");
 }

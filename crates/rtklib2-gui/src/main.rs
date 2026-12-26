@@ -29,6 +29,7 @@ mod receivers;
 mod recorder;
 mod recording;
 mod recording_clock;
+mod replay;
 mod rinex;
 mod satellites;
 mod series;

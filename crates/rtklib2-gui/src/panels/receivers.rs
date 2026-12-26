@@ -14,6 +14,7 @@ use crate::panels::satellites::{self, SatelliteView};
 use crate::position::PositionState;
 use crate::receivers::{RECEIVERS_MAX, Receiver, ReceiverId, Receivers};
 use crate::recording::{Facts, NO_TIME_TEXT, State, Unread};
+use crate::replay::Replay;
 use crate::rinex;
 use crate::solution_file::grouped;
 use crate::track::TrackOrigin;
@@ -37,6 +38,10 @@ const DOWN_TEXT: &str = "Move down";
 const REMOVE_TEXT: &str = "Remove";
 /// The item and the button that take a recording out of the list.
 const CLOSE_TEXT: &str = "Close";
+
+/// Said of a recording whose file is not the one that was read.
+pub(crate) const CHANGED_TEXT: &str =
+    "The file was changed, removed or cannot be read. Open it again.";
 
 /// The word of an entry of a recording, and the heading of its block.
 const RECORDING_WORD: &str = "Recording";
@@ -461,8 +466,9 @@ pub(crate) fn view_line(
 /// time of what is shown.
 fn view_words(one: &Receiver, now: Instant) -> String {
     if let Some(recording) = one.recording() {
+        let shown = one.replay().and_then(Replay::shown).map(|(time, _)| time);
         let end = recording.facts().map(|facts| {
-            let (_, clock) = date_and_clock(facts.end, 1);
+            let (_, clock) = date_and_clock(shown.unwrap_or(facts.end), 1);
             format!(", {clock} GPST")
         });
         let word = RECORDING_WORD.to_lowercase();
@@ -550,6 +556,10 @@ pub(crate) fn recording_block(
         }
         State::Failed(unread) => *unread == Unread::NoTime,
     };
+    if one.replay().is_some_and(Replay::changed) {
+        let text = egui::RichText::new(CHANGED_TEXT).color(ui.visuals().warn_fg_color);
+        ui.add(egui::Label::new(text).wrap());
+    }
     let mut asked = None;
     ui.horizontal_wrapped(|ui| {
         if rinex && make_rinex_button(ui, busy) {

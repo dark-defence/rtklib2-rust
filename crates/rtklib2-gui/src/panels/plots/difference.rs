@@ -2,6 +2,7 @@
 //! moments that both have. The difference is taken in a thread; its result keeps the
 //! names of its two files, so that its texts stay right until the next result is there.
 
+use crate::panels::time_bar::full_text;
 use crate::panels::{keep_together, number_text};
 use std::sync::Arc;
 
@@ -319,7 +320,7 @@ fn without_pairs(ui: &mut egui::Ui, outcome: &Outcome) {
     };
     ui.label(NO_MOMENT_TEXT);
     for (name, [first, last]) in outcome.names.iter().zip(result.spans) {
-        let (first, last) = (pointer::moment_text(first), pointer::moment_text(last));
+        let (first, last) = (full_text(first), full_text(last));
         ui.label(format!("{name}: {first} to {last}"));
     }
 }
