@@ -88,3 +88,6 @@ impl GgaTimer {
         Some(fix)
     }
 }
+
+#[cfg(test)]
+mod tests;
