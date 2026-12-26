@@ -2213,3 +2213,61 @@ fn the_card_of_the_comparison_goes_while_satellites_are_drawn() {
     assert!(app.satellites.counts.is_some(), "K11 drawn");
     assert!(app.map.card.is_none(), "K11");
 }
+
+// Satellites that are drawn leave no ground to click: a pick that waits ends, and the
+// window offers none, from the view Plots too.
+#[test]
+fn a_pick_ends_when_the_satellites_are_drawn() {
+    let mut app = bench(true);
+    drawn(&mut app, WIDE);
+    app.known.open();
+    app.known.start_pick();
+    let pick = "Click the map to set the known point. Esc stops.";
+    assert!(words(&drawn(&mut app, WIDE)).contains(pick));
+    press(&mut app, WIDE, "Satellites");
+    let shapes = drawn(&mut app, WIDE);
+    assert!(!app.known.picking(), "the pick ends");
+    assert!(!words(&shapes).contains(pick));
+    let middle = app.map.rect().expect("drawn").center();
+    click_at(&mut app, WIDE, middle);
+    assert!(app.known.point().is_none(), "a click gives no point");
+    app.view = View::Plots;
+    drawn(&mut app, WIDE);
+    press(&mut app, WIDE, "Pick on the map");
+    drawn(&mut app, WIDE);
+    assert!(
+        !app.known.picking() && app.view == View::Plots,
+        "the button is off"
+    );
+}
+
+// The satellites are drawn over the globe from far away: the ring of the known point
+// goes with the marks of the tracks.
+#[test]
+fn the_known_point_has_no_ring_while_the_satellites_are_drawn() {
+    // The circles of the size of the ring, without and with satellites.
+    let rings = |with_point: bool| {
+        let mut app = bench(true);
+        if with_point {
+            let place = ecef_to_geodetic(&EcefPosition::from_raw(receiver()));
+            let lat = place.latitude_rad().to_degrees().to_string();
+            let lon = place.longitude_rad().to_degrees().to_string();
+            app.known.open();
+            app.known.fill([&lat, &lon, ""]);
+            app.known.use_fields_of_window();
+        }
+        let count = |shapes: &[Shape]| {
+            let mut all = Vec::new();
+            flat(shapes, &mut all);
+            let ring = |one: &&&Shape| matches!(one, Shape::Circle(c) if c.radius == 9.0 && c.fill == Color32::TRANSPARENT);
+            all.iter().filter(ring).count()
+        };
+        let before = count(&drawn(&mut app, WIDE));
+        press(&mut app, WIDE, "Satellites");
+        [before, count(&drawn(&mut app, WIDE))]
+    };
+    let ([before, after], [with_before, with_after]) = (rings(false), rings(true));
+    // The ring and its rim.
+    assert_eq!(with_before, before + 2, "a ring on the map");
+    assert_eq!(with_after, after, "no ring with the satellites");
+}

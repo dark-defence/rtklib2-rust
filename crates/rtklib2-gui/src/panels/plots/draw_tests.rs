@@ -15,6 +15,7 @@ use super::*;
 use crate::layers::LayerList;
 use crate::open::tests::{made, opened, settle, stored};
 use crate::open::{Files, Row};
+use crate::series::origin::TypedPlace;
 
 /// The size of the made-up window in points.
 const SCREEN: egui::Vec2 = egui::vec2(1280.0, 800.0);
@@ -578,7 +579,6 @@ fn about(
     size: egui::Vec2,
 ) -> (PlotsView, Frame) {
     let mut view = PlotsView::default();
-    // The typed place starts at the mean of the reference file of the work before.
     settled(ctx, &mut view, files, true, size);
     view.position.relative = relative;
     let last = settled(ctx, &mut view, files, true, size);
@@ -592,7 +592,7 @@ const EVERY_ORIGIN: [Relative; 7] = [
     Relative::LastPoint,
     Relative::Line,
     Relative::BaseStation,
-    Relative::Typed,
+    Relative::Known,
 ];
 
 const FIVE: [&str; 5] = [
@@ -621,12 +621,12 @@ fn each_origin_draws_in_both_themes_and_both_windows() {
                         assert!(last.text.contains(text), "{relative:?} {text}");
                     }
                     let needs =
-                        count > 1 && !matches!(relative, Relative::EachMean | Relative::Typed);
+                        count > 1 && !matches!(relative, Relative::EachMean | Relative::Known);
                     assert_eq!(last.text.contains("Reference file"), needs, "{relative:?}");
-                    let typed = relative == Relative::Typed;
-                    assert_eq!(last.text.contains("Latitude (deg)"), typed);
+                    let known = relative == Relative::Known;
+                    assert_eq!(last.text.contains("Known point..."), known);
                     let frames = "The program does not change reference frames.";
-                    assert_eq!(last.text.contains(frames), typed);
+                    assert_eq!(last.text.contains(frames), known);
                 }
             }
         }
@@ -660,33 +660,31 @@ fn the_table_and_the_key_stand_beside_the_plots() {
 }
 
 #[test]
-fn a_wrong_field_of_the_typed_place_says_why() {
+fn without_a_known_point_the_view_offers_the_button_of_its_window() {
     let files = opened(&["rtk_gps_ar_cont"]);
     let all = plotted(&files);
     let ctx = egui::Context::default();
-    let (mut view, last) = about(&ctx, Relative::Typed, &all, SCREEN);
-    assert!(!last.text.contains("a number from"), "{}", last.text);
-    view.position.edited = true;
-    for wrong in ["200", ""] {
-        view.position.text[1] = wrong.to_owned();
-        let last = settled(&ctx, &mut view, &all, true, SCREEN);
-        let reason = "Longitude (deg): a number from -180 to 180.";
-        assert!(last.text.contains(reason), "{wrong:?}: {}", last.text);
-    }
-    // A reference file with no place leaves the fields empty.
-    let files = opened(&["pos_form_enu_nobase"]);
-    let (view, last) = about(
-        &egui::Context::default(),
-        Relative::Typed,
-        &plotted(&files),
-        SCREEN,
-    );
-    assert!(view.position.text.iter().all(String::is_empty));
+    let (mut view, last) = about(&ctx, Relative::Known, &all, SCREEN);
     assert!(
-        last.text.contains("its place is not known"),
+        last.text.contains("There is no known point."),
         "{}",
         last.text
     );
+    assert!(!view.take_wants_point());
+    let mut found = Vec::new();
+    last.shapes.iter().for_each(|c| texts(&c.shape, &mut found));
+    let button = found.iter().find(|(text, _)| text == "Known point...");
+    let pos = button.expect("the button").1.center();
+    let click = |pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    let events = vec![egui::Event::PointerMoved(pos), click(true), click(false)];
+    frame(&ctx, &mut view, &all, true, SCREEN, events);
+    assert!(view.take_wants_point());
+    assert!(!view.take_wants_point(), "once");
 }
 
 /// The colours of the filled shapes.
@@ -843,49 +841,6 @@ fn plotted_all(files: &Files) -> Vec<PlotFile<'_>> {
 }
 
 #[test]
-fn a_typed_place_from_heights_above_the_geoid_asks_for_the_height() {
-    let files = opened(&["pos_form_geoid", "pos_form_llh"]);
-    let all = plotted(&files);
-    let ctx = egui::Context::default();
-    let mut view = PlotsView::default();
-    view.position.relative = Relative::Typed;
-    settled(&ctx, &mut view, &all, true, SCREEN);
-    let last = settled(&ctx, &mut view, &all, true, SCREEN);
-    assert_eq!(view.position.text[2], "");
-    let asks = "Height, ellipsoid (m): a number from -10000 to 100000.";
-    for text in [asks, "Type a latitude, a longitude and a height."] {
-        assert!(last.text.contains(text), "{text}: {}", last.text);
-    }
-}
-
-// In a narrow window each field of the typed point stands beside its name.
-#[test]
-fn the_fields_of_the_typed_point_stand_beside_their_names() {
-    let size = egui::vec2(800.0, 500.0);
-    let files = opened(&["pos_form_llh"]);
-    let all = plotted(&files);
-    let ctx = egui::Context::default();
-    let mut view = PlotsView::default();
-    view.position.relative = Relative::Typed;
-    settled(&ctx, &mut view, &all, true, size);
-    let last = settled(&ctx, &mut view, &all, true, size);
-    let mut found = Vec::new();
-    last.shapes.iter().for_each(|c| texts(&c.shape, &mut found));
-    let at = |wanted: &str| {
-        let text = found.iter().find(|(text, _)| text == wanted);
-        text.unwrap_or_else(|| panic!("no {wanted}: {}", last.text))
-            .1
-    };
-    let names = ["Latitude (deg)", "Longitude (deg)", "Height, ellipsoid (m)"];
-    for (name, value) in names.iter().zip(&view.position.text) {
-        let (name, value) = (at(name), at(value));
-        let apart = name.center().y - value.center().y;
-        assert!(apart.abs() < 4.0, "{name} {value}");
-        assert!(value.left() > name.right() && value.right() <= size.x);
-    }
-}
-
-#[test]
 fn a_double_click_on_the_ground_plot_shows_all_points() {
     // 235 points: the rank of 99.5 % is 234 of them (233.8 rounded up), so one point
     // is past the edge of the plot.
@@ -952,18 +907,25 @@ fn the_list_says_why_the_base_station_is_off() {
 }
 
 #[test]
-fn a_typed_place_is_in_no_debug_text() {
+fn a_known_point_is_in_no_debug_text() {
     let files = opened(&["rtk_gps_ar_cont"]);
     let all = plotted(&files);
     let ctx = egui::Context::default();
-    let (mut view, _) = about(&ctx, Relative::Typed, &all, SCREEN);
-    view.position.edited = true;
-    view.position.text = ["12.3456789", "98.7654321", "4321.5"].map(str::to_owned);
+    let (mut view, _) = about(&ctx, Relative::Known, &all, SCREEN);
+    let place = TypedPlace {
+        latitude_deg: 12.345_678_9,
+        longitude_deg: 98.765_432_1,
+        height_m: Some(4321.5),
+    };
+    view.set_known(Some(place));
+    // The fields of the window show what the debug text leaves out.
+    let held = crate::known_point::texts(&place).join(" ");
     let last = settled(&ctx, &mut view, &all, true, SCREEN);
-    assert!(last.text.contains("Relative to the typed point."));
+    assert!(last.text.contains("Relative to the known point."));
     let debug = format!("{view:?}");
-    assert!(debug.contains("Typed"), "{debug}");
+    assert!(debug.contains("Known"), "{debug}");
     for number in ["12.3456", "98.7654", "4321"] {
+        assert!(held.contains(number), "{held}");
         assert!(!debug.contains(number), "{debug}");
     }
 }
@@ -1125,3 +1087,69 @@ mod recording;
 mod rows;
 mod values_axis;
 mod view;
+
+/// The made-up point of the checks, `north` thousandths of a degree north of it.
+fn near(north: f64) -> TypedPlace {
+    TypedPlace {
+        latitude_deg: -35.315_525_8 + north / 1000.0,
+        longitude_deg: 149.010_055_5,
+        height_m: Some(799.84),
+    }
+}
+
+/// A view about the point [`near`] 0, computed.
+fn about_near(ctx: &egui::Context, files: &[PlotFile<'_>]) -> (PlotsView, Frame) {
+    let (mut view, _) = about(ctx, Relative::Known, files, SCREEN);
+    view.set_known(Some(near(0.0)));
+    let last = settled(ctx, &mut view, files, true, SCREEN);
+    (view, last)
+}
+
+/// Half of the width of the ground plot (m).
+fn half(view: &PlotsView) -> f64 {
+    view.scatter.as_ref().expect("a ground plot").0.half
+}
+
+// The ground plot is of the result on screen: while the numbers about another point are
+// computed there is none, not the marks about the old one.
+#[test]
+fn the_ground_plot_of_an_old_point_goes_with_its_numbers() {
+    let files = opened(&["spp_multi_str1"]);
+    let all = plotted(&files);
+    let ctx = egui::Context::default();
+    let (mut view, last) = about_near(&ctx, &all);
+    assert!(last.text.contains("Ground, grid"), "{}", last.text);
+    assert!(half(&view) < 10.0, "{}", half(&view));
+    view.set_known(Some(near(1.0)));
+    let first = frame(&ctx, &mut view, &all, true, SCREEN, Vec::new());
+    assert!(view.position.computing() && view.scatter.is_none());
+    assert!(!first.text.contains("Ground, grid"), "{}", first.text);
+    assert!(!first.text.contains("outside"), "{}", first.text);
+    settled(&ctx, &mut view, &all, true, SCREEN);
+    assert!(half(&view) > 100.0, "{}", half(&view));
+    view.set_known(None);
+    let gone = frame(&ctx, &mut view, &all, true, SCREEN, Vec::new());
+    assert!(!gone.text.contains("Ground, grid"), "{}", gone.text);
+}
+
+// Work that failed leaves no ground plot of the old point, and its text goes with the
+// next point.
+#[test]
+fn failed_work_leaves_no_ground_plot_and_its_text_goes_with_the_next_point() {
+    let files = opened(&["spp_multi_str1"]);
+    let all = plotted(&files);
+    let ctx = egui::Context::default();
+    let (mut view, _) = about_near(&ctx, &all);
+    let failed = "The numbers were not computed: an error in the program.";
+    view.set_known(Some(near(1.0)));
+    frame(&ctx, &mut view, &all, true, SCREEN, Vec::new());
+    view.position.fail_job();
+    frame(&ctx, &mut view, &all, true, SCREEN, Vec::new());
+    let after = frame(&ctx, &mut view, &all, true, SCREEN, Vec::new());
+    assert!(!view.position.computing(), "no work is started again");
+    assert!(!after.text.contains("Ground, grid"), "{}", after.text);
+    assert!(after.text.contains(failed), "{}", after.text);
+    view.set_known(Some(near(2.0)));
+    let next = frame(&ctx, &mut view, &all, true, SCREEN, Vec::new());
+    assert!(!next.text.contains(failed), "{}", next.text);
+}

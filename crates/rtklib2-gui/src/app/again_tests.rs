@@ -8,6 +8,7 @@ use rtklib2_core::coord::{EcefPosition, ecef_to_geodetic};
 use rtklib2_formats::ubx::{Frame, FrameReader};
 use rtklib2_stream::session::UbxSppSession;
 
+use super::compare_tests::{left_texts, numbered, thin_lines};
 use super::draw_tests::{SCREEN, click, click_spoken, place_of, rings};
 use super::recording_tests::{all, opened, texts};
 use super::time_tests::{shown, texts_on_map};
@@ -21,7 +22,7 @@ use crate::map::projection::Camera;
 use crate::message::Decoded;
 use crate::panels::config::tests::contrast;
 use crate::panels::map::Distance;
-use crate::panels::map::Lines;
+use crate::panels::map::{Chosen, Lines, Referred};
 use crate::panels::receivers::AGAIN_TEXT;
 use crate::panels::rtklib2::UNWEIGHTED_TEXT;
 use crate::receivers::RECEIVERS_MAX;
@@ -438,7 +439,7 @@ fn compare_takes_the_track_without_the_weight() {
         TrackOrigin::Processed(entry),
         TrackOrigin::Unweighted(entry),
     ] {
-        app.map.compare.reference = Some(reference);
+        app.map.compare.reference = Some(Chosen::Track(reference));
         let words = all(&mut app);
         assert!(words.contains("log.ubx, no weight"), "{words}");
         let table = app.map.card.as_ref().and_then(|card| card.1.clone());
@@ -446,10 +447,13 @@ fn compare_takes_the_track_without_the_weight() {
         assert_eq!(table.rows.len(), 3, "{reference:?}");
         let (sources, _) = app.receivers.for_map();
         let shown = app.layers.shown_all(&sources, &app.files, true);
-        assert_eq!(shown[table.reference].track.origin(), reference);
+        let Referred::Track(at) = table.reference else {
+            panic!("{:?}", table.reference);
+        };
+        assert_eq!(shown[at].track.origin(), reference);
         for row in &table.rows {
             let measured = matches!(row.distance, Distance::Of { .. });
-            assert_eq!(measured, row.index != table.reference, "{row:?}");
+            assert_eq!(measured, row.index != at, "{row:?}");
             // A line leads from the reference to each other track.
             assert_eq!(row.ends.is_some(), measured, "{row:?}");
             // Each has an estimate to draw an ellipse of.
@@ -596,30 +600,19 @@ fn a_moment_picked_during_the_second_computation_holds_and_takes_its_track() {
 }
 
 /// The thin lines of the comparison and the texts of the left panel, once its numbers
-/// are there.
-fn thin_lines_and_list(app: &mut App) -> (usize, Vec<String>) {
-    fn walk(shape: &egui::Shape, thin: &mut usize, texts: &mut Vec<String>) {
-        match shape {
-            egui::Shape::LineSegment { stroke, .. } => *thin += usize::from(stroke.width == 1.0),
-            egui::Shape::Text(text) if text.pos.x < 250.0 => {
-                texts.push(text.galley.text().to_owned());
-            }
-            egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| walk(shape, thin, texts)),
-            _ => (),
-        }
-    }
-    for _ in 0..1_000 {
-        let (_, shapes) = shown(app, egui::vec2(SCREEN.x, 1_400.0));
-        let (mut thin, mut texts) = (0, Vec::new());
-        shapes
-            .iter()
-            .for_each(|shape| walk(shape, &mut thin, &mut texts));
-        if !texts.iter().any(|text| text == "computing") {
-            return (thin, texts);
-        }
-        std::thread::sleep(Duration::from_millis(2));
-    }
-    panic!("the numbers do not come");
+/// are there, with the lines `lines`.
+fn thin_lines_and_list(app: &mut App, lines: Lines) -> (usize, Vec<String>) {
+    app.map.compare.lines = lines;
+    let shapes = numbered(app, egui::vec2(SCREEN.x, 1_400.0));
+    let texts = left_texts(&shapes).into_iter().map(|one| one.0).collect();
+    (thin_lines(&shapes), texts)
+}
+
+/// The thin lines that the lines every N seconds add to those of the moment.
+fn every_lines(app: &mut App) -> (usize, Vec<String>) {
+    let (moment, _) = thin_lines_and_list(app, Lines::Moment);
+    let (every, texts) = thin_lines_and_list(app, Lines::Every);
+    (every - moment, texts)
 }
 
 #[test]
@@ -629,14 +622,14 @@ fn a_recording_with_three_tracks_has_three_rows_and_lines_to_two() {
     let entry = id(&app);
     app.map.compare.on = true;
     app.map.compare.ellipses = false;
-    app.map.compare.lines = Lines::Every;
-    app.map.compare.reference = Some(TrackOrigin::Processed(entry));
+    app.map.compare.reference = Some(Chosen::Track(TrackOrigin::Processed(entry)));
     look_at_the_second_track(&mut app, 200.0);
-    let (both, texts) = thin_lines_and_list(&mut app);
+    let (both, texts) = every_lines(&mut app);
     let numbers = texts.iter().filter(|text| text.ends_with(" m")).count();
     let references = texts.iter().filter(|text| *text == "reference").count();
     assert_eq!((numbers, references), (2, 1), "{texts:?}");
     app.layers.hide(TrackOrigin::Unweighted(entry));
-    let (one, _) = thin_lines_and_list(&mut app);
+    // Lines to Raw are left, and there were lines to the hidden track too.
+    let (one, _) = every_lines(&mut app);
     assert!(one > 0 && both > one, "{one} {both}");
 }

@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use eframe::egui;
 use rtklib2_formats::ubx::cfg::{KeyId, Layer};
 
-use crate::against::{self, Against};
+use crate::against::{self, Against, With};
 use crate::compare::Reference;
 #[cfg(all(test, debug_assertions))]
 use crate::config_model::ConfigModel;
@@ -29,8 +29,11 @@ use crate::open::{Added, Files};
 use crate::panels::config::{self, ConfigButton};
 use crate::panels::connection::{Action, ConnectionPanel, ConnectionView};
 use crate::panels::dashboard::{self, START_REFERENCE};
+use crate::panels::known_point::{Change, KnownPanel};
 use crate::panels::left::{self, Asked, LeftPanel};
-use crate::panels::map::{Compared, GroundMap, MapView, MarkClick, Tracks, reference_of};
+use crate::panels::map::{
+    Chosen, Compared, GroundMap, MapView, MarkClick, Referred, Tracks, reference_of,
+};
 use crate::panels::plots::{PlotFile, PlotsView};
 use crate::panels::receivers::{
     self, EntryAction, ReceiversPanel, copy_origin, go_to_origin, is_listed,
@@ -323,6 +326,8 @@ pub(crate) struct App {
     satellites: SatelliteView,
     /// The numbers of the comparison for the list of the layers.
     against: Against,
+    /// The known point of the program and its window.
+    known: KnownPanel,
     /// The pictures of the map service. Those used last are kept, in memory only.
     pictures: Pictures,
     /// Every receiver: its data, its connection and its calculation.
@@ -365,6 +370,7 @@ impl App {
             map: MapView::default(),
             satellites: SatelliteView::default(),
             against: Against::default(),
+            known: KnownPanel::default(),
             pictures,
             receivers: Receivers::new(),
             rinex: RinexWindow::default(),
@@ -568,6 +574,12 @@ impl App {
             (dropped, !input.raw.hovered_files.is_empty())
         });
         self.open(dropped);
+        let known_before = self.known.state();
+        // A pick waits on the map alone, and Esc ends it.
+        let escaped = ui.input(|input| input.key_pressed(egui::Key::Escape));
+        if escaped || self.view != View::Map {
+            self.known.stop_pick();
+        }
         let now = self.now();
         self.follow_receivers(now);
         self.update_spreads(ui, now);
@@ -719,12 +731,17 @@ impl App {
                     // is open.
                     let enabled = any_open || !self.files.asking();
                     let plots = &mut self.plots;
+                    plots.set_known(self.known.place());
                     let wish = ui
                         .add_enabled_ui(enabled, |ui| {
                             plots.show_with(&mut self.cursor, ui, &plotted, any_open)
                         })
                         .inner;
                     self.dialog_wish |= wish;
+                    if self.plots.take_wants_point() {
+                        self.known.open();
+                        ui.ctx().request_repaint();
+                    }
                 }
                 view => {
                     if several {
@@ -763,6 +780,34 @@ impl App {
             ui.ctx().request_repaint();
         }
         self.rinex_shown = self.rinex.show(ui.ctx()).is_some();
+        self.known_window(ui.ctx());
+        // The views are drawn before the window, so a change shows in the next frame.
+        if self.known.state() != known_before {
+            ui.ctx().request_repaint();
+        }
+    }
+
+    /// Draws the window of the known point, and makes the views use what it changed.
+    fn known_window(&mut self, ctx: &egui::Context) {
+        // The satellites leave no ground to click.
+        if self.map.sky_drawn {
+            self.known.stop_pick();
+        }
+        let can_pick = !self.map.sky_drawn;
+        match self.known.show(ctx, &self.files, can_pick) {
+            Some(Change::Used | Change::Set) => {
+                self.map.compare.reference = Some(Chosen::Point);
+            }
+            Some(Change::Removed) => {
+                let chosen = &mut self.map.compare.reference;
+                chosen.take_if(|chosen| *chosen == Chosen::Point);
+            }
+            None => (),
+        }
+        // A pick is on the map.
+        if self.known.picking() && self.view != View::Map {
+            self.view = View::Map;
+        }
     }
 
     /// Makes the rows of the left panel, their states and the fields of the connection
@@ -825,7 +870,15 @@ impl App {
         }
         let (sources, _) = self.receivers.for_map();
         let shown = self.layers.shown_all(&sources, &self.files, false);
-        let reference = reference_of(&shown, self.map.compare.reference);
+        let point = self.known.place().is_some();
+        let reference = reference_of(&shown, self.map.compare.reference, point);
+        let with = reference.and_then(|reference| match reference {
+            Referred::Track(at) => Some(With::Track(at)),
+            Referred::Point => Some(With::Point {
+                place: self.known.place()?,
+                revision: self.known.revision(),
+            }),
+        });
         let tracks: Vec<against::Of<'_>> = shown
             .iter()
             .filter_map(|one| {
@@ -842,7 +895,7 @@ impl App {
             .collect();
         // A track that is left out would move the place of the reference.
         debug_assert_eq!(tracks.len(), shown.len());
-        let listed = self.against.update(&tracks, reference, now, ctx);
+        let listed = self.against.update(&tracks, with, now, ctx);
         self.layers.note_numbers(Some(listed));
     }
 
@@ -912,7 +965,7 @@ impl App {
             },
             // A recording ends at its last epoch and has no newer data to go to.
             live: own.is_none() && offers_live(&shown, &sources, satellites),
-            keys: !self.rinex_shown,
+            keys: !self.rinex_shown && !self.known.is_open(),
             now,
         };
         self.bar.show(ui, &mut self.cursor, &bar);
@@ -976,6 +1029,7 @@ impl App {
                 at: moment,
                 end: own.as_ref().and_then(Epochs::span).map(|[_, last]| last),
                 heights: &heights,
+                point: self.known.point(),
             },
             moment: marks.as_deref(),
             playing: self.cursor.playing(),
@@ -1008,9 +1062,19 @@ impl App {
             recording,
         };
         let compared = (self.map.compare.on, self.map.compare.reference);
+        self.map.picking = self.known.picking();
         let asked = self.map.show(ui, tracks, map, Some(sky));
         // The left panel is drawn before this view.
         if compared != (self.map.compare.on, self.map.compare.reference) {
+            ui.ctx().request_repaint();
+        }
+        if let Some(point) = self.map.picked.take() {
+            self.known.picked(point);
+            self.map.compare.reference = Some(Chosen::Point);
+            ui.ctx().request_repaint();
+        }
+        if std::mem::take(&mut self.map.wants_point) {
+            self.known.open();
             ui.ctx().request_repaint();
         }
         let changed = match self.map.click.take() {
@@ -1203,6 +1267,8 @@ mod file_tests;
 
 #[cfg(all(test, debug_assertions))]
 mod kml_tests;
+#[cfg(all(test, debug_assertions))]
+mod known_tests;
 
 #[cfg(all(test, debug_assertions))]
 mod recording_tests;

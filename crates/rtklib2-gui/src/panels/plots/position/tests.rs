@@ -8,6 +8,7 @@ use crate::layers::Mark;
 use crate::open::Files;
 use crate::open::tests::opened;
 use crate::panels::plots::table::column;
+use crate::series::origin::TypedPlace;
 
 /// The open files of `files` with a made-up look.
 fn plotted(files: &Files) -> Vec<PlotFile<'_>> {
@@ -134,47 +135,141 @@ fn a_file_with_no_base_station_says_why_it_shows_nothing() {
     assert!(position.values(shown[0].file.number(), series).is_none());
 }
 
+/// A made-up known point near the stored files.
+fn point(height_m: Option<f64>) -> Option<TypedPlace> {
+    Some(TypedPlace {
+        latitude_deg: -35.315_525_8,
+        longitude_deg: 149.010_055_5,
+        height_m,
+    })
+}
+
+// The mean and the 95% distance of the single point solution of the stored files about
+// the known point, from the positions that RTKLIB-EX printed.
 #[test]
-fn the_typed_place_starts_at_the_mean_and_keeps_the_last_good_one() {
-    let files = opened(&["rtk_multi_ar_cont"]);
-    let shown = plotted(&files);
-    let number = shown[0].file.number();
-    let mut position = Position::default();
-    settle(&mut position, &shown);
-    position.relative = Relative::Typed;
-    settle(&mut position, &shown);
-    // The fields hold the mean, so the distances about it are those about the own mean.
-    let h95 = |p: &Position| p.entry(number).and_then(|e| e.numbers.summary).unwrap();
-    assert!((h95(&position).horizontal_95 - 0.006787).abs() < 1e-3);
-    position.edited = true;
-    position.text = ["-35.3155258", "149.0100555", "799.84"].map(str::to_owned);
-    settle(&mut position, &shown);
-    assert!((h95(&position).horizontal_95 - 0.008478).abs() < 1e-6);
-    // A wrong or an empty field keeps the last good place.
-    for wrong in ["91", "", "x", "NaN"] {
-        position.text[0] = wrong.to_owned();
-        settle(&mut position, &shown);
-        assert!(
-            (h95(&position).horizontal_95 - 0.008478).abs() < 1e-6,
-            "{wrong}"
-        );
+fn the_known_point_gives_the_numbers_of_the_stored_file() {
+    let files = opened(&["spp_multi_str1"]);
+    let number = files.open_files().next().expect("a file").number();
+    let mut position = Position {
+        relative: Relative::Known,
+        point: point(Some(799.84)),
+        ..Position::default()
+    };
+    settled(&mut position, &files);
+    let got = position
+        .entry(number)
+        .and_then(|e| e.numbers.summary)
+        .expect("numbers");
+    for (got, wanted) in got.mean.iter().zip([0.781_725, -0.526_734, -1.790_230]) {
+        assert!((got - wanted).abs() < 1e-6, "{got} {wanted}");
     }
+    assert!((got.horizontal_95 - 1.109_965).abs() < 1e-6);
+    assert_eq!(position.notes(&plotted(&files)), [] as [String; 0]);
 }
 
 #[test]
-fn the_fields_take_numbers_in_their_ranges_only() {
-    for (text, field, value) in [
-        ("90", 0, Some(90.0)),
-        ("-90.0001", 0, None),
-        ("180", 1, Some(180.0)),
-        ("181", 1, None),
-        (" -10000 ", 2, Some(-10_000.0)),
-        ("100000.5", 2, None),
-        ("inf", 2, None),
-        ("", 0, None),
-    ] {
-        assert_eq!(parsed(text, field), value, "{text:?} {field}");
-    }
+fn a_known_point_without_a_height_gives_no_up_and_says_why() {
+    let files = opened(&["spp_multi_str1"]);
+    let shown = plotted(&files);
+    let number = shown[0].file.number();
+    let mut position = Position {
+        relative: Relative::Known,
+        point: point(None),
+        ..Position::default()
+    };
+    settle(&mut position, &shown);
+    let got = position
+        .entry(number)
+        .and_then(|e| e.numbers.summary)
+        .expect("numbers");
+    assert!(got.mean[2].is_nan(), "{:?}", got.mean);
+    assert!((got.horizontal_95 - 1.109_965).abs() < 1e-5);
+    let series = shown[0].file.series();
+    let values = position.values(number, series).expect("values").0;
+    assert!(values[2].iter().all(|up| up.is_nan()));
+    assert_eq!(
+        position.notes(&shown),
+        ["The known point has no height, no Up here."]
+    );
+}
+
+// Heights above the geoid and the ellipsoid height of the point give no Up.
+#[test]
+fn a_file_above_the_geoid_has_no_up_about_the_known_point() {
+    let files = opened(&["pos_form_geoid"]);
+    let shown = plotted(&files);
+    let mut position = Position {
+        relative: Relative::Known,
+        point: point(Some(799.84)),
+        ..Position::default()
+    };
+    settle(&mut position, &shown);
+    let notes = position.notes(&shown);
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert!(notes[0].starts_with("pos_form_geoid.pos: heights above the geoid"));
+}
+
+#[test]
+fn without_a_known_point_the_note_says_so_and_a_new_point_computes_again() {
+    let files = opened(&["pos_form_llh"]);
+    let shown = plotted(&files);
+    let number = shown[0].file.number();
+    let mut position = Position {
+        relative: Relative::Known,
+        ..Position::default()
+    };
+    settle(&mut position, &shown);
+    assert_eq!(position.notes(&shown), ["There is no known point."]);
+    assert!(position.values(number, shown[0].file.series()).is_none());
+    assert_eq!(position.origin_text(&shown), "Relative to the known point.");
+    position.point = point(Some(70.0));
+    settle(&mut position, &shown);
+    assert!(position.values(number, shown[0].file.series()).is_some());
+    // The same point keeps its numbers; another one forgets them at once.
+    position.set_point(point(Some(70.0)));
+    assert!(position.values(number, shown[0].file.series()).is_some());
+    position.set_point(point(Some(71.0)));
+    assert!(position.values(number, shown[0].file.series()).is_none());
+    settle(&mut position, &shown);
+    assert!(position.values(number, shown[0].file.series()).is_some());
+    position.set_point(None);
+    settle(&mut position, &shown);
+    assert!(position.values(number, shown[0].file.series()).is_none());
+}
+
+// The view was left while the work about one point ran, and the point changed: its
+// result is never taken.
+#[test]
+fn work_about_an_old_point_is_dropped_with_it() {
+    let files = opened(&["pos_form_llh"]);
+    let shown = plotted(&files);
+    let number = shown[0].file.number();
+    let mut position = Position {
+        relative: Relative::Known,
+        ..Position::default()
+    };
+    position.set_point(point(Some(70.0)));
+    position.update(&egui::Context::default(), &shown);
+    assert!(position.computing(), "the work runs");
+    position.set_point(point(Some(70.0)));
+    assert!(position.computing(), "for the same point it goes on");
+    position.set_point(point(Some(71.0)));
+    assert!(!position.computing(), "for another one it is dropped");
+    assert!(position.values(number, shown[0].file.series()).is_none());
+    settle(&mut position, &shown);
+    assert!(position.values(number, shown[0].file.series()).is_some());
+}
+
+#[test]
+fn new_work_takes_the_text_of_a_failed_run_of_other_choices_away() {
+    let files = opened(&["pos_form_llh"]);
+    let mut position = Position::default();
+    settled(&mut position, &files);
+    position.failed = Some(position.outcome().expect("a result").0.clone());
+    position.relative = Relative::FirstPoint;
+    position.update(&egui::Context::default(), &plotted(&files));
+    assert!(position.computing());
+    assert!(position.failed.is_none());
 }
 
 #[test]
@@ -188,47 +283,6 @@ fn a_hidden_reference_file_gives_way_to_the_first_shown_one() {
     };
     assert_eq!(position.reference_of(&shown), second);
     assert_eq!(position.reference_of(&shown[..1]), shown[0].file.number());
-}
-
-// `pos_form_geoid` has heights above the geoid (mean 33.9993 m), `pos_form_llh` above
-// the ellipsoid (mean 70.4768 m): the one must not become the height of a point for the
-// other.
-#[test]
-fn a_typed_point_takes_no_height_from_heights_above_the_geoid() {
-    let files = opened(&["pos_form_llh", "pos_form_geoid"]);
-    let numbers: Vec<u64> = files.open_files().map(|file| file.number()).collect();
-    let mut position = Position {
-        relative: Relative::Typed,
-        reference: Some(numbers[0]),
-        ..Position::default()
-    };
-    settled(&mut position, &files);
-    settled(&mut position, &files);
-    assert!(
-        position.text[2].starts_with("70.4"),
-        "{:?}",
-        position.text[2]
-    );
-    assert!(
-        position
-            .entry(numbers[0])
-            .expect("an entry")
-            .numbers
-            .summary
-            .is_some()
-    );
-    // The other file becomes the reference: the height goes, and the point with it.
-    position.reference = Some(numbers[1]);
-    settled(&mut position, &files);
-    settled(&mut position, &files);
-    assert!(!position.text[0].is_empty() && !position.text[1].is_empty());
-    assert_eq!(position.text[2], "");
-    for number in numbers {
-        let entry = position.entry(number).expect("an entry");
-        assert!(entry.numbers.summary.is_none());
-    }
-    let notes = position.notes(&plotted(&files));
-    assert_eq!(notes, ["Type a latitude, a longitude and a height."]);
 }
 
 #[test]

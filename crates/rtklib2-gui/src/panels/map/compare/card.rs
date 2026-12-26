@@ -3,10 +3,11 @@
 
 use eframe::egui;
 
-use super::{Compare, Distance, Lines, Row, Table, number_text};
+use super::{Chosen, Compare, Distance, Lines, Referred, Row, Table, number_text};
 use crate::estimate::Estimate;
 use crate::layers::{cut_middle, kind_name, paint_mark};
 use crate::panels::distance_text;
+use crate::panels::known_point::BUTTON;
 use crate::panels::map::{Colouring, Tracks};
 
 /// The head of the rows: while the time stands at a moment, while Play runs or without
@@ -20,6 +21,12 @@ const REFERENCE_TEXT: &str = "reference";
 const NO_POSITION_TEXT: &str = "no position at this moment";
 const NO_MOMENT_TEXT: &str = "no common moment";
 const NONE_TEXT: &str = "none";
+
+/// The known point as the reference of the list.
+const POINT_TEXT: &str = "known point";
+const POINT_NOTE_TEXT: &str = "Distances to the point that you gave. The program does \
+                               not check that point. Own estimate: what each solution \
+                               says of itself.";
 
 const ONE_TRACK_TEXT: &str = "Show two tracks to compare them.";
 const NOTE_TEXT: &str = "Distances between tracks, not errors: the reference can be wrong \
@@ -122,14 +129,16 @@ fn columns(narrow: bool) -> &'static [usize] {
 /// The names of the columns of [`numbers`].
 const NUMBER_NAMES: [&str; 4] = ["East", "North", "Up", "Horizontal"];
 
-/// Draws the card at the top right corner `corner` of the map `view`; returns its box.
+/// Draws the card at the top right corner `corner` of the map `view`; returns its box,
+/// and whether the button of the known point was pressed.
 pub(crate) fn show(
     ui: &egui::Ui,
     view: egui::Rect,
     corner: egui::Pos2,
     card: &Card<'_, '_>,
     compare: &mut Compare,
-) -> egui::Rect {
+) -> (egui::Rect, bool) {
+    let mut wanted = false;
     let area = egui::Area::new(egui::Id::unique("compare_card"))
         .fixed_pos(corner)
         .pivot(egui::Align2::RIGHT_TOP)
@@ -139,69 +148,107 @@ pub(crate) fn show(
     let shown = area.show(ui.ctx(), |ui| {
         egui::Frame::popup(ui.style()).show(ui, |ui| {
             let narrow = view.width() < NARROW_BELOW;
-            content(ui, card, compare, narrow, HEIGHT_PART * view.height());
+            wanted = content(ui, card, compare, narrow, HEIGHT_PART * view.height());
         });
     });
-    shown.response.rect
+    (shown.response.rect, wanted)
 }
 
-fn content(ui: &mut egui::Ui, card: &Card<'_, '_>, compare: &mut Compare, narrow: bool, most: f32) {
+fn content(
+    ui: &mut egui::Ui,
+    card: &Card<'_, '_>,
+    compare: &mut Compare,
+    narrow: bool,
+    most: f32,
+) -> bool {
     let shown = card.tracks.shown;
-    let Some(table) = card.table.filter(|table| table.rows.len() > 1) else {
+    let enough = |table: &&Table| table.rows.len() > 1 || table.reference == Referred::Point;
+    let Some(table) = card.table.filter(enough) else {
         label(ui, ONE_TRACK_TEXT);
-        return;
+        return ui.button(BUTTON).clicked();
     };
     let top = ui.cursor().top();
     controls(ui, card, table, compare);
-    if !table.found {
-        let name = shown[table.reference].name;
+    if let Referred::Track(at) = table.reference
+        && !table.found
+    {
+        let name = shown[at].name;
         label(ui, format!("{name} has no position at this moment."));
     }
     // The head stays in view while the rows scroll.
     ui.spacing_mut().item_spacing.x = COLUMN_GAP;
     let layout = layout(ui, card, table, narrow);
-    head(ui, card, &layout, narrow);
+    head(ui, card, &layout, narrow, note_of(table.reference));
     let used = ui.cursor().top() - top + FRAME_HEIGHT;
+    let mut wanted = false;
     egui::ScrollArea::vertical()
         .max_height((most - used).max(0.0))
         .show(ui, |ui| {
             rows(ui, card, table, &layout, narrow);
-            if !narrow {
-                ui.scope(|ui| {
-                    ui.set_max_width(NOTE_WIDTH);
-                    let note = egui::Label::new(NOTE_TEXT).selectable(false);
-                    ui.add(note.wrap());
-                });
-            }
+            ui.horizontal_top(|ui| {
+                wanted = ui.button(BUTTON).clicked();
+                if !narrow {
+                    ui.scope(|ui| {
+                        ui.set_max_width(NOTE_WIDTH - ui.spacing().interact_size.x);
+                        let note = egui::Label::new(note_of(table.reference));
+                        ui.add(note.selectable(false).wrap());
+                    });
+                }
+            });
         });
+    wanted
+}
+
+/// The note of a card with this reference.
+fn note_of(reference: Referred) -> &'static str {
+    match reference {
+        Referred::Track(_) => NOTE_TEXT,
+        Referred::Point => POINT_NOTE_TEXT,
+    }
 }
 
 /// The list of the reference, the list of the lines and the box of the ellipses.
 fn controls(ui: &mut egui::Ui, card: &Card<'_, '_>, table: &Table, compare: &mut Compare) {
     let shown = card.tracks.shown;
+    let point = card.tracks.compared.point.is_some();
     ui.horizontal(|ui| {
         label(ui, "Relative to");
-        let chosen = shown[table.reference].name;
+        let chosen = match table.reference {
+            Referred::Track(at) => shown[at].name,
+            Referred::Point => POINT_TEXT,
+        };
         egui::ComboBox::from_id_salt("compare_reference")
             .selected_text(cut(ui, chosen, NAME_WIDTH_NARROW))
             .show_ui(ui, |ui| {
                 for (index, one) in shown.iter().enumerate() {
-                    let on = index == table.reference;
+                    let on = table.reference == Referred::Track(index);
                     if ui.selectable_label(on, one.name).clicked() {
-                        compare.reference = Some(one.track.origin());
+                        compare.reference = Some(Chosen::Track(one.track.origin()));
                     }
                 }
+                let on = table.reference == Referred::Point;
+                if point && ui.selectable_label(on, POINT_TEXT).clicked() {
+                    compare.reference = Some(Chosen::Point);
+                }
             });
+        // Lines at every N seconds are about a track alone.
+        let to_point = table.reference == Referred::Point;
         let text = |lines| match lines {
             Lines::Off => "Lines: off".to_owned(),
             Lines::Moment => "Lines: this moment".to_owned(),
             Lines::Every => every_text(card.every_s),
         };
+        let shown_lines = match compare.lines {
+            Lines::Every if to_point => Lines::Moment,
+            lines => lines,
+        };
         egui::ComboBox::from_id_salt("compare_lines")
-            .selected_text(text(compare.lines))
+            .selected_text(text(shown_lines))
             .show_ui(ui, |ui| {
                 for lines in [Lines::Off, Lines::Moment, Lines::Every] {
-                    ui.selectable_value(&mut compare.lines, lines, text(lines));
+                    if !(to_point && lines == Lines::Every) {
+                        ui.selectable_value(&mut compare.lines, lines, text(lines));
+                    }
                 }
             });
         ui.checkbox(&mut compare.ellipses, "Ellipses");
@@ -339,7 +386,7 @@ fn layout(ui: &egui::Ui, card: &Card<'_, '_>, table: &Table, narrow: bool) -> La
 }
 
 /// The head of the columns.
-fn head(ui: &mut egui::Ui, card: &Card<'_, '_>, layout: &Layout, narrow: bool) {
+fn head(ui: &mut egui::Ui, card: &Card<'_, '_>, layout: &Layout, narrow: bool, note: &str) {
     let tracks = card.tracks;
     let stands = tracks.compared.at.is_some() && !tracks.playing;
     let text = match (narrow, stands) {
@@ -350,7 +397,7 @@ fn head(ui: &mut egui::Ui, card: &Card<'_, '_>, layout: &Layout, narrow: bool) {
     ui.horizontal(|ui| {
         let response = cell(ui, layout.name, false, text);
         if narrow {
-            response.on_hover_text(format!("{NOTE_TEXT}\n\n{ESTIMATE_HOVER}"));
+            response.on_hover_text(format!("{note}\n\n{ESTIMATE_HOVER}"));
         }
         for (&number, &width) in columns(narrow).iter().zip(&layout.numbers) {
             cell(ui, width, true, NUMBER_NAMES[number]);

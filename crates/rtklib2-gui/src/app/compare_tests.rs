@@ -22,7 +22,7 @@ use super::*;
 use crate::estimate::Estimate;
 use crate::map::projection::Camera;
 use crate::open::tests::settle;
-use crate::panels::map::{Colouring, Distance, Lines};
+use crate::panels::map::{Chosen, Colouring, Distance, Lines};
 use crate::track::{SolutionKind, TrackPoint};
 
 /// 35 deg north, 139 deg east, 60 m: where the made-up tracks start.
@@ -302,13 +302,17 @@ fn the_reference_of_the_user_holds_while_it_is_shown() {
     assert_eq!(row(&app, &shapes, "fast.pos")[0], "reference", "K7 default");
     let number = app.files.rows().nth(1).expect("a row").number();
     let slow = TrackOrigin::File(number);
-    app.map.compare.reference = Some(slow);
+    app.map.compare.reference = Some(Chosen::Track(slow));
     let (_, shapes) = shown(&mut app, HIGH);
     assert_eq!(row(&app, &shapes, "slow.pos")[0], "reference", "K7 choice");
     app.layers.hide(slow);
     let (_, shapes) = shown(&mut app, HIGH);
     assert_eq!(row(&app, &shapes, "fast.pos")[0], "reference", "K7 hidden");
-    assert_eq!(app.map.compare.reference, Some(slow), "K7 kept");
+    assert_eq!(
+        app.map.compare.reference,
+        Some(Chosen::Track(slow)),
+        "K7 kept"
+    );
     // The box of its row in the left panel shows it again. The window is high, so that
     // the row stands above the box of the ground map.
     let tall = egui::vec2(1280.0, 1000.0);
@@ -340,7 +344,10 @@ fn one_track_gives_the_text_of_one_track_and_no_line() {
     keep(&mut app, 3.0);
     let (_, shapes) = shown(&mut app, HIGH);
     let words = card_words(&app, &shapes);
-    assert_eq!(words, "Show two tracks to compare them.", "K12");
+    assert_eq!(
+        words, "Show two tracks to compare them.\nKnown point...",
+        "K12"
+    );
     assert!(lines(&shapes).is_empty(), "K12");
 }
 
@@ -770,7 +777,7 @@ fn the_legend_stays_inside_the_map_under_a_high_card() {
 }
 
 /// The texts of the left panel of one frame, each with its box.
-fn left_texts(shapes: &[egui::Shape]) -> Vec<(String, egui::Rect)> {
+pub(super) fn left_texts(shapes: &[egui::Shape]) -> Vec<(String, egui::Rect)> {
     fn walk(shape: &egui::Shape, out: &mut Vec<(String, egui::Rect)>) {
         match shape {
             egui::Shape::Text(text) if text.pos.x < 250.0 => out.push((
@@ -792,7 +799,7 @@ fn left_words(shapes: &[egui::Shape]) -> String {
 }
 
 /// Frames of `size` until the list says no `computing`; the last one is given.
-fn numbered(app: &mut App, size: egui::Vec2) -> Vec<egui::Shape> {
+pub(super) fn numbered(app: &mut App, size: egui::Vec2) -> Vec<egui::Shape> {
     for _ in 0..1_000 {
         let (_, shapes) = shown(app, size);
         if !left_words(&shapes).contains("computing") {
@@ -922,7 +929,7 @@ fn the_numbers_fit_the_list_of_a_small_window() {
 }
 
 /// The line segments of the width of the lines every N seconds.
-fn thin_lines(shapes: &[egui::Shape]) -> usize {
+pub(super) fn thin_lines(shapes: &[egui::Shape]) -> usize {
     fn walk(shape: &egui::Shape) -> usize {
         match shape {
             egui::Shape::LineSegment { stroke, .. } => usize::from(stroke.width == 1.0),
