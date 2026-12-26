@@ -19,6 +19,7 @@ use std::time::{Duration, Instant};
 use rtklib2_formats::rtcm3::{Rtcm3Frame, Rtcm3Reader};
 use rtklib2_formats::ubx::cfg::{AckOutcome, DEFAULT_ACK_TIMEOUT};
 use rtklib2_formats::ubx::{Frame, FrameReader};
+use rtklib2_stream::ntrip::{NtripClient, NtripSettings};
 use rtklib2_stream::serial::{SerialPort, SerialSettings};
 
 // The helpers of the local test data folder (receiver logs stay local).
@@ -130,6 +131,26 @@ const LOG_EXTENSION: &str = "ubx";
 /// Share of the seconds that must have an RXM-RAWX frame, in percent. A start value,
 /// `untested`. The rate of CFG-RATE-MEAS is not changed, and its default is 1 Hz.
 const MIN_RAWX_PERCENT: u64 = 95;
+
+/// Name of the variable with the host name of the NTRIP caster of the base.
+const HOST_VARIABLE: &str = "RTKLIB2_NTRIP_HOST";
+
+/// Name of the variable with the port of the caster; not set: the default of
+/// [`NtripSettings::new`].
+const CASTER_PORT_VARIABLE: &str = "RTKLIB2_NTRIP_PORT";
+
+/// Name of the variable with the mountpoint of the base station.
+const MOUNTPOINT_VARIABLE: &str = "RTKLIB2_NTRIP_MOUNTPOINT";
+
+/// Name of the variable with the user name at the caster.
+const USER_VARIABLE: &str = "RTKLIB2_NTRIP_USER";
+
+/// Name of the variable with the password at the caster.
+const PASSWORD_VARIABLE: &str = "RTKLIB2_NTRIP_PASSWORD";
+
+/// Longest time of the connect and of the answer of the caster. A start value,
+/// `untested`.
+const CONNECT_LIMIT: Duration = Duration::from_secs(20);
 
 /// Size of one read from the port, and of one piece that is given to a frame reader
 /// (a start value: a USB packet of the receiver is much smaller).
@@ -947,6 +968,63 @@ fn read_base(
         data.clear();
     }
     BaseLog { data, end }
+}
+
+/// The settings of the base from the variables. An error names the variable and never
+/// holds a value: host, mountpoint, user and password are private.
+fn base_settings(get: &impl Fn(&str) -> Option<String>) -> Result<NtripSettings, String> {
+    // An empty mountpoint would ask for the source table, which `read` hands out too.
+    let not_empty = |name, what| {
+        let value = required(get, name, what)?;
+        if value.is_empty() {
+            return Err(format!("{name} is empty"));
+        }
+        Ok(value)
+    };
+    let host = not_empty(HOST_VARIABLE, "the caster host")?;
+    let mountpoint = not_empty(MOUNTPOINT_VARIABLE, "the mountpoint")?;
+    let mut settings = NtripSettings::new(host, mountpoint);
+    if let Some(text) = get(CASTER_PORT_VARIABLE) {
+        settings.port = text
+            .parse()
+            .ok()
+            .filter(|&port| port > 0)
+            .ok_or_else(|| format!("{CASTER_PORT_VARIABLE} is not a port number"))?;
+    }
+    // Both must be set, so that a forgotten one stops here and not at the caster; an
+    // empty text means no login.
+    settings.user = required(get, USER_VARIABLE, "the user name, or to nothing")?;
+    settings.password = required(get, PASSWORD_VARIABLE, "the password, or to nothing")?;
+    Ok(settings)
+}
+
+/// One connection to the caster, with no retry.
+fn connect_base(settings: &NtripSettings) -> Result<NtripClient, rtklib2_stream::Error> {
+    NtripClient::connect(settings, CONNECT_LIMIT)
+}
+
+/// Connects once and reads the base. The error texts come from `Display` only: the
+/// `Debug` text of the settings or of the client would show private values.
+fn record_base(
+    connect: impl FnOnce() -> Result<NtripClient, rtklib2_stream::Error>,
+    live: &Sender<()>,
+    stop: &Receiver<()>,
+) -> BaseLog {
+    match connect() {
+        Ok(mut client) => read_base(
+            |buffer| {
+                client
+                    .read(buffer)
+                    .map_err(|error| format!("read of the base: {error}"))
+            },
+            live,
+            stop,
+        ),
+        Err(error) => BaseLog {
+            data: Vec::new(),
+            end: Some(format!("connect to the caster: {error}")),
+        },
+    }
 }
 
 // ---------------------------------------------------------------------------------
@@ -1871,4 +1949,80 @@ fn base_keeps_the_end_reason_and_the_bytes_and_stops_with_its_sender() {
     drop(stop);
     let log = read_base(|_| Ok(0), &live, &stop_receiver);
     assert!(log.end.is_none() && log.data.is_empty());
+}
+
+/// Made-up variables of the base, joined at run time. The user has the form of an
+/// e-mail address.
+fn base_variables() -> BTreeMap<&'static str, String> {
+    BTreeMap::from([
+        (HOST_VARIABLE, "127.0.0.1".to_string()),
+        (MOUNTPOINT_VARIABLE, ["MADE", "UP"].join("_")),
+        (USER_VARIABLE, ["someone", "example.com"].join("@")),
+        (PASSWORD_VARIABLE, ["not", "secret"].join("-")),
+    ])
+}
+
+#[test]
+fn base_settings_name_the_variable_and_hold_no_value() {
+    let good = base_variables();
+    let settings = base_settings(&|name| good.get(name).cloned()).unwrap();
+    assert_eq!((settings.port, settings.host.as_str()), (2101, "127.0.0.1"));
+    // (variable, its text; `None` is not set)
+    let cases = [
+        (HOST_VARIABLE, None),
+        (HOST_VARIABLE, Some("")),
+        (MOUNTPOINT_VARIABLE, None),
+        (MOUNTPOINT_VARIABLE, Some("")),
+        (USER_VARIABLE, None),
+        (PASSWORD_VARIABLE, None),
+        (CASTER_PORT_VARIABLE, Some("abc")),
+        (CASTER_PORT_VARIABLE, Some("0")),
+        (CASTER_PORT_VARIABLE, Some("70000")),
+    ];
+    for (changed, text) in cases {
+        let get = |name: &str| {
+            if name == changed {
+                text.map(str::to_string)
+            } else {
+                good.get(name).cloned()
+            }
+        };
+        let Err(error) = base_settings(&get) else {
+            panic!("{changed} is accepted");
+        };
+        assert!(error.contains(changed), "{error}");
+        let values = good.values().map(String::as_str).chain(text);
+        for value in values.filter(|value| !value.is_empty() && *value != "0") {
+            assert!(!error.contains(value), "{changed}");
+        }
+    }
+}
+
+#[test]
+fn base_refusal_text_holds_no_private_value() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port().to_string();
+    let caster = std::thread::spawn(move || {
+        if let Some(mut stream) = loopback::try_accept_before(&listener) {
+            loopback::read_request(&mut stream);
+            let _ = stream.write_all(b"HTTP/1.0 401 Unauthorized\r\n\r\n");
+        }
+    });
+    let mut variables = base_variables();
+    variables.insert(CASTER_PORT_VARIABLE, port);
+    let settings = base_settings(&|name| variables.get(name).cloned()).unwrap();
+    let (live, _live_receiver) = mpsc::channel();
+    let (_stop, stop_receiver) = mpsc::channel();
+    let connect = || loopback::repeat_connect(|| connect_base(&settings));
+    let end = record_base(connect, &live, &stop_receiver).end.unwrap();
+    caster.join().unwrap();
+    assert!(end.contains("401 Unauthorized"), "{end}");
+    for name in [
+        HOST_VARIABLE,
+        MOUNTPOINT_VARIABLE,
+        USER_VARIABLE,
+        PASSWORD_VARIABLE,
+    ] {
+        assert!(!end.contains(&variables[name]), "{name} is in the text");
+    }
 }
