@@ -214,7 +214,8 @@ class ProgramTests(unittest.TestCase):
         outputs = [(b"rtklib2 0.2.0\n", "stderr"), (b"rtklib2-gui 0.2.0\n", "stdout"),
                    (b"\n usage: rtklib2 <command> [options]\n", "stderr"),
                    (b"\n Synopsis\n\n rtklib2 convbin [option ...] file\n", "stderr"),
-                   (b"\n usage: rtklib2 str2str [-in stream] [-out stream [-out stream...]] [options]\n", "stderr")]
+                   (b"\n usage: rtklib2 str2str [-in stream] [-out stream [-out stream...]] [options]\n", "stderr"),
+                   (b"\n usage: rtklib2 rnx2rtkp [option]... file file [...]\n", "stderr")]
 
         def result(text, stream):
             return desktop.subprocess.CompletedProcess([], 0, stdout=text if stream == "stdout" else b"",
@@ -222,9 +223,10 @@ class ProgramTests(unittest.TestCase):
 
         with mock.patch("desktop.command", side_effect=[result(*text) for text in outputs]) as run:
             checks = desktop.check_startup(Path("payload"), "aarch64-apple-darwin")
-            self.assertEqual(len(checks), 5)
+            self.assertEqual(len(checks), 6)
             self.assertEqual(run.call_args_list[3].args[0][1:], ["convbin", "-h"])
             self.assertEqual(run.call_args_list[4].args[0][1:], ["str2str", "-h"])
+            self.assertEqual(run.call_args_list[5].args[0][1:], ["rnx2rtkp", "-h"])
         good = outputs[3][0]
         for bad in [(b"\n Wrong title\n\n rtklib2 convbin [option ...] file\n", "stderr"),
                     (good, "stdout"), (b"usage: unrelated command\n", "stderr")]:

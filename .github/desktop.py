@@ -310,7 +310,8 @@ def check_startup(folder, target):
               (cli, ["-h"], "\n usage: rtklib2 <command> [options]\n", False),
               (cli, ["convbin", "-h"], "\n Synopsis\n\n rtklib2 convbin [option ...] file\n", False),
               (cli, ["str2str", "-h"],
-               "\n usage: rtklib2 str2str [-in stream] [-out stream [-out stream...]] [options]\n", False)]
+               "\n usage: rtklib2 str2str [-in stream] [-out stream [-out stream...]] [options]\n", False),
+              (cli, ["rnx2rtkp", "-h"], "\n usage: rtklib2 rnx2rtkp [option]... file file [...]\n", False)]
     for program, args, expected, exact in checks:
         result = command([str(program), *args], cwd=folder, timeout=STARTUP_TIMEOUT_SECONDS)
         stdout, stderr = (data.replace(b"\r\n", b"\n").decode("utf-8") for data in (result.stdout, result.stderr))
