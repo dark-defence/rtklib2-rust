@@ -610,7 +610,8 @@ Programs (8).
   no line for the epoch, the line of the other one stays. The one line of a static run stays
   for each session. A file for each session keeps its own line.
 - Effect: A file has one line for an epoch. In a test with two borders the line left out of a
-  backward run was a float solution 0.27 m and 0.47 m off; the one that stays is fixed, 2 mm.
+  backward run was a float solution, 0.47 m and 0.27 m from the median of the fixed lines;
+  the one that stays is fixed, within 2 mm of it.
 
 ## Solution and text formats
 
