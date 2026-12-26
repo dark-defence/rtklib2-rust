@@ -17,7 +17,9 @@ import struct
 import subprocess
 import tempfile
 import tarfile
+import time
 import tomllib
+import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ET
 import zipfile
@@ -58,6 +60,11 @@ PE_IMPORT_DESCRIPTOR = struct.Struct("<IIIII")
 MAX_NATIVE_NAME_BYTES = 1024
 BUILD_TIMEOUT_SECONDS = 3600
 STARTUP_TIMEOUT_SECONDS = 30
+# A build of all archives fetches about a hundred notice texts. The server can answer once
+# that it is busy, so a text is asked for again after each of these waits.
+NOTICE_RETRY_WAITS_SECONDS = (5, 15, 45, 90)
+HTTP_TOO_MANY_REQUESTS = 429
+HTTP_SERVER_ERRORS = 500
 BLUR_INTERFACES = {"org_kde_kwin_blur", "org_kde_kwin_blur_manager"}
 # wayland-scanner 0.31.11 c_interfaces.rs:39-112 and protocol.rs:55-59,
 # applied only to the pinned blur.xml requests with named object arguments.
@@ -403,6 +410,25 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         raise ValueError("unexpected notice redirect")
 
 
+def fetch_notice(url, limit):
+    """At most `limit` bytes of a notice text. A busy server or a lost connection is asked
+    again; any other answer is final."""
+    opener = urllib.request.build_opener(NoRedirect())
+    for wait in (*NOTICE_RETRY_WAITS_SECONDS, None):
+        try:
+            with opener.open(url, timeout=30) as response:
+                require(response.url == url, "notice origin differs")
+                return response.read(limit)
+        except OSError as error:
+            final = (isinstance(error, urllib.error.HTTPError)
+                     and error.code != HTTP_TOO_MANY_REQUESTS
+                     and error.code < HTTP_SERVER_ERRORS)
+            if final or wait is None:
+                raise
+            print(f"notice text: {error}; asked again in {wait} s", flush=True)
+        time.sleep(wait)
+
+
 def upstream_notice(pin, cache, offline=False):
     # URLs come only from the checked-in catalog, never from a crate manifest.
     require(re.fullmatch(r"https://raw\.githubusercontent\.com/[A-Za-z0-9_-]+/"
@@ -414,10 +440,7 @@ def upstream_notice(pin, cache, offline=False):
         data = checked(regular_bytes(file), pin)
     else:
         require(not offline, "offline notice text is not cached")
-        opener = urllib.request.build_opener(NoRedirect())
-        with opener.open(pin["url"], timeout=30) as response:
-            require(response.url == pin["url"], "notice origin differs")
-            data = checked(response.read(pin["bytes"] + 1), pin)
+        data = checked(fetch_notice(pin["url"], pin["bytes"] + 1), pin)
     blob = hashlib.sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest()
     require(blob == pin["git_blob"], "upstream Git blob differs")
     if not file.exists():
