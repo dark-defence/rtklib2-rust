@@ -689,6 +689,51 @@ fn the_default_gives_a_line_for_each_solved_epoch_of_a_static_run() {
     assert_eq!(result.solutions.len(), solved);
 }
 
+/// Each solution names its rover epoch: an epoch without one is not named, a backward run
+/// names them in falling order, and the one line of a static run names none. The expected
+/// indexes are the epochs for which the observer of the run saw a solution.
+#[test]
+fn each_solution_names_its_rover_epoch() {
+    let run = read_rtk_run("gps_kin");
+    let mut rover = run.rover.clone();
+    rover[2].satellites.clear();
+    let input = PostInput::relative(&rover, &run.base, run.base_position, &run.nav);
+    let relative = |direction| {
+        let mut options = PostOptions::relative(pair_options(&run));
+        options.direction = direction;
+        options
+    };
+    for options in [
+        PostOptions::single(SppOptions::default()),
+        relative(Direction::Forward),
+        relative(Direction::Backward),
+    ] {
+        let mut solved = Vec::new();
+        let result = process(&input, &options, &mut |step| {
+            if step.solution.is_ok() {
+                solved.push(step.index);
+            }
+            ControlFlow::Continue(())
+        })
+        .expect("run");
+        assert!(!solved.contains(&2) && solved.contains(&1) && solved.contains(&3));
+        assert_eq!(result.epochs, solved);
+        assert_eq!(result.epochs.len(), result.solutions.len());
+        let falls = options.direction == Direction::Backward;
+        assert!(result.epochs.is_sorted_by(|a, b| (a > b) == falls));
+    }
+    let mut options = relative(Direction::Forward);
+    let RtkMode::Kinematic = pair_options(&run).mode else {
+        panic!("kinematic run")
+    };
+    if let PostMethod::Relative(rtk) = &mut options.method {
+        rtk.mode = RtkMode::Static;
+    }
+    options.one_solution = true;
+    let result = process(&input, &options, &mut |_| ControlFlow::Continue(())).expect("run");
+    assert_eq!((result.solutions.len(), result.epochs.len()), (1, 0));
+}
+
 /// Marks take their positions from the solutions of the epochs, with one line or all.
 #[test]
 fn one_solution_keeps_the_marks() {
