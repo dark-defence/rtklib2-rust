@@ -16,6 +16,8 @@ use rtklib2_core::time::Time;
 
 #[cfg(all(test, debug_assertions))]
 pub(crate) use self::compare::Distance;
+#[cfg(all(test, debug_assertions))]
+pub(crate) use self::compare::Lines;
 pub(crate) use self::compare::{Compare, Compared, number_text, reference_of};
 use self::compare::{card, draw};
 pub(crate) use self::legend::Colouring;
@@ -24,6 +26,7 @@ use crate::cursor::Held;
 use crate::layers::{AllBox, AllBoxes, KmlShown, Position, Shown, kind_name, paint_mark};
 use crate::map::ground::{self, Closer, Ground, Sheets};
 use crate::map::labels::{self, Newest, Wish};
+use crate::map::links::{self, Links};
 use crate::map::moves::{self, GO_TO_MIN_M, Moves, seen_at};
 use crate::map::orbits::{self, Colours, Object};
 use crate::map::pictures::Pictures;
@@ -38,7 +41,7 @@ use crate::panels::satellites::{self, CardState, Choice, Counts, Sky, chosen_col
 use crate::panels::time_bar;
 use crate::panels::{STALE_COLOR, distance_text, keep_group, none_text, place_text};
 use crate::position::{PositionState, with_age};
-use crate::track::{SolutionKind, TrackOrigin, TrackPoint};
+use crate::track::{SolutionKind, Track, TrackOrigin, TrackPoint};
 
 mod compare;
 mod legend;
@@ -298,6 +301,8 @@ pub(crate) struct MapView {
     pub(crate) colour: Colouring,
     /// The comparison of the tracks. It stays until the program ends.
     pub(crate) compare: Compare,
+    /// The lines every N seconds of the comparison.
+    links: Links,
     /// The box of the card of the comparison and its rows in the last frame.
     #[cfg(all(test, debug_assertions))]
     pub(crate) card: Option<(egui::Rect, Option<compare::Table>)>,
@@ -1006,6 +1011,7 @@ impl MapView {
         let table =
             (self.compare.on && marks).then(|| compare::table(tracks, self.compare.reference));
         let table = table.flatten();
+        let (every_s, ends) = self.links_of(tracks, table.as_ref(), &projection);
         if self.compare.on && marks {
             let ink = draw::LineInk {
                 color: Ink::new(dark, false).colour,
@@ -1013,7 +1019,9 @@ impl MapView {
                 rim_width: TRACK_EDGE,
             };
             let around = estimates_of(tracks, self.colour, dark);
-            let shapes = draw::under(&projection, &self.compare, table.as_ref(), &around, ink);
+            let every = links::shapes(&projection, &ends, ink.color, ink.rim);
+            let table = table.as_ref();
+            let shapes = draw::under(&projection, &self.compare, table, &around, every, ink);
             painter.set(under, egui::Shape::Vec(shapes));
         }
         #[cfg(all(test, debug_assertions))]
@@ -1056,6 +1064,7 @@ impl MapView {
                 table: table.as_ref(),
                 colouring: self.colour,
                 dark,
+                every_s,
             };
             let area = card::show(ui, rect, corner, &card, &mut self.compare);
             taken.push(area);
@@ -1125,6 +1134,40 @@ impl MapView {
             }
         }
         buttons.all
+    }
+
+    /// The N of the lines every N seconds from the reference of `table`, and with that
+    /// choice their ends.
+    fn links_of(
+        &mut self,
+        tracks: Tracks<'_>,
+        table: Option<&compare::Table>,
+        projection: &Projection,
+    ) -> (Option<f64>, Vec<[[f64; 3]; 2]>) {
+        let Some(table) = table else {
+            return (None, Vec::new());
+        };
+        let Some(reference) = tracks.shown.get(table.reference) else {
+            return (None, Vec::new());
+        };
+        let Some(newest) = reference.track.points().next_back() else {
+            return (None, Vec::new());
+        };
+        let others = tracks.shown.iter().enumerate();
+        let others = others.filter(|&(index, _)| index != table.reference);
+        let others: Vec<_> = others.map(|(_, one)| links_layer(one.track)).collect();
+        let mpp = projection.metres_per_point_at(newest.ground());
+        let every_s = self
+            .links
+            .every_s(links_layer(reference.track), others.len(), mpp);
+        let ends = every_s.filter(|_| self.compare.lines == compare::Lines::Every);
+        let ends = ends.map_or_else(Vec::new, |every_s| {
+            let lines = self
+                .links
+                .lines(links_layer(reference.track), &others, every_s);
+            lines.to_vec()
+        });
+        (every_s, ends)
     }
 
     /// The shapes of the globe: made again only when something of `wanted` changed.
@@ -1547,6 +1590,14 @@ fn choose_at(
         choice.toggle(one.entry.key);
     }
     true
+}
+
+/// A track as the lines every N seconds take it.
+fn links_layer(track: &Track) -> links::Layer<'_> {
+    links::Layer {
+        id: track.id(),
+        points: track.epochs(),
+    }
 }
 
 /// Zooms by the wheel or a pinch, when the pointer is over the view: around the pointer,

@@ -4,7 +4,7 @@
 use eframe::egui;
 use rtklib2_core::coord::{EnuVector, enu_to_ecef};
 
-use super::{Compare, Table};
+use super::{Compare, Lines, Table};
 use crate::estimate::{Axes, Estimate};
 use crate::map::moves::seen_at;
 use crate::map::projection::{Projection, on_ground};
@@ -96,12 +96,14 @@ fn shapes_of(projection: &Projection, one: Around, out: &mut Vec<egui::Shape>) {
     }
 }
 
-/// The ellipses and, above them, the lines of the card `table`.
+/// The ellipses, the lines `every` of the moments of every N seconds above them, and
+/// the lines of the card `table` above those.
 pub(crate) fn under(
     projection: &Projection,
     compare: &Compare,
     table: Option<&Table>,
     around: &[Around],
+    every: Vec<egui::Shape>,
     ink: LineInk,
 ) -> Vec<egui::Shape> {
     let mut out = Vec::new();
@@ -110,7 +112,9 @@ pub(crate) fn under(
             shapes_of(projection, one, &mut out);
         }
     }
-    let rows = table.filter(|_| compare.lines).map(|table| &table.rows);
+    out.extend(every);
+    let rows = table.filter(|_| compare.lines != Lines::Off);
+    let rows = rows.map(|table| &table.rows);
     let ends = rows.into_iter().flatten().filter_map(|row| row.ends);
     let lines: Vec<[egui::Pos2; 2]> = ends
         .filter_map(|[from, to]| Some([seen_at(projection, from)?, seen_at(projection, to)?]))

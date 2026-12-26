@@ -4,6 +4,7 @@
 pub(crate) mod fill;
 pub(crate) mod ground;
 pub(crate) mod labels;
+pub(crate) mod links;
 pub(crate) mod moves;
 pub(crate) mod orbits;
 pub(crate) mod path;

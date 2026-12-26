@@ -51,10 +51,20 @@ pub(crate) struct Compare {
     /// The track that the user chose to compare with. It holds while that track is
     /// shown.
     pub(crate) reference: Option<TrackOrigin>,
-    /// Lines lead from the reference to the other tracks.
-    pub(crate) lines: bool,
+    /// Which lines lead from the reference to the other tracks.
+    pub(crate) lines: Lines,
     /// The estimates of the tracks are drawn.
     pub(crate) ellipses: bool,
+}
+
+/// The lines from the reference to the other tracks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Lines {
+    Off,
+    /// Those of the moment of the card.
+    Moment,
+    /// Those of the moment, and one at every N seconds.
+    Every,
 }
 
 /// The card is off at the start; lines and ellipses are on (start values, `untested`).
@@ -63,7 +73,7 @@ impl Default for Compare {
         Compare {
             on: false,
             reference: None,
-            lines: true,
+            lines: Lines::Moment,
             ellipses: true,
         }
     }
