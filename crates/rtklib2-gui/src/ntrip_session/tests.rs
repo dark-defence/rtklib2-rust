@@ -26,7 +26,7 @@ use loopback::{accept_before, read_request, read_until, repeat_connect};
 /// The bounded peers of the loopback tests of `rtklib2-stream`.
 #[allow(dead_code, reason = "this file uses only some of the helpers")]
 #[path = "../../../rtklib2-stream/tests/loopback/mod.rs"]
-mod loopback;
+pub(crate) mod loopback;
 
 /// A NAV-PVT of 2026-10-27, a Tuesday, with a position. The UTC time is 12:00:00 less a
 /// quarter of a second, so GPST is 18 s more: 12:00:17.75, which is 216,017.75 s of its

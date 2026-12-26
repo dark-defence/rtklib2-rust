@@ -9,6 +9,7 @@ use rtklib2_stream::Error;
 
 use super::*;
 use crate::live_spp::tests::live;
+use crate::ntrip_session::tests::loopback::{accept_before, repeat_connect};
 use crate::ntrip_session::tests::{messages_of, noon_pvt};
 use crate::session::{ByteLink, EventSink, Flow, Session};
 
@@ -145,7 +146,7 @@ fn list_from(answer: &'static [u8]) -> Table {
     let listener = TcpListener::bind("127.0.0.1:0").expect("a listener");
     let port = listener.local_addr().expect("address").port();
     let caster = std::thread::spawn(move || {
-        let (mut stream, _) = listener.accept().expect("a client");
+        let mut stream = accept_before(&listener);
         let mut request = [0u8; 1024];
         let _ = std::io::Read::read(&mut stream, &mut request);
         stream.write_all(answer).expect("answer");
@@ -153,7 +154,13 @@ fn list_from(answer: &'static [u8]) -> Table {
     let mut corrections = filled();
     corrections.form.caster = "127.0.0.1".to_owned();
     corrections.form.port = port.to_string();
-    corrections.get_list(|| {});
+    // As `get_list`, with a connect that is repeated when the system has no room.
+    let settings = corrections.form.settings("").expect("the fields");
+    let work = move |_: &_| {
+        repeat_connect(|| source_table(&settings, CONNECT_TIMEOUT))
+            .map_err(|error| error.to_string())
+    };
+    corrections.read_list(Job::start("test", work, || {}));
     poll_until(&mut corrections, |c| !c.is_busy());
     caster.join().expect("the caster");
     corrections.table
