@@ -108,6 +108,8 @@ fn p5_a_day_of_lists_stays_small() {
     let newest = past.lists.back().expect("lists").time;
     let oldest = past.lists.front().expect("lists").time;
     assert!(newest - oldest <= PAST_MAX_S, "P5 age");
+    let day_less_a_minute_s = 23.0 * 3600.0 + 59.0 * 60.0;
+    assert!(newest - oldest >= day_less_a_minute_s, "P5 a day stays");
     assert!(past.lists.len() <= 8_641, "P5 count {}", past.lists.len());
     let bytes: usize = past
         .lists

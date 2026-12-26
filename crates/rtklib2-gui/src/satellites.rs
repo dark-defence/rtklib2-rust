@@ -233,8 +233,8 @@ impl Satellites {
         self.clock = Some((time, at));
     }
 
-    /// Adds these records. Then the records that are older than the age of the store
-    /// before the last time of the receiver go; before the first time nothing goes.
+    /// Adds these records. Then the records that are more than `record_age_s` before the
+    /// last time of the receiver go; before the first time nothing goes.
     pub(crate) fn on_records(&mut self, records: Navigation) {
         self.records.merge(records);
         self.store += 1;
@@ -251,9 +251,10 @@ impl Satellites {
         self.record_age_s = RECORD_AGE_MAX_S;
     }
 
-    /// The last time of the receiver.
-    pub(crate) fn last_time(&self) -> Option<Time> {
-        Some(self.clock?.0)
+    /// How old a record of the store can get (s).
+    #[cfg(test)]
+    pub(crate) fn record_age_s(&self) -> f64 {
+        self.record_age_s
     }
 
     /// The time of the receiver at `now`: the last one and the time since it arrived.

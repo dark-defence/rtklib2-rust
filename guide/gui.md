@@ -605,10 +605,10 @@ speed: 1x, 10x, 60x or 600x of the time of the clock, 10x at the start. **Play**
 the moment. It starts at the beginning when there is no moment, when the moment is the
 end, or when it lies outside what the bar goes over. At the end it stops: with a live
 track or the satellites of a live receiver the map shows the newest data again, else the
-last epoch stays. A long empty time that the slider draws short is jumped over. The slider and the steps work while it plays,
-and it goes on from there. The pointer over a plot does not move the moment while it
-plays; a click does. It pauses when you leave the views that hold the bar: **Map** and
-**Plots**, and the views of a selected recording (see below).
+last epoch stays. A long empty time that the slider draws short is jumped over. The slider
+and the steps work while it plays, and it goes on from there. The pointer over a plot does
+not move the moment while it plays; a click does. It pauses when you leave the views that
+hold the bar: **Map** and **Plots**, and the views of a selected recording (see below).
 
 In the views **Map** and **Plots** the key Space plays and pauses, and `,` and `.` step to
 the epoch before and after. The keys work while no field, button or menu has the keyboard,
