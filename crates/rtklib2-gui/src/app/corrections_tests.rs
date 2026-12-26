@@ -9,6 +9,7 @@ use crate::corrections::State;
 use crate::corrections::tests::{Fed, WAIT, fed};
 use crate::ntrip_session::tests::messages_of;
 use crate::ntrip_session::{CasterData, CasterEvent, CasterHandle};
+use crate::panels::corrections::Ask;
 use crate::receivers::ReceiverId;
 use crate::session::{Command, Event, SessionHandle};
 
@@ -86,6 +87,42 @@ fn the_corrections_of_one_receiver_never_reach_the_port_of_another() {
     let other = app.receivers.get(b).expect("B");
     assert_eq!(other.corrections.state, State::Idle);
     assert_eq!(other.corrections.received.bytes, 0);
+}
+
+// The actions of the view and of the left panel work on their own receiver; what was
+// set is there again when that receiver is selected again.
+#[test]
+fn an_action_changes_only_the_receiver_that_it_is_for() {
+    let (mut app, a, b) = two();
+    let (handle_a, _feed_a, _) = fed();
+    let (handle_b, _feed_b, _) = fed();
+    open(&mut app, a, handle_a);
+    open(&mut app, b, handle_b);
+    app.receivers.select(a);
+    let corrections = &mut app.entry_mut().corrections;
+    corrections.set_gga(true);
+    corrections.set_forward(true);
+    corrections.long_range = true;
+    app.receivers.show_base(a, false);
+    app.do_corrections(Ask::Disconnect, Instant::now());
+    assert!(!app.entry().corrections.is_open());
+    // No field is filled, so nothing is asked of a caster.
+    for ask in [Ask::GetList, Ask::Connect] {
+        app.entry_mut().corrections.input_error = None;
+        app.do_corrections(ask, Instant::now());
+        assert!(app.entry().corrections.input_error.is_some());
+    }
+
+    app.receivers.select(b);
+    let other = &app.entry().corrections;
+    assert!(other.is_open() && other.input_error.is_none());
+    assert!(!other.gga() && !other.forward() && !other.long_range && other.show_base);
+    app.do_corrections(Ask::Disconnect, Instant::now());
+
+    app.receivers.select(a);
+    let first = &app.entry().corrections;
+    assert!(first.gga() && first.forward() && first.long_range && !first.show_base);
+    assert!(first.input_error.is_some());
 }
 
 #[test]
@@ -236,7 +273,7 @@ mod draw {
     fn an_input_error_and_the_states_of_a_connection_are_drawn() {
         let mut app = filled();
         app.entry_mut().corrections.form.port = "x".to_owned();
-        app.do_corrections(crate::panels::corrections::Ask::Connect, app.now());
+        app.do_corrections(Ask::Connect, app.now());
         assert!(view(&mut app).has("Wrong port: \"x\""));
 
         let (handle, _feed, _) = fed();
@@ -284,6 +321,47 @@ mod draw {
         };
         data.reads.push_back((at, 10));
         CasterEvent::Data(Box::new(data))
+    }
+
+    // The narrowest window of the program, with a list of long texts and with data.
+    #[test]
+    fn nothing_is_wider_than_a_small_window_in_both_themes() {
+        let long = "A-LONG-TEXT-OF-A-CASTER-".repeat(8);
+        let mut app = with_table(vec![hidden_entry(&long, "1")]);
+        let (handle, _feed, _) = fed();
+        app.entry_mut().corrections.open(handle);
+        let now = app.now();
+        app.entry_mut()
+            .corrections
+            .take(CasterEvent::Connected(now));
+        app.entry_mut().corrections.take(data_at(now));
+        app.entry_mut().corrections.set_gga(true);
+        app.entry_mut().corrections.set_forward(true);
+        app.view = View::Corrections;
+        let size = egui::vec2(800.0, 500.0);
+        for theme in [egui::Theme::Dark, egui::Theme::Light] {
+            app.ctx.set_theme(theme);
+            let ctx = app.ctx.clone();
+            let mut shapes = Vec::new();
+            for _ in 0..3 {
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                    ..egui::RawInput::default()
+                };
+                let mut output = ctx.run_ui(input, |ui| app.draw(ui));
+                output.textures_delta.clear();
+                shapes = output.shapes;
+            }
+            for clipped in &shapes {
+                if let egui::Shape::Text(text) = &clipped.shape
+                    && !text.galley.text().is_empty()
+                {
+                    let shown = clipped.shape.visual_bounding_rect();
+                    let wide = shown.right() - size.x;
+                    assert!(wide <= 0.5, "{:?}: {wide}", text.galley.text());
+                }
+            }
+        }
     }
 
     #[test]
@@ -515,6 +593,20 @@ mod draw {
             assert!((far - reach).abs() < 15.0, "{width_m}: {far}");
         }
         assert!(line_of(100_000.0, false).1.is_empty());
+    }
+
+    // While the satellites are drawn the map has no mark, so no base station either.
+    #[test]
+    fn the_base_is_not_drawn_with_the_satellites() {
+        // Seen from so far that the satellites of the receiver can be drawn.
+        let mut app = map_with_base(80_000_000.0);
+        give_base(&mut app, 40.0);
+        for shown in [false, true, false] {
+            app.satellites.shown = shown;
+            let drawn = map_drawn(&mut app);
+            let base = drawn.has("Base of Receiver 1");
+            assert_eq!(base, !shown, "{}", drawn.text);
+        }
     }
 
     #[test]
