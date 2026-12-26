@@ -2095,7 +2095,7 @@ fn a_full_channel_drops_an_spp_update_and_the_recording_gets_every_byte() {
     assert_eq!(kinds_of(&kept), ["message", "message"]);
 }
 
-/// A terminal update waits in one slot. Reads and recording go on under pressure;
+/// A terminal update waits in the queue. Reads and recording go on under pressure;
 /// after room is made, an idle step delivers it without another input byte.
 #[test]
 fn a_terminal_spp_update_survives_pressure_and_arrives_on_idle() {
@@ -2117,7 +2117,7 @@ fn a_terminal_spp_update_survives_pressure_and_arrives_on_idle() {
         vec![SessionEvent::Stopped { error }],
         Instant::now(),
     ));
-    assert!(session.sink.pending_spp.is_some());
+    assert!(!session.sink.pending.is_empty());
     assert_eq!(
         session.sink.dropped(),
         0,
@@ -2125,7 +2125,7 @@ fn a_terminal_spp_update_survives_pressure_and_arrives_on_idle() {
     );
     for _ in 0..2 {
         assert_eq!(session.step(), Flow::Continue);
-        assert!(session.sink.pending_spp.is_some());
+        assert!(!session.sink.pending.is_empty());
     }
     assert_eq!(
         session.sink.dropped(),
@@ -2137,7 +2137,7 @@ fn a_terminal_spp_update_survives_pressure_and_arrives_on_idle() {
     assert!(written.lock().unwrap().is_empty());
     assert!(matches!(drain(&events).as_slice(), [Event::Opened]));
     assert_eq!(session.step(), Flow::Continue);
-    assert!(session.sink.pending_spp.is_none());
+    assert!(session.sink.pending.is_empty());
     let kept = drain(&events);
     let [Event::Spp(update)] = kept.as_slice() else {
         panic!("one terminal update arrives before any ordinary event");
@@ -2146,6 +2146,50 @@ fn a_terminal_spp_update_survives_pressure_and_arrives_on_idle() {
     assert_eq!(session.step(), Flow::Continue);
     assert!(drain(&events).is_empty(), "the stop is delivered only once");
     assert!(session.recorder.is_some());
+}
+
+/// Nobody reads and the channel of one slot is full: the steps go on, the recording
+/// gets every byte and no report is lost. The test has its own time limit, so a send
+/// that waits for room fails it and does not hang it.
+#[test]
+fn a_silent_window_stops_neither_reads_nor_recording_and_loses_no_report() {
+    const STEPS: u64 = 50;
+    let (done_sender, done) = mpsc::channel();
+    std::thread::spawn(move || {
+        let reads = (0..STEPS).map(|i| Ok(vec![i as u8])).collect();
+        let (link, _) = FakeLink::new(reads);
+        let (mut session, events, commands) = make_session(link, 1);
+        let sink = SharedSink::default();
+        session.recorder = Some(Recorder::from_writer(
+            Box::new(sink.clone()),
+            PathBuf::from("test.ubx"),
+        ));
+        for tag in 0..STEPS {
+            commands
+                .send(Command::Queue(Tag(tag), Request::VersionPoll))
+                .unwrap();
+            assert_eq!(session.step(), Flow::Continue);
+        }
+        let recorded = sink.0.lock().unwrap().clone();
+        let mut reports = Vec::new();
+        loop {
+            let arrived = drain(&events);
+            if arrived.is_empty() {
+                break;
+            }
+            reports.extend(reports_of(arrived));
+            session.sink.flush_pending();
+        }
+        done_sender.send((recorded, reports)).unwrap();
+    });
+    let (recorded, reports) = done
+        .recv_timeout(Duration::from_secs(10))
+        .expect("a step waits for the window");
+    assert_eq!(recorded, (0..STEPS).map(|i| i as u8).collect::<Vec<_>>());
+    assert_eq!(
+        reports.iter().map(|r| r.tag).collect::<Vec<_>>(),
+        (0..STEPS).map(Tag).collect::<Vec<_>>()
+    );
 }
 
 #[test]
@@ -2169,9 +2213,9 @@ fn off_and_new_runs_clear_a_pending_terminal_update() {
             }],
             Instant::now(),
         ));
-        assert!(session.sink.pending_spp.is_some());
+        assert!(!session.sink.pending.is_empty());
         assert_eq!(session.handle_command(command), Flow::Continue);
-        assert!(session.sink.pending_spp.is_none());
+        assert!(session.sink.pending.is_empty());
         drain(&events);
         assert_eq!(session.step(), Flow::Continue);
         assert!(drain(&events).is_empty());
@@ -2194,7 +2238,7 @@ fn a_pending_terminal_update_precedes_the_final_disconnect() {
         }],
         Instant::now(),
     ));
-    assert!(session.sink.pending_spp.is_some());
+    assert!(!session.sink.pending.is_empty());
     drain(&events);
     session.finish("gone".to_owned());
     assert!(matches!(

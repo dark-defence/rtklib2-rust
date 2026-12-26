@@ -725,13 +725,16 @@ impl SessionCore {
     }
 }
 
-/// Sends events to the user interface through a bounded channel.
+/// Sends events to the user interface through a bounded channel. No call waits while
+/// the receiver or the recorder runs; only [`EventSink::send_last`] does.
 pub(crate) struct EventSink {
     sender: SyncSender<Event>,
     dropped: u64,
     repaint: Box<dyn Fn() + Send>,
-    /// One terminal SPP update, retried before ordinary lossy events.
-    pending_spp: Option<Event>,
+    /// Events that must arrive and found no room, oldest first. The queue stays small:
+    /// it holds at most one report for each request of the user, the events of the
+    /// recording and one terminal SPP update.
+    pending: VecDeque<Event>,
 }
 
 impl EventSink {
@@ -741,7 +744,7 @@ impl EventSink {
             sender,
             dropped: 0,
             repaint,
-            pending_spp: None,
+            pending: VecDeque::new(),
         }
     }
 
@@ -750,12 +753,13 @@ impl EventSink {
         self.dropped
     }
 
-    /// Sends an event; when the channel is full, drops it and counts it. It does not
-    /// tell whether the user interface is gone: the loop ends when the command channel
-    /// closes, and only `Session::start` checks the result of `send_reliable`.
+    /// Sends an event; when the channel is full or older events still wait, drops it and
+    /// counts it. It does not tell whether the user interface is gone: the loop ends when
+    /// the command channel closes, and only `Session::start` checks the result of
+    /// `send_reliable`.
     pub(crate) fn send_lossy(&mut self, event: Event) {
-        self.flush_pending_spp();
-        if self.pending_spp.is_some() {
+        self.flush_pending();
+        if !self.pending.is_empty() {
             self.dropped += 1;
             (self.repaint)();
             return;
@@ -768,38 +772,76 @@ impl EventSink {
 
     fn send_spp(&mut self, update: SppUpdate) {
         if update.is_terminal() {
-            self.pending_spp = Some(Event::Spp(update));
-            self.flush_pending_spp();
+            self.send_reliable(Event::Spp(update));
         } else {
             self.send_lossy(Event::Spp(update));
         }
     }
 
-    /// Never wait for room while receiver or recorder is running.
-    fn flush_pending_spp(&mut self) {
-        let Some(event) = self.pending_spp.take() else {
+    /// Drops the SPP updates that still wait; all other events stay.
+    fn forget_spp(&mut self) {
+        self.pending.retain(|event| !matches!(event, Event::Spp(_)));
+    }
+
+    /// Sends the waiting events while there is room. Never waits.
+    fn flush_pending(&mut self) {
+        if self.pending.is_empty() {
             return;
-        };
-        if let Err(TrySendError::Full(event)) = self.sender.try_send(event) {
-            self.pending_spp = Some(event);
+        }
+        while let Some(event) = self.pending.pop_front() {
+            match self.sender.try_send(event) {
+                Ok(()) => (),
+                Err(TrySendError::Full(event)) => {
+                    self.pending.push_front(event);
+                    break;
+                }
+                // Nobody will read: nothing is worth keeping.
+                Err(TrySendError::Disconnected(_)) => self.pending.clear(),
+            }
         }
         (self.repaint)();
     }
 
-    /// Sends an event that must arrive; waits while the channel is full (and wakes the
-    /// user interface first, so that it drains the channel). Wakes it again after the
-    /// send. Returns `false` when the user interface is gone.
+    /// Sends an event that must arrive, in order and without a wait: it stays in a queue
+    /// until there is room. Returns `false` when the user interface is gone.
     pub(crate) fn send_reliable(&mut self, event: Event) -> bool {
-        let sent = match self.sender.try_send(event) {
-            Ok(()) => true,
-            Err(TrySendError::Full(event)) => {
-                (self.repaint)();
-                self.sender.send(event).is_ok()
+        self.pending.push_back(event);
+        while let Some(event) = self.pending.pop_front() {
+            match self.sender.try_send(event) {
+                Ok(()) => (),
+                Err(TrySendError::Full(event)) => {
+                    self.pending.push_front(event);
+                    break;
+                }
+                Err(TrySendError::Disconnected(_)) => {
+                    self.pending.clear();
+                    (self.repaint)();
+                    return false;
+                }
             }
-            Err(TrySendError::Disconnected(_)) => false,
-        };
+        }
         (self.repaint)();
-        sent
+        true
+    }
+
+    /// Sends the waiting events and then `last`, and waits while the channel is full.
+    /// Only for the end of the connection, when the port and the files are closed.
+    fn send_last(&mut self, last: Event) {
+        self.pending.push_back(last);
+        while let Some(event) = self.pending.pop_front() {
+            match self.sender.try_send(event) {
+                Ok(()) => (),
+                Err(TrySendError::Full(event)) => {
+                    // Wake the user interface first, so that it drains the channel.
+                    (self.repaint)();
+                    if self.sender.send(event).is_err() {
+                        self.pending.clear();
+                    }
+                }
+                Err(TrySendError::Disconnected(_)) => self.pending.clear(),
+            }
+            (self.repaint)();
+        }
     }
 }
 
@@ -929,7 +971,7 @@ impl<L: ByteLink> Session<L> {
                 }
             }
         }
-        self.sink.flush_pending_spp();
+        self.sink.flush_pending();
         let mut buffer = [0u8; READ_BUFFER_SIZE];
         let started = Instant::now();
         let result = self.link.read(&mut buffer);
@@ -946,7 +988,7 @@ impl<L: ByteLink> Session<L> {
                 if let Flow::Stop(reason) = self.send_queued(now) {
                     return Flow::Stop(reason);
                 }
-                self.sink.flush_pending_spp();
+                self.sink.flush_pending();
                 match self.core.note_read(count, elapsed, self.read_timeout) {
                     Some(reason) => Flow::Stop(reason.to_owned()),
                     None => Flow::Continue,
@@ -963,11 +1005,8 @@ impl<L: ByteLink> Session<L> {
         self.stop_recording();
         let Session { link, mut sink, .. } = self;
         drop(link);
-        // Input and recording have ended; keep the terminal update before disconnect.
-        if let Some(event) = sink.pending_spp.take() {
-            sink.send_reliable(event);
-        }
-        sink.send_reliable(Event::Disconnected(reason));
+        // Input and recording have ended: now the thread may wait for the window.
+        sink.send_last(Event::Disconnected(reason));
     }
 
     /// Runs until the connection ends.
@@ -999,15 +1038,15 @@ impl<L: ByteLink> Session<L> {
             }
             Command::StopRecording => self.stop_recording(),
             Command::StartSpp(run) => {
-                self.sink.pending_spp = None;
+                self.sink.forget_spp();
                 self.core.start_spp(run);
             }
             Command::StopSpp => {
-                self.sink.pending_spp = None;
+                self.sink.forget_spp();
                 self.core.stop_spp();
             }
             Command::ChangeSpp(run) => {
-                self.sink.pending_spp = None;
+                self.sink.forget_spp();
                 self.core.change_spp(run);
             }
             Command::Disconnect => return Flow::Stop(DISCONNECTED_TEXT.to_owned()),
@@ -1205,7 +1244,7 @@ fn io_thread(
     match SerialPort::open(path, &settings) {
         Ok(port) => Session::new(port, sink, commands, read_timeout, startup).run(),
         Err(error) => {
-            sink.send_reliable(Event::Disconnected(format!("Cannot open {path}: {error}")));
+            sink.send_last(Event::Disconnected(format!("Cannot open {path}: {error}")));
         }
     }
 }
