@@ -394,3 +394,43 @@ fn an_output_of_an_earlier_run_is_not_written_over() {
     assert_eq!(stderr.lines().last(), Some(refused.as_str()), "{stderr}");
     assert_eq!(lines_of(&text(&folder.file("0759.pos")), false).len(), 115);
 }
+
+/// A second name of the file that the first run made is no file of an earlier
+/// call, also when the second run fails before it makes its outputs.
+#[test]
+fn a_file_of_the_same_call_under_another_text_is_not_an_earlier_one() {
+    let folder = TempDir::new("same-file");
+    std::fs::copy(workspace().join(GPS[0]), folder.file("r_0759.obs")).unwrap();
+    let nav = absolute(GPS[2]);
+    let args = ["--rover", "0759 ./0759", "-o", "%r.pos", "r_%r.obs", &nav];
+    let (code, _, stderr) = run_in(&folder.0, &join(&[&SINGLE, &args]));
+    assert_eq!(code, Some(1), "{stderr}");
+    assert_eq!(
+        stderr.lines().last(),
+        Some("./0759.pos: cannot open r_./0759.obs: no file of this name"),
+        "{stderr}"
+    );
+}
+
+/// The files of a span that are not there are named also when the output fails.
+#[test]
+fn missing_files_are_named_for_a_failed_output() {
+    let folder = TempDir::new("missing-failed");
+    let base = text(&workspace().join(GPS[1]));
+    let without: String = base
+        .split_inclusive('\n')
+        .filter(|line| !line.contains("APPROX POSITION XYZ"))
+        .collect();
+    std::fs::write(folder.file("gone.obs"), without).unwrap();
+    std::fs::write(folder.file("o.conf"), "ant2-postype=rinexhead\n").unwrap();
+    std::fs::copy(workspace().join(GPS[0]), folder.file("rover_00.obs")).unwrap();
+    let nav = absolute(GPS[2]);
+    let span = ["-ts", "2005/4/2", "0:00:00", "-te", "2005/4/2", "1:30:00"];
+    let args = ["-k", "o.conf", "-o", "out.pos", "rover_%h.obs", "gone.obs"];
+    let (code, _, stderr) = run_in(&folder.0, &join(&[&span, &args, &[&nav]]));
+    assert_eq!(code, Some(1), "{stderr}");
+    assert_eq!(
+        stderr,
+        "file not found, left out: rover_01.obs\ngone.obs: no position in the header\n"
+    );
+}

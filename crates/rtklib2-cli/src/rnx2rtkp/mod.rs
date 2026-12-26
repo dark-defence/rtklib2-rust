@@ -76,7 +76,7 @@ mod tests;
 use std::cell::Cell;
 use std::io::{self, BufWriter, Write};
 use std::ops::ControlFlow;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -212,9 +212,19 @@ struct Done {
     passes: usize,
     /// Whether the names gave more than one run.
     several: bool,
-    /// For each `.pos` file its name and its report or error, in the order of the
-    /// runs; one with no name for standard output.
-    results: Vec<(String, Result<PostReport, PostError>)>,
+    /// What became of each `.pos` file, in the order of the runs.
+    results: Vec<Outcome>,
+}
+
+/// What became of one `.pos` file.
+struct Outcome {
+    /// The name of the file; empty for standard output.
+    name: String,
+    /// The files that this call made for it, also incomplete ones.
+    files: Vec<String>,
+    /// Names of input files that are not there and were left out.
+    missing_files: Vec<String>,
+    result: Result<PostReport, PostError>,
 }
 
 /// The names of the runs of the arguments: the inputs, which may hold `*` and key
@@ -293,7 +303,8 @@ fn attempt(
     let mut listening = false;
     let seen = Cell::new(0);
     // Called once for each run; the handlers are set at the first one.
-    let mut prepare = |_: &PlannedRun, data: &PostData, pos: &mut PosOptions| {
+    let several = runs.len() > 1;
+    let mut prepare = |run: &PlannedRun, data: &PostData, pos: &mut PosOptions| {
         if !listening {
             listen(&flag)
                 .map_err(|error| PostError::Refused(format!("signal handler error: {error}")))?;
@@ -307,9 +318,10 @@ fn attempt(
         }
         seen.set(0);
         let mut options = options.clone();
-        let setups = antennas
-            .as_ref()
-            .and_then(|file| setup::set_antennas(&set, data, file, &mut options, messages));
+        let output = line_start(run.output(), several);
+        let setups = antennas.as_ref().and_then(|file| {
+            setup::set_antennas(&set, data, file, &output, &mut options, messages)
+        });
         if set.writes_option_lines() {
             pos.option_lines = set.option_lines(setups.as_ref());
         }
@@ -324,19 +336,28 @@ fn attempt(
             ControlFlow::Continue(())
         }
     };
-    let several = runs.len() > 1;
     let results = match (&config.output, runs.as_slice()) {
         (Some(_), _) => run_all(&runs, &base, &output, &mut prepare, &mut observer)
             .map_err(failed)?
             .into_iter()
-            .map(|run| (run.output, run.result))
+            .map(|run| Outcome {
+                name: run.output,
+                files: run.files,
+                missing_files: run.missing_files,
+                result: run.result,
+            })
             .collect(),
         (None, [run]) => {
             let mut text = BufWriter::new(out);
             let report =
                 run_planned_to_writer(run, &base, &output, &mut text, &mut prepare, &mut observer)
                     .map_err(failed)?;
-            vec![(String::new(), Ok(report))]
+            vec![Outcome {
+                name: String::new(),
+                files: Vec::new(),
+                missing_files: report.missing_files.clone(),
+                result: Ok(report),
+            }]
         }
         (None, _) => return Err("several runs need an output file (-o)".to_owned()),
     };
@@ -348,23 +369,31 @@ fn attempt(
     })
 }
 
-/// Whether the file at `output` is still that of an earlier call: the error came
-/// before the outputs of the run were made or emptied.
-fn old_file_stays(output: &str, error: &PostError) -> bool {
-    let untouched = match error {
-        PostError::Write { .. } | PostError::Engine(_) => false,
-        PostError::Output { error, .. } => matches!(error.failure, OutputFailure::Open { .. }),
-        _ => true,
-    };
-    untouched && Path::new(output).is_file()
+/// The start of a line about one output: its name, when the call has several.
+fn line_start(output: &str, several: bool) -> String {
+    match several {
+        true => format!("{output}: "),
+        false => String::new(),
+    }
+}
+
+/// Whether the file at `output` is still that of an earlier call: it is there and
+/// is none of `made`, the files of this call. The files themselves are compared,
+/// not the texts of their names. An output that was refused as it names an input
+/// may be that input, so nothing is said of it.
+fn old_file_stays(output: &str, made: &[PathBuf], error: &PostError) -> bool {
+    if let PostError::Output { error, .. } = error
+        && matches!(error.failure, OutputFailure::InputAlias { .. })
+    {
+        return false;
+    }
+    Path::new(output).is_file()
+        && std::fs::canonicalize(output).is_ok_and(|path| !made.contains(&path))
 }
 
 /// Writes the last lines of one output to `messages`; `output` is the start of
 /// the lines that count. Gives whether the run was stopped.
 fn report_lines(report: &PostReport, output: &str, done: &Done, messages: &mut dyn Write) -> bool {
-    for name in &report.missing_files {
-        let _ = writeln!(messages, "file not found, left out: {name}");
-    }
     if let Some(name) = &report.earlier_events_file {
         let _ = writeln!(
             messages,
@@ -398,11 +427,24 @@ fn execute(config: &Config, out: &mut dyn Write, messages: &mut dyn Write, stop:
         }
     };
     let mut code = 0;
-    for (name, result) in &done.results {
-        let output = match done.several {
-            true => format!("{name}: "),
-            false => String::new(),
-        };
+    let mut made = Vec::new();
+    for Outcome {
+        name,
+        files,
+        missing_files,
+        result,
+    } in &done.results
+    {
+        // An output can only name a file that an earlier one or itself made.
+        made.extend(
+            files
+                .iter()
+                .filter_map(|file| std::fs::canonicalize(file).ok()),
+        );
+        for name in missing_files {
+            let _ = writeln!(messages, "file not found, left out: {name}");
+        }
+        let output = line_start(name, done.several);
         match result {
             Ok(report) => {
                 if report_lines(report, &output, &done, messages) {
@@ -410,7 +452,7 @@ fn execute(config: &Config, out: &mut dyn Write, messages: &mut dyn Write, stop:
                 }
             }
             Err(error) => {
-                let stays = match done.several && old_file_stays(name, error) {
+                let stays = match done.several && old_file_stays(name, &made, error) {
                     true => "; the file of an earlier call stays",
                     false => "",
                 };
