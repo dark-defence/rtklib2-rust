@@ -963,6 +963,75 @@ fn satellites_picture(state: &RenderState) -> Shot {
     settled(state, &mut app)
 }
 
+/// A window with no receiver connected, for files and recordings.
+fn offline_window() -> App {
+    let mut app = App::offline();
+    app.connection = ConnectionPanel::with_texts(PORT, RECORD_FILE);
+    app.ground.base = Base::World;
+    app
+}
+
+/// The view Map with two tracks, the known point they are compared with, lines and
+/// ellipses.
+fn compare_picture(state: &RenderState) -> Shot {
+    let mut app = offline_window();
+    open_compared(&mut app);
+    app.view = View::Map;
+    app.map.compare.on = true;
+    app.map.compare.lines = Lines::Every;
+    let (lat, lon) = place(-4.0, 3.0);
+    app.map.camera = Some(Camera {
+        lat: lat.to_radians(),
+        lon: lon.to_radians(),
+        width_m: 40.0,
+    });
+    app.map.stay();
+    app.cursor
+        .keep(Time::from_gps_week(WEEK, 388_803.3).expect("a time"));
+    let (lat, lon) = place(0.0, 0.0);
+    let typed = [
+        format!("{lat:.9}"),
+        format!("{lon:.9}"),
+        format!("{HEIGHT_M:.3}"),
+    ];
+    app.known.open();
+    app.known.fill(typed.each_ref().map(String::as_str));
+    app.known.use_fields_of_window();
+    app.map.compare.reference = Some(Chosen::Point);
+    settled(state, &mut app)
+}
+
+/// The view Plots with two solution files of one drive.
+fn plots_picture(state: &RenderState) -> Shot {
+    let mut app = offline_window();
+    open_drive(&mut app);
+    // The third file is of another day, far from the others on the time axis.
+    let last = app.files.rows().last().expect("a row").number();
+    app.files.stop(last);
+    app.view = View::Plots;
+    app.cursor
+        .keep(Time::from_gps_week(WEEK, 388_950.0).expect("a time"));
+    settled(state, &mut app)
+}
+
+/// The view Map of a recording in the middle of it, with its time bar.
+fn recording_picture(state: &RenderState, log: &LogFile) -> Shot {
+    let mut app = offline_window();
+    open_and_read(&mut app, vec![log.path()]);
+    app.view = View::Map;
+    go_to_middle(&mut app);
+    settled(state, &mut app)
+}
+
+/// The window Make RINEX files of a recording, before the start.
+fn rinex_picture(state: &RenderState, log: &LogFile) -> Shot {
+    let mut app = offline_window();
+    open_and_read(&mut app, vec![log.path()]);
+    app.view = View::Map;
+    app.rinex.open(&log.path());
+    settled(state, &mut app)
+}
+
 #[test]
 #[ignore = "draws pictures for the guide"]
 fn picture_views_of_the_window() {
@@ -976,9 +1045,14 @@ fn picture_views_of_the_window() {
     std::fs::create_dir_all(&folder).expect("make the folder");
     let state = renderer();
     view_pictures(&state, &folder);
+    let log = LogFile::new("guide-recording", &sky_recording());
     let wide = [
         ("gui-map.png", map_picture(&state)),
         ("gui-satellites.png", satellites_picture(&state)),
+        ("gui-compare.png", compare_picture(&state)),
+        ("gui-plots.png", plots_picture(&state)),
+        ("gui-recording.png", recording_picture(&state, &log)),
+        ("gui-rinex.png", rinex_picture(&state, &log)),
     ];
     for (name, shot) in wide {
         publish(&folder, name, &shot, &shot.image);
