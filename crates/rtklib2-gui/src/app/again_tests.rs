@@ -654,8 +654,8 @@ fn names_stay_whole_beside_the_value_of_no_common_moment() {
     });
     let whole: Vec<&str> = galleys.collect();
     for name in ["Processed", UNWEIGHTED_WORD] {
-        assert!(whole.contains(&name), "L9 {name}: {texts:?}");
+        assert!(whole.contains(&name), "{name}: {texts:?}");
     }
     let said = texts.iter().filter(|one| one.0 == "no pair").count();
-    assert_eq!(said, 2, "L9 {texts:?}");
+    assert_eq!(said, 2, "{texts:?}");
 }

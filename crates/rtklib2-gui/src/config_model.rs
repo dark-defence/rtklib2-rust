@@ -1251,7 +1251,7 @@ impl ConfigModel {
         self.confirm.as_ref()
     }
 
-    /// The last note of the screen.
+    /// The last note of the screen; without one, what is under way.
     pub(crate) fn note(&self) -> &str {
         match self.note.is_empty() {
             true => &self.progress,

@@ -352,7 +352,7 @@ fn one_track_gives_the_text_of_one_track_and_no_line() {
 }
 
 /// Eight files beside each other.
-pub(super) fn eight() -> Vec<Made<'static>> {
+fn eight() -> Vec<Made<'static>> {
     let names = ["f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8"];
     let file = |(i, name): (usize, &'static str)| {
         let at = |second: i32| (f64::from(second), [3.0 * i as f64, f64::from(second), 0.0]);
