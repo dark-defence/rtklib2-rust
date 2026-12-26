@@ -281,8 +281,8 @@ pub struct PostReport {
     pub earlier_events_file: Option<String>,
     /// Rover epochs in the span.
     pub rover_epochs: usize,
-    /// Solutions of the run. With several sessions in one file, the solution of an epoch
-    /// that has its line from the other session (KD-PP20) is not counted;
+    /// Solutions of the run. With several sessions in one file, a solution whose line is left
+    /// out for that of the other session (KD-PP20) is not counted;
     /// [`PostReport::rover_epochs`] counts that epoch in both sessions. A solution above
     /// [`PosOptions::max_deviation`] is counted and has no line.
     pub solutions: usize,
@@ -1160,6 +1160,13 @@ impl Sink {
             return Ok(());
         };
         let all = held.lines.len();
+        // The lines fall in time: only a time up to the first one can be shared.
+        let last = held.lines.iter().find_map(|line| line.epoch);
+        let times: Vec<Time> = times
+            .iter()
+            .copied()
+            .filter(|&time| last.is_some_and(|last| time <= last))
+            .collect();
         // A solution with no line stays counted.
         let shared = |time| times.contains(&time);
         held.lines
@@ -1228,9 +1235,10 @@ impl Sink {
         Ok(())
     }
 
-    /// Does `run`, appends its text to the `.pos` and status files and keeps its marks.
-    /// These files are made at the first run, the events file at the first run with a time
-    /// mark. No output may be one of `inputs`. Gives whether the observer stopped the run.
+    /// Does `run`, appends its text to the `.pos` and status files and keeps its marks; the
+    /// lines of a backward run wait in `held`. These files are made at the first run, the
+    /// events file at the first run with a time mark. No output may be one of `inputs`. Gives
+    /// whether the observer stopped the run.
     fn add(
         &mut self,
         run: &Run,
@@ -1298,7 +1306,7 @@ impl Sink {
         // An epoch that the forward session before has a line for gets no second one.
         let all = lines.len();
         let taken = |time| self.border.contains(&time);
-        lines.retain(|line| !line.epoch.is_some_and(taken));
+        lines.retain(|line| !line.shown_epoch().is_some_and(taken));
         let second = all - lines.len();
         let shown: Vec<Time> = lines.iter().filter_map(Line::shown_epoch).collect();
         self.write_held(&shown)?;

@@ -1763,6 +1763,18 @@ fn the_line_of_the_new_session_stays_when_the_one_before_has_none() {
     });
 }
 
+/// The new session has no line for 00:20:00 by the limit of the deviation: the line of the
+/// session that ends stays, and both solutions are counted.
+#[test]
+fn a_solution_with_no_line_in_the_new_session_stays_counted() {
+    check_borders("plan-border-limit-new", [false; 3], 0, &|run, pos| {
+        if run % 3 == 2 {
+            pos.max_deviation = Some(1e-9);
+        }
+        PostOptions::single(SppOptions::default())
+    });
+}
+
 /// The second of the three sessions is left out, so the two others share no epoch.
 #[test]
 fn a_skipped_session_leaves_the_lines_of_its_neighbours() {
