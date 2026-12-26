@@ -621,6 +621,82 @@ fn a_row_of_a_narrow_card_without_a_position_has_no_tip() {
     }
 }
 
+/// The text of a solution file with an epoch each second from 0 to `end`, at the place
+/// `enu` gives (m from [`start`]). The last epoch is a float one with a standard
+/// deviation of 2 m when `last_differs`, all others are fixed ones with 1 m.
+fn file_to(end: u8, last_differs: bool, enu: impl Fn(f64) -> [f64; 3]) -> String {
+    let mut text = String::from(
+        "% (lat/lon/height=WGS84/ellipsoidal,Q=1:fix,2:float,3:sbas,4:dgps,5:single,6:ppp,\
+         ns=# of satellites)\n%  GPST          latitude(deg) longitude(deg)  height(m)   Q  \
+         ns   sdn(m)   sde(m)   sdu(m)  sdne(m)  sdeu(m)  sdun(m)\n",
+    );
+    for second in 0..=end {
+        let from = geodetic_to_ecef(&start()).into_array();
+        let offset = EnuVector::from_raw(enu(f64::from(second)));
+        let offset = enu_to_ecef(&start(), &offset).into_array();
+        let at = std::array::from_fn(|i| from[i] + offset[i]);
+        let place = ecef_to_geodetic(&EcefPosition::from_raw(at));
+        let (q, sd) = match last_differs && second == end {
+            true => (2, 2.0),
+            false => (1, 1.0),
+        };
+        writeln!(
+            text,
+            "1316 {:.3} {:.9} {:.9} {:.4} {q} 9 {sd} {sd} {sd} 0 0 0",
+            518_400.0 + f64::from(second),
+            place.latitude_rad().to_degrees(),
+            place.longitude_rad().to_degrees(),
+            place.height_m(),
+        )
+        .expect("a line");
+    }
+    text
+}
+
+// Without a moment the rows are of the last epoch that the tracks have in common. Here it
+// is 8 s: one track ends then, the reference at 9 s, one at 10 s. A track that ended at
+// 2 s has no position there.
+#[test]
+fn without_a_moment_the_rows_are_of_the_last_common_epoch() {
+    let folder = std::env::temp_dir().join(format!("compare-{}-common", std::process::id()));
+    std::fs::create_dir_all(&folder).expect("a folder");
+    let files = [
+        ("reference", file_to(9, true, |t| [0.0, t, 0.0])),
+        ("common", file_to(8, false, |t| [6.0, t, 0.0])),
+        ("long", file_to(10, false, |t| [3.0, 2.0 * t - 4.0, 0.0])),
+        ("short", file_to(2, false, |t| [0.0, t, 0.0])),
+    ];
+    let paths = files.map(|(name, text)| {
+        let path = folder.join(format!("{name}.pos"));
+        std::fs::write(&path, text).expect("a file");
+        path
+    });
+    let mut app = App::offline();
+    open(&mut app, paths.to_vec());
+    std::fs::remove_dir_all(folder).expect("removed");
+    app.map.compare.on = true;
+    let (_, shapes) = shown(&mut app, HIGH);
+    let words = card_words(&app, &shapes);
+    assert!(
+        words.contains("Metres at the last common epoch"),
+        "L6 {words}"
+    );
+    let short = row(&app, &shapes, "short.pos");
+    assert_eq!(short, ["no position at this moment"], "L6");
+    // East 3, north 2 x 8 - 4 - 8 = 4, so 5 on the ground.
+    let long = row(&app, &shapes, "long.pos");
+    assert_eq!(long[..5], ["3.000", "4.000", "0.000", "5.000", "fix"], "L6");
+    let common = row(&app, &shapes, "common.pos");
+    assert_eq!(common[..4], ["6.000", "0.000", "0.000", "6.000"], "L6");
+    // The estimate of 8 s, a circle of sqrt(-2 ln 0.05) = 2.45 times 1 m.
+    let reference = row(&app, &shapes, "reference.pos");
+    assert_eq!(
+        reference,
+        ["reference", "fix", "2.45 m x 2.45 m (95%)"],
+        "L6"
+    );
+}
+
 // Colour by solution type, five types and eight rows on a small map with a line at the
 // top: the card reaches the place of the legend, and the legend stays inside of the map.
 #[test]
