@@ -255,8 +255,9 @@ fn a_solved_log_agrees_with_the_sentences_of_the_receiver() {
         };
         let theirs = &their_gsa[index];
         assert_eq!(ids(&ours[0]), ids(theirs), "{context}: used satellites");
-        for field in 15..18 {
-            let difference = (number(&ours[0][field]) - number(&theirs[field])).abs();
+        // PDOP, HDOP and VDOP.
+        for (ours, theirs) in ours[0][15..18].iter().zip(&theirs[15..18]) {
+            let difference = (number(ours) - number(theirs)).abs();
             assert!(difference <= 0.06, "{context}: DOP {difference}");
         }
 
