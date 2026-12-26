@@ -56,6 +56,7 @@
 //! [`spp::Spp::solve`] computes Single. [`rtk`] has a runnable Single and Float example.
 //! [`post::process`] runs one of these engines over all epochs: RTK forward, backward or
 //! combined, single point always forward. [`atmos`] supplies atmosphere models.
+//! [`geoid`] gives the height of the geoid above the ellipsoid.
 //! [`geometry`] gives range, look angles and DOP. [`lambda`] solves the integer least
 //! squares step of carrier phase ambiguities. [`consts`] defines physical constants.
 //! [`Error`] describes failed inputs and solves. Values retain their source frame
@@ -101,6 +102,7 @@ pub mod atmos;
 pub mod consts;
 pub mod coord;
 pub mod ephemeris;
+pub mod geoid;
 pub mod geometry;
 pub mod lambda;
 
