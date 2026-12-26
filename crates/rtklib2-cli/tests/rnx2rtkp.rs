@@ -513,6 +513,37 @@ fn runs_with_option_lines_give_the_files_of_c() {
     }
 }
 
+/// The option file of `rtkpost` asks for the option lines: the solution file and the
+/// events file have the header of C, and the solution file its lines.
+#[test]
+fn a_combined_run_with_option_lines_gives_both_files_of_c() {
+    let folder = TempDir::new("opt-ppk");
+    let output = utf8(&folder.file("out.pos"));
+    let args = [
+        "-o",
+        &output,
+        "-k",
+        "testdata/options/f9p_ppk.conf",
+        "-y",
+        "0",
+        "-r",
+        "-3869317",
+        "3436570",
+        "3717371",
+        "testdata/reference/ubx_20080526_tm2_304.obs",
+        "testdata/reference/ubx_20080526_304.obs",
+        "testdata/reference/ubx_20080526_304.nav",
+    ];
+    let (code, _, stderr) = run_in(&workspace(), &args);
+    assert_eq!(code, Some(0), "{stderr}");
+    let c = read_stable_or_original_text("post_opt_ppk.pos");
+    let port = as_c_program(&text(&folder.file("out.pos")), &c);
+    assert_c_file("opt-ppk", &port, &c, true);
+    let c = read_stable_or_original_text("post_opt_ppk_events.pos");
+    let port = as_c_program(&text(&folder.file("out_events.pos")), &c);
+    assert_eq!(lines_of(&port, true), lines_of(&c, true));
+}
+
 /// The ionosphere-free combination weighs the phases in another way than
 /// RTKLIB-EX, so only the header of its run is compared.
 #[test]
