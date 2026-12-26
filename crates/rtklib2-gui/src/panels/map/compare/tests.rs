@@ -158,8 +158,8 @@ fn tracks_without_a_moment_that_both_have_are_not_measured() {
     assert_eq!(got.rows[1].distance, Distance::NoMoment, "K17 gap");
 }
 
-// Two computed positions of one epoch can differ by a part of a millisecond: both are of
-// the moment, and no row says an age, whichever of the two is the reference.
+// Two computed positions of one epoch can differ by a part of a millisecond: both are
+// of the moment, and no row says an age, whichever of the two is the reference.
 #[test]
 fn positions_a_part_of_a_millisecond_apart_have_no_age() {
     let early: Vec<f64> = seconds().iter().map(|s| s - 0.0004).collect();

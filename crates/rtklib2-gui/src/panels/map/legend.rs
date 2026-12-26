@@ -93,10 +93,10 @@ fn kinds_of(shown: &[Shown<'_>]) -> Vec<SolutionKind> {
 }
 
 /// The legend of the solution types of the shown tracks, at the left of the view `rect`
-/// above the box `below` and clear of all boxes of `taken`, as far as it stays inside of
-/// the view: a box that leaves no room above it does not move the legend. A map that looks `dark` has
-/// the colours and the plate of the dark theme. Returns the box of the legend; `None`
-/// when no track has a point.
+/// above the box `below` and clear of all boxes of `taken`, as far as it stays inside
+/// of the view: a box that leaves no room above it does not move the legend. A map that
+/// looks `dark` has the colours and the plate of the dark theme. Returns the box of the
+/// legend; `None` when no track has a point.
 pub(super) fn draw(
     painter: &egui::Painter,
     rect: egui::Rect,
