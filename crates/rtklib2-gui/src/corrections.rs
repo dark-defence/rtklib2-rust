@@ -26,6 +26,8 @@ use crate::session::{Command, EVENT_CHANNEL_SIZE, PortCorrections, PortCounts};
 use self::history::StreamHistory;
 
 pub(crate) mod history;
+#[cfg(test)]
+pub(crate) mod tests;
 
 /// The most characters of the reason of a failure that a view shows (start value,
 /// `untested`).

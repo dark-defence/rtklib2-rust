@@ -29,7 +29,7 @@ mod loopback;
 /// A NAV-PVT of 2026-10-27, a Tuesday, with a position. The UTC time is 12:00:00 less a
 /// quarter of a second, so GPST is 18 s more: 12:00:17.75, which is 216,017.75 s of its
 /// week.
-fn noon_pvt() -> NavPvt {
+pub(crate) fn noon_pvt() -> NavPvt {
     let mut pvt = pvt(216_017_750, true, None);
     pvt.utc_date = Some(UtcDate {
         year: 2026,
@@ -312,7 +312,7 @@ fn station_after(rig: &mut Rig) -> Option<StationInfo> {
 }
 
 /// The messages of a stored file, one in each piece.
-fn messages_of(name: &str) -> Vec<Vec<u8>> {
+pub(crate) fn messages_of(name: &str) -> Vec<Vec<u8>> {
     let (frames, _) = read_rtcm3_frames(&read_bytes(name), 4096);
     frames.iter().map(Rtcm3Frame::to_bytes).collect()
 }

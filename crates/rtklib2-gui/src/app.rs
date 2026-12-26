@@ -1261,6 +1261,9 @@ mod compare_size_tests;
 #[cfg(all(test, debug_assertions))]
 mod compare_tests;
 
+#[cfg(test)]
+mod corrections_tests;
+
 #[cfg(all(test, debug_assertions))]
 mod draw_tests;
 
