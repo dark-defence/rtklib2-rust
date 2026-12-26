@@ -13,8 +13,10 @@ use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::time::{Duration, Instant};
 
+use rtklib2_formats::rtcm3::{Rtcm3Frame, Rtcm3Reader};
 use rtklib2_formats::ubx::cfg::{AckOutcome, DEFAULT_ACK_TIMEOUT};
 use rtklib2_formats::ubx::{Frame, FrameReader};
 use rtklib2_stream::serial::{SerialPort, SerialSettings};
@@ -883,6 +885,71 @@ fn receiver_record_raw_log() {
 }
 
 // ---------------------------------------------------------------------------------
+// The base recorder: the RTCM 3 stream of one NTRIP station, over the span of the rover
+// log. It connects once and never again: a caster may block an address for hours after
+// repeated connections that fail.
+// ---------------------------------------------------------------------------------
+
+/// An MSM4 to MSM7 message holds the code and phase observations that RTK needs
+/// (RTCM 10403.3: 1071 to 1137, the last digit gives the MSM type).
+fn is_base_observation(number: u16) -> bool {
+    (1071..=1137).contains(&number) && (4..=7).contains(&(number % 10))
+}
+
+/// What the base gave.
+struct BaseLog {
+    /// Every byte from the first good frame on; empty when none came.
+    data: Vec<u8>,
+    /// Why the base ended before it was stopped.
+    end: Option<String>,
+}
+
+/// Reads the base until `stop` gets a message or loses its sender, or until `read`
+/// fails; no data never ends it. One read follows the stop, for the bytes on the way.
+/// `live` gets one message at the first observation. No file work is done here.
+fn read_base(
+    mut read: impl FnMut(&mut [u8]) -> Result<usize, String>,
+    live: &Sender<()>,
+    stop: &Receiver<()>,
+) -> BaseLog {
+    let mut data = Vec::new();
+    let mut reader = Rtcm3Reader::new();
+    let (mut started, mut observed) = (false, false);
+    let mut buffer = [0u8; CHUNK_SIZE];
+    let end = loop {
+        let stopped = !matches!(stop.try_recv(), Err(TryRecvError::Empty));
+        let count = match read(&mut buffer) {
+            Ok(count) => count,
+            Err(error) => break Some(error),
+        };
+        data.extend_from_slice(&buffer[..count]);
+        if !observed {
+            reader.push(&buffer[..count]);
+            while let Some(frame) = reader.next_frame() {
+                // A stream joined inside a frame would count as a bad CRC: the log
+                // starts at the first good frame, after the bytes skipped so far.
+                if !started {
+                    data.drain(..reader.stats().skipped_bytes as usize);
+                    started = true;
+                }
+                if !observed && is_base_observation(frame.number()) {
+                    observed = true;
+                    // Nobody waits any more when the start limit is over.
+                    let _ = live.send(());
+                }
+            }
+        }
+        if stopped {
+            break None;
+        }
+    };
+    if !started {
+        data.clear();
+    }
+    BaseLog { data, end }
+}
+
+// ---------------------------------------------------------------------------------
 // Tests of the recorder with bytes in memory. They run in CI and touch no port.
 // ---------------------------------------------------------------------------------
 
@@ -1742,4 +1809,66 @@ fn rover_check_names_each_problem_and_the_ram_state_first() {
     let problems = check(counts(0, 0, 0), AckOutcome::NoAnswer);
     assert!(problems[0].contains(RAM_NOTE), "{problems:?}");
     assert_eq!(problems.len(), 3, "{problems:?}");
+}
+
+// ---------------------------------------------------------------------------------
+// Tests of the base recorder. They run in CI, with no port and no caster.
+// ---------------------------------------------------------------------------------
+
+/// A made-up RTCM 3 frame: the message number in the first 12 bits, then 4 more bytes.
+fn rtcm(number: u16) -> Vec<u8> {
+    let payload = [(number >> 4) as u8, (number << 4) as u8, 1, 2, 3, 4];
+    Rtcm3Frame::from_payload(&payload).unwrap().to_bytes()
+}
+
+/// Runs the base reader on these pieces, one for each read; then the connection ends.
+/// Gives the log and whether the live message came.
+fn read_pieces(pieces: &[Vec<u8>]) -> (BaseLog, bool) {
+    let (live, live_receiver) = mpsc::channel();
+    let (_stop, stop_receiver) = mpsc::channel();
+    let mut pieces = pieces.iter();
+    let read = |buffer: &mut [u8]| {
+        let piece = pieces.next().ok_or("closed by the test")?;
+        buffer[..piece.len()].copy_from_slice(piece);
+        Ok(piece.len())
+    };
+    let log = read_base(read, &live, &stop_receiver);
+    (log, live_receiver.try_recv().is_ok())
+}
+
+#[test]
+fn base_log_starts_at_the_first_good_frame_and_keeps_a_cut_end() {
+    // A false start of 2 payload bytes with a wrong CRC, as in a stream joined late.
+    let junk = vec![0xd3, 0x00, 0x02, 0xaa, 0xbb, 0x00, 0x00, 0x00];
+    let observation = rtcm(1077);
+    let cut = observation[..observation.len() / 2].to_vec();
+    let pieces = [junk, rtcm(1005), observation, cut];
+    let (log, live) = read_pieces(&pieces);
+    assert_eq!(log.data, pieces[1..].concat());
+    assert!(live);
+    assert_eq!(common::read_rtcm3_frames(&log.data, 7).1.stats().bad_crc, 0);
+    // With the false start the reader counts one bad CRC.
+    let whole = pieces.concat();
+    assert_eq!(common::read_rtcm3_frames(&whole, 7).1.stats().bad_crc, 1);
+}
+
+#[test]
+fn base_is_not_live_without_an_msm4_to_msm7() {
+    // The station position and an MSM3 are no observations for RTK.
+    let (log, live) = read_pieces(&[rtcm(1005), rtcm(1073)]);
+    assert!(!live);
+    assert_eq!(log.data, [rtcm(1005), rtcm(1073)].concat());
+}
+
+#[test]
+fn base_keeps_the_end_reason_and_the_bytes_and_stops_with_its_sender() {
+    let (log, _) = read_pieces(&[rtcm(1077)]);
+    assert_eq!(log.end.as_deref(), Some("closed by the test"));
+    assert_eq!(log.data, rtcm(1077));
+    // A sender that is gone stops the base, so that a panic cannot leave it running.
+    let (live, _live_receiver) = mpsc::channel();
+    let (stop, stop_receiver) = mpsc::channel::<()>();
+    drop(stop);
+    let log = read_base(|_| Ok(0), &live, &stop_receiver);
+    assert!(log.end.is_none() && log.data.is_empty());
 }
