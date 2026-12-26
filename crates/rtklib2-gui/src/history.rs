@@ -344,7 +344,7 @@ impl History {
 
 #[cfg(test)]
 impl History {
-    /// The values of every sample that is held, without the instants: of each window.
+    /// The values of every sample that is held, of each series, without the instants.
     pub(crate) fn every_sample(&self) -> String {
         fn values<T: std::fmt::Debug>(series: &Series<T>) -> Vec<&T> {
             series.samples.iter().map(|sample| &sample.1).collect()
