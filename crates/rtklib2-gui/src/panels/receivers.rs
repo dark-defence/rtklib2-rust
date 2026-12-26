@@ -1,5 +1,5 @@
 //! The block "Receivers" at the top of the left panel: each receiver with its name, its
-//! state, its menu and the two rows of its positions. A recording is an entry too, with
+//! state, its menu and the rows of its positions. A recording is an entry too, with
 //! its own block below the list. Also the line that chooses the receiver at the head of
 //! the views of one receiver.
 
