@@ -370,6 +370,9 @@ fn table(ui: &mut egui::Ui, corrections: &mut Corrections, receiver: Option<[f64
 
 /// The line below the box of the position.
 fn gga_text(corrections: &Corrections, seen: &Seen<'_>) -> String {
+    if corrections.state != State::Connected {
+        return "No position is sent: the caster is not connected.".to_owned();
+    }
     let fresh = seen
         .live
         .pvt
@@ -381,8 +384,7 @@ fn gga_text(corrections: &Corrections, seen: &Seen<'_>) -> String {
     let every = format!("Every {} s.", GGA_PERIOD.as_secs());
     match corrections.gga_sent {
         Some(at) => {
-            let age = corrections.received.seen_at(seen.now);
-            let age = age.saturating_duration_since(at).as_secs();
+            let age = seen.now.saturating_duration_since(at).as_secs();
             format!("{every} Last sent {age} s ago.")
         }
         None => every,
@@ -395,6 +397,10 @@ fn forward_text(corrections: &Corrections) -> String {
         return "Nothing is sent: the receiver is not connected.".to_owned();
     }
     let (written, waiting, left_out) = corrections.forwarded();
+    // Messages that wait still go out after the caster is gone.
+    if corrections.state != State::Connected && waiting == 0 {
+        return "Nothing is sent: the caster is not connected.".to_owned();
+    }
     format!("Sent {written} messages, waiting {waiting}, left out {left_out}.")
 }
 

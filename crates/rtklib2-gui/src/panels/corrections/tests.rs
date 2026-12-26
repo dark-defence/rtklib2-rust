@@ -116,6 +116,16 @@ fn the_line_of_the_position_says_why_none_is_sent() {
         line(&corrections, old),
         "No position is sent: the receiver has no fix."
     );
+    let gone = "No position is sent: the caster is not connected.";
+    corrections.take(CasterEvent::Ended {
+        reason: "made-up".to_owned(),
+        at: now,
+    });
+    assert_eq!(line(&corrections, now), gone);
+    assert_eq!(line(&Corrections::default(), now), gone);
+    let mut connecting = Corrections::default();
+    connecting.open(fed().0);
+    assert_eq!(line(&connecting, old), gone);
 }
 
 #[test]
@@ -136,6 +146,27 @@ fn the_line_of_the_receiver_counts_or_says_that_there_is_none() {
         forward_text(&corrections),
         "Sent 4 messages, waiting 2, left out 1."
     );
+    // The waiting messages still go out after the caster has ended.
+    corrections.take(CasterEvent::Ended {
+        reason: "made-up".to_owned(),
+        at: Instant::now(),
+    });
+    assert_eq!(
+        forward_text(&corrections),
+        "Sent 4 messages, waiting 2, left out 1."
+    );
+    corrections.port_event(&PortCorrections::Counts(PortCounts {
+        written: 6,
+        waiting: 0,
+        left_out: 1,
+        file_bytes: 0,
+    }));
+    let gone = "Nothing is sent: the caster is not connected.";
+    assert_eq!(forward_text(&corrections), gone);
+    let mut connecting = Corrections::default();
+    connecting.open(fed().0);
+    connecting.set_port(Some(mpsc::channel().0));
+    assert_eq!(forward_text(&connecting), gone);
 }
 
 /// A connection that got the frames of the stored stream `name`.
