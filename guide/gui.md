@@ -413,20 +413,22 @@ shown. Opening a file whose name ends in `.kml` or `.kmz` shows **Map**.
   messages, next to the NAV-PVT solution of the receiver. It compares the two. It does
   no RTK.
 
-Most live values and plots turn grey when their newest data is more than 3 seconds old. With a
-recording, the views show the moment of the time bar.
+Most live values and plots turn grey when their newest data is more than 3 seconds old.
+With a recording, the views show the moment of the time bar.
 
 ### Fix and sky
 
-**Fix** is a table of the newest position of the receiver: fix type, carrier solution,
-satellites used, latitude and longitude in degrees, the heights above the ellipsoid and
-above mean sea level and the accuracy estimates **hAcc** and **vAcc** in metres, the DOP
-values, UTC time, ground speed in m/s and km/h, and heading in degrees. **Sky view** shows
-the satellites with north up: the centre is straight overhead, the outer ring is the
-horizon and the inner rings are 30 and 60 degrees of elevation. A filled dot is a
-satellite that the receiver uses, an open ring one that it does not use; the colour is the
-system. Point at a dot for elevation, azimuth, C/N0 in dB-Hz and quality. A click chooses
-the satellite, also in **Signals** and on the map; a second click ends that.
+**Fix** is a table of the newest position of the receiver: fix type, carrier solution, its
+flags for a good fix (**gnssFixOK**) and for corrections used (**diffSoln**), satellites
+used, latitude and longitude in degrees, the heights above the ellipsoid and above mean
+sea level and the accuracy estimates **hAcc** and **vAcc** in metres, the DOP values, UTC
+time and whether it is fully resolved, ground speed in m/s and km/h, and heading in
+degrees. **Sky view** shows the satellites with north up: the centre is straight overhead,
+the outer ring is the horizon and the inner rings are 30 and 60 degrees of elevation. A
+filled dot is a satellite that the receiver uses, an open ring one that it does not use;
+the colour is the system. Point at a dot for elevation, azimuth, C/N0 in dB-Hz and
+quality. A click chooses the satellite, also in **Signals** and on the map; a second click
+ends that.
 
 ### Signals
 

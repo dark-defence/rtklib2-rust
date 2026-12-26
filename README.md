@@ -129,7 +129,7 @@ opens recordings, solution files and KML files, and shows them on a map and in p
 
 | Area | Highlights |
 | --- | --- |
-| Positions | Single point from code, velocity from Doppler. RTK with a fixed base, forward, backward or combined over stored epochs, static, kinematic or static start, one to three frequencies. Integer ambiguity search in each epoch, continuous, instantaneous or fix-and-hold (the default, as in RTKLIB; BeiDou left float unless switched on). GLONASS: on, off, auto calibration or fix-and-hold (the default of the library; `rtklib2 rnx2rtkp` without an option file takes `on`, as RTKLIB). Receiver antennas in RTK (ANTEX and NGS files). Positions at time marks. |
+| Positions | Single point from code, velocity from Doppler. RTK with a fixed base, forward, backward or combined over stored epochs, static, kinematic or static start, one to four frequencies. Integer ambiguity search in each epoch, continuous, instantaneous or fix-and-hold (the default, as in RTKLIB; BeiDou left float unless switched on). GLONASS: on, off, auto calibration or fix-and-hold (the default of the library; `rtklib2 rnx2rtkp` without an option file takes `on`, as RTKLIB). Receiver antennas in RTK (ANTEX and NGS files). Positions at time marks. |
 | Satellites | Single point checks against C cover GPS, GLONASS, Galileo, BeiDou and QZSS. SBAS type 9 orbits. NavIC follows the C rules, no stored data checks it. |
 | RINEX | Reads 2.00 to 2.99 and 3.00 to 3.05. Writes 2.10 to 2.12 and 3.00 to 3.05, also from UBX and RTCM 3 logs (`rtklib2 convbin`). |
 | Receiver data | Decodes UBX and RTCM 3. Encodes RTCM 3. |
@@ -194,14 +194,14 @@ version: [`rtklib2`][docs], [`rtklib2-core`][docs-core],
 ### From source
 
 Rust 1.89 builds the libraries and `rtklib2`. `rtklib2-gui` needs Rust 1.95 or newer and
-a C compiler, which its HTTPS library `ring` uses; on Windows on ARM64 the program
-`clang` too. See the [GUI guide][guide-gui].
+a C compiler for `ring`, the cryptography library of its HTTPS client; on Windows on
+ARM64 the program `clang` too. See the [GUI guide][guide-gui].
 
 ```sh
 cargo run --locked -p rtklib2-cli --release -- str2str -h
 cargo run --locked -p rtklib2-cli --release -- convbin --help
 cargo run --locked -p rtklib2-cli --release -- rnx2rtkp --help
-cargo run -p rtklib2-gui --release
+cargo run --locked -p rtklib2-gui --release
 ```
 
 ## Quick start
@@ -454,7 +454,9 @@ Command:
 
 GUI program `rtklib2-gui`:
 
-- A map as a globe (Esri pictures or a built-in world), colours by track or solution type.
+- A map as a globe, colours by track or solution type. The view **Map** asks Esri for
+  pictures over the internet, or takes a built-in world: see [what leaves your
+  computer][guide-gui-network].
 - Several solution, KML, KMZ and recording files at once; drag and drop (not on Wayland).
 - Plots: position, difference of two files, satellites and ratio.
 - Compares tracks with each other or with a known point that you give, with lines and

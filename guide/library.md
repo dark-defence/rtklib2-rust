@@ -364,7 +364,7 @@ Positioning:
   broadcast records can supply the positions of SBAS satellites. SBAS corrections are
   not applied.
 - Relative positioning with a fixed base, static, kinematic or static start, on one to
-  three frequencies, over stored epochs forward, backward or combined. An integer ambiguity
+  four frequencies, over stored epochs forward, backward or combined. An integer ambiguity
   search in each epoch, continuous, instantaneous or fix-and-hold (the default), can fix the
   solution. Options include base interpolation, cycle slip checks, a baseline length
   constraint, an estimated ionosphere or the ionosphere-free combination, and a troposphere
@@ -777,6 +777,10 @@ These notes are for code that used version 0.1.1.
   backward or combined, single point forward). `post::mean_position` gives the mean single
   point position of a receiver, and `RtkOptions::single_point_options` the single point
   options of a run. `rtklib2::lambda` solves integer least squares for ambiguities.
+- `Rtk` searches integer ambiguities and has the mode `RtkMode::StaticStart`;
+  `Rtk::ambiguity_attempts` gives each search: see [Fixed ambiguities](#fixed-ambiguities).
+- `SppOptions` and `RtkOptions` have new fields for weights, a signal strength mask and
+  satellite lists: see [Choose weights and satellites](#choose-weights-and-satellites).
 - `rtklib2::antenna` corrects ranges for a receiver antenna, and `rtklib2::antex` reads
   antenna calibration files (ANTEX and NGS). The RTK engine uses them through the new
   fields `antenna_rover`, `antenna_base` and `antenna_variation` of `RtkOptions`; results
@@ -804,9 +808,11 @@ These notes are for code that used version 0.1.1.
 - `PosWriter::with_options` writes the further forms of a solution file from `PosOptions`,
   and `PosWriter::write_mark` writes the line of a time mark. `PosWriter::new` writes the
   same text as before.
+- `rtklib2::pos::PosReader` reads `.pos` files.
 - `rinex::read_obs_with` reads an observation file with a time span, a step or only the
   signals of the engines, `join_obs` joins the files of one receiver, and
   `rinex::read_file_type` gives the kind of a RINEX file.
+- `UbxSppSession::set_options` changes the options of a running session.
 - `Spp::solve_with_satellites` gives the satellites of an epoch with its solution, and
   `Rtk::processed_time` the time of the last epoch that the engine took up.
 
