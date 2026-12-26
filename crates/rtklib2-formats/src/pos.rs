@@ -503,12 +503,18 @@ impl<W: Write> PosWriter<W> {
     /// wider than its column is written as the module documentation says; it is never
     /// an error.
     pub fn write(&mut self, solution: &Solution) -> Result<(), Error> {
-        if above_limit(solution, self.options.max_deviation) {
+        if self.leaves_out(solution) {
             return Ok(());
         }
         let text = solution_text(solution, &self.options);
         self.out.write_all(text.as_bytes())?;
         Ok(())
+    }
+
+    /// Whether [`PosWriter::write`] writes no line for `solution`, as its deviation is above
+    /// [`PosOptions::max_deviation`].
+    pub fn leaves_out(&self, solution: &Solution) -> bool {
+        above_limit(solution, self.options.max_deviation)
     }
 
     /// Writes the line of one time mark of a run: the line that [`PosWriter::write`] writes
