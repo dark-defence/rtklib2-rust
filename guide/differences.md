@@ -237,9 +237,13 @@ Each row below is complete on its own, with the C place at the reference commit.
 - Kind: design choice.
 - Defined in: File `crates/rtklib2-core/src/spp/solution.rs`.
 - C place: `src/pntpos.c`: function `estvel`, lines 622-627.
-- C does: C stores the covariance of the single point solution as `float`.
+- C place: `src/rtkpos.c`: function `relpos`, lines 2176-2180 and 2195-2199.
+- C does: C stores the covariance of a solution as `float`.
 - rtklib2 does: Stores it as `f64`.
-- Effect: More digits. Printed values can differ in the last digit.
+- Effect: More digits. Printed values can differ in the last digit. A covariance that prints
+  as zero keeps its sign, and this sign can differ from the C file (`-0.0000` against
+  `0.0000`). It happens in the mode `fixed`, where the covariances of the position are very
+  small.
 
 ### KB4
 
@@ -659,7 +663,9 @@ Each row below is complete on its own, with the C place at the reference commit.
 - rtklib2 does: Takes the whole forward solution of that epoch, also when one of the two
   solutions has no velocity in a run with dynamics.
 - Effect: The epoch stays in the result. For a missing velocity C can give the mean
-  position instead. Read from the source; no stored data has such an epoch.
+  position instead. In a combined run of the mode `fixed` with dynamics the velocity
+  covariance is zero and has no inverse: RTKLIB-EX writes no solution line, rtklib2 gives
+  the forward solution of each epoch (120 lines in the stored run).
 
 ### KD-PP8
 
@@ -682,7 +688,8 @@ Each row below is complete on its own, with the C place at the reference commit.
   names above 1,000 files are cut.
 - rtklib2 does: Ends the run with an error that names the file, before any output is made.
   The same holds for a file that is not a RINEX file of the kind of its list. A receiver
-  with no epoch in the span is an error too. With names and station lists: an empty list
+  with no epoch in the span is an error too. In the mode `fixed`, a rover with no position
+  is an error, where C writes a file with the header only. With names and station lists: an empty list
   for a keyword, several names that no input takes and a time keyword with no start are
   errors (one name of a list fills the output name also when no input takes it); the span
   is not split at 100 days; more than 100,000 names are an error. In a call with several

@@ -347,6 +347,8 @@
 //! the first and 0.4375 MHz on the second. RTKLIB-EX divides the code rows of the first
 //! frequency by the step of the second, so their bias is 9/7 of the right one. In the stored
 //! run with auto calibration the positions move by at most 0.002 m, all before the first fix.
+//! In the mode [`RtkMode::Dgps`] all rows are code rows, and every line of the stored run
+//! moves, by at most 0.0138 m.
 
 use crate::antenna::ReceiverAntenna;
 use crate::coord::EcefPosition;

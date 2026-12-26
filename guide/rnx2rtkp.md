@@ -71,7 +71,7 @@ a whole is an error.
 | `-ts y/m/d h:m:s` | Start time, GPST |
 | `-te y/m/d h:m:s` | End time, GPST. A date with no day is the last day of the month |
 | `-ti tint` | Time step (s) [each epoch] |
-| `-p mode` | 0 single, 2 kinematic, 3 static, 4 static start, as number or word [2] |
+| `-p mode` | 0 single, 1 DGPS, 2 kinematic, 3 static, 4 static start, 6 fixed, as number or word [2] |
 | `-m mask` | Elevation mask (deg) [15] |
 | `-sys G,R,E,J,C,I` | Systems [G,R,E,C] |
 | `-f freq` | Frequencies of the relative modes: 1 L1, 2 L1+L2, 3 L1+L2+L5, 4 with L6 [2] |
@@ -81,8 +81,8 @@ a whole is an error.
 | `-i` | Instantaneous integer ambiguity search |
 | `-h` | Fix and hold integer ambiguity search [on] |
 | `-bl len std` | Baseline length and its deviation (m) |
-| `-r x y z` | Base position, ECEF (m) |
-| `-l lat lon hgt` | Base position, latitude and longitude (deg), height (m) |
+| `-r x y z` | Base position, ECEF (m); it sets the rover position of the mode fixed too |
+| `-l lat lon hgt` | As `-r`, latitude and longitude (deg), height (m) |
 | `-e` | ECEF positions |
 | `-a` | East, north, up from the base station (relative runs) |
 | `-g` | Degrees, minutes, seconds |
@@ -134,6 +134,27 @@ A relative run takes the base position from `-r` or `-l`. Without them it comes 
 With `-k`, an option file without the key `ant2-postype` has `llh`.
 
 `rtcm` is refused. The line `ref pos` of the output shows the position that was used.
+
+## Modes `dgps` and `fixed`
+
+`-p 1` (`pos1-posmode` `dgps`) uses the code measurements only; its solutions have the
+status DGPS (Q=4).
+
+`-p 6` (`fixed`) takes the position of the rover as known. Each solution line shows that
+position; the filter estimates the other values, such as the ambiguities and the
+atmosphere, and the status file holds them. The rover position comes from
+`ant1-postype` of an option file:
+
+| `ant1-postype` | Rover position |
+| --- | --- |
+| `llh`, `xyz` | `ant1-pos1` to `ant1-pos3` |
+| `single` | Mean of the single point solutions of the rover |
+| `posfile` | The station position file of `file-staposfile`, with the marker name of the rover file, else the first 4 characters of its file name |
+| `rinexhead` | The header of the rover file; the antenna height of the header is not added |
+
+`rtcm` is refused. A run with no rover position ends with an error and writes no output.
+`-r` and `-l` give one position to both receivers, so the baseline is zero: for two
+receivers, give both positions in an option file.
 
 ## Option file
 
@@ -236,7 +257,7 @@ rtklib2 rnx2rtkp -ts 2005/4/2 0:00:00 -te 2005/4/2 6:00:00 --rover "0759 3040" \
 
 This version refuses, each with a message:
 
-- the modes `dgps`, `movingbase`, `fixed` and PPP (`-p 1`, `5` to `9`);
+- the modes `movingbase` and PPP (`-p 5`, `7` to `9`);
 - NMEA output (`-n`);
 - the other values of the [list of option values that are not
   supported](library.md#option-values-that-are-not-supported), for example precise

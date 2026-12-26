@@ -295,7 +295,8 @@ Programs (8).
   0.5625 MHz), so these rows see 9/7 of the right bias.
 - rtklib2 does: Takes the step of the frequency of the row, for phase and code alike.
 - Effect: Runs with the GLONASS mode auto calibration. In the stored run with it the
-  positions move by at most 0.002 m, all before the first fix. With a large start variance
+  positions move by at most 0.002 m, all before the first fix. In the mode `dgps`, where all
+  rows are code rows, every line of the stored run moves, by at most 0.0138 m. With a large start variance
   of the bias the effect is larger: in a trial run of RTKLIB-EX up to 0.009 m.
 
 ### D20

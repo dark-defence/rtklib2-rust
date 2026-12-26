@@ -95,7 +95,8 @@ Check every solve result. `Rtk::solve` can give these outcomes.
 - `Float`: a float solution.
 - `Fix`: a solution with fixed integer ambiguities. It comes only when the search is on, as
   it is by default.
-- `Dgps`: used when fewer than four satellites have a valid phase.
+- `Dgps`: used when fewer than four satellites have a valid phase, and in the mode
+  `RtkMode::Dgps`.
 - `Single`: only when the option `output_single` is on, and the relative step ends early
   or its iteration fails. If the single point step was skipped, an earlier status and
   earlier values can remain.
@@ -158,7 +159,9 @@ span.
 `BasePosition` says where the base position of a relative run comes from: your own
 (`Given`), the header of the base file (`Header`), a station position file
 (`StationFile`) or the mean of the single point solutions of the base
-(`MeanOfSinglePoints`). The [documentation of the module](../crates/rtklib2-stream/src/post_files.rs)
+(`MeanOfSinglePoints`). In the mode `RtkMode::Fixed` the same values say where the
+position of the rover comes from, with `rover_position` in the `prepare` closure. The
+[documentation of the module](../crates/rtklib2-stream/src/post_files.rs)
 has the rules.
 
 A file name may hold `*`. For names with time keywords (`%Y`, `%n`, `%h` and the others of
@@ -233,6 +236,18 @@ line with its fields and units.
 With the GLONASS mode auto calibration the file has the receiver bias lines (`$HWBIAS`),
 and with the mode fix-and-hold each satellite line has the channel bias that the holds
 learned.
+
+## Modes `Dgps` and `Fixed`
+
+`RtkMode::Dgps` uses the code measurements only. There are no phase bias states and no
+integer search, and a solved epoch has the status `Dgps`.
+
+`RtkMode::Fixed` takes the position of the rover as known: set `options.rover_position`.
+`Rtk::new` gives `Error::RoverPositionUnknown` when it is `None` or three zeros. The
+position of each solution is that value; the other states, such as the ambiguities and the
+atmosphere, are estimated, so the mode is a check of the data against a known place. Over
+files, `rtklib2_stream::post_files::rover_position` finds the position in the same sources
+as the base position.
 
 ## Fixed ambiguities
 
@@ -366,7 +381,8 @@ Positioning:
   The checks against RTKLIB-EX cover GPS, GLONASS, Galileo, BeiDou and QZSS. SBAS type 9
   broadcast records can supply the positions of SBAS satellites. SBAS corrections are
   not applied.
-- Relative positioning with a fixed base, static, kinematic or static start, on one to
+- Relative positioning with a fixed base: static, kinematic, static start, DGPS with code
+  only, or a check against a known rover position, on one to
   four frequencies, over stored epochs forward, backward or combined. An integer ambiguity
   search in each epoch, continuous, instantaneous or fix-and-hold (the default), can fix the
   solution. Options include base interpolation, cycle slip checks, a baseline length
@@ -640,17 +656,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 The set keeps every value. The engines and the position writer cannot do the values
 below; the methods that give options list them.
 
-- `pos1-posmode`: `dgps`, `movingbase`, `fixed` and the three PPP modes (`rtk_options`
-  also `single`).
+- `pos1-posmode`: `movingbase` and the three PPP modes (`rtk_options` also `single`).
 - `pos1-soltype`, for `rtk_options` only: `backward`, `combined` and
   `combined-nophasereset`, because the engine alone runs forward. `post_options` takes each
   of them.
 - Antenna types (`ant1-anttype`, `ant2-anttype`) for `rtk_options` and `post_options`: a
   type needs an antenna file. `rtk_options_with_antennas` takes it; the antenna deltas and
   `pos1-posopt2` are in the options of each method.
-- A base position from RTCM (`ant2-postype` `rtcm`). For the engine alone
-  (`rtk_options`), each `ant2-postype` but `llh` and `xyz`: it takes no position from
-  data.
+- A base position from RTCM (`ant2-postype` `rtcm`), and in the mode `fixed` a rover
+  position from it (`ant1-postype`). For the engine alone (`rtk_options`), each of these
+  keys but `llh` and `xyz`: it takes no position from data.
 - Precise ephemerides and SBAS or SSR corrections (`pos1-sateph`), tide corrections
   (`pos1-tidecorr`), receiver options (`misc-rnxopt1`, `misc-rnxopt2`) and code bias
   files (`file-dcbfile`).
