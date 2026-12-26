@@ -60,9 +60,11 @@ PE_IMPORT_DESCRIPTOR = struct.Struct("<IIIII")
 MAX_NATIVE_NAME_BYTES = 1024
 BUILD_TIMEOUT_SECONDS = 3600
 STARTUP_TIMEOUT_SECONDS = 30
-# A build of all archives fetches about a hundred notice texts. The server can answer once
-# that it is busy, so a text is asked for again after each of these waits.
+# Each archive build fetches its notice texts from one server, and that server can
+# answer once that it is busy. A text is asked for again after each of these waits.
 NOTICE_RETRY_WAITS_SECONDS = (5, 15, 45, 90)
+# HTTP status codes: too many requests (RFC 6585, section 4) and the first of the
+# server errors (RFC 9110, section 15.6).
 HTTP_TOO_MANY_REQUESTS = 429
 HTTP_SERVER_ERRORS = 500
 BLUR_INTERFACES = {"org_kde_kwin_blur", "org_kde_kwin_blur_manager"}
@@ -411,8 +413,9 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def fetch_notice(url, limit):
-    """At most `limit` bytes of a notice text. A busy server, or a connection that fails
-    before its answer, is asked again. Any other end is final, also a text that is cut."""
+    """At most `limit` bytes of a notice text. A busy server, a connection that
+    fails and a timeout are asked again. Any other end is final, also a text that
+    stops early."""
     opener = urllib.request.build_opener(NoRedirect())
     for wait in (*NOTICE_RETRY_WAITS_SECONDS, None):
         try:
