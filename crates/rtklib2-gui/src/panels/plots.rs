@@ -19,6 +19,7 @@ use crate::layers::{Mark, OPEN_TEXT, kind_name};
 use crate::open::OpenFile;
 use crate::panels::{kind_color, number_text};
 use crate::recording::same_file;
+use crate::series::origin::TypedPlace;
 use crate::series::{Series, columns, kind_points};
 use crate::track::SolutionKind;
 
@@ -509,6 +510,22 @@ impl PlotsView {
     #[cfg(all(test, debug_assertions))]
     pub(crate) fn edges(&self) -> [f32; 2] {
         self.edges
+    }
+
+    /// Gives the tab Position the known point of the program.
+    pub(crate) fn set_known(&mut self, place: Option<TypedPlace>) {
+        self.position.point = place;
+    }
+
+    /// Makes the positions relative to the known point, as the list does.
+    #[cfg(all(test, debug_assertions))]
+    pub(crate) fn relative_to_known_point(&mut self) {
+        self.position.relative = position::Relative::Known;
+    }
+
+    /// Whether the button of the window of the known point was pressed; once.
+    pub(crate) fn take_wants_point(&mut self) -> bool {
+        std::mem::take(&mut self.position.wants_point)
     }
 
     /// [`PlotsView::show`] with `cursor`, the cursor of the program, which the view

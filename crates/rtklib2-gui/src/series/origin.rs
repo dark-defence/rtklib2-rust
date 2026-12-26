@@ -2,10 +2,11 @@
 //! mean, the mean, an end or the straight line of a reference file, the base station, or a
 //! typed place. It changes no reference frame and has no drawing code.
 
-use rtklib2_core::coord::{EcefPosition, Geodetic, ecef_to_geodetic, geodetic_to_ecef};
+use rtklib2_core::coord::{EcefPosition, Geodetic, ecef_to_geodetic};
 use rtklib2_core::time::Time;
 
 use crate::compare;
+use crate::history::GeoPoint;
 use crate::job::Progress;
 use crate::solution_file::{Heights, Places, SolutionFile};
 use crate::track::TrackPoint;
@@ -35,22 +36,29 @@ impl Input {
     }
 }
 
-/// A place that the user typed: latitude and longitude in degrees and the height above
-/// the ellipsoid in m. It has no `Debug`: it goes into no text.
+/// A place that the user gave: latitude and longitude in degrees and the height above
+/// the ellipsoid in m, when it is known. It has no `Debug`: it goes into no text.
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) struct TypedPlace {
     pub(crate) latitude_deg: f64,
     pub(crate) longitude_deg: f64,
-    pub(crate) height_m: f64,
+    pub(crate) height_m: Option<f64>,
 }
 
 impl TypedPlace {
-    fn geodetic(&self) -> Geodetic {
-        Geodetic::from_raw([
-            self.latitude_deg.to_radians(),
-            self.longitude_deg.to_radians(),
-            self.height_m,
-        ])
+    /// East, north and up of the position `at` (ECEF, m) from this place. Without a
+    /// height of the place the height of `at` stands for it, so that East and North
+    /// hold; Up is then of no use and the caller shows none.
+    pub(crate) fn difference(&self, at: &[f64; 3]) -> compare::Difference {
+        let height_m = self
+            .height_m
+            .unwrap_or_else(|| ecef_to_geodetic(&EcefPosition::from_raw(*at)).height_m());
+        let place = GeoPoint {
+            lat_deg: self.latitude_deg,
+            lon_deg: self.longitude_deg,
+            height_m,
+        };
+        compare::difference(at, place)
     }
 }
 
@@ -69,15 +77,17 @@ pub(crate) enum Origin {
     Line,
     /// The base station that the header of the reference file names.
     BaseStation,
-    /// A typed place; `None` while no good one is typed.
+    /// The known point of the program; `None` while there is none.
     Typed(Option<TypedPlace>),
 }
 
-/// The file that keeps Up out of a result, because its heights are above the geoid.
+/// What keeps Up out of a result: heights above the geoid, or a place without one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum NoUp {
     File,
     Reference,
+    /// The known point has no height.
+    Point,
 }
 
 /// Why a file has nothing about an origin.
@@ -87,7 +97,7 @@ pub(crate) enum Missing {
     Unplaced { file: bool, reference: bool },
     /// The reference file names no base station.
     NoBaseStation,
-    /// No good place is typed.
+    /// There is no known point.
     Untyped,
 }
 
@@ -160,6 +170,8 @@ enum Frame {
     Line(Line),
     Vector([f64; 3]),
     VectorLine(Line),
+    /// The known point, about which each position is taken by itself.
+    Known(TypedPlace),
 }
 
 impl Frame {
@@ -180,6 +192,10 @@ impl Frame {
             }
             Frame::Vector(origin) => less(*origin),
             Frame::VectorLine(line) => less(line.at(time)),
+            Frame::Known(place) => {
+                let found = place.difference(&at);
+                [found.east, found.north, found.up]
+            }
         }
     }
 }
@@ -201,16 +217,6 @@ pub(super) fn positions(places: &Places) -> Box<dyn Iterator<Item = (Time, [f64;
 fn mean_of(places: &Places) -> Option<[f64; 3]> {
     let all: Vec<[f64; 3]> = positions(places).map(|(_, at)| at).collect();
     compare::statistics(&all).map(|statistics| statistics.mean)
-}
-
-/// The mean place of a file on Earth: latitude, longitude and height, and what the
-/// height is above.
-pub(crate) fn mean_place(input: &Input) -> Option<(Geodetic, Heights)> {
-    match input.places {
-        Places::Earth { heights, .. } => mean_of(&input.places)
-            .map(|mean| (ecef_to_geodetic(&EcefPosition::from_raw(mean)), heights)),
-        Places::FromBase(_) => None,
-    }
 }
 
 /// The frame of `origin` for `file`, with the file that keeps Up out. `same` says that
@@ -250,9 +256,8 @@ fn frame_of(
         Origin::Typed(_) if file_local => Err(lost(false)),
         Origin::Typed(None) => Err(Missing::Untyped),
         Origin::Typed(Some(typed)) => {
-            let place = typed.geodetic();
-            let ecef = geodetic_to_ecef(&place).into_array();
-            Ok((Frame::place(ecef), no_up_from_ellipsoid))
+            let no_height = typed.height_m.is_none().then_some(NoUp::Point);
+            Ok((Frame::Known(typed), no_up_from_ellipsoid.or(no_height)))
         }
         Origin::BaseStation if reference_local && same => Ok((Frame::Vector([0.0; 3]), None)),
         Origin::BaseStation if reference_local => Err(lost(true)),
