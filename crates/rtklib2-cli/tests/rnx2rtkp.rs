@@ -495,8 +495,8 @@ fn values_that_the_library_cannot_do_are_listed_and_change_nothing() {
 }
 
 /// The runs whose option file asks for the lines of the processing options: the
-/// whole header is that of C. The run `post_ant_name` takes the names and deltas of
-/// its antenna file.
+/// whole header is that of C. The run `post_ant_name` takes the names and deltas
+/// of its antenna file.
 #[test]
 fn runs_with_option_lines_give_the_files_of_c() {
     let runs: [(&str, &[&str], &[&str]); 5] = [
