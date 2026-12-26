@@ -37,8 +37,8 @@ const RELATIVE: [&str; 10] = [
 /// covariance.
 const VELOCITY_WORDS: usize = 9;
 
-/// Velocity in the `xyz` form and in degrees, minutes and seconds. A velocity word may
-/// differ by one unit of its last digit (known difference K8 of
+/// Velocity in the `xyz` form and in degrees, minutes and seconds. A velocity word
+/// may differ by one unit of its last digit (known difference K8 of
 /// `rtklib2_formats::rinex::obs`: the reader of the Doppler); every other word is
 /// held by the rule of a whole file.
 #[test]
@@ -101,7 +101,8 @@ const DEC20_LINE: &str = "1316 520199.99974519427632912993   35.160875035  139.6
 const LONG_SEP_LINE: &str = "1316ABCDEFGHIJKLMNOP520200.000ABCDEFGHIJKLMNOPQRST  35.160875035ABCDEFGHIJKLMNOPQRST 139.613838609ABCDEFGHIJKLMNOPQRST   70.2807ABCDEFGHIJKLMNOPQRST  1ABCDEFGHIJKLMNOPQRST  6ABCDEFGHIJKLMNOPQRST  0.0067ABCDEFGHIJKLMNOPQRST  0.0042ABCDEFGHIJKLMNOPQRST  0.0143ABCDEFGHIJKLMNOPQRST  0.0024ABCDEFGHIJKLMNOPQRST -0.0018ABCDEFGHIJKLMNOPQRST  0.0037ABCDEFGHIJKLMNOPQRST  0.00ABCDEFGHIJKLMNOPQRST  55.3";
 
 /// The separator of the run `long_sep`, and the part of it that the program of C
-/// writes after the week (the difference is in the rustdoc of `rtklib2_formats::pos`).
+/// writes after the week (the difference is in the rustdoc of
+/// `rtklib2_formats::pos`).
 const LONG_SEPARATOR: &str = "ABCDEFGHIJKLMNOPQRST";
 const CUT_PART: &str = "ABCDEFGHIJKLMNOP";
 
