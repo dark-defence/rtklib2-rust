@@ -581,12 +581,12 @@ that much.** The point stands on the map as a ring with a cross and its name. Th
 keeps it in memory only: it is gone when the program ends, and it is written into no file.
 
 With the point as **Relative to**, the card has a row for every track, also for one track
-alone, and each row is of the large mark of its track. **Up** says **none** when the point has
-no height, or the heights of the track are not above the ellipsoid. **Lines: this moment**
-draws a line from the point to each mark; there are no lines at every N seconds. The number
-in the row of the left panel is 95% of the horizontal distances of all positions of the
-track that have a time, from the point. **Remove** takes the point away, and the reference of the card is
-again the one of the start.
+alone, and each row is of the large mark of its track. **Up** says **none** when the point
+has no height, or the heights of the track are not above the ellipsoid. **Lines: this
+moment** draws a line from the point to each mark; there are no lines at every N seconds.
+The number in the row of the left panel is 95% of the horizontal distances of all
+positions of the track that have a time, from the point. **Remove** takes the point away,
+and the reference of the card is again the one of the start.
 
 ## Satellites
 
