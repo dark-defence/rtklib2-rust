@@ -2385,4 +2385,35 @@ mod tests {
         }
         assert_eq!(cut_middle("abcdef", |_| false), CUT_MARK);
     }
+
+    // The row without the weight takes a free look, but never the mark of a row beside
+    // it: grey rows have the mark of the first slot.
+    #[test]
+    fn the_row_without_the_weight_has_its_own_mark() {
+        let id = ReceiverId::FIRST;
+        for (raw, processed, expected) in [
+            (Look::Slot(0), Look::Slot(1), 2),
+            (Look::Grey, Look::Grey, 1),
+            (Look::Grey, Look::Slot(1), 2),
+        ] {
+            let mut list = LayerList::default();
+            list.listed.insert(id);
+            for (origin, look) in [TrackOrigin::Raw(id), TrackOrigin::Processed(id)]
+                .into_iter()
+                .zip([raw, processed])
+            {
+                list.state_mut(origin).expect("a row").look = Some(look);
+            }
+            list.note_unweighted(id, true);
+            let origin = TrackOrigin::Unweighted(id);
+            let look = list.state(origin).and_then(|state| state.look);
+            assert_eq!(look, Some(Look::Slot(expected)), "{raw:?} {processed:?}");
+            assert_eq!(
+                list.apply(origin, RowChange::Remove, false),
+                Some(LayerAction::DropUnweighted(id))
+            );
+            list.note_unweighted(id, false);
+            assert!(list.state(origin).is_none());
+        }
+    }
 }
