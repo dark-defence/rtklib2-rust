@@ -963,3 +963,34 @@ fn no_event_and_no_file_name_holds_the_user_or_the_password() {
         }
     }
 }
+
+/// A caster whose read drops the connection of the program and then gives a message.
+struct DropsInRead(Option<Sender<CasterCommand>>, Vec<u8>);
+
+impl ByteLink for DropsInRead {
+    fn read(&mut self, buffer: &mut [u8]) -> Result<usize, Error> {
+        self.0 = None;
+        buffer[..self.1.len()].copy_from_slice(&self.1);
+        Ok(self.1.len())
+    }
+
+    fn write_all(&mut self, _: &[u8]) -> Result<(), Error> {
+        Ok(())
+    }
+}
+
+#[test]
+fn a_connection_that_is_dropped_during_a_read_hands_nothing_over() {
+    let (commands, command_receiver) = mpsc::channel();
+    let (port, port_receiver) = mpsc::channel();
+    commands.send(CasterCommand::Port(Some(port))).unwrap();
+    commands.send(CasterCommand::Forward(true)).unwrap();
+    let message = messages_of("rtcm/station_in_b.rtcm3").swap_remove(0);
+    let link = DropsInRead(Some(commands), message);
+    let (event_sender, events) = mpsc::sync_channel(8);
+    let mut session =
+        CasterSession::new(link, command_receiver, event_sender, Box::new(|| {}), None);
+    assert_eq!(session.step(Instant::now()), CasterFlow::Dropped);
+    assert!(handed_over(&port_receiver).is_empty());
+    assert!(events.try_recv().is_err());
+}

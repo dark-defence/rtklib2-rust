@@ -22,7 +22,7 @@ use crate::ntrip_session::{
     BaseSatellites, CONNECT_TIMEOUT, CasterCommand, CasterData, CasterEvent, CasterHandle, gga_fix,
 };
 use crate::panels::shown_text;
-use crate::session::{Command, EVENT_CHANNEL_SIZE, PortCorrections, PortCounts};
+use crate::session::{self, Command, EVENT_CHANNEL_SIZE, PortCorrections, PortCounts};
 
 use self::history::StreamHistory;
 
@@ -486,6 +486,17 @@ impl Corrections {
     pub(crate) fn set_forward(&mut self, on: bool) {
         self.forward = on;
         self.send(CasterCommand::Forward(on));
+        // Straight to the port thread too: its queue can still hold messages after
+        // the caster is gone.
+        if !on && let Some(port) = &self.port {
+            let off = session::Corrections {
+                bytes: Vec::new(),
+                frames: Vec::new(),
+                forward: false,
+            };
+            // A port thread that has ended has no queue any more.
+            let _ = port.send(Command::Corrections(off));
+        }
     }
 
     fn send(&self, command: CasterCommand) {

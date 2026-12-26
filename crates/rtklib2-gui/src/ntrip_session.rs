@@ -343,6 +343,11 @@ impl<L: ByteLink> CasterSession<L> {
         match self.link.read(&mut buffer) {
             Ok(0) => CasterFlow::Continue,
             Ok(count) => {
+                // The program may have dropped the connection or switched the box off
+                // while the write or the read ran.
+                if self.take_commands() == CasterFlow::Dropped {
+                    return CasterFlow::Dropped;
+                }
                 self.take_bytes(&buffer[..count], now);
                 CasterFlow::Continue
             }

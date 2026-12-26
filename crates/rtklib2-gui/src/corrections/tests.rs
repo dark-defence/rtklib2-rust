@@ -1,14 +1,16 @@
 use std::io::{ErrorKind, Write};
 use std::net::TcpListener;
 use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use rtklib2_formats::rtcm3::Rtcm3Frame;
 use rtklib2_stream::Error;
 
 use super::*;
 use crate::live_spp::tests::live;
 use crate::ntrip_session::tests::{messages_of, noon_pvt};
-use crate::session::ByteLink;
+use crate::session::{ByteLink, EventSink, Flow, Session};
 
 /// Time limit of each wait for a thread.
 pub(crate) const WAIT: Duration = Duration::from_secs(10);
@@ -430,4 +432,56 @@ fn the_order_follows_a_receiver_that_moves() {
     // 0.0008 degrees are 89 m: the order stays.
     assert_eq!(first(&mut corrections, 0.0004), 0);
     assert_eq!(first(&mut corrections, 0.5), 1);
+}
+
+// Messages wait for a slow port and the caster has ended: the box off still reaches the
+// port thread, which forgets them.
+#[test]
+fn the_box_off_stops_the_writes_after_the_caster_has_ended() {
+    let written = Arc::new(Mutex::new(Vec::new()));
+    let link = Written(Arc::clone(&written));
+    let (sender, _port_events) = mpsc::sync_channel(64);
+    let sink = EventSink::new(sender, Box::new(|| {}));
+    let (port, port_commands) = mpsc::channel();
+    let mut session = Session::new(link, sink, port_commands, Duration::ZERO, Vec::new());
+
+    let mut corrections = filled();
+    corrections.open(fed().0);
+    corrections.set_port(Some(port.clone()));
+    corrections.set_forward(true);
+    let frames = vec![Rtcm3Frame::from_payload(&[0x3e; 994]).expect("a frame"); 8];
+    port.send(Command::Corrections(crate::session::Corrections {
+        bytes: Vec::new(),
+        frames,
+        forward: true,
+    }))
+    .expect("sent");
+    assert_eq!(session.step(), Flow::Continue);
+    let before = written.lock().unwrap().len();
+    assert_eq!(before, 3000);
+
+    corrections.take(CasterEvent::Ended {
+        reason: "made-up".to_owned(),
+        at: Instant::now(),
+    });
+    assert!(!corrections.is_open());
+    corrections.set_forward(false);
+    for _ in 0..4 {
+        assert_eq!(session.step(), Flow::Continue);
+    }
+    assert_eq!(written.lock().unwrap().len(), before);
+}
+
+/// A port that keeps what is written to it.
+struct Written(Arc<Mutex<Vec<u8>>>);
+
+impl ByteLink for Written {
+    fn read(&mut self, _: &mut [u8]) -> Result<usize, Error> {
+        Ok(0)
+    }
+
+    fn write_all(&mut self, bytes: &[u8]) -> Result<(), Error> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(())
+    }
 }
