@@ -12130,20 +12130,35 @@ ab9949761de44d3904e73eeea6187746b31ae9712f6fcbee1e2ffa37538fea54     754 post_on
 
 Tests: crates/rtklib2-formats/tests/post_reference_data.rs and post_run_reference.rs.
 
-63. Run of rnx2rtkp with a time mark between two sessions
+63. Runs of rnx2rtkp with a time mark between two sessions
 
-The working folder is the repository root. <bin> and <out> are as in section 4. Date of the run:
+The working folder is the repository root. <bin> and <out> are as in section 4. Date of the runs:
 2026-12-26. Platform: as section 3. The program is the one of section 14.
 
-<in>/marked.obs is testdata/reference/ubx_20080526_tm2_304.obs with one made line before the
-epoch line of 05:59:40.999: "> 2008 05 26 05 59 40.0000000  5  0".
+(a) <in>/marked.obs is testdata/reference/ubx_20080526_tm2_304.obs with one made line before
+the epoch line of 05:59:40.999: "> 2008 05 26 05 59 40.0000000  5  0".
 
-  <bin>/rnx2rtkp -p 0 -o <out>/m1.pos -ts 2008/05/26 05:59:40 -te 2008/05/26 05:59:49 \
+  <bin>/rnx2rtkp -p 0 -o <out>/m1.pos -ts 2008/05/26 05:59:30 -te 2008/05/26 05:59:49 \
     <in>/marked.obs testdata/reference/ubx_20080526_304.nav
 
 Exit code 0; a second run gives equal bytes. The line of the mark in <out>/m1_events.pos:
 
 1481 107980.000   35.872925666  138.389813445   993.2264   5   8   3.5549   3.4110   9.2570   1.7451   1.8077   3.0485   0.00    0.0
+
+(b) <in>/hours.obs is testdata/reference/ubx_20080526_304.obs with one made line before the
+epoch line of 06:00:00.999: "> 2008 05 26 05 59 59.9995000  5  0" (196547 bytes, SHA-256
+7f441d6f8436b6a52053b6ce90e0be292d7937ee65fa6fc612b5cac179f0095b).
+
+  <bin>/rnx2rtkp -p 0 -o <out>/m4.pos -ts 2008/05/26 05:59:30 -te 2008/05/26 06:00:30 \
+    <in>/hours.obs testdata/reference/ubx_20080526_304.nav
+
+Exit code 0; a second run gives equal bytes. The line of the mark in <out>/m4_events.pos:
+
+1481 108000.000   35.872922019  138.389822358   992.8815   5   8   3.5574   3.4091   9.2645   1.7403   1.8266   3.0625   0.00    0.0
+
+Both runs start 10 s or more before the mark. The program drops the epoch after a mark that
+stands behind the first epoch of the time span, so a run that starts at the mark, or over the
+second file alone, draws the position from other epochs (height 992.8816 in (b)).
 
 Tests: crates/rtklib2-stream/tests/post_files.rs.
 

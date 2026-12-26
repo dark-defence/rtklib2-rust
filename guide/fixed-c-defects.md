@@ -1005,8 +1005,9 @@ Programs (8).
   read, as the positioning of C uses it. The last printed digit of a velocity from the
   Doppler can differ. In each status file of three stored runs, 12 of 120 velocity lines
   differ by 0.0001 m/s (measured on macOS on ARM64). C drops the epoch after a time mark
-  where the step in time changes there, as at a gap of the file or at its first epoch, so
-  one computed position after such a mark is missing; rtklib2 keeps it. This case was seen
+  where the step in time changes there, as at a gap of the file or at the first epoch of
+  the time span, so one computed position after such a mark is missing and the position of
+  the mark is drawn from other epochs; rtklib2 keeps it. This case was seen
   only in a made-up test file (2 of 22 positions are missing there), in no real recording.
 
 ### D4

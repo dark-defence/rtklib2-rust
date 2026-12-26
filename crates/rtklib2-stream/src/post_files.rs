@@ -36,13 +36,14 @@
 //! lists of rovers and base stations and a session length, and gives the runs of a call;
 //! [`run_all`] does them. Each session starts a new filter. Of the names that one argument
 //! gives over a span, one that is not there is left out and named in
-//! [`PostReport::missing_files`]; when none is there, the run gives an error.
+//! [`PostReport::missing_files`] and [`PlannedResult::missing_files`]; when none is there,
+//! the run gives an error.
 //!
-//! Two sessions share the time from 0.025 s before the start of the later one to the end of
-//! the earlier one. An epoch there is solved in both, so one file has two lines for it, as
-//! with RTKLIB-EX. With epochs on the full second this happens for example with sessions of
-//! 10 minutes or 24 hours, not with sessions of 1 hour. A time mark there has one line in
-//! the events file: a position when one of the two sessions has one.
+//! A session ends 0.025 s before the next one starts, and each takes epochs up to 0.025 s
+//! outside its span. An epoch less than 0.025 s before the start of a session is solved in
+//! both, and for some lengths (for example 10 minutes or 24 hours, not 1 hour) one exactly
+//! at the start too. One file then has two lines for it, as with RTKLIB-EX. A time mark
+//! there has one line in the events file: a position when one of the two sessions has one.
 //!
 //! # Events file
 //!
@@ -67,6 +68,8 @@
 //!
 //! # Limits
 //!
+//! - Each output of [`run_all`] is compared with every input of the call: a call with
+//!   thousands of outputs and inputs spends time on that.
 //! - One argument gives at most 100,000 names over a span, and one call at most 100,000
 //!   runs.
 //!
@@ -108,15 +111,15 @@
 //!   an output name with no `%r` or two base stations and no `%b`, are an error before any
 //!   file is read. RTKLIB-EX writes the second result over the first, with no message.
 //! - KD-PP13: sessions that write one `.pos` file write one events file with the marks of
-//!   all of them, one line for each mark. RTKLIB-EX starts the events file new in each session, so
-//!   the marks of earlier ones are lost, and a second rover without marks of its own gets
-//!   a line of the first. Sessions whose output name has time keywords and still is one
-//!   name (a name of the year only) are all in one file here; RTKLIB-EX keeps the last
-//!   one. When the first session has no data, RTKLIB-EX writes the later ones with no
-//!   header, also behind the text of an earlier call; here the header is that of the first
-//!   session that ran. With several stations, a file for each and a status file,
-//!   RTKLIB-EX writes the status lines of all later sessions into the status file of the
-//!   last station; here each station has its own.
+//!   all of them, one line for each mark. RTKLIB-EX starts the events file new in each
+//!   session, so the marks of earlier ones are lost, and a second rover without marks of
+//!   its own gets a line of the first. Sessions whose output name has time keywords and
+//!   still is one name (a name of the year only) are all in one file here; RTKLIB-EX
+//!   keeps the last one. When the first session has no data, RTKLIB-EX writes the later
+//!   ones with no header, also behind the text of an earlier call; here the header is
+//!   that of the first session that ran. With several stations, a file for each and a
+//!   status file, RTKLIB-EX writes the status lines of all later sessions into the status
+//!   file of the last station; here each station has its own.
 //! - KD-ST6: a `.pos` file has one status file, with its name plus `.stat`; no part of
 //!   the name comes from the computer clock. RTKLIB-EX replaces time keywords that are
 //!   left in the name (a run with no start of the span) with the time of the computer
@@ -152,7 +155,8 @@ use crate::file::{OutputError, OutputFailure, create_distinct_outputs_together};
 mod plan;
 
 pub use plan::{
-    PlanTemplate, PlannedResult, PlannedRun, SkippedRun, plan, run_all, run_planned_to_writer,
+    PlanTemplate, PlannedPrepare, PlannedResult, PlannedRun, SkippedRun, plan, run_all,
+    run_planned_to_writer,
 };
 
 /// What gives the options of a run: it gets the data that was read and may change the form
@@ -222,8 +226,8 @@ pub enum BasePosition {
     /// The position of the header of the last base file. The antenna height of the header
     /// is not added.
     Header,
-    /// The position of the base station in a station position file ([`find_station`]). In a
-    /// relative run no output may name this file.
+    /// The position of the base station in a station position file ([`find_station`]). No
+    /// output of a relative run or of a call of [`run_all`] may name this file.
     StationFile(String),
     /// The mean of the single point solutions of the base epochs at whole seconds
     /// ([`mean_position`]).
@@ -278,8 +282,6 @@ pub struct PostReport {
     /// Names of input files that are not there and were left out, as another name of the
     /// same argument was there.
     pub missing_files: Vec<String>,
-    /// Sessions of this file in a [`run_all`] that had no data.
-    pub skipped: Vec<SkippedRun>,
 }
 
 /// Why a run over files stops.
@@ -890,7 +892,6 @@ impl Run {
             stopped: result.stopped,
             base_position: base,
             missing_files: Vec::new(),
-            skipped: Vec::new(),
         };
         Ok((report, result.marks))
     }
@@ -1040,7 +1041,6 @@ impl Sink {
                 stopped: false,
                 base_position: None,
                 missing_files: Vec::new(),
-                skipped: Vec::new(),
             },
             head: Vec::new(),
         }
@@ -1101,14 +1101,15 @@ impl Sink {
         let [pos, status, events] = [(); 3].map(|()| outputs.next().flatten());
         self.pos = self.pos.take().or(pos);
         self.status = self.status.take().or(status);
-        if let Some(mut events) = events {
+        if let Some(events) = events {
+            // Kept before the write: the file is there also when the write fails.
+            let events = self.events.insert(events);
             events
                 .write_all(&self.head)
                 .map_err(|error| PostError::Write {
                     name: Some(self.events_name.clone()),
                     error: error.into(),
                 })?;
-            self.events = Some(events);
         }
         Ok(())
     }
@@ -1228,26 +1229,38 @@ impl Sink {
             .map_err(|error| failed(error.into()))
     }
 
+    /// The files that are open, also after a write that failed.
+    fn files(&self) -> Vec<String> {
+        [
+            (self.pos.is_some(), &self.name),
+            (self.status.is_some(), &self.status_name),
+            (self.events.is_some(), &self.events_name),
+        ]
+        .into_iter()
+        .filter(|&(open, _)| open)
+        .map(|(_, name)| name.clone())
+        .collect()
+    }
+
     /// Ends the files and gives the report.
-    fn finish(mut self, inputs: &[String]) -> Result<PostReport, PostError> {
+    fn finish(&mut self, inputs: &[String]) -> Result<PostReport, PostError> {
         self.write_events(inputs)?;
-        self.report.marks = self.marks.len();
-        if self.pos.is_some() {
-            self.report.files.push(self.name);
-            if let Some(mut file) = self.status {
-                file.flush().map_err(|error| PostError::Write {
-                    name: Some(self.status_name.clone()),
-                    error: error.into(),
-                })?;
-                self.report.files.push(self.status_name);
-            }
-            if self.events.is_some() {
-                self.report.files.push(self.events_name);
-            } else if !self.special && Path::new(&self.events_name).exists() {
-                self.report.earlier_events_file = Some(self.events_name);
-            }
+        if let Some(file) = self.status.as_mut() {
+            file.flush().map_err(|error| PostError::Write {
+                name: Some(self.status_name.clone()),
+                error: error.into(),
+            })?;
         }
-        Ok(self.report)
+        self.report.marks = self.marks.len();
+        self.report.files = self.files();
+        if self.pos.is_some()
+            && self.events.is_none()
+            && !self.special
+            && Path::new(&self.events_name).exists()
+        {
+            self.report.earlier_events_file = Some(self.events_name.clone());
+        }
+        Ok(self.report.clone())
     }
 }
 

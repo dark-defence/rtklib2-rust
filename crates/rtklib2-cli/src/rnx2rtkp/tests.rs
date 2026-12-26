@@ -338,3 +338,63 @@ fn a_stop_while_the_inputs_are_read_leaves_every_file() {
     assert_eq!(std::fs::read_to_string(&first).unwrap(), "old");
     assert!(!second.exists());
 }
+
+/// A messages writer that sets the stop flag at its first text.
+struct StopAtText(Arc<AtomicBool>, Vec<u8>);
+
+impl Write for StopAtText {
+    fn write(&mut self, text: &[u8]) -> io::Result<usize> {
+        self.0.store(true, Ordering::SeqCst);
+        self.1.write(text)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// A signal in a later run of a call ends it before that run makes a file. The
+/// signal comes with the antenna note of the first run, which fails on its base,
+/// and the note and the error name their output.
+#[test]
+fn a_stop_in_a_later_run_ends_the_call() {
+    let folder = TempDir::new("stop-later");
+    let name = |file: &str| folder.file(file).to_str().unwrap().to_owned();
+    let base = std::fs::read_to_string(data("rinex/30400920.05o")).unwrap();
+    let without: String = base
+        .split_inclusive('\n')
+        .filter(|line| !line.contains("APPROX POSITION XYZ"))
+        .collect();
+    std::fs::write(name("gone.obs"), without).unwrap();
+    std::fs::write(name("here.obs"), base).unwrap();
+    let conf = format!(
+        "ant2-postype=rinexhead\nant1-anttype=NOSUCH\nfile-rcvantfile={}\n",
+        data("antenna/igs14_cut.atx")
+    );
+    std::fs::write(name("o.conf"), conf).unwrap();
+    let mut args = vec!["-k".to_owned(), name("o.conf"), "--base".to_owned()];
+    args.extend(["gone here", "-o", &name("%b.pos")].map(str::to_owned));
+    args.extend([data("rinex/07590920.05o"), name("%b.obs")]);
+    args.push(data("rinex/07590920.05n"));
+    let config = front(&args, &mut Vec::new()).expect("a run");
+    let flag = Arc::new(AtomicBool::new(false));
+    let mut messages = StopAtText(Arc::clone(&flag), Vec::new());
+    let stop = Stop {
+        flag,
+        listen: &mut |_| Ok(()),
+        epoch: &mut |_| {},
+    };
+    let code = execute(&config, &mut Vec::new(), &mut messages, stop);
+    assert_eq!(code, EXIT_FAILURE);
+    let (gone, here) = (name("gone.pos"), name("here.pos"));
+    assert_eq!(
+        String::from_utf8(messages.1).unwrap(),
+        format!(
+            "{gone}: rover: no calibration of NOSUCH: only the antenna delta is used\n\
+             {gone}: {}: no position in the header\n\
+             {here}: stopped: 0 of 120 epochs\n",
+            name("gone.obs")
+        )
+    );
+    assert!(!folder.file("gone.pos").exists() && !folder.file("here.pos").exists());
+}
