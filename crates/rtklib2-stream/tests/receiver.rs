@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 use rtklib2_core::rtk::RtkOptions;
 use rtklib2_core::time::Time;
 use rtklib2_formats::raw::{RawDecoder, RawEvent};
-use rtklib2_formats::rtcm3::{Rtcm3Frame, Rtcm3Reader};
+use rtklib2_formats::rtcm3::{Rtcm3Decoder, Rtcm3Frame, Rtcm3Reader};
 use rtklib2_formats::ubx::cfg::{AckOutcome, DEFAULT_ACK_TIMEOUT};
 use rtklib2_formats::ubx::{Frame, FrameReader};
 use rtklib2_stream::ntrip::{NtripClient, NtripSettings};
@@ -1031,7 +1031,7 @@ fn record_base(
 }
 
 // ---------------------------------------------------------------------------------
-// The age of the base data over the epochs of the rover log.
+// The checks of the base log, alone and against the epochs of the rover log.
 // ---------------------------------------------------------------------------------
 
 /// The times of the observation epochs of a log.
@@ -1077,6 +1077,62 @@ fn check_base_age(age: f64) -> Result<(), String> {
             "oldest_base_age_s={age:.1} is above {limit} s: a late start, a gap or an early end"
         ))
     }
+}
+
+/// The problems of the base log by itself. RTK needs the station position (message
+/// 1005 or 1006) and observations.
+fn check_base_log(messages: &BTreeMap<u16, u64>, bad_crc: u64) -> Vec<String> {
+    let mut problems = Vec::new();
+    if !messages.contains_key(&1005) && !messages.contains_key(&1006) {
+        problems.push("no station position (1005 or 1006) in the base log".into());
+    }
+    if !messages.keys().any(|&number| is_base_observation(number)) {
+        problems.push("no MSM4 to MSM7 in the base log".into());
+    }
+    if bad_crc != 0 {
+        problems.push(format!("bad_crc={bad_crc} in the base log"));
+    }
+    problems
+}
+
+/// The summary line of the base log and all its problems. `rover` holds the epoch times
+/// of the rover log. The line has no time, position, satellite or name.
+fn judge_base(data: &[u8], rover: &[Time]) -> (String, Vec<String>) {
+    let (frames, reader) = common::read_rtcm3_frames(data, CHUNK_SIZE);
+    let mut messages = BTreeMap::new();
+    for frame in &frames {
+        *messages.entry(frame.number()).or_insert(0_u64) += 1;
+    }
+    let stats = reader.stats();
+    // The RTCM times are a part of a time only: the first rover epoch completes them.
+    let base = rover.first().map_or_else(Vec::new, |&first| {
+        let mut decoder = Rtcm3Decoder::new();
+        decoder.set_time(first);
+        epoch_times(&mut decoder, data)
+    });
+    let mut problems = check_base_log(&messages, stats.bad_crc);
+    let age = oldest_base_age(rover, &base);
+    let age_text = match &age {
+        Ok(age) => format!("{age:.1}"),
+        Err(_) => "none".into(),
+    };
+    problems.extend(age.and_then(check_base_age).err());
+    let per_message: Vec<String> = messages
+        .iter()
+        .map(|(number, count)| format!("{number}: {count}"))
+        .collect();
+    let line = format!(
+        "base bytes={} messages=[{}] bad_crc={} skipped_bytes={} epochs={} rover_epochs={} \
+         oldest_base_age_s={}",
+        data.len(),
+        per_message.join(", "),
+        stats.bad_crc,
+        stats.skipped_bytes,
+        base.len(),
+        rover.len(),
+        age_text,
+    );
+    (line, problems)
 }
 
 // ---------------------------------------------------------------------------------
@@ -2079,6 +2135,20 @@ fn base_refusal_text_holds_no_private_value() {
     }
 }
 
+#[test]
+fn base_check_needs_a_position_an_observation_and_good_crcs() {
+    let check = |numbers: &[u16], bad_crc| {
+        let messages = numbers.iter().map(|&number| (number, 1)).collect();
+        check_base_log(&messages, bad_crc).len()
+    };
+    assert_eq!(check(&[1006, 1127], 0), 0);
+    assert_eq!(check(&[1005, 1074], 0), 0);
+    assert_eq!(check(&[1074], 0), 1, "no position");
+    assert_eq!(check(&[1005], 0), 1, "no observation");
+    assert_eq!(check(&[1005, 1073], 0), 1, "MSM3");
+    assert_eq!(check(&[1005, 1074], 1), 1, "bad CRC");
+}
+
 /// The times at these seconds of a week.
 fn times(seconds: &[f64]) -> Vec<Time> {
     let time = |&tow| Time::from_gps_week(2000, tow).unwrap();
@@ -2118,4 +2188,23 @@ fn base_epoch_times_equal_the_epochs_of_the_c_file() {
     for (time, epoch) in ours.iter().zip(&c_epochs) {
         assert!((*time - epoch.time).abs() < 1e-6);
     }
+}
+
+// The same public file after a made-up position message, which the file does not hold.
+#[test]
+fn base_judgement_uses_the_epochs_of_both_logs() {
+    let mut data = rtcm(1006);
+    data.extend(common::read_bytes("rtcm/GMSD7_20121014.rtcm3"));
+    let rover = epoch_times(&mut common::gmsd7_decoder(""), &data);
+    let (line, problems) = judge_base(&data, &rover);
+    assert!(line.starts_with("base bytes="), "{line}");
+    let end = "bad_crc=0 skipped_bytes=0 epochs=257 rover_epochs=257 oldest_base_age_s=0.0";
+    assert!(line.ends_with(end), "{line}");
+    assert!(problems.is_empty(), "{problems:?}");
+    let (line, problems) = judge_base(&data, &[]);
+    assert!(
+        line.ends_with("epochs=0 rover_epochs=0 oldest_base_age_s=none"),
+        "{line}"
+    );
+    assert_eq!(problems, ["the rover log has no epoch"]);
 }
