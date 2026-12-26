@@ -7,6 +7,7 @@ use std::time::Instant;
 use eframe::egui;
 use rtklib2_formats::ubx::cfg::keys;
 use rtklib2_formats::ubx::nav::FixType;
+use rtklib2_formats::ubx::nav_svin::NavSvin;
 
 use super::{link, quiet_text, small, speak, warn_color};
 use crate::config_base::{self, KNOWN, SURVEY};
@@ -71,15 +72,17 @@ fn place(seen: &Seen) -> Result<Place, &'static str> {
     })
 }
 
+/// The survey progress that the receiver reports now.
+fn fresh_svin(seen: &Seen) -> Option<NavSvin> {
+    let svin = seen.live.svin.as_ref();
+    svin.filter(|one| !one.is_stale(seen.now))
+        .map(|one| one.value)
+}
+
 /// The survey that the receiver reports now is finished.
 fn survey_done(model: &ConfigModel, seen: &Seen) -> bool {
-    let fresh = seen
-        .live
-        .svin
-        .as_ref()
-        .filter(|one| !one.is_stale(seen.now));
     model.ram_mode() == Some(SURVEY)
-        && fresh.is_some_and(|one| one.value.valid && !one.value.active)
+        && fresh_svin(seen).is_some_and(|svin| svin.valid && !svin.active)
 }
 
 /// The button, with the reason beside it while it is off. Without a connection
@@ -171,18 +174,13 @@ fn survey_lines(model: &ConfigModel, seen: &Seen) -> Vec<String> {
     if model.ram_mode() != Some(SURVEY) {
         return one("The survey starts after Write.");
     }
-    let fresh = seen
-        .live
-        .svin
-        .as_ref()
-        .filter(|one| !one.is_stale(seen.now));
-    let Some(svin) = fresh.map(|one| one.value) else {
+    let Some(svin) = fresh_svin(seen) else {
         return one("Survey: waiting for the receiver.");
     };
     let time = time_text(svin.duration_s.into());
     let reached = accuracy_text(svin.mean_accuracy_m);
     if !svin.active {
-        return if svin.valid {
+        return if survey_done(model, seen) {
             vec![
                 format!("Survey done: {time}, {reached} reached."),
                 format!("\"{TAKE_NAME}\" and Write keep this point as a known point."),
@@ -207,8 +205,9 @@ fn survey_lines(model: &ConfigModel, seen: &Seen) -> Vec<String> {
         return lines;
     }
     let key = keys::TMODE_SVIN_ACC_LIMIT.id;
-    let text = config_base::field_text(key, i64::try_from(limit).unwrap_or(i64::MAX));
-    let limit = config_base::to_number(key, i64::try_from(limit).unwrap_or(i64::MAX));
+    let steps = i64::try_from(limit).unwrap_or(i64::MAX);
+    let text = config_base::field_text(key, steps);
+    let limit = config_base::to_number(key, steps);
     if u64::from(svin.duration_s) < shortest {
         lines.push(format!(
             "It goes on until both are met: at least {}, and {text} m or better.",

@@ -29,7 +29,7 @@ use crate::panels::config::{self, ConfigButton};
 use crate::panels::connection::{Action, ConnectionPanel, ConnectionView};
 use crate::panels::dashboard::{self, START_REFERENCE};
 use crate::panels::left::{self, Asked, LeftPanel};
-use crate::panels::map::{GroundMap, MapView, MarkClick, Tracks};
+use crate::panels::map::{Compared, GroundMap, MapView, MarkClick, Tracks};
 use crate::panels::plots::{PlotFile, PlotsView};
 use crate::panels::receivers::{
     self, EntryAction, ReceiversPanel, copy_origin, go_to_origin, is_listed,
@@ -46,6 +46,7 @@ use crate::session::{
     Command, Event, GUI_MESSAGE_ITEMS, MessageSet, RAW_MESSAGE_ITEMS, ReadRequest, Request,
     SessionHandle, Tag, TagIssuer,
 };
+use crate::solution_file::Heights;
 use crate::track::TrackOrigin;
 
 /// How long the status bar says that a place was copied, in place of the status of the
@@ -176,6 +177,18 @@ fn without_track<'a>(plotted: &[PlotFile<'a>]) -> Vec<FileEpochs<'a>> {
         .filter(|file| file.track().is_none())
         .map(crate::open::OpenFile::epochs)
         .collect()
+}
+
+/// What the heights of the track of `origin` are measured from: those of a receiver are
+/// above the ellipsoid, those of a file say it, and a track of a KML file does not.
+fn heights_of(origin: TrackOrigin, files: &Files) -> Option<Heights> {
+    match origin {
+        TrackOrigin::Raw(_) | TrackOrigin::Processed(_) | TrackOrigin::Unweighted(_) => {
+            Some(Heights::Ellipsoid)
+        }
+        TrackOrigin::File(number) => files.open_file(number)?.heights(),
+        TrackOrigin::Part { .. } => None,
+    }
 }
 
 /// The layers of the moments: each track of `shown`, then the files of `based`.
@@ -889,15 +902,25 @@ impl App {
             ui.ctx().request_repaint();
         }
         let moment = self.cursor.at();
-        let moment = moment.and_then(|at| cursor::moment(&layers, at));
-        let shows = moment.as_ref().filter(|_| has_live(&shown, &sources));
-        let shows = shows.map(|moment| {
+        let marks = moment.map(|at| cursor::marks(&layers, at));
+        let shows = moment.filter(|_| has_live(&shown, &sources));
+        let shows = shows.map(|at| {
             let days = scale.as_ref().is_some_and(time_bar::days);
-            let time = time_bar::short_text(moment.time, days);
+            let time = time_bar::short_text(at, days);
             format!("Shows {time}, not live")
         });
+        let heights: Vec<_> = shown
+            .iter()
+            .map(|one| heights_of(one.track.origin(), &self.files))
+            .collect();
         let tracks = Tracks {
-            moment: moment.as_ref().map(|moment| moment.epochs.as_slice()),
+            compared: Compared {
+                at: moment,
+                end: own.as_ref().and_then(Epochs::span).map(|[_, last]| last),
+                heights: &heights,
+            },
+            moment: marks.as_deref(),
+            playing: self.cursor.playing(),
             shows: shows.as_deref(),
             shown: &shown,
             kml: &kml,
@@ -1101,6 +1124,8 @@ impl App {
 // none of the draw tests.
 #[cfg(all(test, debug_assertions))]
 mod again_tests;
+#[cfg(all(test, debug_assertions))]
+mod compare_tests;
 
 #[cfg(all(test, debug_assertions))]
 mod draw_tests;

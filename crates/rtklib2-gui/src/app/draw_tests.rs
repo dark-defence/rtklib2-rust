@@ -2931,6 +2931,8 @@ impl Bench {
             egui::CentralPanel::default().show(ui, |ui| {
                 let tracks = crate::panels::map::Tracks {
                     moment: None,
+                    playing: false,
+                    compared: Default::default(),
                     shows: None,
                     all: None,
                     shown: &[],
@@ -3445,17 +3447,26 @@ fn sharp_names_stay_where_the_pictures_under_them_are_gone() {
     assert!(drawn.has("No closer picture here."), "{}", drawn.text);
 }
 
-// The texts take the look of the chosen map, not of the theme of the program.
+// The texts take the look of the chosen map, not of the theme of the program; over
+// pictures they take the strong colour of that look.
 #[test]
 fn the_look_of_the_texts_goes_by_the_chosen_map() {
-    let dark = egui::Visuals::dark().text_color();
-    let light = egui::Visuals::light().text_color();
+    let dark = egui::Visuals::dark();
+    let light = egui::Visuals::light();
     for (theme, base, colour) in [
-        (egui::Theme::Light, Base::Satellite, dark),
-        (egui::Theme::Dark, Base::Streets, light),
-        (egui::Theme::Dark, Base::Topographic, light),
-        (egui::Theme::Light, Base::World, light),
-        (egui::Theme::Dark, Base::World, dark),
+        (
+            egui::Theme::Light,
+            Base::Satellite,
+            dark.strong_text_color(),
+        ),
+        (egui::Theme::Dark, Base::Streets, light.strong_text_color()),
+        (
+            egui::Theme::Dark,
+            Base::Topographic,
+            light.strong_text_color(),
+        ),
+        (egui::Theme::Light, Base::World, light.text_color()),
+        (egui::Theme::Dark, Base::World, dark.text_color()),
     ] {
         let mut bench = Bench::new(PARIS.0, PARIS.1, 2_000_000.0);
         bench.ctx.set_theme(theme);

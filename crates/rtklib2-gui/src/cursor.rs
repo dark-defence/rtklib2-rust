@@ -360,9 +360,57 @@ pub(crate) fn moment(layers: &[&dyn Epochs], at: Time) -> Option<Moment> {
     Some(Moment { time: at, epochs })
 }
 
+/// How many usual steps of its layer the last epoch before a moment may be old, so that
+/// its large mark is held: up to one step nothing is missing, and at a whole step the
+/// next epoch is.
+const HELD_STEPS: f64 = 1.0;
+
+/// The epoch of a layer that has its large mark at a moment.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Held {
+    /// The index of the epoch.
+    pub(crate) index: usize,
+    /// The time of the epoch.
+    pub(crate) time: Time,
+    /// `None` for an epoch of the moment; else how long before the moment it is, in s.
+    pub(crate) age_s: Option<f64>,
+}
+
+/// The large mark of each layer at the moment `at`, in the order of `layers`: its epoch of
+/// the moment by [`moment`], else its last epoch before `at` while that is less than
+/// [`HELD_STEPS`] usual steps of the layer old. Never an epoch after the moment, but for
+/// one of the moment.
+pub(crate) fn marks(layers: &[&dyn Epochs], at: Time) -> Vec<Option<Held>> {
+    let found = moment(layers, at);
+    let of_moment = |number: usize, layer: &dyn Epochs| {
+        let index = found.as_ref()?.epochs[number]?;
+        // The nearest epoch is the one that `moment` took.
+        let near = layer.nearest(at)?;
+        Some(Held {
+            index,
+            time: near.time,
+            age_s: None,
+        })
+    };
+    let held = |layer: &dyn Epochs| {
+        let longest = HELD_STEPS * layer.step_s()?;
+        let time = layer.beside(at, false)?;
+        let age = at - time;
+        let index = layer.nearest(time)?.index;
+        (age < longest - same_time_s()).then_some(Held {
+            index,
+            time,
+            age_s: Some(age),
+        })
+    };
+    let layers = layers.iter().enumerate();
+    layers
+        .map(|(number, &layer)| of_moment(number, layer).or_else(|| held(layer)))
+        .collect()
+}
+
 /// The newest moment that the layers have in common: of the layers that end at most
 /// [`NEWEST_APART_S`] before the latest end, the earliest end. `None` for no epoch.
-#[cfg_attr(not(test), expect(dead_code, reason = "no view asks for it"))]
 pub(crate) fn newest(layers: &[&dyn Epochs]) -> Option<Time> {
     let ends = || layers.iter().filter_map(|layer| Some(layer.span()?[1]));
     let latest = ends().max_by(in_time)?;

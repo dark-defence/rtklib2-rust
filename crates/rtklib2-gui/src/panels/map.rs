@@ -14,8 +14,13 @@ use rtklib2_core::coord::{
 };
 use rtklib2_core::time::Time;
 
-use self::legend::Colouring;
+#[cfg(all(test, debug_assertions))]
+pub(crate) use self::compare::Distance;
+pub(crate) use self::compare::{Compare, Compared};
+use self::compare::{card, draw};
+pub(crate) use self::legend::Colouring;
 
+use crate::cursor::Held;
 use crate::layers::{AllBox, AllBoxes, KmlShown, Position, Shown, kind_name, paint_mark};
 use crate::map::ground::{self, Closer, Ground, Sheets};
 use crate::map::labels::{self, Newest, Wish};
@@ -32,9 +37,10 @@ use crate::map::world::{self, Ball, Block, Chain, Piece, World};
 use crate::panels::satellites::{self, CardState, Choice, Counts, Sky, chosen_colour};
 use crate::panels::time_bar;
 use crate::panels::{STALE_COLOR, distance_text, keep_group, none_text, place_text};
-use crate::position::PositionState;
+use crate::position::{PositionState, with_age};
 use crate::track::{SolutionKind, TrackOrigin, TrackPoint};
 
+mod compare;
 mod legend;
 
 /// The first target of the camera, latitude and longitude in degrees (start values,
@@ -170,6 +176,10 @@ const TRACK_MARK_RADIUS: f32 = 3.5;
 const NEWEST_MARK_RADIUS: f32 = 6.0;
 const TRACK_EDGE: f32 = 1.5;
 
+/// The part of the radius of a large mark that a hollow one has in the colour of the edge
+/// (start value, `untested`).
+const HOLLOW_PART: f32 = 0.5;
+
 /// The width of the line of a track (points, start value, `untested`).
 const TRACK_LINE_WIDTH: f32 = 1.5;
 
@@ -286,6 +296,11 @@ pub(crate) struct MapView {
     anchor: Option<[f64; 2]>,
     /// What the colours of the tracks tell. It stays until the program ends.
     pub(crate) colour: Colouring,
+    /// The comparison of the tracks. It stays until the program ends.
+    pub(crate) compare: Compare,
+    /// The box of the card of the comparison and its rows in the last frame.
+    #[cfg(all(test, debug_assertions))]
+    pub(crate) card: Option<(egui::Rect, Option<compare::Table>)>,
     /// The box of the legend in the last frame.
     #[cfg(all(test, debug_assertions))]
     pub(crate) legend: Option<egui::Rect>,
@@ -343,9 +358,24 @@ impl Ink {
             let plate = egui::Color32::from_white_alpha(PLATE_LIGHT_ALPHA);
             (egui::Visuals::light(), plate)
         };
+        // Pictures can be white or black anywhere, so the weak colour of the theme is
+        // too faint on the plate over them.
+        let colour = match over_pictures {
+            true => visuals.strong_text_color(),
+            false => visuals.text_color(),
+        };
         Ink {
-            colour: visuals.text_color(),
+            colour,
             plate: over_pictures.then_some(plate),
+        }
+    }
+
+    /// As [`Ink::new`], with the plate also where there are no pictures.
+    fn plated(dark: bool, over_pictures: bool) -> Ink {
+        let plate = Ink::new(dark, true).plate;
+        Ink {
+            plate,
+            ..Ink::new(dark, over_pictures)
         }
     }
 }
@@ -363,18 +393,23 @@ pub(crate) struct Tracks<'a> {
     pub(crate) now: Instant,
     /// The boxes of all receivers, with two receivers or more.
     pub(crate) all: Option<AllBoxes>,
-    /// The moment that the user looks at: the epoch of each track of `shown`, in its
-    /// order, and `None` for a track that has none. `None` shows the newest points.
-    pub(crate) moment: Option<&'a [Option<usize>]>,
+    /// The moment that the user looks at: the large mark of each track of `shown`, in
+    /// its order, and `None` for a track that has none. `None` shows the newest points.
+    pub(crate) moment: Option<&'a [Option<Held>]>,
+    /// Play runs: a held mark and its name look like the others, so that nothing comes
+    /// and goes between two epochs.
+    pub(crate) playing: bool,
     /// The text at the top that says that a moment of a live track is shown.
     pub(crate) shows: Option<&'a str>,
+    /// What the comparison of the tracks needs beside them.
+    pub(crate) compared: Compared<'a>,
 }
 
-/// The point of `one` that gets the large mark: with a moment, `epoch` of it, else the
+/// The point of `one` that gets the large mark: with a moment, that of `mark`, else the
 /// newest one of a track that grows.
-fn large_point<'a>(one: &Shown<'a>, epoch: Option<Option<usize>>) -> Option<&'a TrackPoint> {
-    match epoch {
-        Some(epoch) => one.track.epochs().get(epoch?),
+fn large_point<'a>(one: &Shown<'a>, mark: Option<Option<Held>>) -> Option<&'a TrackPoint> {
+    match mark {
+        Some(mark) => one.track.epochs().get(mark?.index),
         None => {
             one.track.newest_at()?;
             one.track.points().next_back()
@@ -383,10 +418,17 @@ fn large_point<'a>(one: &Shown<'a>, epoch: Option<Option<usize>>) -> Option<&'a 
 }
 
 impl Tracks<'_> {
-    /// The epoch of the track at `index` of `shown`; `None` without a moment.
-    fn epoch(&self, index: usize) -> Option<Option<usize>> {
+    /// The mark of the track at `index` of `shown`; `None` without a moment.
+    fn mark(&self, index: usize) -> Option<Option<Held>> {
         let moment = self.moment?;
         Some(moment.get(index).copied().flatten())
+    }
+
+    /// How long before the moment the mark of the track at `index` is (s), when the map
+    /// says so: a held one while the time stands.
+    fn held_age(&self, index: usize) -> Option<f64> {
+        let age = self.mark(index)??.age_s;
+        age.filter(|_| !self.playing)
     }
 }
 
@@ -552,7 +594,12 @@ fn all_boxes(ui: &mut egui::Ui, all: AllBoxes) -> Option<(Position, bool)> {
 }
 
 /// The row of buttons over the map. It wraps in a narrow window.
-fn buttons(ui: &mut egui::Ui, offer: &Offer, colouring: &mut Colouring) -> Buttons {
+fn buttons(
+    ui: &mut egui::Ui,
+    offer: &Offer,
+    colouring: &mut Colouring,
+    compare: &mut Compare,
+) -> Buttons {
     let plain = |ui: &mut egui::Ui, enabled: bool, text: &str, hover: &str| {
         let response = ui.add_enabled(enabled, egui::Button::new(text));
         response.on_hover_text(hover).clicked()
@@ -595,6 +642,14 @@ fn buttons(ui: &mut egui::Ui, offer: &Offer, colouring: &mut Colouring) -> Butto
         let closer = plain(ui, true, "+", "Zoom in (+)");
         let farther = plain(ui, true, "-", "Zoom out (-)");
         legend::list(ui, colouring);
+        let button = egui::Button::selectable(compare.on, "Compare");
+        let response = ui.add(button);
+        if response
+            .on_hover_text("Distances between the shown tracks.")
+            .clicked()
+        {
+            compare.on = !compare.on;
+        }
         let all = offer.all.and_then(|all| all_boxes(ui, all));
         let [lines, paths] = offer.layer.as_ref().map_or([false; 2], |layer| {
             let toggle = |ui: &mut egui::Ui, on, text| {
@@ -637,8 +692,8 @@ fn receiver_place(tracks: Tracks<'_>) -> Option<(TrackOrigin, [f64; 3])> {
     let places = places.filter_map(|(index, one)| {
         let origin = one.track.origin();
         origin.receiver()?;
-        let point = match tracks.epoch(index) {
-            Some(epoch) => one.track.epochs().get(epoch?)?,
+        let point = match tracks.mark(index) {
+            Some(mark) => one.track.epochs().get(mark?.index)?,
             None => one.track.points().next_back()?,
         };
         Some((origin, point.ground()))
@@ -800,7 +855,7 @@ impl MapView {
             back: self.moves.can_go_back(),
             all: tracks.all,
         };
-        let mut buttons = buttons(ui, &offer, &mut self.colour);
+        let mut buttons = buttons(ui, &offer, &mut self.colour, &mut self.compare);
         keys(ui, &mut buttons);
         // A key does nothing while its button is off.
         buttons.show_all &= offer.any;
@@ -939,7 +994,20 @@ impl MapView {
             orbits::hit(&projection, &layer.objects, pos)
         });
         let marks = layer.is_none();
-        let newest = self.draw_tracks(&painter, camera, &projection, tracks, dark, marks);
+        let (newest, under) = self.draw_tracks(&painter, camera, &projection, tracks, dark, marks);
+        let table =
+            (self.compare.on && marks).then(|| compare::table(tracks, self.compare.reference));
+        let table = table.flatten();
+        if self.compare.on && marks {
+            let ink = draw::LineInk {
+                color: Ink::new(dark, false).colour,
+                rim: edge_colour(dark),
+                rim_width: TRACK_EDGE,
+            };
+            let around = estimates_of(tracks, self.colour, dark);
+            let shapes = draw::under(&projection, &self.compare, table.as_ref(), &around, ink);
+            painter.set(under, egui::Shape::Vec(shapes));
+        }
         #[cfg(all(test, debug_assertions))]
         {
             self.large.clone_from(&newest);
@@ -954,18 +1022,40 @@ impl MapView {
         // The text on what does not fit gives way to one on the pictures.
         let state = state.or_else(|| (missing > 0).then(|| MISSING_TEXT.to_owned()));
         let mut taken = vec![scale.area];
+        // Names and the lines at the top have their plate without pictures too.
+        let named = Ink::plated(dark, over_pictures);
         let top = top_texts(
             &painter,
             &projection,
             [tracks.shows.map(str::to_owned), state],
             notice,
-            Ink::new(dark, true),
+            named,
             ink,
         );
         // The card stands below the texts at the top.
         let below = top.iter().map(|text| text.bottom() + TEXT_GAP);
         let card_top = below.fold(rect.top() + MARGIN, f32::max);
         taken.extend(top);
+        // Over a satellite the card of the satellite stands there.
+        let corner = egui::pos2(rect.right() - MARGIN, card_top);
+        #[cfg(all(test, debug_assertions))]
+        {
+            self.card = None;
+        }
+        if self.compare.on && marks {
+            let card = card::Card {
+                tracks,
+                table: table.as_ref(),
+                colouring: self.colour,
+                dark,
+            };
+            let area = card::show(ui, rect, corner, &card, &mut self.compare);
+            taken.push(area);
+            #[cfg(all(test, debug_assertions))]
+            {
+                self.card = Some((area, table));
+            }
+        }
         let above = if over_pictures {
             let around = attribution(ui, &painter, &projection, &globe.drawn, scale, ink);
             taken.push(around);
@@ -989,11 +1079,11 @@ impl MapView {
         }
         // The names of things give way to the texts above, and the cities to all.
         if let Some(layer) = &layer {
-            let shapes = layer.shapes(&painter, &projection, tracks, &mut taken);
+            let shapes = layer.shapes(&painter, &projection, tracks, &mut taken, named);
             painter.set(over_tracks, egui::Shape::Vec(shapes));
         }
-        let used = names(&painter, &projection, tracks, &newest, taken, dark);
-        let used = place_names(&painter, &projection, &places, used, dark);
+        let used = names(&painter, &projection, tracks, &newest, taken, named);
+        let used = place_names(&painter, &projection, &places, used, named);
         if !over_pictures && layer.is_none() {
             cities(&painter, &projection, &used, ink.colour);
         }
@@ -1015,7 +1105,6 @@ impl MapView {
                 paths: layer.paths,
                 stale: layer.colours.stale,
             };
-            let corner = egui::pos2(rect.right() - MARGIN, card_top);
             satellites::card(ui, rect, corner, one, state);
         }
         if let Some(sky) = sky {
@@ -1134,7 +1223,8 @@ impl MapView {
     }
 
     /// Draws the shown tracks: the last one of the list first, then the large marks.
-    /// Returns where the large mark of each shown track is drawn, when it is.
+    /// Returns where the large mark of each shown track is drawn, when it is, and the
+    /// place under the large marks for what the comparison draws.
     fn draw_tracks(
         &mut self,
         painter: &egui::Painter,
@@ -1143,16 +1233,12 @@ impl MapView {
         tracks: Tracks<'_>,
         dark: bool,
         marks: bool,
-    ) -> Vec<Option<egui::Pos2>> {
+    ) -> (Vec<Option<egui::Pos2>>, egui::layers::ShapeIdx) {
         let visible = tracks.shown;
         let colouring = self.colour;
         self.drawn
             .retain(|origin, _| visible.iter().any(|s| s.track.origin() == *origin));
-        let edge = if dark {
-            egui::Color32::from_rgb(11, 13, 16)
-        } else {
-            egui::Color32::WHITE
-        };
+        let edge = edge_colour(dark);
         let limits = Limits::shared(visible.len());
         let shapes_max = SHAPES_MAX / visible.len().max(1);
         for shown in visible.iter().rev() {
@@ -1169,6 +1255,7 @@ impl MapView {
                 track_marks(painter, thinned, shown, ink, shapes_max);
             }
         }
+        let under = painter.add(egui::Shape::Noop);
         let mut newest: Vec<_> = visible
             .iter()
             .enumerate()
@@ -1179,12 +1266,19 @@ impl MapView {
                     dark,
                     edge,
                 };
-                let epoch = tracks.epoch(index);
-                marks.then(|| large_mark(painter, projection, shown, epoch, ink))?
+                let mark = tracks.mark(index);
+                let hollow = tracks.held_age(index).is_some();
+                let large = || large_mark(painter, projection, shown, mark, ink);
+                let at = marks.then(large)??;
+                if hollow {
+                    let inner = NEWEST_MARK_RADIUS * HOLLOW_PART;
+                    paint_mark(painter, at, inner, shown.mark, edge);
+                }
+                Some(at)
             })
             .collect();
         newest.reverse();
-        newest
+        (newest, under)
     }
 
     /// The camera after a double click at `pos`: to the large mark of a track near
@@ -1229,7 +1323,7 @@ impl MapView {
             }
         };
         for (index, one) in tracks.shown.iter().enumerate() {
-            let large = large_point(one, tracks.epoch(index));
+            let large = large_point(one, tracks.mark(index));
             if let Some(point) = large
                 && let Some(at) = seen_inside(projection, point.ground())
             {
@@ -1310,7 +1404,7 @@ fn large_near(projection: &Projection, tracks: Tracks<'_>, pos: egui::Pos2) -> O
         .iter()
         .enumerate()
         .filter_map(|(index, one)| {
-            let ground = large_point(one, tracks.epoch(index))?.ground();
+            let ground = large_point(one, tracks.mark(index))?.ground();
             let at = seen_inside(projection, ground)?;
             let away = at.distance(pos);
             (away <= MARK_REACH_POINTS).then_some((away, one.track.origin(), ground))
@@ -1326,7 +1420,6 @@ struct Layer {
     lines: bool,
     paths: bool,
     colours: Colours,
-    dark: bool,
 }
 
 /// The layer of the satellites, when it draws: its box is on, the eye is far enough and
@@ -1356,7 +1449,6 @@ fn layer_of(
         lines: sky.view.lines,
         paths: sky.view.paths,
         colours,
-        dark,
     })
 }
 
@@ -1380,6 +1472,7 @@ impl Layer {
         projection: &Projection,
         tracks: Tracks<'_>,
         taken: &mut Vec<egui::Rect>,
+        ink: Ink,
     ) -> Vec<egui::Shape> {
         let mut shapes = Vec::new();
         // The mark of the selected receiver is drawn below. A track of a KML file is
@@ -1409,7 +1502,6 @@ impl Layer {
         let (marks, boxes) = orbits::marks(projection, &self.objects, self.colours);
         shapes.extend(marks);
         taken.extend(boxes);
-        let ink = Ink::new(self.dark, true);
         if let Some(plate) = ink.plate {
             shapes.extend(orbits::ids(
                 painter,
@@ -1559,19 +1651,56 @@ fn large_mark(
     painter: &egui::Painter,
     projection: &Projection,
     shown: &Shown<'_>,
-    epoch: Option<Option<usize>>,
+    mark: Option<Option<Held>>,
     ink: MarkInk,
 ) -> Option<egui::Pos2> {
-    let point = large_point(shown, epoch)?;
+    let point = large_point(shown, mark)?;
     let pos = seen_inside(projection, point.ground())?;
-    let grey = epoch.is_none() && shown.state.is_some_and(|state| !state.is_current());
-    let color = if grey {
-        STALE_COLOR
-    } else {
-        ink.colouring.mark(shown.color, point.kind(), ink.dark)
-    };
+    let color = large_colour(shown, mark, point, ink.colouring, ink.dark);
     edged_mark(painter, pos, NEWEST_MARK_RADIUS, shown, color, ink.edge);
     Some(pos)
+}
+
+/// The colour of the large mark of `shown` at `point`: the newest point is grey when its
+/// position is not live.
+fn large_colour(
+    shown: &Shown<'_>,
+    mark: Option<Option<Held>>,
+    point: &TrackPoint,
+    colouring: Colouring,
+    dark: bool,
+) -> egui::Color32 {
+    let grey = mark.is_none() && shown.state.is_some_and(|state| !state.is_current());
+    if grey {
+        STALE_COLOR
+    } else {
+        colouring.mark(shown.color, point.kind(), dark)
+    }
+}
+
+/// The edge around marks and lines on a map that looks `dark`.
+fn edge_colour(dark: bool) -> egui::Color32 {
+    if dark {
+        egui::Color32::from_rgb(11, 13, 16)
+    } else {
+        egui::Color32::WHITE
+    }
+}
+
+/// The estimate of each large mark of the shown tracks, the last one of the list first.
+fn estimates_of(tracks: Tracks<'_>, colouring: Colouring, dark: bool) -> Vec<draw::Around> {
+    let shown = tracks.shown.iter().enumerate().rev();
+    shown
+        .filter_map(|(index, shown)| {
+            let mark = tracks.mark(index);
+            let point = large_point(shown, mark)?;
+            Some(draw::Around {
+                middle: point.ground(),
+                estimate: point.estimate(),
+                color: large_colour(shown, mark, point, colouring, dark),
+            })
+        })
+        .collect()
 }
 
 /// Where `place` is seen in the view; `None` on the far side and outside of it.
@@ -1671,11 +1800,27 @@ fn newest_of<'a>(
     Some(Newest {
         at: newest[index]?,
         name: one.name,
+        age_s: tracks.held_age(index),
         state: one
             .state
             .filter(|_| tracks.moment.is_none())
             .unwrap_or(PositionState::Live),
     })
+}
+
+/// The name at the newest point `second` of the track without the weight by signal
+/// strength. It has none where the name of a point of `others` covers it, by the rule
+/// for two points of [`labels::receiver_names`].
+fn second_name(
+    head: &str,
+    others: [Option<Newest<'_>>; 2],
+    second: Option<Newest<'_>>,
+) -> Vec<(egui::Pos2, String)> {
+    let shares = |one| labels::receiver_names(head, Some(one), second).len() == 1;
+    if second.is_none() || others.into_iter().flatten().any(shares) {
+        return Vec::new();
+    }
+    labels::receiver_names(head, None, second)
 }
 
 /// Draws the names of the things on the map: each receiver, with all its shown tracks,
@@ -1691,10 +1836,9 @@ fn names(
     tracks: Tracks<'_>,
     newest: &[Option<egui::Pos2>],
     mut taken: Vec<egui::Rect>,
-    dark: bool,
+    ink: Ink,
 ) -> Vec<egui::Rect> {
     let shown = tracks.shown;
-    let ink = Ink::new(dark, true);
     let square = |at, half: f32| egui::Rect::from_center_size(at, egui::Vec2::splat(2.0 * half));
     let marks = newest.iter().flatten();
     taken.extend(marks.map(|&at| square(at, MARK_HALF)));
@@ -1722,7 +1866,9 @@ fn names(
         let raw = receiver().find(|one| matches!(one.track.origin(), TrackOrigin::Raw(_)));
         let processed =
             receiver().find(|one| matches!(one.track.origin(), TrackOrigin::Processed(_)));
-        let Some(head) = raw.or(processed) else {
+        let unweighted =
+            receiver().find(|one| matches!(one.track.origin(), TrackOrigin::Unweighted(_)));
+        let Some(head) = raw.or(processed).or(unweighted) else {
             continue;
         };
         match small(projection, receiver()) {
@@ -1730,11 +1876,12 @@ fn names(
                 let name = head.state.map(|state| state.after_name(head.head));
                 rings.extend(middle.zip(name));
             }
-            None => texts.extend(labels::receiver_names(
-                head.head,
-                newest_of(tracks, newest, raw),
-                newest_of(tracks, newest, processed),
-            )),
+            None => {
+                let [raw, processed, second] =
+                    [raw, processed, unweighted].map(|one| newest_of(tracks, newest, one));
+                texts.extend(labels::receiver_names(head.head, raw, processed));
+                texts.extend(second_name(head.head, [raw, processed], second));
+            }
         }
     }
     for file in shown.iter().filter(of_file) {
@@ -1743,10 +1890,14 @@ fn names(
     }
     // With a moment, the mark of a track of a file has its name too.
     if tracks.moment.is_some() {
-        let files = shown.iter().zip(newest);
-        let files = files.filter(|(one, _)| one.track.origin().receiver().is_none());
-        let large = files.filter(|(one, _)| small(projection, std::iter::once(*one)).is_none());
-        texts.extend(large.filter_map(|(one, &at)| Some((at?, one.name.to_owned()))));
+        let files = shown.iter().zip(newest).enumerate();
+        let files = files.filter(|(_, (one, _))| one.track.origin().receiver().is_none());
+        let large =
+            files.filter(|(_, (one, _))| small(projection, std::iter::once(*one)).is_none());
+        texts.extend(large.filter_map(|(index, (one, &at))| {
+            let name = with_age(one.name.to_owned(), tracks.held_age(index));
+            Some((at?, name))
+        }));
     }
     let ringed = tracks.kml.iter().filter(|one| !one.is_one_dot());
     for file in ringed {
@@ -1808,9 +1959,8 @@ fn place_names(
     projection: &Projection,
     places: &[Name],
     mut taken: Vec<egui::Rect>,
-    dark: bool,
+    ink: Ink,
 ) -> Vec<egui::Rect> {
-    let ink = Ink::new(dark, true);
     let dot = egui::Vec2::splat(PLACE_DOT_BOX);
     taken.extend(
         places
@@ -2659,7 +2809,24 @@ mod tests {
     use super::*;
     use crate::layers::LayerList;
     use crate::map::world::Ball;
+    #[cfg(debug_assertions)]
+    use crate::panels::config::tests::contrast;
     use crate::track::{SolutionKind, TrackPoint, TrackStore};
+
+    // A picture can be of any colour under the plate, white and black at the ends.
+    #[cfg(debug_assertions)]
+    #[test]
+    fn a_text_over_pictures_has_a_contrast_of_4_5_on_white_and_black() {
+        for dark in [true, false] {
+            for ink in [Ink::new(dark, true), Ink::plated(dark, true)] {
+                let plate = ink.plate.expect("a plate");
+                for ground in [egui::Color32::WHITE, egui::Color32::BLACK] {
+                    let ratio = contrast(ink.colour, ground.blend(plate));
+                    assert!(ratio >= 4.5, "dark {dark} on {ground:?}: {ratio}");
+                }
+            }
+        }
+    }
 
     // The 1, 2 and 5 steps that are at least 60 points wide, worked out by hand.
     #[test]

@@ -1,0 +1,222 @@
+//! Tests of the rows of the comparison on made-up tracks. Each assert message starts
+//! with the id of its check; search the id in this file to find the check.
+
+use std::sync::Arc;
+use std::time::Instant;
+
+use rtklib2_core::coord::{EnuVector, Geodetic, enu_to_ecef, geodetic_to_ecef};
+
+use super::*;
+use crate::layers::{Mark, Shown};
+use crate::track::{Points, Track};
+
+fn midnight() -> Time {
+    Time::from_gps_week(1316, 518_400.0).expect("a time")
+}
+
+fn base() -> Geodetic {
+    Geodetic::from_raw([35.0_f64.to_radians(), 139.0_f64.to_radians(), 60.0])
+}
+
+/// The place `[east, north, up]` metres from [`base`].
+fn ecef(enu: [f64; 3]) -> [f64; 3] {
+    let from = geodetic_to_ecef(&base()).into_array();
+    let to = enu_to_ecef(&base(), &EnuVector::from_raw(enu)).into_array();
+    [from[0] + to[0], from[1] + to[1], from[2] + to[2]]
+}
+
+/// A file track with a point at each of `times` seconds, `place` of its time, and the
+/// usual step `step_s`.
+fn track(number: u64, times: &[f64], step_s: f64, place: impl Fn(f64) -> [f64; 3]) -> Track {
+    let mut points = Points::default();
+    for &second in times {
+        let time = Some(midnight() + second);
+        points.push(TrackPoint::new(
+            time,
+            ecef(place(second)),
+            SolutionKind::Fix,
+        ));
+    }
+    points.set_step(Some(step_s));
+    Track::of_points(TrackOrigin::File(number), Arc::new(points))
+}
+
+/// 1 m north each 0.1 s.
+fn run(second: f64) -> [f64; 3] {
+    [0.0, 10.0 * second, 0.0]
+}
+
+/// The place of [`run`] at each whole second, 5 m east, 2 m north and 1 m up of it.
+fn beside(second: f64) -> [f64; 3] {
+    let [east, north, up] = run(second);
+    [east + 5.0, north + 2.0, up + 1.0]
+}
+
+fn tenths() -> Vec<f64> {
+    (0..=100).map(|i| f64::from(i) / 10.0).collect()
+}
+
+fn seconds() -> Vec<f64> {
+    (0..=10).map(f64::from).collect()
+}
+
+fn fast() -> Track {
+    track(1, &tenths(), 0.1, run)
+}
+
+fn slow() -> Track {
+    track(2, &seconds(), 1.0, beside)
+}
+
+/// The table of `tracks` at `at` seconds, with or without Play.
+fn rows(tracks: &[&Track], at: Option<f64>, playing: bool, choice: Option<usize>) -> Table {
+    let shown: Vec<Shown<'_>> = tracks
+        .iter()
+        .map(|track| Shown {
+            track,
+            name: "t",
+            head: "t",
+            selected: false,
+            mark: Mark::Circle,
+            color: eframe::egui::Color32::GRAY,
+            state: None,
+        })
+        .collect();
+    let layers: Vec<&dyn Epochs> = tracks.iter().map(|one| one.epochs() as _).collect();
+    let at = at.map(|at| midnight() + at);
+    let marks = at.map(|at| cursor::marks(&layers, at));
+    let heights = vec![Some(Heights::Ellipsoid); tracks.len()];
+    let tracks_of = Tracks {
+        shown: &shown,
+        kml: &[],
+        known: true,
+        now: Instant::now(),
+        all: None,
+        moment: marks.as_deref(),
+        playing,
+        shows: None,
+        compared: Compared {
+            at,
+            end: None,
+            heights: &heights,
+        },
+    };
+    let choice = choice.map(|one| tracks[one].origin());
+    table(tracks_of, choice).expect("a table")
+}
+
+/// East, north and up of the row `index`, rounded to the millimetre.
+fn offset(table: &Table, index: usize) -> [f64; 3] {
+    let Distance::Of { offset, .. } = table.rows[index].distance else {
+        panic!("{:?}", table.rows[index]);
+    };
+    [offset.east, offset.north, offset.up].map(|v| (v * 1000.0).round() / 1000.0)
+}
+
+#[test]
+fn a_held_mark_is_measured_at_the_moment_that_both_have() {
+    let (fast, slow) = (fast(), slow());
+    let got = rows(&[&fast, &slow], Some(3.3), false, None);
+    assert_eq!(offset(&got, 1), [5.0, 2.0, 1.0], "K14");
+    let age = got.rows[1].age_s.expect("K14 age");
+    assert!((age - 0.3).abs() < 1e-9, "K14 {age}");
+    let ends = got.rows[1].ends.expect("K14 ends");
+    let place = |second| TrackPoint::new(None, ecef(second), SolutionKind::Fix).ground();
+    for (end, wanted) in ends.iter().zip([place(run(3.0)), place(beside(3.0))]) {
+        let off = (0..3)
+            .map(|i| (end[i] - wanted[i]).abs())
+            .fold(0.0, f64::max);
+        assert!(off < 1e-6, "K14 line {off}");
+    }
+    let playing = rows(&[&fast, &slow], Some(3.3), true, None);
+    assert_eq!(offset(&playing, 1), [5.0, 2.0, 1.0], "K15");
+    assert_eq!(playing.rows[1].age_s, None, "K15");
+}
+
+// The age is that of the pair: the mark of the fast track is of the moment itself.
+#[test]
+fn the_row_of_a_fast_track_against_a_slow_reference_says_the_age_of_the_pair() {
+    let (fast, slow) = (fast(), slow());
+    let got = rows(&[&slow, &fast], Some(3.3), false, None);
+    assert_eq!(offset(&got, 1), [-5.0, -2.0, -1.0], "K16");
+    let age = got.rows[1].age_s.expect("K16 age");
+    assert!((age - 0.3).abs() < 1e-9, "K16 {age}");
+}
+
+#[test]
+fn tracks_without_a_moment_that_both_have_are_not_measured() {
+    let thirty = |first: f64| [first, first + 30.0, first + 60.0];
+    let one = track(1, &thirty(0.0), 30.0, run);
+    let other = track(2, &thirty(10.0), 30.0, beside);
+    let got = rows(&[&one, &other], Some(40.0), false, None);
+    assert_eq!(got.rows[1].distance, Distance::NoMoment, "K17 files");
+    assert_eq!(got.rows[1].ends, None, "K17 files");
+    let mut gapped = tenths();
+    gapped.remove(30);
+    let gapped = track(1, &gapped, 0.1, run);
+    let got = rows(&[&slow(), &gapped], Some(3.3), false, None);
+    assert_eq!(got.rows[1].distance, Distance::NoMoment, "K17 gap");
+}
+
+// Layers of the check of the cursor: A each second from 0, B each 0.1 s, C each second
+// from 0.4. The pair of C and A is 4.4 and 4.0, whatever B does.
+#[test]
+fn the_step_of_a_third_track_does_not_decide_the_pair() {
+    let shifted: Vec<f64> = seconds().iter().map(|s| s + 0.4).collect();
+    let a = slow();
+    let b = fast();
+    let c = track(3, &shifted, 1.0, run);
+    let got = rows(&[&b, &c, &a], Some(5.2), false, Some(1));
+    assert_eq!(got.reference, 1, "K18");
+    let [east, north, up] = offset(&got, 2);
+    // A at 4.0 minus C at 4.4.
+    assert_eq!([east, north, up], [5.0, -2.0, 1.0], "K18");
+}
+
+// A track of another day has no position at the moment; the reference of another day
+// leaves nothing to measure from.
+#[test]
+fn a_track_of_another_day_has_no_position() {
+    let later: Vec<f64> = seconds().iter().map(|s| s + 100_000.0).collect();
+    let other = track(3, &later, 1.0, run);
+    let got = rows(&[&fast(), &slow(), &other], Some(3.3), false, None);
+    assert_eq!(got.rows[2].distance, Distance::NoPosition, "K3");
+    assert_eq!(got.rows[2].ends, None, "K3");
+    assert!(got.found, "K3");
+    let got = rows(&[&fast(), &slow(), &other], Some(3.3), false, Some(2));
+    assert!(!got.found, "K4");
+    for index in [0, 1] {
+        let row = got.rows[index];
+        assert_eq!(row.distance, Distance::Nothing, "K4");
+        assert_eq!(row.ends, None, "K4");
+        assert_eq!(row.kind, Some(SolutionKind::Fix), "K4 types stay");
+    }
+}
+
+// Without a moment the rows are of the newest moment that the tracks have in common.
+#[test]
+fn without_a_moment_the_rows_are_of_the_newest_common_one() {
+    let a = track(1, &[98.0, 99.0, 100.0], 1.0, run);
+    let b = track(2, &[97.0, 98.0, 99.0], 1.0, beside);
+    let got = rows(&[&a, &b], None, false, None);
+    let at = |second: f64| TrackPoint::new(None, ecef(run(second)), SolutionKind::Fix).ground();
+    let [from, _] = got.rows[1].ends.expect("K5 ends");
+    let off = (0..3)
+        .map(|i| (from[i] - at(99.0)[i]).abs())
+        .fold(0.0, f64::max);
+    assert!(off < 1e-6, "K5 {off}");
+    assert_eq!(got.rows[1].age_s, None, "K5");
+}
+
+#[test]
+fn a_length_says_fewer_decimals_the_longer_it_is() {
+    assert_eq!(number_text(0.8439948), "0.844");
+    assert_eq!(number_text(-0.44606), "-0.446");
+    assert_eq!(number_text(-0.0001), "0.000");
+    assert_eq!(number_text(99.9), "99.900");
+    assert_eq!(number_text(36.139), "36.139");
+    assert_eq!(number_text(-100.0), "-100.0");
+    assert_eq!(number_text(12_345.64), "12,345.6");
+    assert_eq!(number_text(1_234_400.0), "1,234 km");
+    assert_eq!(number_text(-1_234_400.0), "-1,234 km");
+}

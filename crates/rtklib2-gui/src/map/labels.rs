@@ -4,7 +4,7 @@
 
 use eframe::egui::{Pos2, Rect, Vec2, pos2, vec2};
 
-use crate::position::{BASE_TEXT, PositionState};
+use crate::position::{BASE_TEXT, PositionState, before_text, with_age};
 
 /// Small things whose middles are nearer than this to the first one of a group join it
 /// (points, start value, `untested`).
@@ -152,22 +152,28 @@ pub(crate) struct Newest<'a> {
     pub(crate) name: &'a str,
     /// Its state.
     pub(crate) state: PositionState,
+    /// How long before the moment that is looked at it is (s), when its name says so.
+    pub(crate) age_s: Option<f64>,
 }
 
 /// The names at the newest points of the receiver `head`, each with its place. Two
 /// points that are near share the name of the receiver, unless the first one is held as
-/// a base.
+/// a base or only one of them, or each with other words, says how old it is.
 pub(crate) fn receiver_names(
     head: &str,
     raw: Option<Newest<'_>>,
     processed: Option<Newest<'_>>,
 ) -> Vec<(Pos2, String)> {
-    let own = |one: Newest<'_>| (one.at, one.state.after_name(one.name));
+    let text = |one: Newest<'_>, name: &str| with_age(one.state.after_name(name), one.age_s);
+    let own = |one: Newest<'_>| (one.at, text(one, one.name));
+    let words = |one: Newest<'_>| one.age_s.map(before_text);
     match (raw, processed) {
         (Some(raw), Some(processed))
-            if !raw.name.ends_with(BASE_TEXT) && raw.at.distance(processed.at) <= APART_POINTS =>
+            if !raw.name.ends_with(BASE_TEXT)
+                && raw.at.distance(processed.at) <= APART_POINTS
+                && words(raw) == words(processed) =>
         {
-            vec![(raw.at, raw.state.after_name(head))]
+            vec![(raw.at, text(raw, head))]
         }
         (raw, processed) => [raw, processed].into_iter().flatten().map(own).collect(),
     }
@@ -184,7 +190,13 @@ mod tests {
 
     fn newest(x: f32, name: &str, state: PositionState) -> Option<Newest<'_>> {
         let at = pos2(x, 0.0);
-        Some(Newest { at, name, state })
+        let age_s = None;
+        Some(Newest {
+            at,
+            name,
+            state,
+            age_s,
+        })
     }
 
     fn names(raw: Option<Newest<'_>>, processed: Option<Newest<'_>>) -> Vec<String> {
@@ -214,6 +226,28 @@ mod tests {
             names(raw(NoFix), processed(50.0, NoSolution)),
             ["Receiver, raw, no fix", "Receiver, processed, no solution"]
         );
+    }
+
+    #[test]
+    fn near_positions_share_a_name_only_with_the_same_words_of_age() {
+        let live = PositionState::Live;
+        let held = |one: Option<Newest<'static>>, age| {
+            one.map(|one| Newest {
+                age_s: Some(age),
+                ..one
+            })
+        };
+        let raw = || newest(0.0, "Receiver, raw", live);
+        let processed = || newest(9.0, "Receiver, processed", live);
+        assert_eq!(
+            names(held(raw(), 0.3), held(processed(), 0.3)),
+            ["Receiver, 0.3 s before"]
+        );
+        assert_eq!(
+            names(held(raw(), 0.3), processed()),
+            ["Receiver, raw, 0.3 s before", "Receiver, processed"]
+        );
+        assert_eq!(names(raw(), processed()), ["Receiver"]);
     }
 
     #[test]

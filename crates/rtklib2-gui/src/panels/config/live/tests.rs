@@ -387,7 +387,13 @@ fn a_zero_limit_under_a_changed_mode_is_an_error() {
     values.insert(keys::TMODE_MODE.id, known);
     let mut model = read(&values).0;
     model.set_mode(crate::config_base::SURVEY);
-    model.set_field(keys::TMODE_SVIN_ACC_LIMIT.id, "0");
+    // Without its typed start value the limit is the zero that the receiver holds.
+    let limit = keys::TMODE_SVIN_ACC_LIMIT.id;
+    model.undo(limit);
+    assert_eq!(
+        model.field_error(limit).as_deref(),
+        Some("Must be more than 0.")
+    );
     assert_eq!(model.survey_warning(), None);
     assert!(model.bar().wrong);
 }

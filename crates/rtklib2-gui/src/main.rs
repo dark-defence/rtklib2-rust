@@ -8,7 +8,6 @@ mod config_base;
 mod config_model;
 mod config_text;
 mod cursor;
-#[cfg_attr(not(test), expect(dead_code, reason = "no view draws an estimate"))]
 mod estimate;
 mod history;
 mod icon;

@@ -401,7 +401,7 @@ the whole Earth to a width of half a metre.
 
 | Button | Key | Does |
 | --- | --- | --- |
-| **Go to receiver** | F | shows the position of the selected receiver, at most 500 m wide: its newest one, or with a moment (see **Time bar**) the one of that moment; **Raw** when its box is on, else **Processed** |
+| **Go to receiver** | F | shows the position of the selected receiver, at most 500 m wide: its newest one, or with a moment (see **Time bar**) that of its large mark; **Raw** when its box is on, else **Processed** |
 | **Follow** | | stays with that position while it moves |
 | **Show all** | A | shows all tracks and all files |
 | **Satellites** | | shows the Earth and all satellites of the receiver |
@@ -409,6 +409,7 @@ the whole Earth to a width of half a metre.
 | **Back** | Backspace | returns to the view before a jump, up to 10 jumps back |
 | **+**, **-** | + (or =), - | zooms in or out by 2 |
 | | arrow keys | turns the globe by one eighth of the view |
+| **Compare** | | shows how far the tracks are from each other, see **Compare tracks** |
 
 The keys work in the view **Map** while no field or menu takes the keyboard and no Ctrl, Cmd
 or Alt is held. A double click near the large mark of a track goes to that position;
@@ -494,6 +495,41 @@ tracks, and the shapes of KML files keep their own colours. A track with times o
 file has the type **other**. While the satellites are drawn, the tracks have no marks and
 there is no legend.
 
+## Compare tracks
+
+**Compare** above the map shows a card at its top right with the distance of each shown
+track from one of them, the reference. **Distances between tracks, not errors: the
+reference can be wrong too. Own estimate: what each solution says of itself.**
+
+**Relative to** chooses the reference among the shown tracks. At the start it is the first
+shown solution file, else the first shown track. Your choice holds while that track is
+shown, and comes back with it. **East**, **North**, **Up** and **Horizontal** are the
+track minus the reference, in metres, in the local frame at the reference. **Up** says
+**none** when the heights of the two are not of one kind, or one kind is not known, as for
+a track of a KML file. **Type** is the solution type of the position.
+
+**Own estimate** comes from the standard deviations that the solution gives. The ellipse
+holds 95% of the positions when these deviations are right and the errors follow a normal
+distribution. **Reported** is a number of the receiver, which names no share. Nothing is
+tested against a known place.
+
+A row compares two epochs of one moment. The moment is that of the time bar (see **Time
+bar**), and without one the newest moment that the tracks have in common, or with a
+selected recording its end. When a track is slower, the row is of the last moment that
+both have, and it says how old that is, such as **slow.pos, 0.3 s before**. So the
+numbers can differ from the place of its large mark. A row says **no position at this
+moment** when its track has none, and **no common moment** when both have a position but
+none of the same moment. When the reference has none, the card says so and gives no
+distances.
+
+**Ellipses** draws the own estimate around each large mark, dashed for a reported radius.
+An estimate that is too small to see under the mark is not drawn; the number stands in the
+card. **Lines: this moment** draws a line from the reference to each other track between
+the two positions that are compared; **Lines: off** draws none. On a narrow map the card
+has the columns **Horizontal**, **Up** and **Type**; move the pointer over a row for East,
+North and the own estimate, and over **Metres** for the notes. While the satellites are
+drawn there is no card.
+
 ## Satellites
 
 **Satellites** above the map shows the Earth from far away, with every satellite from
@@ -555,13 +591,17 @@ On the map, point at a mark of a track to read its name, time and solution type,
 it to pick its moment. A double click zooms or goes to a mark as without the bar, and
 keeps the moment. While the satellites are drawn, a click is for them.
 
-With a moment, the map draws a large mark with a name at the epoch of each shown track
-that has one, in place of the newest point. A track without an epoch of that moment, by
-the rule of the tab **Difference**, has no large mark. Receivers go on receiving, and when
-a live track is shown, a line at the top says that the map does not show the newest data.
-**Live** goes back to the newest data. While a recording is selected there is no **Live**:
-select the live receiver to have it again. The views of a receiver (**Fix and sky**,
-**Signals** and the others) and the satellites of a live receiver show the newest data.
+With a moment, the map draws a large mark with a name for each shown track: at its epoch
+of that moment, by the rule of the tab **Difference**, else at its last epoch before it,
+as long as that is less than one usual step of the track old. So the mark of a track with
+one epoch a second stays beside a track with ten. When the time stands, such a mark is
+hollow and its name says how old it is, for example `0.3 s before`; while **Play** runs it
+looks like the others. In a gap, before its start and one step after its end a track has
+no large mark. Receivers go on receiving, and when a live track is shown, a line at the
+top says that the map does not show the newest data. **Live** goes back to the newest
+data. While a recording is selected there is no **Live**: select the live receiver to have
+it again. The views of a receiver (**Fix and sky**, **Signals** and the others) and the
+satellites of a live receiver show the newest data.
 
 While a recording is selected, the bar goes over the epochs of that recording alone, also
 when its rows are off, and it stands under every view of it: **Fix and sky**, **Signals**,
@@ -786,11 +826,11 @@ works with a known point reports that point, so there is no warning then.
 While the receiver measures its point, the card shows the time that has passed and the
 accuracy that is reached. The survey goes on until both limits are met, and the card says
 which one is open. When the survey is done, the card says so. A limit of 0 that the
-receiver holds already gets a warning, and other settings can still be written. For this
-the program turns the message UBX-NAV-SVIN on, in RAM only, while the card of
-**Measure the point** is shown, and off again after that. A receiver that had it on before
-keeps it on. It stays on in RAM when the connection ends while the card is shown, until
-power off.
+receiver holds already gets a warning, and other settings can still be written. To show
+the progress, the program turns the message UBX-NAV-SVIN on, in RAM only, while the card
+of **Measure the point** is shown, and off again after that. A receiver that had it on
+before keeps it on. It stays on in RAM when the connection ends while the card is shown,
+until power off.
 
 When the USB port is set to send no corrections, the card says so and can switch them on.
 
