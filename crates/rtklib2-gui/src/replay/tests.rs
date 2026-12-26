@@ -574,3 +574,14 @@ fn a_moment_after_a_week_change_is_one_run_up_to_it() {
         assert_eq!(model.counts.total(), seen.counts.total());
     }
 }
+
+#[test]
+fn p23_the_kept_states_of_a_recording_keep_no_list_of_satellites() {
+    let opened = opened("no-lists", NEAR);
+    let states = &opened.replay.states;
+    assert!(states.len() > 20, "P23 bench");
+    for state in states {
+        assert_eq!(state.copy().stretch.model.past.len(), 0, "P23");
+        assert_eq!(state.stretch.model.past.len(), 0, "P23");
+    }
+}

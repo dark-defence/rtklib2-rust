@@ -58,9 +58,14 @@ const DAY_ORBIT_RADIUS_M: f64 = 42_164_000.0;
 /// The longest time without a new time of the receiver for which its clock runs on.
 const CLOCK_LIMIT: Duration = Duration::from_secs(5);
 
-/// Records that are older than this before the time of the receiver go (s): the longest
-/// time for which a record holds is 6 hours, and a path reaches one hour back, with room.
+/// How much older than the time of the receiver a record of a recording may be (s): the
+/// longest time for which a record holds is 6 hours, and a path reaches one hour back,
+/// with room.
 const RECORD_AGE_MAX_S: f64 = 8.0 * 3600.0;
+
+/// The same for a live receiver (s): its satellites are shown also as they were up to
+/// [`past::PAST_MAX_S`] ago.
+const RECORD_AGE_LIVE_S: f64 = past::PAST_MAX_S + RECORD_AGE_MAX_S;
 
 /// The time between two points of a path (s).
 const PATH_STEP_S: f64 = 120.0;
@@ -198,6 +203,8 @@ pub(crate) struct Satellites {
     /// The last time of the receiver, and when it arrived.
     clock: Option<(Time, Instant)>,
     records: Navigation,
+    /// How much older than the time of the receiver a record may be (s).
+    record_age_s: f64,
     /// The number of the store: each change of the records has a new one.
     store: u64,
     paths: HashMap<SatelliteKey, KeptPath>,
@@ -208,6 +215,7 @@ impl Satellites {
         Satellites {
             clock: None,
             records: Navigation::new(Vec::new(), None),
+            record_age_s: RECORD_AGE_LIVE_S,
             store: 0,
             paths: HashMap::new(),
         }
@@ -226,7 +234,7 @@ impl Satellites {
         self.clock = Some((time, at));
     }
 
-    /// Adds these records. Then the records that are older than [`RECORD_AGE_MAX_S`]
+    /// Adds these records. Then the records that are older than the age of the store
     /// before the last time of the receiver go; before the first time nothing goes.
     pub(crate) fn on_records(&mut self, records: Navigation) {
         self.records.merge(records);
@@ -234,17 +242,19 @@ impl Satellites {
         let Some((time, _)) = self.clock else {
             return;
         };
-        let young = |reference: Time| time - reference <= RECORD_AGE_MAX_S;
-        let old = &self.records;
-        let kepler = old.ephemerides().iter().filter(|r| young(r.toe));
-        let mut kept = Navigation::new(kepler.cloned().collect(), old.klobuchar().cloned());
-        for record in old.glonass_ephemerides().iter().filter(|r| young(r.toe)) {
-            kept.insert_glonass(record.clone());
-        }
-        for record in old.sbas_ephemerides().iter().filter(|r| young(r.t0)) {
-            kept.insert_sbas(record.clone());
-        }
-        self.records = kept;
+        let age = self.record_age_s;
+        self.records = records_where(&self.records, |_, reference| time - reference <= age);
+    }
+
+    /// The store of a recording keeps records only as long as a moment of it needs:
+    /// each kept state of a recording holds a copy of its store.
+    pub(crate) fn keep_records_of_a_recording(&mut self) {
+        self.record_age_s = RECORD_AGE_MAX_S;
+    }
+
+    /// The last time of the receiver.
+    pub(crate) fn last_time(&self) -> Option<Time> {
+        Some(self.clock?.0)
     }
 
     /// The time of the receiver at `now`: the last one and the time since it arrived.
@@ -273,8 +283,8 @@ impl Satellites {
         receiver: Option<[f64; 3]>,
         time: Option<Time>,
     ) -> Option<Place> {
-        let orbit = time.and_then(|time| self.orbit(entry.satellite, time));
-        match orbit {
+        let known = entry.satellite.zip(time);
+        match known.and_then(|(satellite, time)| orbit(&self.records, satellite, time)) {
             Some(ecef) => Some(Place {
                 ecef,
                 from: PlaceFrom::Orbit,
@@ -304,18 +314,44 @@ impl Satellites {
         &self.paths[&entry.key].path
     }
 
+    /// The path by the records of `satellite` alone: the store is searched once, and
+    /// not for each point.
     fn new_path(&self, satellite: Option<Satellite>, time: Time) -> Path {
-        let at = |step: u32| self.orbit(satellite, time + f64::from(step) * PATH_STEP_S);
-        let before = |step: u32| self.orbit(satellite, time - f64::from(step) * PATH_STEP_S);
+        let Some(satellite) = satellite else {
+            return Path::default();
+        };
+        let own = records_where(&self.records, |one, _| one == satellite);
+        let at = |step: u32| orbit(&own, satellite, time + f64::from(step) * PATH_STEP_S);
+        let before = |step: u32| orbit(&own, satellite, time - f64::from(step) * PATH_STEP_S);
         Path {
             past: (0..=PATH_STEPS).map_while(before).collect(),
             ahead: (1..=PATH_STEPS).map_while(at).collect(),
         }
     }
+}
 
-    /// The place by the broadcast record of `satellite` that holds at `time`.
-    fn orbit(&self, satellite: Option<Satellite>, time: Time) -> Option<[f64; 3]> {
-        let state = self.records.satellite_state(satellite?, time, 0.0)?;
-        Some(state.position.into_array())
+/// The place by the broadcast record of `satellite` in `records` that holds at `time`.
+fn orbit(records: &Navigation, satellite: Satellite, time: Time) -> Option<[f64; 3]> {
+    let state = records.satellite_state(satellite, time, 0.0)?;
+    Some(state.position.into_array())
+}
+
+/// The records of `all` that pass `test`, which gets the satellite and the reference
+/// time of each.
+fn records_where(all: &Navigation, test: impl Fn(Satellite, Time) -> bool) -> Navigation {
+    let kepler = all
+        .ephemerides()
+        .iter()
+        .filter(|r| test(r.satellite, r.toe));
+    let mut found = Navigation::new(kepler.cloned().collect(), all.klobuchar().cloned());
+    for record in all.glonass_ephemerides() {
+        if test(record.satellite, record.toe) {
+            found.insert_glonass(record.clone());
+        }
     }
+    // The list of the store is sorted already, and stays in its order.
+    let sbas = all.sbas_ephemerides().iter();
+    let sbas = sbas.filter(|r| test(r.satellite, r.t0));
+    found.replace_sbas(sbas.cloned().collect());
+    found
 }

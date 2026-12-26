@@ -64,6 +64,12 @@ impl Past {
         }
     }
 
+    /// How many lists there are.
+    #[cfg(test)]
+    pub(crate) fn len(&self) -> usize {
+        self.lists.len()
+    }
+
     /// Takes the satellites of a message of the time `time`. After a step back of the
     /// time the lists from there on go.
     pub(crate) fn add(&mut self, time: Time, sat: &NavSat) {
