@@ -1,11 +1,11 @@
 //! The RTK modes `dgps` and `fixed` against the output of the C program.
 //!
-//! The eight runs of the harness list `RTK_MODE_RUNS` use stored public data: `rtk_<name>.conf`, `.pos` and
-//! `.pos.stat` of `testdata/reference` are the option file and the output of the C program
-//! built from the reference commit, for the input files of `rtk_run_inputs`; where `stable/`
-//! has a file of the changed program (`commands.txt`, section 67), that file is used. The
-//! run `multi_dgps_auto` has no status file. In the mode
-//! `fixed` a solution line shows the given position, so the status file (residuals,
+//! The eight runs of the harness list `RTK_MODE_RUNS` use stored public data:
+//! `rtk_<name>.conf`, `.pos` and `.pos.stat` of `testdata/reference` are the option file
+//! and the output of the C program built from the reference commit, for the input files of
+//! `rtk_run_inputs`; where `stable/` has a file of the changed program (`commands.txt`,
+//! section 67), that file is used. The run `multi_dgps_auto` has no status file. In the
+//! mode `fixed` a solution line shows the given position, so the status file (residuals,
 //! ionosphere, biases) is the main proof there.
 
 mod common;
