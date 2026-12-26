@@ -10,7 +10,7 @@
 //! [`GgaTimer`] says when to send them.
 
 use std::collections::{BTreeMap, VecDeque};
-use std::sync::mpsc::{Receiver, Sender, SyncSender, TryRecvError, TrySendError};
+use std::sync::mpsc::{self, Receiver, Sender, SyncSender, TryRecvError, TrySendError};
 use std::time::{Duration, Instant};
 
 use rtklib2_core::sat::Satellite;
@@ -21,15 +21,22 @@ use rtklib2_formats::rtcm3::{
     ReaderStats, Rtcm3Decoder, Rtcm3Frame, Rtcm3Output, Rtcm3Reader, StationInfo,
 };
 use rtklib2_stream::Error;
-use rtklib2_stream::ntrip::NtripClient;
+use rtklib2_stream::ntrip::{NtripClient, NtripSettings};
 
 use crate::history::HISTORY_WINDOW;
 use crate::message::{LiveData, STALE_LIMIT, is_stale};
-use crate::session::{ByteLink, Command, Corrections};
+use crate::session::{ByteLink, Command, Corrections, EVENT_CHANNEL_SIZE};
 use crate::track::{SolutionKind, receiver_kind, receiver_time};
 
 /// Time between two GGA sentences to the caster (start value, `untested`).
 pub(crate) const GGA_PERIOD: Duration = Duration::from_secs(10);
+
+/// Longest time of the connect and the wait for the answer of the caster (start value,
+/// `untested`). The lookup of the host name has no limit.
+pub(crate) const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Name of the thread of a caster connection.
+const THREAD_NAME: &str = "rtklib2-ntrip";
 
 /// Size of the buffer of one read of the caster.
 const READ_BUFFER_SIZE: usize = 4096;
@@ -280,7 +287,6 @@ pub(crate) struct CasterSession<L: ByteLink> {
 }
 
 impl<L: ByteLink> CasterSession<L> {
-    #[allow(dead_code, reason = "called by the thread of the caster")]
     /// A session over `link`; `repaint` wakes the window after an event.
     ///
     /// `time` is the time now in GPST. An observation message holds only a part of its
@@ -349,7 +355,6 @@ impl<L: ByteLink> CasterSession<L> {
         }
     }
 
-    #[allow(dead_code, reason = "called by the thread of the caster")]
     /// Runs until the connection ends. The link is closed before the last event.
     pub(crate) fn run(mut self) {
         let mut flow = self.start(Instant::now());
@@ -436,6 +441,73 @@ impl<L: ByteLink> CasterSession<L> {
         // The port thread first: a slow window delays no corrections.
         self.hand_over(bytes.to_vec(), frames);
         self.sink.send(CasterEvent::Data(Box::new(data)));
+    }
+}
+
+/// The thread of one caster connection and the ends of its channels.
+///
+/// Dropping the handle is the disconnect. Nobody joins the thread: it may sit in the
+/// lookup of a host name, and it owns no file.
+pub(crate) struct CasterHandle {
+    commands: Sender<CasterCommand>,
+    events: Receiver<CasterEvent>,
+}
+
+impl CasterHandle {
+    /// Starts the thread, which connects to the caster of `settings`; the caller does
+    /// not wait. `time` is the time now in GPST and `repaint` wakes the window.
+    #[allow(dead_code, reason = "called by the window of the caster")]
+    pub(crate) fn spawn(
+        settings: NtripSettings,
+        time: Option<Time>,
+        repaint: Box<dyn Fn() + Send>,
+    ) -> std::io::Result<CasterHandle> {
+        CasterHandle::spawn_with(
+            move || NtripClient::connect(&settings, CONNECT_TIMEOUT),
+            time,
+            repaint,
+        )
+    }
+
+    /// [`CasterHandle::spawn`] with any way to make the link.
+    pub(crate) fn spawn_with<L: ByteLink + 'static>(
+        connect: impl FnOnce() -> Result<L, Error> + Send + 'static,
+        time: Option<Time>,
+        repaint: Box<dyn Fn() + Send>,
+    ) -> std::io::Result<CasterHandle> {
+        let (commands, command_receiver) = mpsc::channel();
+        let (event_sender, events) = mpsc::sync_channel(EVENT_CHANNEL_SIZE);
+        std::thread::Builder::new()
+            .name(THREAD_NAME.to_owned())
+            .spawn(move || match connect() {
+                Ok(link) => {
+                    CasterSession::new(link, command_receiver, event_sender, repaint, time).run();
+                }
+                Err(error) => {
+                    let sink = CasterSink {
+                        sender: event_sender,
+                        repaint,
+                        waiting: VecDeque::new(),
+                    };
+                    sink.send_last(CasterEvent::Ended {
+                        reason: error.to_string(),
+                        at: Instant::now(),
+                    });
+                }
+            })?;
+        Ok(CasterHandle { commands, events })
+    }
+
+    /// Sends a command. Returns `false` when the thread has ended.
+    #[allow(dead_code, reason = "called by the window of the caster")]
+    pub(crate) fn send(&self, command: CasterCommand) -> bool {
+        self.commands.send(command).is_ok()
+    }
+
+    /// Takes the next event, if there is one. Does not block.
+    #[allow(dead_code, reason = "called by the window of the caster")]
+    pub(crate) fn try_recv(&self) -> Result<CasterEvent, TryRecvError> {
+        self.events.try_recv()
     }
 }
 
