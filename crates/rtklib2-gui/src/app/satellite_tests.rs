@@ -2213,3 +2213,30 @@ fn the_card_of_the_comparison_goes_while_satellites_are_drawn() {
     assert!(app.satellites.counts.is_some(), "K11 drawn");
     assert!(app.map.card.is_none(), "K11");
 }
+
+// Satellites that are drawn leave no ground to click: a pick that waits ends, and the
+// window offers none, from the view Plots too.
+#[test]
+fn a_pick_ends_when_the_satellites_are_drawn() {
+    let mut app = bench(true);
+    drawn(&mut app, WIDE);
+    app.known.open();
+    app.known.start_pick();
+    let pick = "Click the map to set the known point. Esc stops.";
+    assert!(words(&drawn(&mut app, WIDE)).contains(pick));
+    press(&mut app, WIDE, "Satellites");
+    let shapes = drawn(&mut app, WIDE);
+    assert!(!app.known.picking(), "the pick ends");
+    assert!(!words(&shapes).contains(pick));
+    let middle = app.map.rect().expect("drawn").center();
+    click_at(&mut app, WIDE, middle);
+    assert!(app.known.point().is_none(), "a click gives no point");
+    app.view = View::Plots;
+    drawn(&mut app, WIDE);
+    press(&mut app, WIDE, "Pick on the map");
+    drawn(&mut app, WIDE);
+    assert!(
+        !app.known.picking() && app.view == View::Plots,
+        "the button is off"
+    );
+}

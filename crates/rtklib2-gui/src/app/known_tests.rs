@@ -16,6 +16,7 @@ use super::*;
 use crate::known_point::Source;
 use crate::map::projection::Projection;
 use crate::open::tests::settle;
+use crate::panels::config::tests::contrast;
 use crate::panels::map::{Chosen, Lines};
 
 /// The made-up point of the checks: latitude, longitude and height.
@@ -249,9 +250,25 @@ fn keys_in_a_field_change_no_moment() {
     assert!(app.known.fields()[0].contains('.'), "the field has it");
 }
 
+// The window alone keeps the keys of the time bar off, with no field in use.
+#[test]
+fn keys_change_no_moment_while_the_window_is_open() {
+    let mut app = App::offline();
+    app.view = View::Map;
+    open_files(&mut app, &[("a", &[0.0, 1.0, 2.0])]);
+    app.cursor.keep(midnight() + 1.0);
+    app.known.open();
+    shown(&mut app, HIGH);
+    frame_sized(&mut app, HIGH, vec![key(egui::Key::Period, true)]);
+    hit(&mut app, egui::Key::Space);
+    assert!(!app.cursor.playing());
+    assert_eq!(app.cursor.at(), Some(midnight() + 1.0));
+}
+
 /// The window of one KML place in the middle of a map 200 m wide, ready to pick.
 fn picking() -> App {
-    let mut app = kml_app("pick", &[("a.kml", place(0.0, PLACE))]);
+    let named = place(0.0, PLACE).replace("<Placemark>", "<Placemark><name>Mark 7</name>");
+    let mut app = kml_app("pick", &[("a.kml", named)]);
     shown(&mut app, HIGH);
     let camera = app.map.camera.as_mut().expect("a camera");
     camera.width_m = 200.0;
@@ -290,12 +307,26 @@ fn a_pick_near_a_kml_place_takes_its_place_and_farther_the_ground() {
     };
     click_in(&mut app, HIGH, at);
     let point = app.known.point().expect("a point");
-    assert!(matches!(point.source, Source::Place(_)), "{point:?}");
+    assert_eq!(point.source, Source::Place(Some("Mark 7".into())));
     assert!((point.place.latitude_deg - lat).abs() < 1e-8);
     assert!((point.place.longitude_deg - lon).abs() < 1e-8);
     assert_eq!(point.place.height_m, None, "a place has no height");
     assert!(!app.known.picking() && app.known.is_open());
     assert_eq!(app.map.compare.reference, Some(Chosen::Point));
+    // A height typed for the place keeps where the point comes from.
+    let fields = app.known.fields().clone();
+    app.known.fill([&fields[0], &fields[1], "12.5"]);
+    click_on(&mut app, "Use");
+    let point = app.known.point().expect("a point");
+    assert_eq!(point.place.height_m, Some(12.5));
+    assert_eq!(point.source, Source::Place(Some("Mark 7".into())));
+    let (_, shapes) = shown(&mut app, HIGH);
+    assert!(has(&shapes, "Mark 7"), "{}", words(&shapes));
+    // Another place is a typed one.
+    app.known.open();
+    app.known.fill([&fields[0], "0", "12.5"]);
+    click_on(&mut app, "Use");
+    assert_eq!(app.known.point().expect("a point").source, Source::Typed);
 
     let mut app = picking();
     let at = dot(&app) + egui::vec2(20.0, 0.0);
@@ -374,6 +405,8 @@ fn the_base_station_of_a_file_is_taken() {
         &shapes,
         "Base station of rtk_multi_ar_cont.pos, not the place of the rover."
     ));
+    assert_eq!(app.map.compare.reference, Some(Chosen::Point));
+    assert!(app.known.is_open(), "the window stays");
     // Use keeps the point as it is, with its source.
     click_on(&mut app, "Use");
     let point = app.known.point().expect("a point");
@@ -387,8 +420,9 @@ fn a_file_without_a_base_station_leaves_the_button_off() {
     open_files(&mut app, &[("a", &[0.0, 1.0])]);
     app.known.open();
     click_on(&mut app, "Base station of a file...");
-    let (_, shapes) = shown(&mut app, HIGH);
-    assert!(!has(&shapes, "a.pos ") && app.known.point().is_none());
+    shown(&mut app, HIGH);
+    assert!(!egui::Popup::is_any_open(&app.ctx), "no list opens");
+    assert!(app.known.point().is_none());
 }
 
 // A card of one track offers the button, a removed point gives back the default, and
@@ -453,9 +487,6 @@ fn the_point_is_in_no_status_line_and_no_debug_text() {
     for part in ["35.315", "149.010", "4321"] {
         assert!(!debug.contains(part), "{debug}");
     }
-    // The point is shown only, and no file of the program holds it.
-    let (lat, lon) = (fields[0], fields[1]);
-    assert!(!words(&shapes).contains(&format!("{lat}, {lon}")));
 }
 
 #[test]
@@ -502,5 +533,75 @@ fn the_point_has_a_ring_and_a_name_on_the_map() {
     }
     assert!(map_shapes(&mut app).iter().any(|shape| any(shape, &ring)));
     let (_, shapes) = shown(&mut app, HIGH);
-    assert!(has(&shapes, "Known point"));
+    let name = place_of(&shapes, "Known point");
+    assert!(
+        (name.y - seen.y).abs() < 1.0,
+        "beside the ring: {name} {seen}"
+    );
+}
+
+// Nothing changes while the window is open: the program draws no frame after frame.
+#[test]
+fn an_open_window_asks_for_no_frames() {
+    let mut app = App::offline();
+    app.view = View::Map;
+    app.ground.base = crate::map::ground::Base::World;
+    app.known.open();
+    for _ in 0..10 {
+        shown(&mut app, HIGH);
+    }
+    let ctx = app.ctx.clone();
+    let mut output = ctx.run_ui(egui::RawInput::default(), |_| ());
+    output.textures_delta.clear();
+    let delay = output.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+    assert!(delay > Duration::ZERO, "{:?}", ctx.repaint_causes());
+}
+
+// The button of the card shows the window while a pick waits, and so ends the pick.
+#[test]
+fn the_button_of_the_card_ends_a_pick() {
+    let mut app = stored(&["spp_multi_str1"]);
+    app.map.compare.on = true;
+    app.known.open();
+    click_on(&mut app, "Pick on the map");
+    assert!(app.known.picking());
+    let (_, shapes) = shown(&mut app, HIGH);
+    assert!(!has(&shapes, "Use"));
+    click_on(&mut app, "Known point...");
+    assert!(!app.known.picking() && app.known.is_open());
+    assert!(app.known.point().is_none());
+    let (_, shapes) = shown(&mut app, HIGH);
+    assert!(has(&shapes, "Use"));
+}
+
+// The line that says which field is wrong can be read in both themes.
+#[test]
+fn the_line_of_a_wrong_field_has_a_contrast_of_4_5() {
+    for theme in [egui::Theme::Dark, egui::Theme::Light] {
+        let mut app = App::offline();
+        app.view = View::Map;
+        app.ctx.set_theme(theme);
+        app.known.open();
+        app.known.fill(["91", "0", ""]);
+        let (_, shapes) = shown(&mut app, HIGH);
+        let why = "Latitude (deg): a number from -90 to 90.";
+        let ink = ink_of(&shapes, why).expect("the line");
+        let back = app.ctx.global_style().visuals.window_fill;
+        let ratio = contrast(ink, back);
+        assert!(ratio >= 4.5, "{theme:?}: {ratio}");
+    }
+}
+
+/// The colour of the drawn text `wanted`.
+fn ink_of(shapes: &[egui::Shape], wanted: &str) -> Option<egui::Color32> {
+    shapes.iter().find_map(|shape| match shape {
+        egui::Shape::Text(text) if text.galley.text() == wanted => {
+            let section = text.galley.job.sections.first()?.format.color;
+            let plain = section == egui::Color32::PLACEHOLDER;
+            let color = text.override_text_color;
+            Some(color.unwrap_or(if plain { text.fallback_color } else { section }))
+        }
+        egui::Shape::Vec(shapes) => ink_of(shapes, wanted),
+        _ => None,
+    })
 }

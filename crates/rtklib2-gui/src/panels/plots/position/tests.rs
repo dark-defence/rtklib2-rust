@@ -225,7 +225,14 @@ fn without_a_known_point_the_note_says_so_and_a_new_point_computes_again() {
     position.point = point(Some(70.0));
     settle(&mut position, &shown);
     assert!(position.values(number, shown[0].file.series()).is_some());
-    position.point = None;
+    // The same point keeps its numbers; another one forgets them at once.
+    position.set_point(point(Some(70.0)));
+    assert!(position.values(number, shown[0].file.series()).is_some());
+    position.set_point(point(Some(71.0)));
+    assert!(position.values(number, shown[0].file.series()).is_none());
+    settle(&mut position, &shown);
+    assert!(position.values(number, shown[0].file.series()).is_some());
+    position.set_point(None);
     settle(&mut position, &shown);
     assert!(position.values(number, shown[0].file.series()).is_none());
 }

@@ -1,4 +1,6 @@
-use rtklib2_core::coord::{EnuVector, Geodetic, enu_to_ecef, geodetic_to_ecef};
+use rtklib2_core::coord::{
+    EcefPosition, EnuVector, Geodetic, ecef_to_geodetic, enu_to_ecef, geodetic_to_ecef,
+};
 
 use super::*;
 use crate::track::{SolutionKind, TrackPoint};
@@ -254,4 +256,70 @@ fn the_hover_says_the_longest_time_between_two_epochs() {
         hover.contains("Longest time between the two epochs of a moment: 0.004 s"),
         "{hover}"
     );
+}
+
+/// Frames until no row is `computing`.
+fn computed(against: &mut Against, tracks: &[Of<'_>], with: With) -> Listed {
+    let ctx = egui::Context::default();
+    loop {
+        let listed = against.update(tracks, Some(with), Instant::now(), &ctx);
+        if number(&listed, 1) != Some("computing") {
+            return listed;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+/// The known point `east` metres from the start of [`point`], with or without a height.
+fn known(east: f64, height: bool, revision: u64) -> With {
+    let place = ecef_to_geodetic(&EcefPosition::from_raw(point(0.0, east).ecef()));
+    let place = TypedPlace {
+        latitude_deg: place.latitude_rad().to_degrees(),
+        longitude_deg: place.longitude_rad().to_degrees(),
+        height_m: height.then_some(60.0),
+    };
+    With::Point { place, revision }
+}
+
+#[test]
+fn a_new_known_point_never_shows_the_number_of_the_old_one() {
+    let points = track(3, 0.0);
+    let tracks = [of(1, "a", 0, &points)];
+    let mut against = Against::default();
+    let first = computed(&mut against, &tracks, known(5.0, true, 1));
+    assert_eq!(number(&first, 1), Some("5.00 m"));
+    let ctx = egui::Context::default();
+    let next = against.update(&tracks, Some(known(7.0, true, 2)), Instant::now(), &ctx);
+    assert_eq!(number(&next, 1), Some("computing"));
+    let second = computed(&mut against, &tracks, known(7.0, true, 2));
+    assert_eq!(number(&second, 1), Some("7.00 m"));
+}
+
+#[test]
+fn the_hover_about_the_point_has_no_up_without_two_ellipsoid_heights() {
+    let points = track(3, 0.0);
+    for (height, heights, up) in [
+        (true, Heights::Ellipsoid, true),
+        (false, Heights::Ellipsoid, false),
+        (true, Heights::Geoid, false),
+    ] {
+        let mut one = of(1, "a", 0, &points);
+        one.heights = Some(heights);
+        let listed = computed(&mut Against::default(), &[one], known(5.0, height, 1));
+        let hover = &listed.rows[&TrackOrigin::File(1)].hover;
+        assert_eq!(!hover.contains("Up none"), up, "{hover}");
+        assert!(hover.contains("3 points"), "{hover}");
+    }
+}
+
+#[test]
+fn a_point_without_a_time_is_not_counted_about_the_known_point() {
+    let mut points = (*track(3, 0.0)).clone();
+    let far = point(9.0, 100.0);
+    points.push(TrackPoint::new(None, far.ecef(), SolutionKind::Fix));
+    let with_none = [of(1, "a", 0, &Arc::new(points))];
+    let listed = computed(&mut Against::default(), &with_none, known(5.0, true, 1));
+    let hover = &listed.rows[&TrackOrigin::File(1)].hover;
+    assert_eq!(number(&listed, 1), Some("5.00 m"));
+    assert!(hover.contains("3 points"), "{hover}");
 }

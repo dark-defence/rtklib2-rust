@@ -183,6 +183,14 @@ fn the_rows_of_a_known_point_are_those_of_the_marks() {
         assert_eq!(has, up, "{row:?}");
         assert_eq!(row.ends.expect("a line")[0], point.ground());
     }
+    // No age while the time does not stand at a moment: the slow track ends early.
+    let short = track(2, &[0.0, 1.0, 2.0], 1.0, beside);
+    let held = rows_with(&[&fast, &short], None, false, chosen);
+    assert_eq!(held.rows[1].age_s, None, "{held:?}");
+    // The point is in no debug text of the card.
+    let text = format!("{got:?}");
+    let end = got.rows[0].ends.expect("a line")[0][0];
+    assert!(!text.contains(&format!("{end}")), "{text}");
     let playing = rows_with(&[&fast, &slow], Some(3.3), true, chosen);
     assert_eq!(playing.rows[1].age_s, None);
     let flat = known(false);
