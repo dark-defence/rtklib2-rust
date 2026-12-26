@@ -10,8 +10,9 @@
 // values.
 
 use std::collections::BTreeMap;
+use std::fs::File;
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use rtklib2_formats::ubx::cfg::{AckOutcome, DEFAULT_ACK_TIMEOUT};
@@ -631,7 +632,7 @@ mod recorder {
     }
 }
 
-use recorder::{PortLink, RecordConfig, check_restore_acked, record};
+use recorder::{PortLink, RecordConfig, RecordReport, check_restore_acked, record};
 
 /// What the frame reader finds in a log.
 #[derive(Debug, Default)]
@@ -741,36 +742,125 @@ const RXM_RAWX: (u8, u8) = (0x02, 0x15);
 /// Class and id of UBX-RXM-SFRBX (UBX-22008968 R01, section 3.17.5).
 const RXM_SFRBX: (u8, u8) = (0x02, 0x13);
 
+/// A variable of the environment; `None` also when its value is no valid text.
+fn variable(name: &str) -> Option<String> {
+    std::env::var(name).ok()
+}
+
+/// The value of a variable that must be set. The error names the variable only.
+fn required(
+    get: &impl Fn(&str) -> Option<String>,
+    name: &str,
+    what: &str,
+) -> Result<String, String> {
+    get(name).ok_or_else(|| format!("set the variable {name} to {what}"))
+}
+
+/// The name of the log files and the length of the recording in seconds.
+fn record_request(get: &impl Fn(&str) -> Option<String>) -> Result<(String, u64), String> {
+    let name = required(get, RECORD_NAME_VARIABLE, "the log name")?;
+    if !valid_record_name(&name) {
+        return Err(format!(
+            "{RECORD_NAME_VARIABLE} may hold letters, digits, _ and - only"
+        ));
+    }
+    let seconds = match get(RECORD_SECONDS_VARIABLE) {
+        Some(text) => text
+            .parse::<u64>()
+            .map_err(|_| format!("{RECORD_SECONDS_VARIABLE} is not a whole number"))?,
+        None => DEFAULT_RECORD_SECONDS,
+    };
+    if seconds == 0 {
+        return Err(format!("{RECORD_SECONDS_VARIABLE} must be above 0"));
+    }
+    Ok((name, seconds))
+}
+
+/// The path `<folder>/<name>.<extension>`. Makes the folder and refuses a path that
+/// Git would track.
+fn log_path(folder: &Path, name: &str, extension: &str) -> Result<PathBuf, String> {
+    std::fs::create_dir_all(folder).map_err(|error| format!("create the log folder: {error}"))?;
+    let file_path = folder.join(format!("{name}.{extension}"));
+    check_log_path_ignored(folder, &file_path)?;
+    Ok(file_path)
+}
+
+/// Creates a log file. `create_new` refuses to overwrite a log that exists.
+fn create_log(path: &Path) -> Result<File, String> {
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .map_err(|error| format!("create {}: {error}", path.display()))
+}
+
+/// The summary line of the rover log. `bytes` is the size of the file.
+fn rover_line(counts: &LogCounts, bytes: usize, seconds: u64, report: &RecordReport) -> String {
+    let per_message: Vec<String> = counts
+        .frames
+        .iter()
+        .map(|((class, id), count)| format!("{class:#04x} {id:#04x}: {count}"))
+        .collect();
+    format!(
+        "rover bytes={bytes} span_s={seconds} frames=[{}] bad_checksums={} skipped_bytes={} \
+         kept=[{},{}] valget_ack={:?} enable_ack={:?} restore_ack={:?}",
+        per_message.join(", "),
+        counts.bad_checksums,
+        counts.skipped_bytes,
+        report.kept[0],
+        report.kept[1],
+        report.valget_ack,
+        report.enable_ack,
+        report.restore_ack,
+    )
+}
+
+/// The problems of the rover log. A restore with no ACK comes first: the outputs of
+/// the receiver may still be on.
+fn check_rover_log(
+    counts: &LogCounts,
+    bytes: usize,
+    seconds: u64,
+    report: &RecordReport,
+) -> Vec<String> {
+    let count_of = |id: (u8, u8)| counts.frames.get(&id).copied().unwrap_or(0);
+    let mut problems = Vec::new();
+    problems.extend(check_restore_acked(report.restore_ack).err());
+    if report.bytes != bytes as u64 {
+        problems.push(format!(
+            "{} bytes written, {bytes} in the file",
+            report.bytes
+        ));
+    }
+    if report.enable_ack != AckOutcome::Acked {
+        problems.push(format!("enable_ack={:?}", report.enable_ack));
+    }
+    if count_of(RXM_RAWX) * 100 < seconds * MIN_RAWX_PERCENT {
+        problems.push(format!(
+            "RXM-RAWX count {} is below {MIN_RAWX_PERCENT} % of {seconds} s",
+            count_of(RXM_RAWX)
+        ));
+    }
+    if count_of(RXM_SFRBX) == 0 {
+        problems.push("no RXM-SFRBX frame".into());
+    }
+    if counts.bad_checksums != 0 {
+        problems.push(format!("bad_checksums={}", counts.bad_checksums));
+    }
+    problems
+}
+
 #[test]
 #[ignore = "needs a receiver on a serial port"]
 fn receiver_record_raw_log() {
-    let path = std::env::var(PORT_VARIABLE)
-        .unwrap_or_else(|_| panic!("set the variable {PORT_VARIABLE} to the receiver port"));
-    let name = std::env::var(RECORD_NAME_VARIABLE)
-        .unwrap_or_else(|_| panic!("set the variable {RECORD_NAME_VARIABLE} to the log name"));
-    assert!(
-        valid_record_name(&name),
-        "{RECORD_NAME_VARIABLE} may hold letters, digits, _ and - only"
-    );
-    let seconds = match std::env::var(RECORD_SECONDS_VARIABLE) {
-        Ok(text) => text
-            .parse::<u64>()
-            .unwrap_or_else(|_| panic!("{RECORD_SECONDS_VARIABLE} is not a whole number")),
-        Err(_) => DEFAULT_RECORD_SECONDS,
-    };
-    assert!(seconds > 0, "{RECORD_SECONDS_VARIABLE} must be above 0");
-
+    let path = required(&variable, PORT_VARIABLE, "the receiver port")
+        .unwrap_or_else(|error| panic!("{error}"));
+    let (name, seconds) = record_request(&variable).unwrap_or_else(|error| panic!("{error}"));
     let folder = common::local_testdata_dir().join(LOG_FOLDER);
-    std::fs::create_dir_all(&folder).expect("create the log folder");
-    let file_path = folder.join(format!("{name}.{LOG_EXTENSION}"));
     // Refuse a path that Git would track, before any file or port is opened.
-    check_log_path_ignored(&folder, &file_path).unwrap_or_else(|error| panic!("{error}"));
-    // `create_new` refuses to overwrite a log that exists.
-    let file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&file_path)
-        .unwrap_or_else(|error| panic!("create {}: {error}", file_path.display()));
+    let file_path =
+        log_path(&folder, &name, LOG_EXTENSION).unwrap_or_else(|error| panic!("{error}"));
+    let file = create_log(&file_path).unwrap_or_else(|error| panic!("{error}"));
     let mut out = std::io::BufWriter::new(file);
 
     let port = SerialPort::open(&path, &SerialSettings::default()).expect("open the port");
@@ -787,35 +877,9 @@ fn receiver_record_raw_log() {
 
     let data = std::fs::read(&file_path).expect("read the log file back");
     let counts = count_frames(&data);
-    let count_of = |id: (u8, u8)| counts.frames.get(&id).copied().unwrap_or(0);
-    let per_message: Vec<String> = counts
-        .frames
-        .iter()
-        .map(|((class, id), count)| format!("{class:#04x} {id:#04x}: {count}"))
-        .collect();
-    println!(
-        "bytes={} span_s={seconds} frames=[{}] bad_checksums={} skipped_bytes={} \
-         kept=[{},{}] valget_ack={:?} enable_ack={:?} restore_ack={:?}",
-        data.len(),
-        per_message.join(", "),
-        counts.bad_checksums,
-        counts.skipped_bytes,
-        report.kept[0],
-        report.kept[1],
-        report.valget_ack,
-        report.enable_ack,
-        report.restore_ack,
-    );
-
-    assert_eq!(report.bytes, data.len() as u64);
-    assert_eq!(report.enable_ack, AckOutcome::Acked);
-    assert!(
-        count_of(RXM_RAWX) * 100 >= seconds * MIN_RAWX_PERCENT,
-        "RXM-RAWX count {} is below {MIN_RAWX_PERCENT} % of {seconds} s",
-        count_of(RXM_RAWX)
-    );
-    assert!(count_of(RXM_SFRBX) > 0, "no RXM-SFRBX frame");
-    assert_eq!(counts.bad_checksums, 0);
+    println!("{}", rover_line(&counts, data.len(), seconds, &report));
+    let problems = check_rover_log(&counts, data.len(), seconds, &report);
+    assert!(problems.is_empty(), "{}", problems.join("; "));
 }
 
 // ---------------------------------------------------------------------------------
@@ -1653,4 +1717,29 @@ fn ram_note_names_the_ram_layer_and_the_power_cycle() {
     assert!(RAM_NOTE.contains("RAM layer"));
     assert!(RAM_NOTE.contains("power cycle"));
     assert!(RAM_NOTE.contains("6.7"));
+}
+
+#[test]
+fn rover_check_names_each_problem_and_the_ram_state_first() {
+    let counts = |rawx, sfrbx, bad_checksums| LogCounts {
+        frames: BTreeMap::from([(RXM_RAWX, rawx), (RXM_SFRBX, sfrbx)]),
+        bad_checksums,
+        skipped_bytes: 0,
+    };
+    let report = |restore_ack| RecordReport {
+        valget_ack: AckOutcome::Acked,
+        kept: [0, 0],
+        enable_ack: AckOutcome::Acked,
+        restore_ack,
+        bytes: 100,
+    };
+    let check = |counts, restore_ack| check_rover_log(&counts, 100, 20, &report(restore_ack));
+    // 95 % of 20 s is 19 epochs.
+    assert!(check(counts(19, 1, 0), AckOutcome::Acked).is_empty());
+    for bad in [counts(18, 1, 0), counts(19, 0, 0), counts(19, 1, 1)] {
+        assert_eq!(check(bad, AckOutcome::Acked).len(), 1);
+    }
+    let problems = check(counts(0, 0, 0), AckOutcome::NoAnswer);
+    assert!(problems[0].contains(RAM_NOTE), "{problems:?}");
+    assert_eq!(problems.len(), 3, "{problems:?}");
 }
