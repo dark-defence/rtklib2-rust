@@ -159,8 +159,9 @@ ARM64.
   files and KML files. It shows the fix, the signals and the satellites of receivers,
   draws tracks on a globe and in plots, and compares them. It records the bytes of a
   receiver, makes RINEX files from a recording, and reads and changes the configuration
-  of the receiver. It is a program, not part of the library, and it is not published on
-  crates.io. [Guide][guide-gui].
+  of the receiver. It takes corrections from an NTRIP caster, shows and records them, and
+  sends them to the receiver when you ask it to. It is a program, not part of the library,
+  and it is not published on crates.io. [Guide][guide-gui].
 
 `rtklib2-gui` changes message outputs of the receiver: its automatic requests use RAM
 only, and its Configuration view can also write BBR and Flash on request. Read its guide
@@ -168,7 +169,9 @@ before you connect a receiver.
 
 The map takes its pictures from the services of Esri over the internet, only while the
 view **Map** is open with an online ground map, which is the choice at the start. The
-service sees which place is viewed. The ground map **World, built in** asks nobody. See
+service sees which place is viewed. The ground map **World, built in** asks nobody. An
+NTRIP caster that you name gets the user name and the password without encryption, and
+the position of the receiver while its box is on. See
 [what leaves your computer][guide-gui-network].
 
 The program is built and its tests run on Linux, macOS and Windows, each on x86-64 and
