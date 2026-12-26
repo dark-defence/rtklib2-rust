@@ -394,19 +394,24 @@ pub(crate) fn marks(layers: &[&dyn Epochs], at: Time) -> Vec<Option<Held>> {
     };
     let held = |layer: &dyn Epochs| {
         let longest = HELD_STEPS * layer.step_s()?;
-        let time = layer.beside(at, false)?;
-        let age = at - time;
-        let index = layer.nearest(time)?.index;
-        (age < longest - same_time_s()).then_some(Held {
-            index,
-            time,
-            age_s: Some(age),
-        })
+        let last = last_before(layer, at)?;
+        (last.age_s? < longest - same_time_s()).then_some(last)
     };
     let layers = layers.iter().enumerate();
     layers
         .map(|(number, &layer)| of_moment(number, layer).or_else(|| held(layer)))
         .collect()
+}
+
+/// The last epoch of `layer` before `at`, with how long before it is, however long.
+pub(crate) fn last_before(layer: &dyn Epochs, at: Time) -> Option<Held> {
+    let time = layer.beside(at, false)?;
+    let index = layer.nearest(time)?.index;
+    Some(Held {
+        index,
+        time,
+        age_s: Some(at - time),
+    })
 }
 
 /// The newest moment that the layers have in common: of the layers that end at most

@@ -10,7 +10,9 @@ use std::fmt;
 use eframe::egui;
 use rtklib2_core::coord::{EcefPosition, ecef_to_geodetic};
 use rtklib2_core::sat::System;
+use rtklib2_core::time::Time;
 
+use crate::cursor::{self, Epochs};
 use crate::map::orbits::{self, LINE_OPACITIES, LINE_STEPS_DBHZ, LINE_WIDTHS, Object};
 use crate::map::projection::Projection;
 use crate::panels::{STALE_COLOR, satellite_label, system_color, system_name, system_of};
@@ -352,14 +354,23 @@ impl Sky<'_> {
     }
 }
 
-/// The position of the receiver: the newest point that it reports, else the newest one
-/// of rtklib2, also while their boxes are off.
-pub(crate) fn receiver_position(tracks: &TrackStore) -> Option<[f64; 3]> {
-    let points = tracks.tracks().iter().filter_map(|track| {
+/// The position of the receiver at the moment `at`: the one that it reports, else that of
+/// rtklib2, also while their boxes are off. Without a moment it is the newest point. At a
+/// moment it is the epoch that has its large mark then, else the last one before the
+/// moment, so that a lost position leaves the lines where they were.
+pub(crate) fn receiver_position(tracks: &TrackStore, at: Option<Time>) -> Option<[f64; 3]> {
+    // The tracks stand in the order: the receiver, rtklib2, without the weight.
+    let mut own = tracks.tracks().iter();
+    own.find_map(|track| {
         track.origin().receiver()?;
-        Some((track.origin(), track.points().next_back()?.ecef()))
-    });
-    points.min_by_key(|&(origin, _)| origin).map(|(_, p)| p)
+        let Some(at) = at else {
+            return Some(track.points().next_back()?.ecef());
+        };
+        let epochs: &dyn Epochs = track.epochs();
+        let held = cursor::marks(&[epochs], at)[0];
+        let held = held.or_else(|| cursor::last_before(epochs, at))?;
+        Some(track.epochs().get(held.index)?.ecef())
+    })
 }
 
 /// The satellites with a place, the weakest first: it is drawn first and lies under the
@@ -498,7 +509,11 @@ fn key(ui: &mut egui::Ui, counts: &Counts, calculating: bool, recording: bool) {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Instant;
+
     use super::*;
+    use crate::satellites::tests::at_clock;
+    use crate::track::{SolutionKind, TrackOrigin, TrackPoint};
 
     /// The texts of the key of `counts`, one on each line.
     fn key_texts(counts: &Counts, recording: bool) -> String {
@@ -527,5 +542,57 @@ mod tests {
         let recorded = key_texts(&counts, true);
         assert!(recorded.contains("2 without orbit data: "), "{recorded}");
         assert!(recorded.contains("1 without a place."), "{recorded}");
+    }
+
+    /// A place of its own for each track and second.
+    fn place(track: f64, second: f64) -> [f64; 3] {
+        [6_378_137.0, 1000.0 * track, 10.0 * second]
+    }
+
+    /// The raw track with an epoch each second from 0 to 10 and from 20 to 30, after
+    /// `late` seconds, and that of rtklib2 from 5 to 30.
+    fn two_tracks(raw: bool, late: f64) -> TrackStore {
+        let mut tracks = TrackStore::default();
+        let start = at_clock(10, 0, 0.0);
+        let now = Instant::now();
+        let mut push = |origin, track: f64, second: u32| {
+            let time = start + f64::from(second) + if track == 0.0 { late } else { 0.0 };
+            let ecef = place(track, second.into());
+            let point = TrackPoint::new(Some(time), ecef, SolutionKind::Single);
+            tracks.push(origin, point, now);
+        };
+        for second in (0..=10).chain(20..=30).filter(|_| raw) {
+            push(TrackOrigin::RAW, 0.0, second);
+        }
+        for second in 5..=30 {
+            push(TrackOrigin::PROCESSED, 1.0, second);
+        }
+        tracks
+    }
+
+    fn found(tracks: &TrackStore, second: f64) -> Option<[f64; 3]> {
+        receiver_position(tracks, Some(at_clock(10, 0, 0.0) + second))
+    }
+
+    // The receiver first; in a gap and after the end its last epoch; before all, none.
+    #[test]
+    fn p10_the_position_is_that_of_the_moment_or_the_last_one_before() {
+        let tracks = two_tracks(true, 0.0);
+        assert_eq!(found(&tracks, 3.0), Some(place(0.0, 3.0)), "P10 at 3");
+        assert_eq!(found(&tracks, 12.0), Some(place(0.0, 10.0)), "P10 gap");
+        assert_eq!(found(&tracks, 25.0), Some(place(0.0, 25.0)), "P10 at 25");
+        assert_eq!(found(&tracks, 90.0), Some(place(0.0, 30.0)), "P10 after");
+        assert_eq!(found(&tracks, -1.0), None, "P10 before");
+        let newest = receiver_position(&tracks, None);
+        assert_eq!(newest, Some(place(0.0, 30.0)), "P10 newest");
+        let tracks = two_tracks(false, 0.0);
+        assert_eq!(found(&tracks, 3.0), None, "P10 before rtklib2");
+        assert_eq!(found(&tracks, 7.0), Some(place(1.0, 7.0)), "P10 rtklib2");
+    }
+
+    #[test]
+    fn p11_an_epoch_a_little_after_the_moment_is_that_of_the_moment() {
+        let tracks = two_tracks(true, 0.0002);
+        assert_eq!(found(&tracks, 7.0), Some(place(0.0, 7.0)), "P11");
     }
 }

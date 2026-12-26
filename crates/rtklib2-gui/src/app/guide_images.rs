@@ -1372,7 +1372,7 @@ fn sky_window(base: Base, age_s: u64) -> App {
         .expect("a clock");
     let sky = sky();
     let model = &app.entry().model;
-    let receiver = receiver_position(&model.tracks).expect("a position");
+    let receiver = receiver_position(&model.tracks, None).expect("a position");
     let time = model.satellites.time(test_now()).expect("a time");
     let records = sky_orbits(&sky, receiver, time);
     let message = Decoded::NavSat(sky);
@@ -1387,7 +1387,7 @@ fn sky_window(base: Base, age_s: u64) -> App {
 /// The camera of the button **Satellites** for a view of `size` points.
 fn sky_camera(app: &App, size: egui::Vec2) -> Camera {
     let model = &app.entry().model;
-    let receiver = receiver_position(&model.tracks).expect("a position");
+    let receiver = receiver_position(&model.tracks, None).expect("a position");
     let sat = model.live.sat.as_ref().expect("a NAV-SAT");
     let places: Vec<_> = entries(&sat.value)
         .iter()
@@ -1488,7 +1488,7 @@ fn picture_satellites() {
                     "whole" => camera = Camera::whole_earth(camera.lat, camera.lon, size),
                     "above" => {
                         let model = &app.entry().model;
-                        let receiver = receiver_position(&model.tracks).expect("a position");
+                        let receiver = receiver_position(&model.tracks, None).expect("a position");
                         let ground = on_ground(receiver);
                         camera.lat = ground.latitude_rad();
                         camera.lon = ground.longitude_rad();

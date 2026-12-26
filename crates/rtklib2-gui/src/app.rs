@@ -944,7 +944,7 @@ impl App {
             ),
             known: selected.sat.is_some(),
             satellites: selected.satellites,
-            receiver: receiver.and_then(|one| receiver_position(one.tracks)),
+            receiver: receiver.and_then(|one| receiver_position(one.tracks, moment)),
             recording,
         };
         let asked = self.map.show(ui, tracks, map, Some(sky));
