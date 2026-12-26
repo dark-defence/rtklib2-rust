@@ -950,6 +950,10 @@ impl App {
         let (view_time, now) = receiver.times(now);
         let recording = receiver.recording().is_some();
         let has_epochs = receiver.replay().is_some_and(Replay::has_epochs);
+        let tracks = receiver.model.tracks.tracks().iter();
+        let unweighted = tracks
+            .map(crate::track::Track::origin)
+            .any(|origin| origin == TrackOrigin::Unweighted(receiver.id()));
         let switch = &receiver.spp_switch;
         let model = &mut receiver.model;
         let ended = model.has_ended();
@@ -998,7 +1002,10 @@ impl App {
                     &model.history,
                     switch,
                     match recording {
-                        true => Feed::Recording { has_epochs },
+                        true => Feed::Recording {
+                            has_epochs,
+                            unweighted,
+                        },
                         false => Feed::Port {
                             connected: model.connected,
                         },
@@ -1038,6 +1045,12 @@ impl App {
             EntryAction::Move(id, step) => self.receivers.move_by(id, step),
             EntryAction::Remove(id) => self.receivers.remove(id),
             EntryAction::Row(id, action) => self.do_row(ctx, id, action),
+            EntryAction::ComputeAgain(id) => {
+                self.receivers.compute_again(id);
+                // It starts in the next poll.
+                ctx.request_repaint();
+            }
+            EntryAction::DropAgain(id) => self.receivers.drop_again(id),
             EntryAction::MakeRinex(id) => {
                 let recording = self.receivers.get(id).and_then(Receiver::recording);
                 if let Some(recording) = recording {

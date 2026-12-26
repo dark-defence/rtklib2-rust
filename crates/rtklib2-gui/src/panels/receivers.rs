@@ -8,12 +8,13 @@ use std::time::Instant;
 use eframe::egui;
 use rtklib2_core::time::Time;
 
-use crate::layers::{LayerAction, LayerList, ListState};
+use crate::job::Progress;
+use crate::layers::{LayerAction, LayerList, ListState, UNWEIGHTED_WORD};
 use crate::panels::rinex::make_rinex_button;
 use crate::panels::satellites::{self, SatelliteView};
 use crate::position::PositionState;
 use crate::receivers::{RECEIVERS_MAX, Receiver, ReceiverId, Receivers};
-use crate::recording::{Facts, NO_TIME_TEXT, State, Unread};
+use crate::recording::{Again, CHANGED_TEXT, Facts, NO_TIME_TEXT, State, Unread};
 use crate::replay::Replay;
 use crate::rinex;
 use crate::solution_file::grouped;
@@ -39,15 +40,16 @@ const REMOVE_TEXT: &str = "Remove";
 /// The item and the button that take a recording out of the list.
 const CLOSE_TEXT: &str = "Close";
 
-/// Said of a recording whose file is not the one that was read.
-pub(crate) const CHANGED_TEXT: &str =
-    "The file was changed, removed or cannot be read. Open it again.";
-
 /// The word of an entry of a recording, and the heading of its block.
 const RECORDING_WORD: &str = "Recording";
 /// Said of a recording that waits for the one before it, and its button.
 const WAITING_TEXT: &str = "Waiting";
 const CANCEL_TEXT: &str = "Cancel";
+
+/// The button that computes the position again, without the weight.
+pub(crate) const AGAIN_TEXT: &str = "Compute without weight";
+const AGAIN_HOVER: &str = "Computes the position again from the same recording, without \
+                           the weight by signal strength. The first track stays.";
 
 /// The room between the lines of a receiver and the edge of its background, in points.
 const HEAD_MARGIN: egui::Margin = egui::Margin::symmetric(4, 2);
@@ -78,6 +80,10 @@ pub(crate) enum EntryAction {
     Row(ReceiverId, LayerAction),
     /// Open the window that makes RINEX files at the file of this recording.
     MakeRinex(ReceiverId),
+    /// Compute the position of this recording without the weight.
+    ComputeAgain(ReceiverId),
+    /// Take the track without the weight away, or stop the computation that makes it.
+    DropAgain(ReceiverId),
 }
 
 /// The name that the user types in place of the old one.
@@ -156,6 +162,7 @@ impl ReceiversPanel {
                 if let Some(action) = layers.receiver_rows(ui, id, tracks, state) {
                     asked.push(EntryAction::Row(id, action));
                 }
+                again_row(ui, one, &mut asked);
                 if id == selected {
                     let sat = one.model.live.sat.as_ref();
                     let (_, seen_at) = one.times(now);
@@ -381,19 +388,44 @@ fn reading(ui: &mut egui::Ui, one: &Receiver, asked: &mut Vec<EntryAction>) {
             return;
         }
         State::Waiting => None,
-        State::Reading(job) => {
-            let progress = job.progress();
-            Some(progress.done() as f32 / progress.total().max(1) as f32)
-        }
+        State::Reading(job) => Some(part_done(job.progress())),
     };
     ui.horizontal(|ui| {
-        if ui.button(CANCEL_TEXT).clicked() {
+        if cancel_and_progress(ui, part) {
             asked.push(EntryAction::Remove(one.id()));
         }
-        match part {
-            Some(part) => ui.add(egui::ProgressBar::new(part).show_percentage()),
-            None => ui.weak(WAITING_TEXT),
-        };
+    });
+}
+
+/// **Cancel** and how far a reading is, or that it waits (`part` is `None`). True:
+/// **Cancel** was clicked.
+fn cancel_and_progress(ui: &mut egui::Ui, part: Option<f32>) -> bool {
+    let cancel = ui.button(CANCEL_TEXT).clicked();
+    match part {
+        Some(part) => ui.add(egui::ProgressBar::new(part).show_percentage()),
+        None => ui.weak(WAITING_TEXT),
+    };
+    cancel
+}
+
+/// How far the work of `job` is, from 0 to 1.
+fn part_done(progress: &Progress) -> f32 {
+    progress.done() as f32 / progress.total().max(1) as f32
+}
+
+/// The row of the track without the weight while it is not computed: its progress and
+/// **Cancel**.
+fn again_row(ui: &mut egui::Ui, one: &Receiver, asked: &mut Vec<EntryAction>) {
+    let part = match one.recording().map(|recording| &recording.again) {
+        Some(Again::Waiting) => None,
+        Some(Again::Running(job)) => Some(part_done(job.progress())),
+        Some(Again::Idle | Again::Failed(_)) | None => return,
+    };
+    ui.horizontal(|ui| {
+        ui.add(egui::Label::new(UNWEIGHTED_WORD).selectable(false));
+        if cancel_and_progress(ui, part) {
+            asked.push(EntryAction::DropAgain(one.id()));
+        }
     });
 }
 
@@ -560,6 +592,13 @@ pub(crate) fn recording_block(
         let text = egui::RichText::new(CHANGED_TEXT).color(ui.visuals().warn_fg_color);
         ui.add(egui::Label::new(text).wrap());
     }
+    let changed = one.replay().is_some_and(Replay::changed);
+    if let Again::Failed(text) = &recording.again
+        && !changed
+    {
+        let text = egui::RichText::new(text).color(ui.visuals().warn_fg_color);
+        ui.add(egui::Label::new(text).wrap());
+    }
     let mut asked = None;
     ui.horizontal_wrapped(|ui| {
         if rinex && make_rinex_button(ui, busy) {
@@ -569,5 +608,11 @@ pub(crate) fn recording_block(
             asked = Some(EntryAction::Remove(one.id()));
         }
     });
+    if one.offers_again() {
+        let button = ui.button(AGAIN_TEXT).on_hover_text(AGAIN_HOVER);
+        if button.clicked() {
+            asked = Some(EntryAction::ComputeAgain(one.id()));
+        }
+    }
     asked
 }
