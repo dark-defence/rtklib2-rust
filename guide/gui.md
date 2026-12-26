@@ -564,6 +564,14 @@ The box **Satellites** in the left panel shows or hides them. The numbers beside
 as **24 of 26**, are the satellites that the receiver uses and all from which it has a
 signal.
 
+While the time bar stands at a moment, the satellites, their lines, their paths and the
+card are those of that moment, and the lines start where the receiver was then. When it
+had no position at that moment, its last one before counts. For a live receiver the
+program keeps the satellites of the last 24 hours, one list each 10 seconds: the signal is
+that of the last list, and a satellite without orbit data stands still until the next one.
+In a time without data the satellites are grey and stand still. Before the first data
+there are none. A new connection starts with an empty list.
+
 ## Time bar
 
 The bar under the views **Map** and **Plots** picks one moment for all that they show: the
@@ -581,8 +589,8 @@ one day.
 speed: 1x, 10x, 60x or 600x of the time of the clock, 10x at the start. **Play** starts at
 the moment. It starts at the beginning when there is no moment, when the moment is the
 end, or when it lies outside what the bar goes over. At the end it stops: with a live
-track the map shows the newest data again, else the last epoch stays. A long empty time
-that the slider draws short is jumped over. The slider and the steps work while it plays,
+track or the satellites of a live receiver the map shows the newest data again, else the
+last epoch stays. A long empty time that the slider draws short is jumped over. The slider and the steps work while it plays,
 and it goes on from there. The pointer over a plot does not move the moment while it
 plays; a click does. It pauses when you leave the views that hold the bar: **Map** and
 **Plots**, and the views of a selected recording (see below).
@@ -601,11 +609,12 @@ as long as that is less than one usual step of the track old. So the mark of a t
 one epoch a second stays beside a track with ten. When the time stands, such a mark is
 hollow and its name says how old it is, for example `0.3 s before`; while **Play** runs it
 looks like the others. In a gap, before its start and one step after its end a track has
-no large mark. Receivers go on receiving, and when a live track is shown, a line at the
-top says that the map does not show the newest data. **Live** goes back to the newest
-data. While a recording is selected there is no **Live**: select the live receiver to have
-it again. The views of a receiver (**Fix and sky**, **Signals** and the others) and the
-satellites of a live receiver show the newest data.
+no large mark. Receivers go on receiving, and when a live track or the satellites of a
+live receiver are shown, a line at the top says that the map does not show the newest
+data. **Live** goes back to the newest data. While a recording is selected there is no
+**Live**: select the live receiver to have it again. The views of a receiver
+(**Fix and sky**, **Signals** and the others) show the newest data of a live receiver. The
+satellites on the map are those of the moment, see **Satellites**.
 
 While a recording is selected, the bar goes over the epochs of that recording alone, also
 when its rows are off, and it stands under every view of it: **Fix and sky**, **Signals**,
@@ -614,10 +623,7 @@ keys of the bar work as well. These views and the satellites of the map show the
 at the moment: the values, counts and states as they were then, and the plots over time up
 to there. A new moment can take a short while, and the views keep the one before until it
 is there. A recording is not live, so **Play** stops at its last epoch. The times are GPS
-time. A recording of one epoch has no bar of its own. On the map, the distance in the card
-of a satellite, the signal lines, the mark of the receiver among the satellites and the
-look at the Earth that the button **Satellites** starts with use the last position of the
-recording, not that of the moment.
+time. A recording of one epoch has no bar of its own.
 
 | What is shown | What the time bar does |
 | --- | --- |

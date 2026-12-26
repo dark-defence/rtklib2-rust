@@ -48,6 +48,7 @@ use crate::net::Answer;
 use crate::panels::satellites::receiver_position;
 use crate::recording::tests::{LogFile, mixed_dated};
 use crate::replay::Replay;
+use crate::satellites::past::Past;
 use crate::satellites::tests::{day_records, ray_point};
 use crate::satellites::{SatelliteKey, entries, mean_radius};
 use crate::session::{StreamStats, TagIssuer};
@@ -1458,6 +1459,43 @@ fn picture_choice(state: &RenderState, folder: &Path, theme: egui::Theme, theme_
     }
 }
 
+/// The moments that [`picture_past`] draws, in s before the newest message: one with
+/// lists of satellites, one in a gap and one before the first list.
+const PAST_PICTURES: [(&str, u32); 3] = [("moment", 270), ("gap", 150), ("before", 500)];
+
+// Pictures of the satellites at a moment in the past, for a look.
+fn picture_past(state: &RenderState, folder: &Path, theme: egui::Theme, theme_name: &str) {
+    for screen in [egui::vec2(1280.0, 800.0), egui::vec2(800.0, 500.0)] {
+        for (name, before_s) in PAST_PICTURES {
+            let mut app = sky_window(Base::Satellite, 0);
+            let model = &mut app.entry_mut().model;
+            model.past = Past::new();
+            // A minute of lists, then nothing until the newest message.
+            for second in (LAST_ITOW_MS - 300_000..=LAST_ITOW_MS - 240_000).step_by(1000) {
+                let mut sat = sky();
+                sat.itow_ms = second;
+                model.apply(Event::Message(Decoded::NavSat(sat), test_now()));
+            }
+            let mut newest = sky();
+            newest.itow_ms = LAST_ITOW_MS;
+            model.apply(Event::Message(Decoded::NavSat(newest), test_now()));
+            let now = model.satellites.time(test_now()).expect("a time");
+            app.cursor.keep(now - f64::from(before_s));
+            sky_shot(state, &mut app, theme, screen);
+            let size = app.map.rect().expect("a map").size();
+            app.map.camera = Some(sky_camera(&app, size));
+            app.satellites.chosen.set(SatelliteKey {
+                gnss_id: 0,
+                sv_id: 3,
+            });
+            let shot = sky_shot(state, &mut app, theme, screen);
+            let window = format!("{}x{}", screen.x, screen.y);
+            let file = format!("satellites-past-{name}-{window}-{theme_name}.png");
+            write(folder, &file, &shot.image);
+        }
+    }
+}
+
 // Pictures of the satellites on the view Map, for a look; the guide does not show them.
 #[test]
 #[ignore = "draws pictures for the guide"]
@@ -1473,6 +1511,7 @@ fn picture_satellites() {
     let state = renderer();
     for (theme, theme_name) in [(egui::Theme::Dark, "dark"), (egui::Theme::Light, "light")] {
         picture_choice(&state, &folder, theme, theme_name);
+        picture_past(&state, &folder, theme, theme_name);
         for screen in [egui::vec2(1280.0, 800.0), egui::vec2(800.0, 500.0)] {
             for (name, base, age_s, change) in SKY_PICTURES {
                 if screen.x < 1000.0 && name != "view" {
