@@ -4,16 +4,21 @@
 use std::time::Instant;
 
 use eframe::egui;
+use rtklib2_core::coord::{EcefPosition, ecef_to_geodetic};
 use rtklib2_formats::ubx::{Frame, FrameReader};
 use rtklib2_stream::session::UbxSppSession;
 
 use super::draw_tests::{SCREEN, click, click_spoken, place_of};
 use super::file_tests::open_and_read;
 use super::*;
+use crate::estimate::Estimate;
 use crate::intake::tests::LOG;
 use crate::layers::UNWEIGHTED_WORD;
 use crate::live_spp::spp_options;
+use crate::map::ground::Base;
+use crate::map::projection::Camera;
 use crate::message::Decoded;
+use crate::panels::map::Distance;
 use crate::panels::receivers::AGAIN_TEXT;
 use crate::panels::rtklib2::UNWEIGHTED_TEXT;
 use crate::receivers::RECEIVERS_MAX;
@@ -106,8 +111,8 @@ fn compute(app: &mut App) {
     finish(app);
 }
 
-/// Turns the wheel over the left panel of a window of `size`, down to its end.
-fn scroll_left_panel(app: &mut App, size: egui::Vec2) {
+/// Turns the wheel at `at` in a window of `size`, down to the end of what is there.
+fn scroll_down(app: &mut App, size: egui::Vec2, at: egui::Pos2) {
     let wheel = egui::Event::MouseWheel {
         unit: egui::MouseWheelUnit::Point,
         delta: egui::vec2(0.0, -4000.0),
@@ -115,7 +120,7 @@ fn scroll_left_panel(app: &mut App, size: egui::Vec2) {
         source: egui::MouseWheelSource::Wheel,
         modifiers: egui::Modifiers::NONE,
     };
-    let pointer = egui::Event::PointerMoved(egui::pos2(100.0, 150.0));
+    let pointer = egui::Event::PointerMoved(at);
     let ctx = app.ctx.clone();
     // The scroll is smoothed over several frames.
     let frames = std::iter::once(vec![pointer, wheel]).chain((0..60).map(|_| Vec::new()));
@@ -380,7 +385,7 @@ fn three_rows_of_eight_entries_fit_a_small_window() {
         !whole(&before, "Make RINEX..."),
         "the list is longer than the window"
     );
-    scroll_left_panel(&mut app, size);
+    scroll_down(&mut app, size, egui::pos2(100.0, 150.0));
     let found = texts(&mut app, size);
     for word in ["Make RINEX...", "Close"] {
         let places: Vec<_> = found.iter().filter(|(t, _)| t == word).collect();
@@ -390,5 +395,138 @@ fn three_rows_of_eight_entries_fit_a_small_window() {
             .iter()
             .filter(|(t, r)| t != word && r.intersects(places[0].1));
         assert_eq!(over.count(), 0, "{word}");
+    }
+}
+
+/// A camera of `width_m` over the newest point of the track without the weight.
+fn look_at_the_second_track(app: &mut App, width_m: f64) {
+    let entry = id(app);
+    let tracks = app.entry().model.tracks.tracks().iter();
+    let mut found = tracks.filter(|track| track.origin() == TrackOrigin::Unweighted(entry));
+    let track = found.next().expect("the track");
+    let newest = track.points().next_back().expect("a point").ecef();
+    let place = ecef_to_geodetic(&EcefPosition::from_raw(newest));
+    app.view = View::Map;
+    app.ground.base = Base::World;
+    app.map.camera = Some(Camera {
+        lat: place.latitude_rad(),
+        lon: place.longitude_rad(),
+        width_m,
+    });
+    app.map.stay();
+}
+
+/// The names of the recording on the map, each with its box.
+fn map_names(app: &mut App, size: egui::Vec2) -> Vec<(String, egui::Rect)> {
+    let mut found = texts(app, size);
+    // Inside the map: right of the left panel, below its head, above the time bar.
+    let map = egui::Rect::from_min_max(egui::pos2(250.0, 100.0), egui::pos2(size.x, size.y - 80.0));
+    found.retain(|(text, rect)| text.starts_with("log.ubx") && map.contains(rect.center()));
+    found
+}
+
+#[test]
+fn the_track_without_the_weight_has_its_name_with_both_other_boxes_off() {
+    let (mut app, _file) = opened("again-alone", &mixed_dated());
+    compute(&mut app);
+    let entry = id(&app);
+    app.layers.hide(TrackOrigin::Raw(entry));
+    app.layers.hide(TrackOrigin::Processed(entry));
+    look_at_the_second_track(&mut app, 6.0);
+    let names = map_names(&mut app, SCREEN);
+    let names: Vec<&str> = names.iter().map(|(text, _)| text.as_str()).collect();
+    assert_eq!(names, ["log.ubx, no weight"]);
+}
+
+#[test]
+fn the_names_of_three_tracks_do_not_cover_each_other() {
+    let (mut app, _file) = opened("again-names", &mixed_dated());
+    compute(&mut app);
+    for width_m in [4.0, 40.0, 400.0] {
+        look_at_the_second_track(&mut app, width_m);
+        let names = map_names(&mut app, SCREEN);
+        assert!(!names.is_empty(), "{width_m}");
+        for (i, (text, rect)) in names.iter().enumerate() {
+            for (other, after) in &names[i + 1..] {
+                assert!(!rect.intersects(*after), "{width_m}: {text} and {other}");
+            }
+        }
+    }
+    // Near the two tracks of rtklib2 one name covers both marks.
+    look_at_the_second_track(&mut app, 200.0);
+    let names = map_names(&mut app, SCREEN);
+    let mut names: Vec<&str> = names.iter().map(|(text, _)| text.as_str()).collect();
+    names.sort_unstable();
+    assert_eq!(names, ["log.ubx, processed", "log.ubx, raw"]);
+}
+
+#[test]
+fn compare_takes_the_track_without_the_weight() {
+    let (mut app, _file) = opened("again-compare", &mixed_dated());
+    compute(&mut app);
+    let entry = id(&app);
+    app.map.compare.on = true;
+    look_at_the_second_track(&mut app, 40.0);
+    for reference in [
+        TrackOrigin::Processed(entry),
+        TrackOrigin::Unweighted(entry),
+    ] {
+        app.map.compare.reference = Some(reference);
+        let words = all(&mut app);
+        assert!(words.contains("log.ubx, no weight"), "{words}");
+        let table = app.map.card.as_ref().and_then(|card| card.1.clone());
+        let table = table.expect("a table");
+        assert_eq!(table.rows.len(), 3, "{reference:?}");
+        let (sources, _) = app.receivers.for_map();
+        let shown = app.layers.shown_all(&sources, &app.files, true);
+        assert_eq!(shown[table.reference].track.origin(), reference);
+        for row in &table.rows {
+            let measured = matches!(row.distance, Distance::Of { .. });
+            assert_eq!(measured, row.index != table.reference, "{row:?}");
+            // A line leads from the reference to each other track.
+            assert_eq!(row.ends.is_some(), measured, "{row:?}");
+            // Each has an estimate to draw an ellipse of.
+            if shown[row.index].track.origin() != TrackOrigin::Raw(entry) {
+                assert!(row.estimate != Estimate::None, "{row:?}");
+            }
+        }
+    }
+}
+
+// Three tracks with long names: the head of the table of the view Plots lies over the
+// rows, and each name keeps its tail.
+#[test]
+fn the_head_of_the_table_keeps_the_tails_and_stays_over_the_rows() {
+    let (mut app, _file) = opened("again-head", &mixed_dated());
+    compute(&mut app);
+    let entry = id(&app);
+    app.receivers.rename(entry, "station_on_the_roof_2024");
+    app.view = View::Plots;
+    // In the narrow window the table stands below the plots.
+    for width in [800.0, 1280.0] {
+        let size = egui::vec2(width, 900.0);
+        texts(&mut app, size);
+        // The pointer is over the strips: over a plot the wheel zooms the time.
+        scroll_down(&mut app, size, egui::pos2(width - 200.0, 127.0));
+        let found = texts(&mut app, size);
+        // A head breaks at a blank, also inside "no weight".
+        let of = |wanted: &str| {
+            let mut texts = found.iter();
+            texts.find(|(text, _)| text.replace('\n', " ") == wanted)
+        };
+        let epochs = of("Epochs").expect("the first row").1;
+        for tail in ["raw", "processed", "no weight"] {
+            let (_, rect) = of(tail).unwrap_or_else(|| panic!("{width}: {tail}"));
+            assert!(rect.bottom() <= epochs.top(), "{width}: {tail}");
+        }
+        // The first lines of the three heads end with the comma before the tail.
+        let firsts: Vec<_> = found
+            .iter()
+            .filter(|(text, _)| text.starts_with("st") && text.ends_with(','))
+            .collect();
+        assert_eq!(firsts.len(), 3, "{width}");
+        for (text, rect) in firsts {
+            assert!(rect.bottom() <= epochs.top(), "{width}: {text}");
+        }
     }
 }
