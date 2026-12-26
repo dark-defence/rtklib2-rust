@@ -1318,3 +1318,41 @@ fn a_status_file_that_is_the_solution_file_is_refused() {
         assert_eq!(contents(&folder.0), before, "{output}");
     }
 }
+
+/// An output that is a link to a device still gets its status file beside the
+/// link, with the lines of RTKLIB-EX, and no events file, also when the rover
+/// has time marks.
+#[cfg(unix)]
+#[test]
+fn an_output_that_is_a_device_gets_a_status_file() {
+    let folder = TempDir::new("stat-device");
+    let link = folder.file("link.pos");
+    std::os::unix::fs::symlink("/dev/null", &link).expect("link");
+    let link = utf8(&link);
+    let status = folder.file("link.pos.stat");
+    let names = || {
+        let entries = std::fs::read_dir(&folder.0).unwrap();
+        let mut names: Vec<_> = entries.map(|entry| entry.unwrap().file_name()).collect();
+        names.sort();
+        names
+    };
+
+    let conf = ["-k", "testdata/reference/post_stat_single.conf"];
+    let options = ["-ti", "600", "-o", link.as_str()];
+    let (code, _, stderr) = run_in(&workspace(), &join(&[&conf, &options, &MULTI]));
+    assert_eq!(code, Some(0), "{stderr}");
+    let c = read_reference_text("post_stat_single.pos.stat");
+    if WHOLE_C_TEXT_RULE {
+        assert_single_status(&text(&status), &c);
+    } else {
+        assert_eq!(status_keys(&text(&status)), status_keys(&c));
+    }
+    assert_eq!(names(), ["link.pos", "link.pos.stat"]);
+
+    let args = join(&[&["-y", "1", "-o", link.as_str()], &MARKED]);
+    let (code, _, stderr) = run_in(&workspace(), &args);
+    assert_eq!(code, Some(0), "{stderr}");
+    assert_eq!(stderr.lines().last(), Some("time marks: 6"));
+    assert!(text(&status).starts_with("$POS,"));
+    assert_eq!(names(), ["link.pos", "link.pos.stat"]);
+}
