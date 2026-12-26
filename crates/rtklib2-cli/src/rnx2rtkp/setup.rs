@@ -63,6 +63,30 @@ pub(super) fn base_position(set: &OptionSet, single: bool) -> Result<BasePositio
     })
 }
 
+/// Where the rover position of a run in the mode `fixed` comes from (`ant1-postype`).
+/// `None`: the run is in another mode.
+///
+/// # Errors
+///
+/// A position of `llh` or `xyz` that gives none, or `posfile` with no station file.
+pub(super) fn rover_source(set: &OptionSet) -> Result<Option<BasePosition>, &'static str> {
+    if word(set, "pos1-posmode") != "fixed" {
+        return Ok(None);
+    }
+    Ok(Some(match word(set, "ant1-postype") {
+        "llh" | "xyz" => match set.rover_position() {
+            Some(position) => BasePosition::Given(position),
+            None => return Err("no rover position: ant1-pos1, ant1-pos2 and ant1-pos3 give none"),
+        },
+        "posfile" => match word(set, "file-staposfile") {
+            "" => return Err("no station file: file-staposfile is empty"),
+            name => BasePosition::StationFile(name.to_owned()),
+        },
+        "rinexhead" => BasePosition::Header,
+        _ => BasePosition::MeanOfSinglePoints,
+    }))
+}
+
 /// The form of the `.pos` file and its header, and the level of the status file.
 /// `separator` is that of `-s`, which stands over that of the option file.
 pub(super) fn output(set: &OptionSet, separator: Option<&str>) -> PostOutput {

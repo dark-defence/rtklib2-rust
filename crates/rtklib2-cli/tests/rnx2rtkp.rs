@@ -1,7 +1,8 @@
 //! Runs built `rtklib2 rnx2rtkp` against the files of the C program `rnx2rtkp`
 //! built from the reference commit. Commands of the stored files:
 //! `testdata/reference/commands.txt`, sections 6, 9, 37, 42, 50 and 66. Files of
-//! runs that a stable covariance update changes are those of section 45.
+//! runs that a stable covariance update changes are those of section 45, those of
+//! the modes `dgps` and `fixed` are of section 67.
 //!
 //! In a release build on macOS ARM64 a whole file must equal the C file but for
 //! the program line. In every other build the header must be equal, and each
@@ -888,6 +889,48 @@ fn runs_with_fix_and_hold_give_the_files_of_c() {
         "0:10:00",
     ];
     check("over", &join(&[&over, &GPS]), "post_flags_over.pos");
+}
+
+/// `-p 1` and `-p 6` give the files of the two new modes: DGPS of a run with code and
+/// phase, and the known rover position of a run that the option file has in another mode.
+#[test]
+fn the_dgps_and_fixed_modes_of_the_command_line_give_the_files_of_c() {
+    let conf = ["-k", "testdata/reference/rtk_gps_nodyn.conf", "-p", "1"];
+    check("dgps", &join(&[&conf, &GPS]), "rtk_gps_dgps.pos");
+    let folder = TempDir::new("fixed-conf");
+    let path = utf8(&folder.file("o.conf"));
+    let stored = text(&workspace().join("testdata/reference/rtk_gps_fixed_iono.conf"));
+    let changed = stored.replace("pos1-posmode       =fixed", "pos1-posmode       =kinematic");
+    assert_ne!(changed, stored);
+    std::fs::write(&path, changed).unwrap();
+    let args = join(&[&["-k", &path, "-p", "6"], &GPS]);
+    check("fixed", &args, "rtk_gps_fixed_iono.pos");
+}
+
+/// A mode `fixed` with no rover position is refused before the inputs are read, so that
+/// the files that are not there are not reached.
+#[test]
+fn a_fixed_run_without_a_rover_position_is_refused() {
+    let inputs = ["gone.obs", "gone2.obs", "gone.nav"];
+    let conf = ["-k", "testdata/reference/rtk_gps_nodyn.conf", "-p", "6"];
+    let args = join(&[&conf, &inputs]);
+    assert_eq!(
+        refused("no-rover", &args),
+        "no rover position: ant1-pos1, ant1-pos2 and ant1-pos3 give none\n"
+    );
+    let folder = TempDir::new("rover-conf");
+    let path = utf8(&folder.file("o.conf"));
+    std::fs::write(&path, "pos1-posmode=fixed\nant1-postype=posfile\n").unwrap();
+    let args = join(&[&["-k", &path], &inputs]);
+    assert_eq!(
+        refused("no-station-file", &args),
+        "no station file: file-staposfile is empty\n"
+    );
+    std::fs::write(&path, "pos1-posmode=fixed\nant1-postype=rtcm\n").unwrap();
+    assert_eq!(
+        refused("rover-rtcm", &args),
+        "option not supported: ant1-postype=rtcm\n"
+    );
 }
 
 /// A base position of `rtcm` is refused; `posfile` without a station file is
