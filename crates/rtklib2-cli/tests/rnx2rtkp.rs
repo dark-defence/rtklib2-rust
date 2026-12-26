@@ -1143,8 +1143,9 @@ fn status_of(test: &str, args: &[&str], c_pos: &str) -> String {
 /// the library tests of the same run.
 #[test]
 fn a_status_file_is_that_of_c() {
-    // Level 1, a combined run by options only. The Doppler of the reader can move
-    // a velocity by one unit (known difference K8 of `rtklib2_formats::rinex::obs`).
+    // Level 1, a combined run by options only. The Doppler of the reader can
+    // move a velocity by one unit (known difference K8 of
+    // `rtklib2_formats::rinex::obs`).
     let flags = [
         &[
             "-p", "3", "-m", "20", "-sys", "G,R,E", "-f", "1", "-c", "-i",
