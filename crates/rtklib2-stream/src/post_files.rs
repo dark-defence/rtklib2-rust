@@ -108,15 +108,15 @@
 //!   an output name with no `%r` or two base stations and no `%b`, are an error before any
 //!   file is read. RTKLIB-EX writes the second result over the first, with no message.
 //! - KD-PP13: sessions that write one `.pos` file write one events file with the marks of
-//!   all of them, one line for each mark. RTKLIB-EX starts the events file new in each session, so
-//!   the marks of earlier ones are lost, and a second rover without marks of its own gets
-//!   a line of the first. Sessions whose output name has time keywords and still is one
-//!   name (a name of the year only) are all in one file here; RTKLIB-EX keeps the last
-//!   one. When the first session has no data, RTKLIB-EX writes the later ones with no
-//!   header, also behind the text of an earlier call; here the header is that of the first
-//!   session that ran. With several stations, a file for each and a status file,
-//!   RTKLIB-EX writes the status lines of all later sessions into the status file of the
-//!   last station; here each station has its own.
+//!   all of them, one line for each mark. RTKLIB-EX starts the events file new in each
+//!   session, so the marks of earlier ones are lost, and a second rover without marks of
+//!   its own gets a line of the first. Sessions whose output name has time keywords and
+//!   still is one name (a name of the year only) are all in one file here; RTKLIB-EX
+//!   keeps the last one. When the first session has no data, RTKLIB-EX writes the later
+//!   ones with no header, also behind the text of an earlier call; here the header is
+//!   that of the first session that ran. With several stations, a file for each and a
+//!   status file, RTKLIB-EX writes the status lines of all later sessions into the status
+//!   file of the last station; here each station has its own.
 
 use std::cell::Cell;
 use std::error::Error as StdError;

@@ -637,7 +637,8 @@ fn by_output(runs: &[PlannedRun], status: bool) -> Result<Vec<Vec<&PlannedRun>>,
 /// a position when its rover file can be read. Sessions with a file each are not compared.
 ///
 /// Before any output is made, the inputs of all runs that can be listed are listed, also
-/// those of runs that will fail, so no output can be one of them, and the output names of different stations are compared. Two names that are one
+/// those of runs that will fail, so no output can be one of them, and the output names of
+/// different stations are compared. Two names that are one
 /// file under two texts (`out` and `./out`, or another letter case where the system
 /// ignores it) are refused only at the second run; the result of the first is written by
 /// then. After a run that the observer stopped no further run and no further file is
