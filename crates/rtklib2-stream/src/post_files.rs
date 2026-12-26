@@ -28,6 +28,16 @@
 //! An error in the steps 1 to 7 changes no file, except a system error while an old
 //! output is emptied: another old output can be empty then.
 //!
+//! # Names, station lists and sessions
+//!
+//! A name of [`PostFiles`] may hold `*` in its file name part: [`read_data`] and the runs
+//! read every file that it lists ([`expand`](crate::patterns::expand)), and the header
+//! lines show the name as given. [`plan`] takes names with time keywords, `%r` and `%b`,
+//! lists of rovers and base stations and a session length, and gives the runs of a call;
+//! [`run_all`] does them. Each session starts a new filter. Of the names that one argument
+//! gives over a span, one that is not there is left out and named in
+//! [`PostReport::missing_files`]; when none is there, the run gives an error.
+//!
 //! # Events file
 //!
 //! The events file holds the position at each time mark (epoch flag 5) of the rover files
@@ -51,7 +61,8 @@
 //!
 //! # Limits
 //!
-//! - Wild cards, keywords in names and sessions are not supported.
+//! - One argument gives at most 100,000 names over a span, and one call at most 100,000
+//!   runs.
 //!
 //! # Base position
 //!
@@ -80,7 +91,17 @@
 //! - KD-PP16: RTKLIB-EX makes the events file at every run, also with no mark and for
 //!   standard output. Here there is one only with a mark, and none beside a device or a
 //!   named pipe.
+//! - KD-PP12: two stations that would write one file, for example two rovers and an output
+//!   name with no `%r`, are an error before any file is read. RTKLIB-EX writes the second
+//!   result over the first, with no message.
+//! - KD-PP13: sessions that write one `.pos` file write one events file with the marks of
+//!   all of them, each mark once. RTKLIB-EX starts the events file new in each session, so
+//!   the marks of earlier ones are lost, and a second rover without marks of its own gets
+//!   a line of the first. Sessions whose output name has time keywords and still is one
+//!   name (a name of the year only) are all in one file here; RTKLIB-EX keeps the last
+//!   one.
 
+use std::cell::Cell;
 use std::error::Error as StdError;
 use std::fmt;
 use std::fs::File;
@@ -102,6 +123,10 @@ use rtklib2_formats::station::find_station;
 use rtklib2_formats::status::{StatusLevel, StatusWriter};
 
 use crate::file::{OutputError, OutputFailure, create_distinct_outputs_together};
+
+mod plan;
+
+pub use plan::{PlanTemplate, PlannedRun, SkippedRun, plan, run_all};
 
 /// What gives the options of a run: it gets the data that was read and may change the form
 /// of the `.pos` file.
@@ -221,8 +246,13 @@ pub struct PostReport {
     pub solutions: usize,
     /// Whether the observer stopped the run.
     pub stopped: bool,
-    /// Base position of a relative run.
+    /// Base position of a relative run; with sessions, that of the first one.
     pub base_position: Option<EcefPosition>,
+    /// Names of input files that are not there and were left out, as another name of the
+    /// same argument was there.
+    pub missing_files: Vec<String>,
+    /// Sessions of a call of [`run_all`] that had no data.
+    pub skipped: Vec<SkippedRun>,
 }
 
 /// Why a run over files stops.
@@ -279,6 +309,36 @@ pub enum PostError {
     NoOutputName,
     /// The form east, north, up without a base station.
     NoBaseForForm,
+    /// The end of a [`plan`] is before its start.
+    EndBeforeStart,
+    /// A session length without a start and an end of the span.
+    SessionWithoutSpan,
+    /// A session length that is not a number of seconds above 0.025.
+    BadSessionLength,
+    /// More than 100,000 names of one argument or runs of one call.
+    TooMany,
+    /// A name asks for a rover or a base name and the list is empty.
+    NoValueForKeyword {
+        /// The name with the keyword.
+        name: String,
+        /// The keyword.
+        keyword: &'static str,
+    },
+    /// A name has a time keyword and the span has no start.
+    NoTimeForKeyword {
+        /// The name with the keyword.
+        name: String,
+    },
+    /// A list has several names and no input name takes them.
+    KeywordNotUsed {
+        /// The keyword of the list.
+        keyword: &'static str,
+    },
+    /// Two stations of a call would write one file (known difference KD-PP12).
+    SameOutput {
+        /// Name of the file.
+        name: String,
+    },
     /// `prepare` does not want this run. The text is that of the caller.
     Refused(String),
     /// The engine does not take the options.
@@ -329,6 +389,24 @@ impl fmt::Display for PostError {
             PostError::NoOutputName => f.write_str("no output name"),
             PostError::NoBaseForForm => {
                 f.write_str("the form east, north, up needs a base station")
+            }
+            PostError::EndBeforeStart => f.write_str("the end of the span is before its start"),
+            PostError::SessionWithoutSpan => {
+                f.write_str("sessions need the start and the end of the span")
+            }
+            PostError::BadSessionLength => f.write_str("the session length is not usable"),
+            PostError::TooMany => f.write_str("too many names or runs"),
+            PostError::NoValueForKeyword { name, keyword } => {
+                write!(f, "{name}: no name for {keyword}")
+            }
+            PostError::NoTimeForKeyword { name } => {
+                write!(f, "{name}: a time keyword needs the start of the span")
+            }
+            PostError::KeywordNotUsed { keyword } => {
+                write!(f, "several names and no input with {keyword}")
+            }
+            PostError::SameOutput { name } => {
+                write!(f, "output {name}: more than one station would write it")
             }
             PostError::Refused(text) => f.write_str(text),
             PostError::Engine(error) => write!(f, "{error}"),
@@ -480,6 +558,11 @@ fn read_receiver(names: &[String], options: &ObsReadOptions) -> Result<RinexObs,
 /// # Ok::<(), rtklib2_stream::post_files::PostError>(())
 /// ```
 pub fn read_data(files: &PostFiles, span: &PostSpan) -> Result<PostData, PostError> {
+    read_listed(&plan::files_of(files)?, span)
+}
+
+/// [`read_data`] of files whose names are listed: no `*`.
+fn read_listed(files: &PostFiles, span: &PostSpan) -> Result<PostData, PostError> {
     let rover = read_receiver(&files.rover, &obs_options(span, 0.0))?;
     let base = read_receiver(&files.base, &obs_options(span, BASE_SPAN_MARGIN))?;
     let mut navigation = Navigation::new(Vec::new(), None);
@@ -565,15 +648,17 @@ fn locate_base(
     }
 }
 
-/// Reads the inputs, asks for the options and checks them.
+/// Reads the inputs, asks for the options and checks them. `files` has the names as
+/// given, `listed` the files to read.
 fn prepare_run(
     files: &PostFiles,
+    listed: &PostFiles,
     span: &PostSpan,
     base: &BasePosition,
     output: &PostOutput,
     prepare: &mut Prepare<'_>,
 ) -> Result<Run, PostError> {
-    let data = read_data(files, span)?;
+    let data = read_listed(listed, span)?;
     let mut pos = output.pos.clone();
     let options = prepare(&data, &mut pos)?;
     let mut station_file = None;
@@ -616,10 +701,10 @@ fn prepare_run(
     })
 }
 
-/// The events file of a run before its text is written.
-struct Events<'a> {
-    name: &'a str,
-    out: &'a mut BufWriter<File>,
+/// A text of a run: where it goes, and whether the lines before the solutions go too.
+struct Text<'a, 'o> {
+    out: &'a mut (dyn Write + 'o),
+    head: bool,
 }
 
 /// The status file of a run while it is written.
@@ -628,30 +713,71 @@ struct Status<'a> {
     writer: StatusWriter<&'a mut BufWriter<File>>,
 }
 
+/// An output that takes no text while `off` is set: a session after the first one of a
+/// file writes no lines before its solutions.
+struct Gate<'a, W> {
+    out: W,
+    off: &'a Cell<bool>,
+}
+
+impl<W: Write> Write for Gate<'_, W> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if self.off.get() {
+            Ok(bytes.len())
+        } else {
+            self.out.write(bytes)
+        }
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.out.flush()
+    }
+}
+
 impl Run {
+    /// Leaves out the time marks before `start`: the session before has them.
+    fn drop_marks_before(&mut self, start: Time) {
+        self.data.marks.retain(|mark| mark.time - start >= 0.0);
+    }
+
+    /// A writer of the `.pos` form into `text`.
+    fn writer<'c, 'a, 'o>(
+        &self,
+        text: Text<'a, 'o>,
+        off: &'c Cell<bool>,
+    ) -> Result<PosWriter<Gate<'c, &'a mut (dyn Write + 'o)>>, rtklib2_formats::Error> {
+        off.set(!text.head);
+        let header = self.header.as_ref().filter(|_| text.head);
+        let gate = Gate { out: text.out, off };
+        let writer = PosWriter::with_options(gate, header, &self.pos)?;
+        off.set(false);
+        Ok(writer)
+    }
+
     /// Writes the headers into `out` and the events file, solves and writes the solutions
     /// and the marks. `name` is that of the output in errors.
     fn solve(
         &self,
-        out: &mut dyn Write,
+        out: Text<'_, '_>,
         name: Option<&str>,
         mut status: Option<Status<'_>>,
-        events: Option<Events<'_>>,
+        events: Option<(&str, Text<'_, '_>)>,
         observer: &mut Observer<'_>,
     ) -> Result<PostReport, PostError> {
         let failed = |error: rtklib2_formats::Error| PostError::Write {
             name: name.map(str::to_owned),
             error,
         };
-        let mut writer =
-            PosWriter::with_options(out, self.header.as_ref(), &self.pos).map_err(failed)?;
+        let (off, events_off) = (Cell::new(false), Cell::new(false));
+        let mut writer = self.writer(out, &off).map_err(failed)?;
         let events_failed = |name: &str, error: rtklib2_formats::Error| PostError::Write {
             name: Some(name.to_owned()),
             error,
         };
         let events = match events {
-            Some(Events { name, out }) => {
-                let writer = PosWriter::with_options(out, self.header.as_ref(), &self.pos)
+            Some((name, text)) => {
+                let writer = self
+                    .writer(text, &events_off)
                     .map_err(|error| events_failed(name, error))?;
                 Some((name, writer))
             }
@@ -712,6 +838,8 @@ impl Run {
             solutions: result.solutions.len(),
             stopped: result.stopped,
             base_position: base,
+            missing_files: Vec::new(),
+            skipped: Vec::new(),
         })
     }
 }
@@ -736,7 +864,9 @@ pub fn run_to_writer(
     if output.status.is_some() {
         return Err(PostError::StatusWithoutName);
     }
-    prepare_run(files, span, base, output, prepare)?.solve(out, None, None, None, observer)
+    let listed = plan::files_of(files)?;
+    let run = prepare_run(files, &listed, span, base, output, prepare)?;
+    run.solve(Text { out, head: true }, None, None, None, observer)
 }
 
 /// A run over files that writes the `.pos` file `name` and, when `output.status` is set,
@@ -791,63 +921,181 @@ pub fn run_to_files(
     if name.is_empty() {
         return Err(PostError::NoOutputName);
     }
-    let run = prepare_run(files, span, base, output, prepare)?;
-    let status_name = match output.status {
-        Some(_) => format!("{name}{STATUS_SUFFIX}"),
-        None => String::new(),
-    };
-    let inputs: Vec<&str> = files
-        .rover
-        .iter()
-        .chain(&files.base)
-        .chain(&files.navigation)
-        .chain(&files.protected)
-        .chain(&run.station_file)
-        .map(String::as_str)
-        .collect();
-    let events = events_name(name);
-    // A device or a pipe has no folder of its own for a second file.
-    let special = std::fs::metadata(name).is_ok_and(|metadata| !metadata.is_file());
-    // An empty name is no output.
-    let marked = match special || run.data.marks.is_empty() {
-        true => "",
-        false => events.as_str(),
-    };
-    let names = [name, status_name.as_str(), marked];
-    let mut outputs = create_distinct_outputs_together(&inputs, &names)
-        .map_err(|error| output_error(&names, error))?
-        .into_iter()
-        .map(|file| file.map(BufWriter::new));
-    let Some(mut pos) = outputs.next().flatten() else {
-        return Err(PostError::NoOutputName);
-    };
-    let mut status_file = outputs.next().flatten();
-    let mut events_file = outputs.next().flatten();
-    let status = match (output.status, status_file.as_mut()) {
-        (Some(level), Some(file)) => Some(Status {
-            name: &status_name,
-            writer: StatusWriter::new(file, level),
-        }),
-        _ => None,
-    };
-    let marks_out = events_file
-        .as_mut()
-        .map(|out| Events { name: &events, out });
-    let mut report = run.solve(&mut pos, Some(name), status, marks_out, observer)?;
-    report.files.push(name.to_owned());
-    if let Some(mut file) = status_file {
-        file.flush().map_err(|error| PostError::Write {
-            name: Some(status_name.clone()),
-            error: error.into(),
-        })?;
-        report.files.push(status_name);
+    let listed = plan::files_of(files)?;
+    let run = prepare_run(files, &listed, span, base, output, prepare)?;
+    let inputs: Vec<String> = [
+        &listed.rover,
+        &listed.base,
+        &listed.navigation,
+        &listed.protected,
+    ]
+    .into_iter()
+    .flatten()
+    .cloned()
+    .collect();
+    let mut sink = Sink::new(name);
+    sink.add(&run, output.status, &inputs, observer)?;
+    Ok(sink.finish()?.0)
+}
+
+/// The files of one `.pos` name while the runs that write it are done.
+struct Sink {
+    name: String,
+    status_name: String,
+    events_name: String,
+    /// A device or a pipe: it has no folder of its own for a second file.
+    special: bool,
+    pos: Option<BufWriter<File>>,
+    status: Option<BufWriter<File>>,
+    events: Option<BufWriter<File>>,
+    report: PostReport,
+    /// The lines before the solutions of the `.pos` file, of its first session: the
+    /// events file starts with the same ones.
+    head: Vec<u8>,
+}
+
+impl Sink {
+    fn new(name: &str) -> Sink {
+        Sink {
+            name: name.to_owned(),
+            status_name: format!("{name}{STATUS_SUFFIX}"),
+            events_name: events_name(name),
+            special: std::fs::metadata(name).is_ok_and(|metadata| !metadata.is_file()),
+            pos: None,
+            status: None,
+            events: None,
+            report: PostReport {
+                files: Vec::new(),
+                marks: 0,
+                earlier_events_file: None,
+                rover_epochs: 0,
+                solutions: 0,
+                stopped: false,
+                base_position: None,
+                missing_files: Vec::new(),
+                skipped: Vec::new(),
+            },
+            head: Vec::new(),
+        }
     }
-    if events_file.is_some() {
-        report.files.push(events);
-    } else if !special && Path::new(&events).exists() {
-        report.earlier_events_file = Some(events);
+
+    fn note_missing(&mut self, names: Vec<String>) {
+        for name in names {
+            if !self.report.missing_files.contains(&name) {
+                self.report.missing_files.push(name);
+            }
+        }
     }
-    Ok(report)
+
+    /// Does `run` and appends its text to the files. The `.pos` and status files are made
+    /// at the first run, the events file at the first run with a time mark. No output may
+    /// be one of `inputs`. Gives whether the observer stopped the run.
+    fn add(
+        &mut self,
+        run: &Run,
+        status: Option<StatusLevel>,
+        inputs: &[String],
+        observer: &mut Observer<'_>,
+    ) -> Result<bool, PostError> {
+        let first = self.pos.is_none();
+        let marked = self.events.is_none() && !self.special && !run.data.marks.is_empty();
+        let mut inputs: Vec<&str> = inputs.iter().map(String::as_str).collect();
+        inputs.extend(run.station_file.as_deref());
+        // An empty name is no output.
+        let mut names = ["", "", ""];
+        if first {
+            names[0] = &self.name;
+            if status.is_some() {
+                names[1] = &self.status_name;
+            }
+        } else {
+            inputs.push(&self.name);
+            if self.status.is_some() {
+                inputs.push(&self.status_name);
+            }
+        }
+        if marked {
+            names[2] = &self.events_name;
+        }
+        if first {
+            PosWriter::with_options(&mut self.head, run.header.as_ref(), &run.pos).map_err(
+                |error| PostError::Write {
+                    name: Some(self.name.clone()),
+                    error,
+                },
+            )?;
+        }
+        if first || marked {
+            let mut outputs = create_distinct_outputs_together(&inputs, &names)
+                .map_err(|error| output_error(&names, error))?
+                .into_iter()
+                .map(|file| file.map(BufWriter::new));
+            let pos = outputs.next().flatten();
+            let status_file = outputs.next().flatten();
+            let events = outputs.next().flatten();
+            if first {
+                (self.pos, self.status) = (pos, status_file);
+            }
+            if marked {
+                self.events = events;
+                if let Some(events) = self.events.as_mut() {
+                    events
+                        .write_all(&self.head)
+                        .map_err(|error| PostError::Write {
+                            name: Some(self.events_name.clone()),
+                            error: error.into(),
+                        })?;
+                }
+            }
+        }
+        let Some(pos) = self.pos.as_mut() else {
+            return Err(PostError::NoOutputName);
+        };
+        let writer = match (status, self.status.as_mut()) {
+            (Some(level), Some(file)) => Some(Status {
+                name: &self.status_name,
+                writer: StatusWriter::new(file, level),
+            }),
+            _ => None,
+        };
+        let events = self.events.as_mut().map(|out| {
+            let text = Text { out, head: false };
+            (self.events_name.as_str(), text)
+        });
+        let text = Text {
+            out: pos,
+            head: first,
+        };
+        let report = run.solve(text, Some(&self.name), writer, events, observer)?;
+        let total = &mut self.report;
+        total.marks += report.marks;
+        total.rover_epochs += report.rover_epochs;
+        total.solutions += report.solutions;
+        total.stopped = report.stopped;
+        total.base_position = total.base_position.or(report.base_position);
+        Ok(report.stopped)
+    }
+
+    /// Ends the files: the report and the names of the files that were written.
+    fn finish(mut self) -> Result<(PostReport, Vec<String>), PostError> {
+        if self.pos.is_some() {
+            self.report.files.push(self.name);
+            if let Some(mut file) = self.status {
+                file.flush().map_err(|error| PostError::Write {
+                    name: Some(self.status_name.clone()),
+                    error: error.into(),
+                })?;
+                self.report.files.push(self.status_name);
+            }
+            if self.events.is_some() {
+                self.report.files.push(self.events_name);
+            } else if !self.special && Path::new(&self.events_name).exists() {
+                self.report.earlier_events_file = Some(self.events_name);
+            }
+        }
+        let written = self.report.files.clone();
+        Ok((self.report, written))
+    }
 }
 
 /// The error of the preparation of the outputs, with the name of the output.
@@ -857,7 +1105,7 @@ fn output_error(names: &[&str], error: OutputError) -> PostError {
             names.get(*output)
         }
         OutputFailure::OutputAlias { second, .. } => names.get(*second),
-        _ => names.first(),
+        _ => names.iter().find(|name| !name.is_empty()),
     };
     PostError::Output {
         name: name.map_or_else(String::new, |name| (*name).to_owned()),
