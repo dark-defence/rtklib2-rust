@@ -80,6 +80,7 @@ crates/rtklib2-formats/src/navmsg/sbas.rs	99	measured
 crates/rtklib2-formats/src/nmea.rs	97	measured
 crates/rtklib2-formats/src/nmea/gst.rs	none	new
 crates/rtklib2-formats/src/nmea/rmc.rs	none	new
+crates/rtklib2-formats/src/nmea/satellites.rs	none	new
 crates/rtklib2-formats/src/ntrip.rs	98	measured
 crates/rtklib2-formats/src/options.rs	none	new
 crates/rtklib2-formats/src/options/engine.rs	none	new
