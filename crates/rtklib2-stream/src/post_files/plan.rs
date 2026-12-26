@@ -706,14 +706,15 @@ fn by_output(runs: &[PlannedRun], status: bool) -> Result<Vec<Vec<&PlannedRun>>,
 ///
 /// Sessions with one output name write one `.pos` file: the header of the first session,
 /// then the solutions of all in order, and in the same way one status file and one events
-/// file. An epoch that two sessions solve has one line in the `.pos` file (KD-PP20): that
-/// of the session that ends, and in a backward run that of the new one; when the preferred
-/// session has no line for it, the line of the other one stays. The lines of a backward
-/// session are written when the next session is solved, or at the end. A mark that two
-/// sessions of one events file share has one line there, with a position when one of them
-/// has it. The marks of a session with no data have lines without a position when its rover
-/// file can be read. Sessions with a file each are not compared. With a backward run the
-/// lines of a session fall in time, and those of a session with no data rise.
+/// file. An epoch that two sessions solve has one line in the `.pos` file (KD-PP20 of
+/// `post_files`): that of the session that ends, and in a backward run that of the new one;
+/// when the preferred session has no line for it, the line of the other one stays. The
+/// lines of a backward session are written when the next session is solved, or at the end.
+/// A mark that two sessions of one events file share has one line there, with a position
+/// when one of them has it. The marks of a session with no data have lines without a
+/// position when its rover file can be read. Sessions with a file each are not compared.
+/// With a backward run the lines of a session fall in time, and those of a session with no
+/// data rise.
 ///
 /// All names of all runs are listed once, before any output is made; a file that appears
 /// later is not read. Also the inputs of runs that will fail are listed, so no output can
