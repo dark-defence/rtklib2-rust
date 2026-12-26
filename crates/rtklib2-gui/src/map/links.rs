@@ -50,7 +50,7 @@ pub(crate) struct Layer<'a> {
 type Ends = [[f64; 3]; 2];
 
 /// What the pairs of one track were made for: N, the most moments, the number of the
-/// reference, and the first and the last multiple of N of the reference and of the track.
+/// reference, and the first and last multiple of N of the reference and of the track.
 #[derive(Clone, Copy, PartialEq)]
 struct Key {
     every_s: f64,
