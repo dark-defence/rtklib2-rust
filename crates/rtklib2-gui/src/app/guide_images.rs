@@ -7,6 +7,7 @@
 //! `RTKLIB2_GUIDE_IMAGES=<folder> cargo test -p rtklib2-gui -- --ignored picture_`.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::task::{Context, Poll, Waker};
 use std::time::{Duration, Instant};
 
@@ -688,16 +689,427 @@ fn write(folder: &Path, name: &str, image: &egui::IconData) {
     std::fs::write(folder.join(name), bytes).expect("write the picture");
 }
 
-/// The pictures: file, view and whether the picture is the whole window.
-const PICTURES: [(&str, View, bool); 7] = [
-    ("gui-fix-and-sky.png", View::Receiver, true),
-    ("gui-dashboard.png", View::Dashboard, false),
-    ("gui-signals.png", View::Signals, false),
-    ("gui-messages.png", View::Messages, false),
-    ("gui-device.png", View::Device, false),
-    ("gui-configuration.png", View::Configuration, false),
-    ("gui-rtklib2.png", View::Rtklib2, false),
+/// The pictures of one view of the receiver: the head picture, a whole window, and
+/// the parts of the central panel.
+const VIEW_PICTURES: [(&str, View); 7] = [
+    ("gui-fix-and-sky.png", View::Receiver),
+    ("gui-dashboard.png", View::Dashboard),
+    ("gui-signals.png", View::Signals),
+    ("gui-messages.png", View::Messages),
+    ("gui-device.png", View::Device),
+    ("gui-configuration.png", View::Configuration),
+    ("gui-rtklib2.png", View::Rtklib2),
 ];
+
+/// Decimals from which a number is a latitude or a longitude: no other text of a view
+/// has so many.
+const DEGREE_DECIMALS_MIN: usize = 5;
+
+/// How far a number of a picture may be from [`LAT_DEG`], [`LON_DEG`] and [`HEIGHT_M`]:
+/// in degrees, and in m for a height (the sea level lies some metres below the ellipsoid).
+const PLACE_DEG: f64 = 0.01;
+const PLACE_HEIGHT_M: f64 = 10.0;
+
+/// The number at the start of `text`, as it is written.
+fn first_number(text: &str) -> &str {
+    let end = text.find(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-'));
+    text[..end.unwrap_or(text.len())].trim_end_matches('.')
+}
+
+/// The latitudes and longitudes of `text`.
+fn coordinates(text: &str) -> impl Iterator<Item = f64> {
+    let words = text.split(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-'));
+    words
+        .map(|word| word.trim_end_matches('.'))
+        .filter(|word| {
+            let after = word.split_once('.').map_or("", |(_, after)| after);
+            after.len() >= DEGREE_DECIMALS_MIN
+        })
+        .filter_map(|word| word.parse().ok())
+}
+
+/// The heights of `text`: the value below a label of a height, and the number after the
+/// word in a row of a solution.
+fn heights(text: &str) -> impl Iterator<Item = f64> {
+    let lines: Vec<&str> = text.lines().collect();
+    let labelled = lines.windows(2).filter(|two| two[0].starts_with("Height,"));
+    let labelled = labelled.map(|two| two[1]).collect::<Vec<_>>();
+    let worded = text.split("height ").skip(1);
+    labelled
+        .into_iter()
+        .chain(worded)
+        .filter_map(|from| first_number(from).parse().ok())
+}
+
+/// Checks that the numbers of a place in `text` are near [`LAT_DEG`], [`LON_DEG`] and
+/// [`HEIGHT_M`].
+fn check_place(name: &str, text: &str) {
+    for degrees in coordinates(text) {
+        let ours = [LAT_DEG, LON_DEG].map(|one| (degrees - one).abs() < PLACE_DEG);
+        assert!(
+            ours.contains(&true),
+            "{name}: a coordinate of another place"
+        );
+    }
+    for height in heights(text) {
+        let near = (height - HEIGHT_M).abs() < PLACE_HEIGHT_M;
+        assert!(near, "{name}: a height of another place");
+    }
+}
+
+/// Writes a picture of the guide after a look at its texts: no view waits for data, and
+/// no text shows a place, a folder or a port of this computer.
+fn publish(folder: &Path, name: &str, shot: &Shot, image: &egui::IconData) {
+    let temporary = std::env::temp_dir();
+    let temporary = temporary.to_string_lossy();
+    for part in [
+        " yet",
+        "/Users/",
+        "/dev/cu.",
+        temporary.trim_end_matches('/'),
+    ] {
+        assert!(!shot.text.contains(part), "{name}: {part}: {}", shot.text);
+    }
+    check_place(name, &shot.text);
+    write(folder, name, image);
+}
+
+/// Draws the views of one receiver.
+fn view_pictures(state: &RenderState, folder: &Path) {
+    for (name, view) in VIEW_PICTURES {
+        let whole = view == View::Receiver;
+        let (screen, scale) = if whole {
+            (BIG_SCREEN, BIG_SCALE)
+        } else {
+            (TOUR_SCREEN, 1.0)
+        };
+        let mut app = window_for(view);
+        let theme = egui::Theme::Dark;
+        let shot = shoot(state, &mut app, theme, screen, scale);
+        assert!(shot.text.contains(PORT) || !whole, "{name}");
+        // Only these two views have the numbers of a place.
+        let places = matches!(view, View::Receiver | View::Rtklib2);
+        assert_eq!(coordinates(&shot.text).count() > 0, places, "{name}");
+        assert_eq!(heights(&shot.text).count() > 0, places, "{name}");
+        assert!(
+            !app.entry().has_session(),
+            "{name}: drawing opened a session"
+        );
+        let image = if whole {
+            shot.image.clone()
+        } else {
+            let part = egui::Rect::from_min_size(shot.central.min + TOUR_ORIGIN, TOUR_SIZE);
+            assert!(
+                shot.central.contains_rect(part),
+                "{name}: {:?}",
+                shot.central
+            );
+            // The right margin equals the left one only at this width.
+            let width = TOUR_ORIGIN.x + TOUR_SIZE.x;
+            assert_eq!(shot.central.width().round(), width, "{name}");
+            crop(&shot.image, part)
+        };
+        publish(folder, name, &shot, &image);
+    }
+}
+
+/// The window of the wide pictures in points, at one pixel a point.
+const WIDE_SCREEN: egui::Vec2 = egui::vec2(1280.0, 800.0);
+
+/// Draws a whole window after its threads are done.
+fn settled(state: &RenderState, app: &mut App) -> Shot {
+    let theme = egui::Theme::Dark;
+    let wait = |app: &mut App, _: u32| {
+        while app.pictures.serve(Instant::now(), tile_answer).is_some() {}
+        // Numbers of a comparison and of a list come from threads.
+        std::thread::sleep(Duration::from_millis(2));
+        Vec::new()
+    };
+    let shot = shoot_frames(state, app, theme, WIDE_SCREEN, 1.0, GROUND_FRAMES, wait);
+    assert!(!app.entry().has_session(), "drawing opened a session");
+    shot
+}
+
+/// The points of a voyage, and the seconds between two of them.
+const VOYAGE_POINTS: u32 = 240;
+const VOYAGE_STEP_S: u32 = 20;
+
+/// The ways of the two receivers of the map: latitude and longitude in degrees of the
+/// places that each way goes through, at sea off New Zealand.
+const EAST_WAY: [(f64, f64); 6] = [
+    (-46.8, 170.6),
+    (-45.3, 172.0),
+    (-44.0, 173.8),
+    (-42.8, 174.6),
+    (-41.9, 176.0),
+    (-40.4, 177.6),
+];
+const WEST_WAY: [(f64, f64); 6] = [
+    (-45.4, 165.9),
+    (-43.6, 168.0),
+    (-42.0, 170.2),
+    (-40.4, 171.8),
+    (-38.9, 173.2),
+    (-37.3, 173.9),
+];
+
+/// The view of the map with both ways: its middle in degrees and its width in m.
+const VOYAGE_VIEW: (f64, f64, f64) = (-41.3, 172.3, 2_100_000.0);
+
+/// The track along `way`, its places spread evenly in time.
+fn voyage(app: &mut App, origin: TrackOrigin, way: &[(f64, f64)]) {
+    let legs = (way.len() - 1) as f64;
+    for k in 0..VOYAGE_POINTS {
+        let along = f64::from(k) / f64::from(VOYAGE_POINTS - 1) * legs;
+        let leg = (along as usize).min(way.len() - 2);
+        let part = along - leg as f64;
+        let [(lat_a, lon_a), (lat_b, lon_b)] = [way[leg], way[leg + 1]];
+        let lat = lat_a + (lat_b - lat_a) * part;
+        let lon = lon_a + (lon_b - lon_a) * part;
+        let position = ecef(lat, lon, HEIGHT_M);
+        let before_s = VOYAGE_STEP_S * (VOYAGE_POINTS - 1 - k);
+        let tow = f64::from(LAST_ITOW_MS) / 1000.0 - f64::from(before_s);
+        let time = Time::from_gps_week(WEEK, tow).expect("a time");
+        let point = TrackPoint::new(Some(time), position, SolutionKind::Single);
+        let at = test_now()
+            .checked_sub(Duration::from_secs(u64::from(VOYAGE_POINTS - 1 - k)))
+            .expect("a clock");
+        app.entry_mut().model.tracks.push(origin, point, at);
+    }
+}
+
+/// The view Map with two receivers on their ways, each with both of its positions.
+fn map_picture(state: &RenderState) -> Shot {
+    let mut app = window_for(View::Map);
+    app.ground.base = Base::World;
+    let first = app.entry().id();
+    let second = app.receivers.add_selected();
+    connect(&mut app);
+    let solved = spp_event(EPOCHS - 1, LAST_ITOW_MS, test_now());
+    app.entry_mut().model.apply(solved);
+    for (id, way) in [(second, &EAST_WAY), (first, &WEST_WAY)] {
+        app.receivers.select(id);
+        app.entry_mut().model.tracks = TrackStore::default();
+        voyage(&mut app, TrackOrigin::Raw(id), way);
+        voyage(&mut app, TrackOrigin::Processed(id), way);
+    }
+    let (lat, lon, width_m) = VOYAGE_VIEW;
+    app.map.camera = Some(Camera {
+        lat: lat.to_radians(),
+        lon: lon.to_radians(),
+        width_m,
+    });
+    app.map.stay();
+    settled(state, &mut app)
+}
+
+/// The systems of the picture of the satellites: those that [`sky_orbits`] gives orbits.
+const ORBIT_SYSTEMS: [(u8, u8); 2] = [(0, 16), (2, 14)];
+
+/// The satellites of [`ORBIT_SYSTEMS`] that have an orbit, so that each has its path.
+fn sky_with_orbits() -> NavSat {
+    let all = sky_of(&ORBIT_SYSTEMS);
+    let app = window_for(View::Map);
+    let model = &app.entry().model;
+    let receiver = receiver_position(&model.tracks, None).expect("a position");
+    let time = model.satellites.time(test_now()).expect("a time");
+    let records = sky_orbits(&all, receiver, time);
+    let has_orbit = |key: SatelliteKey| {
+        let one = entries(&all).into_iter().find(|one| one.key == key);
+        let satellite = one.and_then(|one| one.satellite);
+        records
+            .ephemerides()
+            .iter()
+            .any(|r| Some(r.satellite) == satellite)
+    };
+    let mut kept = all.clone();
+    kept.satellites.retain(|one| {
+        has_orbit(SatelliteKey {
+            gnss_id: one.gnss_id,
+            sv_id: one.sv_id,
+        })
+    });
+    kept
+}
+
+/// The view Map over the whole Earth with the satellites around it, one of them chosen.
+fn satellites_picture(state: &RenderState) -> Shot {
+    let mut app = sky_window_of(sky_with_orbits(), Base::World, 0);
+    // The first shot gives the size of the view.
+    settled(state, &mut app);
+    let size = app.map.rect().expect("a map").size();
+    app.map.camera = Some(sky_camera(&app, size));
+    let sat = app.entry().model.live.sat.as_ref().expect("a NAV-SAT");
+    let chosen = sat.value.satellites.get(1).expect("two satellites");
+    app.satellites.chosen.set(SatelliteKey {
+        gnss_id: chosen.gnss_id,
+        sv_id: chosen.sv_id,
+    });
+    settled(state, &mut app)
+}
+
+/// A window with no receiver connected, for files and recordings.
+fn offline_window() -> App {
+    let mut app = App::offline();
+    app.connection = ConnectionPanel::with_texts(PORT, RECORD_FILE);
+    app.ground.base = Base::World;
+    app
+}
+
+/// The view Map with two tracks, the known point they are compared with, lines and
+/// ellipses.
+fn compare_picture(state: &RenderState) -> Shot {
+    let mut app = offline_window();
+    open_compared(&mut app);
+    app.view = View::Map;
+    app.map.compare.on = true;
+    app.map.compare.lines = Lines::Every;
+    let (lat, lon) = place(-4.0, 3.0);
+    app.map.camera = Some(Camera {
+        lat: lat.to_radians(),
+        lon: lon.to_radians(),
+        width_m: 40.0,
+    });
+    app.map.stay();
+    app.cursor
+        .keep(Time::from_gps_week(WEEK, 388_803.3).expect("a time"));
+    let (lat, lon) = place(0.0, 0.0);
+    let typed = [
+        format!("{lat:.9}"),
+        format!("{lon:.9}"),
+        format!("{HEIGHT_M:.3}"),
+    ];
+    app.known.open();
+    app.known.fill(typed.each_ref().map(String::as_str));
+    app.known.use_fields_of_window();
+    app.map.compare.reference = Some(Chosen::Point);
+    settled(state, &mut app)
+}
+
+/// The epochs of the drive of the two files of the plots, one a second, and those of
+/// the float part of the first file.
+const DRIVE_EPOCHS: u32 = 300;
+const FLOAT_EPOCHS: std::ops::Range<u32> = 70..100;
+
+/// The noise in m of a fixed, a float and a single solution, horizontally; the height
+/// has this times [`UP_NOISE`].
+const FIXED_NOISE_M: f64 = 0.008;
+const FLOAT_NOISE_M: f64 = 0.15;
+const SINGLE_NOISE_M: f64 = 1.8;
+const UP_NOISE: f64 = 2.0;
+
+/// A repeatable noise between -1 and 1 with no tie between two epochs `k`.
+fn noise(k: u32, seed: f64) -> f64 {
+    let value = (f64::from(k) * 12.9898 + seed * 78.233).sin() * 43_758.545_3;
+    2.0 * value.rem_euclid(1.0) - 1.0
+}
+
+/// Writes `rtk.pos` and `single.pos` into `folder`: the same drive to the north with a
+/// bend, the first fixed with a short float part, the second single.
+fn write_drive(folder: &Path) -> [PathBuf; 2] {
+    [("rtk.pos", 0.0), ("single.pos", 10.0)].map(|(name, seed)| {
+        let mut text = String::from(
+            "%  GPST  latitude(deg) longitude(deg)  height(m)   Q  ns  sdn(m)  sde(m)  sdu(m)  \
+             sdne(m)  sdeu(m)  sdun(m)\n",
+        );
+        for k in 0..=DRIVE_EPOCHS {
+            let (q, size) = match name {
+                "single.pos" => (5, SINGLE_NOISE_M),
+                _ if FLOAT_EPOCHS.contains(&k) => (2, FLOAT_NOISE_M),
+                _ => (1, FIXED_NOISE_M),
+            };
+            let second = f64::from(k);
+            let way = second / f64::from(DRIVE_EPOCHS) * std::f64::consts::PI;
+            let north = 1.5 * second - 225.0 + size * noise(k, seed + 1.0);
+            let east = 60.0 * way.sin() + size * noise(k, seed + 2.0);
+            let up = HEIGHT_M + size * UP_NOISE * noise(k, seed + 3.0);
+            let (lat, lon) = place(north, east);
+            text += &format!(
+                "{WEEK} {:.3} {lat:.9} {lon:.9} {up:.4} {q} 9 {size} {size} {size} 0 0 0\n",
+                388_800.0 + second,
+            );
+        }
+        let path = folder.join(name);
+        std::fs::write(&path, text).expect("write the file");
+        path
+    })
+}
+
+/// The view Plots with two solution files of one drive.
+fn plots_picture(state: &RenderState) -> Shot {
+    let mut app = offline_window();
+    let folder = own_folder("plots");
+    std::fs::create_dir_all(&folder).expect("make the folder");
+    open_and_read(&mut app, write_drive(&folder).to_vec());
+    std::fs::remove_dir_all(&folder).expect("remove the folder");
+    app.view = View::Plots;
+    app.cursor
+        .keep(Time::from_gps_week(WEEK, 388_950.0).expect("a time"));
+    settled(state, &mut app)
+}
+
+/// The mean of the track that the library computes from the recording of `app`.
+fn processed_middle(app: &App) -> Geodetic {
+    let tracks = app.entry().model.tracks.tracks().iter();
+    let processed = tracks.filter(|track| matches!(track.origin(), TrackOrigin::Processed(_)));
+    let points: Vec<_> = processed.flat_map(|track| track.points()).collect();
+    let mean = |i| points.iter().map(|point| point.ecef()[i]).sum::<f64>() / points.len() as f64;
+    ecef_to_geodetic(&EcefPosition::from_raw(std::array::from_fn(mean)))
+}
+
+/// The recording of [`sky_recording`] with the receiver that stands at the place that
+/// the library computes from the measurements.
+fn standing_recording() -> LogFile {
+    let moving = sky_recording();
+    let log = LogFile::new("guide-moving", &moving);
+    let mut app = offline_window();
+    open_and_read(&mut app, vec![log.path()]);
+    let place = processed_middle(&app);
+    let (lat, lon) = (place.latitude_rad(), place.longitude_rad());
+    let bytes = standing(&moving, lat.to_degrees(), lon.to_degrees());
+    LogFile::new("guide-standing", &bytes)
+}
+
+/// The width in m of the view Map of the recording: the clouds fill it.
+const CLOUD_VIEW_M: f64 = 7.0;
+
+/// A window on the view Map with the recording of `log` in the middle of it, and the
+/// track without the weight too.
+fn recording_window(log: &LogFile) -> App {
+    let mut app = offline_window();
+    open_and_read(&mut app, vec![log.path()]);
+    app.view = View::Map;
+    let id = app.entry().id();
+    app.receivers.compute_again(id);
+    let ctx = app.ctx.clone();
+    let end = Instant::now() + Duration::from_secs(60);
+    while app.entry().plots().count() < 3 {
+        assert!(Instant::now() < end, "a computation runs");
+        std::thread::sleep(Duration::from_millis(1));
+        app.poll(&ctx);
+    }
+    let place = processed_middle(&app);
+    go_to_middle(&mut app);
+    app.map.camera = Some(Camera {
+        lat: place.latitude_rad(),
+        lon: place.longitude_rad(),
+        width_m: CLOUD_VIEW_M,
+    });
+    app.map.stay();
+    app
+}
+
+/// The view Map of a recording in the middle of it, with its time bar.
+fn recording_picture(state: &RenderState, log: &LogFile) -> Shot {
+    settled(state, &mut recording_window(log))
+}
+
+/// The window Make RINEX files of a recording, before the start.
+fn rinex_picture(state: &RenderState, log: &LogFile) -> Shot {
+    let mut app = recording_window(log);
+    app.rinex.open(&log.path());
+    settled(state, &mut app)
+}
 
 #[test]
 #[ignore = "draws pictures for the guide"]
@@ -711,36 +1123,18 @@ fn picture_views_of_the_window() {
     );
     std::fs::create_dir_all(&folder).expect("make the folder");
     let state = renderer();
-    for (name, view, whole) in PICTURES {
-        let (screen, scale) = if whole {
-            (BIG_SCREEN, BIG_SCALE)
-        } else {
-            (TOUR_SCREEN, 1.0)
-        };
-        let mut app = window_for(view);
-        let shot = shoot(&state, &mut app, egui::Theme::Dark, screen, scale);
-        // No view waits for data, and the status bar shows no port or file of this computer.
-        assert!(!shot.text.contains(" yet"), "{name}: {}", shot.text);
-        assert!(shot.text.contains(PORT), "{name}");
-        assert!(
-            !app.entry().has_session(),
-            "{name}: drawing opened a session"
-        );
-        let image = if whole {
-            shot.image
-        } else {
-            let part = egui::Rect::from_min_size(shot.central.min + TOUR_ORIGIN, TOUR_SIZE);
-            assert!(
-                shot.central.contains_rect(part),
-                "{name}: {:?}",
-                shot.central
-            );
-            // The right margin equals the left one only at this width.
-            let width = TOUR_ORIGIN.x + TOUR_SIZE.x;
-            assert_eq!(shot.central.width().round(), width, "{name}");
-            crop(&shot.image, part)
-        };
-        write(&folder, name, &image);
+    view_pictures(&state, &folder);
+    let log = standing_recording();
+    let wide = [
+        ("gui-map.png", map_picture(&state)),
+        ("gui-satellites.png", satellites_picture(&state)),
+        ("gui-compare.png", compare_picture(&state)),
+        ("gui-plots.png", plots_picture(&state)),
+        ("gui-recording.png", recording_picture(&state, &log)),
+        ("gui-rinex.png", rinex_picture(&state, &log)),
+    ];
+    for (name, shot) in wide {
+        publish(&folder, name, &shot, &shot.image);
     }
 }
 
@@ -1187,6 +1581,14 @@ fn picture_receiver_map() {
 /// The numbers of receivers in the pictures of [`picture_several_receivers`].
 const RECEIVER_COUNTS: [usize; 3] = [2, 4, 8];
 
+/// Connects the selected receiver, with a run of its library.
+fn connect(app: &mut App) {
+    let model = &mut app.entry_mut().model;
+    model.begin_connect(PORT, TagIssuer::default(), &[]);
+    model.apply(Event::Opened);
+    model.spp.start(picture_run());
+}
+
 /// A window with `count` receivers, the first one selected. The first is the one of
 /// [`window_for`]; of the others some are not connected, some wait and some have a
 /// position beside it.
@@ -1199,10 +1601,8 @@ fn window_of_receivers(count: usize) -> App {
         if number % 3 == 0 {
             continue;
         }
+        connect(&mut app);
         let model = &mut app.entry_mut().model;
-        model.begin_connect(PORT, TagIssuer::default(), &[]);
-        model.apply(Event::Opened);
-        model.spp.start(picture_run());
         if number % 3 == 1 {
             let step = number as f64 * 2e-4;
             let place = Geodetic::from_raw([
@@ -1294,8 +1694,14 @@ const SKY_SYSTEMS: [(u8, u8); 7] = [(0, 8), (6, 5), (2, 6), (3, 6), (1, 2), (5, 
 
 /// A NAV-SAT of 30 satellites of seven systems, spread over the sky.
 fn sky() -> NavSat {
-    let satellites = SKY_SYSTEMS
-        .into_iter()
+    sky_of(&SKY_SYSTEMS)
+}
+
+/// A NAV-SAT of `systems` satellites (`gnssId` and count), spread over the sky.
+fn sky_of(systems: &[(u8, u8)]) -> NavSat {
+    let satellites = systems
+        .iter()
+        .copied()
         .flat_map(|(gnss_id, count)| (1..=count).map(move |sv_id| (gnss_id, sv_id)));
     let satellites: Vec<(u8, u8)> = satellites.collect();
     let count = u8::try_from(satellites.len()).expect("few");
@@ -1368,12 +1774,16 @@ fn sky_orbits(sat: &NavSat, receiver: [f64; 3], now: Time) -> Navigation {
 
 /// A window on the view Map with these satellites, which arrived `age_s` ago.
 fn sky_window(base: Base, age_s: u64) -> App {
+    sky_window_of(sky(), base, age_s)
+}
+
+/// [`sky_window`] with the satellites of `sky`.
+fn sky_window_of(sky: NavSat, base: Base, age_s: u64) -> App {
     let mut app = window_for(View::Map);
     app.ground.base = base;
     let at = test_now()
         .checked_sub(Duration::from_secs(age_s))
         .expect("a clock");
-    let sky = sky();
     let model = &app.entry().model;
     let receiver = receiver_position(&model.tracks, None).expect("a position");
     let time = model.satellites.time(test_now()).expect("a time");
@@ -1583,6 +1993,54 @@ fn sky_recording() -> Vec<u8> {
     bytes
 }
 
+/// The radius in m of the cloud of the positions of a receiver that stands.
+const CLOUD_M: f64 = 0.7;
+
+/// `bytes`, with each NAV-HPPOSLLH in a cloud about `lat_deg`, `lon_deg`.
+fn standing(bytes: &[u8], lat_deg: f64, lon_deg: f64) -> Vec<u8> {
+    let mut reader = FrameReader::new();
+    reader.push(bytes);
+    let (mut out, mut k) = (Vec::new(), 0);
+    let east_m = M_PER_DEG * lat_deg.to_radians().cos();
+    while let Some(frame) = reader.next_frame() {
+        if frame.decode::<NavHpPosLlh>().is_none() {
+            out.extend(frame.to_bytes());
+            continue;
+        }
+        k += 1;
+        let spread = |seed| CLOUD_M * 0.5 * (noise(k, seed) + noise(k, seed + 5.0));
+        let lat = lat_deg + spread(1.0) / M_PER_DEG;
+        let lon = lon_deg + spread(2.0) / east_m;
+        // 3.15.7: `lon` and `lat` are signed 32 bits at offsets 8 and 12, in 1e-7 deg.
+        let mut payload = frame.payload().to_vec();
+        for (at, degrees) in [(8, lon), (12, lat)] {
+            let units = (degrees * 1e7).round() as i32;
+            payload[at..at + 4].copy_from_slice(&units.to_le_bytes());
+        }
+        let made = Frame::new(NavHpPosLlh::CLASS, NavHpPosLlh::ID, payload);
+        out.extend(made.expect("a frame").to_bytes());
+    }
+    out
+}
+
+/// Moves the cursor to the middle of the recording and waits for its moment.
+fn go_to_middle(app: &mut App) {
+    let timeline = app.entry().timeline().expect("epochs");
+    let layer = timeline.layer();
+    let moment = layer.midnight + layer.times[layer.times.len() / 2];
+    app.cursor.keep(moment);
+    // The moment comes from a thread.
+    app.entry_mut()
+        .show_moment(Some(moment), std::sync::Arc::new(|| {}));
+    let end = Instant::now() + Duration::from_secs(60);
+    while app.entry().replay().is_some_and(Replay::is_running) {
+        assert!(Instant::now() < end, "a moment is worked out");
+        std::thread::sleep(Duration::from_millis(1));
+        let ctx = app.ctx.clone();
+        app.poll(&ctx);
+    }
+}
+
 /// Draws the views of a recording at a moment in the middle of it.
 fn picture_moment(state: &RenderState, folder: &Path) {
     let log = LogFile::new("pictures-moment", &sky_recording());
@@ -1602,20 +2060,7 @@ fn picture_moment(state: &RenderState, folder: &Path) {
                 app.ground.base = Base::World;
                 open_and_read(&mut app, vec![log.path()]);
                 app.view = view;
-                let timeline = app.entry().timeline().expect("epochs");
-                let layer = timeline.layer();
-                let moment = layer.midnight + layer.times[layer.times.len() / 2];
-                app.cursor.keep(moment);
-                // The moment comes from a thread.
-                app.entry_mut()
-                    .show_moment(Some(moment), std::sync::Arc::new(|| {}));
-                let end = Instant::now() + Duration::from_secs(60);
-                while app.entry().replay().is_some_and(Replay::is_running) {
-                    assert!(Instant::now() < end, "a moment is worked out");
-                    std::thread::sleep(Duration::from_millis(1));
-                    let ctx = app.ctx.clone();
-                    app.poll(&ctx);
-                }
+                go_to_middle(&mut app);
                 let shot = shoot(state, &mut app, theme, size, 1.0);
                 let file = format!("moment-{name}-{size_name}-{theme_name}.png");
                 write(folder, &file, &shot.image);
@@ -1671,12 +2116,22 @@ fn picture_recording_views() {
     }
 }
 
-/// Two made-up solution files: `fast` 1 m north each 0.1 s, `slow` once a second, 6 m
+/// A folder that no other call of this run has.
+fn own_folder(name: &str) -> PathBuf {
+    static CALLS: AtomicUsize = AtomicUsize::new(0);
+    let call = CALLS.fetch_add(1, Ordering::Relaxed);
+    std::env::temp_dir().join(format!("rtklib2-{name}-{}-{call}", std::process::id()))
+}
+
+/// Two solution files: `fast` 1 m north each 0.1 s, `slow` once a second, 6 m
 /// east of it, with a large estimate.
 fn open_compared(app: &mut App) {
-    let folder = std::env::temp_dir().join(format!("rtklib2-compare-{}", std::process::id()));
+    let folder = own_folder("compare");
     std::fs::create_dir_all(&folder).expect("make the folder");
-    let files = [("fast.pos", 10, 0.0, 1, 0.01), ("slow.pos", 1, 6.0, 5, 2.5)];
+    let files = [
+        ("rtk.pos", 10, 0.0, 1, 0.01),
+        ("single.pos", 1, 6.0, 5, 2.5),
+    ];
     let paths = files.map(|(name, per_s, east, q, deviation)| {
         let mut text = String::from(
             "%  GPST  latitude(deg) longitude(deg)  height(m)   Q  ns  sdn(m)  sde(m)  sdu(m)  \
@@ -1764,10 +2219,10 @@ fn picture_compare() {
     }
 }
 
-/// Opens a made-up drive of 5 minutes to the north with a bend: the reference, a track
+/// Opens a drive of 5 minutes to the north with a bend: the reference, a track
 /// beside it whose distance grows and falls, and a file of another day.
 fn open_drive(app: &mut App) {
-    let folder = std::env::temp_dir().join(format!("rtklib2-drive-{}", std::process::id()));
+    let folder = own_folder("drive");
     std::fs::create_dir_all(&folder).expect("make the folder");
     let files = [
         ("survey_rtk.pos", 0.0, 0.0, 1, 0.01),

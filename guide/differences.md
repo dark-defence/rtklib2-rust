@@ -1,7 +1,7 @@
 # Limits and differences from RTKLIB-EX
 
-This guide describes the source on this branch. The guide of each release stays on
-the branch `release/<version>` of the repository.
+This guide is for version 0.2.0. The guide of each release stays on the branch
+`release/<version>` of the repository.
 
 Pages: [library](library.md), [convbin](convbin.md), [rnx2rtkp](rnx2rtkp.md),
 [str2str](str2str.md), [GUI](gui.md), [fixed C defects](fixed-c-defects.md).

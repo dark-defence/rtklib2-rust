@@ -1,7 +1,7 @@
 # Desktop program rtklib2-gui
 
-This guide describes the source on this branch. The guide of each release stays on the
-branch `release/<version>` of the repository.
+This guide is for version 0.2.0. The guide of each release stays on the branch
+`release/<version>` of the repository.
 
 Pages: [library](library.md), [convbin](convbin.md), [rnx2rtkp](rnx2rtkp.md),
 [str2str](str2str.md), [limits and differences](differences.md),
@@ -73,6 +73,21 @@ connection.
 
 The view **Configuration** writes only what you choose: see
 [Configuration](#configuration).
+
+## What leaves your computer
+
+- **Map pictures.** While the view **Map** is open with **Satellite pictures** (the choice
+  at the start), **Streets** or **Topographic**, the program asks the map services of Esri
+  for pictures, over HTTPS. The service gets the address from which you connect, the parts
+  of the Earth that the map shows, and the name and version of the program. **World, built
+  in** asks nobody. See [Map](#map), also for proxies.
+- **Powered by Esri** on the map opens the page of Esri in your web browser.
+- **The receiver** gets the requests and the settings that this guide names, over its
+  serial port.
+
+The program opens no other network connection, and it sends no file that you open. It
+writes the recordings and the RINEX files that you ask for, and no settings file of its
+own.
 
 ## Connect and record
 
@@ -398,6 +413,62 @@ shown. Opening a file whose name ends in `.kml` or `.kmz` shows **Map**.
   messages, next to the NAV-PVT solution of the receiver. It compares the two. It does
   no RTK.
 
+Most live values and plots turn grey when their newest data is more than 3 seconds old.
+With a recording, the views show the moment of the time bar.
+
+### Fix and sky
+
+**Fix** is a table of the newest position of the receiver: fix type, carrier solution, its
+flags for a good fix (**gnssFixOK**) and for corrections used (**diffSoln**), satellites
+used, latitude and longitude in degrees, the heights above the ellipsoid and above mean
+sea level and the accuracy estimates **hAcc** and **vAcc** in metres, the DOP values, UTC
+time and whether it is fully resolved, ground speed in m/s and km/h, and heading in
+degrees. **Sky view** shows the satellites with north up: the centre is straight overhead,
+the outer ring is the horizon and the inner rings are 30 and 60 degrees of elevation. A
+filled dot is a satellite that the receiver uses, an open ring one that it does not use;
+the colour is the system. Point at a dot for elevation, azimuth, C/N0 in dB-Hz and
+quality. A click chooses the satellite, also in **Signals** and on the map; a second click
+ends that.
+
+### Signals
+
+The chart has one bar for each signal: C/N0 in dB-Hz in the colour of the system, pale
+when the pseudorange of the signal is not used. A click on a bar or a table row chooses
+the satellite. Table columns:
+
+| Column | Meaning |
+| --- | --- |
+| Sat, Signal, freqId | Satellite, observation code, frequency channel field of the receiver (used by GLONASS) |
+| C/N0 (dB-Hz), Quality | Signal strength and tracking state |
+| Health, prRes (m) | Health of the signal, pseudorange residual in metres |
+| Used (pr/cr/do) | Pseudorange, carrier phase and Doppler used in the solution |
+| Corrections | Corrections used for pseudorange, carrier phase and Doppler |
+| Corr. source, Iono model, Smoothed | Where corrections come from, ionosphere model, pseudorange smoothed |
+
+### Dashboard
+
+Four plots over the last 10 minutes: satellites used, mean C/N0 of the used signals
+(dB-Hz), horizontal and vertical accuracy (m) and PDOP. **Horizontal position** draws each
+position as a point, east and north in metres from a reference: **first fix** is the first
+position of the connection or recording, **window mean** is the mean of the points shown.
+Below it are the number of points **n** and, for east, north and up, the mean and the
+standard deviation in metres.
+
+### Device
+
+**Version** lists the software, hardware and extension texts of the receiver. **RF** has a
+column for each RF block, with band, jamming state, antenna status and power, noise per
+ms, AGC count (0 to 8191), CW suppression (0 none, 255 strong), the offsets and magnitudes
+of I and Q, and the POST status word in hex. The receiver gives the jamming state only
+when its interference monitor is on.
+
+### Messages
+
+The first line counts bytes, frames, skipped bytes, bad checksums, frames that claim to be
+too long, and events that the program dropped because it could not keep up. The table has
+one row for each message type: class and id in hex, name, count, rate per second over the
+last 5 seconds and the time since the last one in seconds.
+
 ## Map
 
 The view **Map** shows the Earth as a globe. Drag to turn it. North is always up, so a drag
@@ -506,7 +577,9 @@ there is no legend.
 
 **Compare** above the map shows a card at its top right with the distance of each shown
 track from one of them, the reference. **Distances between tracks, not errors: the
-reference can be wrong too. Own estimate: what each solution says of itself.**
+reference can be wrong too. Own estimate: what each solution says of itself.** With the
+[known point](#known-point) as reference, the note says that the distances are to the point
+that you gave and that the program does not check that point.
 
 **Relative to** chooses the reference among the shown tracks, or the [known
 point](#known-point). At the start it is the first
@@ -799,7 +872,9 @@ In the view **Configuration** you choose what the program writes to the receiver
 opens the long text of a setting, its value in each memory of the receiver and its u-blox
 name. When you open the view after a connect, it reads the settings by itself; **Read
 again** reads them once more. A setting that the receiver does not have shows **not in
-this receiver**; the program finds these by reading again in smaller parts.
+this receiver**; the program finds these by reading again in smaller parts. In the details
+of a setting that is not part of the first card, **Use the factory value** sets the value
+that the receiver has from the factory, as a change that **Write** then sends.
 
 **Search a setting** looks in the names, the help lines and the u-blox names; Escape
 clears it. The line at the bottom says how many changes wait, or how many settings are
@@ -839,8 +914,7 @@ also after a new connection, take its USB cable out and put it back.
 
 In the ready programs of 0.1.0 and 0.1.1, this view shows the layer values of four rows
 below wrong headers: `CFG-RATE-MEAS`, `CFG-RATE-NAV`, `CFG-NAVSPG-INFIL_MINELEV` and
-`CFG-NAVSPG-INFIL_MINCNO`. A program built from the source of this page shows them below
-the right headers.
+`CFG-NAVSPG-INFIL_MINCNO`. Version 0.2.0 shows them below the right headers.
 
 ### Rover and base
 
@@ -910,6 +984,10 @@ connection and the recording go on.
 To start a new calculation run, turn the switch **rtklib2 SPP** off and then on. Turning
 it on requests the raw USB outputs in RAM again. An ordinary positioning error is not a
 stop.
+
+The plot **rtklib2 minus receiver** shows the last 10 minutes of the difference between the
+two solutions of the same epoch, in metres: **H** is the horizontal distance, **U** is the
+height of rtklib2 minus the height of the receiver. The title gives the newest values.
 
 The box **Weight by signal strength** gives weak signals less weight. It adds a term to the
 part of the variance of a pseudorange that depends on the elevation, before the ratio of

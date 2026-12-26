@@ -16,9 +16,9 @@ path = "src/main.rs"
 doc = false
 
 [dependencies]
-rtklib2-core = { path = "../rtklib2-core", version = "0.1.1" }
-rtklib2-formats = { path = "../rtklib2-formats", version = "0.1.1" }
-rtklib2-stream = { path = "../rtklib2-stream", version = "0.1.1" }
+rtklib2-core = { path = "../rtklib2-core", version = "0.2.0" }
+rtklib2-formats = { path = "../rtklib2-formats", version = "0.2.0" }
+rtklib2-stream = { path = "../rtklib2-stream", version = "0.2.0" }
 signal-hook = { version = "0.4.6", default-features = false }
 
 [lints]

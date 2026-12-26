@@ -1,7 +1,7 @@
 # Use the library
 
-This guide describes the source on this branch. The guide of each release stays on
-the branch `release/<version>` of the repository.
+This guide is for version 0.2.0. The guide of each release stays on the branch
+`release/<version>` of the repository.
 
 Pages: [convbin](convbin.md), [rnx2rtkp](rnx2rtkp.md), [str2str](str2str.md), [GUI](gui.md),
 [limits and differences](differences.md), [fixed C defects](fixed-c-defects.md).
@@ -21,8 +21,8 @@ The release has five packages: four library packages and the program package
 2. `rtklib2-formats`: RINEX, UBX, RTCM 3, conversion and protocol text.
 3. `rtklib2-stream`: serial, files, standard I/O, TCP, UDP, NTRIP and the stream server.
 4. `rtklib2`: one public entry to the three libraries above.
-5. `rtklib2-cli`: the program `rtklib2` with the commands `convbin`, `str2str` and `rnx2rtkp`
-   (`rnx2rtkp` is not in version 0.1.1).
+5. `rtklib2-cli`: the program `rtklib2` with the commands `convbin`, `str2str` and
+   `rnx2rtkp`.
 
 The desktop program `rtklib2-gui` is not part of these packages and is not on crates.io.
 Most users add only `rtklib2`. It re-exports the modules of `rtklib2-core` and
@@ -33,7 +33,7 @@ Most users add only `rtklib2`. It re-exports the modules of `rtklib2-core` and
 Add the library with this command.
 
 ```sh
-cargo add rtklib2@0.1.1
+cargo add rtklib2@0.2.0
 ```
 
 The three other library packages have the same version number. All versions are listed at
@@ -364,7 +364,7 @@ Positioning:
   broadcast records can supply the positions of SBAS satellites. SBAS corrections are
   not applied.
 - Relative positioning with a fixed base, static, kinematic or static start, on one to
-  three frequencies, over stored epochs forward, backward or combined. An integer ambiguity
+  four frequencies, over stored epochs forward, backward or combined. An integer ambiguity
   search in each epoch, continuous, instantaneous or fix-and-hold (the default), can fix the
   solution. Options include base interpolation, cycle slip checks, a baseline length
   constraint, an estimated ionosphere or the ionosphere-free combination, and a troposphere
@@ -729,80 +729,92 @@ writer put them in the digit after a value, as RTKLIB-EX `convbin` does with the
 reads it as a deviation (a digit 7 after a pseudorange gives 40.96 m), so leave the factor
 at 0 for them.
 
-## Changes after version 0.1.1
+## Changes in version 0.2.0
+
+These notes are for code that used version 0.1.1.
+
+### Code and results that change
 
 - `RtkOptions::default()` now searches and holds the integers, as RTKLIB-EX does
   (`AmbiguityMode::FixAndHold`, `GlonassAmbiguity::FixAndHold`). A fixed epoch is `Fix`,
   no longer `Float`: code that takes only `Float` must take `Fix` too. A fixed solution is
   no proof of right integers. To keep every solution float, set `ambiguity.mode` to
   `AmbiguityMode::Off`.
-- The new module `rtklib2::station` finds the position of a station in a station position
-  file or a SINEX file, `rtklib2::post::mean_position` gives the mean single point
-  position of a receiver, and `RtkOptions::single_point_options` the single point options
-  of a run.
-- `Rtk` with a non-default `phase_error`, `phase_error_elevation`, `error_ratio[0]`,
-  `snr_max` or `snr_error` uses these values in its single point position too. With the
-  default values of these options this changes nothing.
 - `Rtk` computes the covariance after a measurement update in another form (KD-RK18 in
   the [list of fixed defects](fixed-c-defects.md)). With dynamics on (the default) and
-  long epochs, positions and deviations change. In the stored runs of one direction
+  long epochs, positions and deviations change, and float RTK of 0.1.0 and 0.1.1 can give
+  wrong positions from 15 s between the epochs on. In the stored runs of one direction
   without dynamics, deviations change by at most 0.006 m. A matrix that is not positive
   definite gives `Error::SingularMatrix`.
+- The field `RtkOptions::acceleration_variance_limit` is now `position_variance_limit`,
+  with the same default. It also limits the integer search.
 - `SignalObs` has the two new public fields `pseudorange_std` and `phase_std`. A full
   literal or a full pattern of `SignalObs` does not compile. End a literal with
   `..SignalObs::new(code)`, and a pattern with `..`.
 - A `SignalObs` that the RINEX reader gives can hold deviations, from the digit after a
   pseudorange or phase value. A comparison with `==` against a record of a receiver
-  decoder can then be false where it was true before.
-- RINEX names that digit the signal strength indicator, and ordinary files hold that
-  indicator there. RTKLIB-EX reads it as a deviation, and so does rtklib2: a digit 7
-  after a pseudorange gives 40.96 m. The column holds real deviations in files that
-  RTKLIB-EX `convbin` writes with the option `-RCVSTDS`.
-- The new module `rtklib2::options` reads and writes option files of RTKLIB, gives the
-  options of the engines and of the position writer from them and writes engine options
-  back into them.
-- `PosWriter::with_options` writes the further forms of a solution file from
-  `PosOptions`. `PosWriter::new` writes the same text as before.
-- The new module `rtklib2::antenna` corrects ranges for a receiver antenna, and the new
-  module `rtklib2::antex` reads antenna calibration files (ANTEX and NGS). The RTK engine
-  uses them through the new fields `antenna_rover`, `antenna_base` and `antenna_variation`
-  of `RtkOptions`; results change only when they are set.
-- `OptionSet::rtk_options_with_antennas` gives the engine options with both antennas set
-  up. The antenna deltas and `pos1-posopt2` of an option file are no longer listed as not
-  supported.
-- `OptionSet::option_lines` gives the lines of the processing options for
-  `PosOptions::option_lines`. `out-outopt` `on` is no longer listed as not supported: look
-  at `OptionSet::writes_option_lines` and set the lines yourself.
-- `AntennaFile::find` gives the entry of an antenna type and radome, and
-  `set_up_antenna` gives the antenna of one receiver from a name, a delta, the header of
-  the observation file and an antenna file. The name `*` takes the type and the delta of
-  the header. When no entry fits there is only the delta, and `matched` is `None`. An
-  entry of another antenna type is never taken (see
-  [fixed C defects](fixed-c-defects.md), KD-AN1).
+  decoder can then be false where it was true before. RINEX names that digit the signal
+  strength indicator, and ordinary files hold that indicator there. RTKLIB-EX reads it as
+  a deviation, and so does rtklib2: a digit 7 after a pseudorange gives 40.96 m. The
+  column holds real deviations in files that RTKLIB-EX `convbin` writes with the option
+  `-RCVSTDS`.
 - `RinexObs` has the new public field `station` (`ObsStation`: antenna type and antenna
   delta of the header, marker name and approximate position) and the new field `marks`
   (the times of epoch flag 5). A comparison of two `RinexObs` with `==` compares them too.
 - `Navigation` keeps the ionosphere values of QZSS (`qzss_klobuchar`), and a comparison of
   two `Navigation` with `==` compares them too. A value in a `QZSA` or `QZSB` header line
   that does not parse gives `Error::Header`; the reader ignored these lines before.
-- The new module `rtklib2::post` runs an engine over all epochs that are in memory (RTK
-  forward, backward or combined, single point forward), and the new module
-  `rtklib2::status` writes the solution status file of an RTK run or a single point run.
-  The new method `Spp::solve_with_satellites` gives the satellites of an epoch with its
-  solution.
-- `PostInput` has the new field `marks` and `PostSolution` the new field `marks`
-  (`MarkSolution`: the position at a time mark), and `PosWriter::write_mark` writes its
-  line.
-- `PostOptions` has the new field `one_solution`, which `post_options` takes from
-  `out-solstatic`: one solution for a static run. `PostStep` has the new field `base` (the
-  base epoch of the pair), and `Rtk` the new method `processed_time`.
-- `read_obs_with` reads an observation file with a time span, a step or only the signals
-  of the engines, and `join_obs` joins the files of one receiver.
-- The new module `rtklib2::stream::post_files` runs post-processing over files and writes
-  the `.pos` file, the status file and the events file of time marks. It takes names with
-  `*` and keywords, lists of stations and sessions (`plan`, `run_all`). The new module
-  `rtklib2::stream::patterns` lists the files of a name with `*`. The new function
+- The RINEX reader drops the last epoch of an observation file that is cut inside the
+  record of its last satellite (KD-PP17 in the [list of fixed
+  defects](fixed-c-defects.md)); version 0.1.1 kept it.
+- `Rtk` with a non-default `phase_error`, `phase_error_elevation`, `error_ratio[0]`,
+  `snr_max` or `snr_error` uses these values in its single point position too. With the
+  default values of these options this changes nothing.
+
+### New parts
+
+- `rtklib2::post` runs an engine over all epochs that are in memory (RTK forward,
+  backward or combined, single point forward). `post::mean_position` gives the mean single
+  point position of a receiver, and `RtkOptions::single_point_options` the single point
+  options of a run. `rtklib2::lambda` solves integer least squares for ambiguities.
+- `Rtk` searches integer ambiguities and has the mode `RtkMode::StaticStart`;
+  `Rtk::ambiguity_attempts` gives each search: see [Fixed ambiguities](#fixed-ambiguities).
+- `SppOptions` and `RtkOptions` have new fields for weights, a signal strength mask and
+  satellite lists: see [Choose weights and satellites](#choose-weights-and-satellites).
+- `rtklib2::antenna` corrects ranges for a receiver antenna, and `rtklib2::antex` reads
+  antenna calibration files (ANTEX and NGS). The RTK engine uses them through the new
+  fields `antenna_rover`, `antenna_base` and `antenna_variation` of `RtkOptions`; results
+  change only when they are set. `AntennaFile::find` gives the entry of an antenna type and
+  radome, and `set_up_antenna` gives the antenna of one receiver from a name, a delta, the
+  header of the observation file and an antenna file. The name `*` takes the type and the
+  delta of the header. When no entry fits there is only the delta, and `matched` is
+  `None`. An entry of another antenna type is never taken (KD-AN1 in the [list of fixed
+  defects](fixed-c-defects.md)).
+- `rtklib2::options` reads and writes option files of RTKLIB, gives the options of the
+  engines and of the position writer from them and writes engine options back into them.
+  `OptionSet::rtk_options_with_antennas` gives the engine options with both antennas set
+  up. `OptionSet::option_lines` gives the lines of the processing options for
+  `PosOptions::option_lines`; with `out-outopt` `on`, look at
+  `OptionSet::writes_option_lines` and set the lines yourself.
+- `rtklib2::status` writes the solution status file of an RTK run or a single point run,
+  and `rtklib2::station` finds the position of a station in a station position file or a
+  SINEX file.
+- `rtklib2::stream::post_files` runs post-processing over files and writes the `.pos`
+  file, the status file and the events file of time marks. It takes names with `*` and
+  keywords, lists of stations and sessions (`plan`, `run_all`).
+  `rtklib2::stream::patterns` lists the files of a name with `*`, and
+  `rtklib2::stream::rinex_files` holds the output files of a conversion to RINEX.
+- `rtklib2::ubx::nav_svin` decodes UBX-NAV-SVIN.
+- `PosWriter::with_options` writes the further forms of a solution file from `PosOptions`,
+  and `PosWriter::write_mark` writes the line of a time mark. `PosWriter::new` writes the
+  same text as before.
+- `rtklib2::pos::PosReader` reads `.pos` files.
+- `rinex::read_obs_with` reads an observation file with a time span, a step or only the
+  signals of the engines, `join_obs` joins the files of one receiver, and
   `rinex::read_file_type` gives the kind of a RINEX file.
+- `UbxSppSession::set_options` changes the options of a running session.
+- `Spp::solve_with_satellites` gives the satellites of an epoch with its solution, and
+  `Rtk::processed_time` the time of the last epoch that the engine took up.
 
 ## Changes for code written against source before version 0.1.0
 

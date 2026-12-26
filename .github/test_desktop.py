@@ -211,10 +211,11 @@ class WorkflowTests(unittest.TestCase):
 
 class ProgramTests(unittest.TestCase):
     def test_command_specific_help_outputs(self):
-        outputs = [(b"rtklib2 0.1.1\n", "stderr"), (b"rtklib2-gui 0.1.1\n", "stdout"),
+        outputs = [(b"rtklib2 0.2.0\n", "stderr"), (b"rtklib2-gui 0.2.0\n", "stdout"),
                    (b"\n usage: rtklib2 <command> [options]\n", "stderr"),
                    (b"\n Synopsis\n\n rtklib2 convbin [option ...] file\n", "stderr"),
-                   (b"\n usage: rtklib2 str2str [-in stream] [-out stream [-out stream...]] [options]\n", "stderr")]
+                   (b"\n usage: rtklib2 str2str [-in stream] [-out stream [-out stream...]] [options]\n", "stderr"),
+                   (b"\n usage: rtklib2 rnx2rtkp [option]... file file [...]\n", "stderr")]
 
         def result(text, stream):
             return desktop.subprocess.CompletedProcess([], 0, stdout=text if stream == "stdout" else b"",
@@ -222,9 +223,10 @@ class ProgramTests(unittest.TestCase):
 
         with mock.patch("desktop.command", side_effect=[result(*text) for text in outputs]) as run:
             checks = desktop.check_startup(Path("payload"), "aarch64-apple-darwin")
-            self.assertEqual(len(checks), 5)
+            self.assertEqual(len(checks), 6)
             self.assertEqual(run.call_args_list[3].args[0][1:], ["convbin", "-h"])
             self.assertEqual(run.call_args_list[4].args[0][1:], ["str2str", "-h"])
+            self.assertEqual(run.call_args_list[5].args[0][1:], ["rnx2rtkp", "-h"])
         good = outputs[3][0]
         for bad in [(b"\n Wrong title\n\n rtklib2 convbin [option ...] file\n", "stderr"),
                     (good, "stdout"), (b"usage: unrelated command\n", "stderr")]:
@@ -316,7 +318,7 @@ class ProgramTests(unittest.TestCase):
                        profile=dict(test=False, debug_assertions=False, opt_level="3"),
                        target=dict(kind=["bin"]), executable=f"/build/{target}/release/program",
                        filenames=[f"/build/{target}/release/program"])
-        packages = {"package": dict(name="program", version="0.1.1")}
+        packages = {"package": dict(name="program", version="0.2.0")}
 
         def read(item, finished=True):
             data = desktop.json_bytes(item).decode().replace("\n", "") + "\n"
@@ -325,7 +327,7 @@ class ProgramTests(unittest.TestCase):
 
         selected, compiled, _, _ = read(message)
         self.assertEqual(selected, Path(message["executable"]))
-        self.assertEqual(compiled["program@0.1.1"][0]["role"], "target input")
+        self.assertEqual(compiled["program@0.2.0"][0]["role"], "target input")
         with self.assertRaisesRegex(ValueError, "build result"):
             read(message, False)
         for field, value in [("executable", None), ("executable", "/elsewhere/program"),
@@ -342,7 +344,7 @@ class ProgramTests(unittest.TestCase):
                               [*items, dict(reason="build-finished", success=True)])
             records.append(desktop.build_messages(data, packages, "program", target, folder)[1])
         self.assertEqual(records[0], records[1])
-        self.assertEqual(len(records[0]["program@0.1.1"]), 3)
+        self.assertEqual(len(records[0]["program@0.2.0"]), 3)
 
     def test_native_headers(self):
         # Hand-built file headers from ELF(5), XNU and the Microsoft PE format.
@@ -463,10 +465,10 @@ class LinuxPackagingTests(unittest.TestCase):
                         scratch = root / "scratch"
                         scratch.mkdir()
                         dependency = root / "local-deps/wayland-protocols-plasma"
-                        packages = [dict(id="program", name=program, version="0.1.1", source=None,
+                        packages = [dict(id="program", name=program, version="0.2.0", source=None,
                                          manifest_path=str(root / "Cargo.toml"))]
                         replacement, patch = None, []
-                        tree = f"{program} v0.1.1\n"
+                        tree = f"{program} v0.2.0\n"
                         if replace:
                             packages.append(dict(id="plasma", name="wayland-protocols-plasma", version="0.3.12",
                                                  source=None, manifest_path=str(dependency / "Cargo.toml")))
@@ -548,7 +550,7 @@ class LinuxPackagingTests(unittest.TestCase):
                         if args[:2] == ["git", "clone"]:
                             source.mkdir()
                             (source / "Cargo.lock").write_bytes(lock)
-                        output = b"Cargo.lock" if args[:2] == ["git", "diff"] else b"rtklib2-gui 0.1.1\n"
+                        output = b"Cargo.lock" if args[:2] == ["git", "diff"] else b"rtklib2-gui 0.2.0\n"
                         return desktop.subprocess.CompletedProcess(args, 0, stdout=output)
 
                     options = ["--config", "profile.release.lto=true"]
@@ -926,7 +928,7 @@ class ProtocolDiagnosticTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder) / "source"
             (root / ".github").mkdir(parents=True)
-            (root / "Cargo.toml").write_text('[workspace.package]\nversion="0.1.1"\n')
+            (root / "Cargo.toml").write_text('[workspace.package]\nversion="0.2.0"\n')
             (root / "Cargo.lock").write_text('version=4\npackage=[]\n')
             (root / ".github/notices.json").write_bytes(desktop.json_bytes(dict(schema=1, upstream={}, **catalog)))
             args = desktop.argparse.Namespace(ci=False, head="a" * 40, target="x86_64-unknown-linux-gnu",

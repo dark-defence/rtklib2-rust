@@ -213,10 +213,10 @@ jobs:
           github.event_name == 'workflow_dispatch' && inputs.desktop_archives == true &&
           inputs.fuzz_seconds == '0' && matrix.toolchain == 'stable'
         with:
-          name: desktop-0.1.1-${{ matrix.desktop_target }}-${{ github.run_id }}-${{ github.run_attempt }}
+          name: desktop-0.2.0-${{ matrix.desktop_target }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
-            ${{ runner.temp }}/desktop-output/rtklib2-0.1.1-${{ matrix.desktop_target }}.${{ matrix.desktop_ext }}
-            ${{ runner.temp }}/desktop-output/rtklib2-0.1.1-${{ matrix.desktop_target }}.${{ matrix.desktop_ext }}.sha256
+            ${{ runner.temp }}/desktop-output/rtklib2-0.2.0-${{ matrix.desktop_target }}.${{ matrix.desktop_ext }}
+            ${{ runner.temp }}/desktop-output/rtklib2-0.2.0-${{ matrix.desktop_target }}.${{ matrix.desktop_ext }}.sha256
             ${{ runner.temp }}/desktop-output/verification.json
           retention-days: 1
           if-no-files-found: error
@@ -307,8 +307,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - { target: antex, seeds: "testdata/antenna/*" }
           - { target: convbin, seeds: "testdata/raw/*" }
           - { target: ntrip, seeds: "testdata/reference/str2str_ntrip_request_*.txt" }
+          - { target: options, seeds: "testdata/options/* testdata/reference/*.conf" }
           - { target: pos, seeds: "testdata/reference/*.pos testdata/station/*" }
           - { target: rinex_nav, seeds: "testdata/rinex/*" }
           - { target: rinex_obs, seeds: "testdata/rinex/*" }
@@ -393,7 +395,7 @@ jobs:
     name: coverage (line floors)
     if: github.event_name != 'workflow_dispatch' || inputs.fuzz_seconds == '0'
     runs-on: ubuntu-latest
-    # The runners differ in speed by more than two times: 30 to 65 minutes.
+    # The runners differ in speed by more than two times: 22 to more than 60 minutes.
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
