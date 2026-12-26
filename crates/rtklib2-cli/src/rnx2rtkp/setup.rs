@@ -9,6 +9,7 @@ use std::path::Path;
 use rtklib2_core::post::{PostMethod, PostOptions};
 use rtklib2_formats::antex::{AntennaFile, read_antenna_file};
 use rtklib2_formats::options::{OptionSet, OptionValue};
+use rtklib2_formats::status::StatusLevel;
 use rtklib2_stream::post_files::{BasePosition, PostData, PostOutput};
 
 use super::args::Config;
@@ -62,8 +63,8 @@ pub(super) fn base_position(set: &OptionSet, single: bool) -> Result<BasePositio
     })
 }
 
-/// The form of the `.pos` file and its header. `separator` is that of `-s`, which
-/// stands over that of the option file.
+/// The form of the `.pos` file and its header, and the level of the status file.
+/// `separator` is that of `-s`, which stands over that of the option file.
 pub(super) fn output(set: &OptionSet, separator: Option<&str>) -> PostOutput {
     let mut output = PostOutput::default();
     output.pos = set.pos_options().0;
@@ -72,6 +73,11 @@ pub(super) fn output(set: &OptionSet, separator: Option<&str>) -> PostOutput {
     }
     output.program = version_text();
     output.header = set.writes_header();
+    output.status = match word(set, "out-outstat") {
+        "state" => Some(StatusLevel::State),
+        "residual" => Some(StatusLevel::Residual),
+        _ => None,
+    };
     output
 }
 
