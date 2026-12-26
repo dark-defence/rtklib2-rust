@@ -156,3 +156,130 @@ impl StreamHistory {
         self.others.len()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TWO_MINUTES: Duration = Duration::from_secs(120);
+    const TEN_MINUTES: Duration = Duration::from_secs(600);
+
+    fn ms(start: Instant, ms: u64) -> Instant {
+        start + Duration::from_millis(ms)
+    }
+
+    /// 500 bytes and a message 1004, 0.2 s after each of the first 120 whole seconds
+    /// but those of `missing`.
+    fn each_second(missing: std::ops::Range<u64>) -> (Instant, StreamHistory) {
+        let start = Instant::now();
+        let mut history = StreamHistory::new(start);
+        for second in (0..120).filter(|second| !missing.contains(second)) {
+            history.add_bytes(ms(start, second * 1000 + 200), 500);
+            history.add_message(ms(start, second * 1000 + 200), 1004);
+        }
+        (start, history)
+    }
+
+    fn lowest_after_the_ramp(points: &[[f64; 2]]) -> f64 {
+        // The first 4 points have less than 5 s behind them.
+        points.iter().skip(4).map(|p| p[1]).fold(f64::MAX, f64::min)
+    }
+
+    // 500 bytes each second are 500 bytes/s over 5 s. With n arrivals missing, the
+    // window holds 5 - n arrivals at the lowest point, and none for n of 5 or more.
+    #[test]
+    fn the_rate_is_that_of_the_last_five_seconds() {
+        let (start, history) = each_second(0..0);
+        for range in [TWO_MINUTES, TEN_MINUTES] {
+            let points = history.rate(ms(start, 120_000), range);
+            assert_eq!(points.len(), 120);
+            assert_eq!(points[0], [-119.0, 100.0]);
+            assert_eq!(points[4], [-115.0, 500.0]);
+            assert_eq!(points[119], [0.0, 500.0]);
+            assert_eq!(lowest_after_the_ramp(&points), 500.0);
+        }
+        for (missing, lowest) in [(60..64, 100.0), (60..66, 0.0)] {
+            let (start, history) = each_second(missing);
+            let points = history.rate(ms(start, 120_000), TWO_MINUTES);
+            assert_eq!(lowest_after_the_ramp(&points), lowest);
+        }
+    }
+
+    #[test]
+    fn a_range_shows_only_its_last_seconds() {
+        let (start, history) = each_second(0..0);
+        let points = history.rate(ms(start, 300_500), TWO_MINUTES);
+        // The whole seconds 181 to 300 since the connect.
+        assert_eq!(points.len(), 120);
+        assert_eq!(points[0], [-119.5, 0.0]);
+        assert_eq!(points[119], [-0.5, 0.0]);
+        assert_eq!(history.rate(ms(start, 300_500), TEN_MINUTES).len(), 300);
+        assert!(
+            history.arrivals(ms(start, 300_500), TWO_MINUTES)[0]
+                .1
+                .is_empty()
+        );
+        assert_eq!(
+            history.arrivals(ms(start, 300_500), TEN_MINUTES)[0].1.len(),
+            120
+        );
+    }
+
+    // The last data came at 119.2 s; the limit of stale data is 3 s.
+    #[test]
+    fn old_data_is_stale_and_the_plots_stand_after_the_end() {
+        let (start, mut history) = each_second(0..0);
+        assert!(!history.is_stale(ms(start, 122_200)));
+        assert!(history.is_stale(ms(start, 123_200)));
+        history.stop(ms(start, 121_000));
+        for range in [TWO_MINUTES, TEN_MINUTES] {
+            let at_end = history.rate(ms(start, 121_000), range);
+            assert_eq!(history.rate(ms(start, 181_000), range), at_end);
+            let at_end = history.arrivals(ms(start, 121_000), range);
+            assert_eq!(history.arrivals(ms(start, 181_000), range), at_end);
+        }
+        assert!(history.is_stale(ms(start, 181_000)));
+        assert!(StreamHistory::new(start).is_stale(start));
+    }
+
+    // Arrivals at n + 0.2 s without n = 60, seen at 120 s: the marks stand at
+    // n + 0.2 - 120 s before now.
+    #[test]
+    fn a_missing_arrival_leaves_a_hole() {
+        let (start, history) = each_second(60..61);
+        let rows = history.arrivals(ms(start, 120_000), TWO_MINUTES);
+        let [(1004, times)] = rows.as_slice() else {
+            panic!("one row");
+        };
+        assert_eq!(times.len(), 119);
+        let holes: Vec<usize> = (1..times.len())
+            .filter(|&i| times[i] - times[i - 1] > 1.5)
+            .collect();
+        assert_eq!(holes, [60]);
+        assert!((times[59] - (59.2 - 120.0)).abs() < 1e-9);
+        assert!((times[60] - (61.2 - 120.0)).abs() < 1e-9);
+    }
+
+    // 4096 message numbers, then one of them each 0.05 s for 700 s: 600 s hold 6,001
+    // steps of 0.1 s with both ends.
+    #[test]
+    fn the_history_stays_bounded() {
+        let start = Instant::now();
+        let mut history = StreamHistory::new(start);
+        for number in 0..4096 {
+            history.add_message(start, number);
+        }
+        for i in 0..=14_000u64 {
+            history.add_message(ms(start, i * 50), 0);
+            history.add_bytes(ms(start, i * 50), 1);
+        }
+        assert_eq!(history.rows.len(), TIMELINE_ROWS);
+        assert_eq!(history.numbers_without_row(), 4096 - TIMELINE_ROWS);
+        assert_eq!(history.rows[&0].len(), 6001);
+        assert!(history.rows.values().all(|row| row.len() <= 6001));
+        assert!(history.seconds.len() <= 606);
+        let rows = history.arrivals(ms(start, 700_000), TEN_MINUTES);
+        assert_eq!(rows.len(), TIMELINE_ROWS);
+        assert_eq!(rows[0].1.len(), 6001);
+    }
+}
