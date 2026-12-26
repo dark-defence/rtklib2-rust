@@ -536,3 +536,34 @@ fn the_line_of_a_file_is_not_grey() {
         assert_ne!(lines[0], STALE_COLOR);
     }
 }
+
+// A caster can send 4096 message numbers: the table draws only the rows in view, and
+// each row stays reachable by the scroll.
+#[test]
+fn the_table_of_messages_draws_only_the_rows_in_view() {
+    let now = Instant::now();
+    let mut corrections = connected();
+    let mut data = crate::ntrip_session::CasterData::default();
+    data.messages.extend((0..4096).map(|number| (now, number)));
+    corrections.take(CasterEvent::Data(Box::new(data)));
+    let ctx = egui::Context::default();
+    let mut drawn = Vec::new();
+    for _ in 0..3 {
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            messages(ui, &corrections, now);
+        });
+        output.textures_delta.clear();
+        let shapes: Vec<_> = output.shapes.into_iter().map(|c| c.shape).collect();
+        drawn = flat(&shapes)
+            .iter()
+            .filter_map(|shape| match shape {
+                egui::Shape::Text(text) => Some(text.galley.text().to_owned()),
+                _ => None,
+            })
+            .collect();
+    }
+    let has = |text: &str| drawn.iter().any(|one| one == text);
+    assert!(has("Message") && has("0") && has("5"), "{drawn:?}");
+    assert!(!has("100") && !has("4095"), "{drawn:?}");
+    assert!(drawn.len() < 200, "{}", drawn.len());
+}

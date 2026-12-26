@@ -74,6 +74,12 @@ const COLUMN_GAP: f32 = 6.0;
 /// The height of the list, points; more rows scroll.
 const TABLE_HEIGHT: f32 = 200.0;
 
+/// The height of the table of the messages, points; more rows scroll.
+const MESSAGES_HEIGHT: f32 = 300.0;
+
+/// The widest column of that table, points.
+const MESSAGE_COLUMN_WIDTH: f32 = 100.0;
+
 /// The decimals of the place of a base station in degrees, under 2 cm on the ground,
 /// and of its height (m).
 const PLACE_DECIMALS: usize = 7;
@@ -475,26 +481,44 @@ fn received(ui: &mut egui::Ui, corrections: &Corrections, now: Instant) {
         });
 }
 
-/// The table of the messages by their number, seen at the end of the connection.
+/// The table of the messages by their number, seen at the end of the connection. A
+/// caster can send 4096 numbers, so only the rows in view are drawn.
 fn messages(ui: &mut egui::Ui, corrections: &Corrections, now: Instant) {
     let grey = grey(corrections, now);
     let at = corrections.received.seen_at(now);
-    egui::Grid::new("corrections_messages")
-        .striped(true)
-        .num_columns(4)
-        .show(ui, |ui| {
-            ui.strong("Message");
-            ui.strong("Count");
-            ui.strong(format!("Rate /s ({} s)", RATE_WINDOW.as_secs()));
-            ui.strong("Since last");
-            ui.end_row();
-            for row in corrections.received.counts.rows(at) {
-                value_label(ui, row.key.to_string(), grey);
-                value_label(ui, row.count.to_string(), grey);
-                value_label(ui, format!("{:.1}", row.rate), grey);
-                value_label(ui, format!("{:.1} s", row.since_last.as_secs_f64()), grey);
-                ui.end_row();
-            }
+    let width = ui.available_width() / 4.0 - ui.spacing().item_spacing.x;
+    let width = width.min(MESSAGE_COLUMN_WIDTH);
+    let grid = |id: &'static str| {
+        egui::Grid::new(id)
+            .striped(true)
+            .num_columns(4)
+            .min_col_width(width)
+    };
+    grid("corrections_messages_heading").show(ui, |ui| {
+        ui.strong("Message");
+        ui.strong("Count");
+        ui.strong(format!("Rate /s ({} s)", RATE_WINDOW.as_secs()));
+        ui.strong("Since last");
+        ui.end_row();
+    });
+    let rows = corrections.received.counts.rows(at);
+    let height = ui.spacing().interact_size.y;
+    egui::ScrollArea::vertical()
+        .id_salt("message_table")
+        .max_height(MESSAGES_HEIGHT)
+        .auto_shrink([false, true])
+        .show_rows(ui, height, rows.len(), |ui, shown| {
+            grid("corrections_messages")
+                .start_row(shown.start)
+                .show(ui, |ui| {
+                    for row in &rows[shown] {
+                        value_label(ui, row.key.to_string(), grey);
+                        value_label(ui, row.count.to_string(), grey);
+                        value_label(ui, format!("{:.1}", row.rate), grey);
+                        value_label(ui, format!("{:.1} s", row.since_last.as_secs_f64()), grey);
+                        ui.end_row();
+                    }
+                });
         });
 }
 
