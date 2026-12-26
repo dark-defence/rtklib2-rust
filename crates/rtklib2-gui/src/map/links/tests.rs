@@ -1,6 +1,3 @@
-//! Each assert message starts with the id of its check; search the id in this file to
-//! find the check.
-
 use rtklib2_core::coord::{EnuVector, Geodetic, enu_to_ecef, geodetic_to_ecef};
 
 use super::*;
@@ -44,7 +41,11 @@ fn n_is_the_first_step_that_gives_few_moments_and_moves_the_reference() {
     ] {
         let points = track(seconds, step, speed, 0.0);
         let got = Links::default().every_s(layer(1, &points), 1, mpp);
-        assert_eq!(got, Some(wanted), "N6 {speed} {seconds} {step} {mpp}");
+        assert_eq!(
+            got,
+            Some(wanted),
+            "{speed} m/s, {seconds} s, step {step} s, {mpp} m"
+        );
     }
 }
 
@@ -61,12 +62,12 @@ fn a_line_longer_than_half_of_the_smaller_side_is_left_out() {
     let shapes_to = |other: &Points| {
         let mut links = Links::default();
         let ends = links.lines(layer(1, &reference), &[layer(2, other)], 10.0);
-        assert_eq!(ends.len(), 10, "N7");
+        assert_eq!(ends.len(), 10);
         let white = egui::Color32::WHITE;
         shapes(&projection, ends, white, white).len()
     };
-    assert_eq!(shapes_to(&near), 20, "N7 near");
-    assert_eq!(shapes_to(&far), 0, "N7 far");
+    assert_eq!(shapes_to(&near), 20, "near");
+    assert_eq!(shapes_to(&far), 0, "far");
 }
 
 #[test]
@@ -85,7 +86,10 @@ fn thirty_tracks_of_one_day_give_no_more_than_the_most_lines() {
         .every_s(layer(1, &tracks[0]), others.len(), 1.0)
         .expect("an N");
     let lines = links.lines(layer(1, &tracks[0]), &others, every_s).len();
-    assert!(lines <= 5_000 && lines > 2_500, "N8 {every_s} {lines}");
+    assert!(
+        lines <= 5_000 && lines > 2_500,
+        "every {every_s} s: {lines}"
+    );
 }
 
 // A slow track holds its mark: the same pair is one line. A moment at which a track has

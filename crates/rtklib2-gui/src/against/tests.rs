@@ -1,6 +1,3 @@
-//! Each assert message starts with the id of its check; search the id in this file to
-//! find the check.
-
 use rtklib2_core::coord::{EnuVector, Geodetic, enu_to_ecef, geodetic_to_ecef};
 
 use super::*;
@@ -76,10 +73,22 @@ fn a_track_that_grows_is_computed_again_after_a_wait() {
             ];
             let now = start + Duration::from_millis(100) * tick;
             let listed = settle(&mut against, &tracks, 0, now);
-            assert_eq!(number(&listed, 2), Some("1.00 m"), "N4 {took} {tick}");
+            assert_eq!(
+                number(&listed, 2),
+                Some("1.00 m"),
+                "taken {took} s, tick {tick}"
+            );
         }
-        assert!(against.runs <= most, "N4 {took}: {}", against.runs);
-        assert!(against.runs >= most.min(2), "N4 {took}: {}", against.runs);
+        assert!(
+            against.runs <= most,
+            "runs with {took} s taken: {}",
+            against.runs
+        );
+        assert!(
+            against.runs >= most.min(2),
+            "runs with {took} s taken: {}",
+            against.runs
+        );
     }
 }
 
@@ -100,16 +109,16 @@ fn a_change_of_the_reference_never_shows_a_number_of_the_old_one() {
     for _ in 0..3 {
         let listed = against.update(&tracks, Some(2), now, &ctx);
         let got = number(&listed, 1);
-        assert!(matches!(got, Some("computing" | "3.00 m")), "N5 {got:?}");
+        assert!(matches!(got, Some("computing" | "3.00 m")), "{got:?}");
         std::thread::sleep(Duration::from_millis(100));
     }
     let listed = settle(&mut against, &tracks, 2, now);
-    assert_eq!(number(&listed, 1), Some("3.00 m"), "N5");
-    assert_eq!(number(&listed, 2), Some("2.00 m"), "N5");
-    assert_eq!(number(&listed, 3), Some("reference"), "N5");
+    assert_eq!(number(&listed, 1), Some("3.00 m"));
+    assert_eq!(number(&listed, 2), Some("2.00 m"));
+    assert_eq!(number(&listed, 3), Some("reference"));
     assert_eq!(
-        listed.note, "Numbers: 95% of the horizontal distances to far, at the same moments.",
-        "N5"
+        listed.note,
+        "Numbers: 95% of the horizontal distances to far, at the same moments.",
     );
 }
 
@@ -125,7 +134,7 @@ fn a_new_track_of_an_origin_starts_without_a_number() {
     new.origin = TrackOrigin::File(2);
     let tracks = [of(1, "a", 0, &reference), new];
     let listed = against.update(&tracks, Some(0), now, &egui::Context::default());
-    assert_eq!(number(&listed, 2), Some("computing"), "N5 new track");
+    assert_eq!(number(&listed, 2), Some("computing"), "a new track");
 }
 
 // Points without a time, and with a time that goes back, are left out of the work.

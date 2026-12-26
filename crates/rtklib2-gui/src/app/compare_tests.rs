@@ -838,17 +838,17 @@ fn the_list_says_how_far_each_track_is_from_the_reference() {
     app.map.compare.on = true;
     let shapes = numbered(&mut app, HIGH);
     let words = left_words(&shapes);
-    assert!(words.lines().any(|line| line == "1.11 m"), "N1 {words}");
-    assert!(words.lines().any(|line| line == "reference"), "N1 {words}");
+    assert!(words.lines().any(|line| line == "1.11 m"), "{words}");
+    assert!(words.lines().any(|line| line == "reference"), "{words}");
     assert!(
         words.replace('\n', " ").contains(
             "Numbers: 95% of the horizontal distances to rtk_multi_ar_cont.pos, at the same"
         ),
-        "N1 {words}"
+        "{words}"
     );
     let values = app.against.horizontal_95();
-    assert_eq!(values.len(), 1, "N1 {values:?}");
-    assert!((values[0] - 1.109908).abs() < 1e-6, "N1 {values:?}");
+    assert_eq!(values.len(), 1, "{values:?}");
+    assert!((values[0] - 1.109908).abs() < 1e-6, "{values:?}");
     let tip = tip_of(&mut app, "1.11 m");
     for wanted in [
         "120 moments",
@@ -857,7 +857,7 @@ fn the_list_says_how_far_each_track_is_from_the_reference() {
         "Longest time between the two epochs of a moment:",
         "also while the time stands at a moment",
     ] {
-        assert!(tip.contains(wanted), "N1 {wanted}: {tip}");
+        assert!(tip.contains(wanted), "{wanted}: {tip}");
     }
 }
 
@@ -870,7 +870,7 @@ fn a_track_with_no_moment_of_the_reference_says_so_in_the_list() {
     let words = left_words(&shapes);
     assert!(
         words.lines().any(|line| line == "no common moment"),
-        "N2 {words}"
+        "{words}"
     );
 }
 
@@ -882,12 +882,12 @@ fn the_list_without_the_comparison_is_as_it_was() {
     let before = left_words(&shown(&mut app, HIGH).1);
     app.map.compare.on = true;
     let on = left_words(&numbered(&mut app, HIGH));
-    assert_ne!(on, before, "N3");
-    assert!(!on.contains("95% of the points are"), "N3 {on}");
+    assert_ne!(on, before);
+    assert!(!on.contains("95% of the points are"), "{on}");
     app.map.compare.on = false;
     let after = left_words(&shown(&mut app, HIGH).1);
-    assert_eq!(after, before, "N3");
-    assert!(!after.contains("Numbers:"), "N3 {after}");
+    assert_eq!(after, before);
+    assert!(!after.contains("Numbers:"), "{after}");
 }
 
 // The widest numbers and words end inside the list, over no other text of their row.
@@ -911,13 +911,13 @@ fn the_numbers_fit_the_list_of_a_small_window() {
         let (_, number) = texts
             .iter()
             .find(|one| one.0 == wanted)
-            .unwrap_or_else(|| panic!("N3 {wanted}: {}", left_words(&shapes)));
-        assert!(number.right() < 240.0, "N3 {wanted} {number:?}");
+            .unwrap_or_else(|| panic!("{wanted}: {}", left_words(&shapes)));
+        assert!(number.right() < 240.0, "{wanted} {number:?}");
         let met: Vec<_> = texts
             .iter()
             .filter(|one| one.0 != wanted && one.1.shrink(1.0).intersects(*number))
             .collect();
-        assert!(met.is_empty(), "N3 {wanted}: {met:?}");
+        assert!(met.is_empty(), "{wanted}: {met:?}");
     }
 }
 
