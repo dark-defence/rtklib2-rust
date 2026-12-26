@@ -114,6 +114,37 @@ pub fn mode_letter(quality: &str) -> &'static str {
     }
 }
 
+/// Metres per second of one knot.
+pub const KNOT: f64 = 0.514_444_444;
+
+/// Speed over ground (knots) of a velocity: its horizontal part, as
+/// `rtklib2_formats::nmea::RmcWriter` takes it (known difference KD-NM5).
+pub fn horizontal_knots(north: f64, east: f64) -> f64 {
+    (north * north + east * east).sqrt() / KNOT
+}
+
+/// Columns of a solution line in degrees, counted after the two time fields: the standard
+/// deviations north and east, the signed root of their covariance, and the velocity north,
+/// east, up.
+pub const SDN: usize = 5;
+pub const SDE: usize = 6;
+pub const SDNE: usize = 8;
+pub const VELOCITY: usize = 13;
+
+/// The numbers of the solution lines of a stored `.pos` file, without the two time fields.
+pub fn pos_columns(name: &str) -> Vec<Vec<f64>> {
+    read_reference_text(name)
+        .lines()
+        .filter(|line| !line.starts_with('%'))
+        .map(|line| {
+            line.split_whitespace()
+                .skip(2)
+                .map(|field| number(name, field))
+                .collect()
+        })
+        .collect()
+}
+
 /// `line` with the fields at the given places replaced, and its check sum made again. A test
 /// puts a value that is not the one of the C program into the C line with it.
 pub fn with_fields(line: &str, changes: &[(usize, String)]) -> String {

@@ -1,8 +1,12 @@
 //! Comparison of the RMC, GGA and GST sentences of `rtklib2-formats` with the output of the
 //! C program `rnx2rtkp -n` built from the reference commit.
 //!
-//! The mode letter of RMC is not the one of the C program for a float solution (known
-//! difference KD-NM4): the test takes it from the GGA quality of the same epoch.
+//! Two fields of RMC are not the ones of the C program. The mode letter of a float
+//! solution (known difference KD-NM4) comes from the GGA quality of the same epoch. The
+//! speed is the horizontal part of the velocity (KD-NM5); it comes from the velocity that
+//! the C program prints in `spp_move_vel.txt` (the run of `spp_move.nmea`) and in
+//! `spp_vel_str1.pos` (equal to the velocity of the run of `rtk_multi_ar_inst`). The test
+//! first proves that the C speed is the length of that velocity in every line.
 //!
 //! Source of the expected values: the stored files `spp_gps_0759.nmea`, `spp_move.nmea`
 //! (single point, GPS; GPS, Galileo and BeiDou on a moving receiver), `rtk_gps_ar_inst.nmea`,
@@ -32,7 +36,10 @@ use common::{
     STORED_OUTPUT_HOST, spp_gps_0759_epochs, spp_gps_0759_nav, testdata, written_solutions,
 };
 use float_doppler::cast_dopplers;
-use nmea_text::{assert_sentence, c_lines, fields, mode_letter, with_fields};
+use nmea_text::{
+    KNOT, VELOCITY, assert_sentence, c_lines, fields, horizontal_knots, mode_letter, pos_columns,
+    with_fields,
+};
 use rtk_harness::{pair_options, read_rtk_run, run_engine};
 use rtklib2_core::obs::ObsEpoch;
 use rtklib2_core::sat::System;
@@ -116,20 +123,50 @@ fn stored(run: &str, epochs: usize) -> [Vec<String>; 3] {
     lines
 }
 
+/// The horizontal speed (knots) of each epoch of `run`, or `None` for a run in which
+/// every speed of the C program is 0.00. Proves that the C speed text is the length of the
+/// velocity of the same line of the other stored file.
+fn horizontal_speeds(run: &str, c_rmc: &[String]) -> Option<Vec<f64>> {
+    let file = match run {
+        "spp_move" => "spp_move_vel.txt",
+        "rtk_multi_ar_inst" => "spp_vel_str1.pos",
+        _ => {
+            for line in c_rmc {
+                assert_eq!(fields(run, line)[7], "0.00", "{run}: speed of C");
+            }
+            return None;
+        }
+    };
+    let lines = pos_columns(file);
+    assert_eq!(lines.len(), c_rmc.len(), "{run}: velocity lines");
+    let speeds = lines.iter().zip(c_rmc).map(|(values, line)| {
+        let [north, east, up] = [0, 1, 2].map(|axis| values[VELOCITY + axis]);
+        let length = (north * north + east * east + up * up).sqrt() / KNOT;
+        assert_eq!(format!("{length:.2}"), fields(run, line)[7], "{run}");
+        horizontal_knots(north, east)
+    });
+    Some(speeds.collect())
+}
+
 /// The stored lines of `run` with the fields that differ from the C program by a known
-/// difference put in: the mode letter of RMC.
-fn expected(run: &str, epochs: usize) -> [Vec<String>; 3] {
+/// difference put in: mode letter and speed of RMC, the speed with `decimals` decimals.
+fn expected(run: &str, epochs: usize, decimals: usize) -> [Vec<String>; 3] {
     let mut lines = stored(run, epochs);
+    let speeds = horizontal_speeds(run, &lines[0]);
     for index in 0..epochs {
         let letter = mode_letter(fields(run, &lines[1][index])[6]);
-        lines[0][index] = with_fields(&lines[0][index], &[(12, letter.to_string())]);
+        let mut changes = vec![(12, letter.to_string())];
+        if let Some(speeds) = &speeds {
+            changes.push((7, format!("{:.decimals$}", speeds[index])));
+        }
+        lines[0][index] = with_fields(&lines[0][index], &changes);
     }
     lines
 }
 
 /// Checks each sentence of `run` against the C line, with the rules of `nmea_text`.
 fn check_run(run: &str, epochs: usize) -> ([Vec<String>; 3], [Vec<String>; 3]) {
-    let c = expected(run, epochs);
+    let c = expected(run, epochs, 6);
     let ours = sentences(&solutions_of(run, false));
     for ((id, our), c_of_id) in IDS.iter().zip(&ours).zip(&c) {
         assert_eq!(our.len(), epochs, "{run}: {id} lines");
@@ -147,7 +184,35 @@ fn c_like(run: &str, epochs: usize) -> ([Vec<String>; 3], [Vec<String>; 3]) {
         .iter()
         .map(single_precision)
         .collect();
-    (sentences(&cast), expected(run, epochs))
+    (sentences(&cast), expected(run, epochs, 2))
+}
+
+/// The speed of the C program, the length of the whole velocity, does not pass the rule of
+/// the horizontal speed: the lines that differ as text and by more than one print step.
+#[test]
+fn the_speed_of_the_c_program_is_not_the_horizontal_speed() {
+    for (run, epochs, by_text, by_bound) in [
+        ("spp_move", 300, 72, 44),
+        ("rtk_multi_ar_inst", 120, 76, 59),
+    ] {
+        let c = stored(run, epochs);
+        let speeds = horizontal_speeds(run, &c[0]).expect("a velocity file");
+        let c_speed = |line: &String| fields(run, line)[7].to_string();
+        let texts = c[0]
+            .iter()
+            .zip(&speeds)
+            .filter(|(line, speed)| c_speed(line) != format!("{speed:.2}"))
+            .count();
+        let bounds = c[0]
+            .iter()
+            .zip(&speeds)
+            .filter(|(line, speed)| {
+                let value: f64 = c_speed(line).parse().expect("speed");
+                (value - **speed).abs() > 0.01
+            })
+            .count();
+        assert_eq!((texts, bounds), (by_text, by_bound), "{run}");
+    }
 }
 
 /// The single point runs of the stored files.
@@ -233,6 +298,7 @@ fn course_is_held_as_in_the_c_program() {
     assert_eq!((solutions.len(), c.len(), gga_lines.len()), (20, 20, 20));
     let mut writer = RmcWriter::new();
     let (mut courses, mut letters) = (Vec::new(), Vec::new());
+    let (mut speeds, mut c_speed_fails) = (Vec::new(), Vec::new());
     for (index, (solution, c_line)) in solutions.iter().zip(&c).enumerate() {
         let context = format!("nmea_hold: epoch {index}");
         let line = writer.sentence(solution);
@@ -243,19 +309,45 @@ fn course_is_held_as_in_the_c_program() {
         // The GGA quality of the same epoch gives the letter (known difference KD-NM4).
         let quality = fields(&context, &gga_lines[index])[6];
         assert_eq!(ours[12], mode_letter(quality), "{context}: mode");
-        for field in [7, 8] {
-            let value = |text: &str| text.parse::<f64>().expect("a number");
-            let difference = (value(ours[field]) - value(c[field])).abs();
-            assert!(
-                difference <= 0.01 + 1e-9,
-                "{context}: field {field}: {} against {}",
-                ours[field],
-                c[field]
-            );
+        let value = |text: &str| text.parse::<f64>().expect("a number");
+        let difference = (value(ours[8]) - value(c[8])).abs();
+        assert!(
+            difference <= 0.01 + 1e-9,
+            "{context}: course {} against {}",
+            ours[8],
+            c[8]
+        );
+        // The horizontal part of the XYZ velocity: the length without the part along the
+        // up direction at the latitude and longitude of the C sentence.
+        let angle = |field: &str, digits: usize| {
+            let degrees = value(&field[..digits]) + value(&field[digits..]) / 60.0;
+            degrees.to_radians()
+        };
+        let (latitude, longitude) = (angle(c[3], 2), angle(c[5], 3));
+        let up = [
+            latitude.cos() * longitude.cos(),
+            latitude.cos() * longitude.sin(),
+            latitude.sin(),
+        ];
+        let velocity = solution.velocity.expect("a velocity").ecef;
+        let along: f64 = velocity.iter().zip(up).map(|(v, u)| v * u).sum();
+        let square: f64 = velocity.iter().map(|v| v * v).sum();
+        let horizontal = (square - along * along).max(0.0).sqrt() / KNOT;
+        assert!(
+            (value(ours[7]) - horizontal).abs() <= 0.01,
+            "{context}: speed {} against {horizontal}",
+            ours[7]
+        );
+        if (value(c[7]) - horizontal).abs() > 0.01 {
+            c_speed_fails.push(index + 1);
         }
+        speeds.push(ours[7].to_string());
         courses.push(c[8].to_string());
         letters.push((ours[12].to_string(), c[12].to_string()));
     }
+    assert_eq!(c_speed_fails, [7, 8]);
+    assert_eq!(speeds[6..8], ["9.02", "10.46"]);
+    assert_eq!(courses[6], "100.11");
     assert_eq!(courses[0], "0.00");
     assert_eq!(courses.iter().filter(|c| *c == "137.77").count(), 13);
     let count = |letter: &str| letters.iter().filter(|(ours, _)| ours == letter).count();

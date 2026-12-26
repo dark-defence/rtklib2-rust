@@ -22,6 +22,10 @@ const COURSE_SPEED: f64 = 1.0;
 /// Below 1 m/s the velocity gives no usable direction, so the sentence repeats the course
 /// of the last faster solution (0 at the start). Each writer holds its own course, so two
 /// outputs do not mix (known difference KD-NM1 of [`crate::nmea`]).
+///
+/// Known difference KD-NM5, speed over ground. RTKLIB-EX takes the length of the whole
+/// velocity, vertical part included, for the speed and for the limit of 1 m/s below which
+/// the course is held. Here both use the horizontal part.
 #[derive(Clone, Debug, Default)]
 pub struct RmcWriter {
     course: f64,
@@ -50,7 +54,7 @@ impl RmcWriter {
     /// letter; longitude `dddmm.mmmmmmm` and its letter; speed (knots); course (deg); date
     /// `ddmmyy`; magnetic variation 0.0 and `E`; mode letter (`A` single, `D`
     /// differential and SBAS, `F` float RTK, `R` fixed RTK, `P` precise point); `V`. The speed
-    /// is the length of the whole velocity, as RTKLIB-EX takes it. A solution without
+    /// is the horizontal part of the velocity (known difference KD-NM5). A solution without
     /// velocity counts as speed 0. The second is carried from 0.995 before the date is
     /// made. A course that would print as 360.00 prints as 0.00 (known difference KD-NM2
     /// of [`crate::nmea`]).
@@ -122,15 +126,10 @@ pub fn rmc_empty() -> String {
     finish(&format!("{TALKER}RMC,,,,,,,,,,,,,"))
 }
 
-/// Speed of the sentence (m/s): the length of the whole velocity, summed up, north, east
-/// as RTKLIB-EX does.
+/// Speed of the sentence (m/s): the horizontal part of the velocity.
 fn ground_speed(velocity: &EnuVector) -> f64 {
-    velocity
-        .into_array()
-        .into_iter()
-        .rev()
-        .fold(0.0, |sum, v| sum + v * v)
-        .sqrt()
+    let [east, north, _] = velocity.into_array();
+    (north * north + east * east).sqrt()
 }
 
 /// Mode letter of the sentence for a solution status.
@@ -175,8 +174,8 @@ mod tests {
         }
     }
 
-    /// The speed is the length of the whole velocity: 3, 4 and 12 m/s give 13 m/s,
-    /// 25.27 knots. A course is held below 1 m/s; a new writer holds 0; a writer keeps the
+    /// The speed is the horizontal part: 3, 4 and 12 m/s (east, north, up) give 5 m/s,
+    /// 9.72 knots. A course is held below 1 m/s; a new writer holds 0; a writer keeps the
     /// course of its start.
     #[test]
     fn course_is_held_below_one_metre_a_second() {
@@ -184,18 +183,19 @@ mod tests {
         let mut moving = solution();
         moving.set_velocity(3.0, 4.0, 12.0);
         let text = writer.sentence(&moving.0);
-        assert_eq!(&fields(&text)[7..9], ["25.27", "36.87"]);
+        assert_eq!(&fields(&text)[7..9], ["9.72", "36.87"]);
+        // A fast climb with a horizontal speed of 0.5 m/s keeps the course.
         let mut slow = solution();
-        slow.set_velocity(-0.6, 0.7, 0.0);
+        slow.set_velocity(0.3, 0.4, 5.0);
         let text = writer.sentence(&slow.0);
-        assert_eq!(fields(&text)[8], "36.87");
+        assert_eq!(&fields(&text)[7..9], ["0.97", "36.87"]);
         assert_eq!(fields(&RmcWriter::new().sentence(&slow.0))[8], "0.00");
         let copy = RmcWriter::with_course(writer.course()).sentence(&slow.0);
         assert_eq!(fields(&copy)[8], "36.87");
-        // A speed of exactly 1 m/s gives a new course.
+        // A horizontal speed of exactly 1 m/s gives a new course.
         let mut edge = solution();
-        edge.set_velocity(1.0, 0.0, 0.0);
-        assert_eq!(fields(&writer.sentence(&edge.0))[8], "90.00");
+        edge.set_velocity(1.0, 0.0, 5.0);
+        assert_eq!(&fields(&writer.sentence(&edge.0))[7..9], ["1.94", "90.00"]);
     }
 
     /// A solution without velocity has speed 0 and keeps the course.
