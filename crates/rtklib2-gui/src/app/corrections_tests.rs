@@ -260,20 +260,59 @@ mod draw {
         }
     }
 
+    // The user stands in its own field and in no other drawn text; the password is
+    // never drawn. The note of the view has the words "user name".
     #[test]
-    fn the_user_and_the_password_are_masked_and_in_no_status_text() {
+    fn the_user_is_drawn_only_in_its_field_and_the_password_never() {
         let mut app = filled();
         app.ctx.enable_accesskit();
-        let drawn = view(&mut app);
-        assert!(drawn.has("caster.example"));
-        assert!(!drawn.has("pw"), "{}", drawn.text);
-        // The note names a "user name"; no text is the user itself.
-        assert!(
-            drawn.text.lines().all(|line| line != "user"),
-            "{}",
-            drawn.text
-        );
-        assert!(!app.entry().model.status.contains("pw"));
+        let check = |app: &mut App| {
+            let drawn = view(app);
+            assert!(drawn.has("caster.example"));
+            assert!(!drawn.text.contains("pw"), "{}", drawn.text);
+            let with_user: Vec<&str> = drawn
+                .text
+                .lines()
+                .filter(|line| line.contains("user") && !line.contains("user name"))
+                .collect();
+            assert_eq!(with_user, ["user"], "{}", drawn.text);
+            let status = &app.entry().model.status;
+            assert!(
+                !status.contains("user") && !status.contains("pw"),
+                "{status}"
+            );
+        };
+        check(&mut app);
+        let (handle, _feed, _) = fed();
+        app.entry_mut().corrections.open(handle);
+        check(&mut app);
+        let ended = CasterEvent::Ended {
+            reason: "made-up reason".to_owned(),
+            at: app.now(),
+        };
+        app.entry_mut().corrections.take(ended);
+        check(&mut app);
+    }
+
+    #[test]
+    fn a_click_on_a_row_changes_only_the_selected_receiver() {
+        let mut app = with_table(vec![hidden_entry("ONE", "1")]);
+        app.ctx.enable_accesskit();
+        app.view = View::Corrections;
+        let a = app.entry().id();
+        let b = app.receivers.add_selected();
+        app.receivers.select(a);
+        view(&mut app);
+        let at = spoken(&mut app, r"ONE\u{202e}");
+        click(&mut app, at);
+        assert_eq!(app.entry().corrections.form.mountpoint, "ONE\u{202e}");
+        assert!(app.entry().corrections.gga());
+        app.receivers.select(b);
+        let other = &app.entry().corrections;
+        assert!(other.form.mountpoint.is_empty() && !other.gga());
+        assert!(!view(&mut app).has("ONE"));
+        app.receivers.select(a);
+        assert_eq!(app.entry().corrections.form.mountpoint, "ONE\u{202e}");
     }
 
     #[test]

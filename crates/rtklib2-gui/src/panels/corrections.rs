@@ -219,8 +219,7 @@ fn form(ui: &mut egui::Ui, corrections: &mut Corrections) -> Option<Ask> {
             .show(ui, |ui| {
                 field(ui, "Caster", &mut form.caster, false);
                 field(ui, "Port", &mut form.port, false);
-                // Masked too: a user name can be an e-mail address.
-                field(ui, "User", &mut form.user, true);
+                field(ui, "User", &mut form.user, false);
                 field(ui, "Password", &mut form.password.0, true);
                 // A mountpoint of a list is shown with its escapes; it stays as it is
                 // until the user types.

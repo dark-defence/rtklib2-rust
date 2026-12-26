@@ -496,9 +496,9 @@ shows what comes in, and it can send it to the receiver. A recording has no rece
 correct.
 
 Fill **Caster** (the name or address of the server), **Port** (2101 at the start),
-**User** and **Password** (both are shown masked). **Get the list** reads the mountpoints of the caster. The list
-shows the mountpoint, format, systems and country of each, its **Distance** from the
-receiver, and whether it **Wants position**. With a position of the receiver the nearest
+**User** and **Password** (the password is shown masked). **Get the list** reads the
+mountpoints of the caster. The list shows the mountpoint, format, systems and country of
+each, its **Distance** from the receiver, and whether it **Wants position**. With a position of the receiver the nearest
 stand first and those without a place last; without one the order is that of the caster.
 Point at a row for its further texts. A click on a row takes its **Mountpoint** and sets
 the box for the position as the row says; you can change both. You can also type the
