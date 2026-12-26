@@ -1450,7 +1450,8 @@ fn nmea_request_has_c_fields_through_start_streams() {
     let server =
         StreamServer::start_streams(config, boxed(input), vec![boxed(output)], vec![None, None])
             .unwrap();
-    // No panic at the time limit: the comparison with the C line reports a lost sentence.
+    // No panic at the time limit: the comparison with the C line reports a lost
+    // sentence.
     let waiting = Instant::now();
     while probe.written_len() < expected.len() && waiting.elapsed() < TIMEOUT {
         std::thread::sleep(Duration::from_millis(1));

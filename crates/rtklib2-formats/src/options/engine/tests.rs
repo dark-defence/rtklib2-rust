@@ -265,10 +265,10 @@ fn values_of_the_writer_are_not_listed() {
     }
 }
 
-/// A geoid model that is not built in is listed where the solution file has geoid heights:
-/// latitude and longitude with geodetic heights, or NMEA sentences. With ellipsoidal
-/// heights, XYZ or east, north, up the model has no effect, and the built-in one is never
-/// listed, also not with a model file.
+/// A geoid model that is not built in is listed where the solution file has geoid
+/// heights: latitude and longitude with geodetic heights, or NMEA sentences. With
+/// ellipsoidal heights, XYZ or east, north, up the model has no effect, and the built-in
+/// one is never listed, also not with a model file.
 #[test]
 fn a_geoid_model_that_is_not_built_in_is_listed_for_geoid_heights() {
     let geodetic = ("out-height", "geodetic");

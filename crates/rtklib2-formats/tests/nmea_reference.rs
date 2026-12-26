@@ -89,9 +89,9 @@ fn c_gga_lines() -> Vec<String> {
         .collect()
 }
 
-/// The GGA fix of a solution as a caller builds it: UTC from `Time::gps_to_utc`, the geodetic
-/// position of `ecef_to_geodetic`, no own geoid separation. The fix comes from `new` and the age
-/// is set by assignment.
+/// The GGA fix of a solution as a caller builds it: UTC from `Time::gps_to_utc`, the
+/// geodetic position of `ecef_to_geodetic`, no own geoid separation. The fix comes from
+/// `new` and the age is set by assignment.
 fn fix_of(solution: &Solution) -> GgaFix {
     let utc = solution.time.gps_to_utc().to_calendar();
     let geodetic = ecef_to_geodetic(&solution.position);

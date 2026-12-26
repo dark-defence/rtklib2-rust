@@ -449,9 +449,10 @@ fn a_limit_of_the_deviation_leaves_out_the_lines_of_rtklib() {
 }
 
 /// The solutions of the run in degrees, written with heights above the geoid, give the
-/// file of the run with `out-height=geodetic`: header, `ref pos` line and every field of a
-/// line are equal but the height, which differs by at most one last digit. The height that
-/// is read from the file of the run in degrees has 4 decimals, hence the step.
+/// file of the run with `out-height=geodetic`: header, `ref pos` line and every field
+/// of a line are equal but the height, which differs by at most one last digit. The
+/// height that is read from the file of the run in degrees has 4 decimals, hence the
+/// step.
 #[test]
 fn heights_above_the_geoid_are_those_of_c() {
     let file = |name: &str| fs::read_to_string(testdata("reference").join(name)).unwrap();
