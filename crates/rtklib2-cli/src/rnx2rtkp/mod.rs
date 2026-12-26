@@ -37,8 +37,10 @@
 //!   `stopped: <n> of <m> epochs` and the exit code is 1. A combined run that is
 //!   stopped has no solution line; it solves each epoch twice, so `<m>` is twice
 //!   the count of rover epochs there. RTKLIB-EX has no handler: the program ends
-//!   at once and its file can end inside a line. Before the inputs are read, a
-//!   signal ends the program as in RTKLIB-EX. `SIGHUP` keeps its action.
+//!   at once and its file can end inside a line. Until the inputs of one run are
+//!   read, a signal ends the program as in RTKLIB-EX. While a later run reads its
+//!   inputs, the call ends after the reading, and the files of that run are not
+//!   made or changed. `SIGHUP` keeps its action.
 //! - KD-RX6: all input files are used. RTKLIB-EX drops the files after the 16th
 //!   with no message.
 //! - KD-RX7: an antenna type of `ant1-anttype` or `ant2-anttype` with no entry in

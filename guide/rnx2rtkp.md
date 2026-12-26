@@ -48,10 +48,11 @@ integer ambiguities with `fix-and-hold`, GLONASS on.
   Hatanaka). Unpack a file first.
 - All files are used, in any number.
 - A name may hold `*` and key words, see [Names](#names).
-- A missing or unreadable file is an error (for names over a time span see [Names](#names)), and so are no rover epoch in the time span,
-  no base epoch there in a relative run, and navigation files with no record. No output
-  is made then. Navigation files are read whole: records of another time are no error,
-  and the epochs they do not fit have no solution.
+- A missing or unreadable file is an error (for names over a time span see
+  [Names](#names)), and so are no rover epoch in the time span, no base epoch there in a
+  relative run, and navigation files with no record. No output is made then. Navigation
+  files are read whole: records of another time are no error, and the epochs they do not
+  fit have no solution.
 - Both receivers are in memory for the whole run. One receiver of a station with all
   systems takes about 60 MB for a day at 30 s and about 1.8 GB for a day at 1 Hz (from
   the layout of the data types, not measured).
@@ -99,8 +100,9 @@ a whole is an error.
   matches no file is an error. A `*` in a folder name is not expanded.
 - Input names and `-o` may hold `%r` (rover), `%b` (base station) and key words of time:
   `%Y` year, `%y` two digits of it, `%m` month, `%d` day, `%h` hour, `%M` minute, `%S`
-  second, `%n` day of the year, `%W` GPS week, `%D` day of the GPS week (0 to 6, 0 is Sunday), `%H` hour as a letter
-  from `a`, `%t` quarter of an hour, `%ha`, `%hb` and `%hc` hour in steps of 3, 6 and 12.
+  second, `%n` day of the year, `%W` GPS week, `%D` day of the GPS week (0 to 6, 0 is
+  Sunday), `%H` hour as a letter from `a`, `%t` quarter of an hour, `%ha`, `%hb` and
+  `%hc` hour in steps of 3, 6 and 12.
 - Key words of time need `-ts`. With `-ts` and `-te` an input name gives the files of the
   whole span (a name with `brdc` two more hours); `-o` takes the time of the start. A file
   of such a span that is not there is left out and named; when none is there, the run ends
@@ -213,7 +215,7 @@ epochs before the stop are written, the last line is `stopped: <n> of <m> epochs
 exit code is 1. A combined run that is stopped has no solution line, only the header; it
 solves each epoch twice, so `<m>` is twice the count of rover epochs. The status file holds
 the epochs that were solved before the stop, also in a combined run, whose solution file
-has only the header then. Before the inputs of the first run are read, the signal ends the
+has only the header then. Until the inputs of one run are read, the signal ends the
 program and nothing is written. While a later run reads its inputs, the call ends after the
 reading, and the files of that run are not made or changed.
 
