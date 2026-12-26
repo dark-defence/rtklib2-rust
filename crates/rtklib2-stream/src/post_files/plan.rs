@@ -121,7 +121,9 @@ impl PlannedRun {
     }
 }
 
-/// A session that gave no solution because it has no data.
+/// A session that gave no solution because it has no data. Its time marks have lines
+/// without a position in the events file, when the rover file is there and another session
+/// of the file ran.
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq)]
 pub struct SkippedRun {
@@ -566,8 +568,9 @@ fn by_output(runs: &[PlannedRun], status: bool) -> Result<Vec<Vec<&PlannedRun>>,
 ///
 /// Sessions with one output name write one `.pos` file: the header of the first session,
 /// then the solutions of all in order, and in the same way one status file and one events
-/// file. A mark just before the start of a session, which the session before has, is left
-/// out there.
+/// file. A mark that two sessions of one events file share has one line there, with a
+/// position when one of them has it. The marks of a session with no data have lines without
+/// a position when its rover file can be read. Sessions with a file each are not compared.
 ///
 /// Before any output is made, all inputs of all runs are listed, so no output can be one
 /// of them, and the output names of different stations are compared. Two names that are one

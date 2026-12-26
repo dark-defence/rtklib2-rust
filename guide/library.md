@@ -181,6 +181,12 @@ each `.pos` file. An output name without time keywords gets all sessions in one 
 `PostReport::missing_files` names the files of a span that are not there, and
 `PostReport::skipped` the sessions that had no data.
 
+Two sessions share the time from 0.025 s before the start of the later one to the end of the
+earlier one. An epoch there is solved in both, so one file has two lines for it, as with
+RTKLIB-EX. With epochs on the full second this happens for example with sessions of
+10 minutes or 24 hours, not with sessions of 1 hour. A time mark there has one line in the
+events file: a position when one of the two sessions has one.
+
 ## Solution status files
 
 `rtklib2::status::StatusWriter` writes the status file (`.stat`) of RTKLIB: the states of

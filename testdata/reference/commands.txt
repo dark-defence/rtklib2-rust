@@ -11956,7 +11956,9 @@ Option file and input files are those of the run span of section 42.
 Exit code 0; a second run gives equal bytes. The empty file of time marks is not stored.
 
 With post_span.pos this file gives the lines of two sessions of 600 s from 00:10:00: the first
-session has the first 4 lines of post_span.pos, the second the 4 lines of this file.
+session has the first 4 lines of post_span.pos, the second the 4 lines of this file. The
+epochs of the observation file are 1 ms after the full second; one at 00:20:00.000 would be
+in both sessions.
 
 Size and SHA-256:
 c0425d19e1db2161fed294b58d45b1c9793c3a53b379b57318d76ccbc9f398e2    1112 post_span_next.pos
@@ -12127,3 +12129,20 @@ a13de9a87a822aab1eafd5e4baa6aab1e7501e1f9d7373898cb415d428a610f9     754 post_on
 ab9949761de44d3904e73eeea6187746b31ae9712f6fcbee1e2ffa37538fea54     754 post_one_late_comb.pos
 
 Tests: crates/rtklib2-formats/tests/post_reference_data.rs and post_run_reference.rs.
+
+63. Run of rnx2rtkp with a time mark between two sessions
+
+The working folder is the repository root. <bin> and <out> are as in section 4. Date of the run:
+2026-12-26. Platform: as section 3. The program is the one of section 14.
+
+<in>/marked.obs is testdata/reference/ubx_20080526_tm2_304.obs with one made line before the
+epoch line of 05:59:40.999: "> 2008 05 26 05 59 40.0000000  5  0".
+
+  <bin>/rnx2rtkp -p 0 -o <out>/m1.pos -ts 2008/05/26 05:59:40 -te 2008/05/26 05:59:49 \
+    <in>/marked.obs testdata/reference/ubx_20080526_304.nav
+
+Exit code 0; a second run gives equal bytes. The line of the mark in <out>/m1_events.pos:
+
+1481 107980.000   35.872925666  138.389813445   993.2264   5   8   3.5549   3.4110   9.2570   1.7451   1.8077   3.0485   0.00    0.0
+
+Tests: crates/rtklib2-stream/tests/post_files.rs.

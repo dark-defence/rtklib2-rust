@@ -38,6 +38,12 @@
 //! gives over a span, one that is not there is left out and named in
 //! [`PostReport::missing_files`]; when none is there, the run gives an error.
 //!
+//! Two sessions share the time from 0.025 s before the start of the later one to the end of
+//! the earlier one. An epoch there is solved in both, so one file has two lines for it, as
+//! with RTKLIB-EX. With epochs on the full second this happens for example with sessions of
+//! 10 minutes or 24 hours, not with sessions of 1 hour. A time mark there has one line in
+//! the events file: a position when one of the two sessions has one.
+//!
 //! # Events file
 //!
 //! The events file holds the position at each time mark (epoch flag 5) of the rover files
@@ -102,7 +108,7 @@
 //!   an output name with no `%r` or two base stations and no `%b`, are an error before any
 //!   file is read. RTKLIB-EX writes the second result over the first, with no message.
 //! - KD-PP13: sessions that write one `.pos` file write one events file with the marks of
-//!   all of them, each mark once. RTKLIB-EX starts the events file new in each session, so
+//!   all of them, one line for each mark. RTKLIB-EX starts the events file new in each session, so
 //!   the marks of earlier ones are lost, and a second rover without marks of its own gets
 //!   a line of the first. Sessions whose output name has time keywords and still is one
 //!   name (a name of the year only) are all in one file here; RTKLIB-EX keeps the last
@@ -247,7 +253,7 @@ impl Default for PostOutput {
 pub struct PostReport {
     /// Names of the files that were written; empty for a writer.
     pub files: Vec<String>,
-    /// Time marks that the run gave a result for, with or without a position: the lines of
+    /// Time marks that the runs gave a result for, with or without a position: the lines of
     /// the events file. A writer gets no events file and has the count too.
     pub marks: usize,
     /// Name of a file at the place of the events file that the run did not write, as the

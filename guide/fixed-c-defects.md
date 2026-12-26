@@ -583,12 +583,14 @@ Programs (8).
   has no data, the later ones are written with no header, also behind the text of an
   earlier run. With several rovers or base stations, a file for each and a status file,
   the status lines of all later sessions go into the status file of the last station.
-- rtklib2 does: One events file has the marks of all sessions of its `.pos` file, each mark
-  once, and one `.pos` file has all sessions that have its name. The header is that of the
-  first session that ran, and each station has its own status file.
-- Effect: No mark and no session is lost. The part about the events file was seen in a run
-  of the C program for the second rover and read in the source for the sessions, as are the
-  parts about the header and the status file; marks of the tests are made up.
+- rtklib2 does: One events file has the marks of all sessions of its `.pos` file, one line
+  for each mark, and one `.pos` file has all sessions that have its name. A mark of a
+  session with no data has a line without a position. The header is that of the first
+  session that ran, and each station has its own status file.
+- Effect: No session that ran is lost, and no mark of a rover file that is there, when a
+  session of the file ran. The part about the events file was seen in a run of the C
+  program for the second rover and read in the source for the sessions, as are the parts
+  about the header and the status file; marks of the tests are made up.
 
 ## Solution and text formats
 
