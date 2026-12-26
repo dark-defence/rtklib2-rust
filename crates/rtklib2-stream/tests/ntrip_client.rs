@@ -17,13 +17,13 @@ use std::time::{Duration, Instant};
 
 use rtklib2_formats::ntrip::{Refusal, client_request};
 use rtklib2_stream::Error;
-use rtklib2_stream::ntrip::{NtripClient, NtripSettings, source_table};
+use rtklib2_stream::ntrip::{NtripClient, NtripSettings, SourceTableEntry, source_table};
 use rtklib2_stream::path::{Direction, StreamPath, parse_stream};
 
 #[allow(dead_code, reason = "this file uses only the tolerant accept")]
 mod loopback;
 
-use loopback::{TIMEOUT, try_accept_before};
+use loopback::{TIMEOUT, repeat_connect, try_accept_before};
 
 /// Timeout of a call that must end early. A stalled runner may not even connect
 /// in it.
@@ -87,7 +87,7 @@ impl Caster {
     fn finish_after_timeout(self) -> Option<Vec<u8>> {
         // Made and closed at once. After the thread has ended it waits in the
         // queue of `_bound`: the port stays bound, so no other test can have it.
-        let _ = TcpStream::connect(("127.0.0.1", self.port));
+        let _ = tcp_connect(self.port);
         let _ = self.release.send(());
         self.thread.join().unwrap()
     }
@@ -110,6 +110,21 @@ fn settings(port: u16, mountpoint: &str) -> NtripSettings {
     let mut settings = NtripSettings::new("127.0.0.1", mountpoint);
     settings.port = port;
     settings
+}
+
+/// `NtripClient::connect`, repeated as [`repeat_connect`] says.
+fn connect(settings: &NtripSettings, timeout: Duration) -> Result<NtripClient, Error> {
+    repeat_connect(|| NtripClient::connect(settings, timeout))
+}
+
+/// `source_table`, repeated as [`repeat_connect`] says.
+fn table(settings: &NtripSettings, timeout: Duration) -> Result<Vec<SourceTableEntry>, Error> {
+    repeat_connect(|| source_table(settings, timeout))
+}
+
+/// A connect to a test caster, repeated as [`repeat_connect`] says.
+fn tcp_connect(port: u16) -> std::io::Result<TcpStream> {
+    repeat_connect(|| TcpStream::connect(("127.0.0.1", port)))
 }
 
 /// Reads until `Err`; gives the bytes and the error. Fails the test after `limit`.
@@ -153,7 +168,7 @@ fn ntrip_connect_request_without_user_and_data_order() {
         stream.write_all(b"klm").unwrap();
         let _ = wait.recv_timeout(TIMEOUT);
     }));
-    let mut client = NtripClient::connect(&settings(caster.port, "MOUNT"), TIMEOUT).unwrap();
+    let mut client = connect(&settings(caster.port, "MOUNT"), TIMEOUT).unwrap();
     let mut data = Vec::new();
     let mut buffer = [0u8; 4];
     let start = Instant::now();
@@ -190,7 +205,7 @@ fn ntrip_connect_request_with_user_and_write_all() {
     settings.port = path.port.expect("explicit caster port");
     settings.user = path.user;
     settings.password = path.password;
-    let mut client = NtripClient::connect(&settings, TIMEOUT).unwrap();
+    let mut client = connect(&settings, TIMEOUT).unwrap();
     client.write_all(b"$GPGGA,1*").unwrap();
     assert_eq!(received.recv_timeout(TIMEOUT).unwrap(), b"$GPGGA,1*");
     let request = caster.finish();
@@ -232,7 +247,7 @@ fn ntrip_source_table_two_entries_and_empty_mountpoint_request() {
     }));
     // The mountpoint of the settings is not used for the table (KD-NC3 of
     // `rtklib2_stream::ntrip`).
-    let entries = source_table(&settings(caster.port, "IGNORED"), TIMEOUT).unwrap();
+    let entries = table(&settings(caster.port, "IGNORED"), TIMEOUT).unwrap();
     assert_eq!(entries.len(), 2);
     assert_eq!(entries[0].mountpoint, "MNT1");
     assert_eq!(entries[1].mountpoint, "MNT2");
@@ -249,7 +264,7 @@ fn ntrip_source_table_cut_by_close_is_an_error() {
             .write_all(b"SOURCETABLE 200 OK\r\n\r\nSTR;MNT1;Id1;RTCM 3.2;1004(1);2;GPS;NET;DEU;50.00;8.00;1;0;gen;none;B;N;9600;misc\r\n")
             .unwrap();
     }));
-    let result = source_table(&settings(caster.port, ""), TIMEOUT);
+    let result = table(&settings(caster.port, ""), TIMEOUT);
     assert!(matches!(result, Err(Error::SourceTable(_))), "{result:?}");
     caster.finish();
 }
@@ -264,7 +279,7 @@ fn ntrip_connect_refusals_are_typed() {
             .write_all(b"HTTP/1.0 401 Unauthorized\r\n\r\n")
             .unwrap();
     }));
-    let result = NtripClient::connect(&settings(c.port, "MOUNT"), TIMEOUT);
+    let result = connect(&settings(c.port, "MOUNT"), TIMEOUT);
     assert!(
         matches!(result, Err(Error::NtripRefused(Refusal::Unauthorized))),
         "{result:?}"
@@ -277,7 +292,7 @@ fn ntrip_connect_refusals_are_typed() {
             .unwrap();
         let _ = wait.recv_timeout(TIMEOUT);
     }));
-    let result = NtripClient::connect(&settings(c.port, "MOUNT"), TIMEOUT);
+    let result = connect(&settings(c.port, "MOUNT"), TIMEOUT);
     assert!(
         matches!(result, Err(Error::NtripRefused(Refusal::NoMountpoint))),
         "{result:?}"
@@ -288,7 +303,7 @@ fn ntrip_connect_refusals_are_typed() {
         let _ = stream.write_all(&vec![b'x'; 40_000]);
         let _ = wait.recv_timeout(TIMEOUT);
     }));
-    let result = NtripClient::connect(&settings(c.port, "MOUNT"), TIMEOUT);
+    let result = connect(&settings(c.port, "MOUNT"), TIMEOUT);
     assert!(
         matches!(result, Err(Error::NtripRefused(Refusal::TooLong))),
         "{result:?}"
@@ -304,7 +319,7 @@ fn ntrip_connect_bad_password_then_close_is_eof_error() {
     let c = caster(Box::new(|stream, _| {
         stream.write_all(b"ERROR - Bad Password\r\n").unwrap();
     }));
-    let error = NtripClient::connect(&settings(c.port, "MOUNT"), TIMEOUT).unwrap_err();
+    let error = connect(&settings(c.port, "MOUNT"), TIMEOUT).unwrap_err();
     assert_eq!(io_kind(&error), ErrorKind::UnexpectedEof, "{error:?}");
     assert!(error.to_string().contains("disconnected"), "{error}");
     c.finish();
@@ -357,13 +372,13 @@ fn ntrip_connect_zero_timeout_times_out_before_a_connection() {
 fn ntrip_test_caster_keeps_its_port_after_its_thread_ended() {
     let c = caster(Box::new(|_, _| {}));
     // A client that closes before its request is whole ends the caster thread.
-    drop(TcpStream::connect(("127.0.0.1", c.port)).unwrap());
+    drop(tcp_connect(c.port).unwrap());
     let start = Instant::now();
     while !c.thread.is_finished() {
         assert!(start.elapsed() < TIMEOUT, "the caster thread did not end");
         std::thread::sleep(Duration::from_millis(2));
     }
-    TcpStream::connect(("127.0.0.1", c.port)).expect("the port of the caster is free");
+    tcp_connect(c.port).expect("the port of the caster is free");
     assert_eq!(c.finish_after_timeout(), None);
 }
 
@@ -381,7 +396,7 @@ fn ntrip_read_no_data_is_ok_zero_and_close_is_eof_error() {
     }));
     let mut settings = settings(c.port, "MOUNT");
     settings.read_timeout = Duration::from_millis(50);
-    let mut client = NtripClient::connect(&settings, TIMEOUT).unwrap();
+    let mut client = connect(&settings, TIMEOUT).unwrap();
     let mut buffer = [0u8; 16];
     let start = Instant::now();
     assert_eq!(client.read(&mut buffer).unwrap(), 0);
@@ -413,7 +428,7 @@ fn ntrip_proxy_gets_full_url_in_request_line() {
             settings.port = port;
         }
         settings.proxy = Some(format!("127.0.0.1:{}", proxy.port));
-        let _client = NtripClient::connect(&settings, TIMEOUT).unwrap();
+        let _client = connect(&settings, TIMEOUT).unwrap();
         assert_eq!(proxy.finish(), ntrip_request_no_user("MOUNT", url));
     }
 }
@@ -483,7 +498,7 @@ fn ntrip_no_password_in_debug_or_error_text() {
         let _ = wait.recv_timeout(TIMEOUT);
     }));
     settings.port = c.port;
-    let client = NtripClient::connect(&settings, TIMEOUT).unwrap();
+    let client = connect(&settings, TIMEOUT).unwrap();
     assert!(!format!("{client:?}").contains(&secret));
     c.finish();
 }
@@ -519,7 +534,7 @@ fn ntrip_connect_empty_mountpoint_hands_out_the_answer_from_the_first_byte() {
         stream.write_all(answer).unwrap();
         let _ = wait.recv_timeout(TIMEOUT);
     }));
-    let mut client = NtripClient::connect(&settings(caster.port, ""), TIMEOUT).unwrap();
+    let mut client = connect(&settings(caster.port, ""), TIMEOUT).unwrap();
     let mut data = Vec::new();
     let mut buffer = [0u8; 16];
     let start = Instant::now();
@@ -541,7 +556,7 @@ fn ntrip_read_hands_out_bytes_of_the_answer_packet_in_buffer_sized_parts() {
             .unwrap();
         let _ = wait.recv_timeout(TIMEOUT);
     }));
-    let mut client = NtripClient::connect(&settings(caster.port, "MOUNT"), TIMEOUT).unwrap();
+    let mut client = connect(&settings(caster.port, "MOUNT"), TIMEOUT).unwrap();
     let mut buffer = [0u8; 7];
     let mut parts = Vec::new();
     for _ in 0..3 {
@@ -611,7 +626,7 @@ fn ntrip_write_all_times_out_when_the_caster_reads_nothing() {
             let _ = wait.recv_timeout(TIMEOUT);
         }));
         let settings = settings(caster.port, "MOUNT");
-        let mut client = match NtripClient::connect(&settings, SHORT_TIMEOUT) {
+        let mut client = match connect(&settings, SHORT_TIMEOUT) {
             Ok(client) => client,
             Err(Error::Io(error)) if error.kind() == ErrorKind::TimedOut => {
                 stalls += 1;
