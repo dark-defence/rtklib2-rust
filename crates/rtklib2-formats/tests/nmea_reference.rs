@@ -5,7 +5,10 @@
 //! `spp_gps_0759_nmea`, `testdata/reference/commands.txt`, section 18). The positions come
 //! from the single point positioning that `spp_reference.rs` checks. The second source is
 //! `testdata/reference/str2str_gga_points.txt` (13 GGA lines that the C program `str2str`
-//! sends at fixed positions, section 66), compared byte for byte.
+//! sends at fixed positions, section 66), compared byte for byte, and
+//! `testdata/reference/str2str_gga_half_digits.txt` (8 lines of the same program at
+//! positions whose arc minutes lie on half a print step, where the unit of the arc seconds
+//! chooses the digit), compared byte for byte.
 //!
 //! The latitude, the longitude and the altitude pass through `sin`, `cos`, `atan2` (engine,
 //! `ecef_to_geodetic`) and a power function (C), so they are compared by a bound on every
@@ -207,22 +210,34 @@ const POINTS: [[f64; 2]; 13] = [
     [-89.63, 45.37],
 ];
 
-/// Height of every position of that run (m).
+/// Positions of the second run of `str2str`: the arc minutes of latitude or longitude lie
+/// on half a print step.
+const HALF_DIGIT_POINTS: [[f64; 2]; 8] = [
+    [-43.20948471416, -167.84453158836],
+    [46.09181241583, 121.29148039476],
+    [28.3022674897, -72.03219938917],
+    [-55.0093600625, -127.92842029367],
+    [-71.09495547458, 39.09798083417],
+    [-37.4437344675, -48.02977427869],
+    [-56.7493574303, -48.02633778251],
+    [-1.11083858917, 156.22181273804],
+];
+
+/// Height of every position of both runs (m).
 const POINT_HEIGHT: f64 = 100.0;
 
 /// Satellites of the GGA request of `str2str`.
 const POINT_SATELLITES: usize = 10;
 
-/// Source: the 13 GGA lines of the stored C file, byte for byte. The time field of each C
-/// line is the clock of the run; its date is not printed.
-#[test]
-fn gga_lines_of_points_equal_those_of_c() {
-    let path = testdata("reference").join("str2str_gga_points.txt");
+/// Checks the GGA lines of the stored C file `name` at `points`, byte for byte. The time
+/// field of each C line is the clock of the run; its date is not printed.
+fn assert_points(name: &str, points: &[[f64; 2]]) {
+    let path = testdata("reference").join(name);
     let text = std::fs::read_to_string(&path)
         .unwrap_or_else(|error| panic!("cannot read {}: {error}", path.display()));
     let c_lines: Vec<&str> = text.split_inclusive("\r\n").collect();
-    assert_eq!(c_lines.len(), POINTS.len());
-    for ([latitude, longitude], c_line) in POINTS.into_iter().zip(c_lines) {
+    assert_eq!(c_lines.len(), points.len(), "{name}");
+    for (&[latitude, longitude], c_line) in points.iter().zip(c_lines) {
         let time = c_line.split(',').nth(1).expect("time field");
         let part = |from: usize, to: usize| time[from..to].parse::<f64>().expect("time");
         let utc = CalendarFields::from_raw([
@@ -249,4 +264,11 @@ fn gga_lines_of_points_equal_those_of_c() {
         );
         assert_eq!(gga(&fix), c_line, "position {latitude} {longitude}");
     }
+}
+
+/// Source: the 13 and the 8 GGA lines of the stored C files.
+#[test]
+fn gga_lines_of_points_equal_those_of_c() {
+    assert_points("str2str_gga_points.txt", &POINTS);
+    assert_points("str2str_gga_half_digits.txt", &HALF_DIGIT_POINTS);
 }

@@ -23,10 +23,6 @@
 //! - KD-R37-2, UTC. C converts GPS time to UTC inside the writer. Here the caller gives
 //!   UTC as [`CalendarFields`] ([`GgaFix::utc`]). With `rtklib2-core` use
 //!   `Time::gps_to_utc` and `Time::to_calendar`.
-//! - KD-R37-3, unit of the arc seconds. C computes the unit of the last digit as a power
-//!   of 0.1; here it is the constant `1e-7`. The two values can differ in the last bits
-//!   of the `f64`. This can change a printed digit only when a value lies on a rounding
-//!   edge of the 7th decimal.
 //! - KD-R37-4, `None` for hdop and age. C has a fixed HDOP of 1.0 and prints 0 for the age
 //!   of a single solution. Here `hdop: None` prints 1.0 and `age: None` prints 0.0; a value
 //!   in the field prints that value.
@@ -90,11 +86,10 @@ const SECOND_CARRY: f64 = 0.995;
 /// that. Known difference KD-R37-5.
 const SECOND_CARRY_MARGIN: f64 = 1.0 / 140_737_488_355_328.0;
 
-/// Unit of the last digit of the arc seconds: the 7 decimals of the minutes. Known
-/// difference KD-R37-3.
-///
+/// Unit of the arc seconds of 7 decimals: `pow(0.1, 7)` in `f64`, which is not the number
+/// `1e-7`. A minute that lies on half a print step takes the digit of RTKLIB-EX with it.
 /// RTKLIB-EX value.
-const ARC_SECOND_UNIT: f64 = 1e-7;
+const ARC_SECOND_UNIT: f64 = 1.000_000_000_000_000_4e-7;
 
 /// Decimals of the arc minutes in the sentence.
 /// RTKLIB-EX value.

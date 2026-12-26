@@ -314,7 +314,7 @@ fn whole_text_equals_the_c_program_in_release() {
     // The places in `IDS` of the sentences that are compared as text.
     for (run, epochs, sentences_as_text) in [
         ("spp_gps_0759", 115, &[0, 2][..]),
-        ("spp_move", 300, &[2][..]),
+        ("spp_move", 300, &[0, 1, 2][..]),
         ("rtk_gps_ar_inst", 115, &[0][..]),
         ("rtk_multi_ar_inst", 120, &[0][..]),
     ] {
