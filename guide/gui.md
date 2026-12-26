@@ -772,11 +772,11 @@ works with a known point reports that point, so there is no warning then.
 While the receiver measures its point, the card shows the time that has passed and the
 accuracy that is reached. The survey goes on until both limits are met, and the card says
 which one is open. When the survey is done, the card says so. A limit of 0 that the
-receiver holds already gets a warning, and other settings can still be written. For this
-the program turns the message UBX-NAV-SVIN on, in RAM only, while the card of
-**Measure the point** is shown, and off again after that. A receiver that had it on before
-keeps it on. It stays on in RAM when the connection ends while the card is shown, until
-power off.
+receiver holds already gets a warning, and other settings can still be written. To show
+the progress, the program turns the message UBX-NAV-SVIN on, in RAM only, while the card
+of **Measure the point** is shown, and off again after that. A receiver that had it on
+before keeps it on. It stays on in RAM when the connection ends while the card is shown,
+until power off.
 
 When the USB port is set to send no corrections, the card says so and can switch them on.
 
