@@ -1660,8 +1660,8 @@ fn joined(sessions: &[String]) -> (String, usize) {
 }
 
 /// One file for all sessions of `template` against a file for each, named `each`, which
-/// keeps its own lines: the runs are the same, so every line but a doubled one is equal. The
-/// status file has all.
+/// keeps its own lines: the runs are the same, so every line but a doubled one is equal.
+/// The status file has all.
 fn check_one_file(
     name: &str,
     template: &dyn Fn(&Temp, &str) -> PlanTemplate,
