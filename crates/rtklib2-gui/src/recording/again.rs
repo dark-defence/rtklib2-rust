@@ -71,7 +71,7 @@ impl Gather for Positions {
     }
 }
 
-/// What the row says when the second computation gives no position.
+/// Said of a recording whose second computation gives no position.
 const NO_POSITION_TEXT: &str = "Without the weight there is no position in this recording.";
 
 /// The track of the recording of `source` without the weight, for the entry `id`. The
