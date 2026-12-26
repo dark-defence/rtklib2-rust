@@ -261,12 +261,18 @@ mod draw {
     }
 
     #[test]
-    fn the_password_is_masked_and_in_no_status_text() {
+    fn the_user_and_the_password_are_masked_and_in_no_status_text() {
         let mut app = filled();
         app.ctx.enable_accesskit();
         let drawn = view(&mut app);
         assert!(drawn.has("caster.example"));
         assert!(!drawn.has("pw"), "{}", drawn.text);
+        // The note names a "user name"; no text is the user itself.
+        assert!(
+            drawn.text.lines().all(|line| line != "user"),
+            "{}",
+            drawn.text
+        );
         assert!(!app.entry().model.status.contains("pw"));
     }
 
