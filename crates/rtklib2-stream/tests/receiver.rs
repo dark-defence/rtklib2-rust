@@ -1,9 +1,19 @@
 //! Checks on a real u-blox receiver.
 //!
-//! The tests `receiver_mon_ver_poll` and `receiver_record_raw_log` run only by
-//! hand, with the receiver on the port that `RTKLIB2_RECEIVER_PORT` names. They
-//! are ignored by default; run them with `--ignored`. The other tests need no
-//! receiver.
+//! The tests `receiver_mon_ver_poll`, `receiver_record_raw_log` and
+//! `receiver_record_rtk_logs` run only by hand, with the receiver on the port that
+//! `RTKLIB2_RECEIVER_PORT` names. They are ignored by default. Run them one at a
+//! time by name, with `--ignored --exact <name>`: they share the port. The other
+//! tests need no receiver.
+//!
+//! The recorders read `RTKLIB2_RECORD_NAME` (the name of the log files),
+//! `RTKLIB2_RECORD_SECONDS` (not set: 1200) and `RTKLIB2_LOCAL_TESTDATA` (the local
+//! data folder). `receiver_record_rtk_logs` writes the logs of the receiver and of
+//! one NTRIP base station over the same span, to `ubx/` and `rtcm/`. It also reads
+//! `RTKLIB2_NTRIP_HOST`, `RTKLIB2_NTRIP_PORT` (not set: 2101),
+//! `RTKLIB2_NTRIP_MOUNTPOINT`, `RTKLIB2_NTRIP_USER` and `RTKLIB2_NTRIP_PASSWORD`
+//! (both must be set; empty text means no login). It connects once and sends no
+//! position to the caster.
 
 // RTKLIB-EX has no counterpart of these checks: they test the recording code of this
 // file and the u-blox interface description, which is the source of their expected
@@ -23,6 +33,7 @@ use rtklib2_core::time::Time;
 use rtklib2_formats::raw::{RawDecoder, RawEvent};
 use rtklib2_formats::rtcm3::{Rtcm3Decoder, Rtcm3Frame, Rtcm3Reader};
 use rtklib2_formats::ubx::cfg::{AckOutcome, DEFAULT_ACK_TIMEOUT};
+use rtklib2_formats::ubx::decoder::UbxDecoder;
 use rtklib2_formats::ubx::{Frame, FrameReader};
 use rtklib2_stream::ntrip::{NtripClient, NtripSettings};
 use rtklib2_stream::serial::{SerialPort, SerialSettings};
@@ -156,6 +167,20 @@ const PASSWORD_VARIABLE: &str = "RTKLIB2_NTRIP_PASSWORD";
 /// Longest time of the connect and of the answer of the caster. A start value,
 /// `untested`.
 const CONNECT_LIMIT: Duration = Duration::from_secs(20);
+
+/// Longest wait for the first observation of the base: name lookup, connect and first
+/// message together. A start value, `untested`.
+const START_LIMIT: Duration = Duration::from_secs(60);
+
+/// How long the base still records after the rover, for the delay of the stream. A
+/// start value, `untested`.
+const BASE_TAIL: Duration = Duration::from_secs(5);
+
+/// Sub-folder of the local test data folder for the base log.
+const BASE_FOLDER: &str = "rtcm";
+
+/// Extension of the base log.
+const BASE_EXTENSION: &str = "rtcm3";
 
 /// Size of one read from the port, and of one piece that is given to a frame reader
 /// (a start value: a USB packet of the receiver is much smaller).
@@ -1189,6 +1214,73 @@ fn all_problems(rover: Vec<String>, base_end: Option<&str>, base: Vec<String>) -
     problems.extend(base_end.map(|end| format!("the base ended early: {end}")));
     problems.extend(base);
     problems
+}
+
+#[test]
+#[ignore = "needs a receiver on a serial port"]
+fn receiver_record_rtk_logs() {
+    // All local checks come before the connect: a typing error costs no connection.
+    let port_path = required(&variable, PORT_VARIABLE, "the receiver port")
+        .unwrap_or_else(|error| panic!("{error}"));
+    let (name, seconds) = record_request(&variable).unwrap_or_else(|error| panic!("{error}"));
+    let settings = base_settings(&variable).unwrap_or_else(|error| panic!("{error}"));
+    let root = common::local_testdata_dir();
+    let [rover_path, base_path] =
+        [(LOG_FOLDER, LOG_EXTENSION), (BASE_FOLDER, BASE_EXTENSION)].map(|(folder, extension)| {
+            let path = log_path(&root.join(folder), &name, extension)
+                .unwrap_or_else(|error| panic!("{error}"));
+            assert!(!path.exists(), "{} exists: use a new name", path.display());
+            path
+        });
+
+    let base = move |live: &Sender<()>, stop: &Receiver<()>| {
+        record_base(move || connect_base(&settings), live, stop)
+    };
+    // The files are made only now, when the base and the port are there.
+    let mut base_file = None;
+    let rover = || {
+        let port = SerialPort::open(&port_path, &SerialSettings::default())
+            .map_err(|error| format!("open the port: {error}"))?;
+        let mut out = std::io::BufWriter::new(create_log(&rover_path)?);
+        base_file = Some(create_log(&base_path)?);
+        let config = RecordConfig {
+            span: Duration::from_secs(seconds),
+            ack_timeout: DEFAULT_ACK_TIMEOUT,
+        };
+        let report = record(&mut PortLink(port), &mut out, &config)?;
+        // A flush error must not hide the report: it says what the restore did.
+        Ok((report, out.flush()))
+    };
+    let (result, log) =
+        run_pair(base, rover, START_LIMIT, BASE_TAIL).unwrap_or_else(|error| panic!("{error}"));
+
+    let written = base_file.map(|mut file| file.write_all(&log.data));
+    let mut rover_problems = Vec::new();
+    let mut rover_epochs = Vec::new();
+    match result {
+        Err(error) => rover_problems.push(error),
+        Ok((report, flushed)) => {
+            let read = std::fs::read(&rover_path);
+            let data = read.as_deref().unwrap_or_default();
+            let counts = count_frames(data);
+            println!("{}", rover_line(&counts, data.len(), seconds, &report));
+            rover_problems = check_rover_log(&counts, data.len(), seconds, &report);
+            rover_problems.extend(flushed.err().map(|e| format!("flush the rover log: {e}")));
+            rover_problems.extend(
+                read.as_ref()
+                    .err()
+                    .map(|e| format!("read the rover log: {e}")),
+            );
+            rover_epochs = epoch_times(&mut UbxDecoder::new(), data);
+        }
+    }
+    let (line, mut base_problems) = judge_base(&log.data, &rover_epochs);
+    println!("{line}");
+    if let Some(Err(error)) = written {
+        base_problems.push(format!("write of the base log: {error}"));
+    }
+    let problems = all_problems(rover_problems, log.end.as_deref(), base_problems);
+    assert!(problems.is_empty(), "{}", problems.join("; "));
 }
 
 // ---------------------------------------------------------------------------------
