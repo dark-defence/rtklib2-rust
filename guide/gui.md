@@ -161,14 +161,14 @@ at a time. A receiver with such a connection cannot be removed: disconnect it fi
 
 With two receivers or more, the views **Fix and sky**, **Signals**, **Dashboard**,
 **Device**, **Corrections**, **Configuration**, **Messages** and **rtklib2** start with
-the line **Receiver** that names the one shown and lets you choose another. The status
-bar and the dialogs of **Configuration** name the receiver too. The view **Map** shows all
+the line **Receiver** that names the one shown and lets you choose another. The status bar
+and the dialogs of **Configuration** name the receiver too. The view **Map** shows all
 receivers; the view **Plots** shows solution files and [recordings](#recordings), not a
-connected receiver. The map shows each receiver with its own name and at most two tracks: **Raw**,
-the position that the receiver reports, and **Processed**, the position that rtklib2
-computes from its measurements. A [recording](#recordings) can have a third one, **No
-weight**. **Go to receiver** and **Follow** take the selected receiver. The order of the
-list is the order on the map: the first lies on top.
+connected receiver. The map shows each receiver with its own name and at most two tracks:
+**Raw**, the position that the receiver reports, and **Processed**, the position that
+rtklib2 computes from its measurements. A [recording](#recordings) can have a third one,
+**No weight**. **Go to receiver** and **Follow** take the selected receiver. The order of
+the list is the order on the map: the first lies on top.
 
 With two receivers or more, the head of the view **Map** has **All receivers:** with the
 boxes **raw** and **processed**. They show or hide that position of every receiver that
@@ -500,11 +500,10 @@ Fill **Caster** (the name or address of the server), **Port** (2101 at the start
 mountpoints of the caster. The list shows the mountpoint, format, systems and country of
 each, its **Distance** from the receiver, and whether it **Wants position**. With a
 position of the receiver the nearest stand first and those without a place last; without
-one the order is that of the caster.
-Point at a row for its further texts. A click on a row takes its **Mountpoint** and sets
-the box for the position as the row says; you can change both. You can also type the
-mountpoint. **Connect** asks for it, **Disconnect** ends the connection or the reading of
-the list. The fields cannot change in the meantime.
+one the order is that of the caster. Point at a row for its further texts. A click on a
+row takes its **Mountpoint** and sets the box for the position as the row says; you can
+change both. You can also type the mountpoint. **Connect** asks for it, **Disconnect**
+ends the connection or the reading of the list. The fields cannot change in the meantime.
 
 A mark and words tell the state:
 
