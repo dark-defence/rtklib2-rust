@@ -215,13 +215,11 @@ struct Counter {
     last: Instant,
 }
 
-/// One row of the message table.
+/// One row of a message table.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct CountRow {
-    /// Class of the message.
-    pub(crate) class: u8,
-    /// Id of the message.
-    pub(crate) id: u8,
+pub(crate) struct CountRow<K> {
+    /// Which message: class and id of a UBX message, or the number of an RTCM 3 one.
+    pub(crate) key: K,
     /// How many came.
     pub(crate) count: u64,
     /// Messages per second over the last [`RATE_WINDOW`].
@@ -230,16 +228,16 @@ pub(crate) struct CountRow {
     pub(crate) since_last: Duration,
 }
 
-/// Counts the messages by class and id.
+/// Counts the messages by their key: one rate rule for every table.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct MessageCounts {
-    counters: BTreeMap<(u8, u8), Counter>,
+pub(crate) struct Counts<K> {
+    counters: BTreeMap<K, Counter>,
 }
 
-impl MessageCounts {
-    /// Notes a message of `class` and `id` that arrived at `at`.
-    pub(crate) fn record(&mut self, class: u8, id: u8, at: Instant) {
-        let counter = self.counters.entry((class, id)).or_insert_with(|| Counter {
+impl<K: Copy + Ord> Counts<K> {
+    /// Notes a message of kind `key` that arrived at `at`.
+    pub(crate) fn record(&mut self, key: K, at: Instant) {
+        let counter = self.counters.entry(key).or_insert_with(|| Counter {
             total: 0,
             recent: VecDeque::new(),
             last: at,
@@ -257,22 +255,21 @@ impl MessageCounts {
         }
     }
 
-    /// The rows, sorted by class and id, as seen at `now`.
+    /// The rows, sorted by key, as seen at `now`.
     ///
     /// The rate is the number of messages that arrived in the window
     /// `(now - RATE_WINDOW, now]`, divided by the width of the window in seconds.
-    pub(crate) fn rows(&self, now: Instant) -> Vec<CountRow> {
+    pub(crate) fn rows(&self, now: Instant) -> Vec<CountRow<K>> {
         self.counters
             .iter()
-            .map(|(&(class, id), counter)| {
+            .map(|(&key, counter)| {
                 let inside = counter
                     .recent
                     .iter()
                     .filter(|&&at| now.saturating_duration_since(at) < RATE_WINDOW)
                     .count();
                 CountRow {
-                    class,
-                    id,
+                    key,
                     count: counter.total,
                     rate: inside as f64 / RATE_WINDOW.as_secs_f64(),
                     since_last: now.saturating_duration_since(counter.last),
@@ -536,20 +533,20 @@ mod tests {
     fn rate_over_the_last_five_seconds() {
         let base = Instant::now();
         let at = |s: f64| base + Duration::from_secs_f64(s);
-        let mut counts = MessageCounts::default();
-        counts.record(0x01, 0x07, at(1.0));
-        counts.record(0x02, 0x15, at(0.5));
+        let mut counts = Counts::default();
+        counts.record((0x01, 0x07), at(1.0));
+        counts.record((0x02, 0x15), at(0.5));
         for s in 2..=9 {
-            counts.record(0x01, 0x07, at(f64::from(s)));
+            counts.record((0x01, 0x07), at(f64::from(s)));
         }
         let rows = counts.rows(at(10.0));
         assert_eq!(rows.len(), 2);
         let first = rows[0];
-        assert_eq!((first.class, first.id, first.count), (0x01, 0x07, 9));
+        assert_eq!((first.key, first.count), ((0x01, 0x07), 9));
         assert!((first.rate - 0.8).abs() < 1e-12);
         assert_eq!(first.since_last, Duration::from_secs(1));
         let second = rows[1];
-        assert_eq!((second.class, second.id, second.count), (0x02, 0x15, 1));
+        assert_eq!((second.key, second.count), ((0x02, 0x15), 1));
         assert_eq!(second.rate, 0.0);
         assert_eq!(second.since_last, Duration::from_secs_f64(9.5));
         assert_eq!(counts.total(), 10);

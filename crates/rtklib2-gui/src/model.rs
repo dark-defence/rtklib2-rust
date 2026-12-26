@@ -14,7 +14,7 @@ use rtklib2_formats::ubx::mon::MonVer;
 use crate::config_model::ConfigModel;
 use crate::history::History;
 use crate::live_spp::{NewPair, SppModel, SppRun};
-use crate::message::{Decoded, LiveData, MessageCounts};
+use crate::message::{Counts, Decoded, LiveData};
 use crate::position::{Calculation, States, processed_state, raw_state};
 use crate::receivers::ReceiverId;
 use crate::recording_clock::time_of_week;
@@ -55,7 +55,7 @@ pub(crate) struct Model {
     /// The answer to the version poll.
     pub(crate) mon_ver: Option<MonVer>,
     /// Counts of the messages.
-    pub(crate) counts: MessageCounts,
+    pub(crate) counts: Counts<(u8, u8)>,
     /// The last counters of the stream.
     pub(crate) stats: Option<StreamStats>,
     /// The file that is recorded now.
@@ -105,7 +105,7 @@ impl Model {
             connected: false,
             status: STATUS_NOT_CONNECTED.to_owned(),
             mon_ver: None,
-            counts: MessageCounts::default(),
+            counts: Counts::default(),
             stats: None,
             recording: None,
             recorded_bytes: 0,
@@ -327,8 +327,7 @@ impl Model {
         match event {
             Event::Opened => self.status = "Connected".to_owned(),
             Event::Message(decoded, at) => {
-                let (class, id) = decoded.class_id();
-                self.counts.record(class, id, at);
+                self.counts.record(decoded.class_id(), at);
                 // Without a valid date and time the last time of the receiver stays.
                 if let Decoded::NavPvt(pvt) = &decoded
                     && let Some(time) = receiver_time(pvt)
