@@ -51,8 +51,7 @@ changes do not prove that the current version agrees on those targets.
 - The solution status file is written for RTK and single point runs: it has no lines of
   PPP, and there is no reader of it.
 - The command `rtklib2 rnx2rtkp` does not do every run of the program `rnx2rtkp`: it
-  refuses the values named in this list that the engines cannot do, NMEA output, receiver names (`--rover`, `--base`), key words in names, wildcards
-  (`*`) in input names, packed input files (`.gz`, `.Z`, `.zip`, `.tar`, Hatanaka) and the
+  refuses the values named in this list that the engines cannot do, NMEA output, packed input files (`.gz`, `.Z`, `.zip`, `.tar`, Hatanaka) and the
   trace file (`-x`). A single point run is always forward, as in RTKLIB-EX.
 - An option file is read whole, but not every value of it works: the engines and the
   position writer cannot do some (see [option values that are not
@@ -2746,17 +2745,36 @@ Each row below is complete on its own, with the C place at the reference commit.
 - Effect: No file that is not asked for. Measured with the C program on a made-up command
   line, not seen in a log of real use.
 
-### KD-ST6
+### KD-RX9
 
 - Kind: design choice.
 - Defined in: program `rtklib2 rnx2rtkp` (file `crates/rtklib2-cli/src/rnx2rtkp/mod.rs`).
+- C place: `src/rtkcmn.c`: function `reppath`, lines 3510-3551; `src/postpos.c`: functions
+  `execses_r`, lines 1229-1278, and `execses_b`, lines 1280-1340.
+- C does: A key word with no value stays in the name of the output, which is written under
+  that name. An input with `%r` or `%b` and no list runs nothing, with exit code 0. A list
+  replaces its key word in the output name only when an input has it. After a rover or a
+  base station with no data the next one is run. Without an output name the texts of all
+  runs go to standard output.
+- rtklib2 does: A key word with no value is an error. One name of a list replaces its key
+  word in the output name in every case. The first run that fails ends the call with exit
+  code 1; the files of earlier runs stay. Without `-o` the names must give one run.
+- Effect: No file with a key word in its name, and no call that does nothing without a
+  word. Read from the C source.
+
+### KD-ST6
+
+- Kind: design choice.
+- Defined in: `rtklib2_stream::post_files` (file
+  `crates/rtklib2-stream/src/post_files.rs`).
 - C place: `src/rtkpos.c`: function `rtkopenstat`, lines 182-201; function `swapsolstat`,
-  lines 325-346.
+  lines 325-346; `src/postpos.c`: function `execses`, line 1142.
 - C does: Time key words in the name of the status file are replaced with the time of the
   computer clock, and a new file is started at midnight. When the new name is the same, the
-  earlier lines are lost.
-- rtklib2 does: One file for a run, with the name of the solution file plus `.stat`. The
-  command refuses time key words in `-o`.
+  earlier lines are lost. A run goes on when the file cannot be opened.
+- rtklib2 does: One file for each `.pos` file, with its name plus `.stat`; time key words
+  of `-o` are replaced from the time span, as in the `.pos` name. A status file that cannot
+  be opened is an error.
 - Effect: No difference for a name with no key word. Read from the C source.
 
 ## Kept as in C

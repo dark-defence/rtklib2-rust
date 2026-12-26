@@ -29,6 +29,9 @@ rtklib2 rnx2rtkp -p 2 -i -r X Y Z -o out.pos rover.obs base.obs nav.nav
 # Positions relative to a base station; the base position is the mean of its
 # single point solutions
 rtklib2 rnx2rtkp -o out.pos rover.obs base.obs nav.nav
+
+# Two rovers in one call: east.pos and west.pos
+rtklib2 rnx2rtkp --rover "east west" -o %r.pos %r.obs base.obs nav.nav
 ```
 
 The defaults are those of RTKLIB-EX. A relative run without options is kinematic, takes
@@ -43,7 +46,8 @@ integer ambiguities with `fix-and-hold`, GLONASS on.
 - Other input files of the program `rnx2rtkp` are refused: SP3 and clock files, code bias
   files, SBAS message logs, RTCM 3 logs, and packed files (`.gz`, `.Z`, `.zip`, `.tar`,
   Hatanaka). Unpack a file first.
-- All files are used, in any number. Wildcards are not expanded by the program.
+- All files are used, in any number.
+- A name may hold `*` and key words, see [Names](#names).
 - A missing or unreadable file is an error, and so are no rover epoch in the time span,
   no base epoch there in a relative run, and navigation files with no record. No output
   is made then. Navigation files are read whole: records of another time are no error,
@@ -60,6 +64,8 @@ a whole is an error.
 | Option | Meaning [default] |
 | --- | --- |
 | `-k file` | Option file; the other options change what it says |
+| `--rover list` | Rover names for `%r`, blanks between them: `"0759 3040"` [none] |
+| `--base list` | Base station names for `%b`, blanks between them [none] |
 | `-o file` | Output file [standard output] |
 | `-ts y/m/d h:m:s` | Start time, GPST |
 | `-te y/m/d h:m:s` | End time, GPST. A date with no day is the last day of the month |
@@ -84,6 +90,30 @@ a whole is an error.
 | `-d col` | Decimals of the time [3] |
 | `-s sep` | Field separator [blank] |
 | `-y level` | Solution status file, needs `-o`: 0 or below off, 1 states, 2 and more also the satellites (`out-outstat`) [0] |
+
+## Names
+
+- `*` in the file name part of an input stands for any text; the program takes the files of
+  such a name itself, on every system (quote the name for a shell). They are used in the
+  order of the bytes of their names, so `B.obs` comes before `a.obs`. A pattern that
+  matches no file is an error. A `*` in a folder name is not expanded.
+- Input names and `-o` may hold `%r` (rover), `%b` (base station) and key words of time:
+  `%Y` year, `%y` two digits of it, `%m` month, `%d` day, `%h` hour, `%M` minute, `%S`
+  second, `%n` day of the year, `%W` GPS week, `%D` day of the week, `%H` hour as a letter
+  from `a`, `%t` quarter of an hour, `%ha`, `%hb` and `%hc` hour in steps of 3, 6 and 12.
+- Key words of time need `-ts`. With `-ts` and `-te` an input name gives the files of the
+  whole span (a name with `brdc` two more hours); `-o` takes the time of the start. A file
+  of such a span that is not there is left out and named; when none is there, the run ends
+  with an error.
+- `--rover` and `--base` give one run for each rover of each base station, the base
+  stations first. A name given twice is an error, and so is `%r` or `%b` with no name, also
+  in `-o`: RTKLIB-EX writes a file with the key word in its name then. A list of several
+  names that no input takes is an error.
+- Two stations that would write one file are an error before any run: put `%r` or `%b`
+  into `-o`, before its extension. `out.%r` is refused, because the events file is named
+  from `-o` without the extension, `out_events.pos` for each rover.
+- One name gives at most 100,000 names over a span, and one call at most 100,000 runs.
+- The program has no option for sessions of a given length, as `rnx2rtkp` has none.
 
 ## Base position
 
@@ -139,7 +169,9 @@ type with no entry in the file is named on standard error, and the delta alone i
   hard link to an input is not seen as the same file.
 - The header of the file is as RTKLIB-EX writes it; the program line is
   `rtklib2 <version>`.
-- Names with `%r`, `%b` or time key words are refused.
+- Without `-o` the names must give one run.
+- Each run writes its own files. The first run that fails ends the call; the files of the
+  runs before it stay. A stop ends the call too.
 - When the rover data has time marks (epoch flag 5) in the time span, the program writes a
   second file, the events file, with one line for each mark: the position at the time of
   the mark, or `Q=0, Time mark is not valid`. Its name is that of `-o` with the last
@@ -169,7 +201,8 @@ type with no entry in the file is named on standard error, and the delta alone i
 | 2 | A wrong command line; no file was opened |
 
 All messages go to standard error. At the end of a run one line says
-`solutions: <n> of <m> epochs`.
+`solutions: <n> of <m> epochs`. With several runs there is such a line for each output,
+after its name: `east.pos: solutions: <n> of <m> epochs`.
 
 `SIGINT` (Ctrl-C) and `SIGTERM` stop a run once its inputs are read: the solutions of the
 epochs before the stop are written, the last line is `stopped: <n> of <m> epochs` and the
@@ -185,6 +218,9 @@ read, the signal ends the program and nothing is written.
 rtklib2 rnx2rtkp -k run.conf -o out.pos rover.obs base.obs nav.nav
 rtklib2 rnx2rtkp -p 0 -sys G -ts 2005/4/2 0:10:00 -te 2005/4/2 0:20:00 -t rover.obs nav.nav
 rtklib2 rnx2rtkp -p 3 -i -a -l 35.13 139.62 75.8 -o out.pos rover.obs base.obs nav.nav
+rtklib2 rnx2rtkp -p 0 -o out.pos "rover*.obs" nav.nav
+rtklib2 rnx2rtkp -ts 2005/4/2 0:00:00 -te 2005/4/2 6:00:00 --rover "0759 3040" \
+    -o %r_%Y%n.pos "%r%n%H.%yo" base.obs nav.nav
 ```
 
 ## Limits
@@ -200,4 +236,4 @@ This version refuses, each with a message:
 A single point run is always forward, so `-b` and `-c` change nothing there, as in
 RTKLIB-EX.
 
-It does not have receiver name lists (`--rover`, `--base`) or the trace file (`-x`).
+It does not have the trace file (`-x`).

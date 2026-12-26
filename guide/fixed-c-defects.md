@@ -2059,6 +2059,7 @@ Programs (8).
   is not checked. `-te` before `-ts` gives an error text and exit code 0.
 - rtklib2 does: Such a value is an option error before any file is opened, and so are a
   date or a time of day that the calendar does not have, a frequency count outside 1 to 4,
+  a name that is given twice in `--rover` or `--base`,
   a step below 0 and an end before the start. `-p` also takes the word of a mode. A `-te`
   date with no day is the last day of its month.
 - Effect: A run never uses a value other than the one typed.
