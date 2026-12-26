@@ -1,6 +1,9 @@
 //! Comparison of the RMC, GGA and GST sentences of `rtklib2-formats` with the output of the
 //! C program `rnx2rtkp -n` built from the reference commit.
 //!
+//! The mode letter of RMC is not the one of the C program for a float solution (known
+//! difference KD-NM4): the test takes it from the GGA quality of the same epoch.
+//!
 //! Source of the expected values: the stored files `spp_gps_0759.nmea`, `spp_move.nmea`
 //! (single point, GPS; GPS, Galileo and BeiDou on a moving receiver), `rtk_gps_ar_inst.nmea`,
 //! `rtk_multi_ar_inst.nmea` (integer ambiguities) and `nmea_hold.nmea` in
@@ -29,7 +32,7 @@ use common::{
     STORED_OUTPUT_HOST, spp_gps_0759_epochs, spp_gps_0759_nav, testdata, written_solutions,
 };
 use float_doppler::cast_dopplers;
-use nmea_text::{assert_sentence, c_lines, fields};
+use nmea_text::{assert_sentence, c_lines, fields, mode_letter, with_fields};
 use rtk_harness::{pair_options, read_rtk_run, run_engine};
 use rtklib2_core::obs::ObsEpoch;
 use rtklib2_core::sat::System;
@@ -113,9 +116,20 @@ fn stored(run: &str, epochs: usize) -> [Vec<String>; 3] {
     lines
 }
 
+/// The stored lines of `run` with the fields that differ from the C program by a known
+/// difference put in: the mode letter of RMC.
+fn expected(run: &str, epochs: usize) -> [Vec<String>; 3] {
+    let mut lines = stored(run, epochs);
+    for index in 0..epochs {
+        let letter = mode_letter(fields(run, &lines[1][index])[6]);
+        lines[0][index] = with_fields(&lines[0][index], &[(12, letter.to_string())]);
+    }
+    lines
+}
+
 /// Checks each sentence of `run` against the C line, with the rules of `nmea_text`.
 fn check_run(run: &str, epochs: usize) -> ([Vec<String>; 3], [Vec<String>; 3]) {
-    let c = stored(run, epochs);
+    let c = expected(run, epochs);
     let ours = sentences(&solutions_of(run, false));
     for ((id, our), c_of_id) in IDS.iter().zip(&ours).zip(&c) {
         assert_eq!(our.len(), epochs, "{run}: {id} lines");
@@ -133,7 +147,7 @@ fn c_like(run: &str, epochs: usize) -> ([Vec<String>; 3], [Vec<String>; 3]) {
         .iter()
         .map(single_precision)
         .collect();
-    (sentences(&cast), stored(run, epochs))
+    (sentences(&cast), expected(run, epochs))
 }
 
 /// The single point runs of the stored files.
@@ -149,18 +163,30 @@ fn single_point_sentences_agree_with_the_c_program() {
     assert_eq!(moving, 300);
 }
 
-/// The runs with integer ambiguities: every line has the mode letter `R`, and 48 lines of
-/// the multi-system run have the angle 0.000 of nearly equal variances.
+/// The runs with integer ambiguities. The C program writes `R` in every line; the float
+/// lines differ (known difference KD-NM4). 48 lines of the multi-system run have the angle
+/// 0.000 of nearly equal variances.
 #[test]
 fn integer_run_sentences_agree_with_the_c_program() {
-    for (run, epochs, equal_variance_lines) in [
-        ("rtk_gps_ar_inst", 115, None),
-        ("rtk_multi_ar_inst", 120, Some(48)),
+    for (run, epochs, float_lines, equal_variance_lines) in [
+        ("rtk_gps_ar_inst", 115, 1, None),
+        ("rtk_multi_ar_inst", 120, 34, Some(48)),
     ] {
         let (ours, c) = check_run(run, epochs);
-        for line in &ours[0] {
-            assert_eq!(fields(run, line)[12], "R", "{run}: mode");
-        }
+        let c_text = stored(run, epochs);
+        let letter_count = |lines: &[String], letter: &str| {
+            lines
+                .iter()
+                .filter(|line| fields(run, line)[12] == letter)
+                .count()
+        };
+        assert_eq!(letter_count(&c_text[0], "R"), epochs, "{run}: mode of C");
+        assert_eq!(letter_count(&ours[0], "F"), float_lines, "{run}: mode F");
+        assert_eq!(
+            letter_count(&ours[0], "R"),
+            epochs - float_lines,
+            "{run}: mode R"
+        );
         if let Some(wanted) = equal_variance_lines {
             for lines in [&ours[2], &c[2]] {
                 let zero = lines
@@ -203,16 +229,20 @@ fn course_is_held_as_in_the_c_program() {
         .map(|record| record.expect("a line").to_solution().expect("a solution"))
         .collect();
     let c = c_lines("nmea_hold.nmea", "RMC");
-    assert_eq!((solutions.len(), c.len()), (20, 20));
+    let gga_lines = c_lines("nmea_hold.nmea", "GGA");
+    assert_eq!((solutions.len(), c.len(), gga_lines.len()), (20, 20, 20));
     let mut writer = RmcWriter::new();
-    let (mut courses, mut differential) = (Vec::new(), 0);
+    let (mut courses, mut letters) = (Vec::new(), Vec::new());
     for (index, (solution, c_line)) in solutions.iter().zip(&c).enumerate() {
         let context = format!("nmea_hold: epoch {index}");
         let line = writer.sentence(solution);
         let (ours, c) = (fields(&context, &line), fields(&context, c_line));
-        for field in [1, 9, 12] {
+        for field in [1, 9] {
             assert_eq!(ours[field], c[field], "{context}: field {field}");
         }
+        // The GGA quality of the same epoch gives the letter (known difference KD-NM4).
+        let quality = fields(&context, &gga_lines[index])[6];
+        assert_eq!(ours[12], mode_letter(quality), "{context}: mode");
         for field in [7, 8] {
             let value = |text: &str| text.parse::<f64>().expect("a number");
             let difference = (value(ours[field]) - value(c[field])).abs();
@@ -224,9 +254,12 @@ fn course_is_held_as_in_the_c_program() {
             );
         }
         courses.push(c[8].to_string());
-        differential += usize::from(ours[12] == "D");
+        letters.push((ours[12].to_string(), c[12].to_string()));
     }
     assert_eq!(courses[0], "0.00");
     assert_eq!(courses.iter().filter(|c| *c == "137.77").count(), 13);
-    assert_eq!(differential, 1);
+    let count = |letter: &str| letters.iter().filter(|(ours, _)| ours == letter).count();
+    assert_eq!((count("F"), count("D")), (19, 1));
+    let c_differs = letters.iter().filter(|(ours, c)| ours != c).count();
+    assert_eq!(c_differs, 19);
 }

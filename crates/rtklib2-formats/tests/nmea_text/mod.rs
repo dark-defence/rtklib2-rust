@@ -100,6 +100,20 @@ fn assert_equal(context: &str, ours: &[&str], c: &[&str], places: &[usize]) {
     }
 }
 
+/// The mode letter of an RMC sentence for the GGA quality of the same solution: the letter
+/// of NMEA 0183 that `rtklib2_formats::nmea::RmcWriter::sentence` writes (known difference
+/// KD-NM4).
+pub fn mode_letter(quality: &str) -> &'static str {
+    match quality {
+        "1" => "A",
+        "2" => "D",
+        "3" => "P",
+        "4" => "R",
+        "5" => "F",
+        other => panic!("quality {other:?}"),
+    }
+}
+
 /// `line` with the fields at the given places replaced, and its check sum made again. A test
 /// puts a value that is not the one of the C program into the C line with it.
 pub fn with_fields(line: &str, changes: &[(usize, String)]) -> String {
