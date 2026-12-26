@@ -33,9 +33,8 @@ use common::{
     BASE_LINE_DEVIATION_BOUND, DEVIATION_BOUND, RTK_RATIO_BOUND, STORED_OUTPUT_HOST,
     assert_printed_position, read_reference_text, read_stable_or_original_text,
 };
-use rtk_harness::WHOLE_C_TEXT_RULE;
 use shared::{TempDir, program};
-use status_text::{VELOCITY_FIELDS, assert_single_status, check_status_text, status_keys};
+use status_text::{VELOCITY_FIELDS, check_status_text};
 
 /// The files of the GPS pair and its navigation file.
 const GPS: [&str; 3] = [
@@ -1141,8 +1140,9 @@ fn status_of(test: &str, args: &[&str], c_pos: &str) -> String {
     std::fs::read_to_string(folder.file("out.pos.stat")).unwrap_or_default()
 }
 
-/// The status file of each level and run is that of RTKLIB-EX, with the rules of
-/// the library tests of the same run.
+/// The status file of each level and run is that of RTKLIB-EX. A number with a
+/// point may differ by one unit of its last digit. In a release build on macOS
+/// ARM64 only the velocity of `post_flags` and `post_stat_single` may differ so.
 #[test]
 fn a_status_file_is_that_of_c() {
     // Level 1, a combined run by options only. The Doppler of the reader can
@@ -1335,11 +1335,7 @@ fn an_output_that_is_a_device_gets_a_status_file() {
     let (code, _, stderr) = run_in(&workspace(), &join(&[&conf, &options, &MULTI]));
     assert_eq!(code, Some(0), "{stderr}");
     let c = read_reference_text("post_stat_single.pos.stat");
-    if WHOLE_C_TEXT_RULE {
-        assert_single_status(&text(&status), &c);
-    } else {
-        assert_eq!(status_keys(&text(&status)), status_keys(&c));
-    }
+    check_status_text("device", &text(&status), &c, &[], &VELOCITY_FIELDS);
     assert_eq!(names(), ["link.pos", "link.pos.stat"]);
 
     let args = join(&[&["-y", "1", "-o", link.as_str()], &MARKED]);

@@ -231,8 +231,8 @@ fn a_stop_keeps_the_status_lines_of_the_solved_epochs() {
             std::fs::read_to_string(format!("{output}.stat")).expect("status file")
         };
         let whole = status(usize::MAX);
-        // The pass over the 120 rover epochs that a stop ends in: a combined run
-        // is stopped in its second pass too.
+        // The epochs after which the run is stopped. The rover file has 120
+        // epochs, so 130 is in the second pass of a combined run.
         let stops: &[usize] = match name {
             "comb" => &[EPOCHS_BEFORE_STOP, 130],
             _ => &[EPOCHS_BEFORE_STOP],
