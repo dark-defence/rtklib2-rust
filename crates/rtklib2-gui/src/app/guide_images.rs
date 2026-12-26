@@ -1629,3 +1629,75 @@ fn picture_recording_views() {
         }
     }
 }
+
+/// The views of a recording with its track without the weight, and the list while that
+/// track is computed.
+#[test]
+#[ignore = "draws pictures for the guide"]
+fn picture_compute_again() {
+    let folder = std::env::var_os(OUTPUT_VARIABLE)
+        .map(PathBuf::from)
+        .expect("RTKLIB2_GUIDE_IMAGES names the output folder");
+    assert!(
+        folder.is_absolute(),
+        "a relative folder is inside the crate"
+    );
+    std::fs::create_dir_all(&folder).expect("make the folder");
+    let state = renderer();
+    let log = LogFile::new("pictures-again", &mixed_dated());
+    for (theme, theme_name) in [(egui::Theme::Dark, "dark"), (egui::Theme::Light, "light")] {
+        for (size, size_name) in [
+            (egui::vec2(1280.0, 800.0), "1280"),
+            (egui::vec2(800.0, 500.0), "800"),
+        ] {
+            for (name, view) in [
+                ("running", View::Map),
+                ("map", View::Map),
+                ("plots", View::Plots),
+            ] {
+                let mut app = App::offline();
+                // The built-in map asks nobody.
+                app.ground.base = Base::World;
+                open_and_read(&mut app, vec![log.path()]);
+                app.view = view;
+                let id = app.entry().id();
+                app.receivers.compute_again(id);
+                let ctx = app.ctx.clone();
+                let end = Instant::now() + Duration::from_secs(60);
+                // One poll starts it; the pictures of the others wait for its end.
+                app.poll(&ctx);
+                while name != "running" && app.entry().plots().count() < 3 {
+                    assert!(Instant::now() < end, "a computation runs");
+                    std::thread::sleep(Duration::from_millis(1));
+                    app.poll(&ctx);
+                }
+                // **Show all**, so that the tracks fill the map.
+                let shot = shoot_frames(
+                    &state,
+                    &mut app,
+                    theme,
+                    size,
+                    1.0,
+                    FRAMES * 4,
+                    |_, frame| {
+                        let key = |pressed| egui::Event::Key {
+                            key: egui::Key::A,
+                            physical_key: None,
+                            pressed,
+                            repeat: false,
+                            modifiers: egui::Modifiers::NONE,
+                        };
+                        match frame {
+                            2 => vec![key(true)],
+                            3 => vec![key(false)],
+                            _ => Vec::new(),
+                        }
+                    },
+                );
+                assert!(!app.entry().has_session(), "{name}");
+                let file = format!("again-{name}-{size_name}-{theme_name}.png");
+                write(&folder, &file, &shot.image);
+            }
+        }
+    }
+}
