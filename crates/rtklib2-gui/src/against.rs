@@ -19,6 +19,9 @@ use crate::series::origin::Input;
 use crate::solution_file::{Heights, Places, grouped};
 use crate::track::{Points, TrackOrigin};
 
+#[cfg(test)]
+mod tests;
+
 /// A track that grows is compared again this long after the last time at the earliest,
 /// and after [`WAIT_TIMES`] times the time that the last work took (start values,
 /// `untested`).
@@ -192,6 +195,14 @@ fn numbers_hover(name: &str, outcome: &Outcome) -> String {
 }
 
 impl Against {
+    /// The 95% distances of the results, by the numbers of the tracks.
+    #[cfg(all(test, debug_assertions))]
+    pub(crate) fn horizontal_95(&self) -> Vec<f64> {
+        let entries = self.entries.values();
+        let outcomes = entries.filter_map(|entry| entry.outcome?.summary);
+        outcomes.map(|summary| summary.horizontal_95).collect()
+    }
+
     /// Forgets the work and the results.
     pub(crate) fn clear(&mut self) {
         self.reference = None;

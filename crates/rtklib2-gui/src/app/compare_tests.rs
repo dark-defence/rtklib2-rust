@@ -15,7 +15,7 @@ use rtklib2_core::coord::{
 use rtklib2_core::time::Time;
 
 use super::time_tests::{
-    HIGH, LOW, click_at, frame_sized, hit, midnight, pass, pointer_button, seen, shown,
+    HIGH, LOW, click_at, frame_sized, hit, live, midnight, pass, pointer_button, seen, shown,
     texts_on_map,
 };
 use super::*;
@@ -330,7 +330,7 @@ fn the_reference_of_the_user_holds_while_it_is_shown() {
 
 /// A raw position of a receiver at the first moments.
 fn live_one(app: &mut App) {
-    super::time_tests::live(app, 0.0, 11);
+    live(app, 0.0, 11);
 }
 
 // One track has nothing to compare with.
@@ -767,4 +767,156 @@ fn the_legend_stays_inside_the_map_under_a_high_card() {
     assert!(legend.height() > 5.0 * 14.0, "L4 five types {legend:?}");
     assert!(card.intersects(legend), "L4 the case {legend:?} {card:?}");
     assert!(map.contains_rect(legend), "L4 {legend:?} {map:?}");
+}
+
+/// The texts of the left panel of one frame, each with its box.
+fn left_texts(shapes: &[egui::Shape]) -> Vec<(String, egui::Rect)> {
+    fn walk(shape: &egui::Shape, out: &mut Vec<(String, egui::Rect)>) {
+        match shape {
+            egui::Shape::Text(text) if text.pos.x < 250.0 => out.push((
+                text.galley.text().to_owned(),
+                text.galley.rect.translate(text.pos.to_vec2()),
+            )),
+            egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| walk(shape, out)),
+            _ => (),
+        }
+    }
+    let mut out = Vec::new();
+    shapes.iter().for_each(|shape| walk(shape, &mut out));
+    out
+}
+
+fn left_words(shapes: &[egui::Shape]) -> String {
+    let texts = left_texts(shapes).into_iter().map(|one| one.0);
+    texts.collect::<Vec<_>>().join("\n")
+}
+
+/// Frames of `size` until the list says no `computing`; the last one is given.
+fn numbered(app: &mut App, size: egui::Vec2) -> Vec<egui::Shape> {
+    for _ in 0..1_000 {
+        let (_, shapes) = shown(app, size);
+        if !left_words(&shapes).contains("computing") {
+            return shapes;
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    panic!("the numbers do not come");
+}
+
+/// The stored output files of RTKLIB-EX with these names, opened in this order.
+fn stored(names: &[&str]) -> App {
+    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../testdata/reference");
+    let paths = names
+        .iter()
+        .map(|name| PathBuf::from(format!("{folder}/{name}.pos")));
+    let mut app = App::offline();
+    open(&mut app, paths.collect());
+    app
+}
+
+/// Shows the tip of the text `of` of the left panel at once and gives the frame.
+fn tip_of(app: &mut App, of: &str) -> String {
+    app.ctx.global_style_mut(|style| {
+        style.interaction.tooltip_delay = 0.0;
+        style.interaction.show_tooltips_only_when_still = false;
+    });
+    let shapes = numbered(app, HIGH);
+    let found = left_texts(&shapes).into_iter().find(|one| one.0 == of);
+    let at = found
+        .unwrap_or_else(|| panic!("{of}: {}", left_words(&shapes)))
+        .1
+        .center();
+    frame_sized(app, HIGH, vec![egui::Event::PointerMoved(at)]);
+    let (words, _) = shown(app, HIGH);
+    words
+}
+
+// The two stored files: the single point solution is 1.11 m from the relative one.
+#[test]
+fn the_list_says_how_far_each_track_is_from_the_reference() {
+    let mut app = stored(&["rtk_multi_ar_cont", "spp_multi_str1"]);
+    app.map.compare.on = true;
+    let shapes = numbered(&mut app, HIGH);
+    let words = left_words(&shapes);
+    assert!(words.lines().any(|line| line == "1.11 m"), "N1 {words}");
+    assert!(words.lines().any(|line| line == "reference"), "N1 {words}");
+    assert!(
+        words.replace('\n', " ").contains(
+            "Numbers: 95% of the horizontal distances to rtk_multi_ar_cont.pos, at the same"
+        ),
+        "N1 {words}"
+    );
+    let values = app.against.horizontal_95();
+    assert_eq!(values.len(), 1, "N1 {values:?}");
+    assert!((values[0] - 1.109908).abs() < 1e-6, "N1 {values:?}");
+    let tip = tip_of(&mut app, "1.11 m");
+    for wanted in [
+        "120 moments",
+        "Mean: East 0.780 m, North -0.521 m, Up -1.796 m",
+        "RMS: East",
+        "Longest time between the two epochs of a moment:",
+        "also while the time stands at a moment",
+    ] {
+        assert!(tip.contains(wanted), "N1 {wanted}: {tip}");
+    }
+}
+
+// A file whose epochs are at no time of the reference.
+#[test]
+fn a_track_with_no_moment_of_the_reference_says_so_in_the_list() {
+    let mut app = stored(&["rtk_multi_ar_cont", "rtk_gps_age"]);
+    app.map.compare.on = true;
+    let shapes = numbered(&mut app, HIGH);
+    let words = left_words(&shapes);
+    assert!(
+        words.lines().any(|line| line == "no common moment"),
+        "N2 {words}"
+    );
+}
+
+// Off again, the list is that of before.
+#[test]
+fn the_list_without_the_comparison_is_as_it_was() {
+    let mut app = stored(&["rtk_multi_ar_cont", "spp_multi_str1"]);
+    live(&mut app, 0.0, 20);
+    let before = left_words(&shown(&mut app, HIGH).1);
+    app.map.compare.on = true;
+    let on = left_words(&numbered(&mut app, HIGH));
+    assert_ne!(on, before, "N3");
+    assert!(!on.contains("95% of the points are"), "N3 {on}");
+    app.map.compare.on = false;
+    let after = left_words(&shown(&mut app, HIGH).1);
+    assert_eq!(after, before, "N3");
+    assert!(!after.contains("Numbers:"), "N3 {after}");
+}
+
+// The widest numbers and words end inside the list, over no other text of their row.
+#[test]
+fn the_numbers_fit_the_list_of_a_small_window() {
+    let far = |name, east: f64| {
+        let at = move |i: i32| (f64::from(i), [east, f64::from(i), 0.0]);
+        (name, false, (0..5).map(at).collect::<Vec<_>>())
+    };
+    let other_day = (
+        "day",
+        false,
+        vec![(50_000.0, [0.0; 3]), (50_001.0, [0.0; 3])],
+    );
+    let mut app = compared(&[far("a", 0.0), far("b", 999.9), far("c", 1_105.9), other_day]);
+    live(&mut app, 90_000.0, 3);
+    // As narrow as the smallest window, and high enough that no row is out of view.
+    let shapes = numbered(&mut app, egui::vec2(LOW.x, 1_400.0));
+    let texts = left_texts(&shapes);
+    for wanted in ["999.9 m", "1.1 km", "no common moment", "reference"] {
+        let (_, number) = texts
+            .iter()
+            .find(|one| one.0 == wanted)
+            .unwrap_or_else(|| panic!("N3 {wanted}: {}", left_words(&shapes)));
+        assert!(number.right() < 240.0, "N3 {wanted} {number:?}");
+        let met: Vec<_> = texts
+            .iter()
+            .filter(|one| one.0 != wanted && one.1.shrink(1.0).intersects(*number))
+            .collect();
+        assert!(met.is_empty(), "N3 {wanted}: {met:?}");
+    }
 }
