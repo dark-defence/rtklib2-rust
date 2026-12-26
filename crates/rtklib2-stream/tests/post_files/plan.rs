@@ -38,7 +38,7 @@ fn call(template: &PlanTemplate, conf: &str) -> Result<Vec<PostReport>, PostErro
     )
 }
 
-/// A single point run of a plan, with the observation times that `seen` counts.
+/// The reports of a single point run of a plan.
 fn single(template: &PlanTemplate) -> Result<Vec<PostReport>, PostError> {
     at_root();
     run_all(
@@ -355,12 +355,104 @@ fn two_stations_with_one_output_name_are_refused_before_the_start() {
     key.rovers = texts(&["0759", "3040"]);
     key.span.start = Some(time(0.0, 0.0, 0.0));
     let error = single(&key).expect_err("one name");
-    assert!(matches!(error, PostError::SameOutput { .. }), "{error}");
+    let name = temp.name("out.pos");
+    assert_eq!(error.to_string(), one_name(&name));
     // The events file of the two rovers would be one too.
     key.output = temp.name("out.%r");
     let error = single(&key).expect_err("one events name");
-    assert!(matches!(error, PostError::SameOutput { .. }), "{error}");
+    let both = |first: &str, second: &str| {
+        let [first, second, events] = [first, second, "out_events.pos"].map(|file| temp.name(file));
+        format!(
+            "outputs {first} and {second} would both write {events}: put the keyword \
+             (for example %r) before the extension"
+        )
+    };
+    assert_eq!(error.to_string(), both("out.0759", "out.3040"));
+    // And that of two sessions of one station.
+    let mut hours = two_sessions(&temp.name("out.%h"));
+    hours.span = span(Some(time(0.0, 0.0, 0.0)), Some(time(1.0, 59.0, 0.0)), 900.0);
+    hours.session = Some(3600.0);
+    let error = single(&hours).expect_err("one events name");
+    assert_eq!(error.to_string(), both("out.00", "out.01"));
     assert!(folder(&temp).is_empty());
+}
+
+fn one_name(name: &str) -> String {
+    format!("output {name}: two stations would write it: put %r or %b into the output name")
+}
+
+#[test]
+fn runs_of_two_plans_with_one_output_name_are_refused() {
+    let temp = Temp::new("plan-two-plans");
+    let name = temp.name("out.pos");
+    let mut runs = plan(&template(&[ROVER], &[], &[NAV], &name)).expect("plan");
+    runs.extend(plan(&template(&[BASE], &[], &[NAV], &name)).expect("plan"));
+    at_root();
+    let error = run_all(
+        &runs,
+        &BasePosition::Header,
+        &output(),
+        &mut |_, _| Ok(PostOptions::single(SppOptions::default())),
+        &mut |_| ControlFlow::Continue(()),
+    )
+    .expect_err("one name");
+    assert_eq!(error.to_string(), one_name(&name));
+    assert!(folder(&temp).is_empty());
+}
+
+#[test]
+fn a_file_missing_for_a_later_station_is_an_error_before_the_first_output() {
+    let temp = Temp::new("plan-later-missing");
+    let mut key = template(
+        &["testdata/rinex/%r0920.05o"],
+        &[],
+        &[NAV],
+        &temp.name("%r.pos"),
+    );
+    key.rovers = texts(&["0759", "9999"]);
+    let error = single(&key).expect_err("no file");
+    assert!(matches!(error, PostError::Open { .. }), "{error}");
+    assert!(folder(&temp).is_empty());
+}
+
+/// Hand values: a broadcast file of a day takes the names of two more hours; a span with no
+/// end has the name at its start.
+#[test]
+fn broadcast_names_go_two_hours_past_the_end() {
+    let mut names = template(&["r.obs"], &[], &["brdc_%H.nav", "other_%H.nav"], "o.pos");
+    names.span = span(Some(time(0.0, 0.0, 0.0)), Some(time(0.0, 30.0, 0.0)), 0.0);
+    let runs = plan(&names).expect("plan");
+    assert_eq!(
+        runs[0].files().navigation,
+        ["brdc_a.nav", "brdc_b.nav", "brdc_c.nav", "other_a.nav"]
+    );
+    names.span.end = None;
+    let runs = plan(&names).expect("plan");
+    assert_eq!(runs[0].files().navigation, ["brdc_a.nav", "other_a.nav"]);
+}
+
+#[test]
+fn a_plan_goes_by_session_then_base_then_rover() {
+    let mut all = template(&["%r.obs"], &["%b.obs"], &["n.nav"], "%r_%b_%h%M.pos");
+    all.rovers = texts(&["r1", "r2"]);
+    all.bases = texts(&["b1", "b2"]);
+    all.span = span(Some(time(0.0, 0.0, 0.0)), Some(time(0.0, 19.0, 0.0)), 0.0);
+    all.session = Some(600.0);
+    let runs = plan(&all).expect("plan");
+    let outputs: Vec<&str> = runs.iter().map(PlannedRun::output).collect();
+    assert_eq!(
+        outputs,
+        [
+            "r1_b1_0000.pos",
+            "r2_b1_0000.pos",
+            "r1_b2_0000.pos",
+            "r2_b2_0000.pos",
+            "r1_b1_0010.pos",
+            "r2_b1_0010.pos",
+            "r1_b2_0010.pos",
+            "r2_b2_0010.pos",
+        ]
+    );
 }
 
 #[test]
@@ -436,6 +528,7 @@ fn a_session_without_data_is_left_out_and_named() {
     gap.session = Some(600.0);
     let reports = single(&gap).expect("run");
     assert_eq!(reports[0].files, std::slice::from_ref(&name));
+    assert!(reports[0].skipped.iter().all(|s| s.output == name));
     let skipped: Vec<Option<Time>> = reports[0].skipped.iter().map(|s| s.span.start).collect();
     assert_eq!(
         skipped,
