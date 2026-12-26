@@ -7,9 +7,10 @@
 use std::time::Instant;
 
 use eframe::egui;
+use rtklib2_formats::ntrip::SourceTableEntry;
 
-use super::{STALE_COLOR, kind_color, shown_text, value_label};
-use crate::corrections::{Corrections, FileState, State};
+use super::{STALE_COLOR, distance_text, kind_color, shown_text, value_label};
+use crate::corrections::{Corrections, FileState, State, Table};
 use crate::layers::{Mark, paint_mark};
 use crate::message::{LiveData, STALE_LIMIT, is_stale};
 use crate::ntrip_session::{GGA_PERIOD, gga_fix};
@@ -47,6 +48,26 @@ const STATE_RADIUS: f32 = 6.0;
 /// it is taken, so this only bounds its escapes.
 const STATE_CHARS: usize = 400;
 
+/// Most characters of a cell of the list and of its hover text.
+const CELL_CHARS: usize = 64;
+const HOVER_CHARS: usize = 300;
+
+/// The columns of the list and the part of the width that each takes.
+const COLUMNS: [(&str, f32); 6] = [
+    ("Mountpoint", 0.24),
+    ("Format", 0.17),
+    ("Systems", 0.21),
+    ("Country", 0.11),
+    ("Distance", 0.12),
+    ("Wants position", 0.15),
+];
+
+/// The space between two columns, points.
+const COLUMN_GAP: f32 = 6.0;
+
+/// The height of the list, points; more rows scroll.
+const TABLE_HEIGHT: f32 = 200.0;
+
 /// What the user asks for in the view.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Ask {
@@ -59,6 +80,8 @@ pub(crate) enum Ask {
 pub(crate) struct Seen<'a> {
     pub(crate) recording: bool,
     pub(crate) live: &'a LiveData,
+    /// The position of the receiver in ECEF (m).
+    pub(crate) receiver: Option<[f64; 3]>,
     pub(crate) now: Instant,
 }
 
@@ -80,6 +103,7 @@ pub(crate) fn show(
         .show(ui, |ui| {
             state_line(ui, corrections, seen.now);
             asked = form(ui, corrections);
+            table(ui, corrections, seen.receiver);
             ui.separator();
             boxes(ui, corrections, seen);
             ui.separator();
@@ -192,6 +216,127 @@ fn form(ui: &mut egui::Ui, corrections: &mut Corrections) -> Option<Ask> {
         ui.colored_label(ui.visuals().error_fg_color, error);
     }
     asked
+}
+
+/// One row of the list: its cells in the widths of [`COLUMNS`].
+fn table_row(
+    ui: &mut egui::Ui,
+    cells: [&str; 6],
+    strong: bool,
+    sense: egui::Sense,
+) -> egui::Response {
+    let height = ui.text_style_height(&egui::TextStyle::Body);
+    let width = ui.available_width();
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, height), sense);
+    if sense.senses_click() && response.hovered() {
+        let fill = ui.visuals().widgets.hovered.weak_bg_fill;
+        ui.painter().rect_filled(rect, 0.0, fill);
+    }
+    let color = if strong {
+        ui.visuals().strong_text_color()
+    } else {
+        ui.visuals().text_color()
+    };
+    let mut left = rect.left();
+    for (cell, (_, part)) in cells.into_iter().zip(COLUMNS) {
+        let room = width * part;
+        let galley = egui::WidgetText::from(cell).into_galley(
+            ui,
+            Some(egui::TextWrapMode::Truncate),
+            (room - COLUMN_GAP).max(0.0),
+            egui::TextStyle::Body,
+        );
+        ui.painter()
+            .galley(egui::pos2(left, rect.top()), galley, color);
+        left += room;
+    }
+    response
+}
+
+/// The texts of the row of `entry`, `away` metres from the receiver.
+fn cells(entry: &SourceTableEntry, away: Option<f64>) -> [String; 6] {
+    let text = |text: &str| shown_text(text, CELL_CHARS);
+    let wants = match entry.nmea {
+        Some(1) => "yes",
+        Some(0) => "no",
+        _ => "",
+    };
+    [
+        text(&entry.mountpoint),
+        text(&entry.format),
+        text(&entry.systems),
+        text(&entry.country),
+        away.map(distance_text).unwrap_or_default(),
+        wants.to_owned(),
+    ]
+}
+
+/// What the pointer on the row of `entry` says.
+fn row_hover(entry: &SourceTableEntry) -> String {
+    [&entry.identifier, &entry.format_details, &entry.network]
+        .map(|text| shown_text(text, HOVER_CHARS))
+        .join("\n")
+}
+
+/// The list of mountpoints of the caster, or what became of its reading. A click on a
+/// row takes its mountpoint, when the fields can change.
+fn table(ui: &mut egui::Ui, corrections: &mut Corrections, receiver: Option<[f64; 3]>) {
+    corrections.follow_form();
+    let count = match &corrections.table {
+        Table::None => return,
+        Table::Reading(_) => {
+            ui.label("Reading the list...");
+            return;
+        }
+        Table::Failed(text) => {
+            ui.add(egui::Label::new(text.as_str()).wrap());
+            return;
+        }
+        Table::Rows(entries) => entries.len(),
+    };
+    if count == 0 {
+        ui.label("The caster lists no mountpoint.");
+        return;
+    }
+    let sense = if corrections.is_busy() {
+        egui::Sense::hover()
+    } else {
+        egui::Sense::click()
+    };
+    table_row(
+        ui,
+        COLUMNS.map(|(name, _)| name),
+        true,
+        egui::Sense::hover(),
+    );
+    let height = ui.text_style_height(&egui::TextStyle::Body);
+    let rows = corrections.rows(receiver).to_vec();
+    let mut picked = None;
+    egui::ScrollArea::vertical()
+        .id_salt("source_table")
+        .max_height(TABLE_HEIGHT)
+        .auto_shrink([false, true])
+        .show_rows(ui, height, rows.len(), |ui, shown| {
+            let Table::Rows(entries) = &corrections.table else {
+                return;
+            };
+            for &(row, away) in &rows[shown] {
+                let entry = &entries[row];
+                let texts = cells(entry, away);
+                let chosen = entry.mountpoint == corrections.form.mountpoint;
+                let response = table_row(ui, texts.each_ref().map(String::as_str), chosen, sense);
+                let name = texts[0].clone();
+                response.widget_info(|| {
+                    egui::WidgetInfo::selected(egui::Role::Button, true, chosen, name.as_str())
+                });
+                if response.on_hover_text(row_hover(entry)).clicked() {
+                    picked = Some(row);
+                }
+            }
+        });
+    if let Some(row) = picked {
+        corrections.pick(row);
+    }
 }
 
 /// The line below the box of the position.

@@ -71,6 +71,7 @@ fn the_line_of_the_position_says_why_none_is_sent() {
         let seen = Seen {
             recording: false,
             live: &data,
+            receiver: None,
             now: at,
         };
         gga_text(corrections, &seen)

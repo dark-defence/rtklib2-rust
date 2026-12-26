@@ -11,11 +11,13 @@ use std::path::PathBuf;
 use std::sync::mpsc::{Sender, TryRecvError};
 use std::time::Instant;
 
+use rtklib2_core::coord::{EcefPosition, Geodetic, ecef_to_geodetic, geodetic_to_ecef};
 use rtklib2_formats::ntrip::SourceTableEntry;
 use rtklib2_formats::rtcm3::{ReaderStats, StationInfo};
 use rtklib2_stream::ntrip::{NtripSettings, source_table};
 
 use crate::job::{Job, Polled};
+use crate::map::path::on_ellipsoid;
 use crate::message::{Counts, LiveData, STALE_LIMIT, is_stale};
 use crate::ntrip_session::{
     BaseSatellites, CONNECT_TIMEOUT, CasterCommand, CasterData, CasterEvent, CasterHandle, gga_fix,
@@ -38,6 +40,54 @@ const LIST_THREAD_NAME: &str = "rtklib2-ntrip-list";
 
 /// Said when the thread of a connection ends with no reason.
 const THREAD_ENDED_TEXT: &str = "the connection thread ended";
+
+/// The order of the list is made again when the receiver has moved this far (m).
+const ORDER_STEP_M: f64 = 100.0;
+
+/// A row of the list in the order of the view: its place in the table and the
+/// distance from the receiver (m), when both have a place.
+pub(crate) type Row = (usize, Option<f64>);
+
+/// The distance between two points in ECEF (m), a straight line.
+pub(crate) fn distance_m(a: [f64; 3], b: [f64; 3]) -> f64 {
+    let apart: [f64; 3] = std::array::from_fn(|i| a[i] - b[i]);
+    apart[0].hypot(apart[1]).hypot(apart[2])
+}
+
+/// The point on the ellipsoid below `ecef`.
+fn on_ground_below(ecef: [f64; 3]) -> [f64; 3] {
+    let place = ecef_to_geodetic(&EcefPosition::from_raw(ecef));
+    let ground = Geodetic::from_raw([place.latitude_rad(), place.longitude_rad(), 0.0]);
+    geodetic_to_ecef(&ground).into_array()
+}
+
+/// The place of a station of the list on the ground; `None` without a usable one.
+fn place_of(entry: &SourceTableEntry) -> Option<[f64; 3]> {
+    let (lat, lon) = (entry.latitude?, entry.longitude?);
+    let usable = (-90.0..=90.0).contains(&lat) && (-180.0..=360.0).contains(&lon);
+    usable.then(|| on_ellipsoid([lon, lat]))
+}
+
+/// The rows of `entries`: the nearest to `receiver` first and those without a place
+/// last; without a receiver the order of the table. Both points are taken at height 0.
+pub(crate) fn rows_in_order(entries: &[SourceTableEntry], receiver: Option<[f64; 3]>) -> Vec<Row> {
+    let receiver = receiver.map(on_ground_below);
+    let mut rows: Vec<Row> = entries
+        .iter()
+        .enumerate()
+        .map(|(row, entry)| {
+            let away = receiver.zip(place_of(entry));
+            (row, away.map(|(from, to)| distance_m(from, to)))
+        })
+        .collect();
+    if receiver.is_some() {
+        rows.sort_by(|a, b| {
+            let key = |row: &Row| row.1.unwrap_or(f64::INFINITY);
+            key(a).total_cmp(&key(b))
+        });
+    }
+    rows
+}
 
 /// A text that no `Debug` output and no log may hold.
 #[derive(Clone, Default, PartialEq, Eq)]
@@ -217,6 +267,9 @@ pub(crate) struct Corrections {
     /// What is wrong with the fields, until the next request.
     pub(crate) input_error: Option<String>,
     pub(crate) table: Table,
+    /// The rows of `table` in the order of the view, and the receiver point that
+    /// they were ordered for.
+    order: Option<(Option<[f64; 3]>, Vec<Row>)>,
     /// The caster and port of `table`.
     table_of: (String, String),
     pub(crate) state: State,
@@ -247,6 +300,7 @@ impl Default for Corrections {
             form: Form::default(),
             input_error: None,
             table: Table::None,
+            order: None,
             table_of: Default::default(),
             state: State::Idle,
             handle: None,
@@ -301,6 +355,7 @@ impl Corrections {
     /// Takes the work that reads the list.
     pub(crate) fn read_list(&mut self, job: Job<Result<Vec<SourceTableEntry>, String>>) {
         self.input_error = None;
+        self.order = None;
         self.table_of = (self.form.caster.clone(), self.form.port.clone());
         self.table = Table::Reading(job);
     }
@@ -310,6 +365,23 @@ impl Corrections {
         if self.table_of != (self.form.caster.clone(), self.form.port.clone()) {
             self.table = Table::None;
         }
+    }
+
+    /// The rows of the list in the order of the view, for the receiver at `receiver`.
+    /// Empty without a list.
+    pub(crate) fn rows(&mut self, receiver: Option<[f64; 3]>) -> &[Row] {
+        let Table::Rows(entries) = &self.table else {
+            return &[];
+        };
+        let moved = |from: &Option<[f64; 3]>| match (from, receiver) {
+            (Some(from), Some(to)) => distance_m(*from, to) > ORDER_STEP_M,
+            (None, None) => false,
+            _ => true,
+        };
+        if self.order.as_ref().is_none_or(|(from, _)| moved(from)) {
+            self.order = Some((receiver, rows_in_order(entries, receiver)));
+        }
+        self.order.as_ref().map_or(&[], |(_, rows)| rows)
     }
 
     /// Sets the mountpoint of `row` of the list, and whether its station wants the
@@ -507,6 +579,7 @@ impl Corrections {
         let Table::Reading(job) = &mut self.table else {
             return;
         };
+        self.order = None;
         self.table = match job.poll() {
             Polled::Running => return,
             Polled::Done(Ok(rows)) => Table::Rows(rows),

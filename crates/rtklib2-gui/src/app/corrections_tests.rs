@@ -158,11 +158,13 @@ fn the_end_of_the_program_waits_for_no_caster_thread() {
 #[cfg(debug_assertions)]
 mod draw {
     use eframe::egui;
+    use rtklib2_formats::ntrip::{SourceTableEntry, parse_source_table};
 
     use super::super::View;
-    use super::super::draw_tests::{Drawn, SCREEN, frame_of};
+    use super::super::draw_tests::{Drawn, SCREEN, click, frame_of, spoken};
     use super::*;
     use crate::corrections::Secret;
+    use crate::job::Job;
 
     /// Draws the view Corrections for two frames in a window of `size` points.
     pub(super) fn view_of(app: &mut App, size: egui::Vec2) -> Drawn {
@@ -282,5 +284,103 @@ mod draw {
         assert!(drawn.has("This is a recording. There is no receiver to correct."));
         assert!(drawn.has("Select a connected receiver, or connect one."));
         assert!(!drawn.has("Get the list"));
+    }
+
+    /// A row of a list; `\u{202e}` stands before `name` in each text of the caster.
+    fn hidden_entry(name: &str, nmea: &str) -> SourceTableEntry {
+        let hidden = '\u{202e}';
+        let line = format!(
+            "STR;{name}{hidden};{hidden}City;{hidden}RTCM;{hidden}1004;2;{hidden}GPS;\
+             {hidden}NET;{hidden}X;10.00;20.00;{nmea};0;gen;none;B;N;9600;\r\nENDSOURCETABLE\r\n"
+        );
+        let mut rows = parse_source_table(&line).expect("a row");
+        rows.swap_remove(0)
+    }
+
+    fn with_table(rows: Vec<SourceTableEntry>) -> App {
+        let mut app = filled();
+        app.entry_mut()
+            .corrections
+            .read_list(Job::start("test", |_| Ok(rows), || {}));
+        let start = Instant::now();
+        while app.entry().corrections.is_busy() {
+            assert!(start.elapsed() < WAIT);
+            std::thread::yield_now();
+            poll(&mut app);
+        }
+        app
+    }
+
+    #[test]
+    fn the_list_shows_reading_error_and_empty_states() {
+        let mut app = filled();
+        let (release, wait) = mpsc::channel::<()>();
+        let work = move |_: &_| {
+            let _ = wait.recv_timeout(WAIT);
+            Err("made-up \u{202e}reason".to_owned())
+        };
+        app.entry_mut()
+            .corrections
+            .read_list(Job::start("test", work, || {}));
+        assert!(view(&mut app).has("Reading the list..."));
+        release.send(()).expect("the work waits");
+        let start = Instant::now();
+        while app.entry().corrections.is_busy() {
+            assert!(start.elapsed() < WAIT);
+            std::thread::yield_now();
+            poll(&mut app);
+        }
+        let drawn = view(&mut app);
+        assert!(
+            drawn.has(r"No list: made-up \u{202e}reason"),
+            "{}",
+            drawn.text
+        );
+        let mut app = with_table(Vec::new());
+        assert!(view(&mut app).has("The caster lists no mountpoint."));
+    }
+
+    #[test]
+    fn a_click_on_a_row_takes_its_mountpoint_and_shows_no_hidden_character() {
+        let mut app = with_table(vec![hidden_entry("ONE", "1"), hidden_entry("TWO", "0")]);
+        app.ctx.enable_accesskit();
+        app.view = View::Corrections;
+        let drawn = view(&mut app);
+        for text in [
+            "Mountpoint",
+            "Format",
+            "Systems",
+            "Country",
+            "Distance",
+            "Wants position",
+        ] {
+            assert!(drawn.has(text), "{text}");
+        }
+        assert!(drawn.has(r"ONE\u{202e}") && drawn.has("yes") && drawn.has("no"));
+        let at = spoken(&mut app, r"ONE\u{202e}");
+        click(&mut app, at);
+        assert_eq!(app.entry().corrections.form.mountpoint, "ONE\u{202e}");
+        assert!(app.entry().corrections.gga());
+        let drawn = view(&mut app);
+        assert!(!drawn.text.contains('\u{202e}'), "{}", drawn.text);
+        // The station texts and the end of a connection are escaped too.
+        app.entry_mut().corrections.take(CasterEvent::Ended {
+            reason: "no\u{2028}more".to_owned(),
+            at: Instant::now(),
+        });
+        let drawn = view(&mut app);
+        assert!(drawn.has(r"Ended: no\u{2028}more"), "{}", drawn.text);
+        assert!(!drawn.text.contains('\u{2028}'));
+    }
+
+    #[test]
+    fn only_the_rows_in_view_of_a_long_list_are_drawn() {
+        let rows = (0..5000)
+            .map(|i| hidden_entry(&format!("M{i:04}"), "0"))
+            .collect();
+        let mut app = with_table(rows);
+        let drawn = view_of(&mut app, egui::vec2(800.0, 500.0));
+        assert!(drawn.has("M0000"), "{}", drawn.text);
+        assert!(!drawn.has("M0100") && !drawn.has("M4999"));
     }
 }

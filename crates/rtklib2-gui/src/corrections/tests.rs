@@ -379,3 +379,55 @@ fn the_newest_fix_goes_to_the_caster_while_its_box_is_on() {
     assert!(sentence.starts_with(b"$GPGGA,115959.75,"));
     poll_until(&mut corrections, |c| c.gga_sent.is_some());
 }
+
+// Two points 3 m and 4 m apart on two axes of ECEF are 5 m apart.
+#[test]
+fn the_distance_is_a_straight_line() {
+    let from = [3_000_000.0, 4_000_000.0, 3_000_000.0];
+    let to = [from[0] + 3.0, from[1], from[2] - 4.0];
+    assert_eq!(distance_m(from, to), 5.0);
+}
+
+fn station(mountpoint: &str, lat: &str, lon: &str) -> SourceTableEntry {
+    let mut one = entry(mountpoint, None);
+    one.latitude = lat.parse().ok();
+    one.longitude = lon.parse().ok();
+    one
+}
+
+// On the equator one degree of longitude is 6,378,137 m * pi / 180 = 111,319.5 m of
+// arc (WGS 84). The receiver stands at longitude 0, 500 m high: the height is not used.
+#[test]
+fn the_nearest_station_comes_first_and_one_without_a_place_last() {
+    let entries = [
+        station("FAR", "0", "2"),
+        station("NOWHERE", "", ""),
+        station("BAD", "91", "0"),
+        station("NAN", "NaN", "0"),
+        station("NEAR", "0", "1"),
+    ];
+    let receiver = [6_378_137.0 + 500.0, 0.0, 0.0];
+    let rows = rows_in_order(&entries, Some(receiver));
+    let order: Vec<usize> = rows.iter().map(|row| row.0).collect();
+    assert_eq!(order, [4, 0, 1, 2, 3]);
+    let near = rows[0].1.expect("a distance");
+    assert!((near - 111_318.0).abs() < 2.0, "{near}");
+    let plain: Vec<Row> = rows_in_order(&entries, None);
+    assert!(plain.iter().enumerate().all(|(i, &row)| row == (i, None)));
+}
+
+// The rows are ordered again only after the receiver has moved by 100 m.
+#[test]
+fn the_order_follows_a_receiver_that_moves() {
+    let mut corrections = filled();
+    corrections.table = Table::Rows(vec![station("WEST", "0", "-1"), station("EAST", "0", "1")]);
+    let at = |lon: f64| {
+        let lon = lon.to_radians();
+        Some([6_378_137.0 * lon.cos(), 6_378_137.0 * lon.sin(), 0.0])
+    };
+    let first = |corrections: &mut Corrections, lon| corrections.rows(at(lon))[0].0;
+    assert_eq!(first(&mut corrections, -0.0004), 0);
+    // 0.0008 degrees are 89 m: the order stays.
+    assert_eq!(first(&mut corrections, 0.0004), 0);
+    assert_eq!(first(&mut corrections, 0.5), 1);
+}

@@ -1163,6 +1163,7 @@ impl App {
                 let seen = corrections::Seen {
                     recording,
                     live,
+                    receiver: receiver_position(&model.tracks, None),
                     now,
                 };
                 return (None, None, corrections::show(ui, corrections, &seen));
