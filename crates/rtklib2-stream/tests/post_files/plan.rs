@@ -5,7 +5,7 @@
 //! the module documentation of `rtklib2_stream::post_files`; the marks are made up.
 
 use rtklib2_stream::post_files::{
-    PlanTemplate, PlannedResult, PlannedRun, plan, run_all, run_planned_to_writer,
+    PlanTemplate, PlannedResult, PlannedRun, SkippedRun, plan, run_all, run_planned_to_writer,
 };
 
 use super::*;
@@ -29,32 +29,58 @@ fn template(rover: &[&str], base: &[&str], nav: &[&str], output: &str) -> PlanTe
     template
 }
 
+/// The report of a file and its sessions with no data.
+#[derive(Debug)]
+struct Done {
+    report: PostReport,
+    skipped: Vec<SkippedRun>,
+}
+
+impl std::ops::Deref for Done {
+    type Target = PostReport;
+
+    fn deref(&self) -> &PostReport {
+        &self.report
+    }
+}
+
 /// The reports, or the first error of a file.
-fn reports(results: Vec<PlannedResult>) -> Result<Vec<PostReport>, PostError> {
-    results.into_iter().map(|one| one.result).collect()
+fn reports(results: Vec<PlannedResult>) -> Result<Vec<Done>, PostError> {
+    let done = |one: PlannedResult| {
+        let report = one.result?;
+        assert_eq!(
+            (&one.files, &one.missing_files),
+            (&report.files, &report.missing_files)
+        );
+        Ok(Done {
+            report,
+            skipped: one.skipped,
+        })
+    };
+    results.into_iter().map(done).collect()
 }
 
 /// Does a plan with the options of `conf`.
-fn call(template: &PlanTemplate, conf: &str) -> Result<Vec<PostReport>, PostError> {
+fn call(template: &PlanTemplate, conf: &str) -> Result<Vec<Done>, PostError> {
     at_root();
     let (options, conf) = options(conf);
     reports(run_all(
         &plan(template)?,
         &source(&conf),
         &output(),
-        &mut |_, _| Ok(options.clone()),
+        &mut |_, _, _| Ok(options.clone()),
         &mut |_| ControlFlow::Continue(()),
     )?)
 }
 
 /// The reports of a single point run of a plan.
-fn single(template: &PlanTemplate) -> Result<Vec<PostReport>, PostError> {
+fn single(template: &PlanTemplate) -> Result<Vec<Done>, PostError> {
     at_root();
     reports(run_all(
         &plan(template)?,
         &BasePosition::Header,
         &output(),
-        &mut |_, _| Ok(PostOptions::single(SppOptions::default())),
+        &mut |_, _, _| Ok(PostOptions::single(SppOptions::default())),
         &mut |_| ControlFlow::Continue(()),
     )?)
 }
@@ -170,7 +196,7 @@ fn an_output_with_a_time_key_word_gives_a_file_for_each_session() {
             &plan(&two_sessions(&temp.name(name))).expect("plan"),
             &source(&conf),
             &output,
-            &mut |_, _| Ok(options.clone()),
+            &mut |_, _, _| Ok(options.clone()),
             &mut |_| ControlFlow::Continue(()),
         )
         .and_then(reports)
@@ -207,7 +233,7 @@ fn a_stop_starts_no_further_session_and_each_run_asks_for_its_options() {
             &sessions,
             &source(&conf),
             &output(),
-            &mut |_, pos| {
+            &mut |_, _, pos| {
                 assert!(pos.option_lines.is_empty(), "a new copy for each run");
                 pos.option_lines = vec!["a".to_owned()];
                 prepared += 1;
@@ -404,7 +430,7 @@ fn runs_of_two_plans_with_one_output_name_are_refused() {
         &runs,
         &BasePosition::Header,
         &output(),
-        &mut |_, _| Ok(PostOptions::single(SppOptions::default())),
+        &mut |_, _, _| Ok(PostOptions::single(SppOptions::default())),
         &mut |_| ControlFlow::Continue(()),
     )
     .expect_err("one name");
@@ -525,7 +551,6 @@ fn a_session_without_data_is_left_out_and_named() {
     gap.session = Some(600.0);
     let reports = single(&gap).expect("run");
     assert_eq!(reports[0].files, std::slice::from_ref(&name));
-    assert!(reports[0].skipped.iter().all(|s| s.output == name));
     let skipped: Vec<Option<Time>> = reports[0].skipped.iter().map(|s| s.span.start).collect();
     assert_eq!(
         skipped,
@@ -809,7 +834,7 @@ fn sessions_without_a_base_keep_a_line_for_each_mark() {
         &plan(&sessions).expect("plan"),
         &BasePosition::Header,
         &output(),
-        &mut |_, _| Ok(PostOptions::relative(RtkOptions::default())),
+        &mut |_, _, _| Ok(PostOptions::relative(RtkOptions::default())),
         &mut |_| ControlFlow::Continue(()),
     )
     .and_then(reports)
@@ -874,8 +899,19 @@ fn a_later_session_that_fails_keeps_the_lines_so_far() {
     let mark = format!("> 2008 05 26 05 59 58.5000000  5  0\n{before}");
     std::fs::write(temp.name("r_f.obs"), first.replace(before, &mark)).expect("made file");
     hours.output = temp.name("out.pos");
-    let error = single(&hours).expect_err("kind of file");
+    let results = run_all(
+        &plan(&hours).expect("plan"),
+        &BasePosition::Header,
+        &output(),
+        &mut |_, _, _| Ok(PostOptions::single(SppOptions::default())),
+        &mut |_| ControlFlow::Continue(()),
+    )
+    .expect("results");
+    let error = results[0].result.as_ref().expect_err("kind of file");
     assert!(matches!(error, PostError::FileKind { .. }), "{error}");
+    let files = [temp.name("out.pos"), temp.name("out_events.pos")];
+    assert_eq!(results[0].files, files);
+    assert!(results[0].skipped.is_empty());
     let lines = event_lines(&temp.name("out_events.pos"));
     let made = lines
         .iter()
@@ -905,7 +941,7 @@ fn an_epoch_that_two_sessions_share_has_two_lines() {
         &plan(&sessions).expect("plan"),
         &BasePosition::Header,
         &output(),
-        &mut |_, _| {
+        &mut |_, _, _| {
             let mut spp = SppOptions::default();
             spp.systems = vec![
                 System::Gps,
@@ -960,7 +996,7 @@ fn results(template: &PlanTemplate) -> Vec<PlannedResult> {
         &plan(template).expect("plan"),
         &source(&conf),
         &output(),
-        &mut |_, _| Ok(options.clone()),
+        &mut |_, _, _| Ok(options.clone()),
         &mut |_| ControlFlow::Continue(()),
     )
     .expect("results")
@@ -1074,7 +1110,7 @@ fn an_output_that_is_an_input_of_a_failed_station_is_refused() {
         &plan(&key).expect("plan"),
         &BasePosition::Header,
         &super::output(),
-        &mut |_, _| Ok(PostOptions::single(SppOptions::default())),
+        &mut |_, _, _| Ok(PostOptions::single(SppOptions::default())),
         &mut |_| ControlFlow::Continue(()),
     )
     .expect("results");
@@ -1100,7 +1136,7 @@ fn a_writer_leaves_out_a_missing_hour_and_names_it() {
         &BasePosition::Header,
         &output(),
         &mut out,
-        &mut |_, _| Ok(PostOptions::single(SppOptions::default())),
+        &mut |_, _, _| Ok(PostOptions::single(SppOptions::default())),
         &mut |_| ControlFlow::Continue(()),
     )
     .expect("run");
@@ -1126,7 +1162,7 @@ fn a_stop_starts_no_further_file() {
         &plan(&key).expect("plan"),
         &source(&conf),
         &output(),
-        &mut |_, _| Ok(options.clone()),
+        &mut |_, _, _| Ok(options.clone()),
         &mut |_| ControlFlow::Break(()),
     )
     .expect("results");

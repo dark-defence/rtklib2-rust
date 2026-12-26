@@ -179,8 +179,10 @@ let results = run_all(&plan(&template)?, &BasePosition::Header, &output, prepare
 `plan` gives the names of all runs before a file is read. `run_all` gives one result for
 each `.pos` file: the report, or the error of that file. An error of one file does not end
 the others. `run_planned_to_writer` does one run of the plan into a writer. An output name
-without time keywords gets all sessions in one file. `PostReport::missing_files` names the files of a span that are not there, and
-`PostReport::skipped` the sessions that had no data.
+without time keywords gets all sessions in one file. `PlannedResult` names the files that
+were made, the input files that are not there (`missing_files`) and the sessions that had no
+data (`skipped`), also when the result is an error. `prepare` of `run_all` and
+`run_planned_to_writer` gets the `PlannedRun` first.
 
 A session ends 0.025 s before the next one starts, and each takes epochs up to 0.025 s
 outside its span. An epoch less than 0.025 s before the start of a session is solved in
