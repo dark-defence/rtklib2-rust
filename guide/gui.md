@@ -111,8 +111,8 @@ has a filled background.
 
 The menu **...** of a receiver renames it, shows it on the map, copies the latitude and
 longitude of its newest position, moves it up or down, and removes it. **Go to** and the
-double click take **Raw** when its box is on, else **Processed**; with both boxes off the
-view does not change. **Rename** turns the name into a field: Enter or a click elsewhere
+double click take **Raw** when its box is on, else **Processed**, else the row **No
+weight** of a [recording](#recordings); with all boxes off the view does not change. **Rename** turns the name into a field: Enter or a click elsewhere
 takes the new name, Escape keeps the old one. A name has at most 24 characters. A name
 that another receiver has gets a number, such as **Rover (2)**. A connected receiver
 cannot be removed: disconnect it first. The last one stays. Removing a receiver drops its
@@ -130,7 +130,8 @@ dialogs of **Configuration** name the receiver too. The view **Map** shows all r
 the view **Plots** shows solution files and [recordings](#recordings), not a connected
 receiver. The map shows each receiver with its own name and at most two tracks: **Raw**,
 the position that the receiver reports, and **Processed**, the position that rtklib2
-computes from its measurements. **Go to receiver** and **Follow** take the selected
+computes from its measurements. A [recording](#recordings) can have a third one, **No
+weight**. **Go to receiver** and **Follow** take the selected
 receiver. The order of the list is the order on the map: the first lies on top.
 
 With two receivers or more, the head of the view **Map** has **All receivers:** with the
@@ -179,8 +180,8 @@ selected. It goes to the view **Map**; from **Map** or **Plots** the view stays.
 shows its two positions beside the solution files, as **log.ubx, raw** and **log.ubx,
 processed** for a file **log.ubx**. Nothing is sent to a receiver, and nothing can be sent
 from such an entry. The program reads one recording at a time and shows a bar with
-**Cancel** while it does; others wait. Receivers and recordings together are at most
-eight.
+**Cancel** while it does; others wait. A position without the weight (see below) waits
+in the same way. Receivers and recordings together are at most eight.
 
 The views show the recording at the moment of the [time bar](#time-bar), and at its end
 while none is picked. **Configuration** shows no settings for it: a recording has no
@@ -192,6 +193,17 @@ position**. Processed needs raw measurements in the recording. To have them, tur
 **raw measurements in RAM** before you record. Below the list, the block **Recording**
 shows the first and last time (GPS time), the size, the number of positions, **Make
 RINEX...** and **Close**. Close takes the entry away; the file stays.
+
+The position of **Processed** is computed with the weight by signal strength (see [The
+live single point solution](#the-live-single-point-solution)). **Compute without weight**
+in the block **Recording** computes it again from the same file without that weight. The
+first track stays. While this runs, the row **No weight** shows how far it is and
+**Cancel**. Then the row has its own mark, box and distance, like the two others, and the
+track is on the map and in the view **Plots**, as **log.ubx, no weight**. Its menu has
+**Remove**, which brings the button back. The views of the entry, also **rtklib2** and the
+moment of the time bar, show the run with the weight; at a moment the track without it has
+its mark on the map as the others have. The button is there when **Processed** has a
+position. The file must be as it was when the recording was opened.
 
 To show a moment, the program reads the file again from a place before it, so the file
 must stay as it was. When it was changed or removed, the block **Recording** says so and
@@ -283,8 +295,8 @@ are the two boxes. A time span, a choice of systems and the other options need
 
 ## Layers
 
-The left panel lists the two positions of each receiver under it, in the block
-**Receivers**, and the open files under **Layers**. The row of a solution file has a box
+The left panel lists the two positions of each receiver under it (a recording can have a
+third, see below), in the block **Receivers**, and the open files under **Layers**. The row of a solution file has a box
 that shows or hides the file on the map and in the view **Plots**, its mark and colour,
 the kinds of its solutions and a menu to change its look, to move it, to go to its track
 or to remove it. A double click on the row goes to its track. A solution file is added
@@ -295,12 +307,14 @@ with the first mark and colour that no other row has, and after six rows grey.
 - **Processed** is the position that rtklib2 computes from the measurements of the
   receiver.
 
-Each of these two rows has the mark and the colour of its track, its name and, at the
+Each of these rows has the mark and the colour of its track, its name and, at the
 right, a distance or words that stand in its place (see below). The distance says that 95%
 of the points are at most this far from the mean place of the track, in the horizontal
 plane. It says how much the points spread. It is not an error against a known place. Point
 at one of these rows to read the number of points, the times and the solution types. For a
 file with a place on the map, the distance shows when you point at its row.
+
+A recording can have the third row **No weight**, see [Recordings](#recordings).
 
 The box of a row shows or hides the track on the map. The box **Processed** also starts the
 calculation of rtklib2: it does what the switch **rtklib2 SPP** of the view **rtklib2**
