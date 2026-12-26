@@ -6,7 +6,10 @@
 //! find the check.
 
 use super::*;
+use crate::app::file_tests::open_and_read;
+use crate::app::replay_tests::settle;
 use crate::layers::Position;
+use crate::recording::tests::{LogFile, dated_pvt};
 use crate::satellites::tests::nav_sat as made_nav_sat;
 
 /// 00:57:30 of the day of the stored data, after the epoch of [`ITOW_MS`] (s).
@@ -433,4 +436,114 @@ fn p24_a_moment_draws_in_both_themes_and_sizes() {
             }
         }
     }
+}
+
+/// A NAV-HPPOSLLH (u-blox interface description, 3.15.7) of the epoch `itow_ms` at the
+/// place of `ecef`, on the ground.
+fn position_of(itow_ms: u32, ecef: [f64; 3]) -> Vec<u8> {
+    let ground = on_ground(ecef);
+    let e7 = |rad: f64| (rad.to_degrees() * 1e7).round() as i32;
+    let mut payload = vec![0u8; 36];
+    payload[4..8].copy_from_slice(&itow_ms.to_le_bytes());
+    payload[8..12].copy_from_slice(&e7(ground.longitude_rad()).to_le_bytes());
+    payload[12..16].copy_from_slice(&e7(ground.latitude_rad()).to_le_bytes());
+    let frame = Frame::new(0x01, 0x14, payload).expect("a frame");
+    frame.to_bytes()
+}
+
+/// A recording with the stored satellites by their angles: three epochs from 00:07:30
+/// at the stored place, and three from 00:57:30 far from it.
+fn moving_log() -> Vec<u8> {
+    let mut bytes = Vec::new();
+    for (start, place) in [(0, receiver()), (LATER_S, west())] {
+        for second in start..start + 3 {
+            let itow = ITOW_MS + 1000 * second;
+            let mut sat = nav_sat(&stored_keys());
+            sat.itow_ms = itow;
+            let count = u8::try_from(sat.satellites.len()).expect("few");
+            let mut payload = itow.to_le_bytes().to_vec();
+            payload.extend([1, count, 0, 0]);
+            for one in &sat.satellites {
+                let angles = (one.elevation_deg, one.azimuth_deg);
+                let (elevation, azimuth) = (angles.0.expect("an angle"), angles.1.expect("one"));
+                payload.extend([one.gnss_id, one.sv_id, one.cno_dbhz]);
+                payload.extend(elevation.to_le_bytes());
+                payload.extend(azimuth.to_le_bytes());
+                payload.extend([0, 0]);
+                payload.extend((u32::from(one.used) << 3).to_le_bytes());
+            }
+            bytes.extend(dated_pvt(2442, itow));
+            let frame = Frame::new(NavSat::CLASS, NavSat::ID, payload).expect("a frame");
+            bytes.extend(frame.to_bytes());
+            bytes.extend(position_of(itow, place));
+        }
+    }
+    bytes
+}
+
+/// The target of the camera that **Satellites** gives for a receiver at `ecef`: 58 deg
+/// east of it, at half of its latitude.
+fn assert_looks_past(app: &App, ecef: [f64; 3], id: &str) {
+    let camera = app.map.camera.expect("a camera");
+    let ground = on_ground(ecef);
+    let east = ground.longitude_rad() + 58.0_f64.to_radians();
+    let turn = std::f64::consts::TAU;
+    let off = (camera.lon - east).rem_euclid(turn);
+    assert!(off.min(turn - off) < 0.01, "{id} longitude {off}");
+    let half = ground.latitude_rad() / 2.0;
+    assert!((camera.lat - half).abs() < 0.01, "{id} latitude");
+}
+
+#[test]
+fn p14_a_recording_shows_its_receiver_where_it_was_at_the_moment() {
+    let log = LogFile::new("p14", &moving_log());
+    for shown in [true, false] {
+        let mut app = App::offline();
+        open_and_read(&mut app, vec![log.path()]);
+        app.view = View::Map;
+        for (clock, moment, place) in [
+            ("00:07:30", first(), receiver()),
+            ("00:57:30", later(), west()),
+        ] {
+            app.satellites.shown = shown;
+            app.cursor.keep(moment);
+            settle(&mut app);
+            press(&mut app, WIDE, "Satellites");
+            settle(&mut app);
+            assert_looks_past(&app, place, "P14");
+            feed_records(&mut app, day_records());
+            let shapes = drawn(&mut app, WIDE);
+            assert!(
+                has_receiver_mark_at(&shapes, ground_seen(&app, place)),
+                "P14"
+            );
+            // A line to a satellite below the horizon comes out of the Earth elsewhere:
+            // the others start at the receiver.
+            let found = lines(&shapes);
+            let from = |place| {
+                let start = ground_seen(&app, place);
+                found
+                    .iter()
+                    .filter(|line| line.0.distance(start) < 0.5)
+                    .count()
+            };
+            let other = if place == west() { receiver() } else { west() };
+            assert!(from(place) > 10, "P14 start {clock} {}", from(place));
+            assert_eq!(from(other), 0, "P14 not from the other place");
+            app.satellites.chosen.set(key_of("G05"));
+            let expected = distance(traced(clock)[&key_of("G05")].rs, place) / 1000.0;
+            let far = kilometres(&value_of(&mut app, "Distance").expect("P14 row"));
+            assert!((far - expected).abs() < 10.0, "P14 {far} {expected}");
+            app.satellites.chosen.clear();
+        }
+    }
+}
+
+/// Whether the outer ring of the mark of the receiver is at `at`.
+fn has_receiver_mark_at(shapes: &[Shape], at: Pos2) -> bool {
+    let mut all = Vec::new();
+    flat(shapes, &mut all);
+    all.into_iter().any(
+        |shape| matches!(shape, Shape::Circle(c) if c.radius == 8.0 && c.center.distance(at) < 0.5),
+    )
 }

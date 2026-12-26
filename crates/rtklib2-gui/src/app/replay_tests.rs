@@ -41,7 +41,7 @@ fn replay(app: &App) -> &Replay {
 }
 
 /// Draws until the moment of the cursor is in the views.
-fn settle(app: &mut App) {
+pub(super) fn settle(app: &mut App) {
     let end = std::time::Instant::now() + Duration::from_secs(60);
     loop {
         shown(app, HIGH);
