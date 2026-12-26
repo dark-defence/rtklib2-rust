@@ -777,7 +777,7 @@ fn the_legend_stays_inside_the_map_under_a_high_card() {
 }
 
 /// The texts of the left panel of one frame, each with its box.
-fn left_texts(shapes: &[egui::Shape]) -> Vec<(String, egui::Rect)> {
+pub(super) fn left_texts(shapes: &[egui::Shape]) -> Vec<(String, egui::Rect)> {
     fn walk(shape: &egui::Shape, out: &mut Vec<(String, egui::Rect)>) {
         match shape {
             egui::Shape::Text(text) if text.pos.x < 250.0 => out.push((
@@ -799,7 +799,7 @@ fn left_words(shapes: &[egui::Shape]) -> String {
 }
 
 /// Frames of `size` until the list says no `computing`; the last one is given.
-fn numbered(app: &mut App, size: egui::Vec2) -> Vec<egui::Shape> {
+pub(super) fn numbered(app: &mut App, size: egui::Vec2) -> Vec<egui::Shape> {
     for _ in 0..1_000 {
         let (_, shapes) = shown(app, size);
         if !left_words(&shapes).contains("computing") {
@@ -929,7 +929,7 @@ fn the_numbers_fit_the_list_of_a_small_window() {
 }
 
 /// The line segments of the width of the lines every N seconds.
-fn thin_lines(shapes: &[egui::Shape]) -> usize {
+pub(super) fn thin_lines(shapes: &[egui::Shape]) -> usize {
     fn walk(shape: &egui::Shape) -> usize {
         match shape {
             egui::Shape::LineSegment { stroke, .. } => usize::from(stroke.width == 1.0),
