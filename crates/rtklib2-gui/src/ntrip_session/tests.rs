@@ -9,6 +9,9 @@ use rtklib2_formats::ubx::nav::{
     CarrierSolution, FixType, NavDop, NavPvt, Position, UtcDate, UtcTime,
 };
 
+use rtklib2_core::sat::{Satellite, System};
+use rtklib2_core::time::{CalendarFields, Time};
+
 use super::*;
 use crate::common::{read_bytes, read_rtcm3_frames};
 use crate::live_spp::tests::{live, pvt};
@@ -174,9 +177,14 @@ struct Rig {
 }
 
 fn rig_over(link: FakeCaster, slots: usize) -> Rig {
+    rig_at(link, slots, None)
+}
+
+/// A rig whose session knows the time `time`.
+fn rig_at(link: FakeCaster, slots: usize, time: Option<Time>) -> Rig {
     let (commands, command_receiver) = mpsc::channel();
     let (event_sender, events) = mpsc::sync_channel(slots);
-    let session = CasterSession::new(link, command_receiver, event_sender, Box::new(|| {}), None);
+    let session = CasterSession::new(link, command_receiver, event_sender, Box::new(|| {}), time);
     Rig {
         session,
         commands,
@@ -465,4 +473,149 @@ fn a_dropped_connection_reads_and_sends_nothing() {
     assert_eq!(*read_calls.lock().unwrap(), 0);
     assert!(handed_over(&port_receiver).is_empty());
     assert!(rig.events.try_recv().is_err());
+}
+
+/// The GPST of these calendar fields.
+fn gpst(fields: [f64; 6]) -> Time {
+    Time::from_calendar(CalendarFields::from_raw(fields)).expect("time")
+}
+
+/// The satellites of each epoch of a RINEX 3 observation file, sorted (RINEX 3.04,
+/// table A3: a line `>` with the count, then one line for each satellite that starts
+/// with its id).
+fn rinex_epochs(name: &str) -> Vec<Vec<Satellite>> {
+    let text = String::from_utf8(read_bytes(name)).expect("text");
+    let mut lines = text
+        .lines()
+        .skip_while(|line| !line.contains("END OF HEADER"));
+    lines.next();
+    let mut epochs = Vec::new();
+    while let Some(line) = lines.next() {
+        assert!(line.starts_with('>'), "{line}");
+        let count: usize = line[32..35].trim().parse().expect("count");
+        let mut satellites: Vec<Satellite> = (0..count)
+            .map(|_| lines.next().expect("a satellite")[..3].parse().expect("id"))
+            .collect();
+        satellites.sort();
+        epochs.push(satellites);
+    }
+    epochs
+}
+
+/// The data of each step of a session that knows the time `time`, one step for each
+/// piece.
+fn steps_of(pieces: Vec<Vec<u8>>, time: Option<Time>) -> Vec<CasterData> {
+    let steps = pieces.len();
+    let link = FakeCaster {
+        reads: pieces.into_iter().map(Ok).collect(),
+        ..FakeCaster::default()
+    };
+    let mut rig = rig_at(link, 8, time);
+    (0..steps)
+        .map(|_| {
+            assert_eq!(rig.session.step(Instant::now()), CasterFlow::Continue);
+            let mut data = CasterData::default();
+            take_data(&rig.events, &mut data);
+            data
+        })
+        .collect()
+}
+
+/// The sorted satellites of each set, in order.
+fn sets(steps: &[CasterData]) -> Vec<Vec<Satellite>> {
+    steps
+        .iter()
+        .filter_map(|data| data.satellites.as_ref())
+        .map(|set| {
+            let mut satellites = set.satellites.clone();
+            satellites.sort();
+            satellites
+        })
+        .collect()
+}
+
+fn count_of(set: &[Satellite], system: System) -> usize {
+    set.iter()
+        .filter(|satellite| satellite.system() == system)
+        .count()
+}
+
+/// The time of the start of the stored run on `testglo.rtcm3`
+/// (`testdata/reference/commands.txt`).
+const TESTGLO_TIME: [f64; 6] = [2009.0, 12.0, 18.0, 23.0, 7.0, 0.0];
+
+// The observation file that `convbin` of RTKLIB-EX made from the stream lists the
+// satellites of each of its 186 epochs.
+#[test]
+fn each_epoch_gives_the_satellites_of_the_reference_file() {
+    let expected = rinex_epochs("reference/testglo_304.obs");
+    assert_eq!(expected.len(), 186);
+    let first = &expected[0];
+    assert_eq!(count_of(first, System::Gps), 9);
+    assert_eq!(count_of(first, System::Sbas), 2);
+    assert_eq!(count_of(first, System::Glonass), 6);
+    let pieces = messages_of("rtcm/testglo.rtcm3");
+    assert_eq!(sets(&steps_of(pieces, Some(gpst(TESTGLO_TIME)))), expected);
+}
+
+// Messages of station 4095 stand between the epochs of station 0: the decoder of the
+// observations does not see them, so the base is shown and no set is lost.
+#[test]
+fn station_messages_with_another_id_lose_no_epoch() {
+    let station = messages_of("rtcm/station_in_b.rtcm3");
+    let mut pieces = Vec::new();
+    for message in messages_of("rtcm/testglo.rtcm3") {
+        let number = read_rtcm3_frames(&message, message.len()).0[0].number();
+        pieces.push(message);
+        if number == 1012 {
+            pieces.extend(station.iter().cloned());
+        }
+    }
+    let steps = steps_of(pieces, Some(gpst(TESTGLO_TIME)));
+    assert_eq!(sets(&steps), rinex_epochs("reference/testglo_304.obs"));
+    let shown = |data: &CasterData| {
+        data.station
+            .as_ref()
+            .is_some_and(|station| station.station_id == Some(4095))
+    };
+    assert!(steps.iter().any(shown));
+}
+
+// MSM messages of four systems, over the end of a week; the time and the file are those
+// of the stored `convbin` run.
+#[test]
+fn msm_epochs_give_the_satellites_of_the_reference_file() {
+    let expected = rinex_epochs("reference/GMSD7_20121014_bdt_304.obs");
+    assert_eq!(expected.len(), 257);
+    let first = &expected[0];
+    assert_eq!(count_of(first, System::Gps), 12);
+    assert_eq!(count_of(first, System::Glonass), 6);
+    assert_eq!(count_of(first, System::Qzss), 1);
+    assert_eq!(count_of(first, System::BeiDou), 8);
+    let pieces = messages_of("rtcm/GMSD7_20121014_bdt.rtcm3");
+    let time = gpst([2012.0, 10.0, 13.0, 23.0, 59.0, 44.0]);
+    assert_eq!(sets(&steps_of(pieces, Some(time))), expected);
+}
+
+// Six epochs of GPS (1004) and GLONASS (1012), of stations 1, 2 and 1.
+#[test]
+fn a_new_station_loses_no_epoch() {
+    let pieces = messages_of("rtcm/station_handover.rtcm3");
+    let sets = sets(&steps_of(pieces, Some(gpst(TESTGLO_TIME))));
+    assert_eq!(sets.len(), 6);
+    for set in sets {
+        assert!(count_of(&set, System::Gps) > 0 && count_of(&set, System::Glonass) > 0);
+    }
+}
+
+#[test]
+fn without_a_time_there_are_no_satellites_and_the_rest_works() {
+    let steps = steps_of(messages_of("rtcm/station_handover.rtcm3"), None);
+    assert!(steps.iter().all(|data| data.satellites.is_none()));
+    assert_eq!(
+        steps.iter().filter(|data| data.station.is_some()).count(),
+        6
+    );
+    let messages: usize = steps.iter().map(|data| data.messages.len()).sum();
+    assert_eq!(messages, 18);
 }
