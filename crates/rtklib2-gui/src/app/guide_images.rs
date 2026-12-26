@@ -534,76 +534,6 @@ fn shoot(
     })
 }
 
-/// Decimals from which a number is a latitude or a longitude: no other text of a view
-/// has so many.
-const DEGREE_DECIMALS_MIN: usize = 5;
-
-/// Decimals from which a number near a height of a place is taken as that height.
-const HEIGHT_DECIMALS_MIN: usize = 3;
-
-/// The heights in m of the places: of these pictures (ellipsoid, sea level and
-/// that of the library) and of the recording of [`mixed_dated`].
-const HEIGHTS_M: [(f64, f64); 2] = [(HEIGHT_M - 10.0, HEIGHT_M + 5.0), (999.0, 1001.0)];
-
-/// The sign that stands for each digit of a number of a place.
-const HIDDEN_DIGIT: char = '*';
-
-/// Whether `number` is a latitude, a longitude or a height of a place.
-fn of_a_place(number: &str) -> bool {
-    let decimals = number.split_once('.').map_or(0, |(_, after)| after.len());
-    number.parse::<f64>().is_ok_and(|value| {
-        let height = |&(low, high): &(f64, f64)| (low..high).contains(&value);
-        decimals >= DEGREE_DECIMALS_MIN
-            || (decimals >= HEIGHT_DECIMALS_MIN && HEIGHTS_M.iter().any(height))
-    })
-}
-
-/// Whether `number` is a coordinate or the height of the place as a file writes it.
-fn of_a_place_written(number: &str) -> bool {
-    let decimals = number.split_once('.').map_or(0, |(_, after)| after.len());
-    let height = [format!("{HEIGHT_M:.3}"), format!("{HEIGHT_M:.4}")];
-    decimals >= DEGREE_DECIMALS_MIN && number.parse::<f64>().is_ok()
-        || height.iter().any(|height| height == number)
-}
-
-/// `text` with each digit of a number that `is_secret` as [`HIDDEN_DIGIT`]; the seconds of a
-/// clock time are no such number. The length in bytes does not change.
-fn hidden(text: &str, is_secret: fn(&str) -> bool) -> String {
-    let in_number = |c: char| c.is_ascii_digit() || c == '.' || c == '-';
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(start) = rest.find(in_number) {
-        let (before, from) = rest.split_at(start);
-        out.push_str(before);
-        let end = from.find(|c| !in_number(c)).unwrap_or(from.len());
-        let (number, after) = from.split_at(end);
-        if !out.ends_with(':') && is_secret(number.trim_end_matches('.')) {
-            let mask = |c: char| if c.is_ascii_digit() { HIDDEN_DIGIT } else { c };
-            out.extend(number.chars().map(mask));
-        } else {
-            out.push_str(number);
-        }
-        rest = after;
-    }
-    out + rest
-}
-
-/// Draws the numbers of a place in `shape` as [`hidden`].
-fn hide(ctx: &egui::Context, shape: &mut egui::Shape) {
-    match shape {
-        egui::Shape::Text(text) => {
-            let masked = hidden(text.galley.text(), of_a_place);
-            if masked != text.galley.text() {
-                let mut job = (*text.galley.job).clone();
-                job.text = masked;
-                text.galley = ctx.fonts_mut(|fonts| fonts.layout_job(job));
-            }
-        }
-        egui::Shape::Vec(shapes) => shapes.iter_mut().for_each(|shape| hide(ctx, shape)),
-        _ => (),
-    }
-}
-
 /// [`shoot`] with `frames` frames. Before each frame `before` may change `app` and gives
 /// the events of the frame.
 fn shoot_frames(
@@ -613,26 +543,7 @@ fn shoot_frames(
     screen_size: egui::Vec2,
     scale: f32,
     frames: u32,
-    before: impl FnMut(&mut App, u32) -> Vec<egui::Event>,
-) -> Shot {
-    let shown = |_: &egui::Context, _: &mut egui::Shape| {};
-    shoot_edited(state, app, theme, screen_size, scale, frames, before, shown)
-}
-
-/// [`shoot_frames`] that gives each shape of a frame to `edit` before it is painted.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "the parts of a shot are all of one call"
-)]
-fn shoot_edited(
-    state: &RenderState,
-    app: &mut App,
-    theme: egui::Theme,
-    screen_size: egui::Vec2,
-    scale: f32,
-    frames: u32,
     mut before: impl FnMut(&mut App, u32) -> Vec<egui::Event>,
-    edit: impl Fn(&egui::Context, &mut egui::Shape),
 ) -> Shot {
     let ctx = app.ctx.clone();
     ctx.set_theme(theme);
@@ -664,7 +575,7 @@ fn shoot_edited(
             .entry(egui::ViewportId::ROOT)
             .or_default()
             .native_pixels_per_point = Some(scale);
-        let mut output = ctx.run_ui(input, |ui| {
+        let output = ctx.run_ui(input, |ui| {
             app.draw(ui);
             let panel = |name: &str| PanelState::load(ui, ui.scope_id().with(name));
             if let (Some(left), Some(bottom)) = (panel("connection"), panel("status_bar")) {
@@ -682,8 +593,7 @@ fn shoot_edited(
         let mut delta = output.textures_delta;
         delta.clear();
         text.clear();
-        for clipped in &mut output.shapes {
-            edit(&ctx, &mut clipped.shape);
+        for clipped in &output.shapes {
             collect_text(&clipped.shape, &mut text);
         }
         jobs = ctx.tessellate(output.shapes, output.pixels_per_point);
@@ -791,6 +701,62 @@ const VIEW_PICTURES: [(&str, View); 7] = [
     ("gui-rtklib2.png", View::Rtklib2),
 ];
 
+/// Decimals from which a number is a latitude or a longitude: no other text of a view
+/// has so many.
+const DEGREE_DECIMALS_MIN: usize = 5;
+
+/// How far a number of a picture may be from [`LAT_DEG`], [`LON_DEG`] and [`HEIGHT_M`]:
+/// in degrees, and in m for a height (the sea level lies some metres below the ellipsoid).
+const PLACE_DEG: f64 = 0.01;
+const PLACE_HEIGHT_M: f64 = 10.0;
+
+/// The number at the start of `text`, as it is written.
+fn first_number(text: &str) -> &str {
+    let end = text.find(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-'));
+    text[..end.unwrap_or(text.len())].trim_end_matches('.')
+}
+
+/// The latitudes and longitudes of `text`.
+fn coordinates(text: &str) -> impl Iterator<Item = f64> {
+    let words = text.split(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-'));
+    words
+        .map(|word| word.trim_end_matches('.'))
+        .filter(|word| {
+            let after = word.split_once('.').map_or("", |(_, after)| after);
+            after.len() >= DEGREE_DECIMALS_MIN
+        })
+        .filter_map(|word| word.parse().ok())
+}
+
+/// The heights of `text`: the value below a label of a height, and the number after the
+/// word in a row of a solution.
+fn heights(text: &str) -> impl Iterator<Item = f64> {
+    let lines: Vec<&str> = text.lines().collect();
+    let labelled = lines.windows(2).filter(|two| two[0].starts_with("Height,"));
+    let labelled = labelled.map(|two| two[1]).collect::<Vec<_>>();
+    let worded = text.split("height ").skip(1);
+    labelled
+        .into_iter()
+        .chain(worded)
+        .filter_map(|from| first_number(from).parse().ok())
+}
+
+/// Checks that the numbers of a place in `text` are near [`LAT_DEG`], [`LON_DEG`] and
+/// [`HEIGHT_M`].
+fn check_place(name: &str, text: &str) {
+    for degrees in coordinates(text) {
+        let ours = [LAT_DEG, LON_DEG].map(|one| (degrees - one).abs() < PLACE_DEG);
+        assert!(
+            ours.contains(&true),
+            "{name}: a coordinate of another place"
+        );
+    }
+    for height in heights(text) {
+        let near = (height - HEIGHT_M).abs() < PLACE_HEIGHT_M;
+        assert!(near, "{name}: a height of another place");
+    }
+}
+
 /// Writes a picture of the guide after a look at its texts: no view waits for data, and
 /// no text shows a place, a folder or a port of this computer.
 fn publish(folder: &Path, name: &str, shot: &Shot, image: &egui::IconData) {
@@ -804,8 +770,7 @@ fn publish(folder: &Path, name: &str, shot: &Shot, image: &egui::IconData) {
     ] {
         assert!(!shot.text.contains(part), "{name}: {part}: {}", shot.text);
     }
-    let masked = hidden(&shot.text, of_a_place_written);
-    assert_eq!(masked, shot.text, "{name}: a number of a place");
+    check_place(name, &shot.text);
     write(folder, name, image);
 }
 
@@ -820,12 +785,12 @@ fn view_pictures(state: &RenderState, folder: &Path) {
         };
         let mut app = window_for(view);
         let theme = egui::Theme::Dark;
-        let none = |_: &mut App, _: u32| Vec::new();
-        let shot = shoot_edited(state, &mut app, theme, screen, scale, FRAMES, none, hide);
+        let shot = shoot(state, &mut app, theme, screen, scale);
         assert!(shot.text.contains(PORT) || !whole, "{name}");
-        // Only these two views have the numbers of a place; they are hidden.
+        // Only these two views have the numbers of a place.
         let places = matches!(view, View::Receiver | View::Rtklib2);
-        assert_eq!(shot.text.contains(HIDDEN_DIGIT), places, "{name}");
+        assert_eq!(coordinates(&shot.text).count() > 0, places, "{name}");
+        assert_eq!(heights(&shot.text).count() > 0, places, "{name}");
         assert!(
             !app.entry().has_session(),
             "{name}: drawing opened a session"
