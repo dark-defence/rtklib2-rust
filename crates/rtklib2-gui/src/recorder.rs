@@ -47,7 +47,6 @@ fn utc_now() -> Option<Time> {
 
 /// The time of the system clock in GPST, to the second; `None` when the clock gives no
 /// usable time.
-#[allow(dead_code, reason = "the view comes next")]
 pub(crate) fn gpst_now() -> Option<Time> {
     utc_now().map(Time::utc_to_gps)
 }

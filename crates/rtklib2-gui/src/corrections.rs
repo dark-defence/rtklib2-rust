@@ -4,7 +4,7 @@
 //! One value for each receiver. It stays across the connections of the receiver and of
 //! the caster. The position of a base station and the satellites that it observed are
 //! kept here, so these types have no `Debug` text.
-#![allow(dead_code, reason = "the view comes next")]
+#![allow(dead_code, reason = "the table and the pictures come next")]
 
 use std::fmt;
 use std::path::PathBuf;

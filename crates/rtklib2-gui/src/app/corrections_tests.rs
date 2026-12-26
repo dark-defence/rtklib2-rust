@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 use super::App;
 use crate::corrections::State;
 use crate::corrections::tests::{Fed, WAIT, fed};
-use crate::ntrip_session::CasterHandle;
 use crate::ntrip_session::tests::messages_of;
+use crate::ntrip_session::{CasterData, CasterEvent, CasterHandle};
 use crate::receivers::ReceiverId;
 use crate::session::{Command, Event, SessionHandle};
 
@@ -153,4 +153,134 @@ fn the_end_of_the_program_waits_for_no_caster_thread() {
     drop(app);
     assert!(start.elapsed() < WAIT);
     drop(release);
+}
+
+#[cfg(debug_assertions)]
+mod draw {
+    use eframe::egui;
+
+    use super::super::View;
+    use super::super::draw_tests::{Drawn, SCREEN, frame_of};
+    use super::*;
+    use crate::corrections::Secret;
+
+    /// Draws the view Corrections for two frames in a window of `size` points.
+    pub(super) fn view_of(app: &mut App, size: egui::Vec2) -> Drawn {
+        app.view = View::Corrections;
+        let ctx = app.ctx.clone();
+        frame_of(&ctx, size, Vec::new(), |ui| app.draw(ui));
+        frame_of(&ctx, size, Vec::new(), |ui| app.draw(ui))
+    }
+
+    /// [`view_of`] in a window that is high enough for the whole view.
+    pub(super) fn view(app: &mut App) -> Drawn {
+        view_of(app, egui::vec2(SCREEN.x, 4000.0))
+    }
+
+    /// A program with a filled form. The user and the password are made up.
+    pub(super) fn filled() -> App {
+        let mut app = App::offline();
+        let form = &mut app.entry_mut().corrections.form;
+        form.caster = "caster.example".to_owned();
+        form.user = "user".to_owned();
+        form.password = Secret("pw".to_owned());
+        form.mountpoint = "MOUNT".to_owned();
+        app
+    }
+
+    #[test]
+    fn the_empty_view_draws_in_both_themes() {
+        let mut app = App::offline();
+        for theme in [egui::Theme::Dark, egui::Theme::Light] {
+            app.ctx.set_theme(theme);
+            let drawn = view(&mut app);
+            for text in [
+                "Corrections from an NTRIP caster",
+                "Not connected",
+                "Caster",
+                "2101",
+                "Mountpoint",
+                "NTRIP sends the user name and the password without encryption.",
+                "Get the list",
+                "Connect",
+                "Disconnect",
+                "Send my position to the caster (GGA)",
+                "Send the corrections to the receiver",
+                "in a file of their own.",
+            ] {
+                assert!(drawn.has(text), "{text}:\n{}", drawn.text);
+            }
+        }
+    }
+
+    #[test]
+    fn the_password_is_masked_and_in_no_status_text() {
+        let mut app = filled();
+        app.ctx.enable_accesskit();
+        let drawn = view(&mut app);
+        assert!(drawn.has("caster.example"));
+        assert!(!drawn.has("pw"), "{}", drawn.text);
+        assert!(!app.entry().model.status.contains("pw"));
+    }
+
+    #[test]
+    fn an_input_error_and_the_states_of_a_connection_are_drawn() {
+        let mut app = filled();
+        app.entry_mut().corrections.form.port = "x".to_owned();
+        app.do_corrections(crate::panels::corrections::Ask::Connect, app.now());
+        assert!(view(&mut app).has("Wrong port: \"x\""));
+
+        let (handle, _feed, _) = fed();
+        app.entry_mut().corrections.open(handle);
+        assert!(view(&mut app).has("Connecting..."));
+        let start = Instant::now();
+        while app.entry().corrections.state != State::Connected {
+            assert!(start.elapsed() < WAIT);
+            std::thread::yield_now();
+            poll(&mut app);
+        }
+        app.entry_mut().corrections.set_gga(true);
+        app.entry_mut().corrections.set_forward(true);
+        let drawn = view(&mut app);
+        assert!(drawn.has("Connected, waiting for data"), "{}", drawn.text);
+        assert!(drawn.has("No position is sent: the receiver has no fix."));
+        assert!(drawn.has("Nothing is sent: the receiver is not connected."));
+
+        let now = app.now();
+        app.entry_mut().corrections.take(data_at(now));
+        let drawn = view(&mut app);
+        assert!(drawn.has("Connected") && drawn.has("Last data 0.0 s ago"));
+        app.set_now = Some(now + Duration::from_secs(4));
+        let drawn = view(&mut app);
+        assert!(drawn.has("Connected, no new data"), "{}", drawn.text);
+        assert!(drawn.has("Last data 4.0 s ago"));
+        app.entry_mut().corrections.take(CasterEvent::Ended {
+            reason: "made-up reason".to_owned(),
+            at: now + Duration::from_secs(5),
+        });
+        app.set_now = Some(now + Duration::from_secs(60));
+        let drawn = view(&mut app);
+        assert!(drawn.has("Ended: made-up reason"));
+        assert!(drawn.has("Last data 5.0 s ago"), "{}", drawn.text);
+    }
+
+    /// A read of 10 bytes at `at`.
+    pub(super) fn data_at(at: Instant) -> CasterEvent {
+        let mut data = CasterData {
+            bytes: 10,
+            ..CasterData::default()
+        };
+        data.reads.push_back((at, 10));
+        CasterEvent::Data(Box::new(data))
+    }
+
+    #[test]
+    fn the_view_of_a_recording_has_no_form() {
+        let mut app = App::offline();
+        app.open_recording(std::path::PathBuf::from("made-up.ubx"));
+        let drawn = view(&mut app);
+        assert!(drawn.has("This is a recording. There is no receiver to correct."));
+        assert!(drawn.has("Select a connected receiver, or connect one."));
+        assert!(!drawn.has("Get the list"));
+    }
 }

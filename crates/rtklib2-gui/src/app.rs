@@ -28,6 +28,7 @@ use crate::model::STATUS_NOT_CONNECTED;
 use crate::open::{Added, Files};
 use crate::panels::config::{self, ConfigButton};
 use crate::panels::connection::{Action, ConnectionPanel, ConnectionView};
+use crate::panels::corrections::{self, Ask};
 use crate::panels::dashboard::{self, START_REFERENCE};
 use crate::panels::known_point::{Change, KnownPanel};
 use crate::panels::left::{self, Asked, LeftPanel};
@@ -274,6 +275,8 @@ enum View {
     Dashboard,
     /// The version and the RF part.
     Device,
+    /// The corrections of an NTRIP caster.
+    Corrections,
     /// The configuration of the receiver.
     Configuration,
     /// The message table.
@@ -283,13 +286,14 @@ enum View {
 }
 
 impl View {
-    const ALL: [(View, &'static str); 9] = [
+    const ALL: [(View, &'static str); 10] = [
         (View::Map, "Map"),
         (View::Plots, "Plots"),
         (View::Receiver, "Fix and sky"),
         (View::Signals, "Signals"),
         (View::Dashboard, "Dashboard"),
         (View::Device, "Device"),
+        (View::Corrections, "Corrections"),
         (View::Configuration, "Configuration"),
         (View::Messages, "Messages"),
         (View::Rtklib2, "rtklib2"),
@@ -563,6 +567,7 @@ impl App {
         let mut chosen = None;
         let mut config_button = None;
         let mut spp_change = None;
+        let mut corrections_ask = None;
         let mut start_action = None;
         let (dropped, hovered) = ui.input(|input| {
             let dropped: Vec<PathBuf> = input
@@ -749,7 +754,7 @@ impl App {
                     }
                     // Scroll places and open parts of two receivers do not mix.
                     let inner = ui.push_id(selected, |ui| self.receiver_view(ui, view, now));
-                    (config_button, spp_change) = inner.inner;
+                    (config_button, spp_change, corrections_ask) = inner.inner;
                 }
             }
             if hovered {
@@ -759,6 +764,9 @@ impl App {
         // What the views ask for goes to the receiver that they showed.
         if let Some(action) = start_action {
             self.do_action(action);
+        }
+        if let Some(ask) = corrections_ask {
+            self.do_corrections(ask, now);
         }
         if let Some(button) = config_button {
             self.receivers.selected_mut().do_config_button(button);
@@ -1094,14 +1102,31 @@ impl App {
         }
     }
 
+    /// Does what the user asked for in the view Corrections.
+    fn do_corrections(&mut self, ask: Ask, now: Instant) {
+        let ctx = self.ctx.clone();
+        let corrections = &mut self.receivers.selected_mut().corrections;
+        match ask {
+            Ask::GetList => corrections.get_list(move || ctx.request_repaint()),
+            Ask::Connect => {
+                let wake = Box::new(move || ctx.request_repaint());
+                corrections.connect(crate::recorder::gpst_now(), wake);
+            }
+            Ask::Disconnect => corrections.disconnect(now),
+        }
+        // What was asked for shows in the next frame.
+        self.ctx.request_repaint();
+    }
+
     /// Draws `view`, one of the views of the selected receiver. Returns the button of
-    /// the configuration and the change of rtklib2 that the user asked for.
+    /// the configuration, the change of rtklib2 and what the view Corrections asks
+    /// for.
     fn receiver_view(
         &mut self,
         ui: &mut egui::Ui,
         view: View,
         now: Instant,
-    ) -> (Option<ConfigButton>, Option<SwitchChange>) {
+    ) -> (Option<ConfigButton>, Option<SwitchChange>, Option<Ask>) {
         let name = (self.receivers.len() > 1).then(|| self.receivers.selected().name().to_owned());
         let receiver = self.receivers.selected_mut();
         let (view_time, now) = receiver.times(now);
@@ -1110,6 +1135,7 @@ impl App {
         let second = TrackOrigin::Unweighted(receiver.id());
         let unweighted = receiver.model.tracks.has(second);
         let switch = &receiver.spp_switch;
+        let corrections = &mut receiver.corrections;
         let model = &mut receiver.model;
         let ended = model.has_ended();
         let live = &model.live;
@@ -1133,6 +1159,14 @@ impl App {
                 let ver = model.mon_ver.as_ref();
                 device::show(ui, ver, live.rf.as_ref(), ended, recording, now);
             }
+            View::Corrections => {
+                let seen = corrections::Seen {
+                    recording,
+                    live,
+                    now,
+                };
+                return (None, None, corrections::show(ui, corrections, &seen));
+            }
             View::Configuration if recording => {
                 ui.heading("Configuration");
                 ui.label(RECORDING_CONFIG_TEXT);
@@ -1144,7 +1178,7 @@ impl App {
                 let name = name.as_deref();
                 let button = config::show_for(ui, &mut model.config, connected, name, &seen);
                 model.note_configuration_drawn();
-                return (button, None);
+                return (button, None, None);
             }
             View::Messages => {
                 let stats = model.stats.as_ref();
@@ -1168,11 +1202,11 @@ impl App {
                     view_time,
                     now,
                 );
-                return (None, change);
+                return (None, change, None);
             }
             View::Start | View::Map | View::Plots => {}
         }
-        (None, None)
+        (None, None, None)
     }
 
     /// Does what the user asked for in the block of the receivers.

@@ -2,6 +2,7 @@
 //! and the arrival times of the messages.
 //!
 //! It reads no clock: every time is handed in.
+#![allow(dead_code, reason = "the plots come next")]
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::time::{Duration, Instant};

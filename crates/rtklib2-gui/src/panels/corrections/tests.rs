@@ -1,0 +1,107 @@
+use std::sync::mpsc;
+use std::time::Duration;
+
+use super::*;
+use crate::corrections::tests::fed;
+use crate::live_spp::tests::live;
+use crate::ntrip_session::CasterEvent;
+use crate::ntrip_session::tests::noon_pvt;
+use crate::session::{PortCorrections, PortCounts};
+
+fn connected() -> Corrections {
+    let mut corrections = Corrections::default();
+    corrections.open(fed().0);
+    corrections.take(CasterEvent::Connected(Instant::now()));
+    corrections
+}
+
+/// Adds a read of 10 bytes at `at`.
+fn data_at(corrections: &mut Corrections, at: Instant) {
+    let mut data = crate::ntrip_session::CasterData::default();
+    data.reads.push_back((at, 10));
+    corrections.take(CasterEvent::Data(Box::new(data)));
+}
+
+// Each state has its own shape, colour and words.
+#[test]
+fn each_state_has_its_mark_colour_and_words() {
+    let now = Instant::now();
+    let old = now + Duration::from_millis(3_001);
+    let mut states = vec![state_of(&Corrections::default(), now)];
+    let mut connecting = Corrections::default();
+    connecting.open(fed().0);
+    states.push(state_of(&connecting, now));
+    let mut corrections = connected();
+    states.push(state_of(&corrections, now));
+    data_at(&mut corrections, now);
+    states.push(state_of(&corrections, now));
+    states.push(state_of(&corrections, old));
+    corrections.take(CasterEvent::Ended {
+        reason: "closed\u{202e}".to_owned(),
+        at: now,
+    });
+    states.push(state_of(&corrections, now));
+    let expected = [
+        (Mark::Square, SolutionKind::Other, "Not connected"),
+        (Mark::Diamond, SolutionKind::Float, "Connecting..."),
+        (
+            Mark::TriangleUp,
+            SolutionKind::Float,
+            "Connected, waiting for data",
+        ),
+        (Mark::Circle, SolutionKind::Fix, "Connected"),
+        (
+            Mark::TriangleUp,
+            SolutionKind::Float,
+            "Connected, no new data",
+        ),
+        (Mark::Cross, SolutionKind::Single, r"Ended: closed\u{202e}"),
+    ];
+    for (state, (mark, kind, words)) in states.into_iter().zip(expected) {
+        assert_eq!(state, (mark, kind, words.to_owned()));
+    }
+}
+
+#[test]
+fn the_line_of_the_position_says_why_none_is_sent() {
+    let now = Instant::now();
+    let data = live(noon_pvt(), now);
+    let mut corrections = connected();
+    let line = |corrections: &Corrections, at: Instant| {
+        let seen = Seen {
+            recording: false,
+            live: &data,
+            now: at,
+        };
+        gga_text(corrections, &seen)
+    };
+    assert_eq!(line(&corrections, now), "Every 10 s.");
+    corrections.take(CasterEvent::GgaSent(now));
+    let later = now + Duration::from_millis(2_900);
+    assert_eq!(line(&corrections, later), "Every 10 s. Last sent 2 s ago.");
+    let old = now + Duration::from_millis(3_001);
+    assert_eq!(
+        line(&corrections, old),
+        "No position is sent: the receiver has no fix."
+    );
+}
+
+#[test]
+fn the_line_of_the_receiver_counts_or_says_that_there_is_none() {
+    let mut corrections = connected();
+    assert_eq!(
+        forward_text(&corrections),
+        "Nothing is sent: the receiver is not connected."
+    );
+    corrections.set_port(Some(mpsc::channel().0));
+    corrections.port_event(&PortCorrections::Counts(PortCounts {
+        written: 4,
+        waiting: 2,
+        left_out: 1,
+        file_bytes: 0,
+    }));
+    assert_eq!(
+        forward_text(&corrections),
+        "Sent 4 messages, waiting 2, left out 1."
+    );
+}

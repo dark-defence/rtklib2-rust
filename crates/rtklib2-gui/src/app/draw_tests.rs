@@ -100,7 +100,7 @@ pub(super) fn frame(
 }
 
 /// [`frame`] in a window of `size` points.
-fn frame_of(
+pub(super) fn frame_of(
     ctx: &egui::Context,
     size: egui::Vec2,
     events: Vec<egui::Event>,
