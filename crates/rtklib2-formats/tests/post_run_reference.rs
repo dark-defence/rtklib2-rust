@@ -34,7 +34,7 @@ use common::{
 };
 use rtk_harness::{
     WHOLE_C_TEXT_RULE, check_post_lines, pair_options, pos_solution_text_lines, read_post_run,
-    read_rtk_run, run_engine, solve_post_run,
+    read_rtk_run, run_engine, solve_post_run, take_time_step,
 };
 
 const GPS: [&str; 3] = [
@@ -254,6 +254,23 @@ fn combined_run_that_checks_the_two_directions_is_that_of_c() {
     let solutions = check_run(&COMB_VALID);
     assert_eq!(count_status(&solutions, 1), 118);
     assert_eq!(count_status(&solutions, 2), 2);
+}
+
+/// Troposphere estimated with its gradients, ionosphere estimated, four frequencies and
+/// GLONASS calibration, at a step of 1800 s. The options are those of the stored file.
+#[test]
+fn combined_run_with_estimated_troposphere_is_that_of_c() {
+    let (mut run, _) = read_post_run("form_ztd", MULTI, None);
+    for epochs in [&mut run.rover, &mut run.base] {
+        take_time_step(epochs, 1800.0);
+    }
+    let set = option_set("form_ztd");
+    let (options, unsupported) = set.post_options();
+    assert_eq!(unsupported, []);
+    let base = set.base_position().expect("a base position");
+    let input = PostInput::relative(&run.rover, &run.base, base, &run.nav);
+    let result = process(&input, &options, &mut |_| ControlFlow::Continue(())).expect("options");
+    check_case(&case("form_ztd", MULTI, 2), &result.solutions);
 }
 
 /// The solution lines of `solutions` in the form of `set`, with `base` as the origin of a
