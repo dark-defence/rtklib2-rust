@@ -513,8 +513,8 @@ fn runs_with_option_lines_give_the_files_of_c() {
     }
 }
 
-/// The option file of `rtkpost` asks for the option lines: the solution file and the
-/// events file have the header of C, and the solution file its lines.
+/// The option file of `rtkpost` asks for the option lines: the solution file and
+/// the events file have the header of C, and the solution file its lines.
 #[test]
 fn a_combined_run_with_option_lines_gives_both_files_of_c() {
     let folder = TempDir::new("opt-ppk");
