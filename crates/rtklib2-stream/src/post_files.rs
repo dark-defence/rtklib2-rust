@@ -123,7 +123,9 @@ use std::path::Path;
 use rtklib2_core::coord::EcefPosition;
 use rtklib2_core::ephemeris::Navigation;
 use rtklib2_core::obs::{ObsEpoch, TimeMark};
-use rtklib2_core::post::{PostInput, PostMethod, PostOptions, PostStep, mean_position, process};
+use rtklib2_core::post::{
+    MarkSolution, PostInput, PostMethod, PostOptions, PostStep, mean_position, process,
+};
 use rtklib2_core::rtk::{Rtk, RtkOptions};
 use rtklib2_core::time::Time;
 use rtklib2_formats::pos::{PosForm, PosHeader, PosOptions, PosWriter};
@@ -795,55 +797,37 @@ impl<W: Write> Write for Gate<'_, W> {
     }
 }
 
+/// A writer of the `.pos` form into `text`.
+fn form_writer<'c, 'a, 'o>(
+    header: Option<&PosHeader>,
+    pos: &PosOptions,
+    text: Text<'a, 'o>,
+    off: &'c Cell<bool>,
+) -> Result<PosWriter<Gate<'c, &'a mut (dyn Write + 'o)>>, rtklib2_formats::Error> {
+    off.set(!text.head);
+    let header = header.filter(|_| text.head);
+    let gate = Gate { out: text.out, off };
+    let writer = PosWriter::with_options(gate, header, pos)?;
+    off.set(false);
+    Ok(writer)
+}
+
 impl Run {
-    /// Leaves out the time marks before `start`: the session before has them.
-    fn drop_marks_before(&mut self, start: Time) {
-        self.data.marks.retain(|mark| mark.time - start >= 0.0);
-    }
-
-    /// A writer of the `.pos` form into `text`.
-    fn writer<'c, 'a, 'o>(
-        &self,
-        text: Text<'a, 'o>,
-        off: &'c Cell<bool>,
-    ) -> Result<PosWriter<Gate<'c, &'a mut (dyn Write + 'o)>>, rtklib2_formats::Error> {
-        off.set(!text.head);
-        let header = self.header.as_ref().filter(|_| text.head);
-        let gate = Gate { out: text.out, off };
-        let writer = PosWriter::with_options(gate, header, &self.pos)?;
-        off.set(false);
-        Ok(writer)
-    }
-
-    /// Writes the headers into `out` and the events file, solves and writes the solutions
-    /// and the marks. `name` is that of the output in errors.
+    /// Writes the headers into `out`, solves and writes the solutions, and gives the
+    /// results of the time marks. `name` is that of the output in errors.
     fn solve(
         &self,
         out: Text<'_, '_>,
         name: Option<&str>,
         mut status: Option<Status<'_>>,
-        events: Option<(&str, Text<'_, '_>)>,
         observer: &mut Observer<'_>,
-    ) -> Result<PostReport, PostError> {
+    ) -> Result<(PostReport, Vec<MarkSolution>), PostError> {
         let failed = |error: rtklib2_formats::Error| PostError::Write {
             name: name.map(str::to_owned),
             error,
         };
-        let (off, events_off) = (Cell::new(false), Cell::new(false));
-        let mut writer = self.writer(out, &off).map_err(failed)?;
-        let events_failed = |name: &str, error: rtklib2_formats::Error| PostError::Write {
-            name: Some(name.to_owned()),
-            error,
-        };
-        let events = match events {
-            Some((name, text)) => {
-                let writer = self
-                    .writer(text, &events_off)
-                    .map_err(|error| events_failed(name, error))?;
-                Some((name, writer))
-            }
-            None => None,
-        };
+        let off = Cell::new(false);
+        let mut writer = form_writer(self.header.as_ref(), &self.pos, out, &off).map_err(failed)?;
         let single = matches!(self.options.method, PostMethod::Single(_));
         let data = &self.data;
         let base = self.pos.base.filter(|_| !single);
@@ -880,18 +864,7 @@ impl Run {
             .into_inner()
             .flush()
             .map_err(|error| failed(error.into()))?;
-        if let Some((name, mut writer)) = events {
-            for mark in &result.marks {
-                writer
-                    .write_mark(mark)
-                    .map_err(|error| events_failed(name, error))?;
-            }
-            writer
-                .into_inner()
-                .flush()
-                .map_err(|error| events_failed(name, error.into()))?;
-        }
-        Ok(PostReport {
+        let report = PostReport {
             files: Vec::new(),
             marks: result.marks.len(),
             earlier_events_file: None,
@@ -901,7 +874,8 @@ impl Run {
             base_position: base,
             missing_files: Vec::new(),
             skipped: Vec::new(),
-        })
+        };
+        Ok((report, result.marks))
     }
 }
 
@@ -927,7 +901,8 @@ pub fn run_to_writer(
     }
     let listed = plan::files_of(files)?;
     let run = prepare_run(files, &listed, span, base, output, prepare)?;
-    run.solve(Text { out, head: true }, None, None, None, observer)
+    let text = Text { out, head: true };
+    Ok(run.solve(text, None, None, observer)?.0)
 }
 
 /// A run over files that writes the `.pos` file `name` and, when `output.status` is set,
@@ -996,7 +971,7 @@ pub fn run_to_files(
     .collect();
     let mut sink = Sink::new(name);
     sink.add(&run, output.status, &inputs, observer)?;
-    Ok(sink.finish()?.0)
+    Ok(sink.finish(&inputs)?.0)
 }
 
 /// The files of one `.pos` name while the runs that write it are done.
@@ -1009,6 +984,14 @@ struct Sink {
     pos: Option<BufWriter<File>>,
     status: Option<BufWriter<File>>,
     events: Option<BufWriter<File>>,
+    /// The form of the first session that ran.
+    form: Option<PosOptions>,
+    /// The station files of the sessions that ran: inputs too.
+    station_files: Vec<String>,
+    /// The lines of the events file.
+    marks: Vec<MarkSolution>,
+    /// The first line of the last session that gave lines.
+    last_marks: usize,
     report: PostReport,
     /// The lines before the solutions of the `.pos` file, of its first session: the
     /// events file starts with the same ones.
@@ -1025,6 +1008,10 @@ impl Sink {
             pos: None,
             status: None,
             events: None,
+            form: None,
+            station_files: Vec::new(),
+            marks: Vec::new(),
+            last_marks: 0,
             report: PostReport {
                 files: Vec::new(),
                 marks: 0,
@@ -1048,9 +1035,68 @@ impl Sink {
         }
     }
 
-    /// Does `run` and appends its text to the files. The `.pos` and status files are made
-    /// at the first run, the events file at the first run with a time mark. No output may
-    /// be one of `inputs`. Gives whether the observer stopped the run.
+    /// Adds the marks of a session. One that the last session with marks gave too (the
+    /// same time) gets no second line; a line without a position takes that of the new one.
+    fn add_marks(&mut self, marks: Vec<MarkSolution>) {
+        if marks.is_empty() {
+            return;
+        }
+        let end = self.marks.len();
+        let mut old: Vec<usize> = (self.last_marks..end).collect();
+        let lines = &self.marks;
+        old.sort_by(|&a, &b| (lines[a].time - lines[b].time).total_cmp(&0.0));
+        let mut taken = vec![false; old.len()];
+        let mut first = end;
+        for mark in marks {
+            let from = old.partition_point(|&at| self.marks[at].time - mark.time < 0.0);
+            let same = (from..old.len())
+                .take_while(|&place| self.marks[old[place]].time == mark.time)
+                .find(|&place| !taken[place]);
+            match same {
+                Some(place) => {
+                    taken[place] = true;
+                    let at = old[place];
+                    first = first.min(at);
+                    if self.marks[at].solution.is_none() {
+                        self.marks[at].solution = mark.solution;
+                    }
+                }
+                None => self.marks.push(mark),
+            }
+        }
+        self.last_marks = first;
+    }
+
+    /// Whether the events file is to be made and can be.
+    fn wants_events(&self, run_has_marks: bool) -> bool {
+        self.events.is_none() && !self.special && (run_has_marks || !self.marks.is_empty())
+    }
+
+    /// Makes the files of the names that are not empty: `.pos`, status and events. No one
+    /// may be one of `inputs`.
+    fn make(&mut self, inputs: &[&str], names: [&str; 3]) -> Result<(), PostError> {
+        let mut outputs = create_distinct_outputs_together(inputs, &names)
+            .map_err(|error| output_error(&names, error))?
+            .into_iter()
+            .map(|file| file.map(BufWriter::new));
+        let [pos, status, events] = [(); 3].map(|()| outputs.next().flatten());
+        self.pos = self.pos.take().or(pos);
+        self.status = self.status.take().or(status);
+        if let Some(mut events) = events {
+            events
+                .write_all(&self.head)
+                .map_err(|error| PostError::Write {
+                    name: Some(self.events_name.clone()),
+                    error: error.into(),
+                })?;
+            self.events = Some(events);
+        }
+        Ok(())
+    }
+
+    /// Does `run`, appends its text to the `.pos` and status files and keeps its marks.
+    /// These files are made at the first run, the events file at the first run with a time
+    /// mark. No output may be one of `inputs`. Gives whether the observer stopped the run.
     fn add(
         &mut self,
         run: &Run,
@@ -1059,25 +1105,8 @@ impl Sink {
         observer: &mut Observer<'_>,
     ) -> Result<bool, PostError> {
         let first = self.pos.is_none();
-        let marked = self.events.is_none() && !self.special && !run.data.marks.is_empty();
-        let mut inputs: Vec<&str> = inputs.iter().map(String::as_str).collect();
-        inputs.extend(run.station_file.as_deref());
-        // An empty name is no output.
-        let mut names = ["", "", ""];
-        if first {
-            names[0] = &self.name;
-            if status.is_some() {
-                names[1] = &self.status_name;
-            }
-        } else {
-            inputs.push(&self.name);
-            if self.status.is_some() {
-                inputs.push(&self.status_name);
-            }
-        }
-        if marked {
-            names[2] = &self.events_name;
-        }
+        let marked = self.wants_events(!run.data.marks.is_empty());
+        self.station_files.extend(run.station_file.clone());
         if first {
             PosWriter::with_options(&mut self.head, run.header.as_ref(), &run.pos).map_err(
                 |error| PostError::Write {
@@ -1085,29 +1114,33 @@ impl Sink {
                     error,
                 },
             )?;
+            self.form = Some(run.pos.clone());
         }
         if first || marked {
-            let mut outputs = create_distinct_outputs_together(&inputs, &names)
-                .map_err(|error| output_error(&names, error))?
-                .into_iter()
-                .map(|file| file.map(BufWriter::new));
-            let pos = outputs.next().flatten();
-            let status_file = outputs.next().flatten();
-            let events = outputs.next().flatten();
+            let (name, status_name, events_name) = (
+                self.name.clone(),
+                self.status_name.clone(),
+                self.events_name.clone(),
+            );
+            let mut inputs: Vec<&str> = inputs.iter().map(String::as_str).collect();
+            inputs.extend(run.station_file.as_deref());
+            // An empty name is no output.
+            let mut names = ["", "", ""];
             if first {
-                (self.pos, self.status) = (pos, status_file);
-            }
-            if marked {
-                self.events = events;
-                if let Some(events) = self.events.as_mut() {
-                    events
-                        .write_all(&self.head)
-                        .map_err(|error| PostError::Write {
-                            name: Some(self.events_name.clone()),
-                            error: error.into(),
-                        })?;
+                names[0] = &name;
+                if status.is_some() {
+                    names[1] = &status_name;
+                }
+            } else {
+                inputs.push(&name);
+                if self.status.is_some() {
+                    inputs.push(&status_name);
                 }
             }
+            if marked {
+                names[2] = &events_name;
+            }
+            self.make(&inputs, names)?;
         }
         let Some(pos) = self.pos.as_mut() else {
             return Err(PostError::NoOutputName);
@@ -1119,17 +1152,13 @@ impl Sink {
             }),
             _ => None,
         };
-        let events = self.events.as_mut().map(|out| {
-            let text = Text { out, head: false };
-            (self.events_name.as_str(), text)
-        });
         let text = Text {
             out: pos,
             head: first,
         };
-        let report = run.solve(text, Some(&self.name), writer, events, observer)?;
+        let (report, marks) = run.solve(text, Some(&self.name), writer, observer)?;
+        self.add_marks(marks);
         let total = &mut self.report;
-        total.marks += report.marks;
         total.rover_epochs += report.rover_epochs;
         total.solutions += report.solutions;
         total.stopped = report.stopped;
@@ -1137,8 +1166,53 @@ impl Sink {
         Ok(report.stopped)
     }
 
+    /// Writes the lines of the marks, and makes the events file first when marks of a
+    /// session that was left out ask for it. Nothing without a `.pos` file.
+    fn write_events(&mut self, inputs: &[String]) -> Result<(), PostError> {
+        if self.pos.is_none() {
+            return Ok(());
+        }
+        if self.wants_events(false) {
+            let (name, status_name, events_name) = (
+                self.name.clone(),
+                self.status_name.clone(),
+                self.events_name.clone(),
+            );
+            let station_files = self.station_files.clone();
+            let mut inputs: Vec<&str> = inputs.iter().map(String::as_str).collect();
+            inputs.extend(station_files.iter().map(String::as_str));
+            inputs.push(&name);
+            if self.status.is_some() {
+                inputs.push(&status_name);
+            }
+            self.make(&inputs, ["", "", &events_name])?;
+        }
+        let (Some(file), Some(form)) = (self.events.as_mut(), self.form.as_ref()) else {
+            return Ok(());
+        };
+        let failed = |error: rtklib2_formats::Error| PostError::Write {
+            name: Some(self.events_name.clone()),
+            error,
+        };
+        let off = Cell::new(false);
+        let text = Text {
+            out: file,
+            head: false,
+        };
+        let mut writer = form_writer(None, form, text, &off).map_err(failed)?;
+        for mark in &self.marks {
+            writer.write_mark(mark).map_err(failed)?;
+        }
+        writer
+            .into_inner()
+            .flush()
+            .map_err(|error| failed(error.into()))
+    }
+
     /// Ends the files: the report and the names of the files that were written.
-    fn finish(mut self) -> Result<(PostReport, Vec<String>), PostError> {
+    fn finish(mut self, inputs: &[String]) -> Result<(PostReport, Vec<String>), PostError> {
+        self.write_events(inputs)?;
+        self.report.marks = self.marks.len();
         if self.pos.is_some() {
             self.report.files.push(self.name);
             if let Some(mut file) = self.status {

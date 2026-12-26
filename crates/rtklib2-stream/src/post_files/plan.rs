@@ -5,8 +5,12 @@
 
 use std::collections::HashMap;
 use std::io;
+use std::ops::ControlFlow;
 use std::path::Path;
 
+use rtklib2_core::ephemeris::Navigation;
+use rtklib2_core::post::{MarkSolution, PostInput, PostOptions, process};
+use rtklib2_core::spp::SppOptions;
 use rtklib2_core::time::Time;
 use rtklib2_formats::keywords::{
     KeywordValues, has_time_keyword, replace_keywords, replace_keywords_span,
@@ -14,7 +18,7 @@ use rtklib2_formats::keywords::{
 
 use super::{
     BasePosition, Observer, PostError, PostFiles, PostOutput, PostReport, PostSpan, Prepare,
-    STATUS_SUFFIX, Sink, events_name, prepare_run,
+    STATUS_SUFFIX, Sink, events_name, obs_options, prepare_run, read_receiver,
 };
 use crate::patterns::expand;
 
@@ -478,6 +482,26 @@ fn has_no_data(error: &PostError) -> bool {
     }
 }
 
+/// The time marks of a session that is left out, without positions; none when its rover
+/// files are not there.
+fn skipped_marks(run: &PlannedRun) -> Result<Vec<MarkSolution>, PostError> {
+    let mut rover = Vec::new();
+    for name in &run.files.rover {
+        rover.extend(one_argument(name)?);
+    }
+    if rover.is_empty() {
+        return Ok(Vec::new());
+    }
+    let marks = read_receiver(&rover, &obs_options(&run.span, 0.0))?.marks;
+    // The engine gives the lines of marks with no epoch: each without a position.
+    let navigation = Navigation::new(Vec::new(), None);
+    let mut input = PostInput::single(&[], &navigation);
+    input.marks = &marks;
+    let options = PostOptions::single(SppOptions::default());
+    let result = process(&input, &options, &mut |_| ControlFlow::Continue(()));
+    Ok(result.map_err(PostError::Engine)?.marks)
+}
+
 /// The names of the outputs of the runs that write into `name`.
 fn outputs_of(name: &str, status: bool) -> Vec<String> {
     let mut names = vec![name.to_owned(), events_name(name)];
@@ -628,35 +652,40 @@ pub fn run_all(
     for (group, listed) in groups.iter().zip(listed) {
         let Some(first) = group.first() else { continue };
         let mut sink = Sink::new(&first.output);
-        let mut before = false;
-        for (run, found) in group.iter().zip(listed) {
-            if stopped {
-                break;
-            }
-            let prepared = found.and_then(|found| {
-                sink.note_missing(found.missing);
-                prepare_run(&run.files, &found.files, &run.span, base, output, prepare)
-            });
-            let mut prepared = match prepared {
-                Ok(prepared) => prepared,
-                Err(error) if several && has_no_data(&error) => {
-                    sink.report.skipped.push(SkippedRun {
-                        span: run.span,
-                        output: run.output.clone(),
-                        reason: error.to_string(),
-                    });
-                    first_skip.get_or_insert(error);
-                    continue;
+        let sessions = || -> Result<(), PostError> {
+            for (run, found) in group.iter().zip(listed) {
+                if stopped {
+                    break;
                 }
-                Err(error) => return Err(error),
-            };
-            if let (true, Some(start)) = (before, run.span.start) {
-                prepared.drop_marks_before(start);
+                let prepared = found.and_then(|found| {
+                    sink.note_missing(found.missing);
+                    prepare_run(&run.files, &found.files, &run.span, base, output, prepare)
+                });
+                let prepared = match prepared {
+                    Ok(prepared) => prepared,
+                    Err(error) if several && has_no_data(&error) => {
+                        sink.add_marks(skipped_marks(run)?);
+                        sink.report.skipped.push(SkippedRun {
+                            span: run.span,
+                            output: run.output.clone(),
+                            reason: error.to_string(),
+                        });
+                        first_skip.get_or_insert(error);
+                        continue;
+                    }
+                    Err(error) => return Err(error),
+                };
+                stopped = sink.add(&prepared, output.status, &kept, observer)?;
+                ran = true;
             }
-            stopped = sink.add(&prepared, output.status, &kept, observer)?;
-            (before, ran) = (true, true);
+            Ok(())
+        };
+        if let Err(error) = sessions() {
+            // The lines that there are so far; the error of the run goes out.
+            let _ = sink.finish(&kept);
+            return Err(error);
         }
-        let (report, written) = sink.finish()?;
+        let (report, written) = sink.finish(&kept)?;
         kept.extend(written);
         reports.push(report);
         if stopped {
