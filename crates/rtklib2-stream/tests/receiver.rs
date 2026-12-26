@@ -16,6 +16,9 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::time::{Duration, Instant};
 
+use rtklib2_core::rtk::RtkOptions;
+use rtklib2_core::time::Time;
+use rtklib2_formats::raw::{RawDecoder, RawEvent};
 use rtklib2_formats::rtcm3::{Rtcm3Frame, Rtcm3Reader};
 use rtklib2_formats::ubx::cfg::{AckOutcome, DEFAULT_ACK_TIMEOUT};
 use rtklib2_formats::ubx::{Frame, FrameReader};
@@ -1028,6 +1031,55 @@ fn record_base(
 }
 
 // ---------------------------------------------------------------------------------
+// The age of the base data over the epochs of the rover log.
+// ---------------------------------------------------------------------------------
+
+/// The times of the observation epochs of a log.
+fn epoch_times(decoder: &mut dyn RawDecoder, data: &[u8]) -> Vec<Time> {
+    let mut events = Vec::new();
+    for chunk in data.chunks(CHUNK_SIZE) {
+        decoder.push_bytes(chunk, &mut events);
+    }
+    let time = |event| match event {
+        RawEvent::Epoch(epoch) => Some(epoch.time),
+        _ => None,
+    };
+    events.into_iter().filter_map(time).collect()
+}
+
+/// The largest age (s) of the base data over the rover epochs: from each rover epoch
+/// back to the last base epoch at or before it.
+fn oldest_base_age(rover: &[Time], base: &[Time]) -> Result<f64, String> {
+    if rover.is_empty() {
+        return Err("the rover log has no epoch".into());
+    }
+    let mut oldest = 0.0_f64;
+    for &epoch in rover {
+        let age = base
+            .iter()
+            .map(|&base_epoch| epoch - base_epoch)
+            .filter(|&age| age >= 0.0)
+            .reduce(f64::min)
+            .ok_or("a rover epoch has no base epoch at or before it")?;
+        oldest = oldest.max(age);
+    }
+    Ok(oldest)
+}
+
+/// RTK gives no solution with base data older than the largest age of differential of
+/// RTKLIB-EX (option `pos2-maxage`); an equal age passes.
+fn check_base_age(age: f64) -> Result<(), String> {
+    let limit = RtkOptions::default().max_age;
+    if age <= limit {
+        Ok(())
+    } else {
+        Err(format!(
+            "oldest_base_age_s={age:.1} is above {limit} s: a late start, a gap or an early end"
+        ))
+    }
+}
+
+// ---------------------------------------------------------------------------------
 // Tests of the recorder with bytes in memory. They run in CI and touch no port.
 // ---------------------------------------------------------------------------------
 
@@ -2024,5 +2076,46 @@ fn base_refusal_text_holds_no_private_value() {
         PASSWORD_VARIABLE,
     ] {
         assert!(!end.contains(&variables[name]), "{name} is in the text");
+    }
+}
+
+/// The times at these seconds of a week.
+fn times(seconds: &[f64]) -> Vec<Time> {
+    let time = |&tow| Time::from_gps_week(2000, tow).unwrap();
+    seconds.iter().map(time).collect()
+}
+
+#[test]
+fn base_age_is_taken_from_the_last_base_epoch_at_or_before() {
+    // Base epochs at 0 to 100 s with no epoch from 41 to 69 s.
+    let seconds: Vec<f64> = (0..=40).chain(70..=100).map(f64::from).collect();
+    let base = times(&seconds);
+    let age = |rover: &[f64], base: &[Time]| oldest_base_age(&times(rover), base);
+    for (rover, expected) in [(70.5, 0.5), (69.5, 29.5), (70.0, 0.0)] {
+        assert!((age(&[rover], &base).unwrap() - expected).abs() < 1e-9);
+    }
+    // The oldest of all rover epochs counts.
+    assert_eq!(age(&[10.0, 69.0, 80.0], &base), Ok(29.0));
+    // 30 s is the largest age of RTKLIB-EX; an equal age passes.
+    let one = times(&[40.0]);
+    assert_eq!(check_base_age(age(&[70.0], &one).unwrap()), Ok(()));
+    assert!(check_base_age(age(&[70.1], &one).unwrap()).is_err());
+    assert!(age(&[39.0, 41.0], &one).is_err(), "before the base");
+    assert!(age(&[], &one).is_err() && age(&[1.0], &[]).is_err());
+}
+
+// The public file `GMSD7_20121014.rtcm3` and the observation file of the C program
+// `convbin` for it.
+#[test]
+fn base_epoch_times_equal_the_epochs_of_the_c_file() {
+    let data = common::read_bytes("rtcm/GMSD7_20121014.rtcm3");
+    let ours = epoch_times(&mut common::gmsd7_decoder(""), &data);
+    let c_file = common::testdata("reference/GMSD7_20121014_304.obs");
+    let c_epochs = rtklib2_formats::rinex::read_obs_file(c_file)
+        .unwrap()
+        .epochs;
+    assert_eq!((ours.len(), c_epochs.len()), (257, 257));
+    for (time, epoch) in ours.iter().zip(&c_epochs) {
+        assert!((*time - epoch.time).abs() < 1e-6);
     }
 }
