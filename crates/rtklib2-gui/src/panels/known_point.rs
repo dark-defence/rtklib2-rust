@@ -90,15 +90,29 @@ impl KnownPanel {
     }
 
     /// Types `texts` into the fields.
-    #[cfg(test)]
+    #[cfg(all(test, debug_assertions))]
     pub(crate) fn fill(&mut self, texts: [&str; 3]) {
         self.texts = texts.map(str::to_owned);
     }
 
     /// What the fields hold.
-    #[cfg(test)]
+    #[cfg(all(test, debug_assertions))]
     pub(crate) fn fields(&self) -> &[String; 3] {
         &self.texts
+    }
+
+    /// Does what the button **Use** does, and closes the window.
+    #[cfg(all(test, debug_assertions))]
+    pub(crate) fn use_fields_of_window(&mut self) {
+        self.use_fields();
+        self.open = false;
+    }
+
+    /// Does what the button **Pick on the map** does.
+    #[cfg(all(test, debug_assertions))]
+    pub(crate) fn start_pick(&mut self) {
+        self.picking = true;
+        self.open();
     }
 
     pub(crate) fn stop_pick(&mut self) {
@@ -177,13 +191,13 @@ impl KnownPanel {
         for i in 0..FIELD_NAMES.len() {
             if let Some(why) = wrong(&self.texts, i) {
                 if self.texts[i].is_empty() {
-                    ui.weak(why);
+                    ui.label(why);
                 } else {
                     ui.colored_label(ui.visuals().error_fg_color, why);
                 }
             }
         }
-        ui.weak(HEIGHT_TEXT);
+        ui.label(HEIGHT_TEXT);
         ui.horizontal_wrapped(|ui| {
             let pick = ui.add_enabled(can_pick, egui::Button::new(PICK_BUTTON));
             if pick.on_disabled_hover_text(SKY_HOVER).clicked() {
@@ -194,7 +208,7 @@ impl KnownPanel {
         if let Some(text) = self.point.as_ref().and_then(KnownPoint::source_text) {
             ui.label(text);
         }
-        ui.weak(CHECK_TEXT);
+        ui.label(CHECK_TEXT);
         let mut change = None;
         ui.horizontal(|ui| {
             let good = read(&self.texts).is_some();
