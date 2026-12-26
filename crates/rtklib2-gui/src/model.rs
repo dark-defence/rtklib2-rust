@@ -335,8 +335,11 @@ impl Model {
                 {
                     self.satellites.on_time(time, at);
                 }
+                // A list is kept only while the newest NAV-PVT has a valid date and time:
+                // else the `iTOW` of the satellites is not to be trusted either.
                 if let Decoded::NavSat(sat) = &decoded
-                    && let Some(near) = self.satellites.last_time()
+                    && let Some(pvt) = &self.live.pvt
+                    && let Some(near) = receiver_time(&pvt.value)
                     && let Some(time) = time_of_week(sat.itow_ms, near)
                 {
                     self.past.add(time, sat);
@@ -594,6 +597,60 @@ pub(crate) mod tests {
         model.apply(sat());
         assert!(held(&model), "P7 after a time");
         assert!(!held(&model.seen()), "P23 a copy for a recording");
+    }
+
+    // While the newest NAV-PVT has no valid time, no list comes and none goes.
+    #[test]
+    fn p7_a_nav_pvt_without_a_valid_time_leaves_the_lists() {
+        const ITOW_MS: u32 = 216_000_000;
+        let now = Instant::now();
+        let sat = |model: &mut Model, itow_ms| {
+            let mut sat = nav_sat(&[(0, 5, 40, true)]);
+            sat.itow_ms = itow_ms;
+            model.apply(Event::Message(Decoded::NavSat(sat), now));
+            model.past.len()
+        };
+        let fix = |model: &mut Model, pvt| {
+            model.apply(Event::Message(Decoded::NavPvt(Box::new(pvt)), now));
+        };
+        let mut model = Model::new();
+        fix(&mut model, pvt_of_noon());
+        sat(&mut model, ITOW_MS);
+        assert_eq!(sat(&mut model, ITOW_MS + 10_000), 2, "P7 bench");
+        let mut invalid = pvt_of_noon();
+        invalid.utc_time = None;
+        fix(&mut model, invalid);
+        assert_eq!(sat(&mut model, ITOW_MS + 60_000), 2, "P7 60 s on");
+        assert_eq!(sat(&mut model, ITOW_MS - 4 * 3_600_000), 2, "P7 hours back");
+        fix(&mut model, pvt_of_noon());
+        assert_eq!(sat(&mut model, ITOW_MS + 60_000), 3, "P7 valid again");
+    }
+
+    // The first messages of a new week have no NAV-PVT of that week before them.
+    #[test]
+    fn p6_the_lists_go_on_over_the_end_of_the_week() {
+        let now = Instant::now();
+        let mut fix = pvt_of_noon();
+        fix.itow_ms = 604_795_000;
+        fix.utc_date = Some(UtcDate {
+            year: 2026,
+            month: 10,
+            day: 31,
+        });
+        fix.utc_time = Some(UtcTime {
+            hour: 23,
+            minute: 59,
+            second: 37,
+            fraction_s: 0.0,
+        });
+        let mut model = Model::new();
+        model.apply(Event::Message(Decoded::NavPvt(Box::new(fix)), now));
+        for itow_ms in [604_795_000, 5_000] {
+            let mut sat = nav_sat(&[(0, 5, 40, true)]);
+            sat.itow_ms = itow_ms;
+            model.apply(Event::Message(Decoded::NavSat(sat), now));
+        }
+        assert_eq!(model.past.len(), 2, "P6 both lists");
     }
 
     // `validDate` or `validTime` not set: the decoder gives no date or no time.
