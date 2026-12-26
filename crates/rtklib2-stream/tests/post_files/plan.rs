@@ -2016,3 +2016,54 @@ fn the_lines_of_a_backward_session_are_never_lost() {
     assert!(matches!(result.result, Err(PostError::Refused(_))));
     assert_eq!(body(&text_of(&temp, "one.pos")), apart[0]);
 }
+
+/// The status file of one call is a pipe whose reader goes away when the second session
+/// starts, so that session ends in a write error while it is solved. The first session
+/// ran backward: its lines still waited and go out all the same.
+#[cfg(unix)]
+#[test]
+fn an_error_in_the_next_session_does_not_lose_the_waiting_lines() {
+    let temp = Temp::new("plan-back-status-error");
+    at_root();
+    border_runs(&ten_minutes(&temp.name("s_%h%M.pos")), &|_, _| {
+        relative_to(Direction::Backward)
+    });
+    let status = temp.name("one.pos.stat");
+    let made = std::process::Command::new("mkfifo").arg(&status).status();
+    assert!(made.expect("mkfifo").success());
+    let mut both_ends = std::fs::File::options();
+    let mut reader = Some(
+        both_ends
+            .read(true)
+            .write(true)
+            .open(&status)
+            .expect("pipe"),
+    );
+    let mut calls = 0;
+    let mut output = output();
+    // The states of one session fit in the buffer of the writer, those of two do not.
+    output.status = Some(StatusLevel::State);
+    let mut results = run_all(
+        &plan(&ten_minutes(&temp.name("one.pos"))).expect("plan"),
+        &BasePosition::Header,
+        &output,
+        &mut |_, _, _| {
+            calls += 1;
+            if calls == 2 {
+                reader = None;
+            }
+            Ok(relative_to(Direction::Backward))
+        },
+        &mut |_| ControlFlow::Continue(()),
+    )
+    .expect("results");
+    let error = results.remove(0).result.expect_err("no reader");
+    assert!(
+        matches!(&error, PostError::Write { name: Some(name), .. } if *name == status),
+        "{error}"
+    );
+    assert_eq!(
+        body(&text_of(&temp, "one.pos")),
+        body(&text_of(&temp, "s_0010.pos"))
+    );
+}
