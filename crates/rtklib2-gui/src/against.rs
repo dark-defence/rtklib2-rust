@@ -13,8 +13,8 @@ use rtklib2_core::time::Time;
 use crate::compare::Summary;
 use crate::job::{Job, Polled, Progress};
 use crate::panels::distance_text;
-use crate::panels::map::number_text;
-use crate::series::difference::{difference, no_up};
+use crate::panels::map::metres_text;
+use crate::series::difference::{difference, up_counts};
 use crate::series::origin::Input;
 use crate::solution_file::{Heights, Places, grouped};
 use crate::track::{Points, TrackOrigin};
@@ -34,6 +34,8 @@ const REFERENCE_TEXT: &str = "reference";
 const NO_MOMENT_TEXT: &str = "no common moment";
 const REFERENCE_HOVER: &str = "The other tracks are compared with this one.";
 const NONE_TEXT: &str = "none";
+const FAILED_TEXT: &str = "not computed";
+const FAILED_HOVER: &str = "The distances to the reference could not be computed.";
 const WHOLE_TEXT: &str = "These numbers are of the whole track, also while the time \
                           stands at a moment.";
 
@@ -164,13 +166,16 @@ fn numbers_hover(name: &str, outcome: &Outcome) -> String {
             "{NO_MOMENT_TEXT}: no epoch of this track is at the time of an epoch of {name}."
         );
     };
-    let metres = |value: f64| format!("{} m", number_text(value));
     let three = |[east, north, up]: [f64; 3]| {
         let up = match outcome.up {
-            true => metres(up),
+            true => metres_text(up),
             false => NONE_TEXT.to_owned(),
         };
-        format!("East {}, North {}, Up {up}", metres(east), metres(north))
+        format!(
+            "East {}, North {}, Up {up}",
+            metres_text(east),
+            metres_text(north)
+        )
     };
     let moments = if outcome.moments == 1 {
         "moment"
@@ -180,7 +185,7 @@ fn numbers_hover(name: &str, outcome: &Outcome) -> String {
     [
         format!(
             "95% of the horizontal distances to {name} at the same moments: {}",
-            distance_text(summary.horizontal_95)
+            metres_text(summary.horizontal_95)
         ),
         format!("{} {moments}", grouped(outcome.moments)),
         format!("Mean: {}", three(summary.mean)),
@@ -301,8 +306,7 @@ impl Against {
             return;
         };
         let points = [Arc::clone(&one.points), Arc::clone(&reference.points)];
-        let both = one.heights.is_some() && reference.heights.is_some();
-        let up = both && no_up(one.heights, reference.heights).is_none();
+        let up = up_counts(one.heights, reference.heights);
         let wake = ctx.clone();
         let job = Job::start(
             "list-numbers",
@@ -342,8 +346,8 @@ impl Against {
                     hover: numbers_hover(reference.name, &outcome),
                 },
                 Some(None) => Told {
-                    number: None,
-                    hover: String::new(),
+                    number: Some(FAILED_TEXT.to_owned()),
+                    hover: FAILED_HOVER.to_owned(),
                 },
                 None => Told {
                     number: Some(COMPUTING_TEXT.to_owned()),

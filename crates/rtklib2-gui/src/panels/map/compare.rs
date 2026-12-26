@@ -14,7 +14,7 @@ use crate::cursor::{self, Epochs, Held};
 use crate::estimate::Estimate;
 use crate::history::GeoPoint;
 use crate::layers::Shown;
-use crate::series::difference::no_up;
+use crate::series::difference::up_counts;
 use crate::solution_file::{Heights, grouped};
 use crate::track::{SolutionKind, TrackOrigin, TrackPoint};
 
@@ -196,7 +196,7 @@ fn measure(tracks: Tracks<'_>, reference: usize, marks: [Held; 2], row: &mut Row
     };
     let of = tracks.compared.heights;
     let [first, second] = [row.index, reference].map(|i| of.get(i).copied().flatten());
-    let up = first.is_some() && second.is_some() && no_up(first, second).is_none();
+    let up = up_counts(first, second);
     let offset = compare::difference(&place.ecef(), geo_point(origin.ecef()));
     row.distance = Distance::Of { offset, up };
     row.kind = Some(place.kind());
@@ -217,6 +217,13 @@ fn geo_point(ecef: [f64; 3]) -> GeoPoint {
         lon_deg: place.longitude_rad().to_degrees(),
         height_m: place.height_m(),
     }
+}
+
+/// [`number_text`] with its unit where it has none: a number of whole kilometres says
+/// its own.
+pub(crate) fn metres_text(m: f64) -> String {
+    let unit = if m.abs() < KM_FROM_M { " m" } else { "" };
+    format!("{}{unit}", number_text(m))
 }
 
 /// A distance of `m` metres with its sign, as a row says it: three decimals below

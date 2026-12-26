@@ -18,7 +18,7 @@ use rtklib2_core::time::Time;
 pub(crate) use self::compare::Distance;
 #[cfg(all(test, debug_assertions))]
 pub(crate) use self::compare::Lines;
-pub(crate) use self::compare::{Compare, Compared, number_text, reference_of};
+pub(crate) use self::compare::{Compare, Compared, metres_text, reference_of};
 use self::compare::{card, draw};
 pub(crate) use self::legend::Colouring;
 
@@ -1162,10 +1162,8 @@ impl MapView {
             .every_s(links_layer(reference.track), others.len(), mpp);
         let ends = every_s.filter(|_| self.compare.lines == compare::Lines::Every);
         let ends = ends.map_or_else(Vec::new, |every_s| {
-            let lines = self
-                .links
-                .lines(links_layer(reference.track), &others, every_s);
-            lines.to_vec()
+            self.links
+                .lines(links_layer(reference.track), &others, every_s)
         });
         (every_s, ends)
     }

@@ -64,6 +64,12 @@ pub(crate) fn no_up(first: Option<Heights>, second: Option<Heights>) -> Option<N
     }
 }
 
+/// Whether Up of two places with these heights counts: each source says what its
+/// heights are from, and they are of one kind.
+pub(crate) fn up_counts(first: Option<Heights>, second: Option<Heights>) -> bool {
+    first.is_some() && second.is_some() && no_up(first, second).is_none()
+}
+
 /// `first` minus `second`; `None` when one file has places on Earth and the other one
 /// vectors from a base station: they have no common place. It is not complete when
 /// `progress` says to stop.

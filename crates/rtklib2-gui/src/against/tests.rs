@@ -171,3 +171,73 @@ fn up_is_none_in_the_hover_when_the_heights_cannot_be_compared() {
     assert!(hover.contains("East 1.000 m, North 0.000 m"), "{hover}");
     assert!(hover.ends_with(WHOLE_TEXT), "{hover}");
 }
+
+// From 100 km on a number says its unit, which is then not said twice; below, metres.
+#[test]
+fn the_hover_says_each_unit_once() {
+    let summary = |value: f64| Summary {
+        mean: [value; 3],
+        std_dev: Some([0.0; 3]),
+        rms: [value; 3],
+        horizontal_95: value,
+    };
+    for (value, wanted) in [(123_456.0, "123 km"), (1_105.9, "1,105.9 m")] {
+        let outcome = Outcome {
+            moments: 2,
+            apart_s: 0.0,
+            summary: Some(summary(value)),
+            up: true,
+        };
+        let hover = numbers_hover("a", &outcome);
+        for line in [
+            format!("moments: {wanted}\n"),
+            format!("Mean: East {wanted}, North {wanted}, Up {wanted}\n"),
+        ] {
+            assert!(hover.contains(&line), "{hover}");
+        }
+        assert!(!hover.contains("km m"), "{hover}");
+    }
+}
+
+#[test]
+fn work_that_has_failed_says_not_computed() {
+    let points = track(3, 0.0);
+    let tracks = [of(1, "a", 0, &points), of(2, "b", 0, &points)];
+    let now = Instant::now();
+    let mut against = Against {
+        reference: Some(1),
+        ..Against::default()
+    };
+    let failed = Entry {
+        revisions: [0, 0],
+        outcome: None,
+        done_at: now,
+        took: Duration::ZERO,
+    };
+    against.entries.insert(2, failed);
+    let listed = against.update(&tracks, Some(0), now, &egui::Context::default());
+    assert_eq!(number(&listed, 2), Some("not computed"));
+    let hover = &listed.rows[&TrackOrigin::File(2)].hover;
+    assert_eq!(
+        hover,
+        "The distances to the reference could not be computed."
+    );
+}
+
+// Two epochs of one moment are a little apart: the hover says how far.
+#[test]
+fn the_hover_says_the_longest_time_between_two_epochs() {
+    let reference = track(10, 0.0);
+    let mut late = Points::default();
+    for second in 0..10 {
+        late.push(point(f64::from(second) + 0.004, 1.0));
+    }
+    let late = Arc::new(late);
+    let tracks = [of(1, "a", 0, &reference), of(2, "b", 0, &late)];
+    let listed = settle(&mut Against::default(), &tracks, 0, Instant::now());
+    let hover = &listed.rows[&TrackOrigin::File(2)].hover;
+    assert!(
+        hover.contains("Longest time between the two epochs of a moment: 0.004 s"),
+        "{hover}"
+    );
+}
