@@ -243,3 +243,53 @@ fn a_stop_keeps_the_status_lines_of_the_solved_epochs() {
         assert_eq!(solution_lines(&solutions).len(), lines, "{name}");
     }
 }
+
+/// A stop in the first of two runs ends the call: the second output is not made.
+/// The handlers are set once for all runs of a call.
+#[test]
+fn a_stop_ends_a_call_of_two_runs() {
+    let folder = TempDir::new("stop-two-runs");
+    let output = folder.file("%r.pos").to_str().unwrap().to_owned();
+    let mut args = vec!["-p".to_owned(), "0".to_owned(), "-o".to_owned(), output];
+    args.extend(["--rover", "0759 3040"].map(str::to_owned));
+    args.extend([data("rinex/%r0920.05o"), data("rinex/07590920.05n")]);
+    let config = front(&args, &mut Vec::new()).expect("a run");
+    let first = folder.file("0759.pos");
+    let second = folder.file("3040.pos");
+    for calls in [EPOCHS_BEFORE_STOP, usize::MAX] {
+        let flag = Arc::new(AtomicBool::new(false));
+        let raised = Arc::clone(&flag);
+        let mut listened = 0;
+        let stop = Stop {
+            flag,
+            listen: &mut |_| {
+                listened += 1;
+                Ok(())
+            },
+            epoch: &mut |seen| {
+                if seen == calls {
+                    raised.store(true, Ordering::SeqCst);
+                }
+            },
+        };
+        let mut messages = Vec::new();
+        let code = execute(&config, &mut Vec::new(), &mut messages, stop);
+        let messages = String::from_utf8(messages).unwrap();
+        assert_eq!(listened, 1);
+        if calls == EPOCHS_BEFORE_STOP {
+            assert_eq!(code, EXIT_FAILURE);
+            assert_eq!(
+                messages,
+                format!(
+                    "{}: stopped: {EPOCHS_BEFORE_STOP} of 120 epochs\n",
+                    first.to_str().unwrap()
+                )
+            );
+            assert!(!second.exists());
+        } else {
+            assert_eq!(code, 0, "{messages}");
+            assert_eq!(messages.lines().count(), 2, "{messages}");
+            assert!(second.exists());
+        }
+    }
+}
