@@ -1931,10 +1931,12 @@ fn sessions_of_two_directions_have_one_line_at_each_border() {
     });
 }
 
-/// A single point run is forward, whatever the direction says.
+/// A single point run is forward, whatever the direction says. The second session writes
+/// velocities too, so that its line of an epoch differs from that of a neighbor.
 #[test]
 fn a_single_point_run_keeps_the_line_of_the_session_that_ends() {
-    check_borders("plan-back-single", [false; 3], 2, &|_, _| {
+    check_borders("plan-back-single", [false; 3], 2, &|run, pos| {
+        pos.velocity = run % 3 == 2;
         let mut options = PostOptions::single(SppOptions::default());
         options.direction = Direction::Backward;
         options
