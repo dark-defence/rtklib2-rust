@@ -1294,7 +1294,7 @@ mod tests {
     use crate::model::tests::{
         connected_model, receiver_epoch, solved_epoch, track_lengths, ver_decoded,
     };
-    use crate::session::{RequestOutcome, RequestReport, StreamStats};
+    use crate::session::{PortCorrections, RequestOutcome, RequestReport, StreamStats};
     use crate::track::TrackOrigin;
     use rtklib2_formats::ubx::cfg::{AckOutcome, ValGetResult};
     use rtklib2_formats::ubx::{Frame, ReaderStats};
@@ -1430,6 +1430,7 @@ mod tests {
             Event::RecordingFailed(_) => "recording failed",
             Event::Disconnected(_) => "disconnected",
             Event::Spp(_) => "spp",
+            Event::Corrections(_) => "corrections",
         }
     }
 
@@ -1474,6 +1475,7 @@ mod tests {
                 Vec::new(),
                 Instant::now(),
             )),
+            Event::Corrections(PortCorrections::FileFailed("x".to_owned())),
             Event::Disconnected("x".to_owned()),
         ]
     }
@@ -1487,7 +1489,7 @@ mod tests {
         let mut kinds: Vec<&str> = events.iter().map(event_kind).collect();
         kinds.sort_unstable();
         kinds.dedup();
-        assert_eq!(kinds.len(), 10, "every kind of event is in the list");
+        assert_eq!(kinds.len(), 11, "every kind of event is in the list");
         for options in hand_made_options() {
             for event in &events {
                 let request = request_after_event(event, options);

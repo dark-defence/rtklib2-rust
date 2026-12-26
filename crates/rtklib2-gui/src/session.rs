@@ -43,7 +43,7 @@ use rtklib2_stream::serial::{SerialPort, SerialSettings};
 use crate::intake::Intake;
 use crate::live_spp::{SppRun, SppUpdate};
 use crate::message::Decoded;
-use crate::recorder::Recorder;
+use crate::recorder::{Recorder, corrections_name};
 
 /// Slots of the channel from the I/O thread to the user interface (start value,
 /// `untested`). When the channel is full, an event is dropped and counted.
@@ -376,6 +376,28 @@ pub(crate) struct RequestReport {
     pub(crate) uncertain: bool,
 }
 
+/// What the port thread tells about the corrections of a caster.
+#[allow(dead_code, reason = "read by the window of the caster")]
+#[allow(
+    clippy::enum_variant_names,
+    reason = "each of these events is about the file"
+)]
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum PortCorrections {
+    /// The first bytes of a caster went to this file.
+    FileStarted(PathBuf),
+    /// The file of the corrections is closed; it holds this many bytes.
+    FileStopped {
+        /// The file.
+        path: PathBuf,
+        /// Bytes written.
+        bytes: u64,
+    },
+    /// The file of the corrections could not be made or written; the recording of the
+    /// receiver goes on.
+    FileFailed(String),
+}
+
 /// What the I/O thread tells the user interface.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Event {
@@ -404,6 +426,8 @@ pub(crate) enum Event {
     /// each read, sent after the reports and before the counters of the stream. It is no
     /// message: it does not count in the message counts.
     Spp(SppUpdate),
+    /// The corrections of a caster: their file.
+    Corrections(PortCorrections),
     /// The connection ended. The text says why. This is the last event.
     Disconnected(String),
 }
@@ -871,6 +895,59 @@ impl EventSink {
     }
 }
 
+/// The second file of a recording: the bytes of the caster.
+#[derive(Default)]
+struct CorrectionsFile {
+    /// The name of the file of the running recording, until the file is made or has
+    /// failed. The first bytes make it, so there is no empty file.
+    name: Option<PathBuf>,
+    file: Option<Recorder>,
+}
+
+impl CorrectionsFile {
+    /// Writes the bytes, when a recording runs.
+    fn write(&mut self, bytes: &[u8], sink: &mut EventSink) {
+        if bytes.is_empty() {
+            return;
+        }
+        if let Some(path) = self.name.take() {
+            match Recorder::create(&path) {
+                Ok(file) => {
+                    self.file = Some(file);
+                    sink.send_reliable(Event::Corrections(PortCorrections::FileStarted(path)));
+                }
+                Err(error) => {
+                    let text = format!("Cannot create {}: {error}", path.display());
+                    sink.send_reliable(Event::Corrections(PortCorrections::FileFailed(text)));
+                }
+            }
+        }
+        if let Some(file) = self.file.as_mut()
+            && let Err(error) = file.write(bytes)
+        {
+            let text = format!("Cannot write {}: {error}", file.path().display());
+            self.file = None;
+            sink.send_reliable(Event::Corrections(PortCorrections::FileFailed(text)));
+        }
+    }
+
+    /// Flushes and closes the file, if there is one.
+    fn stop(&mut self, sink: &mut EventSink) {
+        self.name = None;
+        let Some(file) = self.file.take() else {
+            return;
+        };
+        let path = file.path().to_path_buf();
+        let event = match file.finish() {
+            Ok(bytes) => PortCorrections::FileStopped { path, bytes },
+            Err(error) => {
+                PortCorrections::FileFailed(format!("Cannot write {}: {error}", path.display()))
+            }
+        };
+        sink.send_reliable(Event::Corrections(event));
+    }
+}
+
 /// Result of one step of the loop.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Flow {
@@ -886,6 +963,8 @@ pub(crate) struct Session<L: ByteLink> {
     core: SessionCore,
     sink: EventSink,
     recorder: Option<Recorder>,
+    /// The file of the corrections of the running recording.
+    corrections: CorrectionsFile,
     commands: Receiver<Command>,
     read_timeout: Duration,
     /// The time of the connect: the clock of the waiter counts from here.
@@ -909,6 +988,7 @@ impl<L: ByteLink> Session<L> {
             core: SessionCore::new(),
             sink,
             recorder: None,
+            corrections: CorrectionsFile::default(),
             commands,
             read_timeout,
             started: Instant::now(),
@@ -1054,6 +1134,7 @@ impl<L: ByteLink> Session<L> {
                 match Recorder::create(&path) {
                     Ok(recorder) => {
                         self.recorder = Some(recorder);
+                        self.corrections.name = Some(corrections_name(&path));
                         self.sink.send_reliable(Event::RecordingStarted(path));
                     }
                     Err(error) => {
@@ -1075,14 +1156,22 @@ impl<L: ByteLink> Session<L> {
                 self.sink.forget_spp();
                 self.core.change_spp(run);
             }
-            Command::Corrections(_) => (),
+            Command::Corrections(corrections) => {
+                self.corrections.write(&corrections.bytes, &mut self.sink);
+            }
             Command::Disconnect => return Flow::Stop(DISCONNECTED_TEXT.to_owned()),
         }
         Flow::Continue
     }
 
-    /// Flushes and closes the recording, if there is one.
+    /// Flushes and closes the recording and the file of the corrections, if there are
+    /// any.
     fn stop_recording(&mut self) {
+        self.stop_receiver_file();
+        self.corrections.stop(&mut self.sink);
+    }
+
+    fn stop_receiver_file(&mut self) {
         let Some(recorder) = self.recorder.take() else {
             return;
         };
@@ -1110,6 +1199,7 @@ impl<L: ByteLink> Session<L> {
             self.sink.send_reliable(Event::RecordingFailed(format!(
                 "Cannot write {path}: {error}"
             )));
+            self.corrections.stop(&mut self.sink);
         }
         let arrived = Instant::now();
         let received = self.core.push_bytes(bytes, now);

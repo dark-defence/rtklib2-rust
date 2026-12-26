@@ -405,6 +405,8 @@ impl Model {
                 self.recording = None;
                 return true;
             }
+            // The state of the caster connection takes these events.
+            Event::Corrections(_) => (),
         }
         false
     }
