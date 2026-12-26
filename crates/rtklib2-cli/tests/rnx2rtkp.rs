@@ -20,6 +20,8 @@
 
 #[path = "../../rtklib2-formats/tests/common/mod.rs"]
 mod common;
+#[path = "rnx2rtkp_forms/mod.rs"]
+mod forms;
 #[path = "rnx2rtkp_names/mod.rs"]
 mod names;
 #[path = "../../rtklib2-formats/tests/rtk_harness/mod.rs"]
@@ -515,7 +517,7 @@ fn runs_with_option_lines_give_the_files_of_c() {
 }
 
 /// The option file of `rtkpost` asks for the option lines: the solution file and
-/// the events file have the header of C, and the solution file its lines.
+/// the events file are those of C.
 #[test]
 fn a_combined_run_with_option_lines_gives_both_files_of_c() {
     let folder = TempDir::new("opt-ppk");
@@ -527,9 +529,14 @@ fn a_combined_run_with_option_lines_gives_both_files_of_c() {
     let c = read_stable_or_original_text("post_opt_ppk.pos");
     let port = as_c_program(&text(&folder.file("out.pos")), &c);
     assert_c_file("opt-ppk", &port, &c, true);
-    let c = read_stable_or_original_text("post_opt_ppk_events.pos");
-    let port = as_c_program(&text(&folder.file("out_events.pos")), &c);
-    assert_eq!(lines_of(&port, true), lines_of(&c, true));
+    // The option file asks for the time as date and time of day.
+    assert_events_with(
+        "opt-ppk",
+        &text(&folder.file("out_events.pos")),
+        "post_opt_ppk_events.pos",
+        false,
+        "2008/05/26 05:59:48.500   Q=0, Time mark is not valid\n",
+    );
 }
 
 /// The ionosphere-free combination weighs the phases in another way than
@@ -1026,6 +1033,14 @@ fn an_antenna_that_is_not_in_the_file_is_named() {
         );
         assert!(stderr.contains(&line), "{stderr}");
     }
+    // The start of a name that the file has is another model.
+    change("=*", "=TRM29659");
+    let stderr = run(true);
+    for receiver in ["rover", "base"] {
+        let line =
+            format!("{receiver}: no calibration of TRM29659: only the antenna delta is used\n");
+        assert!(stderr.contains(&line), "{stderr}");
+    }
     change("igs14_cut.atx", "no_such.atx");
     let stderr = run(false);
     assert!(
@@ -1048,11 +1063,16 @@ const NOT_VALID_LAST: &str = "1481   107988.500   Q=0, Time mark is not valid\n"
 /// The lines of an events file against the lines of C and the added line, which
 /// is first in a backward run.
 fn assert_events(test: &str, port: &str, c_name: &str, backward: bool) {
+    assert_events_with(test, port, c_name, backward, NOT_VALID_LAST);
+}
+
+/// [`assert_events`] with `added` as the line of the mark behind the last epoch.
+fn assert_events_with(test: &str, port: &str, c_name: &str, backward: bool, added: &str) {
     let c = read_stable_or_original_text(c_name);
     let mut expected: Vec<&str> = c.split_inclusive('\n').collect();
     let header = lines_of(&c, true).len();
     let at = if backward { header } else { expected.len() };
-    expected.insert(at, NOT_VALID_LAST);
+    expected.insert(at, added);
     let port = as_c_program(port, &c);
     if STORED_OUTPUT_HOST && !cfg!(debug_assertions) {
         assert_eq!(port, expected.concat(), "{test}");
@@ -1061,7 +1081,7 @@ fn assert_events(test: &str, port: &str, c_name: &str, backward: bool) {
     assert_eq!(lines_of(&port, true), lines_of(&c, true), "{test}: header");
     let mut lines = lines_of(&port, false);
     assert!(at - header < lines.len(), "{test}: lines {lines:#?}");
-    assert_eq!(lines.remove(at - header), NOT_VALID_LAST, "{test}");
+    assert_eq!(lines.remove(at - header), added, "{test}");
     assert_c_lines(test, &lines.concat(), &c);
 }
 
