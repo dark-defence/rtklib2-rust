@@ -12,6 +12,7 @@ use rtklib2_core::coord::{EcefPosition, ecef_to_geodetic};
 use rtklib2_core::sat::System;
 use rtklib2_core::time::Time;
 
+use crate::corrections::distance_m;
 use crate::cursor::{self, Epochs};
 use crate::map::orbits::{self, LINE_OPACITIES, LINE_STEPS_DBHZ, LINE_WIDTHS, Object};
 use crate::map::projection::Projection;
@@ -151,8 +152,7 @@ fn card_rows(one: &Object, receiver: Option<[f64; 3]>) -> Vec<(&'static str, Str
         ("Height", card_length(place.height_m(), one.from)),
     ];
     if let Some(receiver) = receiver {
-        let apart: [f64; 3] = std::array::from_fn(|i| one.place[i] - receiver[i]);
-        let distance = apart[0].hypot(apart[1]).hypot(apart[2]);
+        let distance = distance_m(one.place, receiver);
         rows.push(("Distance", card_length(distance, one.from)));
     }
     let used = if one.entry.used { "yes" } else { "no" };

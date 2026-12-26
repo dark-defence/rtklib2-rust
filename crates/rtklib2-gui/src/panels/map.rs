@@ -22,7 +22,7 @@ pub(crate) use self::compare::{Chosen, Compare, Compared, Referred, metres_text,
 use self::compare::{card, draw};
 pub(crate) use self::legend::Colouring;
 
-use crate::corrections::{distance_m, on_ground_below};
+use crate::corrections::{distance_m, lon_lat_deg, on_ground_below};
 use crate::cursor::Held;
 use crate::known_point::{KnownPoint, Source as PointSource};
 use crate::layers::{AllBox, AllBoxes, KmlShown, Position, Shown, kind_name, paint_mark};
@@ -453,12 +453,6 @@ pub(crate) struct Base {
     pub(crate) receiver: Option<[f64; 3]>,
     /// The name of the receiver.
     pub(crate) name: String,
-}
-
-/// Longitude and latitude of the ECEF point `p` in degrees.
-fn lon_lat_deg(p: [f64; 3]) -> [f64; 2] {
-    let place = on_ground(p);
-    [place.longitude_rad(), place.latitude_rad()].map(f64::to_degrees)
 }
 
 impl Base {

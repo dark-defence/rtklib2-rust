@@ -60,10 +60,15 @@ pub(crate) fn distance_m(a: [f64; 3], b: [f64; 3]) -> f64 {
     apart[0].hypot(apart[1]).hypot(apart[2])
 }
 
+/// Longitude and latitude of the ECEF point `ecef` in degrees.
+pub(crate) fn lon_lat_deg(ecef: [f64; 3]) -> [f64; 2] {
+    let place = on_ground(ecef);
+    [place.longitude_rad(), place.latitude_rad()].map(f64::to_degrees)
+}
+
 /// The point on the ellipsoid below `ecef`.
 pub(crate) fn on_ground_below(ecef: [f64; 3]) -> [f64; 3] {
-    let place = on_ground(ecef);
-    on_ellipsoid([place.longitude_rad(), place.latitude_rad()].map(f64::to_degrees))
+    on_ellipsoid(lon_lat_deg(ecef))
 }
 
 /// The place of a station of the list on the ground; `None` without a usable one.
