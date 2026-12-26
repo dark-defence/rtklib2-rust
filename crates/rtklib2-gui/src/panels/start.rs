@@ -16,7 +16,7 @@ const NAME_WIDTH: f32 = 80.0;
 
 /// The height of the cards side by side, to set them in the middle of a tall view
 /// (points, start value, `untested`).
-const CARD_HEIGHT: f32 = 320.0;
+const CARD_HEIGHT: f32 = 350.0;
 
 /// The room inside a card and inside the drop zone (points).
 const CARD_MARGIN: i8 = 16;
@@ -29,11 +29,16 @@ const DASH_WIDTH: f32 = 1.0;
 
 const FILES_HEADING: &str = "Look at files";
 const DROP_HINT: &str = "Drop files here";
-const FILE_KINDS: [(&str, &str); 2] = [
+const FILE_KINDS: [(&str, &str); 3] = [
     (".pos", "Solution of rtklib2 or RTKLIB: map and plots"),
     (".kml .kmz", "Places, routes and areas: map"),
+    (
+        ".ubx",
+        "Recording of a u-blox receiver: map, plots, all views, RINEX",
+    ),
 ];
-const FILES_FOOT: &str = "Several files open side by side. The program changes no file.";
+const FILES_FOOT: &str = "Several files open side by side. The program changes no file that \
+                           you open.";
 
 const RECEIVER_HEADING: &str = "Use a receiver";
 const RECEIVER_HINT: &str = "u-blox receiver on USB or serial";

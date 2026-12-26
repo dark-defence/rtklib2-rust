@@ -1,24 +1,47 @@
-//! The moment that the user points at in a time plot, and the epoch of each layer that is
-//! of that moment. A layer is a list of epochs: a solution file or a track. The moment is
-//! always the time of an epoch. It has no drawing code.
+//! The moment that the user looks at, one for the map and the plots, with Play, and the
+//! epoch of each layer that is of that moment. A layer is a list of epochs: a solution
+//! file or a track. The moment is always the time of an epoch. It has no drawing code.
 
 use std::cmp::Ordering;
+use std::time::{Duration, Instant};
 
 use rtklib2_core::time::Time;
 
 use crate::compare;
 use crate::series::difference::LONGEST_APART_S;
+use crate::time_scale::TimeScale;
 
 #[cfg(test)]
 mod tests;
 
 /// The moment that the user looks at: the one that is kept, and above it the one that is
-/// under the pointer. No moment is the newest one.
+/// under the pointer. No moment is the newest one. Play moves the kept moment on.
 #[derive(Default)]
 pub(crate) struct TimeCursor {
     at: Option<Time>,
     hover: Option<Time>,
+    /// `Some` while Play runs.
+    run: Option<Run>,
+    /// The kept moment and the running time before the last click on a mark.
+    before_click: Option<(Option<Time>, Option<Time>)>,
 }
+
+/// Play: its own running time, of which the kept moment is the nearest epoch.
+#[derive(Clone, Copy)]
+struct Run {
+    time: Time,
+    /// The frame that moved the time last.
+    frame: Instant,
+}
+
+/// The most time of the clock that one frame of Play covers, so that a window that was
+/// hidden does not leap.
+const PLAY_STEP_MOST: Duration = Duration::from_secs(1);
+
+/// The shortest and the longest time until Play asks for its next frame. The longest is
+/// below [`PLAY_STEP_MOST`], so that a wake-up that comes late loses no time.
+const PLAY_WAIT_LEAST: Duration = Duration::from_millis(16);
+const PLAY_WAIT_MOST: Duration = Duration::from_millis(500);
 
 impl TimeCursor {
     pub(crate) fn at(&self) -> Option<Time> {
@@ -30,28 +53,190 @@ impl TimeCursor {
     pub(crate) fn keep(&mut self, epoch: Time) -> bool {
         let before = self.at();
         (self.at, self.hover) = (Some(epoch), None);
+        if let Some(run) = &mut self.run {
+            run.time = epoch;
+        }
         before != self.at()
     }
 
     /// Takes the time of the epoch under the pointer, above the kept one; true when the
-    /// moment is another one than before.
-    #[cfg_attr(not(test), expect(dead_code, reason = "the plots keep each moment"))]
+    /// moment is another one than before. While Play runs the pointer does not count.
     pub(crate) fn point(&mut self, epoch: Time) -> bool {
+        if self.playing() {
+            return false;
+        }
         let before = self.at();
         self.hover = Some(epoch);
         before != self.at()
     }
 
     /// The pointer is gone: the kept moment holds again.
-    #[cfg_attr(not(test), expect(dead_code, reason = "the plots keep each moment"))]
     pub(crate) fn leave(&mut self) {
         self.hover = None;
     }
 
-    /// Forgets the kept moment and the one under the pointer.
+    /// Makes the moment fit the shown `layers`: a time at which no layer has an epoch
+    /// becomes the nearest epoch of them, and no layer leaves no moment.
+    pub(crate) fn settle(&mut self, layers: &[&dyn Epochs]) {
+        let settled = |at: Time| {
+            let has = layers.iter().any(|layer| {
+                let near = layer.nearest(at);
+                near.is_some_and(|near| (near.time - at).abs() <= same_time_s())
+            });
+            if has { Some(at) } else { snap(layers, at) }
+        };
+        let before = self.at;
+        self.at = self.at.and_then(settled);
+        // Play goes on from where the moment went: it does not walk through a time at
+        // which its layer was.
+        if self.at != before
+            && let (Some(run), Some(at)) = (&mut self.run, self.at)
+        {
+            run.time = at;
+        }
+        self.hover = self.hover.and_then(settled);
+    }
+
+    /// Forgets the kept moment and the one under the pointer, and ends Play.
     pub(crate) fn live(&mut self) {
         *self = Self::default();
     }
+
+    /// Forgets the kept moment and ends Play, for layers that have nothing to choose.
+    pub(crate) fn forget(&mut self) {
+        (self.at, self.run, self.before_click) = (None, None, None);
+    }
+
+    /// A click on the map: keeps the time of `mark`, when it hit one with a time. True
+    /// when the moment is another one than before.
+    pub(crate) fn click(&mut self, mark: Option<Time>) -> bool {
+        self.before_click = None;
+        let Some(epoch) = mark else {
+            return false;
+        };
+        self.before_click = Some((self.at, self.run.map(|run| run.time)));
+        self.keep(epoch)
+    }
+
+    /// The click before was the first of a double one: the moment of before is back.
+    /// True when that changes the moment.
+    pub(crate) fn take_back(&mut self) -> bool {
+        let Some((at, time)) = self.before_click.take() else {
+            return false;
+        };
+        let before = self.at();
+        self.at = at;
+        if let (Some(run), Some(time)) = (&mut self.run, time) {
+            run.time = time;
+        }
+        before != self.at()
+    }
+
+    /// Whether Play runs.
+    pub(crate) fn playing(&self) -> bool {
+        self.run.is_some()
+    }
+
+    /// Starts Play at the moment of [`TimeCursor::at`], or at the beginning of `scale`
+    /// when there is none, it lies before the beginning or it is not before the end.
+    /// `now` is the time of this frame.
+    pub(crate) fn play(&mut self, layers: &[&dyn Epochs], scale: &TimeScale, now: Instant) {
+        let pieces = scale.pieces();
+        let (Some(first), Some(last)) = (pieces.first(), pieces.last()) else {
+            return;
+        };
+        let at = self
+            .at()
+            .filter(|&at| at - first.span[0] > -same_time_s() && last.span[1] - at > same_time_s());
+        let time = at.unwrap_or(first.span[0]);
+        self.hover = None;
+        self.at = snap(layers, time);
+        self.run = Some(Run { time, frame: now });
+    }
+
+    /// Ends Play; the kept moment stays.
+    pub(crate) fn pause(&mut self) {
+        self.run = None;
+    }
+
+    /// Moves a running Play on by the time since its last frame times `speed`, at most
+    /// [`PLAY_STEP_MOST`] of it, and returns when its next frame is due. Empty time that
+    /// `scale` draws short is jumped over. At the end Play stops: then the moment is the
+    /// newest one for `live` layers, else the last epoch.
+    pub(crate) fn advance(
+        &mut self,
+        layers: &[&dyn Epochs],
+        scale: &TimeScale,
+        speed: f64,
+        now: Instant,
+        live: bool,
+    ) -> Option<Duration> {
+        let run = self.run.as_mut()?;
+        let passed = now.saturating_duration_since(run.frame);
+        run.frame = now;
+        let step = passed.min(PLAY_STEP_MOST).as_secs_f64() * speed;
+        run.time = moved(scale, run.time, step);
+        let time = run.time;
+        let end = scale.pieces().last()?.span[1];
+        if end - time <= same_time_s() {
+            self.run = None;
+            self.at = if live { None } else { snap(layers, end) };
+            return None;
+        }
+        self.at = snap(layers, time);
+        Some(wait(layers, scale, time, self.at?, speed))
+    }
+}
+
+/// The index of the piece that `time` lies in, or else of the next one after it; a time
+/// at the end of a piece belongs to the next one.
+fn piece_ahead(scale: &TimeScale, time: Time) -> usize {
+    let slack = same_time_s();
+    scale
+        .pieces()
+        .partition_point(|piece| piece.span[1] - time <= slack)
+}
+
+/// The running time `step` seconds after `time`: at most the end of its piece, and from
+/// there over an empty time that is drawn short at once. A time before the first piece
+/// goes to its start at once.
+fn moved(scale: &TimeScale, time: Time, step: f64) -> Time {
+    let index = piece_ahead(scale, time);
+    let Some(piece) = scale.pieces().get(index) else {
+        return time;
+    };
+    if (index == 0 || piece.cut_before) && piece.span[0] - time > same_time_s() {
+        return piece.span[0];
+    }
+    let next = time + step;
+    if next - piece.span[1] > 0.0 {
+        piece.span[1]
+    } else {
+        next
+    }
+}
+
+/// The time of the clock until Play, at the running time `time` with the epoch `shown`,
+/// has something new to show: the middle to the next epoch, or the end of the piece.
+fn wait(
+    layers: &[&dyn Epochs],
+    scale: &TimeScale,
+    time: Time,
+    shown: Time,
+    speed: f64,
+) -> Duration {
+    let piece = scale.pieces().get(piece_ahead(scale, time));
+    let end = piece
+        .filter(|piece| !(piece.cut_before && piece.span[0] - time > same_time_s()))
+        .map_or(time, |piece| piece.span[1]);
+    let next = layers.iter().filter_map(|layer| layer.beside(shown, true));
+    let middle = next
+        .min_by(in_time)
+        .map(|next| shown + (next - shown) / 2.0);
+    let target = middle.filter(|&middle| end - middle > 0.0).unwrap_or(end);
+    let seconds = ((target - time) / speed)
+        .clamp(PLAY_WAIT_LEAST.as_secs_f64(), PLAY_WAIT_MOST.as_secs_f64());
+    Duration::from_secs_f64(seconds)
 }
 
 /// Tracks whose newest epochs are at most this far apart end at one moment, in s. The
@@ -189,7 +374,6 @@ pub(crate) fn newest(layers: &[&dyn Epochs]) -> Option<Time> {
 
 /// The time of the next epoch after `at`, or of the last one before it: of the first layer
 /// with an epoch at `at`, and when it has none there, of all layers.
-#[cfg_attr(not(test), expect(dead_code, reason = "no view steps through epochs"))]
 pub(crate) fn step(layers: &[&dyn Epochs], at: Time, forward: bool) -> Option<Time> {
     let slack = same_time_s();
     let owner = layers.iter().find(|layer| {

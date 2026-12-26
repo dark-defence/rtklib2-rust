@@ -1,8 +1,9 @@
-//! The files that are open, solution files and KML files: the ones that wait, the one
-//! that is read in a thread of its own, the open ones and those that were not read, in
-//! the order in which they were added. It has no drawing code. A path lives only here and
-//! in the thread that reads the file: it goes into no name, text or log. The files can
-//! come from the "open file" dialog of the system.
+//! The files that are open: solution files, KML files and recordings of a u-blox
+//! receiver. The ones that wait, the one that is read in a thread of its own, the open
+//! ones and those that were not read stand in the order in which they were added. It has
+//! no drawing code. A path lives only here and in the thread that reads the file: it goes
+//! into no name, text or log. The files can come from the "open file" dialog of the
+//! system.
 
 use std::future::Future;
 use std::io::{self, BufReader, Read, Seek};
@@ -13,7 +14,10 @@ use std::task::{Context, Poll, Wake, Waker};
 use std::time::Duration;
 
 use eframe::egui;
+use rtklib2_formats::ubx::FrameReader;
 
+use crate::compare;
+use crate::cursor::FileEpochs;
 use crate::job::{Job, Polled, Progress};
 use crate::kml;
 use crate::kmz::{self, Unpacked};
@@ -21,15 +25,27 @@ use crate::layers::kind_name;
 use crate::map::shapes::{self, Prepared};
 use crate::series::{self, Others, Series};
 use crate::solution_file::{
-    self, Counting, Failure, Limits, POINTS_MAX, Places, SolutionFile, message, unreadable,
+    self, BadLines, Counting, Failure, Heights, Limits, POINTS_MAX, Places, SolutionFile, Values,
+    message, unreadable,
 };
-use crate::track::{SolutionKind, Track, TrackOrigin};
+use crate::track::{Points, SolutionKind, Track, TrackOrigin, TrackPoint};
 
 #[cfg(test)]
 pub(crate) mod tests;
 
 /// Said of a file whose reading ended without a result.
 const FAILED_TEXT: &str = "The file was not read: an error in the program.";
+
+/// The first bytes of a file that are searched for a message of a receiver.
+const RECORDING_HEAD_BYTES: usize = 64 * 1024;
+
+/// Said of a file that is named like a recording, holds no message and is no other
+/// file that the program reads.
+const NO_FRAME_TEXT: &str = "No UBX message in the first 64 kB of this file.";
+
+/// The ending of the name of a recording, and those of the names of KML files.
+const RECORDING_ENDINGS: [&str; 1] = ["ubx"];
+const KML_ENDINGS: [&str; 2] = ["kml", "kmz"];
 
 /// The title of the dialog.
 const DIALOG_TITLE: &str = "Open files";
@@ -41,7 +57,7 @@ pub(crate) const NO_DIALOG_TEXT: &str = "No file chosen. If no window opened, in
     with the file name.";
 
 /// The time to the next frame while a file is read, for the progress bar.
-const REPAINT_PERIOD: Duration = Duration::from_millis(100);
+pub(crate) const REPAINT_PERIOD: Duration = Duration::from_millis(100);
 
 /// One solution file that was read.
 pub(crate) struct OpenFile {
@@ -77,6 +93,15 @@ impl OpenFile {
         &self.series
     }
 
+    /// The file as a layer of epochs.
+    pub(crate) fn epochs(&self) -> FileEpochs<'_> {
+        FileEpochs {
+            midnight: self.series.midnight,
+            times: &self.series.times,
+            step_s: self.file.step_s,
+        }
+    }
+
     /// [`OpenFile::series`], for a thread that works on it.
     pub(crate) fn shared_series(&self) -> Arc<Series> {
         Arc::clone(&self.series)
@@ -96,6 +121,58 @@ impl OpenFile {
     pub(crate) fn kinds(&self) -> &str {
         &self.kinds
     }
+
+    /// The points of `track` of a recording as a file, for the plots: it is in no list
+    /// of files. A point without a time has no place in a plot and is left out. `None`
+    /// without a point that has one.
+    pub(crate) fn of_track(number: u64, name: String, track: &Track) -> Option<OpenFile> {
+        let all = track.weak_points().upgrade()?;
+        let mut points = if all.points().all(|point| point.time().is_some()) {
+            all
+        } else {
+            let mut timed = Points::default();
+            all.points()
+                .filter(|point| point.time().is_some())
+                .for_each(|point| timed.push(*point));
+            Arc::new(timed)
+        };
+        let ecef: Vec<[f64; 3]> = points.points().map(TrackPoint::ecef).collect();
+        let spread_m = compare::horizontal_95(&ecef);
+        let times = points.points().filter_map(TrackPoint::time);
+        let step_s = solution_file::median_step(times);
+        // A copy of points that stay shares their blocks.
+        Arc::make_mut(&mut points).set_step(step_s);
+        let values = vec![Values::NONE; points.len()];
+        let places = Places::Earth {
+            points,
+            heights: Heights::Ellipsoid,
+        };
+        let series = Series::of(&places)?;
+        let others = series::others(&values);
+        let kinds = shares(places.kind_counts());
+        Some(OpenFile {
+            number,
+            kinds,
+            file: Arc::new(SolutionFile {
+                name: name.clone(),
+                places,
+                values,
+                base: None,
+                step_s,
+                spread_m,
+                bad: BadLines::default(),
+                note: None,
+            }),
+            name,
+            series: Arc::new(series),
+            others,
+            track: None,
+        })
+    }
+
+    pub(crate) fn rename(&mut self, name: String) {
+        self.name = name;
+    }
 }
 
 /// One KML file that was read. No `Debug`: it holds names of the file.
@@ -103,6 +180,8 @@ pub(crate) struct OpenKml {
     number: u64,
     name: String,
     prepared: Prepared,
+    /// The tracks with times: those of the first tracks of `prepared`.
+    tracks: Vec<Track>,
 }
 
 impl OpenKml {
@@ -114,6 +193,11 @@ impl OpenKml {
     /// The name of the file, as [`OpenFile::name`].
     pub(crate) fn name(&self) -> &str {
         &self.name
+    }
+
+    /// The tracks with times, in the order of the file.
+    pub(crate) fn tracks(&self) -> &[Track] {
+        &self.tracks
     }
 
     /// The shapes and notes of the file.
@@ -148,6 +232,19 @@ pub(crate) enum Row<'a> {
 pub(crate) enum Content {
     Solution(Box<(SolutionFile, Series, Others)>),
     Kml(Prepared),
+    /// A recording of a u-blox receiver: it is not read further here. It goes to the
+    /// list of receivers.
+    Recording,
+}
+
+/// The tracks with times of the KML file `number`.
+fn tracks_of(number: u64, prepared: &Prepared) -> Vec<Track> {
+    let timed = prepared.tracks.iter().filter_map(|one| one.timed.as_ref());
+    let tracks = (0..).zip(timed).map(|(part, points)| {
+        let origin = TrackOrigin::Part { file: number, part };
+        Track::of_points(origin, Arc::clone(points))
+    });
+    tracks.collect()
 }
 
 /// What the thread that reads a file gives.
@@ -171,9 +268,11 @@ type Reader = Arc<dyn Fn(&Path, Limits, &Progress) -> Loaded + Send + Sync>;
 // No `Debug`: a state can hold a path.
 enum State {
     Waiting(PathBuf),
-    Reading(Job<Loaded>),
+    Reading(Job<Loaded>, PathBuf),
     Open(OpenFile),
     Kml(OpenKml),
+    /// A recording: its entry leaves this list in the same poll.
+    Recording,
     Failed(String),
 }
 
@@ -195,8 +294,10 @@ pub(crate) struct Files {
     nothing_chosen: bool,
     /// The most points of all open files together.
     points_max: usize,
-    /// A name of the files that were added last ends like one of a KML file.
-    added_kml: bool,
+    /// What the names of the files that were added last say.
+    added: Added,
+    /// The recordings that the list of receivers has not taken.
+    recordings: Vec<PathBuf>,
 }
 
 impl Default for Files {
@@ -208,7 +309,8 @@ impl Default for Files {
             dialog: None,
             nothing_chosen: false,
             points_max: POINTS_MAX,
-            added_kml: false,
+            added: Added::Other,
+            recordings: Vec::new(),
         }
     }
 }
@@ -217,7 +319,7 @@ impl Files {
     /// Puts the files at `paths` at the end of the list. They are read one at a time, in
     /// [`Files::poll`].
     pub(crate) fn add(&mut self, paths: Vec<PathBuf>) {
-        self.added_kml = paths.iter().any(|path| named_kml(path));
+        self.added = Added::by_names(&paths);
         self.nothing_chosen = false;
         for path in paths {
             let name = self.free_name(solution_file::file_name(&path));
@@ -309,7 +411,7 @@ impl Files {
     pub(crate) fn poll(&mut self, ctx: &egui::Context) -> bool {
         let chosen = self.poll_dialog(ctx, cfg!(target_os = "linux"));
         for entry in &mut self.entries {
-            let State::Reading(job) = &mut entry.state else {
+            let State::Reading(job, path) = &mut entry.state else {
                 continue;
             };
             let next = match job.poll() {
@@ -335,8 +437,15 @@ impl Files {
                 Polled::Done(Ok(Content::Kml(prepared))) => State::Kml(OpenKml {
                     number: entry.number,
                     name: entry.name.clone(),
+                    tracks: tracks_of(entry.number, &prepared),
                     prepared,
                 }),
+                Polled::Done(Ok(Content::Recording)) => {
+                    let absolute = std::path::absolute(&*path);
+                    self.recordings
+                        .push(absolute.unwrap_or_else(|_| path.clone()));
+                    State::Recording
+                }
                 Polled::Done(Err(Failure::Message(text))) => State::Failed(text),
                 // A cancelled job is dropped with its entry, so this comes from a fault.
                 Polled::Done(Err(Failure::Cancelled)) | Polled::Failed => {
@@ -345,6 +454,8 @@ impl Files {
             };
             entry.state = next;
         }
+        self.entries
+            .retain(|entry| !matches!(entry.state, State::Recording));
         self.start_next(ctx);
         if self.entries.iter().any(Entry::is_reading) {
             ctx.request_repaint_after(REPAINT_PERIOD);
@@ -372,13 +483,15 @@ impl Files {
             return;
         };
         let path = path.clone();
+        let read = path.clone();
         let reader = Arc::clone(&self.reader);
         let ctx = ctx.clone();
-        entry.state = State::Reading(Job::start(
+        let job = Job::start(
             "open-file",
-            move |progress| reader(&path, limits, progress),
+            move |progress| reader(&read, limits, progress),
             move || ctx.request_repaint(),
-        ));
+        );
+        entry.state = State::Reading(job, path);
     }
 
     /// Takes the file `number` out of the list: stops a file that waits or is read, and
@@ -387,10 +500,16 @@ impl Files {
         self.entries.retain(|entry| entry.number != number);
     }
 
-    /// Whether a name among the files that were added last says KML. The name says
-    /// nothing of what a file is read as; it says which view is to be shown.
-    pub(crate) fn added_kml(&self) -> bool {
-        self.added_kml
+    /// The recordings that were found since the last call, in the order of the list,
+    /// with absolute paths.
+    pub(crate) fn take_recordings(&mut self) -> Vec<PathBuf> {
+        std::mem::take(&mut self.recordings)
+    }
+
+    /// What the names of the files that were added last say. A name says nothing of
+    /// what a file is read as; it says which view is to be shown.
+    pub(crate) fn added(&self) -> Added {
+        self.added
     }
 
     /// The points of all open files, the coordinates of KML files among them.
@@ -437,7 +556,7 @@ impl Files {
             let (number, name) = (entry.number, entry.name.as_str());
             match &entry.state {
                 State::Waiting(_) => Row::Waiting { number, name },
-                State::Reading(job) => Row::Reading {
+                State::Reading(job, _) => Row::Reading {
                     number,
                     name,
                     done: job.progress().done(),
@@ -445,6 +564,8 @@ impl Files {
                 },
                 State::Open(open) => Row::Open(open),
                 State::Kml(open) => Row::Kml(open),
+                // [`Files::poll`] takes it out of the list.
+                State::Recording => Row::Waiting { number, name },
                 State::Failed(text) => Row::Failed { number, name, text },
             }
         })
@@ -466,15 +587,44 @@ impl Row<'_> {
 
 impl Entry {
     fn is_reading(&self) -> bool {
-        matches!(self.state, State::Reading(_))
+        matches!(self.state, State::Reading(..))
     }
 }
 
-fn named_kml(path: &Path) -> bool {
+/// Which view fits the files that were added, by their names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Added {
+    /// A name is one of a KML file.
+    Kml,
+    /// Every name is one of a recording.
+    Recordings,
+    Other,
+}
+
+impl Added {
+    fn by_names(paths: &[PathBuf]) -> Added {
+        if paths.iter().any(|path| named(path, &KML_ENDINGS)) {
+            Added::Kml
+        } else if paths.iter().all(|path| named(path, &RECORDING_ENDINGS)) {
+            Added::Recordings
+        } else {
+            Added::Other
+        }
+    }
+}
+
+/// Whether the name of `path` has one of `endings`, in any case.
+fn named(path: &Path, endings: &[&str]) -> bool {
     let ending = path.extension().and_then(|ending| ending.to_str());
-    ending.is_some_and(|ending| {
-        ending.eq_ignore_ascii_case("kml") || ending.eq_ignore_ascii_case("kmz")
-    })
+    ending.is_some_and(|ending| endings.iter().any(|one| ending.eq_ignore_ascii_case(one)))
+}
+
+/// Whether `head`, the first bytes of a file, holds a whole message of a receiver with
+/// a right checksum.
+fn holds_message(head: &[u8]) -> bool {
+    let mut reader = FrameReader::new();
+    reader.push(head);
+    reader.next_frame().is_some()
 }
 
 /// Reads the file at `path`. What it holds says its kind, its name says nothing. The path
@@ -484,11 +634,33 @@ pub(crate) fn read_file(path: &Path, limits: Limits, progress: &Progress) -> Loa
     let mut file = solution_file::regular_file(path, progress)?;
     let mut head = Vec::new();
     file.by_ref()
-        .take(kmz::HEAD_BYTES as u64)
+        .take(RECORDING_HEAD_BYTES as u64)
         .read_to_end(&mut head)
         .map_err(failed)?;
     file.rewind().map_err(failed)?;
-    match kmz::content(&head) {
+    let content = kmz::content(&head[..head.len().min(kmz::HEAD_BYTES)]);
+    // A recording that is cut in a message can start like XML, so the messages are
+    // looked for first.
+    if content != kmz::Content::Zip && holds_message(&head) {
+        return Ok(Content::Recording);
+    }
+    let read = read_content(file, content, path, limits, progress);
+    match read {
+        Err(Failure::Message(_)) if named(path, &RECORDING_ENDINGS) => Err(message(NO_FRAME_TEXT)),
+        read => read,
+    }
+}
+
+/// Reads `file`, which is no recording, as its `content` says.
+fn read_content(
+    mut file: std::fs::File,
+    content: kmz::Content,
+    path: &Path,
+    limits: Limits,
+    progress: &Progress,
+) -> Loaded {
+    let failed = |error: io::Error| unreadable(&error, progress);
+    match content {
         kmz::Content::Zip => {
             let unpacked = kmz::main_file(&mut file, kmz::TEXT_BYTES_MAX, progress)?;
             read_kml(unpacked, limits, progress)

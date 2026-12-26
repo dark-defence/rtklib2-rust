@@ -206,7 +206,7 @@ fn with_no_open_file_the_view_has_a_button() {
         assert!(
             frame
                 .text
-                .contains("Open a solution file to see its plots.")
+                .contains("Open a solution file or a recording to see its plots.")
         );
         assert!(!frame.pressed);
     }
@@ -1119,6 +1119,7 @@ fn the_first_file_is_drawn_over_the_others() {
 
 mod cursor;
 mod difference;
+mod recording;
 mod rows;
 mod values_axis;
 mod view;

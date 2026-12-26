@@ -7,8 +7,11 @@ use std::path::PathBuf;
 use eframe::egui;
 use rtklib2_stream::serial::{SerialSettings, available_ports};
 
-use crate::receivers::{PortSystem, ReceiverId};
+use crate::panels::rinex::make_rinex_button;
+use crate::receivers::{PortSystem, ReceiverId, Recorded};
 use crate::recorder::{default_file_name_now, named_for};
+use crate::rinex;
+use crate::solution_file;
 
 /// Part of a port path that marks a u-blox USB port on macOS.
 const MACOS_USB_MARK: &str = "usbmodem";
@@ -18,6 +21,9 @@ const LINUX_USB_MARK: &str = "ttyACM";
 
 /// Width of the text fields.
 pub(crate) const FIELD_WIDTH: f32 = 220.0;
+
+/// The button of the last recording that opens it.
+const OPEN_LAST_TEXT: &str = "Open";
 
 /// What the user asked for in the panel.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -35,6 +41,10 @@ pub(crate) enum Action {
     StartRecording(PathBuf),
     /// Stop the recording.
     StopRecording,
+    /// Open the window that makes RINEX files at the last recording of the receiver.
+    MakeRinex,
+    /// Open the last recording of the receiver as an entry of the list.
+    OpenRecording(PathBuf),
     /// The input is wrong; the text is for the status bar.
     Invalid(String),
 }
@@ -49,6 +59,10 @@ pub(crate) struct ConnectionView {
     pub(crate) recorded_bytes: u64,
     /// The name of the receiver.
     pub(crate) name: String,
+    /// The last recording of the receiver that has ended.
+    pub(crate) last: Option<Recorded>,
+    /// `Some`: RINEX files are being made, and why no other ones can be.
+    pub(crate) busy: Option<&'static str>,
 }
 
 /// The index of the port that is pre-selected: the first path that contains
@@ -308,6 +322,19 @@ impl ConnectionPanel {
                     });
                 }
             }
+        }
+        if let Some(last) = &view.last {
+            let name = solution_file::file_name(&last.path);
+            let size = rinex::text::size(last.bytes);
+            ui.label(format!("Last recording: {name}, {size}"));
+            ui.horizontal(|ui| {
+                if ui.button(OPEN_LAST_TEXT).clicked() {
+                    action = Some(Action::OpenRecording(last.path.clone()));
+                }
+                if make_rinex_button(ui, view.busy) {
+                    action = Some(Action::MakeRinex);
+                }
+            });
         }
         action
     }

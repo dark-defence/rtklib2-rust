@@ -212,6 +212,7 @@ impl SppUpdate {
 }
 
 /// The SPP session of the I/O thread and the events that it has not sent yet.
+#[derive(Clone)]
 pub(crate) struct SppFeed {
     run: SppRun,
     session: UbxSppSession,
@@ -510,6 +511,7 @@ pub(crate) enum SppState {
 }
 
 /// What the window knows about the live solution.
+#[derive(Clone)]
 pub(crate) struct SppModel {
     /// The current run; `None` while the switch is off.
     run: Option<SppRun>,

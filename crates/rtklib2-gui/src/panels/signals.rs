@@ -11,8 +11,8 @@ use rtklib2_formats::ubx::nav_sat::{CorrectionSource, IonoModel, NavSig, SignalI
 
 use super::satellites::{Choice, chosen_colour};
 use super::{
-    STALE_COLOR, fixed_plot, health_text, not_listed_text, quality_text, satellite_label,
-    system_color, system_of, value_label, yes_no,
+    STALE_COLOR, fixed_plot, health_text, none_text, not_listed_text, quality_text,
+    satellite_label, system_color, system_of, value_label, yes_no,
 };
 use crate::message::Latest;
 use crate::satellites::SatelliteKey;
@@ -283,10 +283,11 @@ pub(crate) fn show(
     sig: Option<&Latest<NavSig>>,
     now: Instant,
     choice: &mut Choice,
+    recording: bool,
 ) {
     ui.heading("Signals");
     let Some(sig) = sig else {
-        ui.label(format!("No {} yet", NavSig::NAME));
+        ui.label(none_text(NavSig::NAME, recording));
         return;
     };
     let stale = sig.is_stale(now);

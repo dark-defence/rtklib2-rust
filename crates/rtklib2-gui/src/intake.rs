@@ -4,7 +4,7 @@
 
 use std::time::Instant;
 
-use rtklib2_formats::ubx::{Frame, FrameReader, ReaderStats};
+use rtklib2_formats::ubx::{FRAME_OVERHEAD, Frame, FrameReader, ReaderStats};
 
 use crate::live_spp::{SppFeed, SppRun, SppUpdate};
 use crate::message::Decoded;
@@ -12,6 +12,10 @@ use crate::message::Decoded;
 /// Bytes in; decoded frames and the events of rtklib2 out.
 pub(crate) struct Intake {
     reader: FrameReader,
+    /// The counts of the readers before this one.
+    before: ReaderStats,
+    /// The bytes of the frames given back, by all readers.
+    framed: u64,
     bytes_read: u64,
     /// The live SPP session; `None` while it is off. It gets every frame and writes
     /// nothing.
@@ -23,6 +27,8 @@ impl Intake {
     pub(crate) fn new() -> Intake {
         Intake {
             reader: FrameReader::new(),
+            before: ReaderStats::default(),
+            framed: 0,
             bytes_read: 0,
             spp: None,
         }
@@ -37,12 +43,48 @@ impl Intake {
     /// The next complete frame and what it decodes to. The SPP session gets the frame
     /// before this function returns.
     pub(crate) fn next(&mut self) -> Option<(Frame, Decoded)> {
-        let frame = self.reader.next_frame()?;
-        if let Some(feed) = self.spp.as_mut() {
-            feed.push_frame(&frame);
-        }
+        let frame = self.next_frame()?;
+        self.feed(&frame);
         let decoded = Decoded::from_frame(&frame);
         Some((frame, decoded))
+    }
+
+    /// The next complete frame, which the SPP session has not seen. Give it to
+    /// [`Intake::feed`] when it is taken.
+    pub(crate) fn next_frame(&mut self) -> Option<Frame> {
+        let frame = self.reader.next_frame()?;
+        self.framed += frame_len(&frame);
+        Some(frame)
+    }
+
+    /// Gives a frame of [`Intake::next_frame`] to the SPP session.
+    pub(crate) fn feed(&mut self, frame: &Frame) {
+        if let Some(feed) = self.spp.as_mut() {
+            feed.push_frame(frame);
+        }
+    }
+
+    /// The place in the stream right after the last frame given back: a new reader
+    /// that gets the bytes from there gives the frames that follow.
+    pub(crate) fn place(&self) -> u64 {
+        self.counters().1.skipped_bytes + self.framed
+    }
+
+    /// The bytes that were pushed.
+    pub(crate) fn pushed(&self) -> u64 {
+        self.bytes_read
+    }
+
+    /// A copy that goes on from [`Intake::place`] with no byte of the stream in it: its
+    /// next bytes are those from that place.
+    pub(crate) fn cut(&self) -> Intake {
+        Intake {
+            reader: FrameReader::new(),
+            before: self.counters().1,
+            framed: self.framed,
+            bytes_read: self.place(),
+            spp: self.spp.clone(),
+        }
     }
 
     /// Starts the live SPP session of `run` with an empty store; a running one is dropped.
@@ -72,9 +114,19 @@ impl Intake {
 
     /// The bytes read and the counters of the frame reader.
     pub(crate) fn counters(&self) -> (u64, ReaderStats) {
-        (self.bytes_read, self.reader.stats())
+        let mut stats = self.reader.stats();
+        stats.frames += self.before.frames;
+        stats.bad_checksums += self.before.bad_checksums;
+        stats.too_long += self.before.too_long;
+        stats.skipped_bytes += self.before.skipped_bytes;
+        (self.bytes_read, stats)
     }
 }
 
+/// The bytes of `frame` in the stream.
+pub(crate) fn frame_len(frame: &Frame) -> u64 {
+    (FRAME_OVERHEAD + frame.payload().len()) as u64
+}
+
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

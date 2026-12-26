@@ -3,7 +3,8 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, TryRecvError, channel};
+use std::time::Duration;
 
 /// How far the work is, and whether it shall stop. The work writes the bytes and reads
 /// the flag; its owner does the reverse.
@@ -112,6 +113,17 @@ impl<T: Send + 'static> Job<T> {
     pub(crate) fn progress(&self) -> &Progress {
         &self.progress
     }
+
+    /// Tells the work to stop and waits for its end at most `limit`: for the end of the
+    /// program, so that the work can clean up. Returns whether the work has ended. A
+    /// result that is there is lost.
+    pub(crate) fn stop(&mut self, limit: Duration) -> bool {
+        self.progress.cancel();
+        !matches!(
+            self.result.recv_timeout(limit),
+            Err(RecvTimeoutError::Timeout)
+        )
+    }
 }
 
 impl<T> Drop for Job<T> {
@@ -171,6 +183,26 @@ mod tests {
         drop(job);
         go.send(()).expect("the work waits");
         assert_eq!(seen.recv(), Ok(true));
+    }
+
+    #[test]
+    fn stop_waits_for_the_work_at_most_the_given_time() {
+        let (go, wait) = channel::<()>();
+        let mut job = Job::start(
+            "test",
+            move |progress| {
+                wait.recv().expect("the test says go");
+                progress.is_cancelled()
+            },
+            || {},
+        );
+        // The work still waits here, so only the limit can end the call.
+        assert!(!job.stop(Duration::from_millis(20)));
+        assert!(job.progress().is_cancelled());
+        go.send(()).expect("the work waits");
+        // Longer than the work needs on a loaded computer.
+        assert!(job.stop(Duration::from_secs(60)));
+        assert!(job.stop(Duration::from_millis(20)), "it has ended already");
     }
 
     #[test]

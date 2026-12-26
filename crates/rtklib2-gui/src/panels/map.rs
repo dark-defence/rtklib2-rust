@@ -12,8 +12,11 @@ use rtklib2_core::consts::RE_WGS84;
 use rtklib2_core::coord::{
     EcefVector, EnuVector, Geodetic, ecef_to_enu, enu_to_ecef, geodetic_to_ecef,
 };
+use rtklib2_core::time::Time;
 
-use crate::layers::{AllBox, AllBoxes, KmlShown, Position, Shown, paint_mark};
+use self::legend::Colouring;
+
+use crate::layers::{AllBox, AllBoxes, KmlShown, Position, Shown, kind_name, paint_mark};
 use crate::map::ground::{self, Closer, Ground, Sheets};
 use crate::map::labels::{self, Newest, Wish};
 use crate::map::moves::{self, GO_TO_MIN_M, Moves, seen_at};
@@ -27,9 +30,12 @@ use crate::map::thin::{Kept as KeptTrack, Limits, Thinned};
 use crate::map::tiles;
 use crate::map::world::{self, Ball, Block, Chain, Piece, World};
 use crate::panels::satellites::{self, CardState, Choice, Counts, Sky, chosen_colour};
-use crate::panels::{STALE_COLOR, distance_text, keep_group, place_text};
+use crate::panels::time_bar;
+use crate::panels::{STALE_COLOR, distance_text, keep_group, none_text, place_text};
 use crate::position::PositionState;
-use crate::track::TrackOrigin;
+use crate::track::{SolutionKind, TrackOrigin, TrackPoint};
+
+mod legend;
 
 /// The first target of the camera, latitude and longitude in degrees (start values,
 /// `untested`).
@@ -41,6 +47,10 @@ const WHEEL_DOUBLING_POINTS: f64 = 240.0;
 
 /// A double click this near to the newest mark of a track goes to that position (points).
 const MARK_REACH_POINTS: f32 = 12.0;
+
+/// A click or the pointer this near to a mark of a track means that mark (points, start
+/// value, `untested`).
+const CLICK_REACH_POINTS: f32 = 8.0;
 
 /// An arrow key turns the globe by this part of the view.
 const TURN_PART: f32 = 1.0 / 8.0;
@@ -251,6 +261,17 @@ enum Target {
     Corners([[f64; 3]; 2]),
 }
 
+/// What a click on the map says about the moment.
+pub(crate) enum MarkClick {
+    /// One click: the time of the mark that it hit, when it hit one with a time.
+    One(Option<Time>),
+    /// A double click, which goes to a place and does not choose a moment.
+    Double,
+}
+
+/// A large mark that a double click goes to: its track and its ground point.
+type LargeHit = (TrackOrigin, [f64; 3]);
+
 /// The state of the view. It stays when the user changes the view and when a connection
 /// starts or ends.
 #[derive(Default)]
@@ -263,6 +284,11 @@ pub(crate) struct MapView {
     kept: Option<Kept>,
     /// The place where the metre grid is anchored: latitude and longitude (rad).
     anchor: Option<[f64; 2]>,
+    /// What the colours of the tracks tell. It stays until the program ends.
+    pub(crate) colour: Colouring,
+    /// The box of the legend in the last frame.
+    #[cfg(all(test, debug_assertions))]
+    pub(crate) legend: Option<egui::Rect>,
     /// The drawing of each shown track, by its origin.
     drawn: BTreeMap<TrackOrigin, Option<KeptTrack>>,
     /// The view went to the tracks once, or the user moved it: it never moves by itself
@@ -276,6 +302,14 @@ pub(crate) struct MapView {
     sheets: Sheets,
     /// The shapes of the KML files of the last frame.
     kml: Option<KeptKml>,
+    /// What the click of this frame says about the moment; the caller takes it.
+    pub(crate) click: Option<MarkClick>,
+    /// The large mark at the last single click, as the marks stood then: a double click
+    /// goes there, though the first click may have moved the marks.
+    first_click: Option<Option<LargeHit>>,
+    /// Where the large mark of each shown track was drawn in the last frame.
+    #[cfg(all(test, debug_assertions))]
+    pub(crate) large: Vec<Option<egui::Pos2>>,
     /// How often the shapes of the globe were made.
     #[cfg(test)]
     pub(crate) made: usize,
@@ -329,6 +363,31 @@ pub(crate) struct Tracks<'a> {
     pub(crate) now: Instant,
     /// The boxes of all receivers, with two receivers or more.
     pub(crate) all: Option<AllBoxes>,
+    /// The moment that the user looks at: the epoch of each track of `shown`, in its
+    /// order, and `None` for a track that has none. `None` shows the newest points.
+    pub(crate) moment: Option<&'a [Option<usize>]>,
+    /// The text at the top that says that a moment of a live track is shown.
+    pub(crate) shows: Option<&'a str>,
+}
+
+/// The point of `one` that gets the large mark: with a moment, `epoch` of it, else the
+/// newest one of a track that grows.
+fn large_point<'a>(one: &Shown<'a>, epoch: Option<Option<usize>>) -> Option<&'a TrackPoint> {
+    match epoch {
+        Some(epoch) => one.track.epochs().get(epoch?),
+        None => {
+            one.track.newest_at()?;
+            one.track.points().next_back()
+        }
+    }
+}
+
+impl Tracks<'_> {
+    /// The epoch of the track at `index` of `shown`; `None` without a moment.
+    fn epoch(&self, index: usize) -> Option<Option<usize>> {
+        let moment = self.moment?;
+        Some(moment.get(index).copied().flatten())
+    }
 }
 
 /// The shapes of the KML files, with what they were made for.
@@ -416,8 +475,10 @@ fn keys(ui: &egui::Ui, asked: &mut Buttons) {
 
 /// What the buttons can do now.
 struct Offer {
-    /// A position of the receiver is shown.
+    /// A position of the receiver can be gone to: with a moment, one of it.
     receiver: bool,
+    /// A position of the receiver is shown, at any time.
+    positions: bool,
     /// The view follows the receiver.
     follow: bool,
     /// The program holds a track, shown or not.
@@ -428,6 +489,8 @@ struct Offer {
     back: bool,
     /// A satellite has a place.
     satellites: bool,
+    /// The selected receiver is a recording.
+    recording: bool,
     /// The buttons of the layer of the satellites, while it is on.
     layer: Option<Toggles>,
     all: Option<AllBoxes>,
@@ -489,13 +552,15 @@ fn all_boxes(ui: &mut egui::Ui, all: AllBoxes) -> Option<(Position, bool)> {
 }
 
 /// The row of buttons over the map. It wraps in a narrow window.
-fn buttons(ui: &mut egui::Ui, offer: &Offer) -> Buttons {
+fn buttons(ui: &mut egui::Ui, offer: &Offer, colouring: &mut Colouring) -> Buttons {
     let plain = |ui: &mut egui::Ui, enabled: bool, text: &str, hover: &str| {
         let response = ui.add_enabled(enabled, egui::Button::new(text));
         response.on_hover_text(hover).clicked()
     };
     ui.horizontal_wrapped(|ui| {
-        let why = if offer.known {
+        let why = if offer.positions {
+            "No position of the receiver at this moment."
+        } else if offer.known {
             "Switch on a position of the receiver."
         } else {
             "No position of the receiver."
@@ -517,7 +582,10 @@ fn buttons(ui: &mut egui::Ui, offer: &Offer) -> Buttons {
         let show_all = plain(ui, offer.any, "Show all", "Show all (A)");
         let response = ui
             .add_enabled(offer.satellites, egui::Button::new("Satellites"))
-            .on_disabled_hover_text("No satellite with a place yet.");
+            .on_disabled_hover_text(format!(
+                "{}.",
+                none_text("satellite with a place", offer.recording)
+            ));
         let satellites = response
             .on_hover_text("Shows the Earth and all satellites of the receiver.")
             .clicked();
@@ -526,6 +594,7 @@ fn buttons(ui: &mut egui::Ui, offer: &Offer) -> Buttons {
         ui.separator();
         let closer = plain(ui, true, "+", "Zoom in (+)");
         let farther = plain(ui, true, "-", "Zoom out (-)");
+        legend::list(ui, colouring);
         let all = offer.all.and_then(|all| all_boxes(ui, all));
         let [lines, paths] = offer.layer.as_ref().map_or([false; 2], |layer| {
             let toggle = |ui: &mut egui::Ui, on, text| {
@@ -560,13 +629,19 @@ fn buttons(ui: &mut egui::Ui, offer: &Offer) -> Buttons {
     .inner
 }
 
-/// The position that **Go to receiver** looks at: the newest point of the selected
-/// receiver, else that of rtklib2.
-fn receiver_place(shown: &[Shown<'_>]) -> Option<(TrackOrigin, [f64; 3])> {
-    let places = shown.iter().filter(|one| one.selected).filter_map(|one| {
+/// The position that **Go to receiver** looks at: that of the selected receiver, else
+/// that of rtklib2; with a moment its epoch, else its newest point.
+fn receiver_place(tracks: Tracks<'_>) -> Option<(TrackOrigin, [f64; 3])> {
+    let places = tracks.shown.iter().enumerate();
+    let places = places.filter(|(_, one)| one.selected);
+    let places = places.filter_map(|(index, one)| {
         let origin = one.track.origin();
         origin.receiver()?;
-        Some((origin, one.track.points().next_back()?.ground()))
+        let point = match tracks.epoch(index) {
+            Some(epoch) => one.track.epochs().get(epoch?)?,
+            None => one.track.points().next_back()?,
+        };
+        Some((origin, point.ground()))
     });
     // The position that the receiver reports comes before the computed one.
     places.min_by_key(|&(origin, _)| origin)
@@ -615,10 +690,10 @@ impl MapView {
         &mut self,
         mut camera: Camera,
         buttons: &Buttons,
-        shown: &[Shown<'_>],
-        kml: &[KmlShown<'_>],
+        tracks: Tracks<'_>,
         size: egui::Vec2,
     ) -> Camera {
+        let (shown, kml) = (tracks.shown, tracks.kml);
         // The first move to the tracks is no jump: there is no view to go back to.
         let everything = || ball_of(track_points(shown).chain(kml_points(kml)));
         if !self.placed && (!shown.is_empty() || kml_points(kml).next().is_some()) {
@@ -644,7 +719,7 @@ impl MapView {
             camera = self.jump(camera, Camera::whole_earth(camera.lat, camera.lon, size));
         }
         if buttons.go_to_receiver
-            && let Some((_, place)) = receiver_place(shown)
+            && let Some((_, place)) = receiver_place(tracks)
         {
             camera = self.jump(camera, moves::focus(camera, place));
         }
@@ -702,6 +777,7 @@ impl MapView {
             .is_some_and(|(camera, kept)| orbits::in_range(&Projection::new(camera, kept.rect)));
         let offer = Offer {
             satellites: any,
+            recording: sky.as_ref().is_some_and(|sky| sky.recording),
             // They stand in the row by the box alone, so that the row does not change
             // with the range.
             layer: sky
@@ -712,14 +788,19 @@ impl MapView {
                     lines: sky.view.lines,
                     paths: sky.view.paths,
                 }),
-            receiver: receiver_place(tracks.shown).is_some(),
+            receiver: receiver_place(tracks).is_some(),
+            positions: receiver_place(Tracks {
+                moment: None,
+                ..tracks
+            })
+            .is_some(),
             follow: self.moves.follow,
             known: tracks.known,
             any: !tracks.shown.is_empty() || kml_points(tracks.kml).next().is_some(),
             back: self.moves.can_go_back(),
             all: tracks.all,
         };
-        let mut buttons = buttons(ui, &offer);
+        let mut buttons = buttons(ui, &offer, &mut self.colour);
         keys(ui, &mut buttons);
         // A key does nothing while its button is off.
         buttons.show_all &= offer.any;
@@ -728,7 +809,7 @@ impl MapView {
             self.moves.follow = !self.moves.follow;
             buttons.go_to_receiver |= self.moves.follow;
         }
-        let selected = receiver_place(tracks.shown).and_then(|(origin, _)| origin.receiver());
+        let selected = receiver_place(tracks).and_then(|(origin, _)| origin.receiver());
         buttons.go_to_receiver |= self.moves.selection(selected);
         if let Some(sky) = sky.as_mut() {
             sky.view.shown |= buttons.satellites;
@@ -745,7 +826,7 @@ impl MapView {
             let (lat, lon) = FIRST_TARGET_DEG;
             Camera::whole_earth(lat.to_radians(), lon.to_radians(), rect.size())
         });
-        camera = self.moves_of_program(camera, &buttons, tracks.shown, tracks.kml, rect.size());
+        camera = self.moves_of_program(camera, &buttons, tracks, rect.size());
         let placed: Vec<_> = sky
             .as_ref()
             .filter(|sky| sky.view.shown)
@@ -763,7 +844,7 @@ impl MapView {
         let before = camera;
         self.drag(ui, &response, &mut camera);
         // While the view follows the receiver, a zoom goes around it.
-        let followed = receiver_place(tracks.shown).filter(|_| self.moves.follow);
+        let followed = receiver_place(tracks).filter(|_| self.moves.follow);
         let around = followed
             .and_then(|(_, place)| seen_at(&Projection::new(camera, rect), place))
             .filter(|&pos| rect.contains(pos));
@@ -774,16 +855,29 @@ impl MapView {
         // A click is judged on the view that the user saw.
         let clicked = response.clicked().then(|| response.interact_pointer_pos());
         let mut on_satellite = false;
+        let seen = Projection::new(before, rect);
+        // While the satellites are drawn, a click is theirs.
+        let sky_drawn = orbits::in_range(&seen) && !objects.is_empty();
         if let (Some(pos), Some(sky)) = (clicked.flatten(), sky.as_mut()) {
-            let seen = Projection::new(before, rect);
             let again = response.double_clicked();
             on_satellite = choose_at(&seen, &objects, &mut sky.view.chosen, pos, again);
+        }
+        self.click = None;
+        if let Some(pos) = clicked.flatten() {
+            if response.double_clicked() {
+                self.click = (!sky_drawn).then_some(MarkClick::Double);
+            } else {
+                let mark = (!sky_drawn).then(|| self.mark_at(&seen, tracks, pos));
+                self.click =
+                    mark.map(|mark| MarkClick::One(mark.and_then(|(_, point)| point.time())));
+                self.first_click = (!sky_drawn).then(|| large_near(&seen, tracks, pos));
+            }
         }
         if response.double_clicked()
             && !on_satellite
             && let Some(pos) = response.interact_pointer_pos()
         {
-            camera = self.double_click(camera, rect, pos, tracks.shown, around);
+            camera = self.double_click(camera, rect, pos, tracks, around);
         }
         if buttons.closer {
             camera.zoom(1.0 / BUTTON_FACTOR, around.unwrap_or(rect.center()), rect);
@@ -846,6 +940,10 @@ impl MapView {
         });
         let marks = layer.is_none();
         let newest = self.draw_tracks(&painter, camera, &projection, tracks, dark, marks);
+        #[cfg(all(test, debug_assertions))]
+        {
+            self.large.clone_from(&newest);
+        }
         let over_tracks = painter.add(egui::Shape::Noop);
         let note = grid_note(&projection, cover);
         let scale = scale_bar(&painter, &projection, note, ink);
@@ -859,7 +957,7 @@ impl MapView {
         let top = top_texts(
             &painter,
             &projection,
-            state,
+            [tracks.shows.map(str::to_owned), state],
             notice,
             Ink::new(dark, true),
             ink,
@@ -880,6 +978,15 @@ impl MapView {
         if hovered.is_none() {
             taken.extend(pointer_place(&painter, &response, &projection, above, ink));
         }
+        // Without marks there is no colour to name.
+        let legend = (marks && self.colour == Colouring::Kind)
+            .then(|| legend::draw(&painter, rect, scale.area, &taken, tracks.shown, dark))
+            .flatten();
+        taken.extend(legend);
+        #[cfg(all(test, debug_assertions))]
+        {
+            self.legend = legend;
+        }
         // The names of things give way to the texts above, and the cities to all.
         if let Some(layer) = &layer {
             let shapes = layer.shapes(&painter, &projection, tracks, &mut taken);
@@ -896,6 +1003,9 @@ impl MapView {
             response.clone().on_hover_ui_at_pointer(|ui| {
                 ui.label(text);
             });
+        }
+        if marks && !response.dragged() {
+            self.mark_hover(ui, &response, &projection, tracks);
         }
         if let Some(layer) = &layer
             && let Some(one) = layer.objects.iter().find(|object| object.chosen)
@@ -988,7 +1098,7 @@ impl MapView {
                 .flat_map(|(file, name)| {
                     // A file that shows as a ring has no names of places. A file that is
                     // one dot never does: its dot carries a name.
-                    let one_dot = shapes::is_one_dot(&file.parts);
+                    let one_dot = file.is_one_dot();
                     let ball = ball_of(kml_points(std::slice::from_ref(file)));
                     let named = one_dot || small_ball(projection, ball).is_none();
                     let unnamed = one_dot.then_some(name);
@@ -1023,8 +1133,8 @@ impl MapView {
         told
     }
 
-    /// Draws the shown tracks: the last one of the list first, then the newest points.
-    /// Returns where the newest point of each shown track is drawn, when it is.
+    /// Draws the shown tracks: the last one of the list first, then the large marks.
+    /// Returns where the large mark of each shown track is drawn, when it is.
     fn draw_tracks(
         &mut self,
         painter: &egui::Painter,
@@ -1035,6 +1145,7 @@ impl MapView {
         marks: bool,
     ) -> Vec<Option<egui::Pos2>> {
         let visible = tracks.shown;
+        let colouring = self.colour;
         self.drawn
             .retain(|origin, _| visible.iter().any(|s| s.track.origin() == *origin));
         let edge = if dark {
@@ -1047,21 +1158,36 @@ impl MapView {
         for shown in visible.iter().rev() {
             let slot = self.drawn.entry(shown.track.origin()).or_default();
             let thinned = KeptTrack::update(slot, camera, projection, shown.track, limits);
-            track_lines(painter, thinned, shown.color, edge);
+            let line = colouring.line(shown.color, TRACK_LINE_WIDTH, dark);
+            track_lines(painter, thinned, line, edge);
             if marks {
-                track_marks(painter, thinned, shown, edge, shapes_max);
+                let ink = MarkInk {
+                    colouring,
+                    dark,
+                    edge,
+                };
+                track_marks(painter, thinned, shown, ink, shapes_max);
             }
         }
         let mut newest: Vec<_> = visible
             .iter()
+            .enumerate()
             .rev()
-            .map(|shown| marks.then(|| newest_point(painter, projection, shown, edge))?)
+            .map(|(index, shown)| {
+                let ink = MarkInk {
+                    colouring,
+                    dark,
+                    edge,
+                };
+                let epoch = tracks.epoch(index);
+                marks.then(|| large_mark(painter, projection, shown, epoch, ink))?
+            })
             .collect();
         newest.reverse();
         newest
     }
 
-    /// The camera after a double click at `pos`: to the newest mark of a track near
+    /// The camera after a double click at `pos`: to the large mark of a track near
     /// there, else closer, around the followed place `around` or the pointer. Beside the
     /// globe nothing moves.
     fn double_click(
@@ -1069,24 +1195,14 @@ impl MapView {
         mut camera: Camera,
         rect: egui::Rect,
         pos: egui::Pos2,
-        shown: &[Shown<'_>],
+        tracks: Tracks<'_>,
         around: Option<egui::Pos2>,
     ) -> Camera {
         let projection = Projection::new(camera, rect);
-        let mark = shown
-            .iter()
-            .filter_map(|one| {
-                // A track of a file has no mark of a newest point.
-                one.track.newest_at()?;
-                let ground = one.track.points().next_back()?.ground();
-                let at = seen_at(&projection, ground).filter(|&at| rect.contains(at))?;
-                let away = at.distance(pos);
-                (away <= MARK_REACH_POINTS).then_some((away, one.track.origin(), ground))
-            })
-            // Of two marks as near, the first of the list, which lies on top.
-            .min_by(|a, b| a.0.total_cmp(&b.0));
-        if let Some((_, origin, ground)) = mark {
-            let followed = receiver_place(shown).map(|(origin, _)| origin);
+        let mark = self.first_click.take();
+        let mark = mark.unwrap_or_else(|| large_near(&projection, tracks, pos));
+        if let Some((origin, ground)) = mark {
+            let followed = receiver_place(tracks).map(|(origin, _)| origin);
             self.moves.follow &= followed == Some(origin);
             camera = self.jump(camera, moves::focus(camera, ground));
         } else if projection.ground_at(pos).is_some() {
@@ -1094,6 +1210,72 @@ impl MapView {
             self.placed = true;
         }
         camera
+    }
+
+    /// The mark of a track within [`CLICK_REACH_POINTS`] of `pos`, as drawn last: the
+    /// name of its track and its point. Of two marks as near, that of the track that is
+    /// first in the list, which lies on top.
+    fn mark_at<'a>(
+        &self,
+        projection: &Projection,
+        tracks: Tracks<'a>,
+        pos: egui::Pos2,
+    ) -> Option<(&'a str, &'a TrackPoint)> {
+        let mut best: Option<(f32, &'a str, &'a TrackPoint)> = None;
+        let mut take = |at: egui::Pos2, name, point| {
+            let away = at.distance(pos);
+            if away <= CLICK_REACH_POINTS && best.is_none_or(|(best, ..)| away < best) {
+                best = Some((away, name, point));
+            }
+        };
+        for (index, one) in tracks.shown.iter().enumerate() {
+            let large = large_point(one, tracks.epoch(index));
+            if let Some(point) = large
+                && let Some(at) = seen_inside(projection, point.ground())
+            {
+                take(at, one.name, point);
+            }
+            let kept = self.drawn.get(&one.track.origin()).and_then(Option::as_ref);
+            let Some(thinned) = kept.and_then(|kept| kept.drawn(one.track.id())) else {
+                continue;
+            };
+            for (&at, &number) in thinned.marks.iter().zip(&thinned.points) {
+                let point = number
+                    .checked_sub(one.track.dropped())
+                    .and_then(|index| one.track.epochs().get(usize::try_from(index).ok()?));
+                if let Some(point) = point {
+                    take(at, one.name, point);
+                }
+            }
+        }
+        best.map(|(_, name, point)| (name, point))
+    }
+
+    /// Tells the track, the time and the type of the mark under the pointer.
+    fn mark_hover(
+        &self,
+        ui: &egui::Ui,
+        response: &egui::Response,
+        projection: &Projection,
+        tracks: Tracks<'_>,
+    ) {
+        let Some(pos) = response.hover_pos() else {
+            return;
+        };
+        let Some((name, point)) = self.mark_at(projection, tracks, pos) else {
+            return;
+        };
+        if point.time().is_some() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        let time = point.time().map(time_bar::full_text);
+        response.clone().on_hover_ui_at_pointer(|ui| {
+            ui.label(name);
+            if let Some(time) = time {
+                ui.label(time);
+            }
+            ui.label(kind_name(point.kind()));
+        });
     }
 
     /// Turns the globe while the pointer drags it: the ground point of the press stays
@@ -1118,6 +1300,23 @@ impl MapView {
             self.grab = None;
         }
     }
+}
+
+/// The large mark within [`MARK_REACH_POINTS`] of `pos`: of two as near, that of the
+/// track that is first in the list, which lies on top.
+fn large_near(projection: &Projection, tracks: Tracks<'_>, pos: egui::Pos2) -> Option<LargeHit> {
+    tracks
+        .shown
+        .iter()
+        .enumerate()
+        .filter_map(|(index, one)| {
+            let ground = large_point(one, tracks.epoch(index))?.ground();
+            let at = seen_inside(projection, ground)?;
+            let away = at.distance(pos);
+            (away <= MARK_REACH_POINTS).then_some((away, one.track.origin(), ground))
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, origin, ground)| (origin, ground))
 }
 
 /// The satellites as they are drawn in one frame.
@@ -1183,8 +1382,12 @@ impl Layer {
         taken: &mut Vec<egui::Rect>,
     ) -> Vec<egui::Shape> {
         let mut shapes = Vec::new();
-        // The mark of the selected receiver is drawn below.
-        let tracks_of_others = tracks.shown.iter().filter(|one| !one.selected);
+        // The mark of the selected receiver is drawn below. A track of a KML file is
+        // part of the dot of its file.
+        let tracks_of_others = tracks
+            .shown
+            .iter()
+            .filter(|one| !one.selected && !matches!(one.track.origin(), TrackOrigin::Part { .. }));
         let others = tracks_of_others.filter_map(|one| ball_around(std::iter::once(one)));
         let kml = tracks.kml.iter();
         let kml = kml.filter_map(|one| ball_of(kml_points(std::slice::from_ref(one))));
@@ -1269,7 +1472,7 @@ fn wheel(
 fn track_lines(
     painter: &egui::Painter,
     thinned: &Thinned,
-    color: egui::Color32,
+    over: egui::Stroke,
     edge: egui::Color32,
 ) {
     let mut runs: Vec<Vec<egui::Pos2>> = Vec::new();
@@ -1279,37 +1482,61 @@ fn track_lines(
             _ => runs.push(vec![a, b]),
         }
     }
-    let under = egui::Stroke::new(TRACK_LINE_WIDTH + 2.0 * TRACK_EDGE, edge);
+    let under = egui::Stroke::new(over.width + 2.0 * TRACK_EDGE, edge);
     for run in &runs {
         painter.add(egui::Shape::line(run.clone(), under));
     }
-    let over = egui::Stroke::new(TRACK_LINE_WIDTH, color);
     for run in runs {
         painter.add(egui::Shape::line(run, over));
     }
 }
 
+/// How the marks of the tracks are painted in one frame.
+#[derive(Clone, Copy)]
+struct MarkInk {
+    colouring: Colouring,
+    /// The map looks dark.
+    dark: bool,
+    edge: egui::Color32,
+}
+
 /// The marks of a track: each in its shape with an edge, or when there are many, the
-/// squares of their cells in one mesh.
+/// squares of their cells in one mesh. With the colours of the types, the marks of one
+/// type are drawn together, the worse types over the better ones, so that no bad mark
+/// lies under its neighbours.
 fn track_marks(
     painter: &egui::Painter,
     thinned: &Thinned,
     shown: &Shown<'_>,
-    edge: egui::Color32,
+    ink: MarkInk,
     shapes_max: usize,
 ) {
-    if thinned.marks.len() <= shapes_max {
-        for &pos in &thinned.marks {
-            edged_mark(painter, pos, TRACK_MARK_RADIUS, shown, shown.color, edge);
+    // All marks at once, or those of each type in turn.
+    let groups: Vec<Option<SolutionKind>> = match ink.colouring {
+        Colouring::Track => vec![None],
+        Colouring::Kind => SolutionKind::ALL.into_iter().map(Some).collect(),
+    };
+    for group in groups {
+        let color = group.map_or(shown.color, |kind| {
+            ink.colouring.mark(shown.color, kind, ink.dark)
+        });
+        let marks = thinned.marks.iter().zip(&thinned.kinds);
+        let marks = marks.filter(|&(_, &kind)| group.is_none_or(|one| one == kind));
+        if thinned.marks.len() <= shapes_max {
+            for (&pos, _) in marks {
+                edged_mark(painter, pos, TRACK_MARK_RADIUS, shown, color, ink.edge);
+            }
+            continue;
         }
-        return;
+        let mut mesh = egui::Mesh::default();
+        let side = egui::Vec2::splat(thinned.cell_pt);
+        for (&pos, _) in marks {
+            mesh.add_colored_rect(egui::Rect::from_center_size(pos, side), color);
+        }
+        if !mesh.is_empty() {
+            painter.add(egui::Shape::mesh(mesh));
+        }
     }
-    let mut mesh = egui::Mesh::default();
-    let side = egui::Vec2::splat(thinned.cell_pt);
-    for &pos in &thinned.marks {
-        mesh.add_colored_rect(egui::Rect::from_center_size(pos, side), shown.color);
-    }
-    painter.add(egui::Shape::mesh(mesh));
 }
 
 /// A mark of a track with its edge under it.
@@ -1326,21 +1553,24 @@ fn edged_mark(
     paint_mark(painter, pos, radius, shown.mark, color);
 }
 
-/// The newest point of a track, larger; grey when its position is not live. Returns its
-/// place on the screen, when it is drawn.
-fn newest_point(
+/// The large mark of a track, at the point of [`large_point`]; the newest point is grey
+/// when its position is not live. Returns its place on the screen, when it is drawn.
+fn large_mark(
     painter: &egui::Painter,
     projection: &Projection,
     shown: &Shown<'_>,
-    edge: egui::Color32,
+    epoch: Option<Option<usize>>,
+    ink: MarkInk,
 ) -> Option<egui::Pos2> {
-    // A track of a file has no mark of a newest point.
-    shown.track.newest_at()?;
-    let ground = shown.track.points().next_back()?.ground();
-    let pos = seen_inside(projection, ground)?;
-    let grey = shown.state.is_some_and(|state| !state.is_current());
-    let color = if grey { STALE_COLOR } else { shown.color };
-    edged_mark(painter, pos, NEWEST_MARK_RADIUS, shown, color, edge);
+    let point = large_point(shown, epoch)?;
+    let pos = seen_inside(projection, point.ground())?;
+    let grey = epoch.is_none() && shown.state.is_some_and(|state| !state.is_current());
+    let color = if grey {
+        STALE_COLOR
+    } else {
+        ink.colouring.mark(shown.color, point.kind(), ink.dark)
+    };
+    edged_mark(painter, pos, NEWEST_MARK_RADIUS, shown, color, ink.edge);
     Some(pos)
 }
 
@@ -1358,10 +1588,13 @@ fn track_points<'a>(
     blocks.flat_map(|block| block.corners())
 }
 
-/// The corners around the shapes of the KML files.
+/// The corners around the shapes and the tracks of the KML files.
 fn kml_points<'a>(files: &'a [KmlShown<'a>]) -> impl Iterator<Item = [f64; 3]> + 'a {
     let parts = files.iter().flat_map(|file| &file.parts);
-    parts.filter_map(|shapes| Shapes::corners(shapes)).flatten()
+    let shapes = parts.filter_map(|shapes| Shapes::corners(shapes));
+    let tracks = files.iter().flat_map(|file| &file.tracks);
+    let blocks = tracks.flat_map(|track| track.blocks().map(|block| block.corners()));
+    shapes.chain(blocks).flatten()
 }
 
 /// The ball around the box of `points`; `None` without a point.
@@ -1425,19 +1658,23 @@ fn small_ball(projection: &Projection, ball: Option<Ball>) -> Option<Option<egui
     Some(seen_inside(projection, middle))
 }
 
-/// The newest point of `one` as it is drawn: `newest` holds the place for each track of
-/// `shown`.
+/// The large mark of `one` as it is drawn: `newest` holds the place for each track of
+/// `shown`. A mark of a moment has no word of a state.
 fn newest_of<'a>(
-    shown: &[Shown<'_>],
+    tracks: Tracks<'_>,
     newest: &[Option<egui::Pos2>],
     one: Option<&Shown<'a>>,
 ) -> Option<Newest<'a>> {
     let one = one?;
+    let shown = tracks.shown;
     let index = shown.iter().position(|s| s.track.id() == one.track.id())?;
     Some(Newest {
         at: newest[index]?,
         name: one.name,
-        state: one.state.unwrap_or(PositionState::Live),
+        state: one
+            .state
+            .filter(|_| tracks.moment.is_none())
+            .unwrap_or(PositionState::Live),
     })
 }
 
@@ -1495,8 +1732,8 @@ fn names(
             }
             None => texts.extend(labels::receiver_names(
                 head.head,
-                newest_of(shown, newest, raw),
-                newest_of(shown, newest, processed),
+                newest_of(tracks, newest, raw),
+                newest_of(tracks, newest, processed),
             )),
         }
     }
@@ -1504,10 +1741,14 @@ fn names(
         let middle = small(projection, std::iter::once(file)).flatten();
         rings.extend(middle.map(|at| (at, file.name.to_owned())));
     }
-    let ringed = tracks
-        .kml
-        .iter()
-        .filter(|one| !shapes::is_one_dot(&one.parts));
+    // With a moment, the mark of a track of a file has its name too.
+    if tracks.moment.is_some() {
+        let files = shown.iter().zip(newest);
+        let files = files.filter(|(one, _)| one.track.origin().receiver().is_none());
+        let large = files.filter(|(one, _)| small(projection, std::iter::once(*one)).is_none());
+        texts.extend(large.filter_map(|(one, &at)| Some((at?, one.name.to_owned()))));
+    }
+    let ringed = tracks.kml.iter().filter(|one| !one.is_one_dot());
     for file in ringed {
         let ball = ball_of(kml_points(std::slice::from_ref(file)));
         let middle = small_ball(projection, ball).flatten();
@@ -2255,19 +2496,20 @@ fn scale_bar(
     }
 }
 
-/// The line at the top about the pictures of the map service, and the message of a
-/// built-in map that can not be read. Returns their boxes.
+/// The lines at the top about the moment and the pictures of the map service, the
+/// notice of the satellites and the message of a built-in map that can not be read.
+/// Returns their boxes.
 fn top_texts(
     painter: &egui::Painter,
     projection: &Projection,
-    state: Option<String>,
+    states: [Option<String>; 2],
     notice: Option<&str>,
     state_ink: Ink,
     ink: Ink,
 ) -> Vec<egui::Rect> {
     let mut boxes = Vec::new();
     let mut top = projection.rect().center_top() + egui::vec2(0.0, MARGIN);
-    if let Some(state) = state {
+    for state in states.into_iter().flatten() {
         let around = label(painter, top, egui::Align2::CENTER_TOP, state, state_ink);
         boxes.push(around);
         top.y += LINE_HEIGHT + 2.0 * PLATE_MARGIN + TEXT_GAP;

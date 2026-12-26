@@ -174,7 +174,6 @@ pub(crate) struct History {
 
 impl History {
     /// The history of a recording: it keeps the samples of the whole log.
-    #[cfg_attr(not(test), expect(dead_code, reason = "no view opens a recording"))]
     pub(crate) fn whole() -> History {
         History::with_limit(WHOLE_SAMPLES_MAX)
     }
@@ -340,6 +339,23 @@ impl History {
     /// the window.
     pub(crate) fn first_position(&self) -> Option<GeoPoint> {
         self.first_position
+    }
+}
+
+#[cfg(test)]
+impl History {
+    /// The values of every sample that is held, of each series, without the instants.
+    pub(crate) fn every_sample(&self) -> String {
+        fn values<T: std::fmt::Debug>(series: &Series<T>) -> Vec<&T> {
+            series.samples.iter().map(|sample| &sample.1).collect()
+        }
+        format!(
+            "{:?}\n{:?}\n{:?}\n{:?}",
+            values(&self.epochs),
+            values(&self.strengths),
+            values(&self.positions),
+            values(&self.differences)
+        )
     }
 }
 

@@ -180,6 +180,7 @@ pub(crate) struct Path {
 }
 
 /// A path that was made, with what it was made for.
+#[derive(Clone)]
 struct KeptPath {
     /// The week and the minute of the week of the time.
     minute: (i32, u32),
@@ -190,6 +191,7 @@ struct KeptPath {
 
 /// What the window holds about the satellites of one receiver: the time of the receiver
 /// and the broadcast records.
+#[derive(Clone)]
 pub(crate) struct Satellites {
     /// The last time of the receiver, and when it arrived.
     clock: Option<(Time, Instant)>,
@@ -207,6 +209,14 @@ impl Satellites {
             store: 0,
             paths: HashMap::new(),
         }
+    }
+
+    /// Takes `new` in place of its own, and keeps the paths that are made: each holds
+    /// its minute and the number of its records, so one that no longer fits is made
+    /// again.
+    pub(crate) fn replace(&mut self, new: Satellites) {
+        let paths = std::mem::take(&mut self.paths);
+        *self = Satellites { paths, ..new };
     }
 
     /// Takes the time of the receiver that arrived at `at`.
@@ -279,6 +289,8 @@ impl Satellites {
         let store = self.store;
         let kept = self.paths.get(&entry.key);
         if kept.is_none_or(|kept| kept.minute != minute || kept.store != store) {
+            #[cfg(test)]
+            tests::PATHS_MADE.set(tests::PATHS_MADE.get() + 1);
             let path = self.new_path(entry.satellite, time);
             let kept = KeptPath {
                 minute,

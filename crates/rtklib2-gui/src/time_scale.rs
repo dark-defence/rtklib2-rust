@@ -2,8 +2,6 @@
 //! back. The times that the layers cover are pieces; long empty time between two pieces is
 //! drawn short, so that two layers of different days stay usable. It has no drawing code.
 
-#![cfg_attr(not(test), expect(dead_code, reason = "no view draws a time slider"))]
-
 use rtklib2_core::time::Time;
 
 use crate::compare;
@@ -27,6 +25,8 @@ const GAP_MAX_LEAST_S: f64 = 1.0;
 pub(crate) struct Piece {
     pub(crate) span: [Time; 2],
     pub(crate) places: [f64; 2],
+    /// The empty time before the piece is drawn shorter than it is.
+    pub(crate) cut_before: bool,
 }
 
 /// The scale of the slider.
@@ -44,13 +44,17 @@ impl TimeScale {
         let mut drawn = 0.0;
         let mut pieces: Vec<Piece> = Vec::with_capacity(joined.len());
         for span in joined {
+            let mut cut_before = false;
             if let Some(before) = pieces.last() {
-                drawn += (span[0] - before.span[1]).min(gap_most);
+                let gap = span[0] - before.span[1];
+                cut_before = gap > gap_most;
+                drawn += gap.min(gap_most);
             }
             let end = drawn + length(&span).max(PIECE_SHARE_MIN * total);
             pieces.push(Piece {
                 span,
                 places: [drawn, end],
+                cut_before,
             });
             drawn = end;
         }

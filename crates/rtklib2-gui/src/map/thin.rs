@@ -1,16 +1,19 @@
 //! Which points of a track the map draws. The view is cut into square cells of
-//! [`CELL_PT`] points, and a cell keeps the first point that falls into it: every point
-//! in the view lies in a marked cell, so a single far point never disappears. Points
+//! [`CELL_PT`] points, and a cell keeps the place of the first point that falls into it
+//! and the worst kind of solution of all of them: every point in the view lies in a
+//! marked cell, so neither a single far point nor a single bad one disappears. Points
 //! that follow each other and lie in different cells are joined by a line, as long as
 //! that shows a way and not a cloud.
 
-use std::collections::HashSet;
+use std::collections::hash_map::Entry;
+use std::collections::{HashMap, HashSet};
 
 use eframe::egui::{Pos2, Rect};
 
 use crate::map::projection::{Camera, Projection};
 use crate::map::world::Ball;
-use crate::track::{BLOCK_POINTS, Block, Gaps, Track, TrackPoint};
+use crate::series::rank;
+use crate::track::{BLOCK_POINTS, Block, Gaps, SolutionKind, Track, TrackPoint};
 
 /// The side of a cell (points, start value, `untested`).
 pub(crate) const CELL_PT: f32 = 2.0;
@@ -51,6 +54,11 @@ impl Limits {
 pub(crate) struct Thinned {
     /// The screen places of the marks: one for each marked cell.
     pub(crate) marks: Vec<Pos2>,
+    /// For each mark the worst kind of the points in its cell.
+    pub(crate) kinds: Vec<SolutionKind>,
+    /// For each mark the number of the first point of its cell, counted from the first
+    /// point that the track ever held: it stays when old points leave.
+    pub(crate) points: Vec<u64>,
     /// Line pieces between marks.
     pub(crate) lines: Vec<[Pos2; 2]>,
     /// The side of the cells of the marks (points): [`CELL_PT`], or a power of two times
@@ -58,12 +66,20 @@ pub(crate) struct Thinned {
     pub(crate) cell_pt: f32,
 }
 
-/// The mark of a cell: the place of its first point, and the cell.
+/// The mark of a cell: the place and the number of its first point, the worst kind of
+/// its points, and the cell.
 #[derive(Clone, Copy)]
 struct Cell {
     pos: Pos2,
+    first: u64,
+    kind: SolutionKind,
     x: u32,
     y: u32,
+}
+
+/// The kind that says less about a position: the one that a mark of both shows.
+fn worse(a: SolutionKind, b: SolutionKind) -> SolutionKind {
+    if rank(b) < rank(a) { b } else { a }
 }
 
 /// What a kept drawing was made for.
@@ -138,6 +154,11 @@ impl Kept {
         &kept.thinned
     }
 
+    /// What the last call gave, when it was for the track with the number `id`.
+    pub(crate) fn drawn(&self, id: u64) -> Option<&Thinned> {
+        (self.key.id == id).then_some(&self.thinned)
+    }
+
     /// The marks of the last call.
     #[cfg(all(test, debug_assertions))]
     pub(crate) fn marks(&self) -> &[Pos2] {
@@ -166,6 +187,8 @@ pub(crate) struct Drawing {
     /// The cell of the point before, when it lies in the view.
     last: Option<u32>,
     gaps: Gaps,
+    /// The number of the next point, as in [`Thinned::points`].
+    next: u64,
     /// The points that were put on the screen.
     #[cfg(test)]
     projected: usize,
@@ -188,6 +211,7 @@ impl Drawing {
             too_many_pairs: false,
             last: None,
             gaps: Gaps::default(),
+            next: track.dropped(),
             #[cfg(test)]
             projected: 0,
         };
@@ -204,12 +228,20 @@ impl Drawing {
             for point in points {
                 self.gaps.follows(point.time());
             }
+            self.next += points.len() as u64;
             self.last = None;
         } else if self.in_one_cell(projection, ball, points) {
             // The first point marks the cell of all of them.
             self.add(projection, &points[0]);
+            let mut worst = points[0].kind();
             for point in &points[1..] {
                 self.gaps.follows(point.time());
+                worst = worse(worst, point.kind());
+            }
+            self.next += points.len() as u64 - 1;
+            if let Some(i) = self.last {
+                let cell = &mut self.cells[i as usize];
+                cell.kind = worse(cell.kind, worst);
             }
         } else {
             for point in points {
@@ -248,7 +280,7 @@ impl Drawing {
     /// Adds the next point: its mark, and the line from the point before.
     fn add(&mut self, projection: &Projection, point: &TrackPoint) {
         let joined = self.gaps.follows(point.time());
-        let cell = self.mark(projection, point.ground());
+        let cell = self.mark(projection, point.ground(), point.kind());
         if joined
             && let (Some(a), Some(b)) = (self.last, cell)
             && a != b
@@ -256,11 +288,12 @@ impl Drawing {
             self.pair(a, b);
         }
         self.last = cell;
+        self.next += 1;
     }
 
-    /// The cell of the ground point `p`, which gets a mark when it has none. `None` when
-    /// the point is not in the view.
-    fn mark(&mut self, projection: &Projection, p: [f64; 3]) -> Option<u32> {
+    /// The cell of the ground point `p` of kind `kind`, which gets a mark when it has
+    /// none. `None` when the point is not in the view.
+    fn mark(&mut self, projection: &Projection, p: [f64; 3], kind: SolutionKind) -> Option<u32> {
         #[cfg(test)]
         {
             self.projected += 1;
@@ -275,8 +308,17 @@ impl Drawing {
         let cell = &mut self.grid[y as usize * self.columns + x as usize];
         if *cell == EMPTY {
             *cell = self.cells.len() as u32;
-            self.cells.push(Cell { pos, x, y });
+            let first = self.next;
+            self.cells.push(Cell {
+                pos,
+                first,
+                kind,
+                x,
+                y,
+            });
         }
+        let kept = &mut self.cells[*cell as usize];
+        kept.kind = worse(kept.kind, kind);
         Some(*cell)
     }
 
@@ -309,15 +351,26 @@ impl Drawing {
     pub(crate) fn thinned(&self) -> Thinned {
         let mut side = 1;
         let mut marks: Vec<Pos2> = self.cells.iter().map(|cell| cell.pos).collect();
+        let mut kinds: Vec<SolutionKind> = self.cells.iter().map(|cell| cell.kind).collect();
+        let mut points: Vec<u64> = self.cells.iter().map(|cell| cell.first).collect();
         while marks.len() > self.limits.marks {
             side *= 2;
-            let mut taken = HashSet::new();
-            marks = self
-                .cells
-                .iter()
-                .filter(|cell| taken.insert((cell.x / side, cell.y / side)))
-                .map(|cell| cell.pos)
-                .collect();
+            let mut taken = HashMap::new();
+            (marks, kinds, points) = (Vec::new(), Vec::new(), Vec::new());
+            for cell in &self.cells {
+                match taken.entry((cell.x / side, cell.y / side)) {
+                    Entry::Vacant(free) => {
+                        free.insert(marks.len());
+                        marks.push(cell.pos);
+                        kinds.push(cell.kind);
+                        points.push(cell.first);
+                    }
+                    Entry::Occupied(kept) => {
+                        let i = *kept.get();
+                        kinds[i] = worse(kinds[i], cell.kind);
+                    }
+                }
+            }
         }
         // Many pairs for few marks are a cloud, not a way.
         let way = side == 1 && self.pairs.len() <= 2 * marks.len() + 10;
@@ -328,6 +381,8 @@ impl Drawing {
                 .map(|pair| pair.map(|i| self.cells[i as usize].pos))
                 .collect(),
             marks,
+            kinds,
+            points,
             cell_pt: CELL_PT * side as f32,
         }
     }
@@ -557,6 +612,109 @@ mod tests {
         assert_eq!(seen_from(80.0).marks.len(), 2);
     }
 
+    /// A track of points of these kinds, each `east` metres from the made-up place.
+    fn kinds_at(points: impl IntoIterator<Item = (f64, SolutionKind)>) -> TrackStore {
+        let now = Instant::now();
+        let mut store = TrackStore::default();
+        for (east, kind) in points {
+            let point = TrackPoint::new(None, position(east, 0.0), kind);
+            store.push(TrackOrigin::RAW, point, now);
+        }
+        store
+    }
+
+    // The points are 1.4 points of the view apart: one cell, but too wide for the short
+    // way of a block.
+    #[test]
+    fn a_cell_shows_its_worst_kind_at_the_place_of_its_first_point() {
+        use SolutionKind::{Corrected, Fix, Float, Other, Single};
+        let projection = view(1_000.0);
+        let first = projection
+            .to_screen(TrackPoint::new(None, position(0.2, 0.0), Fix).ground())
+            .expect("seen");
+        for (kinds, worst) in [
+            ([Fix, Single, Fix], Single),
+            ([Float, Corrected, Fix], Corrected),
+            ([Fix, Other, Single], Other),
+            ([Float, Fix, Float], Float),
+        ] {
+            let points = [0.2, 1.6, 0.2].into_iter().zip(kinds);
+            let store = kinds_at(points);
+            let drawing = Drawing::new(&projection, &store.tracks()[0], Limits::shared(1));
+            assert_eq!(drawing.projected, 3, "{kinds:?}");
+            let out = drawing.thinned();
+            assert_eq!(out.marks, [first], "{kinds:?}");
+            assert_eq!(out.kinds, [worst], "{kinds:?}");
+        }
+    }
+
+    // A full block in one cell takes the short way; one float point is its last one.
+    #[test]
+    fn a_block_in_one_cell_shows_the_kind_of_its_last_bad_point() {
+        let store = kinds_at((0..BLOCK_POINTS).map(|i| {
+            let last = i + 1 == BLOCK_POINTS;
+            (
+                0.0,
+                if last {
+                    SolutionKind::Float
+                } else {
+                    SolutionKind::Fix
+                },
+            )
+        }));
+        let projection = view(1_000.0);
+        let mut drawing = Drawing::new(&projection, &store.tracks()[0], Limits::shared(1));
+        assert_eq!(drawing.thinned().kinds, [SolutionKind::Float]);
+        // The block was not put on the screen point by point.
+        assert_eq!(std::mem::take(&mut drawing.projected), 1);
+    }
+
+    // 3 m are 3 points of this view: two cells of 2 pt, one of 4 pt.
+    #[test]
+    fn joined_cells_show_their_worst_kind() {
+        let store = kinds_at([(0.5, SolutionKind::Fix), (3.5, SolutionKind::Other)]);
+        let projection = view(1_000.0);
+        let apart = thinned(&projection, &store, Limits::shared(1));
+        assert_eq!(apart.kinds, [SolutionKind::Fix, SolutionKind::Other]);
+        let limits = Limits { marks: 1, lines: 0 };
+        let joined = thinned(&projection, &store, limits);
+        assert_eq!(joined.kinds, [SolutionKind::Other]);
+        assert_eq!(joined.marks, apart.marks[..1]);
+        assert!(joined.cell_pt > CELL_PT);
+    }
+
+    // Each mark has the number of the first point of its cell, also when a block takes
+    // the short way or lies out of sight, and also when cells are joined.
+    #[test]
+    fn a_mark_has_the_number_of_the_first_point_of_its_cell() {
+        let block = BLOCK_POINTS as u64;
+        let here = (0..BLOCK_POINTS).map(|_| (0.0, SolutionKind::Fix));
+        let far = (0..BLOCK_POINTS).map(|_| (5e6, SolutionKind::Fix));
+        let apart = [0.5, 9.0, 9.0, 20.0].map(|east| (east, SolutionKind::Fix));
+        let store = kinds_at(here.chain(far).chain(apart));
+        let projection = view(1_000.0);
+        let out = thinned(&projection, &store, Limits::shared(1));
+        let first = 2 * block;
+        assert_eq!(out.points, [0, first + 1, first + 3]);
+        let limits = Limits { marks: 1, lines: 0 };
+        assert_eq!(thinned(&projection, &store, limits).points, [0]);
+    }
+
+    // The numbers go on when old points leave the track.
+    #[test]
+    fn the_numbers_of_the_marks_stay_when_old_points_leave() {
+        let mut store = kinds_at(
+            (0..3 * BLOCK_POINTS).map(|i| ((i / BLOCK_POINTS) as f64 * 9.0, SolutionKind::Fix)),
+        );
+        let projection = view(1_000.0);
+        let block = BLOCK_POINTS as u64;
+        let before = thinned(&projection, &store, Limits::shared(1)).points;
+        assert_eq!(before, [0, block, 2 * block]);
+        store.limit_to(2 * BLOCK_POINTS);
+        let after = thinned(&projection, &store, Limits::shared(1)).points;
+        assert_eq!(after, [block, 2 * block]);
+    }
+
     /// The camera of [`view`].
     fn camera_of(width_m: f64, lat_deg: f64) -> (Camera, Projection) {
         let camera = Camera {
@@ -570,7 +728,8 @@ mod tests {
     fn push(store: &mut TrackStore, i: u32) {
         let (east, north) = scattered(i, 4.0 + f64::from(i % 7));
         let time = Time::from_gps_week(2399, f64::from(i)).expect("a time");
-        let point = TrackPoint::new(Some(time), position(east, north), SolutionKind::Single);
+        let kind = SolutionKind::ALL[i as usize % SolutionKind::ALL.len()];
+        let point = TrackPoint::new(Some(time), position(east, north), kind);
         store.push(TrackOrigin::RAW, point, Instant::now());
     }
 

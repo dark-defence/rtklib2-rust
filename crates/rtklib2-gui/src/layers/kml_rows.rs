@@ -4,19 +4,17 @@
 
 use eframe::egui;
 
-use super::{MARK_RADIUS, RowChange, RowLook, box_and_mark, name_line, row_menu};
-use crate::map::shapes::{Colours, Prepared, Shapes};
+use super::{MARK_RADIUS, RowChange, RowLook, box_and_mark, name_line, paint_mark, row_menu};
+use crate::map::shapes::{Colours, Prepared, Shapes, TRACKS_TIMED_MAX};
 use crate::open::OpenKml;
 use crate::solution_file::grouped;
+use crate::track::{Block, Track};
 
 #[cfg(test)]
 mod tests;
 
 /// The most rows of folders of one file; one more row stands for the rest.
 const GROUP_ROWS_MAX: usize = 30;
-
-/// The most rows of tracks of one file; one more row stands for the rest.
-const TRACK_ROWS_MAX: usize = 20;
 
 /// The boxes of the kinds in a file of one group: places, lines and areas.
 const KIND_BOXES: usize = 3;
@@ -41,6 +39,8 @@ pub(crate) struct KmlRow {
     count: String,
     /// The boxes that the row stands for.
     pub(crate) boxes: Vec<usize>,
+    /// The place of the track with times of this row among those of the file.
+    track: Option<usize>,
 }
 
 /// The number of boxes for the groups of a file.
@@ -49,6 +49,23 @@ fn group_boxes(prepared: &Prepared) -> usize {
         1 => KIND_BOXES,
         count => count,
     }
+}
+
+/// The box of the track at `part` among the tracks of a file.
+pub(crate) fn track_box(prepared: &Prepared, part: usize) -> usize {
+    group_boxes(prepared) + part
+}
+
+/// The corners around what the box `at` switches: of its shapes, or of its track.
+pub(crate) fn corners_of(open: &OpenKml, at: usize) -> impl Iterator<Item = [[f64; 3]; 2]> {
+    let prepared = open.prepared();
+    let shapes = shapes_of(prepared, at).into_iter();
+    let part = at.checked_sub(group_boxes(prepared));
+    let track = part.and_then(|part| open.tracks().get(part));
+    let blocks = track.into_iter().flat_map(Track::blocks);
+    shapes
+        .filter_map(Shapes::corners)
+        .chain(blocks.map(Block::corners))
 }
 
 /// The boxes of a new file: on for what the file does not hide.
@@ -98,6 +115,7 @@ fn rest_row(icon: Icon, rest: Vec<usize>, boxes: &[bool], word: &str) -> KmlRow 
         name,
         count: String::new(),
         boxes: rest,
+        track: None,
     }
 }
 
@@ -105,22 +123,20 @@ fn rest_row(icon: Icon, rest: Vec<usize>, boxes: &[bool], word: &str) -> KmlRow 
 pub(crate) fn rows(prepared: &Prepared, boxes: &[bool]) -> Vec<KmlRow> {
     let mut rows = group_rows(prepared, boxes);
     let first = group_boxes(prepared);
-    let tracks = prepared.tracks.iter().enumerate().take(TRACK_ROWS_MAX);
+    let tracks = prepared.tracks.iter().enumerate().take(TRACKS_TIMED_MAX);
     rows.extend(tracks.map(|(i, track)| KmlRow {
         icon: Icon::Track,
-        name: match &track.name {
-            Some(name) => name.to_string(),
-            None => format!("Track {}", i + 1),
-        },
+        name: track.name.to_string(),
         count: format!(
             "{} {}",
             grouped(track.points),
             plural(track.points, "point")
         ),
         boxes: vec![first + i],
+        track: Some(i),
     }));
-    if prepared.tracks.len() > TRACK_ROWS_MAX {
-        let rest = (first + TRACK_ROWS_MAX..first + prepared.tracks.len()).collect();
+    if prepared.tracks.len() > TRACKS_TIMED_MAX {
+        let rest = (first + TRACKS_TIMED_MAX..first + prepared.tracks.len()).collect();
         rows.push(rest_row(Icon::Track, rest, boxes, "track"));
     }
     rows
@@ -142,6 +158,7 @@ fn group_rows(prepared: &Prepared, boxes: &[bool]) -> Vec<KmlRow> {
                 name: plural(shapes.len(), word),
                 count: grouped(shapes.len()),
                 boxes: vec![at],
+                track: None,
             })
             .collect();
     }
@@ -160,6 +177,7 @@ fn group_rows(prepared: &Prepared, boxes: &[bool]) -> Vec<KmlRow> {
             name,
             count: grouped(count),
             boxes: vec![at],
+            track: None,
         });
     }
     if prepared.groups.len() > GROUP_ROWS_MAX {
@@ -177,19 +195,26 @@ pub(crate) enum Chosen {
     Boxes(Vec<usize>, bool),
     /// Show the shapes of the row at this place on the view Map.
     GoTo(usize),
+    /// Give the track with times at this place the look of this slot.
+    Colour(usize, usize),
 }
 
 /// Draws the rows of the file `open`: its name with box and menu, a row for each thing
-/// that has a box, then what there is to say about the file.
+/// that has a box, then what there is to say about the file. `tracks`: how the rows of
+/// the tracks with times look.
 pub(super) fn show(
     ui: &mut egui::Ui,
     open: &OpenKml,
     boxes: &[bool],
     look: &RowLook,
+    tracks: &[RowLook],
 ) -> Option<Chosen> {
     let mut chosen = head_row(ui, open.name(), look).map(Chosen::File);
     for (at, row) in rows(open.prepared(), boxes).into_iter().enumerate() {
-        let made = ui.push_id(at, |ui| sub_row(ui, open.name(), at, &row, boxes, look.on));
+        let track = row.track.and_then(|part| tracks.get(part));
+        let made = ui.push_id(at, |ui| {
+            sub_row(ui, open.name(), at, &row, boxes, (look.on, track))
+        });
         chosen = made.inner.or(chosen);
     }
     for note in &open.prepared().notes {
@@ -226,7 +251,7 @@ fn sub_row(
     at: usize,
     row: &KmlRow,
     boxes: &[bool],
-    file_on: bool,
+    (file_on, track): (bool, Option<&RowLook>),
 ) -> Option<Chosen> {
     let mut chosen = None;
     let on = row.boxes.iter().any(|&one| boxes[one]);
@@ -243,8 +268,18 @@ fn sub_row(
             tick.widget_info(|| {
                 egui::WidgetInfo::selected(egui::Role::CheckBox, true, ticked, &spoken)
             });
-            paint_icon(ui, row.icon);
+            match track {
+                Some(track) => paint_track_mark(ui, track),
+                None => paint_icon(ui, row.icon),
+            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if let (Some(look), Some(part)) = (track, row.track) {
+                    chosen = match row_menu(ui, &row.name, look) {
+                        Some(RowChange::GoTo) => Some(Chosen::GoTo(at)),
+                        Some(RowChange::Colour(slot)) => Some(Chosen::Colour(part, slot)),
+                        _ => chosen.take(),
+                    };
+                }
                 if !row.count.is_empty() {
                     let count = egui::RichText::new(&row.count).small().weak();
                     ui.add(egui::Label::new(count).selectable(false));
@@ -260,6 +295,19 @@ fn sub_row(
         chosen = Some(Chosen::GoTo(at));
     }
     chosen
+}
+
+/// Draws the mark of a track with times.
+fn paint_track_mark(ui: &mut egui::Ui, look: &RowLook) {
+    let size = egui::Vec2::splat(2.0 * MARK_RADIUS);
+    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+    paint_mark(
+        ui.painter(),
+        rect.center(),
+        MARK_RADIUS,
+        look.mark,
+        look.color,
+    );
 }
 
 /// Draws the shape of a row in the colour of the program.

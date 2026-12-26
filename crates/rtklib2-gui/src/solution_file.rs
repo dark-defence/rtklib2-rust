@@ -220,6 +220,13 @@ pub(crate) struct Values {
 }
 
 impl Values {
+    /// No value at all.
+    pub(crate) const NONE: Values = Values {
+        satellites: f32::NAN,
+        age_s: f32::NAN,
+        ratio: f32::NAN,
+    };
+
     fn of(record: &PosRecord) -> Values {
         Values {
             satellites: record.satellites.map_or(f32::NAN, |n| n as f32),

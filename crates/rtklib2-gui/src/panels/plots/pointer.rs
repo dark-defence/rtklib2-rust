@@ -3,12 +3,12 @@
 
 use eframe::egui;
 use egui_plot::{MarkerShape, PlotPoints, PlotUi, Points};
-use rtklib2_core::time::Time;
 
 use super::time_plot::Shown;
 use super::{MARK_RADIUS, PlotFile, PlotsView};
 use crate::cursor::{self, Epochs, FileEpochs};
 use crate::layers::{Mark, kind_name, paint_mark};
+use crate::panels::time_bar::full_text;
 
 /// The moment of the cursor, and for each shown file the index of its epoch of that
 /// moment.
@@ -26,11 +26,6 @@ const POINTED_FACTOR: f32 = 2.0;
 pub(super) enum Sign {
     File(Mark, egui::Color32),
     Line(egui::Color32),
-}
-
-/// The text of a moment, to 0.1 s.
-pub(super) fn moment_text(time: Time) -> String {
-    format!("{} GPST", time.format(1).replace('/', "-"))
 }
 
 /// The mark of the cursor on a line.
@@ -89,17 +84,7 @@ fn as_epochs<'a>(layers: &'a [FileEpochs<'_>]) -> Vec<&'a dyn Epochs> {
 impl PlotsView {
     /// The shown files as layers of epochs.
     fn layers<'a>(files: &[PlotFile<'a>]) -> Vec<FileEpochs<'a>> {
-        files
-            .iter()
-            .map(|plotted| {
-                let series = plotted.file.series();
-                FileEpochs {
-                    midnight: series.midnight,
-                    times: &series.times,
-                    step_s: plotted.file.file().step_s,
-                }
-            })
-            .collect()
+        files.iter().map(|plotted| plotted.file.epochs()).collect()
     }
 
     /// The moment of the cursor and the epochs of it; `None` when there is no cursor or
@@ -110,8 +95,9 @@ impl PlotsView {
         cursor::moment(&as_epochs(&layers), at)
     }
 
-    /// Takes what the user did with a time plot: the range of time and the moment under
-    /// the pointer, which becomes the nearest epoch of `files`.
+    /// Takes what the user did with a time plot: the range of time, and the moment under
+    /// a pointer that moved, which becomes the nearest epoch of `files`. A click keeps
+    /// it.
     pub(super) fn take(&mut self, ctx: &egui::Context, shown: &Shown, files: &[PlotFile<'_>]) {
         if let Some(range) = shown.range {
             self.range = range;
@@ -121,9 +107,21 @@ impl PlotsView {
             return;
         };
         let layers = Self::layers(files);
-        if let Some(epoch) = cursor::snap(&as_epochs(&layers), origin + at)
-            && self.cursor.keep(epoch)
-        {
+        let Some(epoch) = cursor::snap(&as_epochs(&layers), origin + at) else {
+            return;
+        };
+        // A pointer that rests leaves the moment to the keys and to Play.
+        let place = ctx.input(|input| input.pointer.latest_pos());
+        let moved = std::mem::replace(&mut self.pointed_from, place) != place;
+        // A double click shows all times again: it takes back what its first click kept.
+        let changed = if matches!(shown.range, Some(None)) {
+            self.cursor.take_back()
+        } else if shown.clicked {
+            self.cursor.click(Some(epoch))
+        } else {
+            moved && self.cursor.point(epoch)
+        };
+        if changed {
             ctx.request_repaint();
         }
     }
@@ -136,7 +134,7 @@ impl PlotsView {
         pointed: &Pointed,
     ) {
         ui.horizontal_wrapped(|ui| {
-            ui.label(moment_text(pointed.time));
+            ui.label(full_text(pointed.time));
             for (plotted, epoch) in files.iter().zip(&pointed.epochs) {
                 if let Some(i) = *epoch {
                     let kind = plotted.file.series().kinds[i];

@@ -325,6 +325,8 @@ pub(crate) struct Sky<'a> {
     pub(crate) receiver: Option<[f64; 3]>,
     /// The time of this frame.
     pub(crate) now: Instant,
+    /// The satellites are those of a recording.
+    pub(crate) recording: bool,
 }
 
 impl Sky<'_> {
@@ -405,13 +407,14 @@ pub(crate) fn rows(
     view: &mut SatelliteView,
     sat: Option<&Latest<NavSat>>,
     calculating: bool,
+    recording: bool,
     now: Instant,
 ) {
     row(ui, view, sat, now);
     if view.shown
         && let Some(counts) = &view.counts
     {
-        key(ui, counts, calculating);
+        key(ui, counts, calculating, recording);
     }
 }
 
@@ -458,7 +461,9 @@ fn plain(ui: &mut egui::Ui, text: impl Into<egui::WidgetText>) {
 }
 
 /// What the marks and lines mean, and what is missing.
-fn key(ui: &mut egui::Ui, counts: &Counts, calculating: bool) {
+fn key(ui: &mut egui::Ui, counts: &Counts, calculating: bool, recording: bool) {
+    // No more orbit data comes from a recording.
+    let yet = if recording { "" } else { " yet" };
     ui.separator();
     for &(system, used, seen) in &counts.systems {
         ui.horizontal(|ui| {
@@ -491,7 +496,7 @@ fn key(ui: &mut egui::Ui, counts: &Counts, calculating: bool) {
     ui.weak(format!("Signal line: steps at {a}, {b}, {c} dB-Hz."));
     if counts.by_angles > 0 {
         ui.weak(format!(
-            "{} without orbit data yet: placed by receiver angles, no path.",
+            "{} without orbit data{yet}: placed by receiver angles, no path.",
             counts.by_angles
         ));
         if !calculating {
@@ -499,6 +504,40 @@ fn key(ui: &mut egui::Ui, counts: &Counts, calculating: bool) {
         }
     }
     if counts.unplaced > 0 {
-        ui.weak(format!("{} without a place yet.", counts.unplaced));
+        ui.weak(format!("{} without a place{yet}.", counts.unplaced));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The texts of the key of `counts`, one on each line.
+    fn key_texts(counts: &Counts, recording: bool) -> String {
+        let ctx = egui::Context::default();
+        let draw = |ui: &mut egui::Ui| key(ui, counts, true, recording);
+        let mut output = ctx.run_ui(egui::RawInput::default(), draw);
+        output.textures_delta.clear();
+        let texts = output.shapes.iter().filter_map(|one| match &one.shape {
+            egui::Shape::Text(text) => Some(text.galley.text().to_owned() + "\n"),
+            _ => None,
+        });
+        texts.collect()
+    }
+
+    // More can come from a receiver, and nothing more from a recording.
+    #[test]
+    fn the_key_of_a_recording_waits_for_nothing() {
+        let counts = Counts {
+            by_angles: 2,
+            unplaced: 1,
+            ..Counts::default()
+        };
+        let live = key_texts(&counts, false);
+        assert!(live.contains("2 without orbit data yet: "), "{live}");
+        assert!(live.contains("1 without a place yet."), "{live}");
+        let recorded = key_texts(&counts, true);
+        assert!(recorded.contains("2 without orbit data: "), "{recorded}");
+        assert!(recorded.contains("1 without a place."), "{recorded}");
     }
 }

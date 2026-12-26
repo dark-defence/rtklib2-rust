@@ -2,6 +2,7 @@
 //! Expected values come from distances on the WGS84 ellipsoid and counts of pieces by
 //! hand.
 
+use crate::map::path::LINES_HERE;
 use eframe::egui::{Rect, Vec2};
 
 use super::*;
@@ -211,6 +212,30 @@ fn long_lines_get_longer_pieces_and_a_note_above_4_km() {
     }
 }
 
+// A track with times is drawn as a track, not as a shape: no line is made of it. Made,
+// these 100 steps of 170 degrees would be some 1.9 million points.
+#[test]
+fn no_line_is_made_of_a_track_with_times() {
+    let places: Vec<_> = (0..=100)
+        .map(|i| [if i % 2 == 0 { 0.0 } else { 170.0 }, 0.0])
+        .collect();
+    let whens: String = (0..places.len())
+        .map(|i| format!("<when>2026-05-03T10:{:02}:{:02}Z</when>", i / 60, i % 60))
+        .collect();
+    let coords: String = places
+        .iter()
+        .map(|[x, y]| format!("<gx:coord>{x} {y}</gx:coord>"))
+        .collect();
+    let body = placemark(&format!("<gx:Track>{whens}{coords}</gx:Track>"));
+    let before = LINES_HERE.get();
+    let prepared = prepared(&body);
+    assert_eq!(LINES_HERE.get(), before);
+    assert_eq!(prepared.tracks.len(), 1);
+    assert!(prepared.tracks[0].timed.is_some());
+    assert_eq!(prepared.tracks[0].shapes.len(), 0);
+    assert!(!prepared.notes.iter().any(|note| note == LONG_LINES_TEXT));
+}
+
 /// A ring whose longitude goes to and fro between 90 W and 90 E, its latitude by
 /// steps of 0.0005 degrees.
 fn zigzag_ring(places: u32) -> String {
@@ -284,7 +309,8 @@ fn each_kind_of_shape_is_apart_with_its_corners() {
 }
 
 #[test]
-fn a_track_is_a_line_and_a_track_of_one_place_a_dot() {
+fn a_track_past_twenty_is_a_line_and_one_of_one_place_a_dot() {
+    let twenty = placemark(&track(&[[0.0, 0.0], [0.001, 0.0]])).repeat(20);
     let two = placemark(&format!(
         "<name>walk</name>{}",
         track(&[[0.0, 0.0], [0.001, 0.0]])
@@ -293,15 +319,21 @@ fn a_track_is_a_line_and_a_track_of_one_place_a_dot() {
         "<visibility>0</visibility>{}",
         track(&[[1.0, 2.0]])
     ));
-    let prepared = prepared(&format!("{two}{one}"));
+    let prepared = prepared(&format!("{twenty}{two}{one}"));
     assert!(prepared.groups.is_empty());
     let tracks = &prepared.tracks;
-    assert_eq!(tracks.len(), 2);
-    assert_eq!((tracks[0].points, tracks[1].points), (2, 1));
-    assert_eq!((tracks[0].hidden, tracks[1].hidden), (false, true));
-    assert_eq!(tracks[0].name.as_deref(), Some("walk"));
-    assert!(matches!(tracks[0].shapes.items[0].form, Form::Line(_)));
-    assert!(matches!(tracks[1].shapes.items[0].form, Form::Dot(_)));
+    assert_eq!(tracks.len(), 22);
+    for track in &tracks[..20] {
+        assert!(track.timed.is_some() && track.shapes.len() == 0);
+    }
+    let rest = &tracks[20..];
+    assert!(rest.iter().all(|track| track.timed.is_none()));
+    assert_eq!((rest[0].points, rest[1].points), (2, 1));
+    assert_eq!((rest[0].hidden, rest[1].hidden), (false, true));
+    assert_eq!((&*rest[0].name, &*rest[1].name), ("walk", "Track 22"));
+    assert!(matches!(rest[0].shapes.items[0].form, Form::Line(_)));
+    assert!(matches!(rest[1].shapes.items[0].form, Form::Dot(_)));
+    assert_eq!(prepared.notes, ["2 more tracks are shown as lines."]);
 }
 
 #[test]
@@ -879,7 +911,7 @@ fn a_shape_has_the_colour_of_the_file_or_of_the_program() {
     }
 }
 
-// Two lines, two places and a track of one place: edges first, then what is in them.
+// Two lines and two places: edges first, then what is in them.
 #[test]
 fn edges_lie_under_lines_and_under_dots() {
     let line = |y: f64| placemark(&line_string(&[[0.0, y], [EAST_2_KM, y]]));
@@ -888,7 +920,7 @@ fn edges_lie_under_lines_and_under_dots() {
         line(0.0),
         line(0.01),
         placemark(&point([0.02, 0.0])),
-        placemark(&track(&[[0.03, 0.0]])),
+        placemark(&point([0.03, 0.0])),
     );
     let drawing = drawn(&near(), &prepared(&body));
     let widths: Vec<_> = paths(&drawing.lines).iter().map(|p| p.1).collect();
