@@ -903,3 +903,53 @@ fn dgps_needs_four_code_double_differences() {
         assert_eq!(dgps, solve(RtkMode::Kinematic), "{dynamics}");
     }
 }
+
+/// The fixed mode needs a rover position: `None` and three zeros are not known. A value that
+/// is not finite is not valid in any mode, as every other number of the options (K15).
+#[test]
+fn the_fixed_mode_needs_a_rover_position() {
+    let new = |mode, position: Option<[f64; 3]>| {
+        let options = RtkOptions {
+            mode,
+            rover_position: position.map(EcefPosition::from_raw),
+            ..RtkOptions::default()
+        };
+        Rtk::new(options).err()
+    };
+    let unknown = Some(Error::RoverPositionUnknown);
+    assert_eq!(new(RtkMode::Fixed, None), unknown);
+    assert_eq!(new(RtkMode::Fixed, Some([0.0; 3])), unknown);
+    assert_eq!(new(RtkMode::Fixed, Some([0.0, 0.0, 6.4e6])), None);
+    let bad = Some([f64::NAN, 0.0, 6.4e6]);
+    assert_eq!(new(RtkMode::Fixed, bad), Some(Error::InvalidOptions));
+    assert_eq!(new(RtkMode::Kinematic, bad), Some(Error::InvalidOptions));
+    assert_eq!(new(RtkMode::Kinematic, Some([0.0; 3])), None);
+}
+
+/// The fixed mode gives the given position, also with dynamics, where there is no velocity
+/// state. The given position is the one of the example of the module documentation.
+/// Source: the RTKLIB-EX rule (source read).
+#[test]
+fn the_fixed_mode_solves_at_the_given_position() {
+    let (rover, base, nav) = orbit_epochs(&[0, 1, 2, 3, 4, 5, 6, 7]);
+    let base_position = EcefPosition::from_raw(ORBIT_BASE);
+    let known = EcefPosition::from_raw([6_378_137.0, 10.0, 5.0]);
+    let options = RtkOptions {
+        mode: RtkMode::Fixed,
+        rover_position: Some(known),
+        frequencies: 1,
+        ..RtkOptions::default()
+    };
+    let mut rtk = Rtk::new(options).expect("options");
+    for _ in 0..2 {
+        let solution = rtk.solve(&rover, &base, &base_position, &nav);
+        let solution = solution.expect("a solution");
+        for (got, expected) in solution.position.as_array().iter().zip(known.as_array()) {
+            assert!((got - expected).abs() < 1e-3, "{got} {expected}");
+        }
+        assert_eq!(rtk.states().velocity, None);
+        let velocity = solution.velocity.expect("the filter velocity");
+        assert_eq!(velocity.ecef, [0.0; 3]);
+        assert_eq!(velocity.covariance, [[0.0; 3]; 3]);
+    }
+}

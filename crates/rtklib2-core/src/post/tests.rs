@@ -222,6 +222,8 @@ fn the_options_of_a_combination_follow_the_engine_options() {
         (RtkMode::StaticStart, false, false),
         (RtkMode::Dgps, false, false),
         (RtkMode::Dgps, true, false),
+        (RtkMode::Fixed, false, false),
+        (RtkMode::Fixed, true, false),
     ] {
         let options = RtkOptions {
             mode,

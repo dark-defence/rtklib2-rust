@@ -170,6 +170,47 @@ fn static_mode_returns_after_the_first_set() {
     assert!(events.is_empty());
 }
 
+/// In the fixed mode each call sets the three position states to the given rover position
+/// with the variance (1e-4 m)^2, also when the single point position is far away, and no
+/// velocity or acceleration state, also with dynamics.
+/// Source: the RTKLIB-EX rule (source read).
+#[test]
+fn the_fixed_mode_sets_the_given_position_at_every_call() {
+    let known = [4.0e6 + 5.0, 3.0e6 + 6.0, 2.0e6 + 7.0];
+    for dynamics in [false, true] {
+        let options = RtkOptions {
+            mode: RtkMode::Fixed,
+            rover_position: Some(EcefPosition::from_raw(known)),
+            dynamics,
+            ..RtkOptions::default()
+        };
+        let mut states = States::new();
+        let mut events = Vec::new();
+        for solution in [START, [5.0e6, 1.0e6, 1.0e6, 1.0, 1.0, 1.0]] {
+            update_position(
+                &mut states,
+                30.0,
+                &solution,
+                options.mode,
+                &options,
+                &mut events,
+            );
+            assert_eq!(states.keys().len(), 3);
+            for (i, value) in known.iter().enumerate() {
+                assert_eq!(
+                    (states.value(pos(i)), states.variance(pos(i))),
+                    (*value, 1e-8)
+                );
+            }
+            assert_eq!(states.covariance(pos(0), pos(1)), 0.0);
+            // the filter moves the position and its variance: the next call sets both again
+            states.init(pos(0), 1.0, 4.0);
+            states.set_covariance(pos(0), pos(1), 3.0);
+        }
+        assert!(events.is_empty());
+    }
+}
+
 /// The states with the variance `variance` for the three position states.
 fn states_with_variance(variance: f64) -> States {
     let mut states = nine_states([4.0e6, 3.0e6, 2.0e6]);

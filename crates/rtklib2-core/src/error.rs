@@ -45,7 +45,8 @@ pub enum Error {
     NoBaseObservations,
     /// The base station position is not known.
     BasePositionUnknown,
-    /// The rover position is not known.
+    /// The rover position is not known: the position of the rover states is near the centre
+    /// of the earth, or the fixed mode of the RTK engine has no rover position.
     RoverPositionUnknown,
     /// The base observations are too old or too new. `age` is the time difference in s.
     AgeOfDifferential {
