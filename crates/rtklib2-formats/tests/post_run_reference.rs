@@ -22,6 +22,7 @@ use std::ops::ControlFlow;
 use rtklib2_core::coord::{EcefPosition, EcefVector, ecef_to_enu, ecef_to_geodetic};
 use rtklib2_core::obs::TimeMark;
 use rtklib2_core::post::{Direction, PostInput, PostMethod, PostOptions, PostPass, process};
+use rtklib2_core::rtk::RtkMode;
 use rtklib2_core::spp::{Solution, Spp, SppOptions};
 use rtklib2_core::time::Time;
 use rtklib2_formats::options::{OptionSet, read_options_file};
@@ -639,6 +640,32 @@ fn one_solution_changes_nothing_outside_a_static_run() {
         assert!(all.solutions.len() > 1);
         assert_eq!(one, all);
     }
+}
+
+/// Without the option a static run has one line for each epoch that RTK solves, also with
+/// the data of a run whose option file asks for one line; and the engine names the time of
+/// each such epoch.
+#[test]
+fn the_default_gives_a_line_for_each_solved_epoch_of_a_static_run() {
+    let (run, _) = read_post_run(ONE_FORE.name, ONE_FORE.inputs, ONE_FORE.end);
+    let (set_options, _) = option_set(ONE_FORE.name).post_options();
+    let PostMethod::Relative(rtk) = set_options.method else {
+        panic!("a relative run");
+    };
+    assert_eq!(rtk.mode, RtkMode::Static);
+    let options = PostOptions::relative((*rtk).clone());
+    let input = PostInput::relative(&run.rover, &run.base, run.base_position, &run.nav);
+    let mut solved = 0;
+    let result = process(&input, &options, &mut |step| {
+        if let (Ok(solution), Some(rtk)) = (step.solution, step.rtk) {
+            assert_eq!(rtk.processed_time(), Some(solution.time));
+            solved += 1;
+        }
+        ControlFlow::Continue(())
+    })
+    .expect("run");
+    assert!(solved > 1);
+    assert_eq!(result.solutions.len(), solved);
 }
 
 /// Marks take their positions from the solutions of the epochs, with one line or all.
