@@ -599,7 +599,7 @@ fn the_legend_stays_inside_the_map_under_a_high_card() {
     let mut made = eight();
     made[0].0 = "a_reference_file_with_a_very_long_name";
     let mut app = App::offline();
-    let types = [1, 2, 4, 5, 6];
+    let types = [1, 2, 4, 5, 0];
     open_with(&mut app, &made, "", |i| {
         format!("{} 9", types[i % types.len()])
     });
@@ -612,6 +612,8 @@ fn the_legend_stays_inside_the_map_under_a_high_card() {
     let legend = app.map.legend.expect("L4 a legend");
     let card = app.map.card.as_ref().expect("a card").0;
     let map = app.map.rect().expect("a map");
+    // The legend has five rows.
+    assert!(legend.height() > 5.0 * 14.0, "L4 five types {legend:?}");
     assert!(card.intersects(legend), "L4 the case {legend:?} {card:?}");
     assert!(map.contains_rect(legend), "L4 {legend:?} {map:?}");
 }
