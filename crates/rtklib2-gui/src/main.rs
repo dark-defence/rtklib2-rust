@@ -16,6 +16,7 @@ mod intake;
 mod job;
 mod kml;
 mod kmz;
+mod known_point;
 mod layers;
 mod live_spp;
 mod map;
