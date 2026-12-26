@@ -2246,3 +2246,201 @@ fn a_pending_terminal_update_precedes_the_final_disconnect() {
         [Event::Spp(_), Event::Disconnected(_)]
     ));
 }
+
+// ---- the corrections of a caster -------------------------------------------------
+
+/// What a caster gave: these bytes, with no message and nothing for the port.
+fn bytes_of_caster(bytes: &[u8]) -> Command {
+    Command::Corrections(Corrections {
+        bytes: bytes.to_vec(),
+        frames: Vec::new(),
+        forward: false,
+    })
+}
+
+/// A folder of this test, removed when it is dropped.
+struct Folder(PathBuf);
+
+impl Folder {
+    fn new(name: &str) -> Folder {
+        let path = std::env::temp_dir().join(format!(
+            "rtklib2_gui_corrections_{name}_{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&path).unwrap();
+        Folder(path)
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// The events about the file of the corrections.
+fn file_events(events: &[Event]) -> Vec<PortCorrections> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            Event::Corrections(event) => Some(event.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+// The names are written by hand. The file of the caster takes all bytes between the
+// start and the stop, also those of no message, and a caster that connects again goes
+// on in the same file.
+#[test]
+fn the_bytes_of_a_caster_go_to_a_second_file() {
+    for (recording, corrections) in [
+        (
+            "ubx_20260101_120000_Rover.ubx",
+            "rtcm_20260101_120000_Rover.rtcm3",
+        ),
+        ("mine.ubx", "mine.rtcm3"),
+        ("plain", "plain.rtcm3"),
+    ] {
+        let folder = Folder::new(recording);
+        let (recording, corrections) = (folder.0.join(recording), folder.0.join(corrections));
+        let (link, written) = FakeLink::new(vec![]);
+        let (mut session, events, commands) = make_session(link, 64);
+        commands.send(bytes_of_caster(b"before")).unwrap();
+        commands
+            .send(Command::StartRecording(recording.clone()))
+            .unwrap();
+        commands.send(bytes_of_caster(b"")).unwrap();
+        session.step();
+        assert!(!corrections.exists(), "no data, no file");
+        commands.send(bytes_of_caster(b"\xd3\x00one")).unwrap();
+        session.step();
+        commands.send(bytes_of_caster(b"again")).unwrap();
+        commands.send(Command::StopRecording).unwrap();
+        commands.send(bytes_of_caster(b"after")).unwrap();
+        session.step();
+        assert_eq!(std::fs::read(&corrections).unwrap(), b"\xd3\x00oneagain");
+        assert_eq!(std::fs::read(&recording).unwrap(), b"");
+        assert_eq!(
+            file_events(&drain(&events)),
+            [
+                PortCorrections::FileStarted(corrections.clone()),
+                PortCorrections::FileStopped {
+                    path: corrections,
+                    bytes: 10
+                },
+            ]
+        );
+        assert!(written.lock().unwrap().is_empty());
+    }
+}
+
+#[test]
+fn a_recording_without_a_caster_makes_one_file() {
+    let folder = Folder::new("none");
+    let (link, _) = FakeLink::new(vec![Ok(vec![1])]);
+    let (mut session, events, commands) = make_session(link, 64);
+    commands
+        .send(Command::StartRecording(folder.0.join("ubx_a.ubx")))
+        .unwrap();
+    session.step();
+    session.finish("gone".to_owned());
+    assert_eq!(std::fs::read_dir(&folder.0).unwrap().count(), 1);
+    assert!(file_events(&drain(&events)).is_empty());
+}
+
+#[test]
+fn an_existing_file_stays_and_the_recording_goes_on() {
+    let folder = Folder::new("existing");
+    let (recording, corrections) = (folder.0.join("ubx_a.ubx"), folder.0.join("rtcm_a.rtcm3"));
+    std::fs::write(&corrections, b"old").unwrap();
+    let (link, _) = FakeLink::new(vec![Ok(vec![1]), Ok(vec![2])]);
+    let (mut session, events, commands) = make_session(link, 64);
+    commands
+        .send(Command::StartRecording(recording.clone()))
+        .unwrap();
+    for _ in 0..2 {
+        commands.send(bytes_of_caster(b"new")).unwrap();
+        session.step();
+    }
+    session.finish("gone".to_owned());
+    assert_eq!(std::fs::read(&corrections).unwrap(), b"old");
+    assert_eq!(std::fs::read(&recording).unwrap(), [1, 2]);
+    let events = file_events(&drain(&events));
+    let [PortCorrections::FileFailed(text)] = events.as_slice() else {
+        panic!("one error: {events:?}");
+    };
+    let expected = format!("Cannot create {}: ", corrections.display());
+    assert!(text.starts_with(&expected), "{text}");
+}
+
+#[test]
+fn a_write_error_closes_only_the_file_of_the_caster() {
+    struct Full;
+    impl std::io::Write for Full {
+        fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+            Err(std::io::Error::from(ErrorKind::StorageFull))
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let (link, _) = FakeLink::new(vec![Ok(vec![1])]);
+    let (mut session, events, commands) = make_session(link, 64);
+    let sink = SharedSink::default();
+    session.recorder = Some(Recorder::from_writer(
+        Box::new(sink.clone()),
+        PathBuf::from("a.ubx"),
+    ));
+    session.corrections.file = Some(Recorder::from_writer(
+        Box::new(Full),
+        PathBuf::from("a.rtcm3"),
+    ));
+    commands.send(bytes_of_caster(b"x")).unwrap();
+    commands.send(bytes_of_caster(b"y")).unwrap();
+    session.step();
+    assert_eq!(*sink.0.lock().unwrap(), [1]);
+    let events = file_events(&drain(&events));
+    let [PortCorrections::FileFailed(text)] = events.as_slice() else {
+        panic!("one error: {events:?}");
+    };
+    assert!(text.starts_with("Cannot write a.rtcm3: "), "{text}");
+}
+
+// The file of the receiver fails: the file of the caster is closed too.
+#[test]
+fn a_failed_recording_closes_the_file_of_the_caster() {
+    let folder = Folder::new("failed");
+    let (link, _) = FakeLink::new(vec![Ok(Vec::new()), Ok(vec![1])]);
+    let (mut session, events, commands) = make_session(link, 64);
+    commands
+        .send(Command::StartRecording(folder.0.join("ubx_a.ubx")))
+        .unwrap();
+    commands.send(bytes_of_caster(b"abc")).unwrap();
+    session.step();
+    struct Broken;
+    impl std::io::Write for Broken {
+        fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+            Err(std::io::Error::from(ErrorKind::BrokenPipe))
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    session.recorder = Some(Recorder::from_writer(
+        Box::new(Broken),
+        PathBuf::from("a.ubx"),
+    ));
+    session.step();
+    assert!(session.corrections.file.is_none() && session.corrections.name.is_none());
+    assert_eq!(
+        std::fs::read(folder.0.join("rtcm_a.rtcm3")).unwrap(),
+        b"abc"
+    );
+    assert!(
+        file_events(&drain(&events)).contains(&PortCorrections::FileStopped {
+            path: folder.0.join("rtcm_a.rtcm3"),
+            bytes: 3
+        })
+    );
+}
