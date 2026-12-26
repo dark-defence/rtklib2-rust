@@ -519,21 +519,8 @@ fn runs_with_option_lines_give_the_files_of_c() {
 fn a_combined_run_with_option_lines_gives_both_files_of_c() {
     let folder = TempDir::new("opt-ppk");
     let output = utf8(&folder.file("out.pos"));
-    let args = [
-        "-o",
-        &output,
-        "-k",
-        "testdata/options/f9p_ppk.conf",
-        "-y",
-        "0",
-        "-r",
-        "-3869317",
-        "3436570",
-        "3717371",
-        "testdata/reference/ubx_20080526_tm2_304.obs",
-        "testdata/reference/ubx_20080526_304.obs",
-        "testdata/reference/ubx_20080526_304.nav",
-    ];
+    let conf = "testdata/options/f9p_ppk.conf";
+    let args = join(&[&["-o", &output, "-k", conf, "-y", "0"], &GPS_BASE, &MARKED]);
     let (code, _, stderr) = run_in(&workspace(), &args);
     assert_eq!(code, Some(0), "{stderr}");
     let c = read_stable_or_original_text("post_opt_ppk.pos");

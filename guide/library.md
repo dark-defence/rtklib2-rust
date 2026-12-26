@@ -619,13 +619,13 @@ below; the methods that give options list them.
 - Keys of the solution file: `out-solformat` `nmea` and `out-height` `geodetic`.
   `pos_options` and `unsupported` list them.
 
-Nor does the list name `out-outopt`: `pos_options` leaves the lines of the processing
-options out. When `writes_option_lines` is true, put `option_lines` into
-`PosOptions::option_lines`.
-
 The list does not name `out-outstat`, and no method takes it into options. A program that
 wants a status file reads the key with `get` and writes the file with
 `rtklib2::status::StatusWriter` (see [solution status files](#solution-status-files)).
+
+Nor does the list name `out-outopt`: `pos_options` leaves the lines of the processing
+options out. When `writes_option_lines` is true, put `option_lines` into
+`PosOptions::option_lines`.
 
 ## Choose weights and satellites
 
