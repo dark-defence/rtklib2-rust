@@ -411,8 +411,8 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def fetch_notice(url, limit):
-    """At most `limit` bytes of a notice text. A busy server or a lost connection is asked
-    again; any other answer is final."""
+    """At most `limit` bytes of a notice text. A busy server, or a connection that fails
+    before its answer, is asked again. Any other end is final, also a text that is cut."""
     opener = urllib.request.build_opener(NoRedirect())
     for wait in (*NOTICE_RETRY_WAITS_SECONDS, None):
         try:
