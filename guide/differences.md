@@ -49,10 +49,9 @@ changes do not prove that the current version agrees on those targets.
 - The position writer has no NMEA sentences and no heights above the geoid.
 - The solution status file is written for RTK and single point runs: it has no lines of
   PPP, and there is no reader of it.
-- The command `rtklib2 rnx2rtkp` does not do every run of the program `rnx2rtkp`: it
-  refuses the values named in this list that the engines cannot do, NMEA output, packed
-  input files (`.gz`, `.Z`, `.zip`, `.tar`, Hatanaka) and the trace file (`-x`). A single
-  point run is always forward, as in RTKLIB-EX.
+- Positioning from files takes no packed input files (`.gz`, `.Z`, `.zip`, `.tar`,
+  Hatanaka) and writes no trace file (`-x`). A single point run is always forward, as in
+  RTKLIB-EX.
 - An option file is read whole, but not every value of it works: the engines and the
   position writer cannot do some (see [option values that are not
   supported](library.md#option-values-that-are-not-supported)).

@@ -106,7 +106,7 @@ a whole is an error.
 - Key words of time need `-ts`. With `-ts` and `-te` an input name gives the files of the
   whole span (a name with `brdc` two more hours); `-o` takes the time of the start. A file
   of such a span that is not there is left out and named; when none is there, the run ends
-  with an error.
+  with an error. A run without `-o` that fails gives only its error.
 - `--rover` and `--base` give one run for each rover of each base station, the base
   stations first. A name given twice is an error, and so is `%r` or `%b` with no name, also
   in `-o`: RTKLIB-EX writes a file with the key word in its name then. A list of several

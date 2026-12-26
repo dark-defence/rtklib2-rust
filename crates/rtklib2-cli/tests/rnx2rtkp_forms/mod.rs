@@ -93,8 +93,10 @@ fn a_limit_of_the_deviation_gives_the_file_of_c() {
 /// The second solution line of four runs of section 44, as the program of section 45
 /// writes it (`commands.txt`, section 64). These runs have receiver dynamics and
 /// 1800 s between epochs, where the covariance update of the unchanged program loses
-/// its digits (known difference KD-RK18 of `rtklib2_core::rtk`). Every other line
-/// is that of the stored file.
+/// its digits (known difference KD-RK18 of `rtklib2_core::rtk`). The stored file of
+/// the unchanged program stays as the base line; the second solution line comes from
+/// the program with that one function changed. Every other line is that of the stored
+/// file. In a release build on macOS ARM64 the whole text must be equal.
 const XYZ_UTC_LINE: &str = "2005/04/02 00:29:47.00, -3976219.6677,  3382372.5405,  3652513.0578,  1,  6,  0.0090,  0.0086,  0.0105, -0.0078,  0.0070, -0.0079,  0.00,  55.3";
 const ENU_JST_LINE: &str = "1316\t552587\t     -953.3329\t     3196.2379\t       -6.3967\t  1\t  6\t  0.0042\t  0.0067\t  0.0143\t  0.0024\t  0.0037\t -0.0018\t  0.00\t  55.3";
 const DEC20_LINE: &str = "1316 520199.99974519427632912993   35.160875035  139.613838609    70.2807   1   6   0.0067   0.0042   0.0143   0.0024  -0.0018   0.0037   0.00   55.3";

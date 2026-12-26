@@ -12171,9 +12171,11 @@ section 45, part (a). The working folder is the repository root; <bin> is its fo
 
 The runs xyz_utc, enu_jst, dec20 and long_sep of section 44 have receiver dynamics and
 1800 s between epochs. Their files in testdata/reference are those of the unchanged
-program; in their second solution line the covariance update has lost its digits. No file
-of the changed program is stored for them: the test of the command holds its second
-solution line of each run.
+program; in their second solution line the covariance update has lost its digits. The
+files of the unchanged program stay as the base line. The second solution line that is
+expected comes from the program with that one function changed. No file of the changed
+program is stored: the test of the command holds this one line of each run, and takes every
+other line from the stored file.
 
   RTK="-p 2 -sys G -f 2 -r -3978242.4348 3382841.1715 3649902.7667"
   GPS="testdata/rinex/07590920.05o testdata/rinex/30400920.05o testdata/rinex/07590920.05n"
