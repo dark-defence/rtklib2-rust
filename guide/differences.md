@@ -51,8 +51,7 @@ changes do not prove that the current version agrees on those targets.
 - The solution status file is written for RTK and single point runs: it has no lines of
   PPP, and there is no reader of it.
 - The command `rtklib2 rnx2rtkp` does not do every run of the program `rnx2rtkp`: it
-  refuses the values named in this list that the engines cannot do, a solution status
-  file, NMEA output, receiver names (`--rover`, `--base`), key words in names, wildcards
+  refuses the values named in this list that the engines cannot do, NMEA output, receiver names (`--rover`, `--base`), key words in names, wildcards
   (`*`) in input names, packed input files (`.gz`, `.Z`, `.zip`, `.tar`, Hatanaka) and the
   trace file (`-x`). A single point run is always forward, as in RTKLIB-EX.
 - An option file is read whole, but not every value of it works: the engines and the
@@ -2734,6 +2733,31 @@ Each row below is complete on its own, with the C place at the reference commit.
   with the antenna delta only. Reads the file only for a relative run that names a type,
   and names each entry that it leaves out.
 - Effect: A wrong antenna name is seen. The solutions are those of C.
+
+### KD-RX8
+
+- Kind: design choice.
+- Defined in: program `rtklib2 rnx2rtkp` (file `crates/rtklib2-cli/src/rnx2rtkp/mod.rs`).
+- C place: `src/postpos.c`: function `execses`, line 1142, the call of `rtkopenstat`; `src/rtkpos.c`:
+  function `rtkopenstat`, lines 182-201.
+- C does: With a status level above 0 and no output file name, the program writes a file
+  `.stat` in the working folder.
+- rtklib2 does: The run is an error before the inputs are read, with exit code 1.
+- Effect: No file that is not asked for. Measured with the C program on a made-up command
+  line, not seen in a log of real use.
+
+### KD-ST6
+
+- Kind: design choice.
+- Defined in: program `rtklib2 rnx2rtkp` (file `crates/rtklib2-cli/src/rnx2rtkp/mod.rs`).
+- C place: `src/rtkpos.c`: function `rtkopenstat`, lines 182-201; function `swapsolstat`,
+  lines 325-346.
+- C does: Time key words in the name of the status file are replaced with the time of the
+  computer clock, and a new file is started at midnight. When the new name is the same, the
+  earlier lines are lost.
+- rtklib2 does: One file for a run, with the name of the solution file plus `.stat`. The
+  command refuses time key words in `-o`.
+- Effect: No difference for a name with no key word. Read from the C source.
 
 ## Kept as in C
 
