@@ -882,6 +882,38 @@ fn update_states_sets_the_position_and_the_biases_only() {
     assert!(s.events.is_empty());
 }
 
+/// In the `Dgps` mode no bias update runs: no bias state, no call count, and so no outage
+/// or lock count. Source: the RTKLIB-EX rule (source read).
+#[test]
+fn dgps_makes_no_bias_state_and_counts_no_outage() {
+    let mut s = Setup::new();
+    s.options.mode = RtkMode::Dgps;
+    s.options.dynamics = false;
+    let (r1, b1) = pair(1);
+    let obs = [r1, b1];
+    let nav = nav();
+    let input = TimeUpdate {
+        tt: 30.0,
+        solution: &START,
+        mode: RtkMode::Dgps,
+        base_position: &EcefPosition::from_raw(BASE),
+        obs: &obs,
+        rover: &[0],
+        base: &[1],
+        nav: &nav,
+        options: &s.options,
+        fixed_glonass_bias: None,
+    };
+    update_states(&mut s.states, &mut s.tracks, &input, &mut s.events);
+    update_states(&mut s.states, &mut s.tracks, &input, &mut s.events);
+    let expected: Vec<StateKey> = (0..3).map(pos).collect();
+    assert_eq!(s.states.keys(), expected);
+    assert_eq!(s.tracks.calls(), 0);
+    let track = s.track(1);
+    assert_eq!((track.outage[0], track.lock[0]), (0, 0));
+    assert_eq!(s.events, []);
+}
+
 /// With an estimated troposphere `update_states` runs the position update, then the
 /// troposphere update (both zenith wet delays start with `INIT_ZWD` 0.15, with the square
 /// of the start deviation; the gradients with `EstimateGradient`), then the bias update;

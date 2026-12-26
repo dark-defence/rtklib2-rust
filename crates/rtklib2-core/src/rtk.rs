@@ -28,6 +28,10 @@
 //! only `Float` solutions must take `Fix` ones too. To switch the search off, set
 //! `options.ambiguity.mode` to [`AmbiguityMode::Off`].
 //!
+//! With [`RtkMode::Dgps`] only the codes are used: no phase bias state and no integer search,
+//! and each solution of the relative step is `Dgps`. The moving base (a base that moves) is
+//! not part of the engine.
+//!
 //! This module holds the engine [`Rtk`] and the types that the engine and its callers
 //! share: [`RtkOptions`], [`RtkEvent`] (the messages of the engine), the status views
 //! [`SatelliteStatus`], [`FrequencyStatus`] and [`RtkStates`] and the rows
@@ -522,7 +526,8 @@ impl Rtk {
     ///
     /// Returns `Ok` with [`SolutionStatus::Float`], with [`SolutionStatus::Fix`] when the
     /// integer search passes (see [`RtkOptions::ambiguity`]), or [`SolutionStatus::Dgps`]
-    /// when fewer than 4 satellites have a valid phase. The [always-on differences] can
+    /// when fewer than 4 satellites have a valid phase and always in the mode
+    /// [`RtkMode::Dgps`]. The [always-on differences] can
     /// change success or failure relative to RTKLIB-EX. With
     /// [`RtkOptions::output_single`] it can also be [`SolutionStatus::Single`]: RTKLIB-EX
     /// then keeps the status of the single point position when the relative step ends
@@ -826,6 +831,10 @@ pub enum RtkMode {
     /// after the gap that is fixed at once can end the static phase in that epoch, as in
     /// RTKLIB-EX. [`Rtk::mode`] gives the phase.
     StaticStart,
+    /// The rover moves, as with [`RtkMode::Kinematic`], but only the codes are used: there
+    /// is no phase row, no phase bias state and no integer search. A solution is `Dgps`
+    /// (with [`RtkOptions::output_single`] it can be `Single`), never `Float` or `Fix`.
+    Dgps,
 }
 
 /// How the ionosphere is treated (RTKLIB-EX option `pos1-ionoopt`).

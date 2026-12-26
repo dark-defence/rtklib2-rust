@@ -15,8 +15,8 @@
 //! epoch and a slip or two rejected double differences reset nothing. No lock count is set
 //! here then.
 //!
-//! Not part of the engine: the fixed mode and the moving base; the
-//! receiver bias of GLONASS.
+//! In the mode `Dgps` the bias update does not run. Not part of the engine: the fixed mode
+//! and the moving base; the receiver bias of GLONASS.
 //!
 //! With the ionosphere-free combination ([`RtkIonosphere::IonoFree`]) the bias update has one
 //! frequency, a slip of the second slot of the combination resets the bias, and the
@@ -520,8 +520,8 @@ pub(super) fn update_biases(
 }
 
 /// Time update of the states: the position, then, with an estimated ionosphere, the
-/// ionosphere, then, with an estimated troposphere, the troposphere, then the phase biases
-/// (the mode is always above DGPS in the RTK engine).
+/// ionosphere, then, with an estimated troposphere, the troposphere, then, except in the
+/// `Dgps` mode, the phase biases.
 pub(super) fn update_states(
     states: &mut States,
     tracks: &mut Tracks,
@@ -559,7 +559,10 @@ pub(super) fn update_states(
     {
         update_glonass_bias(states, input);
     }
-    update_biases(states, tracks, input, events);
+    // the `Dgps` mode has no phase bias: no state, no slip test, no outage or lock count
+    if input.mode != RtkMode::Dgps {
+        update_biases(states, tracks, input, events);
+    }
 }
 
 /// The time update of the receiver bias between the GLONASS channels, of both of the first two

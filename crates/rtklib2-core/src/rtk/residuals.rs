@@ -33,7 +33,7 @@ use super::state::{MAX_FREQUENCIES, ObsRecord, StateKey, States, Tracks};
 use super::update::{MIN_POSITION_NORM, baseline_length, baseline_vector};
 use super::{
     BaselineResidual, DoubleDifference, DoubleDifferencePass, GlonassAmbiguity, Receiver,
-    ResidualKind, RtkEvent, RtkIonosphere, RtkOptions,
+    ResidualKind, RtkEvent, RtkIonosphere, RtkMode, RtkOptions,
 };
 use crate::atmos::{niell_mapping, saastamoinen_delay};
 use crate::consts::{CLIGHT, DFRQ1_GLO, DFRQ2_GLO};
@@ -639,8 +639,14 @@ pub(crate) fn double_differences(
     // empty with the model troposphere.
     let troposphere = troposphere_factors(input, (&geodetic.0, &geodetic.1));
     let mut out = DoubleDifferences::default();
+    // the `Dgps` mode takes the code rows only: they come after the phase slots
+    let first = if options.mode == RtkMode::Dgps {
+        slots
+    } else {
+        0
+    };
     for group in 0..SYSTEM_GROUPS {
-        for f in 0..slots * 2 {
+        for f in first..slots * 2 {
             let (frq, code) = (f % slots, f >= slots);
             let Some(i) = reference_index(input, tracks, group, frq, code) else {
                 continue;
@@ -931,8 +937,12 @@ fn pair_row(
     // The start variance of the bias of each satellite: the square of `bias_std` (KD-RK16)
     let start_variance =
         |index: usize| bias_start_variance(&input.records[index], options, input.nav);
-    let new_bias = input.states.variance(key_i) == start_variance(iu_i)
-        || input.states.variance(key_j) == start_variance(iu_j);
+    // no wider limit without bias states (the `Dgps` mode): there a missing state has the
+    // variance 0, which is the start variance when `bias_std` is 0
+    let dgps = options.mode == RtkMode::Dgps;
+    let new_bias = !dgps
+        && (input.states.variance(key_i) == start_variance(iu_i)
+            || input.states.variance(key_j) == start_variance(iu_j));
     let factor = if new_bias {
         NEW_BIAS_LIMIT_FACTOR
     } else {
@@ -1003,8 +1013,8 @@ fn pair_row(
             }
         }
     }
-    if !code {
-        // Valid only with phase data
+    if !code || dgps {
+        // Valid with phase data; in the `Dgps` mode, with code data
         for satellite in [sat_i, sat_j] {
             track_for(tracks, satellite, options).valid[frq] = true;
         }
