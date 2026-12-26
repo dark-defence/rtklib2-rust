@@ -9,8 +9,9 @@ use rtklib2_stream::post_files::{
 };
 
 use super::*;
-use rtklib2_core::rtk::RtkOptions;
+use rtklib2_core::rtk::{RtkMode, RtkOptions};
 use rtklib2_core::sat::System;
+use rtklib2_formats::pos::PosOptions;
 
 const ROVER: &str = "testdata/rinex/07590920.05o";
 const BASE: &str = "testdata/rinex/30400920.05o";
@@ -925,7 +926,7 @@ fn a_later_session_that_fails_keeps_the_lines_so_far() {
 }
 
 #[test]
-fn an_epoch_that_two_sessions_share_has_two_lines() {
+fn an_epoch_that_two_sessions_share_has_the_line_of_the_session_that_ends() {
     let temp = Temp::new("plan-m5");
     let [rover, _, navigation] = MULTI;
     let name = temp.name("out.pos");
@@ -937,7 +938,7 @@ fn an_epoch_that_two_sessions_share_has_two_lines() {
     );
     sessions.session = Some(600.0);
     at_root();
-    run_all(
+    let done = run_all(
         &plan(&sessions).expect("plan"),
         &BasePosition::Header,
         &output(),
@@ -954,6 +955,7 @@ fn an_epoch_that_two_sessions_share_has_two_lines() {
         },
         &mut |_| ControlFlow::Continue(()),
     )
+    .and_then(reports)
     .expect("run");
     let c = read_stable_or_original_text("spp_multi_str1.pos");
     let seconds = |line: &str| -> f64 {
@@ -969,8 +971,14 @@ fn an_epoch_that_two_sessions_share_has_two_lines() {
             .filter(|line| !line.starts_with('%') && (from..=to).contains(&seconds(line)))
             .collect()
     };
-    let expected = part(173_400.0, 174_000.0) + &part(174_000.0, 174_570.0);
-    assert_eq!(expected.lines().count(), 41);
+    // The C program writes 41 lines for these two spans: 00:20:00 is in both, and the
+    // line of the second span is left out here.
+    let (first, second) = (part(173_400.0, 174_000.0), part(174_000.0, 174_570.0));
+    let doubled = second.split_inclusive('\n').next().expect("00:20:00");
+    assert!(first.ends_with(doubled));
+    let expected = first + &second[doubled.len()..];
+    assert_eq!(expected.lines().count(), 40);
+    assert_eq!((done[0].solutions, done[0].rover_epochs), (40, 41));
     assert_file("shared epoch", &body(&text(&name)), &expected);
 }
 
@@ -1589,4 +1597,179 @@ fn a_listed_file_that_is_gone_later_is_an_error() {
     );
     assert!(results[0].skipped.is_empty());
     assert_eq!(results[0].files.first(), Some(&temp.name("out.pos")));
+}
+
+/// Three sessions of 10 minutes over the 30 s recording, from 00:10:00: the epochs
+/// 00:20:00 and 00:30:00 are in two of them.
+fn ten_minutes(output: &str) -> PlanTemplate {
+    let [rover, base, navigation] = MULTI;
+    let mut sessions = template(&[rover], &[base], &[navigation], output);
+    sessions.span = span(
+        Some(multi_time(10.0, 0.0)),
+        Some(multi_time(39.0, 59.0)),
+        0.0,
+    );
+    sessions.session = Some(600.0);
+    sessions
+}
+
+/// Runs a plan with a status file; `prepare` gets the number of the run, from 1.
+fn border_runs(
+    template: &PlanTemplate,
+    prepare: &dyn Fn(usize, &mut PosOptions) -> PostOptions,
+) -> Vec<Done> {
+    at_root();
+    let mut output = output();
+    output.status = Some(StatusLevel::Residual);
+    let mut calls = 0;
+    run_all(
+        &plan(template).expect("plan"),
+        &BasePosition::Header,
+        &output,
+        &mut |_, _, pos| {
+            calls += 1;
+            Ok(prepare(calls, pos))
+        },
+        &mut |_| ControlFlow::Continue(()),
+    )
+    .and_then(reports)
+    .expect("run")
+}
+
+/// The time of a solution line.
+fn time_of(line: &str) -> Vec<&str> {
+    line.split_whitespace().take(2).collect()
+}
+
+/// The lines of the sessions one after the other, without a line whose time the session
+/// before has a line for; and how many lines are left out.
+fn joined(sessions: &[String]) -> (String, usize) {
+    let (mut text, mut left) = (String::new(), 0);
+    let mut before: Vec<Vec<&str>> = Vec::new();
+    for session in sessions {
+        for line in session.split_inclusive('\n') {
+            if before.contains(&time_of(line)) {
+                left += 1;
+            } else {
+                text.push_str(line);
+            }
+        }
+        before = session.lines().map(time_of).collect();
+    }
+    (text, left)
+}
+
+/// One file for all sessions against a file for each, which keeps its own lines: the runs
+/// are the same, so every line but a doubled one is equal. The status file has all.
+fn check_borders(
+    name: &str,
+    left_out: usize,
+    prepare: &dyn Fn(usize, &mut PosOptions) -> PostOptions,
+) {
+    let temp = Temp::new(name);
+    let each = border_runs(&ten_minutes(&temp.name("s_%h%M.pos")), prepare);
+    let one = border_runs(&ten_minutes(&temp.name("one.pos")), prepare);
+    let files = ["s_0010.pos", "s_0020.pos", "s_0030.pos"];
+    let bodies: Vec<String> = files.iter().map(|f| body(&text_of(&temp, f))).collect();
+    let (expected, left) = joined(&bodies);
+    assert_eq!(left, left_out, "{name}");
+    assert_eq!(body(&text_of(&temp, "one.pos")), expected, "{name}");
+    let sum = |count: fn(&Done) -> usize| each.iter().map(count).sum::<usize>();
+    assert_eq!(one[0].solutions, sum(|r| r.solutions) - left_out, "{name}");
+    assert_eq!(one[0].rover_epochs, sum(|r| r.rover_epochs), "{name}");
+    let status: String = files
+        .iter()
+        .map(|f| text_of(&temp, &format!("{f}.stat")))
+        .collect();
+    assert_eq!(text_of(&temp, "one.pos.stat"), status, "{name}");
+}
+
+#[test]
+fn each_kind_of_run_has_one_line_at_each_border() {
+    for (name, direction) in [
+        ("plan-border-forward", Direction::Forward),
+        ("plan-border-backward", Direction::Backward),
+        ("plan-border-combined", Direction::Combined),
+    ] {
+        check_borders(name, 2, &|_, _| {
+            let mut options = PostOptions::relative(RtkOptions::default());
+            options.direction = direction;
+            options
+        });
+    }
+}
+
+/// The line of a static run stands for its whole session, so none is left out.
+#[test]
+fn a_static_run_with_one_line_keeps_the_line_of_each_session() {
+    check_borders("plan-border-static", 0, &|_, _| {
+        let mut rtk = RtkOptions::default();
+        rtk.mode = RtkMode::Static;
+        let mut options = PostOptions::relative(rtk);
+        options.one_solution = true;
+        options
+    });
+}
+
+/// The session before has no line for 00:20:00, without a solution or by the limit of the
+/// deviation: the line of the new session stays. The border at 00:30:00 has one line.
+#[test]
+fn the_line_of_the_new_session_stays_when_the_one_before_has_none() {
+    check_borders("plan-border-no-solution", 1, &|run, _| {
+        let mut spp = SppOptions::default();
+        // The first of the three runs of a call solves nothing.
+        if run % 3 == 1 {
+            spp.systems = Vec::new();
+        }
+        PostOptions::single(spp)
+    });
+    check_borders("plan-border-limit", 1, &|run, pos| {
+        if run % 3 == 1 {
+            pos.max_deviation = Some(1e-9);
+        }
+        PostOptions::single(SppOptions::default())
+    });
+}
+
+/// The second of the three sessions is left out, so the two others share no epoch.
+#[test]
+fn a_skipped_session_leaves_the_lines_of_its_neighbours() {
+    let temp = Temp::new("plan-border-skipped");
+    at_root();
+    let mut calls = 0;
+    let results = run_all(
+        &plan(&ten_minutes(&temp.name("one.pos"))).expect("plan"),
+        &BasePosition::Header,
+        &output(),
+        &mut |_, _, _| {
+            calls += 1;
+            if calls == 2 {
+                return Err(PostError::NoNavigationData);
+            }
+            Ok(PostOptions::single(SppOptions::default()))
+        },
+        &mut |_| ControlFlow::Continue(()),
+    )
+    .expect("results");
+    assert_eq!(results[0].skipped.len(), 1);
+    let report = results[0].result.as_ref().expect("report");
+    assert_eq!((report.solutions, report.rover_epochs), (41, 41));
+}
+
+/// Two rovers in one call, each with its own file: each has one line at each border.
+#[test]
+fn each_station_of_a_call_has_one_line_at_each_border() {
+    let temp = Temp::new("plan-border-stations");
+    at_root();
+    let [rover, _, _] = MULTI;
+    for station in ["a", "b"] {
+        std::fs::copy(rover, temp.name(&format!("{station}.obs"))).expect("copy");
+    }
+    let mut call = ten_minutes(&temp.name("%r.pos"));
+    call.files.rover = vec![temp.name("%r.obs")];
+    call.files.base.clear();
+    call.rovers = texts(&["a", "b"]);
+    let done = single(&call).expect("run");
+    let counts: Vec<_> = done.iter().map(|r| (r.solutions, r.rover_epochs)).collect();
+    assert_eq!(counts, [(60, 62), (60, 62)]);
 }
