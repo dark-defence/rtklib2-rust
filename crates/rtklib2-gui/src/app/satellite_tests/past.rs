@@ -8,6 +8,7 @@
 use super::*;
 use crate::app::file_tests::open_and_read;
 use crate::app::replay_tests::settle;
+use crate::app::time_tests::key as key_event;
 use crate::layers::Position;
 use crate::recording::tests::{LogFile, dated_pvt};
 use crate::satellites::tests::nav_sat as made_nav_sat;
@@ -313,14 +314,7 @@ fn play_paths(app: &mut App, speed: &str) {
 
 fn hit_space(app: &mut App) {
     for pressed in [true, false] {
-        let key = egui::Event::Key {
-            key: egui::Key::Space,
-            physical_key: None,
-            pressed,
-            repeat: false,
-            modifiers: egui::Modifiers::NONE,
-        };
-        one(app, WIDE, vec![key]);
+        one(app, WIDE, vec![key_event(egui::Key::Space, pressed)]);
     }
 }
 
@@ -388,12 +382,16 @@ fn p21_at_a_moment_the_satellites_are_those_of_the_selected_receiver() {
     feed_records(&mut app, day_records());
     app.cursor.keep(first());
     press(&mut app, WIDE, "Satellites");
-    let shapes = drawn(&mut app, WIDE);
-    assert_eq!(marks(&app, &shapes).len(), 5, "P21 second");
+    assert_stands(&mut app, "00:07:30", &few, west(), "P21 second");
     app.receivers.select(first_id);
     press(&mut app, WIDE, "Satellites");
-    let shapes = drawn(&mut app, WIDE);
-    assert_eq!(marks(&app, &shapes).len(), 33, "P21 first");
+    assert_stands(
+        &mut app,
+        "00:07:30",
+        &stored_keys(),
+        receiver(),
+        "P21 first",
+    );
 }
 
 #[test]
@@ -406,6 +404,8 @@ fn p22_a_new_connection_empties_the_lists_and_a_new_weight_keeps_them() {
     model.change_spp(crate::live_spp::SppRun::test_with(2, false), test_now());
     assert_eq!(lists(&app), 2, "P22 weight");
     let model = &mut app.entry_mut().model;
+    model.apply(Event::Disconnected("gone".to_owned()));
+    assert_eq!(model.past.len(), 2, "P22 disconnect");
     model.begin_connect("/dev/x", TagIssuer::default(), &[]);
     assert_eq!(lists(&app), 0, "P22 connection");
 }
@@ -458,20 +458,7 @@ fn moving_log() -> Vec<u8> {
     for (start, place) in [(0, receiver()), (LATER_S, west())] {
         for second in start..start + 3 {
             let itow = ITOW_MS + 1000 * second;
-            let mut sat = nav_sat(&stored_keys());
-            sat.itow_ms = itow;
-            let count = u8::try_from(sat.satellites.len()).expect("few");
-            let mut payload = itow.to_le_bytes().to_vec();
-            payload.extend([1, count, 0, 0]);
-            for one in &sat.satellites {
-                let angles = (one.elevation_deg, one.azimuth_deg);
-                let (elevation, azimuth) = (angles.0.expect("an angle"), angles.1.expect("one"));
-                payload.extend([one.gnss_id, one.sv_id, one.cno_dbhz]);
-                payload.extend(elevation.to_le_bytes());
-                payload.extend(azimuth.to_le_bytes());
-                payload.extend([0, 0]);
-                payload.extend((u32::from(one.used) << 3).to_le_bytes());
-            }
+            let payload = sat_payload(&stored_keys(), itow);
             bytes.extend(dated_pvt(2442, itow));
             let frame = Frame::new(NavSat::CLASS, NavSat::ID, payload).expect("a frame");
             bytes.extend(frame.to_bytes());

@@ -66,12 +66,13 @@ fn signal(place: usize) -> u8 {
     20 + u8::try_from(place * 7 % 35).expect("small")
 }
 
-/// A NAV-SAT of the satellites of `keys` with the angles of the stored output as whole
-/// degrees.
-fn nav_sat(keys: &[SatelliteKey]) -> NavSat {
+/// The payload of the NAV-SAT of `keys` for the epoch `itow_ms`, with the angles of
+/// RTKLIB-EX.
+fn sat_payload(keys: &[SatelliteKey], itow_ms: u32) -> Vec<u8> {
     let angles = c_angles();
     let count = u8::try_from(keys.len()).expect("few");
-    let mut payload = vec![0, 0, 0, 0, 1, count, 0, 0];
+    let mut payload = itow_ms.to_le_bytes().to_vec();
+    payload.extend([1, count, 0, 0]);
     for (place, key) in keys.iter().enumerate() {
         let (azimuth, elevation) = angles[key];
         let elevation = elevation.round() as i8;
@@ -81,7 +82,13 @@ fn nav_sat(keys: &[SatelliteKey]) -> NavSat {
         payload.extend([0, 0]);
         payload.extend((u32::from(place < 20) << 3).to_le_bytes());
     }
-    NavSat::from_payload(&payload).expect("made-up message")
+    payload
+}
+
+/// A NAV-SAT of the satellites of `keys` with the angles of the stored output as whole
+/// degrees.
+fn nav_sat(keys: &[SatelliteKey]) -> NavSat {
+    NavSat::from_payload(&sat_payload(keys, 0)).expect("made-up message")
 }
 
 /// The NAV-PVT of the epoch of the stored data, `after_s` later.
