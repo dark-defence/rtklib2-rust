@@ -14,19 +14,20 @@ use rtklib2_core::spp::Solution;
 /// RTKLIB-EX value.
 const RANGE_RMS: f64 = 0.0;
 
-/// Variances east and north that differ by less than this (m^2) count as equal: the angle
-/// is 0 and the covariance between them is not used.
-/// RTKLIB-EX value.
-const EQUAL_VARIANCES: f64 = 1e-6;
-
 /// Writes the GST sentence of `solution`, with check sum and CR LF.
 ///
 /// Fields: time of day of UTC `hhmmss.ss` (the second is carried from 0.995); RMS of the
 /// range errors, always 0.000 as in RTKLIB-EX; semi-major and semi-minor axis of the error
 /// ellipse (m); angle of the semi-major axis from north (deg); standard deviations of
-/// latitude, longitude and height (m). When the variances east and north differ by less
-/// than 1e-6 m^2, the angle is 0.000 and the axes are the deviations of latitude and
-/// longitude. The position covariance is that of [`Solution::covariance`].
+/// latitude, longitude and height (m). The position covariance is that of
+/// [`Solution::covariance`].
+///
+/// Known difference KD-NM6, error ellipse of nearly equal deviations. When the variances
+/// north and east differ by less than 1e-6 m^2, which is usual for a fixed solution,
+/// RTKLIB-EX leaves the covariance between them out: it prints the angle 0.000 and the
+/// deviations of latitude and longitude as axes. Here one formula holds for every solution.
+/// The angle is that of the longer axis from true north, positive to the east, from -45 to
+/// 135 degrees. Equal variances without covariance are a circle and print 0.000.
 ///
 /// ```
 /// use rtklib2_core::coord::EcefPosition;
@@ -77,8 +78,9 @@ fn error_ellipse(east: f64, north: f64, cross: f64) -> (f64, f64, f64) {
     if north == 0.0 {
         return (root(east), 0.0, FRAC_PI_2);
     }
-    if (east - north).abs() < EQUAL_VARIANCES {
-        return (root(north), root(east), 0.0);
+    // A circle: the rotation below would divide 0 by 0.
+    if cross == 0.0 && east == north {
+        return (root(north), root(north), 0.0);
     }
     // Rotation of Jacobi that makes the 2x2 matrix diagonal.
     let tau = (north - east) / cross / 2.0;
@@ -122,12 +124,36 @@ mod tests {
         assert_eq!(ellipse(4.0, 1.0, 0.0), ["2.0000", "1.0000", "90.000"]);
     }
 
-    /// Equal variances: angle 0 and the covariance is left out.
+    /// Known difference KD-NM6: variances that differ by little keep their covariance.
+    /// Expected values: closed form of the eigenvalues of a symmetric 2x2 matrix. Variances
+    /// in 1e-6 m^2.
     #[test]
-    fn equal_variances_leave_the_covariance_out() {
+    fn nearly_equal_variances_use_the_covariance() {
+        for (east, north, cross, major, minor, angle) in [
+            (25.0, 25.0, 9.0, "0.0058", "0.0040", "45.000"),
+            (25.0, 25.0, -9.0, "0.0058", "0.0040", "-45.000"),
+            (25.25, 24.75, 0.6, "0.0051", "0.0049", "56.310"),
+            (25.25, 24.75, -0.6, "0.0051", "0.0049", "123.690"),
+            (24.75, 25.25, 0.6, "0.0051", "0.0049", "33.690"),
+            (24.75, 25.25, -0.6, "0.0051", "0.0049", "-33.690"),
+            (1.0, 0.25, 0.0, "0.0010", "0.0005", "90.000"),
+            (0.25, 1.0, 0.0, "0.0010", "0.0005", "0.000"),
+            (1.0, 1.0, 0.0, "0.0010", "0.0010", "0.000"),
+            (4.0, 4.999, 0.5, "0.0023", "0.0019", "22.514"),
+            (4.0, 5.001, 0.5, "0.0023", "0.0019", "22.486"),
+            (0.0, 4.0, 0.0, "0.0020", "0.0000", "0.000"),
+            (4.0, 0.0, 0.0, "0.0020", "0.0000", "90.000"),
+        ] {
+            let unit = 1e-6;
+            assert_eq!(
+                ellipse(east * unit, north * unit, cross * unit),
+                [major, minor, angle],
+                "{east} {north} {cross}"
+            );
+        }
         assert_eq!(
             ellipse(4.0, 4.000_000_1, 2.0),
-            ["2.0000", "2.0000", "0.000"]
+            ["2.4495", "1.4142", "45.000"]
         );
     }
 

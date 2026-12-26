@@ -145,6 +145,65 @@ pub fn pos_columns(name: &str) -> Vec<Vec<f64>> {
         .collect()
 }
 
+/// Half a print step of a deviation of a `.pos` file (m).
+pub const HALF_DEVIATION_STEP: f64 = 0.000_05;
+
+/// Semi-major and semi-minor axis (m) and angle of the semi-major axis from north (deg) of
+/// the standard deviations north and east and the signed root of their covariance: the
+/// eigenvalues of the symmetric 2x2 matrix in closed form. This is the source of the
+/// expected values of the ellipse of `rtklib2_formats::nmea::gst` (known difference
+/// KD-NM6).
+pub fn closed_form_ellipse(sdn: f64, sde: f64, sdne: f64) -> [f64; 3] {
+    let (north, east) = (sdn * sdn, sde * sde);
+    let cross = sdne.signum() * sdne * sdne;
+    let mean = (north + east) / 2.0;
+    let half = (((north - east) / 2.0).powi(2) + cross * cross).sqrt();
+    let angle = (2.0 * cross).atan2(north - east).to_degrees() / 2.0;
+    [(mean + half).sqrt(), (mean - half).max(0.0).sqrt(), angle]
+}
+
+/// Which of axis, axis and angle of the printed `values` are a print of a number of the
+/// range that the closed form gives when each of the three numbers `deviations` moves by
+/// `half_width`. The ends of the range are rounded to the decimals of the sentence, as the
+/// printed number is. An angle that differs by 180 degrees is the same axis.
+pub fn in_ellipse_range(values: [f64; 3], deviations: [f64; 3], half_width: f64) -> [bool; 3] {
+    let mut low = [f64::INFINITY; 3];
+    let mut high = [f64::NEG_INFINITY; 3];
+    for corner in 0..8 {
+        let moved = [0, 1, 2].map(|axis| {
+            let side = if corner & (1 << axis) == 0 { -1.0 } else { 1.0 };
+            deviations[axis] + side * half_width
+        });
+        let mut at_corner = closed_form_ellipse(moved[0], moved[1], moved[2]);
+        at_corner[2] += ((values[2] - at_corner[2]) / 180.0).round() * 180.0;
+        for field in 0..3 {
+            low[field] = low[field].min(at_corner[field]);
+            high[field] = high[field].max(at_corner[field]);
+        }
+    }
+    // Decimals of the two axes and of the angle in GST.
+    let print = |number: f64, field: usize| -> f64 {
+        let decimals = if field == 2 { 3 } else { 4 };
+        format!("{number:.decimals$}").parse().expect("a number")
+    };
+    [0, 1, 2].map(|field| {
+        (print(low[field], field)..=print(high[field], field)).contains(&values[field])
+    })
+}
+
+/// The axes and the angle of a GST sentence.
+pub fn ellipse_of(context: &str, line: &str) -> [f64; 3] {
+    let fields = fields(context, line);
+    [3, 4, 5].map(|field| number(context, fields[field]))
+}
+
+/// Whether a GST sentence of the C program has the angle 0.000 and the deviations of
+/// latitude and longitude as axes: the short way of nearly equal variances.
+pub fn is_short_way(context: &str, c_line: &str) -> bool {
+    let fields = fields(context, c_line);
+    fields[5] == "0.000" && fields[3] == fields[6] && fields[4] == fields[7]
+}
+
 /// `line` with the fields at the given places replaced, and its check sum made again. A test
 /// puts a value that is not the one of the C program into the C line with it.
 pub fn with_fields(line: &str, changes: &[(usize, String)]) -> String {
