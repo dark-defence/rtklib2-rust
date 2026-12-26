@@ -396,7 +396,12 @@ numbers. That count does not mean that all these messages can be decoded.
 
 Other protocol parts: NMEA GGA output (`rtklib2::nmea::gga`), time tag files
 (`rtklib2::timetag`), path keywords (`rtklib2::keywords::replace_keywords`) and receiver
-command files (`rtklib2::stream::command`).
+command files (`rtklib2::stream::command`). A GGA sentence whose
+`geoid_separation` is `None` takes it from the built-in geoid model, so its altitude is
+above the geoid; `Some(x)` gives an own separation.
+
+`rtklib2::geoid::geoid_height` gives the height of the geoid above the ellipsoid from the
+built-in model, EGM96 on a grid of 1 degree. There are no other models and no model files.
 
 Solution files:
 
@@ -413,9 +418,10 @@ Solution files:
   NMEA sentences and solution status lines give an error.
 
 `PosWriter::new` gives the default form of `rnx2rtkp`. `PosWriter::with_options` takes
-`PosOptions` for the others. A baseline needs the base station; an error tells when it is
-missing. A separator that holds a digit, a sign, a point, `/`, `:`, a letter or a line
-end can give a file that no reader can read back.
+`PosOptions` for the others. `PosOptions::height` chooses heights above the ellipsoid or
+above the geoid, as `out-height` does. A baseline needs the base station; an error tells
+when it is missing. A separator that holds a digit, a sign, a point, `/`, `:`, a letter or
+a line end can give a file that no reader can read back.
 
 This program writes an XYZ file and a file of east, north and up from a base station.
 
@@ -651,8 +657,9 @@ below; the methods that give options list them.
 - For the single point solution: an ionosphere other than `brdc` and `qzs-brdc`, and
   the troposphere `off` and `sbas`.
 - A latitude or longitude out of range in a position, and a negative count.
-- Keys of the solution file: `out-solformat` `nmea` and `out-height` `geodetic`.
-  `pos_options` and `unsupported` list them.
+- Keys of the solution file: `out-solformat` `nmea`; and, where the file has heights above
+  the geoid (`out-height` `geodetic`, or `nmea`), every `out-geoid` but `internal`, because
+  only the built-in geoid model is there. `pos_options` and `unsupported` list them.
 
 The list does not name `out-outstat`, and no method takes it into options. A program that
 wants a status file reads the key with `get` and writes the file with

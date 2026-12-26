@@ -269,8 +269,8 @@
 
 pub use rtklib2_core::Error as CoreError;
 pub use rtklib2_core::{
-    antenna, atmos, consts, coord, ephemeris, geometry, lambda, obs, post, rtk, sat, signal, spp,
-    time,
+    antenna, atmos, consts, coord, ephemeris, geoid, geometry, lambda, obs, post, rtk, sat, signal,
+    spp, time,
 };
 pub use rtklib2_formats::Error as FormatsError;
 pub use rtklib2_formats::{

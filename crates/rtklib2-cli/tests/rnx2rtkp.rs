@@ -1,7 +1,7 @@
 //! Runs built `rtklib2 rnx2rtkp` against the files of the C program `rnx2rtkp`
 //! built from the reference commit. Commands of the stored files:
-//! `testdata/reference/commands.txt`, sections 6, 9, 37, 42 and 50. Files of runs
-//! that a stable covariance update changes are those of section 45.
+//! `testdata/reference/commands.txt`, sections 6, 9, 37, 42, 50 and 66. Files of
+//! runs that a stable covariance update changes are those of section 45.
 //!
 //! In a release build on macOS ARM64 a whole file must equal the C file but for
 //! the program line. In every other build the header must be equal, and each
@@ -227,6 +227,26 @@ fn single_point_runs_give_the_files_of_c() {
     check("spp-multi", &multi, "spp_multi_str1.pos");
     let snr = join(&[&["-k", "testdata/reference/spp_snr.conf"], &multi]);
     check("spp-snr", &snr, "spp_snr_str1.pos");
+}
+
+/// Heights above the geoid in degrees, minutes and seconds, in the southern
+/// hemisphere.
+#[test]
+fn a_run_with_heights_above_the_geoid_gives_the_file_of_c() {
+    let options = [
+        "-k",
+        "testdata/reference/pos_form_geoid.conf",
+        "-p",
+        "0",
+        "-sys",
+        "G,R,E,J,C",
+        "-te",
+        "2026/10/27",
+        "00:04:30",
+        "-g",
+    ];
+    let run = join(&[&options, &[MULTI[0], MULTI[2]]]);
+    check("geoid-dms", &run, "spp_geoid_dms.pos");
 }
 
 #[test]

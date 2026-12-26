@@ -12225,3 +12225,124 @@ The line of the session that ends there is a float solution (s1.pos, then s2.pos
 No file of these runs is stored.
 
 Tests: crates/rtklib2-stream/tests/post_files/plan.rs.
+
+
+66. Heights above the geoid: rnx2rtkp, GGA requests of str2str, the table of the model
+
+Date of the runs: 2026-12-26. Platform: as section 3. Programs: rnx2rtkp of section 2 and
+str2str of section 21, unchanged. The working folder is the repository root; <bin> is the
+folder of the programs and <out> a new folder. Every run was made twice.
+
+(a) Solution file with heights above the geoid, southern hemisphere, degrees, minutes and
+seconds. The option file is that of run pos_form_geoid (section 39): out-height=geodetic.
+
+  <bin>/rnx2rtkp -k testdata/reference/pos_form_geoid.conf -p 0 -sys G,R,E,J,C -te 2026/10/27 00:04:30 -g -o <out>/spp_geoid_dms.pos testdata/rinex/STR100AUS_R_20263000000_01H_30S_MO.rnx testdata/rinex/STR100AUS_R_20263000000_01D_MN.rnx
+
+Exit code 0. Both runs gave the same bytes. Stored: testdata/reference/spp_geoid_dms.pos,
+18 lines (10 solutions), 1909 bytes, SHA-256
+4f175ea077883fd75811077f04ee62b7832a1cc2dacc3a665f9a06cd0708a8d7. Not stored:
+<out>/spp_geoid_dms_events.pos.
+
+(b) GGA requests of str2str (strsendnmea, src/stream.c lines 3189-3198) at 13 positions:
+each side of the equator and of Greenwich, longitude 180, both poles, and one position
+within a degree of each pole. A sender (-n 1000 -p) writes its GGA to its input, a
+listener on 127.0.0.1 stores the bytes. The first line of each position is kept. Script,
+run as: sh gga.sh <bin>/str2str <out> (take away the two blanks at the start of each line)
+
+  bin=$1; out=$2; n=0
+  mkdir -p "$out" || exit 1
+  while read -r lat lon height; do
+    n=$((n+1)); f="$out/point_$n.txt"
+    "$bin" -in tcpsvr://127.0.0.1:24101 -out "file://$f" -s 60000 -r 60000 -d 100 > "$out/listen_$n.log" 2>&1 &
+    a=$!
+    sleep 1
+    "$bin" -in tcpcli://127.0.0.1:24101 -out "file://$out/unused_$n.bin" -n 1000 -p $lat $lon $height -d 100 > "$out/send_$n.log" 2>&1 &
+    b=$!
+    i=0
+    while [ "$(wc -l < "$f" 2>/dev/null || echo 0)" -lt 2 ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done
+    kill -INT $b; wait $b; eb=$?
+    kill -INT $a; wait $a; ea=$?
+    echo "$n exit $ea $eb lines $(wc -l < "$f" | tr -d ' ')"
+    head -n 1 "$f" >> "$out/str2str_gga_points.txt"
+  done <<P
+  35.27 139.63 100
+  35.27 -120.37 100
+  -35.27 149.13 100
+  -35.27 -70.37 100
+  0 0 100
+  51.48 -0.37 100
+  -17.23 179.63 100
+  -17.23 -179.63 100
+  -17.23 180 100
+  90 0 100
+  -90 0 100
+  89.63 -45.37 100
+  -89.63 45.37 100
+  P
+
+Every program ended with exit code 0. Stored: testdata/reference/str2str_gga_points.txt,
+13 lines with CR LF in the order of the list, 1150 bytes, SHA-256
+23e565e40996f227d3838303c190883b67a5ba8283ed2c287c0672f5ef4fca5c. The time field is the
+clock of the computer, so another run has other times and check sums; every other field was
+equal in the second run.
+
+(c) The table of the model. crates/rtklib2-core/src/geoid/egm96.rs holds the table
+"geoid" of src/geoid.c (lines 270-7490) as whole millimetres: one row for each degree of
+longitude from 0 to 359, first the height at the south pole, then the step to each next
+degree of latitude. The row of 360 degrees equals that of 0 and is left out. Script
+geoid_table.py:
+
+  import re, struct, sys
+
+  LONGITUDES, LATITUDES = 361, 181
+
+
+  def heights(source):
+      """The values of `geoid` in geoid.c as whole millimetres, one row per degree east."""
+      text = open(source, encoding="latin-1").read()
+      body = text.split("static const float geoid[361][181]={", 1)[1].split("};", 1)[0]
+      words = re.findall(r"-?\d+\.\d+", re.sub(r"/\*.*?\*/", "", body, flags=re.S))
+      assert len(words) == LONGITUDES * LATITUDES, len(words)
+      assert all(len(word.split(".")[1]) == 3 for word in words)
+      values = [int(word.replace(".", "")) for word in words]
+      single = lambda x: struct.pack("<f", x)
+      assert all(single(float(w)) == single(v / 1000) for w, v in zip(words, values))
+      return [values[i : i + LATITUDES] for i in range(0, len(values), LATITUDES)]
+
+
+  def steps(rows):
+      """The first height of each row, then the steps to the next degree north."""
+      return [[b - a for a, b in zip([0] + row, row)] for row in rows]
+
+
+  def rust_rows(rows):
+      return ["    [" + ", ".join(map(str, row)) + "]," for row in steps(rows)]
+
+
+  rows = heights(sys.argv[2])
+  assert rows[0] == rows[360]
+  if sys.argv[1] == "make":
+      print("\n".join(rust_rows(rows[:360])))
+  else:
+      text = open(sys.argv[3], encoding="utf-8").read()
+      found = [line for line in text.splitlines() if line.startswith("    [")]
+      table = [[int(word) for word in line.strip(" [],").split(",")] for line in found]
+      decoded = [[sum(row[: j + 1]) for j in range(len(row))] for row in table]
+      assert decoded + decoded[:1] == rows
+      value = 0xCBF29CE484222325
+      for byte in b"".join(struct.pack("<f", v / 1000) for row in rows for v in row):
+          value = (value ^ byte) * 0x100000001B3 % 2**64
+      print("values equal:", sum(map(len, rows)), "FNV-1a 64: %#018x" % value)
+
+  python3 -I geoid_table.py make <ref>/src/geoid.c
+prints the 360 rows (393140 bytes, SHA-256
+8bfe045f62feff3f1271695b601f6bb9e8b7221938b5743836fa216e63891983).
+  python3 -I geoid_table.py check <ref>/src/geoid.c crates/rtklib2-core/src/geoid/egm96.rs
+compares each of the 361 x 181 values, and prints
+  values equal: 65341 FNV-1a 64: 0xf44a374044cf9cbd
+The check sum is over the values as float, little-endian, in the order of the C table.
+These 261364 bytes stand in the programs rnx2rtkp and str2str as they are.
+
+Tests: crates/rtklib2-core/src/geoid.rs, crates/rtklib2-formats/tests/nmea_reference.rs,
+crates/rtklib2-formats/tests/pos_write_reference.rs, crates/rtklib2-cli/tests/rnx2rtkp.rs,
+crates/rtklib2-stream/src/server/tests.rs.

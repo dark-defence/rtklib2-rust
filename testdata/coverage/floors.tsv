@@ -19,6 +19,8 @@ crates/rtklib2-core/src/ephemeris/live.rs	none	new
 crates/rtklib2-core/src/ephemeris/sbas.rs	99	measured
 crates/rtklib2-core/src/ephemeris/str1_data.rs	none	no lines
 crates/rtklib2-core/src/error.rs	81	measured
+crates/rtklib2-core/src/geoid.rs	none	new
+crates/rtklib2-core/src/geoid/egm96.rs	none	new
 crates/rtklib2-core/src/geometry.rs	99	measured
 crates/rtklib2-core/src/lambda.rs	none	new
 crates/rtklib2-core/src/lib.rs	none	no lines
