@@ -1659,22 +1659,25 @@ fn joined(sessions: &[String]) -> (String, usize) {
     (text, left)
 }
 
-/// One file for all sessions against a file for each, which keeps its own lines: the runs
-/// are the same, so every line but a doubled one is equal. The status file has all.
-fn check_borders(
+/// One file for all sessions of `template` against a file for each, named `each`, which
+/// keeps its own lines: the runs are the same, so every line but a doubled one is equal. The
+/// status file has all.
+fn check_one_file(
     name: &str,
+    template: &dyn Fn(&Temp, &str) -> PlanTemplate,
+    each: &str,
+    files: &[&str],
     left_out: usize,
     prepare: &dyn Fn(usize, &mut PosOptions) -> PostOptions,
 ) {
     let temp = Temp::new(name);
-    let each = border_runs(&ten_minutes(&temp.name("s_%h%M.pos")), prepare);
-    let one = border_runs(&ten_minutes(&temp.name("one.pos")), prepare);
-    let files = ["s_0010.pos", "s_0020.pos", "s_0030.pos"];
+    let apart = border_runs(&template(&temp, &temp.name(each)), prepare);
+    let one = border_runs(&template(&temp, &temp.name("one.pos")), prepare);
     let bodies: Vec<String> = files.iter().map(|f| body(&text_of(&temp, f))).collect();
     let (expected, left) = joined(&bodies);
     assert_eq!(left, left_out, "{name}");
     assert_eq!(body(&text_of(&temp, "one.pos")), expected, "{name}");
-    let sum = |count: fn(&Done) -> usize| each.iter().map(count).sum::<usize>();
+    let sum = |count: fn(&Done) -> usize| apart.iter().map(count).sum::<usize>();
     assert_eq!(one[0].solutions, sum(|r| r.solutions) - left_out, "{name}");
     assert_eq!(one[0].rover_epochs, sum(|r| r.rover_epochs), "{name}");
     let status: String = files
@@ -1682,6 +1685,22 @@ fn check_borders(
         .map(|f| text_of(&temp, &format!("{f}.stat")))
         .collect();
     assert_eq!(text_of(&temp, "one.pos.stat"), status, "{name}");
+}
+
+/// [`check_one_file`] for the sessions of [`ten_minutes`].
+fn check_borders(
+    name: &str,
+    left_out: usize,
+    prepare: &dyn Fn(usize, &mut PosOptions) -> PostOptions,
+) {
+    check_one_file(
+        name,
+        &|_, output| ten_minutes(output),
+        "s_%h%M.pos",
+        &["s_0010.pos", "s_0020.pos", "s_0030.pos"],
+        left_out,
+        prepare,
+    );
 }
 
 #[test]
@@ -1772,4 +1791,54 @@ fn each_station_of_a_call_has_one_line_at_each_border() {
     let done = single(&call).expect("run");
     let counts: Vec<_> = done.iter().map(|r| (r.solutions, r.rover_epochs)).collect();
     assert_eq!(counts, [(60, 62), (60, 62)]);
+}
+
+/// Sessions of 10 s from 05:59:30: the epoch 05:59:39.999, just before the start of the
+/// second one, is in both.
+#[test]
+fn an_epoch_just_before_a_border_has_one_line() {
+    let [rover, _, _] = MARKED;
+    check_one_file(
+        "plan-border-before",
+        &|_, output| mark_sessions(rover, output, 49.0, 10.0),
+        "s_%S.pos",
+        &["s_30.pos", "s_40.pos"],
+        1,
+        &|_, _| PostOptions::single(SppOptions::default()),
+    );
+}
+
+/// The rover of `MARKED` with a made up copy of the epoch 05:59:39.999 at 05:59:39.985.
+fn twice_before_the_border(temp: &Temp) -> String {
+    at_root();
+    let [rover, _, _] = MARKED;
+    let text = std::fs::read_to_string(rover).expect("rover");
+    let start = text.find("> 2008 05 26 05 59 39.9990000").expect("epoch");
+    let first = text[start..].lines().next().expect("epoch line");
+    // An epoch line has the count of its satellite lines.
+    let count = first.split_whitespace().nth(8).expect("count");
+    let count: usize = count.parse().expect("count");
+    let block: String = text[start..]
+        .split_inclusive('\n')
+        .take(1 + count)
+        .collect();
+    let copy = block.replacen("39.9990000", "39.9850000", 1);
+    let name = temp.name("twice.obs");
+    let made = format!("{}{copy}{}", &text[..start], &text[start..]);
+    std::fs::write(&name, made).expect("made file");
+    name
+}
+
+/// Two epochs less than 0.025 s before a start are both in the two sessions, also the one
+/// that is not the last of the session that ends.
+#[test]
+fn two_epochs_that_sessions_share_have_one_line_each() {
+    check_one_file(
+        "plan-border-two",
+        &|temp, output| mark_sessions(&twice_before_the_border(temp), output, 49.0, 10.0),
+        "s_%S.pos",
+        &["s_30.pos", "s_40.pos"],
+        2,
+        &|_, _| PostOptions::single(SppOptions::default()),
+    );
 }
