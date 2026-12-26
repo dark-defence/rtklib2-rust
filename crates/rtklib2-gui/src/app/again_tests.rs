@@ -10,6 +10,7 @@ use rtklib2_stream::session::UbxSppSession;
 
 use super::draw_tests::{SCREEN, click, click_spoken, place_of};
 use super::file_tests::open_and_read;
+use super::time_tests::{shown, texts_on_map};
 use super::*;
 use crate::estimate::Estimate;
 use crate::intake::tests::LOG;
@@ -418,10 +419,13 @@ fn look_at_the_second_track(app: &mut App, width_m: f64) {
 
 /// The names of the recording on the map, each with its box.
 fn map_names(app: &mut App, size: egui::Vec2) -> Vec<(String, egui::Rect)> {
-    let mut found = texts(app, size);
-    // Inside the map: right of the left panel, below its head, above the time bar.
-    let map = egui::Rect::from_min_max(egui::pos2(250.0, 100.0), egui::pos2(size.x, size.y - 80.0));
-    found.retain(|(text, rect)| text.starts_with("log.ubx") && map.contains(rect.center()));
+    let (_, shapes) = shown(app, size);
+    let mut found = texts_on_map(&shapes);
+    // Below the head of the map and above the time bar.
+    found.retain(|(text, rect)| {
+        let inside = rect.top() > 100.0 && rect.bottom() < size.y - 80.0;
+        text.starts_with("log.ubx") && inside
+    });
     found
 }
 
