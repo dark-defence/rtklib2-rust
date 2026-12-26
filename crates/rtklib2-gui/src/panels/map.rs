@@ -837,7 +837,7 @@ impl MapView {
             // with the range.
             layer: sky
                 .as_ref()
-                .filter(|sky| sky.view.shown && sky.sat.is_some())
+                .filter(|sky| sky.view.shown && sky.known)
                 .map(|sky| Toggles {
                     far_enough: drew,
                     lines: sky.view.lines,

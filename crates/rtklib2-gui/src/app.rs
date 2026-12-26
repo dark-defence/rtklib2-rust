@@ -42,6 +42,7 @@ use crate::panels::{device, fix, messages, rtklib2, signals, sky, start, status_
 use crate::receivers::Receiver;
 use crate::receivers::{FULL_TEXT, PortSystem, ReceiverId, Receivers};
 use crate::replay::{Replay, Timeline};
+use crate::satellites::past::SkyAt;
 use crate::session::{
     Command, Event, GUI_MESSAGE_ITEMS, MessageSet, RAW_MESSAGE_ITEMS, ReadRequest, Request,
     SessionHandle, Tag, TagIssuer,
@@ -933,10 +934,17 @@ impl App {
         let receiver = sources.iter().find(|one| one.selected);
         let sky = Sky {
             view: &mut self.satellites,
+            at: SkyAt::of(
+                selected.past,
+                selected.satellites,
+                selected.sat,
+                None,
+                recording,
+                seen_at,
+            ),
+            known: selected.sat.is_some(),
             satellites: selected.satellites,
-            sat: selected.sat,
             receiver: receiver.and_then(|one| receiver_position(one.tracks)),
-            now: seen_at,
             recording,
         };
         let asked = self.map.show(ui, tracks, map, Some(sky));

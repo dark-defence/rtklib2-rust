@@ -16,7 +16,6 @@ use rtklib2_core::sat::Satellite;
 use rtklib2_core::time::Time;
 use rtklib2_formats::ubx::nav_sat::NavSat;
 
-#[cfg_attr(not(test), expect(dead_code, reason = "the window does not read it"))]
 pub(crate) mod past;
 #[cfg(test)]
 pub(crate) mod tests;

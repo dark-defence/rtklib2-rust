@@ -17,6 +17,7 @@ use crate::receivers::{RECEIVERS_MAX, Receiver, ReceiverId, Receivers};
 use crate::recording::{Again, CHANGED_TEXT, Facts, NO_TIME_TEXT, State, Unread};
 use crate::replay::Replay;
 use crate::rinex;
+use crate::satellites::past::SkyAt;
 use crate::solution_file::grouped;
 use crate::track::TrackOrigin;
 
@@ -164,10 +165,19 @@ impl ReceiversPanel {
                 }
                 again_row(ui, one, &mut asked);
                 if id == selected {
-                    let sat = one.model.live.sat.as_ref();
+                    let model = &one.model;
+                    let sat = model.live.sat.as_ref();
                     let (_, seen_at) = one.times(now);
                     let recording = one.recording().is_some();
-                    satellites::rows(ui, satellites, sat, calculating, recording, seen_at);
+                    let at = SkyAt::of(
+                        &model.past,
+                        &model.satellites,
+                        sat,
+                        None,
+                        recording,
+                        seen_at,
+                    );
+                    satellites::rows(ui, satellites, at.as_ref(), calculating, recording);
                 }
             }
         }

@@ -6,19 +6,16 @@
 //! which one that is.
 
 use std::fmt;
-use std::time::Instant;
 
 use eframe::egui;
 use rtklib2_core::coord::{EcefPosition, ecef_to_geodetic};
 use rtklib2_core::sat::System;
-use rtklib2_core::time::Time;
-use rtklib2_formats::ubx::nav_sat::NavSat;
 
 use crate::map::orbits::{self, LINE_OPACITIES, LINE_STEPS_DBHZ, LINE_WIDTHS, Object};
 use crate::map::projection::Projection;
-use crate::message::{Latest, STALE_LIMIT};
 use crate::panels::{STALE_COLOR, satellite_label, system_color, system_name, system_of};
-use crate::satellites::{Entry, Place, PlaceFrom, SatelliteKey, Satellites, entries};
+use crate::satellites::past::SkyAt;
+use crate::satellites::{Entry, Place, PlaceFrom, SatelliteKey, Satellites};
 use crate::track::TrackStore;
 
 /// The systems of the key, in their order; `None` is any other one.
@@ -319,35 +316,27 @@ impl SatelliteView {
 pub(crate) struct Sky<'a> {
     pub(crate) view: &'a mut SatelliteView,
     pub(crate) satellites: &'a mut Satellites,
-    /// The newest NAV-SAT.
-    pub(crate) sat: Option<&'a Latest<NavSat>>,
+    /// What stands at the moment of the view; `None` for no satellite.
+    pub(crate) at: Option<SkyAt>,
+    /// A NAV-SAT came.
+    pub(crate) known: bool,
     /// The position of the receiver in ECEF (m).
     pub(crate) receiver: Option<[f64; 3]>,
-    /// The time of this frame.
-    pub(crate) now: Instant,
     /// The satellites are those of a recording.
     pub(crate) recording: bool,
 }
 
 impl Sky<'_> {
-    /// Each satellite of the newest NAV-SAT with its place. After [`STALE_LIMIT`] with
-    /// no new NAV-SAT the places stand still.
+    /// Each satellite that stands at the moment with its place.
     pub(crate) fn placed(&self) -> impl Iterator<Item = (Entry, Option<Place>)> {
-        let time = self.time();
-        let all = self.sat.into_iter().flat_map(|sat| entries(&sat.value));
-        all.map(move |one| (one, self.satellites.place(&one, self.receiver, time)))
-    }
-
-    /// The time of the places. After [`STALE_LIMIT`] with no new NAV-SAT it stands
-    /// still.
-    fn time(&self) -> Option<Time> {
-        let sat = self.sat?;
-        self.satellites.time_until(self.now, sat.at + STALE_LIMIT)
+        let time = self.at.as_ref().and_then(|at| at.time);
+        let all = self.at.iter().flat_map(|at| &at.entries);
+        all.map(move |&one| (one, self.satellites.place(&one, self.receiver, time)))
     }
 
     /// Gives each of `objects` that stands by orbit data its path.
     pub(crate) fn add_paths(&mut self, objects: &mut [Object]) {
-        let Some(time) = self.time() else {
+        let Some(time) = self.at.as_ref().and_then(|at| at.time) else {
             return;
         };
         for object in objects {
@@ -357,9 +346,9 @@ impl Sky<'_> {
         }
     }
 
-    /// The newest NAV-SAT is old.
+    /// The satellites that stand are old.
     pub(crate) fn is_stale(&self) -> bool {
-        self.sat.is_some_and(|sat| sat.is_stale(self.now))
+        self.at.as_ref().is_some_and(|at| at.stale)
     }
 }
 
@@ -405,12 +394,11 @@ fn used_of(all: &[Entry]) -> String {
 pub(crate) fn rows(
     ui: &mut egui::Ui,
     view: &mut SatelliteView,
-    sat: Option<&Latest<NavSat>>,
+    at: Option<&SkyAt>,
     calculating: bool,
     recording: bool,
-    now: Instant,
 ) {
-    row(ui, view, sat, now);
+    row(ui, view, at);
     if view.shown
         && let Some(counts) = &view.counts
     {
@@ -418,8 +406,8 @@ pub(crate) fn rows(
     }
 }
 
-/// The box, a ring, the name and how many of the satellites of `sat` the receiver uses.
-fn row(ui: &mut egui::Ui, view: &mut SatelliteView, sat: Option<&Latest<NavSat>>, now: Instant) {
+/// The box, a ring, the name and how many of the satellites of `at` the receiver uses.
+fn row(ui: &mut egui::Ui, view: &mut SatelliteView, at: Option<&SkyAt>) {
     let response = ui.horizontal(|ui| {
         let tick = ui.add(egui::Checkbox::without_text(&mut view.shown));
         let on = view.shown;
@@ -432,9 +420,9 @@ fn row(ui: &mut egui::Ui, view: &mut SatelliteView, sat: Option<&Latest<NavSat>>
         ui.painter()
             .circle_stroke(rect.center(), RING_RADIUS, stroke);
         ui.add(egui::Label::new("Satellites").selectable(false));
-        if let Some(sat) = sat {
-            let text = egui::RichText::new(used_of(&entries(&sat.value)));
-            let text = if sat.is_stale(now) {
+        if let Some(at) = at {
+            let text = egui::RichText::new(used_of(&at.entries));
+            let text = if at.stale {
                 text.color(STALE_COLOR)
             } else {
                 text

@@ -3,6 +3,7 @@
 //! find the check.
 
 use super::*;
+use crate::satellites::Satellites;
 use crate::satellites::tests::{at_clock, nav_sat};
 
 fn start() -> Time {
@@ -46,6 +47,41 @@ fn p1_a_list_starts_every_ten_seconds() {
     assert_eq!(lists(&past), expected, "P1");
     let signals = past.lists.iter().map(|list| list.entries[0].cno_dbhz);
     assert!(signals.eq([1, 11, 21, 61]), "P1 the message of the list");
+}
+
+/// The signal, the time of the places and the age at the moment `second`.
+fn asked(past: &Past, second: f64) -> Option<(u8, f64, bool)> {
+    let satellites = Satellites::new();
+    let at = Some(start() + second);
+    let found = SkyAt::of(past, &satellites, None, at, false, Instant::now())?;
+    let time = found.time.expect("a time") - start();
+    Some((found.entries[0].cno_dbhz, time, found.stale))
+}
+
+#[test]
+fn p2_a_moment_has_the_list_before_it_and_stands_still_in_a_gap() {
+    let past = with_gap();
+    assert_eq!(asked(&past, -1.0), None, "P2 before the first");
+    for (at, signal, time, stale) in [
+        (0.0, 1, 0.0, false),
+        (9.0, 1, 9.0, false),
+        (10.0, 11, 10.0, false),
+        (25.0, 21, 25.0, false),
+        (28.0, 21, 28.0, false),
+        (29.0, 21, 28.0, true),
+        (59.0, 21, 28.0, true),
+        (60.0, 61, 60.0, false),
+    ] {
+        assert_eq!(asked(&past, at), Some((signal, time, stale)), "P2 {at}");
+    }
+}
+
+#[test]
+fn p3_a_list_a_little_after_the_moment_is_that_of_the_moment() {
+    let past = with_gap();
+    let signal = |at| asked(&past, at).map(|found| found.0);
+    assert_eq!(signal(9.995), Some(11), "P3 5 ms before");
+    assert_eq!(signal(9.98), Some(1), "P3 20 ms before");
 }
 
 #[test]
