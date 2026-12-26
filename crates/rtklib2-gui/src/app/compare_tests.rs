@@ -960,3 +960,24 @@ fn lines_every_n_seconds_are_chosen_in_the_card() {
     assert_eq!(lines(&after).len(), 1);
     assert!(card_words(&app, &after).contains("Lines: every 1 s"));
 }
+
+// Tracks 500 m apart: the lines of the other moments are too long for the map, the line
+// of the moment of the card stays.
+#[test]
+fn a_long_line_of_the_moment_stays() {
+    let at = |east: f64| move |i: i32| (f64::from(i), [east, 0.0, 0.0]);
+    let near = ("near", false, (0..5).map(at(0.0)).collect::<Vec<_>>());
+    let far = ("far", false, (0..5).map(at(500.0)).collect::<Vec<_>>());
+    let mut app = compared(&[near, far]);
+    app.map.compare.ellipses = false;
+    keep(&mut app, 3.0);
+    shown(&mut app, HIGH);
+    let (_, before) = shown(&mut app, HIGH);
+    app.map.compare.lines = Lines::Every;
+    let (_, shapes) = shown(&mut app, HIGH);
+    assert_eq!(thin_lines(&shapes), thin_lines(&before));
+    let [[from, to]] = lines(&shapes)[..] else {
+        panic!("{:?}", lines(&shapes));
+    };
+    assert!(from.distance(to) > 0.5 * HIGH.y, "{from:?} {to:?}");
+}

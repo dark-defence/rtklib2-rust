@@ -1,7 +1,8 @@
-//! The lines from the reference of the comparison to each other track at every whole
-//! multiple of N seconds of GPS time. The pair of a moment is that of the large marks of
-//! the two tracks, as a row of the card has it for one moment. N follows the zoom; the
-//! pairs are kept until a track has a newer multiple of N.
+//! The lines from the reference of the comparison to each other track for every whole
+//! multiple of N seconds of GPS time, each between the two positions that a row of the
+//! card would compare then. A track with fewer positions than multiples of N so has its
+//! lines at the times of its own positions. N follows the zoom. The pairs are kept for
+//! each track until its multiples of N or those of the reference change.
 
 use std::collections::BTreeMap;
 
@@ -48,12 +49,14 @@ pub(crate) struct Layer<'a> {
 /// The ground points of the reference and of a track at one moment (ECEF, m).
 type Ends = [[f64; 3]; 2];
 
-/// What the pairs were made for: N, and the number of each track with its newest
-/// multiple of N, the reference first.
-#[derive(PartialEq)]
+/// What the pairs of one track were made for: N, the most moments, the number of the
+/// reference, and the first and last multiple of N of the reference and of the track.
+#[derive(Clone, Copy, PartialEq)]
 struct Key {
     every_s: f64,
-    tracks: Vec<(u64, i64)>,
+    most: i64,
+    reference: u64,
+    multiples: [Option<[i64; 2]>; 2],
 }
 
 /// The kept results.
@@ -64,7 +67,11 @@ pub(crate) struct Links {
     /// The median way of the reference between two moments (m), by N in seconds, with
     /// the multiples that it was found for.
     moves: BTreeMap<u64, ([i64; 2], f64)>,
-    pairs: Option<(Key, Vec<Ends>)>,
+    /// The pairs of each track, by its number.
+    pairs: BTreeMap<u64, (Key, Vec<Ends>)>,
+    /// How often the pairs of a track were made.
+    #[cfg(test)]
+    made: usize,
 }
 
 /// The time from which the multiples of N count.
@@ -164,61 +171,75 @@ impl Links {
         fits.or(Some(STEPS_S[STEPS_S.len() - 1]))
     }
 
-    /// The ends of the lines every `every_s` from `reference` to each of `others`.
+    /// The ends of the lines every `every_s` from `reference` to each of `others`,
+    /// [`LINES_MOST`] at most.
     pub(crate) fn lines(
         &mut self,
         reference: Layer<'_>,
         others: &[Layer<'_>],
         every_s: f64,
-    ) -> &[Ends] {
+    ) -> Vec<Ends> {
         let most = most_moments(others.len());
-        let newest = |layer: &Layer<'_>| {
+        let of = |layer: &Layer<'_>| {
             let span = layer.points.span();
-            let found = span.and_then(|span| multiples(span, every_s, most));
-            (layer.id, found.map_or(i64::MIN, |[_, last]| last))
+            span.and_then(|span| multiples(span, every_s, most))
         };
-        let tracks = std::iter::once(&reference).chain(others).map(newest);
-        let key = Key {
-            every_s,
-            tracks: tracks.collect(),
-        };
-        let kept = self.pairs.take().filter(|(of, _)| *of == key);
-        let kept = kept.unwrap_or_else(|| (key, pairs(reference.points, others, every_s, most)));
-        &self.pairs.insert(kept).1
+        let of_reference = of(&reference);
+        self.pairs
+            .retain(|&id, _| others.iter().any(|other| other.id == id));
+        let mut out = Vec::new();
+        for other in others {
+            let key = Key {
+                every_s,
+                most,
+                reference: reference.id,
+                multiples: [of_reference, of(other)],
+            };
+            let kept = self.pairs.remove(&other.id);
+            let kept = kept.filter(|(of, _)| *of == key).unwrap_or_else(|| {
+                #[cfg(test)]
+                {
+                    self.made += 1;
+                }
+                let found = pairs(reference.points, other.points, every_s, of_reference);
+                (key, found)
+            });
+            let room = LINES_MOST.saturating_sub(out.len());
+            out.extend(kept.1.iter().take(room));
+            self.pairs.insert(other.id, kept);
+        }
+        out
     }
 }
 
-/// The pairs of each of `others` with `reference` at the moments of `every_s`.
-fn pairs(reference: &Points, others: &[Layer<'_>], every_s: f64, most: i64) -> Vec<Ends> {
+/// The pairs of `other` with `reference` for the multiples `of_reference` of `every_s`.
+fn pairs(
+    reference: &Points,
+    other: &Points,
+    every_s: f64,
+    of_reference: Option<[i64; 2]>,
+) -> Vec<Ends> {
     let mut out = Vec::new();
-    let moments = reference
-        .span()
-        .and_then(|span| multiples(span, every_s, most));
-    let (Some(zero), Some([first, last])) = (zero(), moments) else {
+    let (Some(zero), Some([first, last])) = (zero(), of_reference) else {
         return out;
     };
-    for other in others {
-        let layers: [&dyn Epochs; 2] = [reference, other.points];
-        let mut before = None;
-        for k in first..=last {
-            if out.len() >= LINES_MOST {
-                return out;
-            }
-            let marks = cursor::marks(&layers, zero + k as f64 * every_s);
-            let [Some(a), Some(b)] = [0, 1].map(|i| marks.get(i).copied().flatten()) else {
-                continue;
-            };
-            let Some(found) = cursor::pair(layers, [a, b]) else {
-                continue;
-            };
-            // A held mark gives the pair of the moment before again.
-            if before == Some(found) {
-                continue;
-            }
-            before = Some(found);
-            let ends = reference.get(found[0]).zip(other.points.get(found[1]));
-            out.extend(ends.map(|(a, b)| [a.ground(), b.ground()]));
+    let layers: [&dyn Epochs; 2] = [reference, other];
+    let mut before = None;
+    for k in first..=last {
+        let marks = cursor::marks(&layers, zero + k as f64 * every_s);
+        let [Some(a), Some(b)] = [0, 1].map(|i| marks.get(i).copied().flatten()) else {
+            continue;
+        };
+        let Some(found) = cursor::pair(layers, [a, b]) else {
+            continue;
+        };
+        // A held mark gives the pair of the moment before again.
+        if before == Some(found) {
+            continue;
         }
+        before = Some(found);
+        let ends = reference.get(found[0]).zip(other.get(found[1]));
+        out.extend(ends.map(|(a, b)| [a.ground(), b.ground()]));
     }
     out
 }

@@ -13,8 +13,8 @@ use rtklib2_core::time::Time;
 use crate::compare::{Summary, summary};
 use crate::job::{Job, Polled, Progress};
 use crate::panels::distance_text;
-use crate::panels::map::number_text;
-use crate::series::difference::{difference, no_up};
+use crate::panels::map::metres_text;
+use crate::series::difference::{difference, up_counts};
 use crate::series::origin::{Input, TypedPlace};
 use crate::solution_file::{Heights, Places, grouped};
 use crate::track::{Points, TrackOrigin};
@@ -36,6 +36,8 @@ const REFERENCE_HOVER: &str = "The other tracks are compared with this one.";
 const NONE_TEXT: &str = "none";
 const NO_POSITION_TEXT: &str = "no position";
 const POINT_NOTE_TEXT: &str = "Numbers: 95% of the horizontal distances to the known point.";
+const FAILED_TEXT: &str = "not computed";
+const FAILED_HOVER: &str = "The distances to the reference could not be computed.";
 const WHOLE_TEXT: &str = "These numbers are of the whole track, also while the time \
                           stands at a moment.";
 
@@ -218,7 +220,7 @@ fn point_hover(outcome: &Outcome) -> String {
         format!(
             "95% of the horizontal distances to the known point, over all points of the \
              track: {}",
-            distance_text(found.horizontal_95)
+            metres_text(found.horizontal_95)
         ),
         format!("{} {points}", grouped(outcome.moments)),
         format!("Mean: {}", three(found.mean, outcome.up)),
@@ -230,12 +232,15 @@ fn point_hover(outcome: &Outcome) -> String {
 
 /// East, North and Up as a hover text says them.
 fn three([east, north, up]: [f64; 3], counts: bool) -> String {
-    let metres = |value: f64| format!("{} m", number_text(value));
     let up = match counts {
-        true => metres(up),
+        true => metres_text(up),
         false => NONE_TEXT.to_owned(),
     };
-    format!("East {}, North {}, Up {up}", metres(east), metres(north))
+    format!(
+        "East {}, North {}, Up {up}",
+        metres_text(east),
+        metres_text(north)
+    )
 }
 
 /// The hover text of a row with numbers against the reference `name`.
@@ -253,7 +258,7 @@ fn numbers_hover(name: &str, outcome: &Outcome) -> String {
     [
         format!(
             "95% of the horizontal distances to {name} at the same moments: {}",
-            distance_text(summary.horizontal_95)
+            metres_text(summary.horizontal_95)
         ),
         format!("{} {moments}", grouped(outcome.moments)),
         format!("Mean: {}", three(summary.mean, outcome.up)),
@@ -390,8 +395,7 @@ impl Against {
                 let Some(of) = reference else {
                     return;
                 };
-                let both = one.heights.is_some() && of.heights.is_some();
-                let up = both && no_up(one.heights, of.heights).is_none();
+                let up = up_counts(one.heights, of.heights);
                 Target::Track(Arc::clone(&of.points), up)
             }
         };
@@ -443,8 +447,8 @@ impl Against {
                     },
                 },
                 Some(None) => Told {
-                    number: None,
-                    hover: String::new(),
+                    number: Some(FAILED_TEXT.to_owned()),
+                    hover: FAILED_HOVER.to_owned(),
                 },
                 None => Told {
                     number: Some(COMPUTING_TEXT.to_owned()),

@@ -21,7 +21,7 @@ use crate::map::projection::Camera;
 use crate::message::Decoded;
 use crate::panels::config::tests::contrast;
 use crate::panels::map::Distance;
-use crate::panels::map::{Chosen, Referred};
+use crate::panels::map::{Chosen, Lines, Referred};
 use crate::panels::receivers::AGAIN_TEXT;
 use crate::panels::rtklib2::UNWEIGHTED_TEXT;
 use crate::receivers::RECEIVERS_MAX;
@@ -596,4 +596,50 @@ fn a_moment_picked_during_the_second_computation_holds_and_takes_its_track() {
     let row = row.expect("the row");
     // A mark of this moment: it has a type, and it is not held from before.
     assert!(row.kind.is_some() && row.age_s.is_none(), "{row:?}");
+}
+
+/// The thin lines of the comparison and the texts of the left panel, once its numbers
+/// are there.
+fn thin_lines_and_list(app: &mut App) -> (usize, Vec<String>) {
+    fn walk(shape: &egui::Shape, thin: &mut usize, texts: &mut Vec<String>) {
+        match shape {
+            egui::Shape::LineSegment { stroke, .. } => *thin += usize::from(stroke.width == 1.0),
+            egui::Shape::Text(text) if text.pos.x < 250.0 => {
+                texts.push(text.galley.text().to_owned());
+            }
+            egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| walk(shape, thin, texts)),
+            _ => (),
+        }
+    }
+    for _ in 0..1_000 {
+        let (_, shapes) = shown(app, egui::vec2(SCREEN.x, 1_400.0));
+        let (mut thin, mut texts) = (0, Vec::new());
+        shapes
+            .iter()
+            .for_each(|shape| walk(shape, &mut thin, &mut texts));
+        if !texts.iter().any(|text| text == "computing") {
+            return (thin, texts);
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    panic!("the numbers do not come");
+}
+
+#[test]
+fn a_recording_with_three_tracks_has_three_rows_and_lines_to_two() {
+    let (mut app, _file) = opened("again-numbers", &mixed_dated());
+    compute(&mut app);
+    let entry = id(&app);
+    app.map.compare.on = true;
+    app.map.compare.ellipses = false;
+    app.map.compare.lines = Lines::Every;
+    app.map.compare.reference = Some(Chosen::Track(TrackOrigin::Processed(entry)));
+    look_at_the_second_track(&mut app, 200.0);
+    let (both, texts) = thin_lines_and_list(&mut app);
+    let numbers = texts.iter().filter(|text| text.ends_with(" m")).count();
+    let references = texts.iter().filter(|text| *text == "reference").count();
+    assert_eq!((numbers, references), (2, 1), "{texts:?}");
+    app.layers.hide(TrackOrigin::Unweighted(entry));
+    let (one, _) = thin_lines_and_list(&mut app);
+    assert!(one > 0 && both > one, "{one} {both}");
 }

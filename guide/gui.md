@@ -357,8 +357,10 @@ and differs from the line over the rows.
 
 When the row **Raw** says **base point**, the receiver is in base mode. It holds a fixed
 point, which was entered or found by its own survey, and computes only the time. The mark
-stands still because this position is not measured. The row then shows no distance. The view
-**rtklib2** compares its solution with this point.
+stands still because this position is not measured. The row then shows no distance. With
+**Compare** on it has the number of the comparison, and its second line says **base point,
+stored in the receiver, not measured**. The view **rtklib2** compares its solution with
+this point.
 
 **Processed** has no position at first. rtklib2 takes the orbits of the satellites from
 their signals after each start, not from the memory of the receiver. This can take about a
@@ -531,14 +533,17 @@ gives no distances.
 **Ellipses** draws the own estimate around each large mark, dashed for a reported radius.
 An estimate that is too small to see under the mark is not drawn; the number stands in the
 card. **Lines: this moment** draws a line from the reference to each other track between
-the two positions that are compared; **Lines: every N s** draws these and, thinner, one at
-every whole multiple of N seconds of GPS time, over the whole time of the reference. N is
-shown in the list: it is at least the usual time between two positions of the reference,
-and it grows when the view is farther away, so that the lines do not run together. A line
-longer than half of the smaller side of the map is not drawn, and the line of the moment
-stays. **Lines: off** draws none. On a narrow map the card has the columns **Horizontal**,
-**Up** and **Type**; move the pointer over a row for East, North and the own estimate, and
-over **Metres** for the notes. While the satellites are drawn there is no card.
+the two positions that are compared; **Lines: every N s** draws these and, thinner, lines
+for every whole multiple of N seconds of GPS time, over the whole time of the reference,
+between the two positions that a row would compare then. N is shown in the list: it is at
+least the usual time between two positions of the reference, and it grows when the view is
+farther away, so that the lines do not run together. It also grows with the length of the
+reference and with the number of tracks, as there are at most 500 moments of one track and
+5,000 lines in all. A line longer than half of the smaller side of the map is not drawn,
+and the line of the moment stays. **Lines: off** draws none. On a narrow map the card has
+the columns **Horizontal**, **Up** and **Type**; move the pointer over a row for East,
+North and the own estimate, and over **Metres** for the notes. While the satellites are
+drawn there is no card.
 
 While the comparison is on, each shown track also has a number in its row in the left
 panel, and a note under the list says what it is: 95% of the horizontal distances of the

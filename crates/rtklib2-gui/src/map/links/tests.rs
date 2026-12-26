@@ -64,7 +64,7 @@ fn a_line_longer_than_half_of_the_smaller_side_is_left_out() {
         let ends = links.lines(layer(1, &reference), &[layer(2, other)], 10.0);
         assert_eq!(ends.len(), 10);
         let white = egui::Color32::WHITE;
-        shapes(&projection, ends, white, white).len()
+        shapes(&projection, &ends, white, white).len()
     };
     assert_eq!(shapes_to(&near), 20, "near");
     assert_eq!(shapes_to(&far), 0, "far");
@@ -108,4 +108,84 @@ fn a_pair_is_one_line_and_a_new_multiple_makes_the_lines_again() {
     let longer = track(200, 1, 1.0, 5.0);
     let others = [layer(3, &longer)];
     assert_eq!(links.lines(layer(1, &grown), &others, 10.0).len(), 20);
+}
+
+// The slow track has positions at 7, 37 and 67 s, between the multiples of 10 s: each
+// line is between the two positions that a row would compare then.
+#[test]
+fn a_slow_track_has_its_lines_at_the_times_of_its_own_positions() {
+    let reference = track(100, 1, 1.0, 0.0);
+    let mut slow = Points::default();
+    let all = track(100, 1, 1.0, 5.0);
+    for point in all.points().skip(7).step_by(30).take(3) {
+        slow.push(*point);
+    }
+    slow.set_step(Some(30.0));
+    let ends = Links::default().lines(layer(1, &reference), &[layer(2, &slow)], 10.0);
+    let wanted: Vec<Ends> = [7, 37, 67]
+        .iter()
+        .zip(0..)
+        .map(|(&second, i)| {
+            let from = reference.get(second).expect("a point").ground();
+            [from, slow.get(i).expect("a point").ground()]
+        })
+        .collect();
+    assert_eq!(ends, wanted);
+}
+
+// A track at its limit loses old points while its newest multiple stays.
+#[test]
+fn old_points_that_leave_take_their_lines() {
+    let full = track(100, 1, 1.0, 0.0);
+    let mut cut = Points::default();
+    for point in full.points().skip(50) {
+        cut.push(*point);
+    }
+    let other = track(100, 1, 1.0, 5.0);
+    let others = [layer(2, &other)];
+    let mut links = Links::default();
+    assert_eq!(links.lines(layer(1, &full), &others, 10.0).len(), 10);
+    assert_eq!(links.lines(layer(1, &cut), &others, 10.0).len(), 5);
+}
+
+#[test]
+fn only_a_track_that_changed_is_made_again() {
+    let reference = track(100, 1, 1.0, 0.0);
+    let [still, short, long] = [50, 60, 80].map(|seconds| track(seconds, 1, 1.0, 5.0));
+    let mut links = Links::default();
+    let mut lines = |second: &Points| {
+        let others = [layer(2, &still), layer(3, second)];
+        let count = links.lines(layer(1, &reference), &others, 10.0).len();
+        (count, links.made)
+    };
+    assert_eq!(lines(&short), (11, 2));
+    assert_eq!(lines(&short), (11, 2));
+    assert_eq!(lines(&long), (13, 3));
+}
+
+// At rest no N moves the reference, and 1 s would give few enough moments.
+#[test]
+fn n_is_not_below_the_usual_step_of_the_reference() {
+    let points = track(420, 30, 0.0, 0.0);
+    let got = Links::default().every_s(layer(1, &points), 1, 0.001);
+    assert_eq!(got, Some(30.0));
+}
+
+// The track starts 7 s after a multiple of 10 s of GPS time.
+#[test]
+fn moments_are_whole_multiples_of_n_of_gps_time() {
+    let full = track(100, 1, 1.0, 0.0);
+    let mut late = Points::default();
+    for point in full.points().skip(7).take(30) {
+        late.push(*point);
+    }
+    late.set_step(Some(1.0));
+    let other = track(100, 1, 1.0, 5.0);
+    let ends = Links::default().lines(layer(1, &late), &[layer(2, &other)], 10.0);
+    let wanted: Vec<[f64; 3]> = [10, 20, 30]
+        .iter()
+        .map(|&second| full.get(second).expect("a point").ground())
+        .collect();
+    let got: Vec<[f64; 3]> = ends.iter().map(|ends| ends[0]).collect();
+    assert_eq!(got, wanted);
 }
