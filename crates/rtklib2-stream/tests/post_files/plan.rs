@@ -451,6 +451,35 @@ fn a_session_without_data_is_left_out_and_named() {
     let error = single(&gap).expect_err("no data");
     assert!(matches!(error, PostError::NoRoverData), "{error}");
     assert_eq!(folder(&temp).len(), 1);
+    // A span that leaves its only session no time has no run.
+    gap.span = span(
+        Some(time(0.0, 9.0, 59.99)),
+        Some(time(0.0, 9.0, 59.999)),
+        0.0,
+    );
+    let error = single(&gap).expect_err("no run");
+    assert!(matches!(error, PostError::NoRoverData), "{error}");
+}
+
+#[test]
+fn a_session_does_not_write_over_an_input_of_a_session_that_fails() {
+    let temp = Temp::new("plan-failing-input");
+    at_root();
+    // The navigation file of the second session is not there, and its rover file has the
+    // name of the output of the first one.
+    std::fs::copy(NAV, temp.name("n_a.nav")).expect("copy");
+    for name in ["r_a.obs", "r_b.obs"] {
+        std::fs::copy(ROVER, temp.name(name)).expect("copy");
+    }
+    let mut sessions = two_sessions(&temp.name("r_b.obs"));
+    sessions.files.rover = vec![temp.name("r_%H.obs")];
+    sessions.files.navigation = vec![temp.name("n_%H.nav")];
+    sessions.span = span(Some(time(0.0, 0.0, 0.0)), Some(time(1.0, 59.0, 0.0)), 900.0);
+    sessions.session = Some(3600.0);
+    let before = std::fs::read(temp.name("r_b.obs")).expect("rover");
+    let error = call(&sessions, "post_base_llh.conf").expect_err("input");
+    assert!(matches!(error, PostError::Output { .. }), "{error}");
+    assert_eq!(std::fs::read(temp.name("r_b.obs")).expect("rover"), before);
 }
 
 fn made_time(second: f64) -> Time {

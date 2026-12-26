@@ -572,6 +572,10 @@ pub fn run_all(
     prepare: &mut Prepare<'_>,
     observer: &mut Observer<'_>,
 ) -> Result<Vec<PostReport>, PostError> {
+    // A span in the last moments of a session has no run.
+    if runs.is_empty() {
+        return Err(PostError::NoRoverData);
+    }
     let groups = by_output(runs, output.status.is_some())?;
     let several = runs.windows(2).any(|pair| pair[0].span != pair[1].span);
     let listed: Vec<Vec<Result<Sources, PostError>>> = groups
@@ -581,17 +585,16 @@ pub fn run_all(
             group.iter().map(list).collect()
         })
         .collect();
-    // Every input of the call, and then every output: no later run writes over them.
+    // Every input of the call, also of runs that will fail, and then every output: no run
+    // writes over them.
     let mut kept: Vec<String> = Vec::new();
-    for found in listed.iter().flatten().flatten() {
-        let files = &found.files;
-        let lists = [
-            &files.rover,
-            &files.base,
-            &files.navigation,
-            &files.protected,
-        ];
-        kept.extend(lists.into_iter().flatten().cloned());
+    for run in runs {
+        let files = &run.files;
+        let lists = [&files.rover, &files.base, &files.navigation];
+        for name in lists.into_iter().flatten() {
+            kept.extend(one_argument(name).unwrap_or_default());
+        }
+        kept.extend(files.protected.iter().cloned());
     }
     kept.sort();
     kept.dedup();
