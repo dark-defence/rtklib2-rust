@@ -534,6 +534,76 @@ fn shoot(
     })
 }
 
+/// Decimals from which a number is a latitude or a longitude: no other text of a view
+/// has so many.
+const DEGREE_DECIMALS_MIN: usize = 5;
+
+/// Decimals from which a number near a height of a place is taken as that height.
+const HEIGHT_DECIMALS_MIN: usize = 3;
+
+/// The heights in m of the places: of these pictures (ellipsoid, sea level and
+/// that of the library) and of the recording of [`mixed_dated`].
+const HEIGHTS_M: [(f64, f64); 2] = [(HEIGHT_M - 10.0, HEIGHT_M + 5.0), (999.0, 1001.0)];
+
+/// The sign that stands for each digit of a number of a place.
+const HIDDEN_DIGIT: char = '*';
+
+/// Whether `number` is a latitude, a longitude or a height of a place.
+fn of_a_place(number: &str) -> bool {
+    let decimals = number.split_once('.').map_or(0, |(_, after)| after.len());
+    number.parse::<f64>().is_ok_and(|value| {
+        let height = |&(low, high): &(f64, f64)| (low..high).contains(&value);
+        decimals >= DEGREE_DECIMALS_MIN
+            || (decimals >= HEIGHT_DECIMALS_MIN && HEIGHTS_M.iter().any(height))
+    })
+}
+
+/// Whether `number` is a coordinate or the height of the place as a file writes it.
+fn of_a_place_written(number: &str) -> bool {
+    let decimals = number.split_once('.').map_or(0, |(_, after)| after.len());
+    let height = [format!("{HEIGHT_M:.3}"), format!("{HEIGHT_M:.4}")];
+    decimals >= DEGREE_DECIMALS_MIN && number.parse::<f64>().is_ok()
+        || height.iter().any(|height| height == number)
+}
+
+/// `text` with each digit of a number that `is_secret` as [`HIDDEN_DIGIT`]; the seconds of a
+/// clock time are no such number. The length in bytes does not change.
+fn hidden(text: &str, is_secret: fn(&str) -> bool) -> String {
+    let in_number = |c: char| c.is_ascii_digit() || c == '.' || c == '-';
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find(in_number) {
+        let (before, from) = rest.split_at(start);
+        out.push_str(before);
+        let end = from.find(|c| !in_number(c)).unwrap_or(from.len());
+        let (number, after) = from.split_at(end);
+        if !out.ends_with(':') && is_secret(number.trim_end_matches('.')) {
+            let mask = |c: char| if c.is_ascii_digit() { HIDDEN_DIGIT } else { c };
+            out.extend(number.chars().map(mask));
+        } else {
+            out.push_str(number);
+        }
+        rest = after;
+    }
+    out + rest
+}
+
+/// Draws the numbers of a place in `shape` as [`hidden`].
+fn hide(ctx: &egui::Context, shape: &mut egui::Shape) {
+    match shape {
+        egui::Shape::Text(text) => {
+            let masked = hidden(text.galley.text(), of_a_place);
+            if masked != text.galley.text() {
+                let mut job = (*text.galley.job).clone();
+                job.text = masked;
+                text.galley = ctx.fonts_mut(|fonts| fonts.layout_job(job));
+            }
+        }
+        egui::Shape::Vec(shapes) => shapes.iter_mut().for_each(|shape| hide(ctx, shape)),
+        _ => (),
+    }
+}
+
 /// [`shoot`] with `frames` frames. Before each frame `before` may change `app` and gives
 /// the events of the frame.
 fn shoot_frames(
@@ -543,7 +613,26 @@ fn shoot_frames(
     screen_size: egui::Vec2,
     scale: f32,
     frames: u32,
+    before: impl FnMut(&mut App, u32) -> Vec<egui::Event>,
+) -> Shot {
+    let shown = |_: &egui::Context, _: &mut egui::Shape| {};
+    shoot_edited(state, app, theme, screen_size, scale, frames, before, shown)
+}
+
+/// [`shoot_frames`] that gives each shape of a frame to `edit` before it is painted.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the parts of a shot are all of one call"
+)]
+fn shoot_edited(
+    state: &RenderState,
+    app: &mut App,
+    theme: egui::Theme,
+    screen_size: egui::Vec2,
+    scale: f32,
+    frames: u32,
     mut before: impl FnMut(&mut App, u32) -> Vec<egui::Event>,
+    edit: impl Fn(&egui::Context, &mut egui::Shape),
 ) -> Shot {
     let ctx = app.ctx.clone();
     ctx.set_theme(theme);
@@ -575,7 +664,7 @@ fn shoot_frames(
             .entry(egui::ViewportId::ROOT)
             .or_default()
             .native_pixels_per_point = Some(scale);
-        let output = ctx.run_ui(input, |ui| {
+        let mut output = ctx.run_ui(input, |ui| {
             app.draw(ui);
             let panel = |name: &str| PanelState::load(ui, ui.scope_id().with(name));
             if let (Some(left), Some(bottom)) = (panel("connection"), panel("status_bar")) {
@@ -593,7 +682,8 @@ fn shoot_frames(
         let mut delta = output.textures_delta;
         delta.clear();
         text.clear();
-        for clipped in &output.shapes {
+        for clipped in &mut output.shapes {
+            edit(&ctx, &mut clipped.shape);
             collect_text(&clipped.shape, &mut text);
         }
         jobs = ctx.tessellate(output.shapes, output.pixels_per_point);
@@ -689,16 +779,74 @@ fn write(folder: &Path, name: &str, image: &egui::IconData) {
     std::fs::write(folder.join(name), bytes).expect("write the picture");
 }
 
-/// The pictures: file, view and whether the picture is the whole window.
-const PICTURES: [(&str, View, bool); 7] = [
-    ("gui-fix-and-sky.png", View::Receiver, true),
-    ("gui-dashboard.png", View::Dashboard, false),
-    ("gui-signals.png", View::Signals, false),
-    ("gui-messages.png", View::Messages, false),
-    ("gui-device.png", View::Device, false),
-    ("gui-configuration.png", View::Configuration, false),
-    ("gui-rtklib2.png", View::Rtklib2, false),
+/// The pictures of one view of the receiver: the head picture, a whole window, and
+/// the parts of the central panel.
+const VIEW_PICTURES: [(&str, View); 7] = [
+    ("gui-fix-and-sky.png", View::Receiver),
+    ("gui-dashboard.png", View::Dashboard),
+    ("gui-signals.png", View::Signals),
+    ("gui-messages.png", View::Messages),
+    ("gui-device.png", View::Device),
+    ("gui-configuration.png", View::Configuration),
+    ("gui-rtklib2.png", View::Rtklib2),
 ];
+
+/// Writes a picture of the guide after a look at its texts: no view waits for data, and
+/// no text shows a place, a folder or a port of this computer.
+fn publish(folder: &Path, name: &str, shot: &Shot, image: &egui::IconData) {
+    let temporary = std::env::temp_dir();
+    let temporary = temporary.to_string_lossy();
+    for part in [
+        " yet",
+        "/Users/",
+        "/dev/cu.",
+        temporary.trim_end_matches('/'),
+    ] {
+        assert!(!shot.text.contains(part), "{name}: {part}: {}", shot.text);
+    }
+    let masked = hidden(&shot.text, of_a_place_written);
+    assert_eq!(masked, shot.text, "{name}: a number of a place");
+    write(folder, name, image);
+}
+
+/// Draws the views of one receiver.
+fn view_pictures(state: &RenderState, folder: &Path) {
+    for (name, view) in VIEW_PICTURES {
+        let whole = view == View::Receiver;
+        let (screen, scale) = if whole {
+            (BIG_SCREEN, BIG_SCALE)
+        } else {
+            (TOUR_SCREEN, 1.0)
+        };
+        let mut app = window_for(view);
+        let theme = egui::Theme::Dark;
+        let none = |_: &mut App, _: u32| Vec::new();
+        let shot = shoot_edited(state, &mut app, theme, screen, scale, FRAMES, none, hide);
+        assert!(shot.text.contains(PORT) || !whole, "{name}");
+        // Only these two views have the numbers of a place; they are hidden.
+        let places = matches!(view, View::Receiver | View::Rtklib2);
+        assert_eq!(shot.text.contains(HIDDEN_DIGIT), places, "{name}");
+        assert!(
+            !app.entry().has_session(),
+            "{name}: drawing opened a session"
+        );
+        let image = if whole {
+            shot.image.clone()
+        } else {
+            let part = egui::Rect::from_min_size(shot.central.min + TOUR_ORIGIN, TOUR_SIZE);
+            assert!(
+                shot.central.contains_rect(part),
+                "{name}: {:?}",
+                shot.central
+            );
+            // The right margin equals the left one only at this width.
+            let width = TOUR_ORIGIN.x + TOUR_SIZE.x;
+            assert_eq!(shot.central.width().round(), width, "{name}");
+            crop(&shot.image, part)
+        };
+        publish(folder, name, &shot, &image);
+    }
+}
 
 #[test]
 #[ignore = "draws pictures for the guide"]
@@ -712,37 +860,7 @@ fn picture_views_of_the_window() {
     );
     std::fs::create_dir_all(&folder).expect("make the folder");
     let state = renderer();
-    for (name, view, whole) in PICTURES {
-        let (screen, scale) = if whole {
-            (BIG_SCREEN, BIG_SCALE)
-        } else {
-            (TOUR_SCREEN, 1.0)
-        };
-        let mut app = window_for(view);
-        let shot = shoot(&state, &mut app, egui::Theme::Dark, screen, scale);
-        // No view waits for data, and the status bar shows no port or file of this computer.
-        assert!(!shot.text.contains(" yet"), "{name}: {}", shot.text);
-        assert!(shot.text.contains(PORT), "{name}");
-        assert!(
-            !app.entry().has_session(),
-            "{name}: drawing opened a session"
-        );
-        let image = if whole {
-            shot.image
-        } else {
-            let part = egui::Rect::from_min_size(shot.central.min + TOUR_ORIGIN, TOUR_SIZE);
-            assert!(
-                shot.central.contains_rect(part),
-                "{name}: {:?}",
-                shot.central
-            );
-            // The right margin equals the left one only at this width.
-            let width = TOUR_ORIGIN.x + TOUR_SIZE.x;
-            assert_eq!(shot.central.width().round(), width, "{name}");
-            crop(&shot.image, part)
-        };
-        write(&folder, name, &image);
-    }
+    view_pictures(&state, &folder);
 }
 
 /// The states of the view Map that [`picture_map_views`] draws: a name, the target in
@@ -1817,8 +1935,8 @@ fn open_drive(app: &mut App) {
     let folder = own_folder("drive");
     std::fs::create_dir_all(&folder).expect("make the folder");
     let files = [
-        ("survey_rtk.pos", 0.0, 0.0, 1, 0.01),
-        ("second_receiver.pos", 14.0, 0.0, 5, 2.5),
+        ("rover.pos", 0.0, 0.0, 1, 0.01),
+        ("second.pos", 14.0, 0.0, 5, 2.5),
         ("another_day.pos", -20.0, 90_000.0, 5, 2.5),
     ];
     let paths = files.map(|(name, beside, later, q, deviation)| {
