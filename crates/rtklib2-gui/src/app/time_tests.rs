@@ -87,6 +87,21 @@ pub(super) fn frame_sized(
     size: egui::Vec2,
     events: Vec<egui::Event>,
 ) -> (String, Vec<egui::Shape>) {
+    let shapes = frame_clipped(app, size, events);
+    let shapes: Vec<egui::Shape> = shapes.into_iter().map(|c| c.shape).collect();
+    let mut text = String::new();
+    for shape in &shapes {
+        collect_text(shape, &mut text);
+    }
+    (text, shapes)
+}
+
+/// [`frame_sized`] with the clip rect of each shape.
+pub(super) fn frame_clipped(
+    app: &mut App,
+    size: egui::Vec2,
+    events: Vec<egui::Event>,
+) -> Vec<egui::epaint::ClippedShape> {
     app.bar.slider = None;
     let ctx = app.ctx.clone();
     let input = egui::RawInput {
@@ -96,12 +111,7 @@ pub(super) fn frame_sized(
     };
     let mut output = ctx.run_ui(input, |ui| app.draw(ui));
     output.textures_delta.clear();
-    let mut text = String::new();
-    let shapes: Vec<egui::Shape> = output.shapes.iter().map(|c| c.shape.clone()).collect();
-    for shape in &shapes {
-        collect_text(shape, &mut text);
-    }
-    (text, shapes)
+    output.shapes
 }
 
 /// Some frames of `size`; the last one is given.
