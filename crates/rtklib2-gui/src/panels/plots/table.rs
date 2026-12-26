@@ -114,8 +114,9 @@ pub(super) fn show_difference(ui: &mut egui::Ui, numbers: &Numbers) {
 }
 
 /// The lines of the name in the head of a column, each as wide as `fits` allows. A name
-/// breaks at blanks only. The word of [`TRACK_TAILS`] at its end stays whole on the lines
-/// below what is before it; that part, or a word that is too wide, is cut in its middle.
+/// breaks at blanks only. The word of [`TRACK_TAILS`] at its end stays whole on the
+/// lines below what is before it; that part, or a word that is too wide, is cut in its
+/// middle.
 fn head_lines(name: &str, fits: impl Fn(&str) -> bool) -> Vec<String> {
     if fits(name) {
         return vec![name.to_owned()];
