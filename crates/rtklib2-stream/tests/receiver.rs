@@ -1,26 +1,49 @@
 //! Checks on a real u-blox receiver.
 //!
-//! The tests `receiver_mon_ver_poll` and `receiver_record_raw_log` run only by
-//! hand, with the receiver on the port that `RTKLIB2_RECEIVER_PORT` names. They
-//! are ignored by default; run them with `--ignored`. The other tests need no
-//! receiver.
+//! The tests `receiver_mon_ver_poll`, `receiver_record_raw_log` and
+//! `receiver_record_rtk_logs` run only by hand, with the receiver on the port that
+//! `RTKLIB2_RECEIVER_PORT` names. They are ignored by default. Run them one at a
+//! time by name, with `--ignored --exact <name>`: they share the port. The other
+//! tests need no receiver.
+//!
+//! The recorders read `RTKLIB2_RECORD_NAME` (the name of the log files),
+//! `RTKLIB2_RECORD_SECONDS` (not set: 1200) and `RTKLIB2_LOCAL_TESTDATA` (the local
+//! data folder). `receiver_record_rtk_logs` writes the logs of the receiver and of
+//! one NTRIP base station over the same span, to `ubx/` and `rtcm/`. It also reads
+//! `RTKLIB2_NTRIP_HOST`, `RTKLIB2_NTRIP_PORT` (not set: 2101),
+//! `RTKLIB2_NTRIP_MOUNTPOINT`, `RTKLIB2_NTRIP_USER` and `RTKLIB2_NTRIP_PASSWORD`
+//! (both must be set; empty text means no login). It connects once and sends no
+//! position to the caster.
 
 // RTKLIB-EX has no counterpart of these checks: they test the recording code of this
 // file and the u-blox interface description, which is the source of their expected
 // values.
 
 use std::collections::BTreeMap;
+use std::fs::File;
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::time::{Duration, Instant};
 
+use rtklib2_core::rtk::RtkOptions;
+use rtklib2_core::time::Time;
+use rtklib2_formats::raw::{RawDecoder, RawEvent};
+use rtklib2_formats::rtcm3::{Rtcm3Decoder, Rtcm3Frame, Rtcm3Reader};
 use rtklib2_formats::ubx::cfg::{AckOutcome, DEFAULT_ACK_TIMEOUT};
+use rtklib2_formats::ubx::decoder::UbxDecoder;
 use rtklib2_formats::ubx::{Frame, FrameReader};
+use rtklib2_stream::ntrip::{NtripClient, NtripSettings, Refusal};
 use rtklib2_stream::serial::{SerialPort, SerialSettings};
 
 // The helpers of the local test data folder (receiver logs stay local).
 #[path = "../../rtklib2-formats/tests/common/mod.rs"]
 mod common;
+// The time limit of the tests.
+#[allow(dead_code, reason = "this test file uses a part of the helpers")]
+mod loopback;
 
 /// Name of the environment variable with the path of the receiver port.
 const PORT_VARIABLE: &str = "RTKLIB2_RECEIVER_PORT";
@@ -124,6 +147,40 @@ const LOG_EXTENSION: &str = "ubx";
 /// Share of the seconds that must have an RXM-RAWX frame, in percent. A start value,
 /// `untested`. The rate of CFG-RATE-MEAS is not changed, and its default is 1 Hz.
 const MIN_RAWX_PERCENT: u64 = 95;
+
+/// Name of the variable with the host name of the NTRIP caster of the base.
+const HOST_VARIABLE: &str = "RTKLIB2_NTRIP_HOST";
+
+/// Name of the variable with the port of the caster; not set: the default of
+/// [`NtripSettings::new`].
+const CASTER_PORT_VARIABLE: &str = "RTKLIB2_NTRIP_PORT";
+
+/// Name of the variable with the mountpoint of the base station.
+const MOUNTPOINT_VARIABLE: &str = "RTKLIB2_NTRIP_MOUNTPOINT";
+
+/// Name of the variable with the user name at the caster.
+const USER_VARIABLE: &str = "RTKLIB2_NTRIP_USER";
+
+/// Name of the variable with the password at the caster.
+const PASSWORD_VARIABLE: &str = "RTKLIB2_NTRIP_PASSWORD";
+
+/// Longest time of the connect and of the answer of the caster. A start value,
+/// `untested`.
+const CONNECT_LIMIT: Duration = Duration::from_secs(20);
+
+/// Longest wait for the first observation of the base: name lookup, connect and first
+/// message together. A start value, `untested`.
+const START_LIMIT: Duration = Duration::from_secs(60);
+
+/// How long the base still records after the rover, for the delay of the stream. A
+/// start value, `untested`.
+const BASE_TAIL: Duration = Duration::from_secs(5);
+
+/// Sub-folder of the local test data folder for the base log.
+const BASE_FOLDER: &str = "rtcm";
+
+/// Extension of the base log.
+const BASE_EXTENSION: &str = "rtcm3";
 
 /// Size of one read from the port, and of one piece that is given to a frame reader
 /// (a start value: a USB packet of the receiver is much smaller).
@@ -628,7 +685,7 @@ mod recorder {
     }
 }
 
-use recorder::{PortLink, RecordConfig, check_restore_acked, record};
+use recorder::{PortLink, RecordConfig, RecordReport, check_restore_acked, record};
 
 /// What the frame reader finds in a log.
 #[derive(Debug, Default)]
@@ -738,36 +795,125 @@ const RXM_RAWX: (u8, u8) = (0x02, 0x15);
 /// Class and id of UBX-RXM-SFRBX (UBX-22008968 R01, section 3.17.5).
 const RXM_SFRBX: (u8, u8) = (0x02, 0x13);
 
+/// A variable of the environment; `None` also when its value is no valid text.
+fn variable(name: &str) -> Option<String> {
+    std::env::var(name).ok()
+}
+
+/// The value of a variable that must be set. The error names the variable only.
+fn required(
+    get: &impl Fn(&str) -> Option<String>,
+    name: &str,
+    what: &str,
+) -> Result<String, String> {
+    get(name).ok_or_else(|| format!("set the variable {name} to {what}"))
+}
+
+/// The name of the log files and the length of the recording in seconds.
+fn record_request(get: &impl Fn(&str) -> Option<String>) -> Result<(String, u64), String> {
+    let name = required(get, RECORD_NAME_VARIABLE, "the log name")?;
+    if !valid_record_name(&name) {
+        return Err(format!(
+            "{RECORD_NAME_VARIABLE} may hold letters, digits, _ and - only"
+        ));
+    }
+    let seconds = match get(RECORD_SECONDS_VARIABLE) {
+        Some(text) => text
+            .parse::<u64>()
+            .map_err(|_| format!("{RECORD_SECONDS_VARIABLE} is not a whole number"))?,
+        None => DEFAULT_RECORD_SECONDS,
+    };
+    if seconds == 0 {
+        return Err(format!("{RECORD_SECONDS_VARIABLE} must be above 0"));
+    }
+    Ok((name, seconds))
+}
+
+/// The path `<folder>/<name>.<extension>`. Makes the folder and refuses a path that
+/// Git would track.
+fn log_path(folder: &Path, name: &str, extension: &str) -> Result<PathBuf, String> {
+    std::fs::create_dir_all(folder).map_err(|error| format!("create the log folder: {error}"))?;
+    let file_path = folder.join(format!("{name}.{extension}"));
+    check_log_path_ignored(folder, &file_path)?;
+    Ok(file_path)
+}
+
+/// Creates a log file. `create_new` refuses to overwrite a log that exists.
+fn create_log(path: &Path) -> Result<File, String> {
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .map_err(|error| format!("create {}: {error}", path.display()))
+}
+
+/// The summary line of the rover log. `bytes` is the size of the file.
+fn rover_line(counts: &LogCounts, bytes: usize, seconds: u64, report: &RecordReport) -> String {
+    let per_message: Vec<String> = counts
+        .frames
+        .iter()
+        .map(|((class, id), count)| format!("{class:#04x} {id:#04x}: {count}"))
+        .collect();
+    format!(
+        "rover bytes={bytes} span_s={seconds} frames=[{}] bad_checksums={} skipped_bytes={} \
+         kept=[{},{}] valget_ack={:?} enable_ack={:?} restore_ack={:?}",
+        per_message.join(", "),
+        counts.bad_checksums,
+        counts.skipped_bytes,
+        report.kept[0],
+        report.kept[1],
+        report.valget_ack,
+        report.enable_ack,
+        report.restore_ack,
+    )
+}
+
+/// The problems of the rover log. A restore with no ACK comes first: the outputs of
+/// the receiver may still be on.
+fn check_rover_log(
+    counts: &LogCounts,
+    bytes: usize,
+    seconds: u64,
+    report: &RecordReport,
+) -> Vec<String> {
+    let count_of = |id: (u8, u8)| counts.frames.get(&id).copied().unwrap_or(0);
+    let mut problems = Vec::new();
+    problems.extend(check_restore_acked(report.restore_ack).err());
+    if report.bytes != bytes as u64 {
+        problems.push(format!(
+            "{} bytes written, {bytes} in the file",
+            report.bytes
+        ));
+    }
+    if report.enable_ack != AckOutcome::Acked {
+        problems.push(format!("enable_ack={:?}", report.enable_ack));
+    }
+    if count_of(RXM_RAWX) * 100 < seconds * MIN_RAWX_PERCENT {
+        problems.push(format!(
+            "RXM-RAWX count {} is below {MIN_RAWX_PERCENT} % of {seconds} s",
+            count_of(RXM_RAWX)
+        ));
+    }
+    if count_of(RXM_SFRBX) == 0 {
+        problems.push("no RXM-SFRBX frame".into());
+    }
+    if counts.bad_checksums != 0 {
+        problems.push(format!("bad_checksums={}", counts.bad_checksums));
+    }
+    problems
+}
+
 #[test]
 #[ignore = "needs a receiver on a serial port"]
 fn receiver_record_raw_log() {
-    let path = std::env::var(PORT_VARIABLE)
-        .unwrap_or_else(|_| panic!("set the variable {PORT_VARIABLE} to the receiver port"));
-    let name = std::env::var(RECORD_NAME_VARIABLE)
-        .unwrap_or_else(|_| panic!("set the variable {RECORD_NAME_VARIABLE} to the log name"));
-    assert!(
-        valid_record_name(&name),
-        "{RECORD_NAME_VARIABLE} may hold letters, digits, _ and - only"
-    );
-    let seconds = match std::env::var(RECORD_SECONDS_VARIABLE) {
-        Ok(text) => text
-            .parse::<u64>()
-            .unwrap_or_else(|_| panic!("{RECORD_SECONDS_VARIABLE} is not a whole number")),
-        Err(_) => DEFAULT_RECORD_SECONDS,
-    };
-    assert!(seconds > 0, "{RECORD_SECONDS_VARIABLE} must be above 0");
-
+    let path = required(&variable, PORT_VARIABLE, "the receiver port")
+        .unwrap_or_else(|error| panic!("{error}"));
+    let (name, seconds) = record_request(&variable).unwrap_or_else(|error| panic!("{error}"));
     let folder = common::local_testdata_dir().join(LOG_FOLDER);
-    std::fs::create_dir_all(&folder).expect("create the log folder");
-    let file_path = folder.join(format!("{name}.{LOG_EXTENSION}"));
     // Refuse a path that Git would track, before any file or port is opened.
-    check_log_path_ignored(&folder, &file_path).unwrap_or_else(|error| panic!("{error}"));
-    // `create_new` refuses to overwrite a log that exists.
-    let file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&file_path)
-        .unwrap_or_else(|error| panic!("create {}: {error}", file_path.display()));
+    let file_path =
+        log_path(&folder, &name, LOG_EXTENSION).unwrap_or_else(|error| panic!("{error}"));
+    let file = create_log(&file_path).unwrap_or_else(|error| panic!("{error}"));
     let mut out = std::io::BufWriter::new(file);
 
     let port = SerialPort::open(&path, &SerialSettings::default()).expect("open the port");
@@ -784,35 +930,379 @@ fn receiver_record_raw_log() {
 
     let data = std::fs::read(&file_path).expect("read the log file back");
     let counts = count_frames(&data);
-    let count_of = |id: (u8, u8)| counts.frames.get(&id).copied().unwrap_or(0);
-    let per_message: Vec<String> = counts
-        .frames
+    println!("{}", rover_line(&counts, data.len(), seconds, &report));
+    let problems = check_rover_log(&counts, data.len(), seconds, &report);
+    assert!(problems.is_empty(), "{}", problems.join("; "));
+}
+
+// ---------------------------------------------------------------------------------
+// The base recorder: the RTCM 3 stream of one NTRIP station, over the span of the rover
+// log. It connects once and never again: a caster may block an address for hours after
+// repeated connections that fail.
+// ---------------------------------------------------------------------------------
+
+/// An MSM4 to MSM7 message holds the code and phase observations that RTK needs
+/// (RTCM 10403.3: 1071 to 1137, the last digit gives the MSM type).
+fn is_base_observation(number: u16) -> bool {
+    (1071..=1137).contains(&number) && (4..=7).contains(&(number % 10))
+}
+
+/// What the base gave.
+struct BaseLog {
+    /// Every byte from the first good frame on; empty when none came.
+    data: Vec<u8>,
+    /// Why the base ended before it was stopped.
+    end: Option<String>,
+}
+
+/// Reads the base until `stop` gets a message or loses its sender, or until `read`
+/// fails; no data never ends it. One read follows the stop, for the bytes on the way.
+/// `live` gets one message at the first observation. No file work is done here.
+fn read_base(
+    mut read: impl FnMut(&mut [u8]) -> Result<usize, String>,
+    live: &Sender<()>,
+    stop: &Receiver<()>,
+) -> BaseLog {
+    let mut data = Vec::new();
+    let mut reader = Rtcm3Reader::new();
+    let (mut started, mut observed) = (false, false);
+    let mut buffer = [0u8; CHUNK_SIZE];
+    let end = loop {
+        let stopped = !matches!(stop.try_recv(), Err(TryRecvError::Empty));
+        let count = match read(&mut buffer) {
+            Ok(count) => count,
+            Err(error) => break Some(error),
+        };
+        data.extend_from_slice(&buffer[..count]);
+        if !observed {
+            reader.push(&buffer[..count]);
+            while let Some(frame) = reader.next_frame() {
+                // A stream joined inside a frame would count as a bad CRC: the log
+                // starts at the first good frame, after the bytes skipped so far.
+                if !started {
+                    data.drain(..reader.stats().skipped_bytes as usize);
+                    started = true;
+                }
+                if !observed && is_base_observation(frame.number()) {
+                    observed = true;
+                    // Nobody waits any more when the start limit is over.
+                    let _ = live.send(());
+                }
+            }
+        }
+        if stopped {
+            break None;
+        }
+    };
+    if !started {
+        data.clear();
+    }
+    BaseLog { data, end }
+}
+
+/// The settings of the base from the variables. An error names the variable and never
+/// holds a value: host, mountpoint, user and password are private.
+fn base_settings(get: &impl Fn(&str) -> Option<String>) -> Result<NtripSettings, String> {
+    // An empty mountpoint would ask for the source table, which `read` hands out too.
+    let not_empty = |name, what| {
+        let value = required(get, name, what)?;
+        if value.is_empty() {
+            return Err(format!("{name} is empty"));
+        }
+        Ok(value)
+    };
+    let host = not_empty(HOST_VARIABLE, "the caster host")?;
+    let mountpoint = not_empty(MOUNTPOINT_VARIABLE, "the mountpoint")?;
+    let mut settings = NtripSettings::new(host, mountpoint);
+    if let Some(text) = get(CASTER_PORT_VARIABLE) {
+        settings.port = text
+            .parse()
+            .ok()
+            .filter(|&port| port > 0)
+            .ok_or_else(|| format!("{CASTER_PORT_VARIABLE} is not a port number"))?;
+    }
+    // Both must be set, so that a forgotten one stops here and not at the caster; an
+    // empty text means no login.
+    settings.user = required(get, USER_VARIABLE, "the user name, or to nothing")?;
+    settings.password = required(get, PASSWORD_VARIABLE, "the password, or to nothing")?;
+    Ok(settings)
+}
+
+/// One connection to the caster, with no retry.
+fn connect_base(settings: &NtripSettings) -> Result<NtripClient, rtklib2_stream::Error> {
+    NtripClient::connect(settings, CONNECT_LIMIT)
+}
+
+/// The text of a connect error. A caster chooses the text of some refusals and may send
+/// back the mountpoint, host or user in it: a fixed text stands for it. Of an HTTP
+/// status line only a status code of three digits stays.
+fn connect_error_text(error: &rtklib2_stream::Error) -> String {
+    use rtklib2_stream::Error::NtripRefused;
+    match error {
+        NtripRefused(Refusal::Http(line)) => {
+            let code = line.split_ascii_whitespace().nth(1);
+            match code.filter(|c| c.len() == 3 && c.bytes().all(|b| b.is_ascii_digit())) {
+                Some(code) => format!("NTRIP caster refused with HTTP status {code}"),
+                None => "NTRIP caster refused with an HTTP status line".into(),
+            }
+        }
+        NtripRefused(Refusal::Error(_)) => "NTRIP caster refused with an ERROR line".into(),
+        // The other errors hold fixed texts and texts of the system.
+        error => error.to_string(),
+    }
+}
+
+/// Connects once and reads the base. No error text comes from `Debug`, which would show
+/// private values of the settings or of the client.
+fn record_base(
+    connect: impl FnOnce() -> Result<NtripClient, rtklib2_stream::Error>,
+    live: &Sender<()>,
+    stop: &Receiver<()>,
+) -> BaseLog {
+    match connect() {
+        Ok(mut client) => read_base(
+            |buffer| {
+                client
+                    .read(buffer)
+                    .map_err(|error| format!("read of the base: {error}"))
+            },
+            live,
+            stop,
+        ),
+        Err(error) => BaseLog {
+            data: Vec::new(),
+            end: Some(format!(
+                "connect to the caster: {}",
+                connect_error_text(&error)
+            )),
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------------
+// The checks of the base log, alone and against the epochs of the rover log.
+// ---------------------------------------------------------------------------------
+
+/// The times of the observation epochs of a log.
+fn epoch_times(decoder: &mut dyn RawDecoder, data: &[u8]) -> Vec<Time> {
+    let mut events = Vec::new();
+    for chunk in data.chunks(CHUNK_SIZE) {
+        decoder.push_bytes(chunk, &mut events);
+    }
+    let time = |event| match event {
+        RawEvent::Epoch(epoch) => Some(epoch.time),
+        _ => None,
+    };
+    events.into_iter().filter_map(time).collect()
+}
+
+/// The largest age (s) of the base data over the rover epochs: from each rover epoch
+/// back to the last base epoch at or before it.
+fn oldest_base_age(rover: &[Time], base: &[Time]) -> Result<f64, String> {
+    if rover.is_empty() {
+        return Err("no rover epoch to compare with".into());
+    }
+    let mut oldest = 0.0_f64;
+    for &epoch in rover {
+        let age = base
+            .iter()
+            .map(|&base_epoch| epoch - base_epoch)
+            .filter(|&age| age >= 0.0)
+            .reduce(f64::min)
+            .ok_or("a rover epoch has no base epoch at or before it")?;
+        oldest = oldest.max(age);
+    }
+    Ok(oldest)
+}
+
+/// RTK gives no solution with base data older than the largest age of differential of
+/// RTKLIB-EX (option `pos2-maxage`); an equal age passes.
+fn check_base_age(age: f64) -> Result<(), String> {
+    let limit = RtkOptions::default().max_age;
+    if age <= limit {
+        Ok(())
+    } else {
+        Err(format!(
+            "oldest_base_age_s={age:.1} is above {limit} s: a late start, a gap or an early end"
+        ))
+    }
+}
+
+/// The problems of the base log by itself. RTK needs the station position (message
+/// 1005 or 1006) and observations.
+fn check_base_log(messages: &BTreeMap<u16, u64>, bad_crc: u64) -> Vec<String> {
+    let mut problems = Vec::new();
+    if !messages.contains_key(&1005) && !messages.contains_key(&1006) {
+        problems.push("no station position (1005 or 1006) in the base log".into());
+    }
+    if !messages.keys().any(|&number| is_base_observation(number)) {
+        problems.push("no MSM4 to MSM7 in the base log".into());
+    }
+    if bad_crc != 0 {
+        problems.push(format!("bad_crc={bad_crc} in the base log"));
+    }
+    problems
+}
+
+/// The summary line of the base log and all its problems. `rover` holds the epoch times
+/// of the rover log. The line has no time, position, satellite or name.
+fn judge_base(data: &[u8], rover: &[Time]) -> (String, Vec<String>) {
+    let (frames, reader) = common::read_rtcm3_frames(data, CHUNK_SIZE);
+    let mut messages = BTreeMap::new();
+    for frame in &frames {
+        *messages.entry(frame.number()).or_insert(0_u64) += 1;
+    }
+    let stats = reader.stats();
+    // The RTCM times are a part of a time only: the first rover epoch completes them.
+    let base = rover.first().map_or_else(Vec::new, |&first| {
+        let mut decoder = Rtcm3Decoder::new();
+        decoder.set_time(first);
+        epoch_times(&mut decoder, data)
+    });
+    let mut problems = check_base_log(&messages, stats.bad_crc);
+    let age = oldest_base_age(rover, &base);
+    let age_text = match &age {
+        Ok(age) => format!("{age:.1}"),
+        Err(_) => "none".into(),
+    };
+    problems.extend(age.and_then(check_base_age).err());
+    let per_message: Vec<String> = messages
         .iter()
-        .map(|((class, id), count)| format!("{class:#04x} {id:#04x}: {count}"))
+        .map(|(number, count)| format!("{number}: {count}"))
         .collect();
-    println!(
-        "bytes={} span_s={seconds} frames=[{}] bad_checksums={} skipped_bytes={} \
-         kept=[{},{}] valget_ack={:?} enable_ack={:?} restore_ack={:?}",
+    let line = format!(
+        "base bytes={} messages=[{}] bad_crc={} skipped_bytes={} epochs={} rover_epochs={} \
+         oldest_base_age_s={}",
         data.len(),
         per_message.join(", "),
-        counts.bad_checksums,
-        counts.skipped_bytes,
-        report.kept[0],
-        report.kept[1],
-        report.valget_ack,
-        report.enable_ack,
-        report.restore_ack,
+        stats.bad_crc,
+        stats.skipped_bytes,
+        base.len(),
+        rover.len(),
+        age_text,
     );
+    (line, problems)
+}
 
-    assert_eq!(report.bytes, data.len() as u64);
-    assert_eq!(report.enable_ack, AckOutcome::Acked);
-    assert!(
-        count_of(RXM_RAWX) * 100 >= seconds * MIN_RAWX_PERCENT,
-        "RXM-RAWX count {} is below {MIN_RAWX_PERCENT} % of {seconds} s",
-        count_of(RXM_RAWX)
-    );
-    assert!(count_of(RXM_SFRBX) > 0, "no RXM-SFRBX frame");
-    assert_eq!(counts.bad_checksums, 0);
+// ---------------------------------------------------------------------------------
+// The rover and the base over the same span.
+// ---------------------------------------------------------------------------------
+
+/// Runs `base` on its own thread and, after its first observation, `rover` here. The
+/// base stops `tail` after a good rover step and at once after a failed one. An `Err`
+/// says that `rover` was not called. The thread is not scoped: a name lookup of the
+/// base has no time limit, and a scope would wait for it.
+fn run_pair<T>(
+    base: impl FnOnce(&Sender<()>, &Receiver<()>) -> BaseLog + Send + 'static,
+    rover: impl FnOnce() -> Result<T, String>,
+    start_limit: Duration,
+    tail: Duration,
+) -> Result<(Result<T, String>, BaseLog), String> {
+    let (live, live_receiver) = mpsc::channel();
+    let (stop, stop_receiver) = mpsc::channel();
+    let thread = std::thread::spawn(move || base(&live, &stop_receiver));
+    match live_receiver.recv_timeout(start_limit) {
+        Ok(()) => {}
+        Err(RecvTimeoutError::Timeout) => {
+            return Err(format!(
+                "no MSM4 to MSM7 observation of the base in {start_limit:?}; \
+                 the receiver was not touched"
+            ));
+        }
+        // The base is over, so the join does not wait.
+        Err(RecvTimeoutError::Disconnected) => {
+            let end = thread.join().ok().and_then(|log| log.end);
+            let end = end.unwrap_or_else(|| "the base ended with no observation".into());
+            return Err(format!("{end}; the receiver was not touched"));
+        }
+    }
+    let result = rover();
+    if result.is_ok() {
+        std::thread::sleep(tail);
+    }
+    // The base may have ended by itself.
+    let _ = stop.send(());
+    let log = thread.join().unwrap_or_else(|_| BaseLog {
+        data: Vec::new(),
+        end: Some("the base thread had a panic".into()),
+    });
+    Ok((result, log))
+}
+
+/// All problems of one recording. The problems of the rover come first: they may say
+/// that the outputs of the receiver are still on.
+fn all_problems(rover: Vec<String>, base_end: Option<&str>, base: Vec<String>) -> Vec<String> {
+    let mut problems = rover;
+    problems.extend(base_end.map(|end| format!("the base ended early: {end}")));
+    problems.extend(base);
+    problems
+}
+
+#[test]
+#[ignore = "needs a receiver on a serial port"]
+fn receiver_record_rtk_logs() {
+    // All local checks come before the connect: a typing error costs no connection.
+    let port_path = required(&variable, PORT_VARIABLE, "the receiver port")
+        .unwrap_or_else(|error| panic!("{error}"));
+    let (name, seconds) = record_request(&variable).unwrap_or_else(|error| panic!("{error}"));
+    let settings = base_settings(&variable).unwrap_or_else(|error| panic!("{error}"));
+    let root = common::local_testdata_dir();
+    let [rover_path, base_path] =
+        [(LOG_FOLDER, LOG_EXTENSION), (BASE_FOLDER, BASE_EXTENSION)].map(|(folder, extension)| {
+            let path = log_path(&root.join(folder), &name, extension)
+                .unwrap_or_else(|error| panic!("{error}"));
+            assert!(!path.exists(), "{} exists: use a new name", path.display());
+            path
+        });
+
+    let base = move |live: &Sender<()>, stop: &Receiver<()>| {
+        record_base(move || connect_base(&settings), live, stop)
+    };
+    // The files are made only now, when the base and the port are there.
+    let mut base_file = None;
+    let rover = || {
+        let port = SerialPort::open(&port_path, &SerialSettings::default())
+            .map_err(|error| format!("open the port: {error}"))?;
+        let mut out = std::io::BufWriter::new(create_log(&rover_path)?);
+        base_file = Some(create_log(&base_path)?);
+        let config = RecordConfig {
+            span: Duration::from_secs(seconds),
+            ack_timeout: DEFAULT_ACK_TIMEOUT,
+        };
+        let report = record(&mut PortLink(port), &mut out, &config)?;
+        // A flush error must not hide the report: it says what the restore did.
+        Ok((report, out.flush()))
+    };
+    let (result, log) =
+        run_pair(base, rover, START_LIMIT, BASE_TAIL).unwrap_or_else(|error| panic!("{error}"));
+
+    let written = base_file.map(|mut file| file.write_all(&log.data));
+    let mut rover_problems = Vec::new();
+    let mut rover_epochs = Vec::new();
+    match result {
+        Err(error) => rover_problems.push(error),
+        Ok((report, flushed)) => {
+            let read = std::fs::read(&rover_path);
+            let data = read.as_deref().unwrap_or_default();
+            let counts = count_frames(data);
+            println!("{}", rover_line(&counts, data.len(), seconds, &report));
+            rover_problems = check_rover_log(&counts, data.len(), seconds, &report);
+            rover_problems.extend(flushed.err().map(|e| format!("flush the rover log: {e}")));
+            rover_problems.extend(
+                read.as_ref()
+                    .err()
+                    .map(|e| format!("read the rover log: {e}")),
+            );
+            rover_epochs = epoch_times(&mut UbxDecoder::new(), data);
+        }
+    }
+    let (line, mut base_problems) = judge_base(&log.data, &rover_epochs);
+    println!("{line}");
+    if let Some(Err(error)) = written {
+        base_problems.push(format!("write of the base log: {error}"));
+    }
+    let problems = all_problems(rover_problems, log.end.as_deref(), base_problems);
+    assert!(problems.is_empty(), "{}", problems.join("; "));
 }
 
 // ---------------------------------------------------------------------------------
@@ -1228,6 +1718,16 @@ fn test_config() -> RecordConfig {
     }
 }
 
+/// For a test that ends by an event of the fake receiver: it must reach neither limit.
+/// A test on a hosted machine has stalled for more than 6 s, so each limit is the long
+/// one of the loopback tests. The event comes at once, so the test is not slower.
+fn event_config() -> RecordConfig {
+    RecordConfig {
+        span: loopback::TIMEOUT,
+        ack_timeout: loopback::TIMEOUT,
+    }
+}
+
 #[test]
 fn recorder_run_sends_poll_enable_restore_and_writes_the_stream() {
     // The receiver starts with RAWX off and SFRBX at rate 3, to check the values.
@@ -1262,7 +1762,12 @@ fn recorder_takes_the_valget_answer_before_or_after_the_ack() {
         let mut receiver = FakeReceiver::new([2, 7]);
         receiver.get_mode = mode;
         let mut out = Vec::new();
-        let report = record(&mut receiver, &mut out, &test_config()).expect("record");
+        // The answer may need a second read, inside the ACK wait. The span runs out.
+        let config = RecordConfig {
+            ack_timeout: loopback::TIMEOUT,
+            ..test_config()
+        };
+        let report = record(&mut receiver, &mut out, &config).expect("record");
         assert_eq!(report.kept, [2, 7]);
         assert_eq!(
             receiver.written,
@@ -1332,7 +1837,7 @@ fn recorder_sends_no_restore_after_a_port_error_and_says_the_ram_state() {
     let mut receiver = FakeReceiver::new([2, 0]);
     receiver.break_while_streaming = true;
     let mut out = Vec::new();
-    let error = record(&mut receiver, &mut out, &test_config()).unwrap_err();
+    let error = record(&mut receiver, &mut out, &event_config()).unwrap_err();
     assert!(error.contains("device removed"), "{error}");
     assert!(error.contains("RAM layer"), "{error}");
     assert!(error.contains("power cycle"), "{error}");
@@ -1358,7 +1863,7 @@ fn recorder_sends_no_restore_when_the_wait_for_the_enable_ack_fails() {
 #[test]
 fn recorder_gives_the_values_back_after_a_log_file_error() {
     let mut receiver = FakeReceiver::new([2, 5]);
-    let error = record(&mut receiver, &mut FailingWriter, &test_config()).unwrap_err();
+    let error = record(&mut receiver, &mut FailingWriter, &event_config()).unwrap_err();
     assert!(error.contains("write of the log file"), "{error}");
     assert!(error.contains("disk full"), "{error}");
     // The real restore path: the VALSET with the kept values, and its ACK.
@@ -1444,7 +1949,7 @@ fn recorder_poll_write_error_says_no_setting_was_written() {
 fn recorder_read_error_after_the_poll_ack_names_the_outcome() {
     let mut receiver = FakeReceiver::new([0, 0]);
     receiver.get_mode = GetMode::AckThenBreak;
-    let error = record(&mut receiver, &mut Vec::new(), &test_config()).unwrap_err();
+    let error = record(&mut receiver, &mut Vec::new(), &event_config()).unwrap_err();
     assert!(error.contains("valget_ack=Acked"), "{error}");
     assert!(error.contains("device removed"), "{error}");
     assert!(error.contains("no setting was written"), "{error}");
@@ -1456,19 +1961,25 @@ fn recorder_read_error_after_the_poll_ack_names_the_outcome() {
 #[test]
 fn recorder_log_file_error_names_the_ram_state_unless_the_restore_is_acked() {
     let mut receiver = FakeReceiver::new([2, 5]);
-    let error = record(&mut receiver, &mut FailingWriter, &test_config()).unwrap_err();
+    let error = record(&mut receiver, &mut FailingWriter, &event_config()).unwrap_err();
     assert!(error.contains("restore_ack=Acked"), "{error}");
     assert!(!error.contains(RAM_NOTE), "{error}");
 
     let mut receiver = FakeReceiver::new([2, 5]);
     receiver.silent_restore = true;
-    let error = record(&mut receiver, &mut FailingWriter, &test_config()).unwrap_err();
+    // This case must reach the ACK wait of the restore. The other answers wait in the
+    // first read, which is taken before the clock is looked at.
+    let silent = RecordConfig {
+        ack_timeout: test_config().ack_timeout,
+        ..event_config()
+    };
+    let error = record(&mut receiver, &mut FailingWriter, &silent).unwrap_err();
     assert!(error.contains("restore_ack=NoAnswer"), "{error}");
     assert!(error.contains(RAM_NOTE), "{error}");
 
     let mut receiver = FakeReceiver::new([2, 5]);
     receiver.reject_restore = true;
-    let error = record(&mut receiver, &mut FailingWriter, &test_config()).unwrap_err();
+    let error = record(&mut receiver, &mut FailingWriter, &event_config()).unwrap_err();
     assert!(error.contains("restore_ack=Rejected"), "{error}");
     assert!(error.contains(RAM_NOTE), "{error}");
 }
@@ -1629,4 +2140,413 @@ fn ram_note_names_the_ram_layer_and_the_power_cycle() {
     assert!(RAM_NOTE.contains("RAM layer"));
     assert!(RAM_NOTE.contains("power cycle"));
     assert!(RAM_NOTE.contains("6.7"));
+}
+
+#[test]
+fn rover_check_names_each_problem_and_the_ram_state_first() {
+    let counts = |rawx, sfrbx, bad_checksums| LogCounts {
+        frames: BTreeMap::from([(RXM_RAWX, rawx), (RXM_SFRBX, sfrbx)]),
+        bad_checksums,
+        skipped_bytes: 0,
+    };
+    let report = |restore_ack| RecordReport {
+        valget_ack: AckOutcome::Acked,
+        kept: [0, 0],
+        enable_ack: AckOutcome::Acked,
+        restore_ack,
+        bytes: 100,
+    };
+    let check = |counts, restore_ack| check_rover_log(&counts, 100, 20, &report(restore_ack));
+    // 95 % of 20 s is 19 epochs.
+    assert!(check(counts(19, 1, 0), AckOutcome::Acked).is_empty());
+    for bad in [counts(18, 1, 0), counts(19, 0, 0), counts(19, 1, 1)] {
+        assert_eq!(check(bad, AckOutcome::Acked).len(), 1);
+    }
+    let problems = check(counts(0, 0, 0), AckOutcome::NoAnswer);
+    assert!(problems[0].contains(RAM_NOTE), "{problems:?}");
+    assert_eq!(problems.len(), 3, "{problems:?}");
+}
+
+// ---------------------------------------------------------------------------------
+// Tests of the base recorder. They run in CI, with no serial port and no host but
+// 127.0.0.1.
+// ---------------------------------------------------------------------------------
+
+/// A made-up RTCM 3 frame: the message number in the first 12 bits, then 4 more bytes.
+fn rtcm(number: u16) -> Vec<u8> {
+    let payload = [(number >> 4) as u8, (number << 4) as u8, 1, 2, 3, 4];
+    Rtcm3Frame::from_payload(&payload).unwrap().to_bytes()
+}
+
+/// Runs the base reader on these pieces, one for each read; then the connection ends.
+/// Gives the log and whether the live message came.
+fn read_pieces(pieces: &[Vec<u8>]) -> (BaseLog, bool) {
+    let (live, live_receiver) = mpsc::channel();
+    let (_stop, stop_receiver) = mpsc::channel();
+    let mut pieces = pieces.iter();
+    let read = |buffer: &mut [u8]| {
+        let piece = pieces.next().ok_or("closed by the test")?;
+        buffer[..piece.len()].copy_from_slice(piece);
+        Ok(piece.len())
+    };
+    let log = read_base(read, &live, &stop_receiver);
+    (log, live_receiver.try_recv().is_ok())
+}
+
+#[test]
+fn base_log_starts_at_the_first_good_frame_and_keeps_a_cut_end() {
+    // A false start of 2 payload bytes with a wrong CRC, as in a stream joined late.
+    let junk = vec![0xd3, 0x00, 0x02, 0xaa, 0xbb, 0x00, 0x00, 0x00];
+    let observation = rtcm(1077);
+    let cut = observation[..observation.len() / 2].to_vec();
+    let pieces = [junk, rtcm(1005), observation, cut];
+    let (log, live) = read_pieces(&pieces);
+    assert_eq!(log.data, pieces[1..].concat());
+    assert!(live);
+    assert_eq!(common::read_rtcm3_frames(&log.data, 7).1.stats().bad_crc, 0);
+    // With the false start the reader counts one bad CRC.
+    let whole = pieces.concat();
+    assert_eq!(common::read_rtcm3_frames(&whole, 7).1.stats().bad_crc, 1);
+}
+
+#[test]
+fn base_is_not_live_without_an_msm4_to_msm7() {
+    // The station position and an MSM3 are no observations for RTK.
+    let (log, live) = read_pieces(&[rtcm(1005), rtcm(1073)]);
+    assert!(!live);
+    assert_eq!(log.data, [rtcm(1005), rtcm(1073)].concat());
+}
+
+#[test]
+fn base_keeps_the_end_reason_and_the_bytes_and_stops_with_its_sender() {
+    let (log, _) = read_pieces(&[rtcm(1077)]);
+    assert_eq!(log.end.as_deref(), Some("closed by the test"));
+    assert_eq!(log.data, rtcm(1077));
+    // A sender that is gone stops the base, so that a panic cannot leave it running.
+    // One read follows the stop; a second one would get the error.
+    let (live, _live_receiver) = mpsc::channel();
+    let (stop, stop_receiver) = mpsc::channel::<()>();
+    drop(stop);
+    let mut last = Some(rtcm(1077));
+    let read = |buffer: &mut [u8]| {
+        let piece = last.take().ok_or("read after the stop")?;
+        buffer[..piece.len()].copy_from_slice(&piece);
+        Ok(piece.len())
+    };
+    let log = read_base(read, &live, &stop_receiver);
+    assert!(log.end.is_none(), "{:?}", log.end);
+    assert_eq!(log.data, rtcm(1077));
+}
+
+/// Made-up variables of the base, joined at run time. The user has the form of an
+/// e-mail address.
+fn base_variables() -> BTreeMap<&'static str, String> {
+    BTreeMap::from([
+        (HOST_VARIABLE, "127.0.0.1".to_string()),
+        (MOUNTPOINT_VARIABLE, ["MADE", "UP"].join("_")),
+        (USER_VARIABLE, ["someone", "example.com"].join("@")),
+        (PASSWORD_VARIABLE, ["not", "secret"].join("-")),
+    ])
+}
+
+#[test]
+fn base_settings_name_the_variable_and_hold_no_value() {
+    let good = base_variables();
+    let settings = base_settings(&|name| good.get(name).cloned()).unwrap();
+    assert_eq!((settings.port, settings.host.as_str()), (2101, "127.0.0.1"));
+    // (variable, its text; `None` is not set)
+    let cases = [
+        (HOST_VARIABLE, None),
+        (HOST_VARIABLE, Some("")),
+        (MOUNTPOINT_VARIABLE, None),
+        (MOUNTPOINT_VARIABLE, Some("")),
+        (USER_VARIABLE, None),
+        (PASSWORD_VARIABLE, None),
+        (CASTER_PORT_VARIABLE, Some("abc")),
+        (CASTER_PORT_VARIABLE, Some("0")),
+        (CASTER_PORT_VARIABLE, Some("70000")),
+    ];
+    for (changed, text) in cases {
+        let get = |name: &str| {
+            if name == changed {
+                text.map(str::to_string)
+            } else {
+                good.get(name).cloned()
+            }
+        };
+        let Err(error) = base_settings(&get) else {
+            panic!("{changed} is accepted");
+        };
+        assert!(error.contains(changed), "{error}");
+        let values = good.values().map(String::as_str).chain(text);
+        for value in values.filter(|value| !value.is_empty() && *value != "0") {
+            assert!(!error.contains(value), "{changed}");
+        }
+    }
+}
+
+/// The end text of the base after a caster on `127.0.0.1` gave `answer` to the request
+/// and closed.
+fn refused_end(variables: &mut BTreeMap<&'static str, String>, answer: &str) -> String {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port().to_string();
+    let answer = answer.to_string();
+    let caster = std::thread::spawn(move || {
+        if let Some(mut stream) = loopback::try_accept_before(&listener) {
+            loopback::read_request(&mut stream);
+            let _ = stream.write_all(answer.as_bytes());
+        }
+    });
+    variables.insert(CASTER_PORT_VARIABLE, port);
+    let settings = base_settings(&|name| variables.get(name).cloned()).unwrap();
+    let (live, _live_receiver) = mpsc::channel();
+    let (_stop, stop_receiver) = mpsc::channel();
+    let connect = || loopback::repeat_connect(|| connect_base(&settings));
+    let end = record_base(connect, &live, &stop_receiver).end.unwrap();
+    caster.join().unwrap();
+    end
+}
+
+// A caster may send the request back in its answer.
+#[test]
+fn base_refusal_text_holds_no_private_value() {
+    let mut variables = base_variables();
+    let private = [HOST_VARIABLE, MOUNTPOINT_VARIABLE, USER_VARIABLE].map(|n| &variables[n]);
+    let echo = private.map(String::as_str).join(" ");
+    let mountpoint = variables[MOUNTPOINT_VARIABLE].clone();
+    // (answer of the caster, a part that the text must hold)
+    let cases = [
+        ("HTTP/1.0 401 Unauthorized\r\n".into(), "401 Unauthorized"),
+        (format!("HTTP/1.0 403 {echo}\r\n"), "HTTP status 403"),
+        (format!("HTTP/1.1 {echo}\r\n"), "an HTTP status line"),
+        (
+            format!("HTTP/1.1 4040 {mountpoint}\r\n"),
+            "an HTTP status line",
+        ),
+        // A client request has no `ERROR` answer: the close ends it.
+        (format!("ERROR - {echo}\r\n"), "connect to the caster"),
+    ];
+    let mut ends = Vec::new();
+    for (answer, expected) in cases {
+        ends.push((refused_end(&mut variables, &answer), expected));
+    }
+    // The refusal of an `ERROR` line comes from a server request only.
+    let (live, _live_receiver) = mpsc::channel();
+    let (_stop, stop_receiver) = mpsc::channel();
+    let refusal = Refusal::Error(format!("ERROR - {echo}"));
+    let connect = || Err(rtklib2_stream::Error::NtripRefused(refusal));
+    let end = record_base(connect, &live, &stop_receiver).end.unwrap();
+    ends.push((end, "an ERROR line"));
+    for (end, expected) in ends {
+        assert!(end.contains(expected), "{end}");
+        for name in [
+            HOST_VARIABLE,
+            MOUNTPOINT_VARIABLE,
+            USER_VARIABLE,
+            PASSWORD_VARIABLE,
+        ] {
+            assert!(!end.contains(&variables[name]), "{name} is in the text");
+        }
+    }
+}
+
+#[test]
+fn base_check_needs_a_position_an_observation_and_good_crcs() {
+    let check = |numbers: &[u16], bad_crc| {
+        let messages = numbers.iter().map(|&number| (number, 1)).collect();
+        check_base_log(&messages, bad_crc).len()
+    };
+    assert_eq!(check(&[1006, 1127], 0), 0);
+    assert_eq!(check(&[1005, 1074], 0), 0);
+    assert_eq!(check(&[1074], 0), 1, "no position");
+    assert_eq!(check(&[1005], 0), 1, "no observation");
+    assert_eq!(check(&[1005, 1073], 0), 1, "MSM3");
+    assert_eq!(check(&[1005, 1074], 1), 1, "bad CRC");
+}
+
+/// The times at these seconds of a week.
+fn times(seconds: &[f64]) -> Vec<Time> {
+    let time = |&tow| Time::from_gps_week(2000, tow).unwrap();
+    seconds.iter().map(time).collect()
+}
+
+#[test]
+fn base_age_is_taken_from_the_last_base_epoch_at_or_before() {
+    // Base epochs at 0 to 100 s with no epoch from 41 to 69 s.
+    let seconds: Vec<f64> = (0..=40).chain(70..=100).map(f64::from).collect();
+    let base = times(&seconds);
+    let age = |rover: &[f64], base: &[Time]| oldest_base_age(&times(rover), base);
+    for (rover, expected) in [(70.5, 0.5), (69.5, 29.5), (70.0, 0.0)] {
+        assert!((age(&[rover], &base).unwrap() - expected).abs() < 1e-9);
+    }
+    // The oldest of all rover epochs counts.
+    assert_eq!(age(&[10.0, 69.0, 80.0], &base), Ok(29.0));
+    // 30 s is the largest age of RTKLIB-EX; an equal age passes.
+    let one = times(&[40.0]);
+    assert_eq!(check_base_age(age(&[70.0], &one).unwrap()), Ok(()));
+    assert!(check_base_age(age(&[70.1], &one).unwrap()).is_err());
+    assert!(age(&[39.0, 41.0], &one).is_err(), "before the base");
+    assert!(age(&[], &one).is_err() && age(&[1.0], &[]).is_err());
+}
+
+// The public file `GMSD7_20121014.rtcm3` and the observation file of the C program
+// `convbin` for it.
+#[test]
+fn base_epoch_times_equal_the_epochs_of_the_c_file() {
+    let data = common::read_bytes("rtcm/GMSD7_20121014.rtcm3");
+    let ours = epoch_times(&mut common::gmsd7_decoder(""), &data);
+    let c_file = common::testdata("reference/GMSD7_20121014_304.obs");
+    let c_epochs = rtklib2_formats::rinex::read_obs_file(c_file)
+        .unwrap()
+        .epochs;
+    assert_eq!((ours.len(), c_epochs.len()), (257, 257));
+    for (time, epoch) in ours.iter().zip(&c_epochs) {
+        assert!((*time - epoch.time).abs() < 1e-6);
+    }
+}
+
+// The same public file after a made-up position message, which the file does not hold.
+#[test]
+fn base_judgement_uses_the_epochs_of_both_logs() {
+    let mut data = rtcm(1006);
+    data.extend(common::read_bytes("rtcm/GMSD7_20121014.rtcm3"));
+    let rover = epoch_times(&mut common::gmsd7_decoder(""), &data);
+    let (line, problems) = judge_base(&data, &rover);
+    assert!(line.starts_with("base bytes="), "{line}");
+    let end = "bad_crc=0 skipped_bytes=0 epochs=257 rover_epochs=257 oldest_base_age_s=0.0";
+    assert!(line.ends_with(end), "{line}");
+    assert!(problems.is_empty(), "{problems:?}");
+    let (line, problems) = judge_base(&data, &[]);
+    assert!(
+        line.ends_with("epochs=0 rover_epochs=0 oldest_base_age_s=none"),
+        "{line}"
+    );
+    assert_eq!(problems, ["no rover epoch to compare with"]);
+}
+
+/// A base that gives nothing but one observation at its read number `at`.
+fn quiet_base(at: usize) -> impl FnOnce(&Sender<()>, &Receiver<()>) -> BaseLog + Send {
+    move |live: &Sender<()>, stop: &Receiver<()>| {
+        let mut reads = 0;
+        let read = move |buffer: &mut [u8]| {
+            std::thread::sleep(Duration::from_millis(1));
+            reads += 1;
+            let piece = if reads == at { rtcm(1077) } else { Vec::new() };
+            buffer[..piece.len()].copy_from_slice(&piece);
+            Ok(piece.len())
+        };
+        read_base(read, live, stop)
+    }
+}
+
+/// A base whose connection ends after its first observation.
+fn closing_base(live: &Sender<()>, stop: &Receiver<()>) -> BaseLog {
+    let mut first = Some(rtcm(1077));
+    let read = move |buffer: &mut [u8]| {
+        let piece = first.take().ok_or("closed by the test")?;
+        buffer[..piece.len()].copy_from_slice(&piece);
+        Ok(piece.len())
+    };
+    read_base(read, live, stop)
+}
+
+#[test]
+fn pair_leaves_the_receiver_alone_without_a_base_observation() {
+    let rover = || -> Result<(), String> { panic!("the rover step was called") };
+    let limit = Duration::from_millis(30);
+    let error = run_pair(quiet_base(0), rover, limit, limit).err().unwrap();
+    assert!(error.contains("the receiver was not touched"), "{error}");
+    let refused = |live: &Sender<()>, stop: &Receiver<()>| {
+        let error = std::io::Error::other("refused by the test");
+        record_base(|| Err(error.into()), live, stop)
+    };
+    let error = run_pair(refused, rover, loopback::TIMEOUT, limit)
+        .err()
+        .unwrap();
+    assert!(error.contains("refused by the test"), "{error}");
+    assert!(error.contains("the receiver was not touched"), "{error}");
+}
+
+#[test]
+fn pair_restores_the_receiver_when_the_base_ends_early() {
+    let mut receiver = FakeReceiver::new([2, 5]);
+    let rover = || record(&mut receiver, &mut Vec::new(), &test_config());
+    let (result, log) = run_pair(closing_base, rover, loopback::TIMEOUT, Duration::ZERO).unwrap();
+    assert!(result.is_ok());
+    assert_eq!(log.end.as_deref(), Some("closed by the test"));
+    assert_eq!(log.data, rtcm(1077));
+    assert_eq!(
+        receiver.written,
+        [expected_poll(), expected_set(1, 1), expected_set(2, 5)]
+    );
+}
+
+#[test]
+fn pair_stops_the_base_when_the_rover_fails_and_names_the_rover_first() {
+    let mut receiver = FakeReceiver::new([2, 0]);
+    receiver.break_while_streaming = true;
+    let rover = || record(&mut receiver, &mut Vec::new(), &event_config());
+    // A tail after a failed rover step would hold this test.
+    let tail = Duration::from_secs(3600);
+    let (result, log) = run_pair(quiet_base(1), rover, loopback::TIMEOUT, tail).unwrap();
+    assert!(log.end.is_none());
+    assert_eq!(log.data, rtcm(1077));
+    let rover_problem = result.err().unwrap();
+    let problems = all_problems(vec![rover_problem], Some("closed"), vec!["bad".into()]);
+    assert!(problems[0].contains(RAM_NOTE), "{problems:?}");
+    assert_eq!(problems[1..], ["the base ended early: closed", "bad"]);
+}
+
+// The tail gives the bytes on the way from the caster time to arrive.
+#[test]
+fn pair_waits_for_the_tail_after_a_good_rover_step() {
+    let tail = Duration::from_millis(50);
+    let mut rover_end = None;
+    let rover = || {
+        rover_end = Some(Instant::now());
+        Ok(())
+    };
+    let (result, _) = run_pair(quiet_base(1), rover, loopback::TIMEOUT, tail).unwrap();
+    assert_eq!(result, Ok(()));
+    assert!(rover_end.unwrap().elapsed() >= tail);
+}
+
+// The base starts before the rover and also keeps what it reads after the rover ended.
+#[test]
+fn pair_holds_the_base_over_the_whole_rover_span() {
+    let reads = Arc::new(AtomicUsize::new(0));
+    let rover_ended = Arc::new(AtomicBool::new(false));
+    let (base_reads, base_sees_end) = (reads.clone(), rover_ended.clone());
+    let base = move |live: &Sender<()>, stop: &Receiver<()>| {
+        let mut late = Some(rtcm(1230));
+        let read = move |buffer: &mut [u8]| {
+            std::thread::sleep(Duration::from_millis(1));
+            // The third read gives the first observation.
+            let piece = match base_reads.fetch_add(1, Ordering::SeqCst) {
+                2 => Some(rtcm(1077)),
+                _ if base_sees_end.load(Ordering::SeqCst) => late.take(),
+                _ => None,
+            };
+            let piece = piece.unwrap_or_default();
+            buffer[..piece.len()].copy_from_slice(&piece);
+            Ok(piece.len())
+        };
+        read_base(read, live, stop)
+    };
+    let rover = || {
+        let at_start = reads.load(Ordering::SeqCst);
+        assert!(at_start >= 3, "the rover started before the base");
+        let start = Instant::now();
+        while reads.load(Ordering::SeqCst) < at_start + 3 {
+            assert!(
+                start.elapsed() < loopback::TIMEOUT,
+                "the base does not read"
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        rover_ended.store(true, Ordering::SeqCst);
+        Ok(())
+    };
+    let (_, log) = run_pair(base, rover, loopback::TIMEOUT, Duration::ZERO).unwrap();
+    assert_eq!(log.data, [rtcm(1077), rtcm(1230)].concat());
 }
