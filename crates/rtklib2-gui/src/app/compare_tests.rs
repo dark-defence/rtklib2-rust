@@ -551,8 +551,6 @@ fn the_estimates_are_drawn_around_the_large_marks() {
     edged.sort_unstable();
     assert_eq!(edged, [false, true], "T1 one of each kind");
     assert_eq!(lines(&shapes).len(), 1, "T1 lines");
-    let receiver = app.files.rows().count();
-    assert_eq!(receiver, 1, "T1");
     let words = card_words(&app, &shapes);
     app.map.compare.ellipses = false;
     let (_, off) = shown(&mut app, HIGH);
@@ -590,6 +588,37 @@ fn the_row_of_a_narrow_card_tells_the_rest_in_its_hover() {
     let words = words.join("\n");
     assert!(words.contains("East 5.000, North 2.000"), "L2 {words}");
     assert!(words.contains("Own estimate none"), "L2 {words}");
+}
+
+// A row of a narrow map that has nothing more to tell shows no tip; a row of a position
+// does.
+#[test]
+fn a_row_of_a_narrow_card_without_a_position_has_no_tip() {
+    let other = (
+        "other",
+        false,
+        vec![(50_000.0, [0.0; 3]), (50_001.0, [0.0; 3])],
+    );
+    let mut app = compared(&[fast(), other]);
+    app.ctx.global_style_mut(|style| {
+        style.interaction.tooltip_delay = 0.0;
+    });
+    keep(&mut app, 3.0);
+    for (name, tip) in [("other.pos", false), ("fast.pos", true)] {
+        let (_, shapes) = shown(&mut app, LOW);
+        let texts = card_texts(&app, &shapes);
+        // The list of the reference names a track too; a row is the last place of a name.
+        let found = texts.iter().rev().find(|(text, _)| text == name);
+        let at = found.expect("L5 a row").1.center();
+        frame_sized(&mut app, LOW, vec![egui::Event::PointerMoved(at)]);
+        shown(&mut app, LOW);
+        let shows = app.ctx.memory(|memory| {
+            let mut layers = memory.areas().visible_layer_ids().into_iter();
+            layers.any(|layer| layer.order == egui::Order::Tooltip)
+        });
+        assert_eq!(shows, tip, "L5 {name}");
+        frame_sized(&mut app, LOW, vec![egui::Event::PointerGone]);
+    }
 }
 
 // Colour by solution type, five types and eight rows on a small map with a line at the

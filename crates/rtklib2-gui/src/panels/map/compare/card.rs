@@ -372,8 +372,14 @@ fn rows(ui: &mut egui::Ui, card: &Card<'_, '_>, table: &Table, layout: &Layout, 
             }
         });
         // On a narrow map the whole row tells what it has no column for.
-        if narrow {
-            line.response.on_hover_text(hover_text(row));
+        let rest = if narrow {
+            hover_text(row)
+        } else {
+            String::new()
+        };
+        // An empty text would still open an empty tip.
+        if !rest.is_empty() {
+            line.response.on_hover_text(rest);
         }
     }
 }
