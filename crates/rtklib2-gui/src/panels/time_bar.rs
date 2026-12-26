@@ -133,7 +133,8 @@ pub(crate) struct Bar<'a, 'l> {
     pub(crate) layers: &'l [&'a dyn Epochs],
     pub(crate) scale: TimeScale,
     pub(crate) strip: Option<StripSource<'a>>,
-    /// A connected receiver has a shown track: the button **Live** is there.
+    /// A connected receiver has a shown track, or its satellites are on the map: the
+    /// button **Live** is there.
     pub(crate) live: bool,
     /// The keys of the bar hold, when no widget has the keyboard and no menu is open.
     pub(crate) keys: bool,

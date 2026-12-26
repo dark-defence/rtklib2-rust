@@ -121,7 +121,7 @@ pub(crate) struct CardState {
     pub(crate) receiver: Option<[f64; 3]>,
     /// The paths are shown.
     pub(crate) paths: bool,
-    /// The newest NAV-SAT is old.
+    /// The satellites that stand are old.
     pub(crate) stale: bool,
 }
 
@@ -356,8 +356,9 @@ impl Sky<'_> {
 
 /// The position of the receiver at the moment `at`: the one that it reports, else that of
 /// rtklib2, also while their boxes are off. Without a moment it is the newest point. At a
-/// moment it is the epoch that has its large mark then, else the last one before the
-/// moment, so that a lost position leaves the lines where they were.
+/// moment it is the epoch that the rule of the large marks gives for this track alone,
+/// else the last one before the moment, so that a lost position leaves the lines where
+/// they were.
 pub(crate) fn receiver_position(tracks: &TrackStore, at: Option<Time>) -> Option<[f64; 3]> {
     // The tracks stand in the order: the receiver, rtklib2, without the weight.
     let mut own = tracks.tracks().iter();
@@ -509,6 +510,7 @@ fn key(ui: &mut egui::Ui, counts: &Counts, calculating: bool, recording: bool) {
 
 #[cfg(test)]
 mod tests {
+    use crate::receivers::ReceiverId;
     use std::time::Instant;
 
     use super::*;
@@ -588,6 +590,24 @@ mod tests {
         let tracks = two_tracks(false, 0.0);
         assert_eq!(found(&tracks, 3.0), None, "P10 before rtklib2");
         assert_eq!(found(&tracks, 7.0), Some(place(1.0, 7.0)), "P10 rtklib2");
+        let mut tracks = TrackStore::default();
+        let unweighted = TrackOrigin::Unweighted(ReceiverId::FIRST);
+        for (origin, track, second) in [
+            (unweighted, 2.0, 0),
+            (unweighted, 2.0, 7),
+            (TrackOrigin::PROCESSED, 1.0, 5),
+        ] {
+            let time = at_clock(10, 0, 0.0) + f64::from(second);
+            let ecef = place(track, second.into());
+            let point = TrackPoint::new(Some(time), ecef, SolutionKind::Single);
+            tracks.push(origin, point, Instant::now());
+        }
+        assert_eq!(found(&tracks, 3.0), Some(place(2.0, 0.0)), "P10 no weight");
+        assert_eq!(
+            found(&tracks, 7.0),
+            Some(place(1.0, 5.0)),
+            "P10 rtklib2 first"
+        );
     }
 
     #[test]
