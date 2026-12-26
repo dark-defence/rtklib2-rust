@@ -1,5 +1,7 @@
 //! The table of numbers: one column for each shown file, computed from the whole file.
 
+use std::sync::Arc;
+
 use eframe::egui;
 
 use super::PlotFile;
@@ -147,30 +149,56 @@ fn head_lines(name: &str, fits: impl Fn(&str) -> bool) -> Vec<String> {
     lines
 }
 
-/// The head of the column of a file: its mark and its name, whose first line stands beside
-/// the mark. The whole name shows on the pointer.
-fn head_cell(ui: &mut egui::Ui, plotted: &PlotFile<'_>, name_width: f32) {
-    let name = plotted.file.name();
-    let font = egui::TextStyle::Body.resolve(ui.style());
-    let color = ui.visuals().text_color();
-    let painter = ui.painter().clone();
-    let layout = |text: String| painter.layout(text, font.clone(), color, f32::INFINITY);
-    let lines = head_lines(name, |text| layout(text.to_owned()).size().x <= name_width);
-    let first = layout(lines[0].clone());
-    let rest = (lines.len() > 1).then(|| layout(lines[1..].join("\n")));
-    let indent = 2.0 * MARK_RADIUS + ui.spacing().item_spacing.x;
-    let below = rest.as_ref().map_or(egui::Vec2::ZERO, |rest| rest.size());
-    let width = (indent + first.size().x).max(below.x);
-    let size = egui::vec2(width, first.size().y + below.y);
-    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::hover());
-    let middle = rect.left_top() + egui::vec2(MARK_RADIUS, first.size().y / 2.0);
-    paint_mark(&painter, middle, MARK_RADIUS, plotted.mark, plotted.color);
-    let under = rect.left_top() + egui::vec2(0.0, first.size().y);
-    painter.galley(rect.left_top() + egui::vec2(indent, 0.0), first, color);
-    if let Some(rest) = rest {
-        painter.galley(under, rest, color);
+/// The name in the head of a column, laid out: its first line, which stands beside the
+/// mark, and the lines below it.
+struct Head {
+    first: Arc<egui::Galley>,
+    rest: Option<Arc<egui::Galley>>,
+    /// Where the first line starts, right of the mark, in points.
+    indent: f32,
+}
+
+impl Head {
+    fn of(ui: &egui::Ui, name: &str, name_width: f32) -> Head {
+        let font = egui::TextStyle::Body.resolve(ui.style());
+        let color = ui.visuals().text_color();
+        let painter = ui.painter();
+        let layout = |text: String| painter.layout(text, font.clone(), color, f32::INFINITY);
+        let lines = head_lines(name, |text| layout(text.to_owned()).size().x <= name_width);
+        Head {
+            first: layout(lines[0].clone()),
+            rest: (lines.len() > 1).then(|| layout(lines[1..].join("\n"))),
+            indent: 2.0 * MARK_RADIUS + ui.spacing().item_spacing.x,
+        }
     }
-    response.on_hover_text(name);
+
+    fn size(&self) -> egui::Vec2 {
+        let first = self.first.size();
+        let below = self
+            .rest
+            .as_ref()
+            .map_or(egui::Vec2::ZERO, |rest| rest.size());
+        egui::vec2((self.indent + first.x).max(below.x), first.y + below.y)
+    }
+
+    /// Draws the mark of `plotted` and the name in a cell of `height`, from its top, so
+    /// that the heads of all columns start on one line. The whole name shows on the
+    /// pointer.
+    fn show(self, ui: &mut egui::Ui, plotted: &PlotFile<'_>, height: f32) {
+        let size = egui::vec2(self.size().x, height);
+        let (rect, response) = ui.allocate_exact_size(size, egui::Sense::hover());
+        let color = ui.visuals().text_color();
+        let painter = ui.painter();
+        let line = self.first.size().y;
+        let middle = rect.left_top() + egui::vec2(MARK_RADIUS, line / 2.0);
+        paint_mark(painter, middle, MARK_RADIUS, plotted.mark, plotted.color);
+        let right_of_mark = rect.left_top() + egui::vec2(self.indent, 0.0);
+        painter.galley(right_of_mark, self.first, color);
+        if let Some(rest) = self.rest {
+            painter.galley(rect.left_top() + egui::vec2(0.0, line), rest, color);
+        }
+        response.on_hover_text(plotted.file.name());
+    }
 }
 
 /// Draws the table; it scrolls sideways when the files do not fit.
@@ -185,13 +213,18 @@ pub(super) fn show(ui: &mut egui::Ui, files: &[PlotFile<'_>], position: &Positio
     let shared = files.len().clamp(1, FILES_IN_VIEW) as f32;
     let free = (ui.available_width() - ROW_NAMES_WIDTH) / shared;
     let name_width = (free - MARK_WIDTH).max(NAME_WIDTH_MIN);
+    let heads: Vec<Head> = files
+        .iter()
+        .map(|plotted| Head::of(ui, plotted.file.name(), name_width))
+        .collect();
+    let height = heads.iter().map(|head| head.size().y).fold(0.0, f32::max);
     egui::ScrollArea::horizontal()
         .id_salt("plots_table")
         .show(ui, |ui| {
             egui::Grid::new("plots_numbers").show(ui, |ui| {
                 ui.weak("metres");
-                for plotted in files {
-                    head_cell(ui, plotted, name_width);
+                for (head, plotted) in heads.into_iter().zip(files) {
+                    head.show(ui, plotted, height);
                 }
                 ui.end_row();
                 for (row, (name, rule)) in ROWS.iter().enumerate() {
