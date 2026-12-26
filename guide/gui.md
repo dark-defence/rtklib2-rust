@@ -112,11 +112,12 @@ has a filled background.
 The menu **...** of a receiver renames it, shows it on the map, copies the latitude and
 longitude of its newest position, moves it up or down, and removes it. **Go to** and the
 double click take **Raw** when its box is on, else **Processed**, else the row **No
-weight** of a [recording](#recordings); with all boxes off the view does not change. **Rename** turns the name into a field: Enter or a click elsewhere
-takes the new name, Escape keeps the old one. A name has at most 24 characters. A name
-that another receiver has gets a number, such as **Rover (2)**. A connected receiver
-cannot be removed: disconnect it first. The last one stays. Removing a receiver drops its
-tracks and its data; its recorded files stay.
+weight** of a [recording](#recordings); with all boxes off the view does not change.
+**Rename** turns the name into a field: Enter or a click elsewhere takes the new name,
+Escape keeps the old one. A name has at most 24 characters. A name that another receiver
+has gets a number, such as **Rover (2)**. A connected receiver cannot be removed:
+disconnect it first. The last one stays. Removing a receiver drops its tracks and its
+data; its recorded files stay.
 
 Each receiver keeps its own port, baud rate, record file and data. **Connect** and
 **Record** work on the selected one. One port serves one receiver: the program refuses a
@@ -131,8 +132,8 @@ the view **Plots** shows solution files and [recordings](#recordings), not a con
 receiver. The map shows each receiver with its own name and at most two tracks: **Raw**,
 the position that the receiver reports, and **Processed**, the position that rtklib2
 computes from its measurements. A [recording](#recordings) can have a third one, **No
-weight**. **Go to receiver** and **Follow** take the selected
-receiver. The order of the list is the order on the map: the first lies on top.
+weight**. **Go to receiver** and **Follow** take the selected receiver. The order of the
+list is the order on the map: the first lies on top.
 
 With two receivers or more, the head of the view **Map** has **All receivers:** with the
 boxes **raw** and **processed**. They show or hide that position of every receiver that
@@ -296,11 +297,12 @@ are the two boxes. A time span, a choice of systems and the other options need
 ## Layers
 
 The left panel lists the two positions of each receiver under it (a recording can have a
-third, see below), in the block **Receivers**, and the open files under **Layers**. The row of a solution file has a box
-that shows or hides the file on the map and in the view **Plots**, its mark and colour,
-the kinds of its solutions and a menu to change its look, to move it, to go to its track
-or to remove it. A double click on the row goes to its track. A solution file is added
-with the first mark and colour that no other row has, and after six rows grey.
+third, see below), in the block **Receivers**, and the open files under **Layers**. The
+row of a solution file has a box that shows or hides the file on the map and in the view
+**Plots**, its mark and colour, the kinds of its solutions and a menu to change its look,
+to move it, to go to its track or to remove it. A double click on the row goes to its
+track. A solution file is added with the first mark and colour that no other row has, and
+after six rows grey.
 
 - **Raw** is the position that the receiver reports (it needs both NAV-PVT and
   NAV-HPPOSLLH). These are not the raw measurements.
