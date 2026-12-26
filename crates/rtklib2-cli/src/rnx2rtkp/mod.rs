@@ -23,13 +23,18 @@
 //!   prints the help and exits 0. The trace option `-x` is not supported.
 //! - KD-RX4: no status line for each epoch. Each note of the option file reader
 //!   goes to standard error as `<file>: <note>`, and one line at the end says how
-//!   many epochs have a solution: `solutions: <n> of <m> epochs`.
+//!   many epochs have a solution: `solutions: <n> of <m> epochs`. A run with
+//!   time marks that is not stopped ends with `time marks: <n>`, the lines of the
+//!   events file of `rtklib2_stream::post_files`; without `-o` no such file is
+//!   made. A run without a mark names an events file of an earlier run that is
+//!   at its place.
 //! - KD-RX5: `SIGINT` and `SIGTERM` stop a run cleanly once its inputs are read:
 //!   the solutions of the epochs before the stop are written, the last line is
-//!   `stopped: <n> of <m> epochs` and the exit code is 1. RTKLIB-EX has no
-//!   handler: the program ends at once and its file can end inside a line. Before
-//!   the inputs are read, a signal ends the program as in RTKLIB-EX. `SIGHUP`
-//!   keeps its action.
+//!   `stopped: <n> of <m> epochs` and the exit code is 1. A combined run that is
+//!   stopped has no solution line; it solves each epoch twice, so `<m>` is twice
+//!   the count of rover epochs there. RTKLIB-EX has no handler: the program ends
+//!   at once and its file can end inside a line. Before the inputs are read, a
+//!   signal ends the program as in RTKLIB-EX. `SIGHUP` keeps its action.
 //! - KD-RX6: all input files are used. RTKLIB-EX drops the files after the 16th
 //!   with no message.
 //! - KD-RX7: an antenna type of `ant1-anttype` or `ant2-anttype` with no entry in
@@ -55,7 +60,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use args::{Command, Config, HELP_TEXT};
-use rtklib2_core::post::{PostMethod, PostStep};
+use rtklib2_core::post::{Direction, PostMethod, PostStep};
 use rtklib2_formats::keywords::has_time_keyword;
 use rtklib2_formats::options::{OptionSet, OptionValue, read_options_file};
 use rtklib2_formats::pos::PosForm;
@@ -143,7 +148,8 @@ fn error_text(error: &PostError) -> String {
 
 /// Runs the parsed command: the options, the checks of the options and the run
 /// over the files. The `.pos` text goes to `out` when `-o` names no file. Gives
-/// the count of epochs that the observer saw and the report.
+/// the count of epochs that the observer saw, the count of passes of the run over
+/// the rover epochs and the report.
 ///
 /// # Errors
 ///
@@ -153,7 +159,7 @@ fn attempt(
     out: &mut dyn Write,
     messages: &mut dyn Write,
     stop: Stop<'_>,
-) -> Result<(usize, PostReport), String> {
+) -> Result<(usize, usize, PostReport), String> {
     let set = option_set(config, messages).map_err(|error| error.to_string())?;
     // The antenna types are not refused here: `setup::set_antennas` takes them.
     let mut refused: Vec<String> = set
@@ -179,6 +185,10 @@ fn attempt(
     config.check_status_output(&set)?;
     let (options, _) = set.post_options();
     let single = matches!(options.method, PostMethod::Single(_));
+    let passes = match options.direction {
+        Direction::Combined | Direction::CombinedKeepFilter => 2,
+        _ => 1,
+    };
     if single && set.pos_options().0.form == PosForm::Baseline {
         return Err("east, north, up needs a base station".to_owned());
     }
@@ -246,24 +256,33 @@ fn attempt(
         ),
     }
     .map_err(|error| error_text(&error))?;
-    Ok((seen, report))
+    if let Some(name) = &report.earlier_events_file {
+        let _ = writeln!(
+            messages,
+            "events file of an earlier run, not changed: {name}"
+        );
+    }
+    Ok((seen, passes, report))
 }
 
 /// Runs the parsed command and gives the exit code; the last lines go to
 /// `messages`.
 fn execute(config: &Config, out: &mut dyn Write, messages: &mut dyn Write, stop: Stop<'_>) -> u8 {
     let (text, code) = match attempt(config, out, messages, stop) {
-        Ok((seen, report)) if report.stopped => (
-            format!("stopped: {seen} of {} epochs", report.rover_epochs),
+        Ok((seen, passes, report)) if report.stopped => (
+            format!("stopped: {seen} of {} epochs", passes * report.rover_epochs),
             EXIT_FAILURE,
         ),
-        Ok((_, report)) => (
-            format!(
+        Ok((_, _, report)) => {
+            let mut text = format!(
                 "solutions: {} of {} epochs",
                 report.solutions, report.rover_epochs
-            ),
-            0,
-        ),
+            );
+            if report.marks > 0 {
+                text.push_str(&format!("\ntime marks: {}", report.marks));
+            }
+            (text, 0)
+        }
         Err(text) => (text, EXIT_FAILURE),
     };
     let _ = writeln!(messages, "{text}");

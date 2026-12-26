@@ -46,6 +46,25 @@
 //! before the first such epoch, and no line at all when there is none. Here the base position
 //! is that of [`PostInput`] for every solution, and no solution is left out for it.
 //!
+//! # One line for a static run
+//!
+//! With [`PostOptions::one_solution`], a relative run in the mode [`RtkMode::Static`] or
+//! [`RtkMode::StaticStart`] gives one solution. It is the last one, in the order of the run,
+//! whose status is as good as that of the one kept before or better: fixed, float, SBAS,
+//! DGPS, single. A combined run takes it from its combined list, in time order.
+//!
+//! KD-PP4: the time of that solution is not its own. It is that of the first epoch that went
+//! on to the relative step ([`Rtk::processed_time`]), also when that epoch has no solution,
+//! and an earlier time of a solution that replaces the kept one takes its place. In a
+//! combined run the first epoch is that of time order, and it counts when one pass got
+//! that far; with both, the time is the middle of the two, unless the combined list has a
+//! solution of that epoch. As RTKLIB-EX, but for a first epoch that neither pass solves and
+//! that has no single point position or no velocity: with dynamics on RTKLIB-EX leaves it
+//! out.
+//!
+//! The other runs take no note of the option. Time marks take their positions from the
+//! solutions of the epochs, so the option does not change them.
+//!
 //! # Time marks
 //!
 //! Each [`TimeMark`] of [`PostInput::marks`] gives one [`MarkSolution`] in
@@ -67,10 +86,11 @@
 //! KD-PP15: RTKLIB-EX writes no line for a time mark when no epoch follows it, when the epoch
 //! behind it is the first one that the run solves, when its position is above the deviation
 //! limit, for output as east, north and up, and in a combined run for many epochs without a
-//! solution. In a relative run in one direction with a fixed base and without
-//! `out-outsingle`, an epoch with a single point position but no relative solution takes away
-//! two more lines: that of a mark right before it, and that of a mark right before the next
-//! solved epoch. Here each mark of the input has one result, with a position or without one.
+//! solution, and it writes no position line for a mark in a static run with one line. In a
+//! relative run in one direction with a fixed base and without `out-outsingle`, an epoch
+//! with a single point position but no relative solution takes away two more lines: that of
+//! a mark right before it, and that of a mark right before the next solved epoch. Here each
+//! mark of the input has one result, with a position or without one.
 //!
 //! # Memory
 //!
@@ -131,6 +151,7 @@
 
 mod combine;
 mod marks;
+mod one;
 mod pairs;
 
 use alloc::boxed::Box;
@@ -143,10 +164,12 @@ use crate::ephemeris::Navigation;
 use crate::obs::{ObsEpoch, TimeMark};
 use crate::rtk::{Rtk, RtkMode, RtkOptions};
 use crate::spp::{Solution, Spp, SppOptions, SppSatellite};
+use crate::time::Time;
 pub use combine::{CombineOptions, combine};
 use combine::{Origin, merge};
 pub use marks::MarkSolution;
 use marks::solve_marks;
+use one::{combined_start, one_solution};
 use pairs::Pairing;
 
 /// The mean of the single point positions of one receiver (ECEF, m), for a receiver whose
@@ -220,6 +243,10 @@ pub struct PostOptions {
     pub method: PostMethod,
     /// The order of the rover epochs.
     pub direction: Direction,
+    /// Gives one solution of a static run in place of one for each epoch (see the module
+    /// documentation). A relative run in the mode static or static start only; every other
+    /// run takes no note of it.
+    pub one_solution: bool,
 }
 
 impl PostOptions {
@@ -238,6 +265,7 @@ impl PostOptions {
         PostOptions {
             method,
             direction: Direction::Forward,
+            one_solution: false,
         }
     }
 }
@@ -303,6 +331,10 @@ pub struct PostStep<'a> {
     pub solution: Result<&'a Solution, &'a Error>,
     /// The engine after this epoch, for its events and states; `None` for a single point run.
     pub rtk: Option<&'a Rtk>,
+    /// The base epoch that the engine got with this rover epoch (see "Pairs" of the module
+    /// documentation); `None` for a single point run and when the engine got an epoch
+    /// without records.
+    pub base: Option<&'a ObsEpoch>,
     /// The satellites of the solution of a single point run, as
     /// [`Spp::solve_with_satellites`] gives them. Empty for a relative run and for an epoch
     /// without a solution.
@@ -341,9 +373,20 @@ struct PassResult {
     epochs: Vec<usize>,
     /// The number of epochs that the observer saw.
     observed: usize,
+    /// The index and the time of the first epoch of the pass that went on to the relative
+    /// step, and of the last one.
+    first: Option<(usize, Time)>,
+    last: Option<(usize, Time)>,
     /// Whether the observer stopped the pass.
     stopped: bool,
 }
+
+/// What an engine gave for one rover epoch: the solution with the satellites of a single
+/// point solution, and the base epoch of the pair.
+type Answer<'a> = (
+    Result<(Solution, Vec<SppSatellite>), Error>,
+    Option<&'a ObsEpoch>,
+);
 
 /// The engine of a run.
 enum Engine<'a> {
@@ -356,14 +399,11 @@ enum Engine<'a> {
 }
 
 impl<'a> Engine<'a> {
-    /// Solves one rover epoch. The satellites are those of a single point solution.
-    fn solve(
-        &mut self,
-        rover: &ObsEpoch,
-        navigation: &Navigation,
-    ) -> Result<(Solution, Vec<SppSatellite>), Error> {
+    /// Solves one rover epoch. The satellites are those of a single point solution, the base
+    /// epoch is that of the pair.
+    fn solve(&mut self, rover: &ObsEpoch, navigation: &Navigation) -> Answer<'a> {
         match self {
-            Engine::Single(spp) => spp.solve_with_satellites(rover, navigation),
+            Engine::Single(spp) => (spp.solve_with_satellites(rover, navigation), None),
             Engine::Relative {
                 rtk,
                 pairing,
@@ -371,7 +411,8 @@ impl<'a> Engine<'a> {
             } => {
                 // With no base epoch left, the engine gets an epoch without records.
                 let none;
-                let base = match pairing.next_base(rover.time) {
+                let paired = pairing.next_base(rover.time);
+                let base = match paired {
                     Some(base) => base,
                     None => {
                         none = ObsEpoch {
@@ -382,8 +423,8 @@ impl<'a> Engine<'a> {
                         &none
                     }
                 };
-                let solution = rtk.solve(rover, base, position, navigation)?;
-                Ok((solution, Vec::new()))
+                let solution = rtk.solve(rover, base, position, navigation);
+                (solution.map(|solution| (solution, Vec::new())), paired)
             }
         }
     }
@@ -414,6 +455,8 @@ impl<'a> Engine<'a> {
             solutions: Vec::with_capacity(input.rover.len()),
             epochs: Vec::with_capacity(input.rover.len()),
             observed: 0,
+            first: None,
+            last: None,
             stopped: false,
         };
         for step in 0..input.rover.len() {
@@ -421,7 +464,8 @@ impl<'a> Engine<'a> {
                 PostPass::Forward => step,
                 PostPass::Backward => input.rover.len() - 1 - step,
             };
-            let (solved, satellites) = match self.solve(&input.rover[index], input.navigation) {
+            let (answer, base) = self.solve(&input.rover[index], input.navigation);
+            let (solved, satellites) = match answer {
                 Ok((solution, satellites)) => (Ok(solution), satellites),
                 Err(error) => (Err(error), Vec::new()),
             };
@@ -431,8 +475,13 @@ impl<'a> Engine<'a> {
                 solution: solved.as_ref(),
                 rtk: self.rtk(),
                 satellites: &satellites,
+                base,
             });
             result.observed += 1;
+            if let Some(time) = self.rtk().and_then(Rtk::processed_time) {
+                result.first.get_or_insert((index, time));
+                result.last = Some((index, time));
+            }
             if let Ok(solution) = solved {
                 result.solutions.push(solution);
                 result.epochs.push(index);
@@ -493,6 +542,9 @@ pub fn process(
         _ => PostPass::Forward,
     };
     let pass = engine.run(first, input, observer);
+    let one_line = options.one_solution
+        && matches!(&options.method, PostMethod::Relative(rtk)
+            if matches!(rtk.mode, RtkMode::Static | RtkMode::StaticStart));
     let keep_filter = direction == Direction::CombinedKeepFilter;
     let combined = keep_filter || direction == Direction::Combined;
     let length = input.rover.len();
@@ -514,8 +566,13 @@ pub fn process(
                 !pass.stopped || seen
             },
         );
+        let solutions = if one_line {
+            one_solution(pass.solutions, pass.first.map(|(_, time)| time))
+        } else {
+            pass.solutions
+        };
         return Ok(PostSolution {
-            solutions: pass.solutions,
+            solutions,
             marks,
             stopped: pass.stopped,
         });
@@ -549,6 +606,10 @@ pub fn process(
         },
     );
     let marks = solve_marks(input.marks, length, &solutions, &epochs, false, |_| true);
+    if one_line {
+        let start = combined_start(pass.first, backward.last, epochs.first().copied());
+        solutions = one_solution(solutions, start);
+    }
     Ok(PostSolution {
         solutions,
         marks,

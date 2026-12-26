@@ -2294,6 +2294,16 @@ pub const RTK_FIX_RUNS: [&str; 14] = [
 /// dynamics on and 30 s between the epochs. It has no trace and no status file.
 pub const RTK_DYNAMICS_RUN: &str = "multi_ar_dyn";
 
+/// The stored run of `commands.txt`, the section on the run with dynamics and fix-and-hold
+/// on the GPS pair: its mode, dynamics and integer mode are those that the C program takes
+/// without an option file. It has no trace and no status file.
+pub const RTK_DEFAULT_RUN: &str = "gps_ar_default";
+
+/// The stored run of `commands.txt`, the section on the moving receiver: five minutes of a
+/// receiver that drives, one epoch each second, with the default options. It has no trace and
+/// no status file.
+pub const RTK_MOVE_RUN: &str = "move_default";
+
 /// Bound of the channel bias of a status file (cycles): one print step of the `%.5f` of the
 /// C program.
 pub const STAT_CHANNEL_BIAS_BOUND: f64 = 1e-5;

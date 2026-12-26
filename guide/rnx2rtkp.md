@@ -70,6 +70,7 @@ a whole is an error.
 | `-f freq` | Frequencies of the relative modes: 1 L1, 2 L1+L2, 3 L1+L2+L5, 4 with L6 [2] |
 | `-v thres` | Threshold of the integer ambiguity check, 0 off [3.0] |
 | `-b` | Backward run |
+| `-c` | Combined run: forward and backward, one result |
 | `-i` | Instantaneous integer ambiguity search |
 | `-h` | Fix and hold integer ambiguity search [on] |
 | `-bl len std` | Baseline length and its deviation (m) |
@@ -108,6 +109,17 @@ Values that this version cannot do are listed as `option not supported: key=valu
 the run ends before any data is read. The list is in the
 [library guide](library.md#option-values-that-are-not-supported).
 
+`pos1-soltype` takes `forward`, `backward`, `combined` and `combined-nophasereset`. With
+`combined-nophasereset` the filter of the forward pass goes on in the backward pass; no
+command line option gives it.
+
+With `out-solstatic` `single` a run in the mode static or static start writes one solution
+line: the last solution, in the order of the run, whose quality is as good as that of the
+one before or better. Its time is that of the first epoch that the relative step took up,
+also when that epoch has no solution; a backward run gives the time of the solution. The
+end line then reads `solutions: 1 of <n> epochs`. Time marks give the same lines as in a
+run without this value. The other modes take no note of it.
+
 ## Antennas
 
 An option file can name the antennas: `ant1-anttype` and `ant2-anttype`, a name or `*`
@@ -127,6 +139,16 @@ type with no entry in the file is named on standard error, and the delta alone i
 - The header of the file is as RTKLIB-EX writes it; the program line is
   `rtklib2 <version>`.
 - Names with `%r`, `%b` or time key words are refused.
+- When the rover data has time marks (epoch flag 5) in the time span, the program writes a
+  second file, the events file, with one line for each mark: the position at the time of
+  the mark, or `Q=0, Time mark is not valid`. Its name is that of `-o` with the last
+  extension cut and `_events.pos` added: `-o out.pos` gives `out_events.pos`. It has the
+  header and the form of the solution file and follows the same rules for inputs. A run that
+  is not stopped then ends with the line `time marks: <n>` on standard error. Without `-o`
+  no events file is made, and none when the output is there and is no regular file, for
+  example `/dev/null` or a named pipe. A run without time marks leaves an events file of an
+  earlier run as it is and says so. After a stop the file has the marks whose next epoch
+  the run took up; after a stop of a combined run it has the header only.
 
 ## Exit codes and stop
 
@@ -141,8 +163,9 @@ All messages go to standard error. At the end of a run one line says
 
 `SIGINT` (Ctrl-C) and `SIGTERM` stop a run once its inputs are read: the solutions of the
 epochs before the stop are written, the last line is `stopped: <n> of <m> epochs` and the
-exit code is 1. Before the inputs are read, the signal ends the program and nothing is
-written.
+exit code is 1. A combined run that is stopped has no solution line, only the header; it
+solves each epoch twice, so `<m>` is twice the count of rover epochs. Before the inputs are
+read, the signal ends the program and nothing is written.
 
 ## Examples
 
@@ -157,14 +180,13 @@ rtklib2 rnx2rtkp -p 3 -i -a -l 35.13 139.62 75.8 -o out.pos rover.obs base.obs n
 This version refuses, each with a message:
 
 - the modes `dgps`, `movingbase`, `fixed` and PPP (`-p 1`, `5` to `9`);
-- combined runs (`-c`);
 - a solution status file (`-y`, `out-outstat`), which the library can write;
 - NMEA output (`-n`);
 - the other values of the [list of option values that are not
   supported](library.md#option-values-that-are-not-supported), for example precise
   ephemerides.
 
-A single point run is always forward, so `-b` changes nothing there, as in RTKLIB-EX.
+A single point run is always forward, so `-b` and `-c` change nothing there, as in
+RTKLIB-EX.
 
-It does not have receiver name lists (`--rover`, `--base`), an events file of time marks
-or the trace file (`-x`).
+It does not have receiver name lists (`--rover`, `--base`) or the trace file (`-x`).

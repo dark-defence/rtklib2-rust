@@ -13,15 +13,20 @@
 //! [`RtkOptions::output_single`] it can be a single point solution when the relative step
 //! ends early or its iteration fails.
 //!
-//! With [`RtkOptions::ambiguity`] on (off by default) a float epoch is followed by a search
-//! for the integers of the double-differenced phase biases, in each epoch on its own: a
-//! search that passes the ratio test gives a `Fix` solution. The search can leave one
+//! With [`RtkOptions::ambiguity`] on, as it is by default, a float epoch is followed by a
+//! search for the integers of the double-differenced phase biases, in each epoch on its own:
+//! a search that passes the ratio test gives a `Fix` solution. The search can leave one
 //! satellite out in turn and can be repeated without new satellites. BeiDou satellites are
 //! searched only when [`AmbiguityOptions::beidou`] is on, as in RTKLIB-EX it is off by
 //! default. With [`AmbiguityMode::Instantaneous`] the phase biases start new in each epoch,
 //! and with [`RtkMode::StaticStart`] the rover is static until enough epochs are fixed.
 //! With [`AmbiguityMode::FixAndHold`] the integers of the fixed epochs are held for the later
 //! epochs. A fixed solution is not proof that the integers are right.
+//!
+//! The default is [`AmbiguityMode::FixAndHold`] with [`GlonassAmbiguity::FixAndHold`], as in
+//! RTKLIB-EX. So the status of a solution is `Fix` in the fixed epochs, and code that takes
+//! only `Float` solutions must take `Fix` ones too. To switch the search off, set
+//! `options.ambiguity.mode` to [`AmbiguityMode::Off`].
 //!
 //! This module holds the engine [`Rtk`] and the types that the engine and its callers
 //! share: [`RtkOptions`], [`RtkEvent`] (the messages of the engine), the status views
@@ -57,7 +62,7 @@
 //! use rtklib2_core::coord::EcefPosition;
 //! use rtklib2_core::ephemeris::{Ephemeris, GroupDelay, Navigation};
 //! use rtklib2_core::obs::{ObsEpoch, SatObs, SignalObs};
-//! use rtklib2_core::rtk::{DoubleDifferencePass, ResidualKind, Rtk, RtkOptions};
+//! use rtklib2_core::rtk::{AmbiguityMode, DoubleDifferencePass, ResidualKind, Rtk, RtkOptions};
 //! use rtklib2_core::sat::{Satellite, System};
 //! use rtklib2_core::signal::Code;
 //! use rtklib2_core::spp::{SolutionStatus, Spp, SppOptions};
@@ -105,6 +110,7 @@
 //!
 //! let mut options = RtkOptions::default();
 //! options.frequencies = 1; // One L1 signal; keep default masks and residual limits.
+//! options.ambiguity.mode = AmbiguityMode::Off; // No integer search: a float solution.
 //! assert!(!options.output_single);
 //! let mut rtk = Rtk::new(options)?;
 //! let base_position = EcefPosition::from_raw([6_378_137.0, 0.0, 0.0]);
@@ -254,6 +260,16 @@
 //! solution does not depend on the reference; the residuals, the outlier test and the
 //! post-fit test of each row, and the last digits of a deviation can.
 //!
+//! The effect can be far larger. A reference with a slip has a bias that just started again,
+//! and RTKLIB-EX then takes a ten times wider outlier limit for every row of its group, so it
+//! keeps rows that rtklib2 rejects. After a loss of signal the two solutions can then differ
+//! by metres. Measured with the default options on a public recording of a receiver that
+//! drives in a city (50 minutes, one epoch each second; see
+//! `testdata/reference/commands.txt`, section 58): of 2999 lines, 932 differ by more than
+//! 1 cm and 278 by more than 1 m, at most 75 m; the status differs in 81 lines; 739 lines
+//! are fixed in rtklib2 and 702 in RTKLIB-EX. No true track is known, so this does not say
+//! which one is nearer.
+//!
 //! KD-RK9: with the ionosphere-free combination, the half-cycle variance (0.01 m2) is added
 //! when the half-cycle flag is set on slot 0 or on the second slot of the combination.
 //! RTKLIB-EX reads only slot 0.
@@ -310,9 +326,10 @@
 //! `(I - K H') P (I - K H')' + K R K'`, with the gain from the factors `L D L'` of
 //! `H' P H + R`. RTKLIB-EX computes `(I - K H') P` with a matrix inverse. With dynamics on
 //! and 15 s or more between the epochs that form can lose every digit: variances become zero
-//! or negative, and later positions can be wrong by kilometres. Without dynamics the
-//! deviations differ by at most 0.006 m in the stored runs. An update whose `H' P H + R` is
-//! not positive definite is refused with an error; RTKLIB-EX goes on.
+//! or negative, and later positions can be wrong by kilometres. The deviations can differ
+//! from 10 s between the epochs on, seldom from 5 s on. Without dynamics the deviations
+//! differ by at most 0.006 m in the stored runs. An update whose `H' P H + R` is not
+//! positive definite is refused with an error; RTKLIB-EX goes on.
 //!
 //! KD-RK19: with [`GlonassAmbiguity::FixAndHold`] a hold moves fractions of GLONASS phase
 //! biases into channel biases on the first two frequencies only. A third frequency has one
@@ -334,6 +351,7 @@ use crate::obs::ObsEpoch;
 use crate::sat::{Satellite, System};
 use crate::signal::Code;
 use crate::spp::{SnrMask, Solution, Spp, SppIonosphere, SppOptions};
+use crate::time::Time;
 use alloc::vec::Vec;
 use core::array;
 use residuals::nonzero;
@@ -384,7 +402,7 @@ const DEFAULT_ACCELERATION_NOISE_VERTICAL: f64 = 1e-2;
 const DEFAULT_POSITION_VARIANCE_LIMIT: f64 = 0.25;
 
 /// The RTK engine: one rover and one base station. The solution is float,
-/// or fixed when [`RtkOptions::ambiguity`] is on and the integer search passes.
+/// or fixed when [`RtkOptions::ambiguity`] is on (the default) and the integer search passes.
 ///
 /// Make it with [`Rtk::new`] and call [`Rtk::solve`] once for each rover epoch, in time
 /// order or from the last epoch to the first. The engine keeps the filter states, the
@@ -455,6 +473,8 @@ pub struct Rtk {
     ambiguity: ambiguity::AmbiguityState,
     /// The searches of the last call.
     attempts: Vec<AmbiguityAttempt>,
+    /// The time of [`Rtk::processed_time`].
+    processed: Option<Time>,
 }
 
 impl Rtk {
@@ -485,6 +505,7 @@ impl Rtk {
             base_epochs: interpolation::BaseEpochs::default(),
             ambiguity: ambiguity::AmbiguityState::default(),
             attempts: Vec::new(),
+            processed: None,
         })
     }
 
@@ -587,6 +608,18 @@ impl Rtk {
         nav: &Navigation,
     ) -> Result<Solution, Error> {
         relative::solve(self, rover, base, base_position, nav)
+    }
+
+    /// The time (GPST) of the epoch of the last call of [`Rtk::solve`], when the call went
+    /// on to the relative step: also when that step then ended with an error or gave no
+    /// solution. It is the rover time, less the receiver clock error when this call computed
+    /// a single point position that converged.
+    ///
+    /// `None` before the first call, and when the last call ended earlier: the rover epoch
+    /// has no record of the systems, there is no single point position and no dynamics, or
+    /// a value is not finite.
+    pub fn processed_time(&self) -> Option<Time> {
+        self.processed
     }
 
     /// The events of the last call of [`Rtk::solve`], in the order of the processing. The list is
@@ -872,7 +905,7 @@ pub enum ResidualKind {
     BaselineLength,
 }
 
-/// The options of the RTK engine. The defaults are the RTKLIB-EX defaults of `rnx2rtkp`.
+/// The options of the RTK engine. The defaults are the RTKLIB-EX defaults.
 ///
 /// Each field names its RTKLIB-EX option key and its default.
 #[non_exhaustive]
@@ -1085,7 +1118,8 @@ pub struct RtkOptions {
     /// term only below it, and the integer search runs only up to it (the mean of the three
     /// variances). RTKLIB-EX option `pos2-arthres1`, default 0.25.
     pub position_variance_limit: f64,
-    /// The integer ambiguity resolution. Default: off.
+    /// The integer ambiguity resolution. By default the integers are searched and held
+    /// ([`AmbiguityMode::FixAndHold`]); [`AmbiguityMode::Off`] keeps the solutions float.
     pub ambiguity: AmbiguityOptions,
     /// Antenna of the rover: the delta from the station mark and the phase centers. The
     /// default has no correction. RTKLIB-EX options `ant1-anttype`, `ant1-antdele`,

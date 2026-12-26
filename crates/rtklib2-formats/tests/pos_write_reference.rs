@@ -57,8 +57,8 @@ const CUT_PART: &str = "ABCDEFGHIJKLMNOP";
 
 /// Number of files and of lines that the test compares. A change of the stored files
 /// changes them.
-const FILES_COMPARED: usize = 233;
-const LINES_COMPARED: usize = 17630;
+const FILES_COMPARED: usize = 242;
+const LINES_COMPARED: usize = 18803;
 
 /// The options of the runs that differ from the default. A file not named here is in
 /// degrees, GPS week and time of week with 3 decimals, with blanks.
@@ -97,6 +97,7 @@ fn options_of(name: &str) -> PosOptions {
         | "pos_write_vel_xyz.pos"
         | "pos_write_systems.pos"
         | "pos_write_opts.pos"
+        | "post_comb_enu_xyz.pos"
         | "post_vel_xyz.pos"
         | "post_vel_xyz_events.pos" => o.form = Ecef,
         "pos_write_dec20.pos" => o.time_decimals = 20,
@@ -130,7 +131,8 @@ fn options_of(name: &str) -> PosOptions {
 }
 
 /// The names that [`options_of`] gives other options than the default.
-const NAMED: [&str; 40] = [
+const NAMED: [&str; 41] = [
+    "post_comb_enu_xyz.pos",
     "post_form_vel_enu_events.pos",
     "pos_form_vel_dms.pos",
     "pos_write_dms_south.pos",

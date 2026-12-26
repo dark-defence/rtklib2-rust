@@ -83,14 +83,18 @@ A usual file run has these steps.
    each rover epoch, and you give the base position as an ECEF position in metres.
    With all epochs in memory, `rtklib2::post::process` does steps 2 and 3 for you and
    pairs the epochs. An RTK run goes forward, backward or both ways with one combined
-   result; a single point run is always forward.
+   result; a single point run is always forward. With `PostOptions::one_solution` a static
+   run gives one solution in place of one for each epoch; the time of that solution is
+   that of the first epoch that the relative step took up; a backward run gives the time
+   of the solution.
 4. Write the positions with `rtklib2::pos::PosWriter`. It writes the `.pos` text of
    RTKLIB, with velocity columns on request.
 
 Check every solve result. `Rtk::solve` can give these outcomes.
 
 - `Float`: a float solution.
-- `Fix`: a solution with fixed integer ambiguities. It comes only when the search is on.
+- `Fix`: a solution with fixed integer ambiguities. It comes only when the search is on, as
+  it is by default.
 - `Dgps`: used when fewer than four satellites have a valid phase.
 - `Single`: only when the option `output_single` is on, and the relative step ends early
   or its iteration fails. If the single point step was skipped, an earlier status and
@@ -134,10 +138,12 @@ println!("{} solutions", report.solutions);
 - `PostOutput::status` asks for the status file `<name>.stat` of an RTK or single point run.
 - `run_to_writer` writes the `.pos` text into a writer and makes no file.
 - `read_data` gives the data in memory, for a run with `rtklib2::post::process`.
-- `run_to_files` writes no file of time marks. To get the position at each mark (epoch flag
-  5 of the rover file), give `RinexObs::marks` to `PostInput::marks`, run
-  `rtklib2::post::process` and write `PostSolution::marks` with `PosWriter::write_mark`
-  into a second writer.
+- When the rover files have time marks (epoch flag 5) in the span, `run_to_files` also
+  writes the events file `<name without extension>_events.pos` with the position at each
+  mark. `PostReport::marks` has the count. A run without marks leaves an events file of an
+  earlier run as it is; `PostReport::earlier_events_file` names it. A writer gets no events
+  file: there, give `RinexObs::marks` to `PostInput::marks`, run `rtklib2::post::process`
+  and write `PostSolution::marks` with `PosWriter::write_mark` into a second writer.
 - No file is made or changed before all inputs are read, the options are checked and the
   base position is found. An output that names an input is refused (on Windows not through
   a hard link).
@@ -193,8 +199,14 @@ learned.
 
 ## Fixed ambiguities
 
-The integer ambiguity search of RTK is off by default. To turn it on, set
-`options.ambiguity.mode`; the [RTK example](../crates/rtklib2/src/lib.rs) does so.
+The integer ambiguity search of RTK is on by default, as in RTKLIB-EX: the options of
+`RtkOptions::default()` search and hold the integers (`AmbiguityMode::FixAndHold`, GLONASS
+with `GlonassAmbiguity::FixAndHold`). So the status of a fixed epoch is `Fix`: code that
+takes only `Float` solutions must take `Fix` ones too. A fixed solution is no proof that
+the integers are right. To switch the search off, set `options.ambiguity.mode` to
+`AmbiguityMode::Off`; then every relative solution is float. The modes are these, set in
+`options.ambiguity.mode`; the [RTK example](../crates/rtklib2/src/lib.rs) takes the
+default.
 
 - `AmbiguityMode::Continuous`: the filter carries the float ambiguities from epoch to
   epoch, and each epoch searches their integers.
@@ -227,10 +239,11 @@ An epoch stays float, for example:
 
 A fixed solution can be wrong: the ratio test is no proof that the integers are right.
 
-GLONASS satellites are searched by default, `GlonassAmbiguity::On`. Then no bias between
-the GLONASS channels is estimated, so this is right only when both receivers have the same
-bias, as two receivers of one type mostly have. Two modes are for receivers of different
-types.
+By default GLONASS is `GlonassAmbiguity::FixAndHold` (below): its satellites enter the
+search after the first hold. With `GlonassAmbiguity::On` they are searched from the start,
+and no bias between the GLONASS channels is estimated, so this is right only when both
+receivers have the same bias, as two receivers of one type mostly have. Two modes are for
+receivers of different types.
 
 With `GlonassAmbiguity::AutoCalibration` the filter estimates one bias between the
 channels for each of the first two frequencies, and `Rtk::states` shows it
@@ -316,11 +329,12 @@ Positioning:
   The checks against RTKLIB-EX cover GPS, GLONASS, Galileo, BeiDou and QZSS. SBAS type 9
   broadcast records can supply the positions of SBAS satellites. SBAS corrections are
   not applied.
-- Forward relative positioning with a fixed base, static, kinematic or static start, on
-  one to three frequencies. An integer ambiguity search in each epoch, continuous or
-  instantaneous, can fix the solution. Options include base interpolation, cycle slip
-  checks, a baseline length constraint, an estimated ionosphere or the ionosphere-free
-  combination, and a troposphere model or estimation with gradients.
+- Relative positioning with a fixed base, static, kinematic or static start, on one to
+  three frequencies, over stored epochs forward, backward or combined. An integer ambiguity
+  search in each epoch, continuous, instantaneous or fix-and-hold (the default), can fix the
+  solution. Options include base interpolation, cycle slip checks, a baseline length
+  constraint, an estimated ionosphere or the ionosphere-free combination, and a troposphere
+  model or estimation with gradients.
 
 Receiver data:
 
@@ -566,7 +580,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 - A key with no field that decides what an engine can do is set to what the engine
   does: for example `pos1-soltype` `forward` and empty antenna types (a file cannot hold
   phase centers; the antenna deltas are written). Change
-  `pos1-soltype` with `set` for a backward run.
+  `pos1-soltype` with `set` for a backward or combined run.
 - `set_spp_options` sets `pos1-posmode` to `single`.
 - The way back keeps what the engines do, not each detail of the values; the
   documentation of `OptionSet::set_rtk_options` names the limits.
@@ -578,10 +592,9 @@ below; the methods that give options list them.
 
 - `pos1-posmode`: `dgps`, `movingbase`, `fixed` and the three PPP modes (`rtk_options`
   also `single`).
-- `pos1-soltype`: the combined solutions. An option file cannot ask for them; set
-  `PostOptions::direction` for a combined run. `rtk_options` also lists `backward`,
-  because the engine alone runs forward; `post_options` runs backward.
-- `out-solstatic` `single` in a static run.
+- `pos1-soltype`, for `rtk_options` only: `backward`, `combined` and
+  `combined-nophasereset`, because the engine alone runs forward. `post_options` takes each
+  of them.
 - Antenna types (`ant1-anttype`, `ant2-anttype`) for `rtk_options` and `post_options`: a
   type needs an antenna file. `rtk_options_with_antennas` takes it; the antenna deltas and
   `pos1-posopt2` are in the options of each method.
@@ -672,6 +685,11 @@ at 0 for them.
 
 ## Changes after version 0.1.1
 
+- `RtkOptions::default()` now searches and holds the integers, as RTKLIB-EX does
+  (`AmbiguityMode::FixAndHold`, `GlonassAmbiguity::FixAndHold`). A fixed epoch is `Fix`,
+  no longer `Float`: code that takes only `Float` must take `Fix` too. A fixed solution is
+  no proof of right integers. To keep every solution float, set `ambiguity.mode` to
+  `AmbiguityMode::Off`.
 - The new module `rtklib2::station` finds the position of a station in a station position
   file or a SINEX file, `rtklib2::post::mean_position` gives the mean single point
   position of a receiver, and `RtkOptions::single_point_options` the single point options
@@ -726,11 +744,14 @@ at 0 for them.
 - `PostInput` has the new field `marks` and `PostSolution` the new field `marks`
   (`MarkSolution`: the position at a time mark), and `PosWriter::write_mark` writes its
   line.
+- `PostOptions` has the new field `one_solution`, which `post_options` takes from
+  `out-solstatic`: one solution for a static run. `PostStep` has the new field `base` (the
+  base epoch of the pair), and `Rtk` the new method `processed_time`.
 - `read_obs_with` reads an observation file with a time span, a step or only the signals
   of the engines, and `join_obs` joins the files of one receiver.
 - The new module `rtklib2::stream::post_files` runs post-processing over files and writes
-  the `.pos` file and the status file. The new function `rinex::read_file_type` gives the
-  kind of a RINEX file.
+  the `.pos` file, the status file and the events file of time marks. The new function
+  `rinex::read_file_type` gives the kind of a RINEX file.
 
 ## Changes for code written against source before version 0.1.0
 

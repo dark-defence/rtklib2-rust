@@ -32,7 +32,7 @@ row is complete on its own. Unless a row says so, it makes no claim that the cas
 happens in real data. A row says when a stored run of the tests reaches the case.
 
 Areas of this page, in order: Time and coordinates (1); Navigation data (2); RTK (23);
-Post-processing (4); Solution and text formats (20); Option files (6); RINEX (12);
+Post-processing (5); Solution and text formats (20); Option files (6); RINEX (12);
 RTCM 3 (17); UBX (11); Converter (5); Streams and stream server (9); NTRIP (5);
 Programs (8).
 
@@ -163,7 +163,14 @@ Programs (8).
 - rtklib2 does: The reference is the highest valid satellite without a slip. Only when
   every valid satellite has a slip, it is the highest valid one.
 - Effect: Residuals, the outlier test and the last digits of a deviation can change. A
-  stored run (`multi_dop`) reaches this case.
+  stored run (`multi_dop`) reaches this case. The effect can be far larger: a reference
+  with a slip has a bias that just started again, and RTKLIB-EX then takes a ten times
+  wider outlier limit for every row of its group, so it keeps rows that rtklib2 rejects.
+  After a loss of signal the two solutions can then differ by metres. Measured with the
+  default options on a public recording of a receiver that drives in a city (50 minutes,
+  one epoch each second): of 2999 lines, 932 differ by more than 1 cm and 278 by more
+  than 1 m, at most 75 m; the status differs in 81 lines; 739 lines are fixed in rtklib2
+  and 702 in RTKLIB-EX. No true track is known, so this does not say which one is nearer.
 
 ### KD-RK9
 
@@ -254,7 +261,8 @@ Programs (8).
   adds two terms that, apart from rounding, cannot be negative on the diagonal,
   `(I - K H') P (I - K H')' + K R K'`. A matrix that is not positive definite gives an
   error.
-- Effect: Runs with dynamics on and 15 s or more between the epochs. In the stored run
+- Effect: Runs with dynamics on: the positions from 15 s between the epochs on, the
+  deviations from 10 s on, and one line of a run with 5 s (by 0.046 m). In the stored run
   `multi_ar_dyn` (30 s) RTKLIB-EX writes 26 of 120 lines, with an error of up to 40 km;
   rtklib2 writes 120 lines, at most 0.46 m from the surveyed position. In `gps_kin` (30 s)
   one line of RTKLIB-EX is 253 m from the line of rtklib2, the others are within 0.7 m. In
@@ -514,6 +522,17 @@ Programs (8).
 - Effect: No epoch is lost for the output format. A stored run of C has 118 lines of
   120 epochs.
 
+### KD-PP14
+
+- Kind: data loss or damage of a file.
+- Defined in: `rtklib2_stream::post_files` (file
+  `crates/rtklib2-stream/src/post_files.rs`).
+- C place: `src/postpos.c`: function `namefiletm`, lines 1026-1039.
+- C does: The name of the events file is the output name cut at the last dot of the whole
+  path. The output `folder.1/res` gives `folder_events.pos` in another folder.
+- rtklib2 does: Cuts the extension of the file name only: `folder.1/res_events.pos`.
+- Effect: The events file is beside its solution file. Read from the source.
+
 ### KD-PP15
 
 - Kind: data loss or damage of a file.
@@ -526,7 +545,8 @@ Programs (8).
 - C does: C writes no line for a time mark when no epoch follows it, when the epoch behind
   it is the first one that the run solves, when the position of the mark is above the limit
   of the deviation, for output as east, north and up, and in a combined run for many epochs
-  without a solution. In a relative run in one direction with a fixed base and without
+  without a solution. In a static run with one line (`out-solstatic` `single`) it writes no
+  position line for a mark. In a relative run in one direction with a fixed base and without
   `out-outsingle`, an epoch with a single point position but no relative solution takes away
   two more lines: that of a mark right before it, and that of a mark right before the next
   solved epoch.

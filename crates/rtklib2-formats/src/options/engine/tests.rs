@@ -1,6 +1,7 @@
 use super::super::table::TABLE;
 use super::*;
 use crate::pos::{PosAngleForm, PosForm, PosOptions, PosTimeForm, PosTimeSystem};
+use rtklib2_core::post::Direction;
 use rtklib2_core::spp::SppIonosphere;
 
 /// A set with these values over the defaults.
@@ -86,7 +87,7 @@ fn values_of_the_engines_are_listed() {
     check_values(
         "pos1-soltype",
         &["combined", "combined-nophasereset"],
-        relative("pos1-soltype"),
+        ["pos1-soltype", "", "", ""],
     );
     check_values(
         "pos1-sateph",
@@ -149,16 +150,7 @@ fn values_of_the_engines_are_listed() {
 #[test]
 fn values_that_depend_on_another_key_are_listed() {
     let single = ("pos1-posmode", "single");
-    let one = ("out-solstatic", "single");
-    let listed = "out-solstatic";
     check(&[
-        (&[one], ["", "", "", ""]),
-        (&[one, ("pos1-posmode", "static")], ["", "", listed, listed]),
-        (
-            &[one, ("pos1-posmode", "static-start")],
-            ["", "", listed, listed],
-        ),
-        (&[one, single], ["pos1-posmode", "", "", ""]),
         (
             &[("pos1-soltype", "combined"), single],
             ["pos1-posmode pos1-soltype", "", "", ""],
@@ -183,6 +175,20 @@ fn values_that_depend_on_another_key_are_listed() {
         let antenna = &key[..4];
         let form = format!("{antenna}-postype");
         check(&[(&[(key, value), (&form, "xyz")], ["", "", "", ""])]);
+    }
+}
+
+/// Each word of `pos1-soltype` gives the direction of a run over whole files.
+#[test]
+fn each_word_of_the_solution_type_gives_its_direction() {
+    for (word, direction) in [
+        ("forward", Direction::Forward),
+        ("backward", Direction::Backward),
+        ("combined", Direction::Combined),
+        ("combined-nophasereset", Direction::CombinedKeepFilter),
+    ] {
+        let set = set_of(&[("pos1-soltype", word)]);
+        assert_eq!(set.post_options().0.direction, direction, "{word}");
     }
 }
 
@@ -396,6 +402,14 @@ fn defaults_of_the_file_ask_for_an_integer_search() {
     }
 }
 
+/// The defaults of the integer search stand in two places, the table of the keys and the
+/// options of the engine: they are equal.
+#[test]
+fn the_keys_and_the_engine_have_the_same_defaults_of_the_search() {
+    let (options, _) = OptionSet::default().rtk_options();
+    assert_eq!(options.ambiguity, RtkOptions::default().ambiguity);
+}
+
 /// Each key with a field has a value of its own here, so a field that takes the value of
 /// another key differs.
 #[test]
@@ -579,11 +593,7 @@ fn values_without_a_field_keep_the_default_of_the_engine() {
     assert_eq!(options.mode, RtkMode::Kinematic);
     assert_eq!(options.max_outage, default.max_outage);
     assert_eq!(options.iterations, default.iterations);
-    let mut ambiguity = default.ambiguity;
-    // the defaults of a file, not of the engine
-    ambiguity.mode = AmbiguityMode::FixAndHold;
-    ambiguity.glonass = GlonassAmbiguity::FixAndHold;
-    assert_eq!(options.ambiguity, ambiguity);
+    assert_eq!(options.ambiguity, default.ambiguity);
     let off = set_of(&[("pos2-dopthres", "-1"), ("pos2-baselen", "-1")])
         .rtk_options()
         .0;
@@ -662,4 +672,16 @@ fn deltas_and_the_variation_switch_go_into_the_options() {
     assert!(options.antenna_rover.phase_centers.is_empty());
     let keys: Vec<_> = unsupported.iter().map(|value| value.key).collect();
     assert_eq!(keys, ["ant1-anttype"]);
+}
+
+/// `out-solstatic` asks a run over whole files for one solution; the run itself takes no
+/// note of it outside the static modes.
+#[test]
+fn the_solution_of_a_static_run_gives_its_option() {
+    for (word, one) in [("all", false), ("single", true)] {
+        let set = set_of(&[("out-solstatic", word)]);
+        let (options, unsupported) = set.post_options();
+        assert_eq!(options.one_solution, one, "{word}");
+        assert_eq!(unsupported, [], "{word}");
+    }
 }

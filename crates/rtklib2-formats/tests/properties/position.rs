@@ -8,7 +8,7 @@ use super::{
 };
 use rtklib2_core::Error;
 use rtklib2_core::obs::{ObsEpoch, SignalObs};
-use rtklib2_core::rtk::{Rtk, RtkEvent, RtkOptions};
+use rtklib2_core::rtk::{AmbiguityMode, Rtk, RtkEvent, RtkOptions};
 use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::signal::Code;
 use rtklib2_core::spp::{Solution, SolutionStatus, Spp, SppOptions};
@@ -126,6 +126,7 @@ fn generated_observations_keep_success_finite_and_refusal_atomic() {
         for dynamics in [false, true] {
             let mut options = RtkOptions::default();
             options.dynamics = dynamics;
+            options.ambiguity.mode = AmbiguityMode::Off;
             options.systems = run.systems.clone();
             let mut initialized = Rtk::new(options).unwrap();
             let first = initialized

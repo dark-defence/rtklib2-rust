@@ -3,7 +3,7 @@
 //! A run is one of the 20 names of `RTK_RUNS` (`testdata/reference/commands.txt`, section
 //! 14), of `RTK_OPTION_RUNS` (section 37) or of `RTK_FIX_RUNS` (section 38). [`read_rtk_run`]
 //! reads its option file, its three input files, the base position and the base epoch that C
-//! gives to its RTK step with each rover epoch ([`pair_base_epochs`]). The tests that compare
+//! gives to its RTK step with each rover epoch ([`base_pairs`]). The tests that compare
 //! the RTK engine with the stored C output use this module. It also has `engine_base` and the
 //! helper `assert_baseline_residuals`, and the rules of the loss-of-lock and Doppler slips of
 //! the four multi-system runs in `assert_events`. A test file uses it as `mod common; mod
@@ -15,15 +15,15 @@ use rtklib2_core::coord::{EcefPosition, EcefVector, EnuVector, Geodetic};
 use std::collections::BTreeMap;
 
 use crate::common::{
-    DEVIATION_BOUND, Largest, NANO, POSITION_BOUND, PointErrorMessage, PosLine, RTK_DYNAMICS_RUN,
-    RTK_FIX_RUNS, RTK_OPTION_RUNS, RTK_RATIO_BOUND, RTK_RUNS, RtkMessage, RtkTraceEpoch,
-    RtkTraceLine, SNR_MASK_KEYS, STAT_ACCELERATION_BOUND, STAT_ANGLE_BOUND, STAT_ATMOSPHERE_BOUND,
-    STAT_BIAS_BOUND, STAT_CHANNEL_BIAS_BOUND, STAT_CLOCK_BOUND, STAT_HARDWARE_BIAS_BOUND,
-    STAT_POSITION_BOUND, STAT_RESIDUAL_BOUND, STAT_VELOCITY_BOUND, STORED_OUTPUT_HOST, StatEpoch,
-    TRACE_DOPPLER_BOUND, TRACE_INTERVAL_BOUND, TRACE_RESIDUAL_BOUND, TRACE_STATE_BOUND,
-    TRACE_VARIANCE_BOUND, assert_pos_values, conf_entries, conf_value, parse_pos_lines,
-    read_rtk_run_file, read_stable_or_original_text, satellite_lists, satellite_of_c_number,
-    snr_mask_row, testdata,
+    DEVIATION_BOUND, Largest, NANO, POSITION_BOUND, PointErrorMessage, PosLine, RTK_DEFAULT_RUN,
+    RTK_DYNAMICS_RUN, RTK_FIX_RUNS, RTK_MOVE_RUN, RTK_OPTION_RUNS, RTK_RATIO_BOUND, RTK_RUNS,
+    RtkMessage, RtkTraceEpoch, RtkTraceLine, SNR_MASK_KEYS, STAT_ACCELERATION_BOUND,
+    STAT_ANGLE_BOUND, STAT_ATMOSPHERE_BOUND, STAT_BIAS_BOUND, STAT_CHANNEL_BIAS_BOUND,
+    STAT_CLOCK_BOUND, STAT_HARDWARE_BIAS_BOUND, STAT_POSITION_BOUND, STAT_RESIDUAL_BOUND,
+    STAT_VELOCITY_BOUND, STORED_OUTPUT_HOST, StatEpoch, TRACE_DOPPLER_BOUND, TRACE_INTERVAL_BOUND,
+    TRACE_RESIDUAL_BOUND, TRACE_STATE_BOUND, TRACE_VARIANCE_BOUND, assert_pos_values, conf_entries,
+    conf_value, parse_pos_lines, read_rtk_run_file, read_stable_or_original_text, satellite_lists,
+    satellite_of_c_number, snr_mask_row, testdata,
 };
 use rtklib2_core::Error;
 use rtklib2_core::coord::{covariance_to_ecef, ecef_to_enu, ecef_to_geodetic, geodetic_to_ecef};
@@ -66,16 +66,24 @@ const NAVSYS_BITS: [(u32, System); 7] = [
 /// section 14.
 ///
 /// Panics when `run` is not a name of `RTK_RUNS`, `RTK_OPTION_RUNS` or `RTK_FIX_RUNS`, and is
-/// not `RTK_DYNAMICS_RUN`.
+/// not `RTK_DYNAMICS_RUN`, `RTK_DEFAULT_RUN` or `RTK_MOVE_RUN`.
 pub fn rtk_run_inputs(run: &str) -> [&'static str; 3] {
     assert!(
         RTK_RUNS.contains(&run)
             || RTK_OPTION_RUNS.contains(&run)
             || RTK_FIX_RUNS.contains(&run)
-            || run == RTK_DYNAMICS_RUN,
+            || run == RTK_DYNAMICS_RUN
+            || run == RTK_DEFAULT_RUN
+            || run == RTK_MOVE_RUN,
         "not a stored RTK run: {run:?}"
     );
-    if run == "gps_intp" {
+    if run == RTK_MOVE_RUN {
+        [
+            "rinex/WUT000XXX_R_20253310857_05M_01S_MO.rnx",
+            "rinex/JOZE00XXX_R_20253310857_05M_01S_MO.rnx",
+            "rinex/JOZE3310_cut.25P",
+        ]
+    } else if run == "gps_intp" {
         [
             "rinex/07590920.05o",
             "rinex/30400920_60s.05o",
@@ -117,58 +125,34 @@ pub fn navsys_systems(mask: u32) -> Vec<System> {
         .collect()
 }
 
-/// The index of the base epoch that C gives to each rover epoch, for a forward run: one entry
-/// per rover epoch, `None` when C has no base record for it. The base epochs are the groups
-/// of the base observation list.
-///
-/// * Without `interpolate`: C keeps the base index of the last epoch and moves it forward
-///   while the next base epoch is not farther from the rover time, so a tie moves forward.
-///   The index never moves back. The search starts at the first base epoch. With a base list
-///   that is not empty every entry is `Some`.
-/// * With `interpolate` (the option `misc-timeinterp` on): C takes the first base epoch whose
-///   time is later than the rover time minus the time tolerance (0.025 s); the index never
-///   moves back. When no base epoch is left, the entry is `None` (C adds no base record),
-///   also for every later epoch.
-///
-/// Known limit (without `interpolate`, first rover epoch only): in C the base index starts at
-/// 0 and the first time difference is taken from the first record of the sorted observation
-/// list. The sort puts records by time only when the times differ by more than the time
-/// tolerance, then by receiver. So that first record is a rover record when the first rover
-/// epoch is not more than the time tolerance after the first base epoch, that is, also when
-/// it is earlier than the first base epoch by more than the tolerance. Then the time
-/// difference is 0, the search stops, and C takes the first base epoch. The second base epoch
-/// could be closer only when it is less than twice the tolerance after the first. The harness
-/// always starts with a normal closest search. In the 20 stored runs rover and base start at
-/// the same time, and every step between base epochs is within 1 ms of 30 s or of 60 s
-/// (counted over the whole stored files), so the harness gives the base epoch of C. The test
-/// `age_of_gps_kin_is_the_float_difference` of `rtk_reference.rs` checks the epoch for
-/// `gps_kin` (a wrong epoch would give an age of about 30 s).
-///
-/// Each list is sorted by time. This rule of C is not ported to the library; the harness
-/// holds it.
-pub fn pair_base_epochs(rover: &[Time], base: &[Time], interpolate: bool) -> Vec<Option<usize>> {
-    let mut index = 0;
-    rover
+/// The base epoch of each rover epoch, as [`process`] pairs them: an index into `base`, `None`
+/// where the engine gets an epoch without records. The tests that call the engine themselves
+/// take their base epochs from it. The rover epochs go in without records, so that no
+/// filter runs.
+pub fn base_pairs(rover: &[ObsEpoch], base: &[ObsEpoch], interpolate: bool) -> Vec<Option<usize>> {
+    let times: Vec<ObsEpoch> = rover
         .iter()
-        .map(|&time| {
-            if interpolate {
-                while index < base.len() && base[index] - time <= -DTTOL {
-                    index += 1;
-                }
-            } else if let Some(&first) = base.get(index) {
-                let mut best = (first - time).abs();
-                for (next, &candidate) in base.iter().enumerate().skip(index) {
-                    let distance = (candidate - time).abs();
-                    if distance > best {
-                        break;
-                    }
-                    best = distance;
-                    index = next;
-                }
-            }
-            (index < base.len()).then_some(index)
+        .map(|epoch| ObsEpoch {
+            time: epoch.time,
+            satellites: Vec::new(),
+            code_selection: None,
         })
-        .collect()
+        .collect();
+    let mut options = RtkOptions::default();
+    options.interpolate_base = interpolate;
+    let navigation = Navigation::new(Vec::new(), None);
+    let nowhere = EcefPosition::from_raw([0.0; 3]);
+    let input = PostInput::relative(&times, base, nowhere, &navigation);
+    let mut pairs = Vec::new();
+    process(&input, &PostOptions::relative(options), &mut |step| {
+        let paired = step
+            .base
+            .and_then(|paired| base.iter().position(|epoch| std::ptr::eq(epoch, paired)));
+        pairs.push(paired);
+        ControlFlow::Continue(())
+    })
+    .expect("options");
+    pairs
 }
 
 /// A stored RTK run, read from its option file and its input files.
@@ -185,7 +169,7 @@ pub struct RtkRun {
     pub nav: Navigation,
     /// The base position (ECEF, m): `ant2-pos1` to `ant2-pos3`.
     pub base_position: EcefPosition,
-    /// The index in `base` of the base epoch of each rover epoch (see [`pair_base_epochs`]).
+    /// The index in `base` of the base epoch of each rover epoch (see [`base_pairs`]).
     pub pairs: Vec<Option<usize>>,
     /// The station values of the headers of the rover file and the base file.
     pub stations: [ObsStation; 2],
@@ -210,11 +194,11 @@ impl RtkRun {
     }
 }
 
-/// Reads a run of `RTK_RUNS`, `RTK_OPTION_RUNS`, `RTK_FIX_RUNS` or `RTK_DYNAMICS_RUN`: the
-/// option file, the files of [`rtk_run_inputs`], the base position, the systems and the
-/// pairs. It asserts `ant2-postype=xyz`. The pairs use the time interpolation rule when
-/// `misc-timeinterp` is `on`. A run with a time step ([`run_time_step`]) keeps only the
-/// epochs of that step, of both receivers.
+/// Reads a run of `RTK_RUNS`, `RTK_OPTION_RUNS`, `RTK_FIX_RUNS`, `RTK_DYNAMICS_RUN`,
+/// `RTK_DEFAULT_RUN` or `RTK_MOVE_RUN`: the option file, the files of [`rtk_run_inputs`], the
+/// base position, the systems and the pairs. It asserts `ant2-postype=xyz`. The pairs use the
+/// time interpolation rule when `misc-timeinterp` is `on`. A run with a time step
+/// ([`run_time_step`]) keeps only the epochs of that step, of both receivers.
 pub fn read_rtk_run(run: &str) -> RtkRun {
     let conf = conf_entries(&read_rtk_run_file(run, ".conf"));
     assert_eq!(
@@ -251,9 +235,7 @@ pub fn read_rtk_run(run: &str) -> RtkRun {
     let nav = read_nav_file(testdata(nav_path))
         .unwrap_or_else(|error| panic!("navigation file of {run}: {error}"));
     let interpolate = conf_value(&conf, "misc-timeinterp").trim() == "on";
-    let rover_times: Vec<Time> = rover.iter().map(|epoch| epoch.time).collect();
-    let base_times: Vec<Time> = base.iter().map(|epoch| epoch.time).collect();
-    let pairs = pair_base_epochs(&rover_times, &base_times, interpolate);
+    let pairs = base_pairs(&rover, &base, interpolate);
     RtkRun {
         conf,
         systems: navsys_systems(mask),
@@ -1559,22 +1541,25 @@ pub struct Outcome {
     pub counts: [usize; 9],
 }
 
-/// Runs a new engine over the rover epochs of a run, each with its paired base epoch.
+/// Runs the post-processing of the library, forward, over the rover epochs of a run, and
+/// gives what the engine gave for each of them.
 pub fn run_engine(run: &RtkRun, options: RtkOptions) -> Outcome {
-    let mut rtk = Rtk::new(options).expect("valid options");
+    let input = PostInput::relative(&run.rover, &run.base, run.base_position, &run.nav);
     let mut outcome = Outcome {
         results: Vec::new(),
         events: Vec::new(),
         counts: [0; 9],
     };
-    for (index, epoch) in run.rover.iter().enumerate() {
-        let base = run.engine_base(index);
+    process(&input, &PostOptions::relative(options), &mut |step| {
         outcome
             .results
-            .push(rtk.solve(epoch, &base, &run.base_position, &run.nav));
-        event_counts(rtk.events(), &mut outcome.counts);
-        outcome.events.push(rtk.events().to_vec());
-    }
+            .push(step.solution.cloned().map_err(Clone::clone));
+        let events = step.rtk.expect("a relative run").events();
+        event_counts(events, &mut outcome.counts);
+        outcome.events.push(events.to_vec());
+        ControlFlow::Continue(())
+    })
+    .expect("valid options");
     outcome
 }
 

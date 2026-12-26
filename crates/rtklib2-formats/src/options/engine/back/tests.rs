@@ -30,12 +30,12 @@ fn changed_keys(set: &OptionSet) -> Vec<&'static str> {
 }
 
 #[test]
-fn default_options_change_the_keys_of_the_integer_search_only() {
+fn default_options_change_no_key_of_the_relative_run() {
     let mut set = OptionSet::default();
     set.set_rtk_options(&RtkOptions::default());
-    assert_eq!(changed_keys(&set), ["pos2-armode", "pos2-gloarmode"]);
+    assert!(changed_keys(&set).is_empty());
     let words = (text(&set, "pos2-armode"), text(&set, "pos2-gloarmode"));
-    assert_eq!(words, ("off".into(), "on".into()));
+    assert_eq!(words, ("fix-and-hold".into(), "fix-and-hold".into()));
     let mut set = OptionSet::default();
     set.set_spp_options(&SppOptions::default());
     assert_eq!(changed_keys(&set), ["pos1-posmode"]);

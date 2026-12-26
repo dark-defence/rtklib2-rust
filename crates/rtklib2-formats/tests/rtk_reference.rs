@@ -45,9 +45,8 @@ use common::{
 use float_doppler::cast_dopplers;
 use rtk_harness::{
     FieldLargest, RtkRun, assert_baseline_residuals, assert_double_differences, assert_events,
-    assert_status_views, check_whole_c_text, known_difference, navsys_systems, pair_base_epochs,
-    pair_options, pos_solution_lines, pos_solution_text_lines, read_rtk_run, run_engine,
-    solution_from_pos_line,
+    assert_status_views, check_whole_c_text, known_difference, navsys_systems, pair_options,
+    pos_solution_lines, pos_solution_text_lines, read_rtk_run, run_engine, solution_from_pos_line,
 };
 use rtklib2_core::Error;
 use rtklib2_core::coord::{Geodetic, ecef_to_geodetic, enu_rotation, geodetic_to_ecef};
@@ -59,7 +58,6 @@ use rtklib2_core::rtk::{
 use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::signal::Code;
 use rtklib2_core::spp::{Solution, SolutionStatus, Spp, SppOptions};
-use rtklib2_core::time::Time;
 use status_text::{VIEW_RUN_LINES, check_writers, expected_status, information_of, writers};
 
 /// A deviation bound that no finite difference is above: the six deviations of a run are
@@ -164,78 +162,6 @@ fn age_of_gps_kin_is_the_float_difference() {
         }
     }
     println!("lines where the f64 age text differs from the f32 text: {double_differences}");
-}
-
-/// A time of the unit tests: `seconds` of the week 2000.
-fn at(seconds: f64) -> Time {
-    Time::from_gps_week(2000, 0.0).expect("time") + seconds
-}
-
-fn times(seconds: &[f64]) -> Vec<Time> {
-    seconds.iter().map(|&s| at(s)).collect()
-}
-
-/// Rule. Source: the base epoch is the closest one, and a tie moves forward (C rule).
-#[test]
-fn closest_base_epoch_moves_forward_on_a_tie() {
-    let base = times(&[9.0, 11.0, 30.0]);
-    assert_eq!(
-        pair_base_epochs(&times(&[10.0]), &base, false),
-        vec![Some(1)]
-    );
-}
-
-/// Rule. Source: the base index of the last epoch is kept and moves forward only; the closest
-/// epoch of the three is found step by step (C rule).
-#[test]
-fn closest_base_epoch_picks_the_nearest_and_never_moves_back() {
-    let base = times(&[0.0, 30.0, 60.0]);
-    assert_eq!(
-        pair_base_epochs(&times(&[1.0, 28.0, 59.0]), &base, false),
-        vec![Some(0), Some(1), Some(2)]
-    );
-    // The list of rover times is not sorted on purpose (the harness asks for sorted lists):
-    // "never moves back" can only be seen with it. The second rover time (1 s) is closer to the
-    // first base epoch, but the index stays: as in C, the index is only set forward.
-    assert_eq!(
-        pair_base_epochs(&times(&[59.0, 1.0]), &base, false),
-        vec![Some(2), Some(2)]
-    );
-    assert_eq!(
-        pair_base_epochs(&times(&[59.0, 1.0]), &base, true),
-        vec![Some(2), Some(2)]
-    );
-}
-
-/// Rule. Source: with no base record the epoch has none (C rule).
-#[test]
-fn empty_base_list_gives_no_pair() {
-    let rover = times(&[1.0, 2.0]);
-    assert_eq!(pair_base_epochs(&rover, &[], false), vec![None, None]);
-    assert_eq!(pair_base_epochs(&rover, &[], true), vec![None, None]);
-}
-
-/// Rule. Source: with time interpolation the first base epoch that is less than 0.025 s before
-/// the rover epoch, or later than it, is taken (C rule, tolerance 0.025 s). A base epoch 0.02 s
-/// before the rover is taken; one 0.03 s before is not (no base epoch is left).
-#[test]
-fn interpolation_takes_the_first_base_epoch_after_rover_minus_tolerance() {
-    let base = times(&[100.0]);
-    assert_eq!(
-        pair_base_epochs(&times(&[100.02]), &base, true),
-        vec![Some(0)]
-    );
-    assert_eq!(pair_base_epochs(&times(&[100.03]), &base, true), vec![None]);
-}
-
-/// Rule. Source: the interpolation index moves forward past earlier base epochs; when none is
-/// left the entry is `None` (C rule).
-#[test]
-fn interpolation_gives_no_pair_when_no_base_epoch_is_left() {
-    assert_eq!(
-        pair_base_epochs(&times(&[10.0, 20.0, 30.0]), &times(&[10.0, 20.0]), true),
-        vec![Some(0), Some(1), None]
-    );
 }
 
 /// Rule. Source: the bits of `pos1-navsys` in the order of the bits of the system mask of C; the

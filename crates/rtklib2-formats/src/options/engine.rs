@@ -168,11 +168,8 @@ fn position_mode(set: &OptionSet, run: Run) -> bool {
 }
 
 fn solution_type(set: &OptionSet, run: Run) -> bool {
-    match run {
-        Run::Single => false,
-        Run::Rtk => set.word("pos1-soltype") != "forward",
-        Run::Post => !["forward", "backward"].contains(&set.word("pos1-soltype")),
-    }
+    // A run over whole files does each word.
+    run == Run::Rtk && set.word("pos1-soltype") != "forward"
 }
 
 /// The source of the base position. A run over whole files finds it in the data for
@@ -184,12 +181,6 @@ fn base_position_type(set: &OptionSet, run: Run) -> bool {
         Run::Rtk => !["llh", "xyz"].contains(&word),
         Run::Post => word == "rtcm",
     }
-}
-
-/// One solution for a static run.
-fn single_static(set: &OptionSet, run: Run) -> bool {
-    let fixed = ["static", "static-start"].contains(&set.word("pos1-posmode"));
-    run == Run::Post && fixed && set.word("out-solstatic") == "single"
 }
 
 use State::{Field, Judged, NoEffect, NoField, Output};
@@ -265,7 +256,7 @@ const STATES: [(&str, State); 128] = [
     ("out-maxsolstd", Field),
     ("out-height", Output(|s| s.word("out-height") == "geodetic")),
     ("out-geoid", NoEffect(BEHIND)),
-    ("out-solstatic", Judged(single_static)),
+    ("out-solstatic", Field),
     ("out-nmeaintv1", NoEffect(BEHIND)),
     ("out-nmeaintv2", NoEffect(BEHIND)),
     ("out-outstat", NoEffect(NO_SOLUTION)),
@@ -646,9 +637,12 @@ impl OptionSet {
     /// With `pos1-posmode` `single` the options are those of
     /// [`OptionSet::spp_options`] and the run is forward; `pos1-soltype` and
     /// `out-solstatic` then change nothing. In each other case the options are those of
-    /// [`OptionSet::rtk_options`]. A combined `pos1-soltype` is in the list, and the
-    /// direction is forward; for a combined run set [`PostOptions::direction`]. With the
-    /// `ant2-postype` `single`, `posfile` or `rinexhead`, [`OptionSet::base_position`]
+    /// [`OptionSet::rtk_options`], and `forward`, `backward`, `combined` and
+    /// `combined-nophasereset` of `pos1-soltype` give [`Direction::Forward`],
+    /// [`Direction::Backward`], [`Direction::Combined`] and
+    /// [`Direction::CombinedKeepFilter`]. `out-solstatic` `single` gives
+    /// [`PostOptions::one_solution`], which a run takes note of in a static mode only. With
+    /// the `ant2-postype` `single`, `posfile` or `rinexhead`, [`OptionSet::base_position`]
     /// gives `None`: the run over files (`post_files` of the crate `rtklib2-stream`) finds
     /// the position.
     pub fn post_options(&self) -> (PostOptions, Vec<UnsupportedOption>) {
@@ -657,9 +651,13 @@ impl OptionSet {
             return (PostOptions::single(options), unsupported);
         }
         let mut options = PostOptions::relative(self.engine_options());
-        if self.word("pos1-soltype") == "backward" {
-            options.direction = Direction::Backward;
-        }
+        options.direction = match self.word("pos1-soltype") {
+            "backward" => Direction::Backward,
+            "combined" => Direction::Combined,
+            "combined-nophasereset" => Direction::CombinedKeepFilter,
+            _ => Direction::Forward,
+        };
+        options.one_solution = self.word("out-solstatic") == "single";
         (options, self.listed(Run::Post, false))
     }
 

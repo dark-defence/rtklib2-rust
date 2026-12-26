@@ -7,7 +7,7 @@ Pages: [library](library.md), [convbin](convbin.md), [rnx2rtkp](rnx2rtkp.md),
 [str2str](str2str.md), [GUI](gui.md), [fixed C defects](fixed-c-defects.md).
 
 The rows of this page are listed by area, in this order: Time and coordinates (4);
-Navigation data (18); Positioning (3); RTK (9); Post-processing (6); Solution and text
+Navigation data (18); Positioning (3); RTK (9); Post-processing (7); Solution and text
 formats (12); Option files (2); RINEX (14); RTCM 3 (12); UBX (11); Converter (8);
 Streams and stream server (58); NTRIP (20); Programs (11). The group "Kept as in C"
 follows them.
@@ -54,8 +54,7 @@ changes do not prove that the current version agrees on those targets.
   refuses the values named in this list that the engines cannot do, a solution status
   file, NMEA output, receiver names (`--rover`, `--base`), key words in names, wildcards
   (`*`) in input names, packed input files (`.gz`, `.Z`, `.zip`, `.tar`, Hatanaka) and the
-  trace file (`-x`). It writes no events file (see the [command guide](rnx2rtkp.md)). A
-  single point run is always forward, as in RTKLIB-EX.
+  trace file (`-x`). A single point run is always forward, as in RTKLIB-EX.
 - An option file is read whole, but not every value of it works: the engines and the
   position writer cannot do some (see [option values that are not
   supported](library.md#option-values-that-are-not-supported)).
@@ -698,6 +697,21 @@ Each row below is complete on its own, with the C place at the reference commit.
 - Effect: The first epoch can get another base epoch, so its age and solution can differ.
   This needs two first base epochs not more than 0.05 s apart. Read from the source; no
   stored data has base epochs that close.
+
+### KD-PP16
+
+- Kind: design choice.
+- Defined in: `rtklib2_stream::post_files` (file
+  `crates/rtklib2-stream/src/post_files.rs`).
+- C place: `src/postpos.c`: function `execses`, lines 1150-1213.
+- C does: A run makes the events file `_events.pos`, also when the rover file has no time
+  mark. It then has the header only. Without an output name it makes `_events.pos` in the
+  working folder. When the events file cannot be made, for example beside `/dev/null`, it
+  writes no solution (read in the source).
+- rtklib2 does: Makes the file only when there is a time mark in the time span. An events
+  file of an earlier run stays as it is, and the command names it. It makes none for
+  standard output, a device or a named pipe.
+- Effect: A run without marks writes one file less.
 
 ### KD-PP18
 
@@ -2691,7 +2705,7 @@ Each row below is complete on its own, with the C place at the reference commit.
 - C does: Prints a status line for each epoch.
 - rtklib2 does: Prints no status lines. Each note of the option file reader goes to
   standard error as `<file>: <note>`, and one line at the end says how many epochs have a
-  solution.
+  solution. A run with time marks adds the line `time marks: <n>`.
 - Effect: The text on the screen differs. The files are not affected.
 
 ### KD-RX5
@@ -2702,8 +2716,9 @@ Each row below is complete on its own, with the C place at the reference commit.
 - C does: The program sets no signal handler. A signal ends it at once, and its file can
   end inside a line.
 - rtklib2 does: After the inputs are read, `SIGINT` and `SIGTERM` stop the run cleanly:
-  the solutions of the epochs before the stop are written and the exit code is 1.
-  `SIGHUP` keeps its action.
+  the solutions of the epochs before the stop are written and the exit code is 1. A
+  combined run that is stopped has no solution line, and its count of epochs is twice that
+  of the rover, one for each pass. `SIGHUP` keeps its action.
 - Effect: A stopped run leaves whole lines. Read from the C source.
 
 ### KD-RX7
@@ -2756,6 +2771,22 @@ These behaviors of the C code are kept on purpose.
 - rtklib2 does: Does the same, and gives a note with the line number (not for `off` as
   `pos1-tidecorr`).
 - Effect: Old files read as in C, and the caller can see each guess.
+
+### KD-PP4
+
+- Kind: kept as in C.
+- Defined in: `rtklib2_core::post` (file `crates/rtklib2-core/src/post.rs`).
+- C place: `src/postpos.c`: function `procpos`, lines 481-489 and 519-521; function
+  `combres`, lines 584-586, 606-633, 642-651 and 667-669.
+- C does: The one line of a static run with `out-solstatic` `single` has the time of the
+  first epoch that reached the filter, also when that epoch has no solution. In a run that
+  goes back, a later solution with an earlier time takes that place.
+- rtklib2 does: Does the same but in one case: in a combined run with dynamics, when neither
+  pass solves the first epoch and the forward pass has no single point position or no
+  velocity there, RTKLIB-EX takes the time of a later epoch and rtklib2 that of the first.
+  Read in the source, seen in no data.
+- Effect: The time of the line can be that of an epoch without a solution: with a base
+  that starts late, a forward run writes the time of the first rover epoch and the age 0.
 
 ### K14
 

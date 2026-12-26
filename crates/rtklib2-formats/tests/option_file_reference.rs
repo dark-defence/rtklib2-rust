@@ -23,9 +23,9 @@ mod common;
 mod rtk_harness;
 
 use common::{
-    DEVIATION_BOUND, Largest, POSITION_BOUND, RTK_DYNAMICS_RUN, RTK_FIX_RUNS, RTK_OPTION_RUNS,
-    RTK_RUNS, assert_pos_values, header_of, option_lines_of, parse_pos_lines, read_bytes,
-    read_reference_text, str1_epochs, str1_nav, testdata,
+    DEVIATION_BOUND, Largest, POSITION_BOUND, RTK_DEFAULT_RUN, RTK_DYNAMICS_RUN, RTK_FIX_RUNS,
+    RTK_MOVE_RUN, RTK_OPTION_RUNS, RTK_RUNS, assert_pos_values, header_of, option_lines_of,
+    parse_pos_lines, read_bytes, read_reference_text, str1_epochs, str1_nav, testdata,
 };
 use rtk_harness::{
     WHOLE_C_TEXT_RULE, pair_options, pos_solution_lines, pos_solution_text_lines, read_rtk_run,
@@ -290,7 +290,7 @@ fn rtk_options_and_base_of_each_stored_rtk_run_are_those_of_the_harness() {
         .iter()
         .chain(&RTK_OPTION_RUNS)
         .chain(&RTK_FIX_RUNS)
-        .chain([&RTK_DYNAMICS_RUN])
+        .chain([&RTK_DYNAMICS_RUN, &RTK_DEFAULT_RUN, &RTK_MOVE_RUN])
         .copied()
         .collect();
     for name in &runs {
@@ -320,7 +320,7 @@ fn rtk_options_of_each_stored_run_come_back_from_a_written_set() {
         .iter()
         .chain(&RTK_OPTION_RUNS)
         .chain(&RTK_FIX_RUNS)
-        .chain([&RTK_DYNAMICS_RUN]);
+        .chain([&RTK_DYNAMICS_RUN, &RTK_DEFAULT_RUN, &RTK_MOVE_RUN]);
     for name in runs {
         let options = pair_options(&read_rtk_run(name));
         let mut set = OptionSet::default();
@@ -340,8 +340,8 @@ type FileLists = (&'static str, &'static str, &'static str, &'static str);
 const FILE_LISTS: [FileLists; 15] = [
     ("options/f9p_ppk.conf",
         "pos1-soltype ant2-postype",
-        "pos1-soltype",
-        "pos1-soltype out-outopt"),
+        "",
+        "out-outopt"),
     ("reference/post_ant_name.conf",
         "ant1-anttype ant2-anttype",
         "ant1-anttype ant2-anttype",
@@ -355,10 +355,9 @@ const FILE_LISTS: [FileLists; 15] = [
     ("reference/post_form_rtk.conf", "", "", "out-outopt"),
     ("reference/post_back_float.conf", "pos1-soltype", "", ""),
     ("reference/post_back_fix.conf", "pos1-soltype", "", ""),
-    ("reference/post_comb_float.conf", "pos1-soltype", "pos1-soltype", "pos1-soltype"),
-    ("reference/post_one_fore.conf", "", "out-solstatic", "out-solstatic"),
-    ("reference/post_one_comb.conf", "pos1-soltype", "pos1-soltype out-solstatic",
-        "pos1-soltype out-solstatic"),
+    ("reference/post_comb_float.conf", "pos1-soltype", "", ""),
+    ("reference/post_one_fore.conf", "", "", ""),
+    ("reference/post_one_comb.conf", "pos1-soltype", "", ""),
     ("reference/rtk_gps_nodyn.conf", "", "", ""),
     ("options/unusual.conf", "", "", "out-outopt"),
 ];

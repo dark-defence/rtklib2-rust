@@ -18,9 +18,9 @@ use common::{
 };
 use std::collections::BTreeSet;
 
-/// The runs of section 42, part (b), in the order of the table, and then those of section 47:
-/// name, start option file and the changed keys as `key=value`, in the order of the table.
-const OPTION_FILES: [(&str, &str, &[&str]); 53] = [
+/// The runs of section 42, part (b), in the order of the table, then those of sections 47 and
+/// 62: name, start option file and the changed keys as `key=value`, in the order of the table.
+const OPTION_FILES: [(&str, &str, &[&str]); 54] = [
     ("back_float", "gps_nodyn", &["pos1-soltype=backward"]),
     ("back_fix", "gps_ar_cont", &["pos1-soltype=backward"]),
     ("back_intp", "gps_intp", &["pos1-soltype=backward"]),
@@ -321,6 +321,11 @@ const OPTION_FILES: [(&str, &str, &[&str]); 53] = [
         "multi_kin",
         &["pos1-soltype=backward", "pos1-elmask=43", "pos1-navsys=1"],
     ),
+    (
+        "comb_enu_xyz",
+        "multi_ar_glo",
+        &["pos1-soltype=combined", "out-solformat=xyz"],
+    ),
 ];
 
 /// The names of the files of `testdata/reference` that start with `post_` and end with
@@ -360,8 +365,8 @@ fn option_files_are_start_files_with_the_changes_of_the_table() {
 }
 
 /// Solution lines, lines with Q 1, with Q 2, with Q 4, with Q 5 and lines of the events file of
-/// each run of section 42, part (d), and of sections 47, 50 and 61.
-const RESULTS: [(&str, [usize; 6]); 69] = [
+/// each run of section 42, part (d), and of sections 47, 50, 61 and 62.
+const RESULTS: [(&str, [usize; 6]); 73] = [
     ("back_float", [115, 0, 115, 0, 0, 0]),
     ("back_fix", [115, 109, 6, 0, 0, 0]),
     ("back_intp", [115, 0, 115, 0, 0, 0]),
@@ -380,6 +385,9 @@ const RESULTS: [(&str, [usize; 6]); 69] = [
     ("one_fore", [1, 0, 1, 0, 0, 0]),
     ("one_back", [1, 0, 1, 0, 0, 0]),
     ("one_comb", [1, 0, 1, 0, 0, 0]),
+    ("one_late_fore", [1, 0, 1, 0, 0, 0]),
+    ("one_late_back", [1, 0, 1, 0, 0, 0]),
+    ("one_late_comb", [1, 0, 1, 0, 0, 0]),
     ("stat_state", [12, 3, 9, 0, 0, 0]),
     ("stat_comb", [12, 12, 0, 0, 0, 0]),
     ("stat_single", [6, 0, 0, 0, 6, 0]),
@@ -431,6 +439,7 @@ const RESULTS: [(&str, [usize; 6]); 69] = [
     ("part_near", [5, 0, 5, 0, 0, 0]),
     ("part_intp", [6, 0, 6, 0, 0, 0]),
     ("base_mask", [4, 0, 4, 0, 0, 0]),
+    ("comb_enu_xyz", [120, 118, 2, 0, 0, 0]),
 ];
 
 /// The lines of a stored file that are no header lines, without the line ends.
@@ -891,6 +900,7 @@ fn files_have_the_listed_sizes() {
         (50, "Runs of rnx2rtkp"),
         (52, "Runs of rnx2rtkp"),
         (61, "Runs of rnx2rtkp"),
+        (62, "Combined runs of rnx2rtkp"),
     ] {
         let later = commands
             .split_once(&format!("\n{number}. {title}"))
@@ -919,7 +929,7 @@ fn files_have_the_listed_sizes() {
 }
 
 /// Number of files of the changed program for the post-processing runs.
-const STABLE_POST_FILES: usize = 34;
+const STABLE_POST_FILES: usize = 35;
 
 /// The file in which the covariance of the unchanged program collapses (variances of 0 and
 /// deviations of thousands of metres, with east, north, up positions): its deviations are no
@@ -932,9 +942,10 @@ const COLLAPSED_POSITION_BOUND: f64 = 0.01;
 /// The one line whose Q differs: file, time of week (s), old Q and new Q.
 const CHANGED_Q: (&str, &str, &str, &str) = ("post_comb_valid.pos", "173760.000", "1", "2");
 
-/// The files whose positions are equal as numbers: east, north and up, or degrees, minutes and
-/// seconds.
-const EQUAL_POSITIONS: [&str; 3] = [
+/// The files whose positions are equal as numbers: x, y and z, east, north and up, or degrees,
+/// minutes and seconds.
+const EQUAL_POSITIONS: [&str; 4] = [
+    "post_comb_enu_xyz.pos",
     "post_comb_enu.pos",
     "post_form_vel_enu.pos",
     "post_flags_over.pos",

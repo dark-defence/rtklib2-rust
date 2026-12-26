@@ -274,6 +274,7 @@ pub(super) fn solve(
     rtk.double_differences.clear();
     rtk.baseline_residuals.clear();
     rtk.attempts.clear();
+    rtk.processed = None;
     // an epoch without records is skipped (known difference D15)
     let excluded = &rtk.options.excluded_satellites;
     let rover = prepare(rover, &rtk.options.systems, excluded);
@@ -343,6 +344,7 @@ fn solve_epoch(
             return Err(error.clone());
         }
     }
+    rtk.processed = rtk.solution.time;
     if let (Some(previous), Some(time)) = (previous, rtk.solution.time) {
         rtk.tt = time - previous;
     }
@@ -1009,12 +1011,14 @@ mod tests {
         Time::from_gps_week(2000, 100.0).unwrap()
     }
 
-    /// Options for GPS only.
+    /// Options for GPS only. No integer search: the tests are about the float step.
     fn gps_only() -> RtkOptions {
-        RtkOptions {
+        let mut options = RtkOptions {
             systems: alloc::vec![System::Gps],
             ..RtkOptions::default()
-        }
+        };
+        options.ambiguity.mode = AmbiguityMode::Off;
+        options
     }
 
     /// A base position with a norm above half of the earth radius.
@@ -1598,12 +1602,14 @@ mod tests {
         assert!(!rtk.events().contains(&RtkEvent::NotFinite));
     }
 
-    /// Options for GPS and Galileo.
+    /// Options for GPS and Galileo. No integer search: the tests are about the float step.
     fn gps_and_galileo() -> RtkOptions {
-        RtkOptions {
+        let mut options = RtkOptions {
             systems: Vec::from([System::Gps, System::Galileo]),
             ..RtkOptions::default()
-        }
+        };
+        options.ambiguity.mode = AmbiguityMode::Off;
+        options
     }
 
     /// E05 with the values of `full_record`, the L1C pseudorange `l1c` in place of its own,
