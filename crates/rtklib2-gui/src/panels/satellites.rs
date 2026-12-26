@@ -510,10 +510,10 @@ fn key(ui: &mut egui::Ui, counts: &Counts, calculating: bool, recording: bool) {
 
 #[cfg(test)]
 mod tests {
-    use crate::receivers::ReceiverId;
     use std::time::Instant;
 
     use super::*;
+    use crate::receivers::ReceiverId;
     use crate::satellites::tests::at_clock;
     use crate::track::{SolutionKind, TrackOrigin, TrackPoint};
 
@@ -578,18 +578,18 @@ mod tests {
 
     // The receiver first; in a gap and after the end its last epoch; before all, none.
     #[test]
-    fn p10_the_position_is_that_of_the_moment_or_the_last_one_before() {
+    fn the_position_is_that_of_the_moment_or_the_last_one_before() {
         let tracks = two_tracks(true, 0.0);
-        assert_eq!(found(&tracks, 3.0), Some(place(0.0, 3.0)), "P10 at 3");
-        assert_eq!(found(&tracks, 12.0), Some(place(0.0, 10.0)), "P10 gap");
-        assert_eq!(found(&tracks, 25.0), Some(place(0.0, 25.0)), "P10 at 25");
-        assert_eq!(found(&tracks, 90.0), Some(place(0.0, 30.0)), "P10 after");
-        assert_eq!(found(&tracks, -1.0), None, "P10 before");
+        assert_eq!(found(&tracks, 3.0), Some(place(0.0, 3.0)), "at 3");
+        assert_eq!(found(&tracks, 12.0), Some(place(0.0, 10.0)), "gap");
+        assert_eq!(found(&tracks, 25.0), Some(place(0.0, 25.0)), "at 25");
+        assert_eq!(found(&tracks, 90.0), Some(place(0.0, 30.0)), "after");
+        assert_eq!(found(&tracks, -1.0), None, "before");
         let newest = receiver_position(&tracks, None);
-        assert_eq!(newest, Some(place(0.0, 30.0)), "P10 newest");
+        assert_eq!(newest, Some(place(0.0, 30.0)), "newest");
         let tracks = two_tracks(false, 0.0);
-        assert_eq!(found(&tracks, 3.0), None, "P10 before rtklib2");
-        assert_eq!(found(&tracks, 7.0), Some(place(1.0, 7.0)), "P10 rtklib2");
+        assert_eq!(found(&tracks, 3.0), None, "before rtklib2");
+        assert_eq!(found(&tracks, 7.0), Some(place(1.0, 7.0)), "rtklib2");
         let mut tracks = TrackStore::default();
         let unweighted = TrackOrigin::Unweighted(ReceiverId::FIRST);
         for (origin, track, second) in [
@@ -602,17 +602,13 @@ mod tests {
             let point = TrackPoint::new(Some(time), ecef, SolutionKind::Single);
             tracks.push(origin, point, Instant::now());
         }
-        assert_eq!(found(&tracks, 3.0), Some(place(2.0, 0.0)), "P10 no weight");
-        assert_eq!(
-            found(&tracks, 7.0),
-            Some(place(1.0, 5.0)),
-            "P10 rtklib2 first"
-        );
+        assert_eq!(found(&tracks, 3.0), Some(place(2.0, 0.0)), "no weight");
+        assert_eq!(found(&tracks, 7.0), Some(place(1.0, 5.0)), "rtklib2 first");
     }
 
     #[test]
-    fn p11_an_epoch_a_little_after_the_moment_is_that_of_the_moment() {
+    fn an_epoch_a_little_after_the_moment_is_that_of_the_moment() {
         let tracks = two_tracks(true, 0.0002);
-        assert_eq!(found(&tracks, 7.0), Some(place(0.0, 7.0)), "P11");
+        assert_eq!(found(&tracks, 7.0), Some(place(0.0, 7.0)), "a little after");
     }
 }

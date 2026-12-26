@@ -335,7 +335,7 @@ impl Model {
                 {
                     self.satellites.on_time(time, at);
                 }
-                // A list is kept only while the newest NAV-PVT has a valid date and time:
+                // A list is taken only while the newest NAV-PVT has a valid date and time:
                 // else the `iTOW` of the satellites is not to be trusted either.
                 if let Decoded::NavSat(sat) = &decoded
                     && let Some(pvt) = &self.live.pvt
@@ -568,20 +568,20 @@ pub(crate) mod tests {
             model.apply(records_event(vec![old.clone(), young.clone()]));
             assert!(
                 holds(&model, &old) && holds(&model, &young),
-                "P8 before a time {hours}"
+                "before a time {hours}"
             );
             let fix = Decoded::NavPvt(Box::new(pvt_of_noon()));
             model.apply(Event::Message(fix, now));
             model.apply(records_event(Vec::new()));
-            assert!(!holds(&model, &old), "P8 the old record {hours}");
-            assert!(holds(&model, &young), "P8 the younger record {hours}");
+            assert!(!holds(&model, &old), "the old record {hours}");
+            assert!(holds(&model, &young), "the younger record {hours}");
             assert_eq!(model.satellites.time(now), Some(noon), "the time");
         }
     }
 
     // A message of satellites before the first valid time starts no list.
     #[test]
-    fn p7_satellites_before_the_first_time_are_not_kept() {
+    fn satellites_before_the_first_time_are_not_kept() {
         let now = Instant::now();
         let sat = || {
             let mut sat = nav_sat(&[(0, 5, 40, true)]);
@@ -591,17 +591,17 @@ pub(crate) mod tests {
         let held = |model: &Model| model.past.len() > 0;
         let mut model = Model::new();
         model.apply(sat());
-        assert!(!held(&model), "P7 before a time");
+        assert!(!held(&model), "before a time");
         let fix = Decoded::NavPvt(Box::new(pvt_of_noon()));
         model.apply(Event::Message(fix, now));
         model.apply(sat());
-        assert!(held(&model), "P7 after a time");
-        assert!(!held(&model.seen()), "P23 a copy for a recording");
+        assert!(held(&model), "after a time");
+        assert!(!held(&model.seen()), "a copy for a recording");
     }
 
     // While the newest NAV-PVT has no valid time, no list comes and none goes.
     #[test]
-    fn p7_a_nav_pvt_without_a_valid_time_leaves_the_lists() {
+    fn a_nav_pvt_without_a_valid_time_leaves_the_lists() {
         const ITOW_MS: u32 = 216_000_000;
         let now = Instant::now();
         let sat = |model: &mut Model, itow_ms| {
@@ -616,19 +616,19 @@ pub(crate) mod tests {
         let mut model = Model::new();
         fix(&mut model, pvt_of_noon());
         sat(&mut model, ITOW_MS);
-        assert_eq!(sat(&mut model, ITOW_MS + 10_000), 2, "P7 bench");
+        assert_eq!(sat(&mut model, ITOW_MS + 10_000), 2, "bench");
         let mut invalid = pvt_of_noon();
         invalid.utc_time = None;
         fix(&mut model, invalid);
-        assert_eq!(sat(&mut model, ITOW_MS + 60_000), 2, "P7 60 s on");
-        assert_eq!(sat(&mut model, ITOW_MS - 4 * 3_600_000), 2, "P7 hours back");
+        assert_eq!(sat(&mut model, ITOW_MS + 60_000), 2, "60 s on");
+        assert_eq!(sat(&mut model, ITOW_MS - 4 * 3_600_000), 2, "hours back");
         fix(&mut model, pvt_of_noon());
-        assert_eq!(sat(&mut model, ITOW_MS + 60_000), 3, "P7 valid again");
+        assert_eq!(sat(&mut model, ITOW_MS + 60_000), 3, "valid again");
     }
 
     // The first messages of a new week have no NAV-PVT of that week before them.
     #[test]
-    fn p6_the_lists_go_on_over_the_end_of_the_week() {
+    fn the_lists_go_on_over_the_end_of_the_week() {
         let now = Instant::now();
         let mut fix = pvt_of_noon();
         fix.itow_ms = 604_795_000;
@@ -650,7 +650,7 @@ pub(crate) mod tests {
             sat.itow_ms = itow_ms;
             model.apply(Event::Message(Decoded::NavSat(sat), now));
         }
-        assert_eq!(model.past.len(), 2, "P6 both lists");
+        assert_eq!(model.past.len(), 2, "both lists");
     }
 
     // `validDate` or `validTime` not set: the decoder gives no date or no time.
