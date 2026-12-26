@@ -14,8 +14,8 @@ use crate::live_spp::tests::live;
 use crate::message::Latest;
 use crate::ntrip_session::CasterEvent;
 use crate::ntrip_session::tests::noon_pvt;
-use crate::panels::STALE_COLOR;
 use crate::panels::dashboard::lines_are_grey;
+use crate::panels::{STALE_COLOR, system_color};
 use crate::session::{PortCorrections, PortCounts};
 
 fn connected() -> Corrections {
@@ -584,4 +584,91 @@ fn the_hover_text_of_a_row_is_escaped() {
     let rows = rtklib2_formats::ntrip::parse_source_table(line).expect("a row");
     let expected = "\\u{202e}City\n\\u{202e}1004\n\\u{202e}NET";
     assert_eq!(row_hover(&rows[0]), expected);
+}
+
+// 16 numbers, each every 0.1 s for 120 s, are 19,200 arrivals in the range: without
+// one tick for each column of pixels there would be as many ticks.
+#[test]
+fn the_drawn_timeline_has_at_most_one_tick_in_a_column() {
+    let start = Instant::now();
+    let mut corrections = Corrections::default();
+    corrections.open(fed().0);
+    corrections.take(CasterEvent::Connected(start));
+    let mut data = crate::ntrip_session::CasterData::default();
+    for step in 0..1200 {
+        let at = start + Duration::from_millis(step * 100);
+        data.reads.push_back((at, 1));
+        data.messages.extend((0..16).map(|number| (at, number)));
+    }
+    corrections.take(CasterEvent::Data(Box::new(data)));
+    let now = start + Duration::from_secs(120);
+    let shapes = shapes_of(&mut corrections, egui::vec2(520.0, 3000.0), now);
+    let (left, right) = frames(&shapes)[0];
+    let columns = (right - left).ceil() as usize + 1;
+    let count = ticks(&shapes).len();
+    assert!(
+        count > 16 * 300 && count <= 16 * columns,
+        "{count} {columns}"
+    );
+}
+
+/// The x places of the marks of GPS satellites in the colour of the system: filled
+/// discs and outlines.
+fn gps_marks(shapes: &[egui::Shape]) -> (Vec<f32>, Vec<f32>) {
+    let color = system_color(Some(System::Gps));
+    let (mut filled, mut outline) = (Vec::new(), Vec::new());
+    for shape in flat(shapes) {
+        if let egui::Shape::Circle(circle) = shape {
+            if circle.fill == color {
+                filled.push(circle.center.x);
+            } else if circle.fill == egui::Color32::TRANSPARENT && circle.stroke.color == color {
+                outline.push(circle.center.x);
+            }
+        }
+    }
+    (filled, outline)
+}
+
+// G05 has a filled mark, G09 and G12 have outlines, and a screen reader is told so.
+#[test]
+fn only_a_satellite_of_both_is_drawn_filled() {
+    let start = Instant::now();
+    let mut corrections = connected();
+    let data = crate::ntrip_session::CasterData {
+        satellites: Some(crate::ntrip_session::BaseSatellites {
+            satellites: vec![gps(12), gps(5), gps(9)],
+            at: start,
+        }),
+        ..Default::default()
+    };
+    corrections.take(CasterEvent::Data(Box::new(data)));
+    let live = LiveData {
+        sat: Some(nav_sat(start)),
+        ..LiveData::default()
+    };
+    let shapes = view_shapes(&mut corrections, &live, egui::vec2(800.0, 2000.0), start);
+    let (filled, outline) = gps_marks(&shapes);
+    assert_eq!(
+        (filled.len(), outline.len()),
+        (1, 2),
+        "{filled:?} {outline:?}"
+    );
+    assert!(outline.iter().all(|&x| x > filled[0]), "G05 stands first");
+
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+        satellites::show(ui, &corrections.received, &live, start);
+    });
+    output.textures_delta.clear();
+    let update = output.platform_output.accesskit_update.expect("an update");
+    let names: Vec<&str> = update
+        .nodes
+        .iter()
+        .filter(|(_, node)| node.role() == egui::Role::Image)
+        .filter_map(|(_, node)| node.label())
+        .collect();
+    for name in ["G05, base and receiver", "G09, base only", "G12, base only"] {
+        assert!(names.contains(&name), "{name}: {names:?}");
+    }
 }
