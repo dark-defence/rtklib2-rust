@@ -497,7 +497,8 @@ fn row_of(
 }
 
 /// Puts the number of the comparison in the place of the spread of a row. A row with no
-/// number of the comparison keeps a word that it says, and loses its spread.
+/// number of the comparison keeps a word that it says, and loses its spread. The word
+/// of a base point, which the number takes, moves to the second line.
 fn compared(texts: &mut RowTexts, spread: Option<f64>, told: Option<&Told>) {
     let Some(told) = told else {
         if spread.map(distance_text) == texts.number {
@@ -505,6 +506,9 @@ fn compared(texts: &mut RowTexts, spread: Option<f64>, told: Option<&Told>) {
         }
         return;
     };
+    if told.number.is_some() && texts.number.as_deref() == Some(BASE_NUMBER) {
+        texts.note = Some(format!("{BASE_NUMBER}, {BASE_NOTE}"));
+    }
     texts.number.clone_from(&told.number);
     texts.hover = hover_with(&told.hover, &texts.hover);
 }
@@ -2012,6 +2016,25 @@ mod tests {
         push_point(&mut store, 0.0, true);
         let texts = raw_row(&mut list, &store);
         assert_eq!(texts.number.as_deref(), Some("base point"));
+    }
+
+    #[test]
+    fn a_base_point_stays_named_under_a_number_of_the_comparison() {
+        let mut store = TrackStore::default();
+        push_point(&mut store, 0.0, true);
+        for number in ["0.96 m", "reference"] {
+            let mut texts = raw_row(&mut LayerList::default(), &store);
+            let told = Told {
+                number: Some(number.to_owned()),
+                hover: String::new(),
+            };
+            compared(&mut texts, None, Some(&told));
+            assert_eq!(texts.number.as_deref(), Some(number));
+            assert_eq!(
+                texts.note.as_deref(),
+                Some("base point, stored in the receiver, not measured")
+            );
+        }
     }
 
     // What the row of rtklib2 says before and after its first solution.
