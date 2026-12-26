@@ -137,7 +137,8 @@ type with no entry in the file is named on standard error, and the delta alone i
   refused, also when the name is written another way. No byte of it changes. On Windows a
   hard link to an input is not seen as the same file.
 - The header of the file is as RTKLIB-EX writes it; the program line is
-  `rtklib2 <version>`.
+  `rtklib2 <version>`. With `out-outopt` `on` in an option file it has the lines of the
+  processing options, with the names and deltas of the antennas that the run uses.
 - Names with `%r`, `%b` or time key words are refused.
 - When the rover data has time marks (epoch flag 5) in the time span, the program writes a
   second file, the events file, with one line for each mark: the position at the time of

@@ -533,7 +533,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 - `unsupported` is the list of a whole file: that of `post_options` and that of
   `pos_options`.
 - `pos_options` leaves the base station and the option lines empty: the program sets
-  them. A file of east, north and up needs the base station. RTKLIB writes the `ref pos`
+  them. With `out-outopt` `on` (`writes_option_lines`), `option_lines` gives the lines
+  of the processing options of RTKLIB; it takes the two antenna set-ups of
+  `rtk_options_with_antennas`, or `None` when no antenna type is named. The lines say
+  what the set holds, also a value that the engines cannot do. A file of east, north and up needs the base station. RTKLIB writes the `ref pos`
   line for relative runs with a fixed base only, so leave the base empty for a single
   point file.
 - What is in the list is under [option values that are not
@@ -607,8 +610,7 @@ below; the methods that give options list them.
 - For the single point solution: an ionosphere other than `brdc` and `qzs-brdc`, and
   the troposphere `off` and `sbas`.
 - A latitude or longitude out of range in a position, and a negative count.
-- Keys of the solution file: `out-solformat` `nmea`, `out-outopt` `on` and
-  `out-height` `geodetic`. `pos_options` and `unsupported` list them.
+- Keys of the solution file: `out-solformat` `nmea` and `out-height` `geodetic`. `pos_options` and `unsupported` list them.
 
 The list does not name `out-outstat`, and no method takes it into options. A program that
 wants a status file reads the key with `get` and writes the file with
