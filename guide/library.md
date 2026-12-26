@@ -156,8 +156,30 @@ span.
 `BasePosition` says where the base position of a relative run comes from: your own
 (`Given`), the header of the base file (`Header`), a station position file
 (`StationFile`) or the mean of the single point solutions of the base
-(`MeanOfSinglePoints`). Wild cards, keywords in names and sessions are not supported. The
+(`MeanOfSinglePoints`). The
 [documentation of the module](../crates/rtklib2-stream/src/post_files.rs) has the rules.
+
+A file name may hold `*`. For names with time keywords (`%Y`, `%n`, `%h` and the others of
+`rtklib2::keywords`), with `%r` and `%b` for lists of rovers and base stations, or for
+sessions, fill a `PlanTemplate`, call `plan` and then `run_all`:
+
+```rust,ignore
+let mut template = PlanTemplate::default();
+template.files.rover = vec!["%r%n0.%yo".to_owned()];
+template.files.base = vec!["3040%n0.%yo".to_owned()];
+template.files.navigation = vec!["brdc%n0.%yn".to_owned()];
+template.rovers = vec!["0759".to_owned()];
+template.span.start = Some(start);
+template.span.end = Some(end);
+template.session = Some(3600.0);
+template.output = "%r_%Y%m%d%h.pos".to_owned();
+let reports = run_all(&plan(&template)?, &BasePosition::Header, &output, prepare, observer)?;
+```
+
+`plan` gives the names of all runs before a file is read. `run_all` gives one report for
+each `.pos` file. An output name without time keywords gets all sessions in one file.
+`PostReport::missing_files` names the files of a span that are not there, and
+`PostReport::skipped` the sessions that had no data.
 
 ## Solution status files
 
@@ -750,7 +772,9 @@ at 0 for them.
 - `read_obs_with` reads an observation file with a time span, a step or only the signals
   of the engines, and `join_obs` joins the files of one receiver.
 - The new module `rtklib2::stream::post_files` runs post-processing over files and writes
-  the `.pos` file, the status file and the events file of time marks. The new function
+  the `.pos` file, the status file and the events file of time marks. It takes names with
+  `*` and keywords, lists of stations and sessions (`plan`, `run_all`). The new module
+  `rtklib2::stream::patterns` lists the files of a name with `*`. The new function
   `rinex::read_file_type` gives the kind of a RINEX file.
 
 ## Changes for code written against source before version 0.1.0
