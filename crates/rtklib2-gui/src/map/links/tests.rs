@@ -163,10 +163,10 @@ fn only_a_track_that_changed_is_made_again() {
     assert_eq!(lines(&long), (13, 3));
 }
 
-// 1 s would move the reference far enough at this zoom and give few enough moments.
+// At rest no N moves the reference, and 1 s would give few enough moments.
 #[test]
 fn n_is_not_below_the_usual_step_of_the_reference() {
-    let points = track(420, 30, 15.0, 0.0);
+    let points = track(420, 30, 0.0, 0.0);
     let got = Links::default().every_s(layer(1, &points), 1, 0.001);
     assert_eq!(got, Some(30.0));
 }
