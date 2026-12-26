@@ -1,6 +1,6 @@
 //! The RTK modes `dgps` and `fixed` against the output of the C program.
 //!
-//! The eight runs of `RTK_MODE_RUNS` use stored public data: `rtk_<name>.conf`, `.pos` and
+//! The eight runs of the harness list `RTK_MODE_RUNS` use stored public data: `rtk_<name>.conf`, `.pos` and
 //! `.pos.stat` of `testdata/reference` are the option file and the output of the C program
 //! built from the reference commit, for the input files of `rtk_run_inputs`; where `stable/`
 //! has a file of the changed program (`commands.txt`, section 67), that file is used. The
@@ -21,7 +21,10 @@ use common::{
     parse_pos_lines, print_largest, read_rtk_run_file,
 };
 use float_doppler::cast_dopplers;
-use rtk_harness::{RTK_MODE_RUNS, check_whole_c_text, pair_options, read_rtk_run};
+use rtk_harness::{
+    WHOLE_C_TEXT_RULE, check_whole_c_text, pair_options, pos_solution_lines,
+    pos_solution_text_lines, read_rtk_run,
+};
 use rtklib2_core::rtk::Rtk;
 use rtklib2_core::spp::{Solution, SolutionStatus};
 use status_text::{check_writers, information_of, writers};
@@ -89,11 +92,12 @@ const COUNTS: [Counts; 8] = [
     },
 ];
 
-/// The run whose first epoch has a position covariance with three equal variances. Its
-/// covariances in the local frame are rounding noise, and their printed sign of zero is that
-/// of C only when the covariance is rounded to `f32` first, as C holds it (known difference
-/// K10 of `rtklib2_formats::pos`).
-const ROUNDED_COVARIANCE_RUN: &str = "multi_fixed_ar";
+/// The runs whose position covariances are rounded to `f32` before the comparison of
+/// the text, as C holds them (known difference K10 of `rtklib2_formats::pos`):
+/// `multi_fixed_ar` for the sign of a covariance that prints as zero, `gps_dgps_dyn`
+/// for the last digit of a deviation, because code-only deviations are metres. A listed
+/// run differs from C in a line without the rounding.
+const ROUNDED_COVARIANCE_RUNS: [&str; 2] = ["multi_fixed_ar", "gps_dgps_dyn"];
 
 /// Rounds each covariance to `f32` and back.
 fn round_covariances(solutions: &mut [Solution]) {
@@ -130,56 +134,111 @@ fn check_line(run: &str, index: usize, solution: &Solution, line: &PosLine, larg
     );
 }
 
-/// Each run through the engine, epoch by epoch: every solution line within the bounds, and
-/// the status text at both levels as the C file (`check_writers`). In a release build on
-/// macOS on ARM64 the solution lines and the status text are the C text (rule RT), for
-/// [`ROUNDED_COVARIANCE_RUN`] after its covariances are rounded.
-#[test]
-fn the_dgps_and_fixed_runs_agree_with_the_c_program() {
-    for ((name, _), counts) in RTK_MODE_RUNS.iter().zip(COUNTS) {
-        let name = *name;
-        assert_eq!(name, counts.run);
-        let mut run = read_rtk_run(name);
-        // the Doppler as C holds it (`cast_dopplers`)
-        cast_dopplers(&mut run.rover);
-        cast_dopplers(&mut run.base);
-        let lines = parse_pos_lines(&read_rtk_run_file(name, ".pos"));
-        assert_eq!(lines.len(), counts.lines, "{name}: C lines");
-        let mut rtk = Rtk::new(pair_options(&run)).expect("valid options");
-        let mut writers = writers();
-        let mut solutions = Vec::new();
-        for (index, rover) in run.rover.iter().enumerate() {
-            let base = run.engine_base(index);
-            let Ok(solution) = rtk.solve(rover, &base, &run.base_position, &run.nav) else {
-                continue;
-            };
-            for writer in &mut writers {
-                writer.write_rtk(&solution, &rtk).expect("written");
-            }
-            solutions.push(solution);
-        }
-        assert_eq!(solutions.len(), lines.len(), "{name}: solutions");
-        let mut largest = Largest::default();
-        for (index, (solution, line)) in solutions.iter().zip(&lines).enumerate() {
-            check_line(name, index, solution, line, &mut largest);
-        }
-        println!("{name}:");
-        print_largest(&largest);
-        let q = [
-            SolutionStatus::Fix,
-            SolutionStatus::Float,
-            SolutionStatus::Dgps,
-        ]
-        .map(|status| solutions.iter().filter(|s| s.status == status).count());
-        assert_eq!(q, counts.q, "{name}: Q 1, 2 and 4");
-        if name == ROUNDED_COVARIANCE_RUN {
-            round_covariances(&mut solutions);
-        }
-        check_whole_c_text(name, &solutions.iter().collect::<Vec<_>>());
-        if let Some(expected) = counts.status_lines {
-            assert!(information_of(name).is_empty(), "{name}: information");
-            let status_lines = check_writers(name, writers, &[]);
-            assert_eq!(status_lines, expected, "{name}: status lines");
-        }
+/// Without the rounding, a listed run differs from the C text in at least one solution
+/// line; else its entry is not needed. Only a build that has the text of C shows it.
+fn check_rounding_is_needed(run: &str, solutions: &[Solution]) {
+    if !WHOLE_C_TEXT_RULE {
+        return;
     }
+    let text = read_rtk_run_file(run, ".pos");
+    let written = pos_solution_lines(&solutions.iter().collect::<Vec<_>>());
+    let stored = pos_solution_text_lines(&text);
+    assert!(
+        written.iter().zip(&stored).any(|(a, b)| a.as_str() != *b),
+        "{run}: every line equals C without rounding; take the run out of the list"
+    );
+}
+
+/// One run through the engine, epoch by epoch: every solution line within the bounds, and
+/// the status text at both levels as the C file (`check_writers`). In a release build on
+/// macOS on ARM64 the solution lines and the status text are the C text (rule RT), for the
+/// runs of [`ROUNDED_COVARIANCE_RUNS`] after their covariances are rounded.
+fn check_run(name: &str) {
+    let counts = COUNTS
+        .iter()
+        .find(|counts| counts.run == name)
+        .expect("a run of COUNTS");
+    let mut run = read_rtk_run(name);
+    // the Doppler as C holds it (`cast_dopplers`)
+    cast_dopplers(&mut run.rover);
+    cast_dopplers(&mut run.base);
+    let lines = parse_pos_lines(&read_rtk_run_file(name, ".pos"));
+    assert_eq!(lines.len(), counts.lines, "{name}: C lines");
+    let mut rtk = Rtk::new(pair_options(&run)).expect("valid options");
+    let mut writers = writers();
+    let mut solutions = Vec::new();
+    for (index, rover) in run.rover.iter().enumerate() {
+        let base = run.engine_base(index);
+        let Ok(solution) = rtk.solve(rover, &base, &run.base_position, &run.nav) else {
+            continue;
+        };
+        for writer in &mut writers {
+            writer.write_rtk(&solution, &rtk).expect("written");
+        }
+        solutions.push(solution);
+    }
+    assert_eq!(solutions.len(), lines.len(), "{name}: solutions");
+    let mut largest = Largest::default();
+    for (index, (solution, line)) in solutions.iter().zip(&lines).enumerate() {
+        check_line(name, index, solution, line, &mut largest);
+    }
+    println!("{name}:");
+    print_largest(&largest);
+    let q = [
+        SolutionStatus::Fix,
+        SolutionStatus::Float,
+        SolutionStatus::Dgps,
+    ]
+    .map(|status| solutions.iter().filter(|s| s.status == status).count());
+    assert_eq!(q, counts.q, "{name}: Q 1, 2 and 4");
+    if ROUNDED_COVARIANCE_RUNS.contains(&name) {
+        check_rounding_is_needed(name, &solutions);
+        round_covariances(&mut solutions);
+    }
+    check_whole_c_text(name, &solutions.iter().collect::<Vec<_>>());
+    if let Some(expected) = counts.status_lines {
+        assert!(information_of(name).is_empty(), "{name}: information");
+        let status_lines = check_writers(name, writers, &[]);
+        assert_eq!(status_lines, expected, "{name}: status lines");
+    }
+}
+
+#[test]
+fn gps_dgps_agrees_with_the_c_program() {
+    check_run("gps_dgps");
+}
+
+#[test]
+fn gps_dgps_reject_agrees_with_the_c_program() {
+    check_run("gps_dgps_reject");
+}
+
+#[test]
+fn multi_dgps_iono_agrees_with_the_c_program() {
+    check_run("multi_dgps_iono");
+}
+
+#[test]
+fn gps_fixed_iono_agrees_with_the_c_program() {
+    check_run("gps_fixed_iono");
+}
+
+#[test]
+fn gps_fixed_dyn_agrees_with_the_c_program() {
+    check_run("gps_fixed_dyn");
+}
+
+#[test]
+fn multi_fixed_ar_agrees_with_the_c_program() {
+    check_run("multi_fixed_ar");
+}
+
+#[test]
+fn gps_dgps_dyn_agrees_with_the_c_program() {
+    check_run("gps_dgps_dyn");
+}
+
+#[test]
+fn multi_dgps_auto_agrees_with_the_c_program() {
+    check_run("multi_dgps_auto");
 }
