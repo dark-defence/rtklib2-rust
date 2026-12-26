@@ -93,3 +93,62 @@ fn error_ellipse(east: f64, north: f64, cross: f64) -> (f64, f64, f64) {
         (root(second), root(first), s.atan2(c))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    // Source of the expected values: the GST writer of RTKLIB-EX (source, read), worked by
+    // hand: eigenvalues and angle of a symmetric 2x2 matrix.
+    use super::super::test_solution::solution;
+    use super::*;
+
+    /// The ellipse fields (major, minor, angle) of the variances east, north and the
+    /// covariance, at latitude 0 and longitude 0 (east is ECEF y, north ECEF z).
+    fn ellipse(east: f64, north: f64, cross: f64) -> Vec<String> {
+        let mut at = solution();
+        at.0.covariance = [[1.0, 0.0, 0.0], [0.0, east, cross], [0.0, cross, north]];
+        let text = gst(&at.0);
+        text.split(',').skip(3).take(3).map(String::from).collect()
+    }
+
+    #[test]
+    fn a_zero_variance_takes_the_other_axis() {
+        assert_eq!(ellipse(0.0, 4.0, 0.0), ["2.0000", "0.0000", "0.000"]);
+        assert_eq!(ellipse(4.0, 0.0, 0.0), ["2.0000", "0.0000", "90.000"]);
+    }
+
+    #[test]
+    fn zero_covariance_names_the_larger_axis() {
+        assert_eq!(ellipse(1.0, 4.0, 0.0), ["2.0000", "1.0000", "0.000"]);
+        assert_eq!(ellipse(4.0, 1.0, 0.0), ["2.0000", "1.0000", "90.000"]);
+    }
+
+    /// Equal variances: angle 0 and the covariance is left out.
+    #[test]
+    fn equal_variances_leave_the_covariance_out() {
+        assert_eq!(
+            ellipse(4.0, 4.000_000_1, 2.0),
+            ["2.0000", "2.0000", "0.000"]
+        );
+    }
+
+    /// Matrix [[2, -1], [-1, 2]] with a north variance a little larger than the limit: the
+    /// major axis is at -45 deg from north. By hand: eigenvalues 3 and 1.
+    #[test]
+    fn a_negative_angle_of_a_negative_covariance() {
+        assert_eq!(
+            ellipse(2.0, 2.000_01, -1.0),
+            ["1.7321", "1.0000", "-45.000"]
+        );
+        assert_eq!(ellipse(2.0, 2.000_01, 1.0), ["1.7321", "1.0000", "45.000"]);
+    }
+
+    /// The three deviations in the order latitude, longitude, height.
+    #[test]
+    fn deviations_follow_the_ellipse() {
+        let mut at = solution();
+        at.0.covariance = [[9.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 4.0]];
+        let text = gst(&at.0);
+        assert!(text.starts_with("$GPGST,235942.00,0.000,"), "{text}");
+        assert!(text.contains(",2.0000,1.0000,3.0000*"), "{text}");
+    }
+}
