@@ -4,7 +4,6 @@
 //! One value for each receiver. It stays across the connections of the receiver and of
 //! the caster. The position of a base station and the satellites that it observed are
 //! kept here, so these types have no `Debug` text.
-#![allow(dead_code, reason = "the table and the pictures come next")]
 
 use std::fmt;
 use std::path::PathBuf;
@@ -290,6 +289,7 @@ pub(crate) struct Corrections {
     /// The box that sends the corrections to the receiver.
     forward: bool,
     /// The box of the base station on the map.
+    #[allow(dead_code, reason = "the map comes next")]
     pub(crate) show_base: bool,
     /// The plots show the longer time.
     pub(crate) long_range: bool,

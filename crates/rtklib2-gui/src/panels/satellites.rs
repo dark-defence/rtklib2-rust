@@ -21,7 +21,7 @@ use crate::satellites::{Entry, Place, PlaceFrom, SatelliteKey, Satellites};
 use crate::track::TrackStore;
 
 /// The systems of the key, in their order; `None` is any other one.
-const SYSTEMS: [Option<System>; 8] = [
+pub(crate) const SYSTEMS: [Option<System>; 8] = [
     Some(System::Gps),
     Some(System::Glonass),
     Some(System::Galileo),

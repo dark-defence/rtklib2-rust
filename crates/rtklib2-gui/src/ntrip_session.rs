@@ -88,7 +88,6 @@ pub(crate) struct Older {
 
 /// The satellites that the base station observed in one epoch.
 #[derive(Clone)]
-#[allow(dead_code, reason = "the view comes next")]
 pub(crate) struct BaseSatellites {
     /// The satellites with at least one signal.
     pub(crate) satellites: Vec<Satellite>,

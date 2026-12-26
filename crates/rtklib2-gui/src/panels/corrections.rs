@@ -22,6 +22,7 @@ use crate::message::{LiveData, RATE_WINDOW, STALE_LIMIT, is_stale};
 use crate::ntrip_session::{GGA_PERIOD, gga_fix};
 use crate::track::SolutionKind;
 
+mod satellites;
 #[cfg(all(test, debug_assertions))]
 mod tests;
 mod timeline;
@@ -136,6 +137,8 @@ pub(crate) fn show(
             messages(ui, corrections, seen.now);
             ui.separator();
             base_station(ui, corrections, seen.receiver, seen.now);
+            ui.separator();
+            satellites::show(ui, &corrections.received, seen.live, seen.now);
         });
     asked
 }

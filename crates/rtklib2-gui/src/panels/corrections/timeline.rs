@@ -8,7 +8,6 @@ use egui_plot::{AxisHints, GridInput, GridMark};
 
 use super::plot_name;
 use crate::corrections::Received;
-use crate::message::{STALE_LIMIT, is_stale};
 use crate::panels::dashboard::LINE_COLOR;
 use crate::panels::plots::Y_AXIS_WIDTH;
 use crate::panels::{STALE_COLOR, fixed_plot};
@@ -55,9 +54,7 @@ pub(super) fn left_out_text(numbers: usize) -> String {
 pub(super) fn show(ui: &mut egui::Ui, received: &Received, range: Duration, now: Instant) {
     let history = received.history.as_ref();
     let rows = history.map_or_else(Vec::new, |history| history.arrivals(now, range));
-    let grey = received
-        .last_data
-        .is_some_and(|at| is_stale(at, now, STALE_LIMIT));
+    let grey = history.is_some_and(|history| history.is_stale(now));
     if rows.is_empty() {
         ui.label(format!("{HEADING}: no message yet"));
         return;

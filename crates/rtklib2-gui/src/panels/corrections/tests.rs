@@ -1,11 +1,17 @@
 use std::sync::mpsc;
 use std::time::Duration;
 
+use rtklib2_core::sat::{Satellite, System};
+use rtklib2_formats::ubx::Message;
+use rtklib2_formats::ubx::nav_sat::NavSat;
+
+use super::satellites::{rows, spoken};
 use super::timeline::{left_out_text, one_per_column};
 use super::*;
 use crate::common::{read_bytes, read_rtcm3_frames};
 use crate::corrections::tests::fed;
 use crate::live_spp::tests::live;
+use crate::message::Latest;
 use crate::ntrip_session::CasterEvent;
 use crate::ntrip_session::tests::noon_pvt;
 use crate::panels::dashboard::lines_are_grey;
@@ -192,8 +198,17 @@ fn the_rate_line_gives_its_newest_value_and_stands_after_the_end() {
 /// The shapes of the view after three frames in a window of `size` points, seen at
 /// `now`.
 fn shapes_of(corrections: &mut Corrections, size: egui::Vec2, now: Instant) -> Vec<egui::Shape> {
+    view_shapes(corrections, &LiveData::default(), size, now)
+}
+
+/// [`shapes_of`] with the data `live` of the receiver.
+fn view_shapes(
+    corrections: &mut Corrections,
+    live: &LiveData,
+    size: egui::Vec2,
+    now: Instant,
+) -> Vec<egui::Shape> {
     let ctx = egui::Context::default();
-    let live = LiveData::default();
     let mut shapes = Vec::new();
     for _ in 0..3 {
         let input = egui::RawInput {
@@ -203,7 +218,7 @@ fn shapes_of(corrections: &mut Corrections, size: egui::Vec2, now: Instant) -> V
         let mut output = ctx.run_ui(input, |ui| {
             let seen = Seen {
                 recording: false,
-                live: &live,
+                live,
                 receiver: None,
                 now,
             };
@@ -342,4 +357,94 @@ fn at_most_one_tick_stands_in_a_column() {
     let places = [1.0, 1.2, 1.4, 2.0, 5.5];
     assert_eq!(one_per_column(places.into_iter(), 1.0), [1.0, 2.0, 5.5]);
     assert_eq!(one_per_column(places.into_iter(), 10.0), places);
+}
+
+fn gps(prn: u8) -> Satellite {
+    Satellite::new(System::Gps, prn).expect("a satellite")
+}
+
+/// A NAV-SAT of G05 with a signal and G09 without one (UBX-22008968 R01, 3.15.16:
+/// 8 bytes and 12 for each satellite, version 1 at offset 4, numSvs at 5).
+fn nav_sat(at: Instant) -> Latest<NavSat> {
+    let mut payload = vec![0u8; 8 + 12 * 2];
+    payload[4] = 1;
+    payload[5] = 2;
+    for (index, (sv, cno)) in [(5u8, 40u8), (9, 0)].into_iter().enumerate() {
+        payload[9 + 12 * index] = sv;
+        payload[10 + 12 * index] = cno;
+    }
+    let value = NavSat::from_payload(&payload).expect("the payload decodes");
+    Latest { value, at }
+}
+
+// Of G05, G09 and G12 of the base only G05 is filled: the receiver has no signal of
+// G09 and does not report G12.
+#[test]
+fn the_satellites_are_compared_with_those_of_the_receiver() {
+    let start = Instant::now();
+    let mut corrections = connected();
+    let data = crate::ntrip_session::CasterData {
+        satellites: Some(crate::ntrip_session::BaseSatellites {
+            satellites: vec![gps(12), gps(5), gps(9)],
+            at: start,
+        }),
+        ..Default::default()
+    };
+    corrections.take(CasterEvent::Data(Box::new(data)));
+    let mut live = LiveData {
+        sat: Some(nav_sat(start)),
+        ..LiveData::default()
+    };
+    let texts = |live: &LiveData, now: Instant, corrections: &mut Corrections| {
+        let shapes = view_shapes(corrections, live, egui::vec2(800.0, 2000.0), now);
+        flat(&shapes)
+            .iter()
+            .filter_map(|shape| match shape {
+                egui::Shape::Text(text) => Some(format!("{}\n", text.galley.text())),
+                _ => None,
+            })
+            .collect::<String>()
+    };
+    let drawn = texts(&live, start, &mut corrections);
+    for text in [
+        "Satellites from the base",
+        "Newest set 0.0 s ago",
+        "GPS: 3 from the base, 1 also at the receiver",
+        "G05",
+        "base and receiver",
+        "base only",
+    ] {
+        assert!(drawn.contains(text), "{text}:\n{drawn}");
+    }
+    let later = start + Duration::from_secs(4);
+    for stale in [true, false] {
+        if !stale {
+            live.sat = None;
+        }
+        let drawn = texts(&live, later, &mut corrections);
+        assert!(drawn.contains("GPS: 3 from the base\n"), "{drawn}");
+        assert!(drawn.contains("No comparison: the receiver reports no satellites."));
+        assert!(!drawn.contains("base only"));
+    }
+    let row = &rows(&[gps(12), gps(5)], Some(&[gps(5)]))[0];
+    assert_eq!(row.satellites, [(gps(5), true), (gps(12), false)]);
+    assert_eq!(spoken(gps(5), Some(true)), "G05, base and receiver");
+    assert_eq!(spoken(gps(5), Some(false)), "G05, base only");
+    assert_eq!(spoken(gps(5), None), "G05");
+}
+
+#[test]
+fn without_a_set_the_part_says_so() {
+    let mut corrections = connected();
+    let shapes = view_shapes(
+        &mut corrections,
+        &LiveData::default(),
+        egui::vec2(800.0, 2000.0),
+        Instant::now(),
+    );
+    let none = flat(&shapes).iter().any(|shape| {
+        matches!(shape, egui::Shape::Text(text)
+            if text.galley.text() == "No satellites from the base yet")
+    });
+    assert!(none);
 }
