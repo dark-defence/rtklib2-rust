@@ -2123,7 +2123,7 @@ fn own_folder(name: &str) -> PathBuf {
     std::env::temp_dir().join(format!("rtklib2-{name}-{}-{call}", std::process::id()))
 }
 
-/// Two made-up solution files: `fast` 1 m north each 0.1 s, `slow` once a second, 6 m
+/// Two solution files: `fast` 1 m north each 0.1 s, `slow` once a second, 6 m
 /// east of it, with a large estimate.
 fn open_compared(app: &mut App) {
     let folder = own_folder("compare");
@@ -2219,7 +2219,7 @@ fn picture_compare() {
     }
 }
 
-/// Opens a made-up drive of 5 minutes to the north with a bend: the reference, a track
+/// Opens a drive of 5 minutes to the north with a bend: the reference, a track
 /// beside it whose distance grows and falls, and a file of another day.
 fn open_drive(app: &mut App) {
     let folder = own_folder("drive");
