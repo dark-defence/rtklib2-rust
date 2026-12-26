@@ -5,7 +5,7 @@
 
 use super::*;
 
-/// Two hours of the span of the run of the key words.
+/// The hour of the runs with key words of time.
 const HOUR: [&str; 6] = ["-ts", "2005/4/2", "0:00:00", "-te", "2005/4/2", "1:00:00"];
 
 /// Compares the output `port` with the C file `c_name`.

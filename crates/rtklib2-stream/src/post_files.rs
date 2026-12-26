@@ -100,6 +100,11 @@
 //!   a line of the first. Sessions whose output name has time keywords and still is one
 //!   name (a name of the year only) are all in one file here; RTKLIB-EX keeps the last
 //!   one.
+//! - KD-ST6: a `.pos` file has one status file, with its name plus `.stat`.
+//!   RTKLIB-EX replaces time key words of that name with the time of the computer
+//!   clock and starts a new file at midnight; when the new name is the same, the
+//!   earlier lines are lost. A status file that cannot be opened is an error here;
+//!   RTKLIB-EX goes on without it.
 
 use std::cell::Cell;
 use std::error::Error as StdError;

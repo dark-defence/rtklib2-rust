@@ -15,7 +15,7 @@
 //! deviations must equal the text of the C file, so one step in the last digit of
 //! a position fails. The deviations are held within their bound.
 //!
-//! Errors, messages and exit codes follow the known differences KD-RX1 to KD-RX8
+//! Errors, messages and exit codes follow the known differences KD-RX1 to KD-RX9
 //! of `../src/rnx2rtkp/mod.rs`.
 
 #[path = "../../rtklib2-formats/tests/common/mod.rs"]

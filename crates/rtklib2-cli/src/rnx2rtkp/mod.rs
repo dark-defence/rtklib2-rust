@@ -13,7 +13,9 @@
 //!   start is an option error too; RTKLIB-EX prints an error text and exits with
 //!   code 0. `-p` also takes the word of a mode, which RTKLIB-EX reads as 0. A
 //!   `-te` date with no day is the last day of its month; RTKLIB-EX takes day 31,
-//!   so for a shorter month the end falls in the next one.
+//!   so for a shorter month the end falls in the next one. A name that is given
+//!   twice in `--rover` or `--base` is an option error too; RTKLIB-EX does its
+//!   run twice.
 //! - KD-RX2: a wrong command line ends with exit code 2 before any file is opened,
 //!   another error with exit code 1. RTKLIB-EX ends with exit code 0 after most
 //!   errors.
@@ -27,7 +29,9 @@
 //!   time marks that is not stopped ends with `time marks: <n>`, the lines of the
 //!   events file of `rtklib2_stream::post_files`; without `-o` no such file is
 //!   made. A run without a mark names an events file of an earlier run that is
-//!   at its place.
+//!   at its place. With several runs each of these last lines starts with the
+//!   name of its output. A file of a name over a span that is not there is named
+//!   as `file not found, left out: <name>`.
 //! - KD-RX5: `SIGINT` and `SIGTERM` stop a run cleanly once its inputs are read:
 //!   the solutions of the epochs before the stop are written, the last line is
 //!   `stopped: <n> of <m> epochs` and the exit code is 1. A combined run that is
@@ -46,13 +50,19 @@
 //!   is named.
 //! - KD-RX8: a status level above 0, from `-y` or from `out-outstat`, with no `-o`
 //!   is an error. RTKLIB-EX writes a file `.stat` in the working folder.
-//! - KD-ST6: the status file has the name of the solution file plus `.stat`.
-//!   RTKLIB-EX replaces time key words of that name with the time of the computer
-//!   clock and starts a new file at midnight; when the new name is the same, the
-//!   earlier lines are lost. This command refuses time key words in `-o`.
+//! - KD-RX9: a `%r` or `%b` with no name in `--rover` or `--base`, and a key word
+//!   of time without `-ts`, are errors. RTKLIB-EX keeps such a key word in the
+//!   name of the output and writes a file with that name, and with `%r` or `%b`
+//!   in an input and no name it does nothing and exits 0. One name of a list
+//!   takes the place of its key word in `-o` also when no input has it;
+//!   RTKLIB-EX keeps the key word then. The first run that fails ends the call
+//!   with exit code 1, and the files of the runs before it stay; RTKLIB-EX goes
+//!   on with the next rover or base station. Without `-o` the names must give one
+//!   run; RTKLIB-EX writes the texts of all runs one after another.
 //!
-//! An output that names an input, and the other inputs that the run refuses, have
-//! their labels in `rtklib2_stream::post_files`.
+//! An output that names an input, two stations that would write one file, the
+//! other inputs that a run refuses and the status file have their labels in
+//! `rtklib2_stream::post_files`; that of the status file is KD-ST6.
 
 mod args;
 mod setup;
