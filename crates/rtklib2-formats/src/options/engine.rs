@@ -245,7 +245,7 @@ const STATES: [(&str, State); 128] = [
     ("pos2-basesig", Field),
     ("out-solformat", Output(|s| s.word("out-solformat") == "nmea")),
     ("out-outhead", Field),
-    ("out-outopt", Output(|s| s.word("out-outopt") != "off")),
+    ("out-outopt", Field),
     ("out-outvel", Field),
     ("out-timesys", Field),
     ("out-timeform", Field),
@@ -668,6 +668,11 @@ impl OptionSet {
     /// The list does not name `out-outstat`: no method takes it into options. A program
     /// that wants a status file reads the key with [`OptionSet::get`] and writes the
     /// file with [`StatusWriter`](crate::status::StatusWriter).
+    ///
+    /// Nor does it name `out-outopt`: [`OptionSet::pos_options`] leaves the option lines
+    /// out. When [`OptionSet::writes_option_lines`] is true, put
+    /// [`OptionSet::option_lines`] into
+    /// [`PosOptions::option_lines`](crate::pos::PosOptions::option_lines).
     pub fn unsupported(&self) -> Vec<UnsupportedOption> {
         let run = match self.word("pos1-posmode") {
             "single" => Run::Single,
@@ -678,6 +683,7 @@ impl OptionSet {
 }
 
 mod back;
+mod lines;
 mod output;
 
 #[cfg(test)]

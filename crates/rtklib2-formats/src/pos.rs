@@ -18,7 +18,9 @@
 //! - `time_decimals`: option `out-timendec`, 0 to 20.
 //! - `separator`: option `out-fieldsep`, a blank, a tab or any text.
 //! - `base`: options `-r` and `-l`, the line `ref pos` and the origin of the baseline form.
-//! - `option_lines`: option `out-outopt`, lines of the header as given.
+//! - `option_lines`: option `out-outopt`, lines of the header as given;
+//!   [`OptionSet::option_lines`](crate::options::OptionSet::option_lines) makes those of
+//!   RTKLIB.
 //! - `velocity`: option `out-outvel`, nine velocity columns in the axes of the form.
 //! - `max_deviation`: option `out-maxsolstd`, a limit of the standard deviation.
 //!

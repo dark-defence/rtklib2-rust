@@ -105,8 +105,9 @@ pub struct PosOptions {
     /// static-start and fixed runs only, so leave `base` empty for a single point,
     /// moving-base or PPP file. Its height is above the ellipsoid.
     pub base: Option<EcefPosition>,
-    /// Lines after the input files, each written after `% ` (option `out-outopt`: the
-    /// lines that RTKLIB writes there; this writer takes them as given).
+    /// Lines after the input files, each written after `% `. The writer takes them as
+    /// given; with option `out-outopt` they are those of
+    /// [`OptionSet::option_lines`](crate::options::OptionSet::option_lines).
     pub option_lines: Vec<String>,
 }
 

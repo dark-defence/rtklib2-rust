@@ -24,8 +24,8 @@ mod rtk_harness;
 
 use common::{
     DEVIATION_BOUND, Largest, POSITION_BOUND, RTK_DEFAULT_RUN, RTK_DYNAMICS_RUN, RTK_FIX_RUNS,
-    RTK_MOVE_RUN, RTK_OPTION_RUNS, RTK_RUNS, assert_pos_values, header_of, option_lines_of,
-    parse_pos_lines, read_bytes, read_reference_text, str1_epochs, str1_nav, testdata,
+    RTK_MOVE_RUN, RTK_OPTION_RUNS, RTK_RUNS, assert_pos_values, header_of, parse_pos_lines,
+    read_bytes, read_reference_text, str1_epochs, str1_nav, testdata,
 };
 use rtk_harness::{
     WHOLE_C_TEXT_RULE, pair_options, pos_solution_lines, pos_solution_text_lines, read_rtk_run,
@@ -341,25 +341,25 @@ const FILE_LISTS: [FileLists; 15] = [
     ("options/f9p_ppk.conf",
         "pos1-soltype ant2-postype",
         "",
-        "out-outopt"),
+        ""),
     ("reference/post_ant_name.conf",
         "ant1-anttype ant2-anttype",
         "ant1-anttype ant2-anttype",
-        "out-outopt ant1-anttype ant2-anttype"),
+        "ant1-anttype ant2-anttype"),
     ("reference/post_base_file.conf", "ant2-postype", "", ""),
     ("reference/post_form_dgps.conf", "pos1-posmode", "pos1-posmode",
-        "pos1-posmode out-outopt"),
-    ("reference/post_form_lc.conf", "pos1-soltype", "", "out-outopt"),
-    ("reference/post_form_single.conf", "", "", "out-outopt"),
-    ("options/lists.conf", "", "", "out-outopt"),
-    ("reference/post_form_rtk.conf", "", "", "out-outopt"),
+        "pos1-posmode"),
+    ("reference/post_form_lc.conf", "pos1-soltype", "", ""),
+    ("reference/post_form_single.conf", "", "", ""),
+    ("options/lists.conf", "", "", ""),
+    ("reference/post_form_rtk.conf", "", "", ""),
     ("reference/post_back_float.conf", "pos1-soltype", "", ""),
     ("reference/post_back_fix.conf", "pos1-soltype", "", ""),
     ("reference/post_comb_float.conf", "pos1-soltype", "", ""),
     ("reference/post_one_fore.conf", "", "", ""),
     ("reference/post_one_comb.conf", "pos1-soltype", "", ""),
     ("reference/rtk_gps_nodyn.conf", "", "", ""),
-    ("options/unusual.conf", "", "", "out-outopt"),
+    ("options/unusual.conf", "", "", ""),
 ];
 
 #[test]
@@ -430,15 +430,15 @@ const WRITER_CASES: [WriterCase; 26] = [
         velocity(o);
         (o.time_system, o.time_form) = (PosTimeSystem::Jst, PosTimeForm::Calendar);
     }, ""),
-    ("pos_write_fixed", unchanged, "out-outopt"),
+    ("pos_write_fixed", unchanged, ""),
     ("pos_write_limit", |o| o.max_deviation = Some(0.34), ""),
-    ("pos_write_moving", baseline, "out-outopt"),
-    ("pos_write_opts", ecef, "out-outopt"),
-    ("pos_write_ppp_fixed", unchanged, "out-outopt"),
-    ("pos_write_ppp_kine", unchanged, "out-outopt"),
-    ("pos_write_ppp_static", unchanged, "out-outopt"),
-    ("pos_write_single_enu", baseline, "out-outopt"),
-    ("pos_write_systems", ecef, "out-outopt"),
+    ("pos_write_moving", baseline, ""),
+    ("pos_write_opts", ecef, ""),
+    ("pos_write_ppp_fixed", unchanged, ""),
+    ("pos_write_ppp_kine", unchanged, ""),
+    ("pos_write_ppp_static", unchanged, ""),
+    ("pos_write_single_enu", baseline, ""),
+    ("pos_write_systems", ecef, ""),
     ("pos_write_vel_llh", velocity, ""),
     ("pos_write_vel_xyz", |o| { ecef(o); velocity(o); }, ""),
     ("post_form_bare", unchanged, ""),
@@ -446,14 +446,14 @@ const WRITER_CASES: [WriterCase; 26] = [
     ("post_form_dec12", |o| {
         (o.time_form, o.time_decimals) = (PosTimeForm::Calendar, 12);
     }, ""),
-    ("post_form_dgps", unchanged, "out-outopt"),
-    ("post_form_lc", unchanged, "out-outopt"),
+    ("post_form_dgps", unchanged, ""),
+    ("post_form_lc", unchanged, ""),
     ("post_form_maxstd", |o| o.max_deviation = Some(0.6), ""),
-    ("post_form_only_opts", unchanged, "out-outopt"),
-    ("post_form_rtk", unchanged, "out-outopt"),
-    ("post_form_single", unchanged, "out-outopt"),
+    ("post_form_only_opts", unchanged, ""),
+    ("post_form_rtk", unchanged, ""),
+    ("post_form_single", unchanged, ""),
     ("post_form_vel_enu", |o| { baseline(o); velocity(o); }, ""),
-    ("post_form_ztd", unchanged, "out-outopt"),
+    ("post_form_ztd", unchanged, ""),
 ];
 
 /// The stored option files without a header.
@@ -638,13 +638,13 @@ fn rtk_run_of_the_unusual_file_is_that_of_c() {
 
 /// The solutions of the run of `unusual.conf` written with the options of its set: the
 /// header lines are those of RTKLIB-EX, and in a release build on macOS ARM64 the
-/// whole text is. The program, file and time lines of the header and the option lines
-/// are taken from the stored file.
+/// whole text is. The program, file and time lines of the header are taken from the
+/// stored file.
 fn assert_written_by_the_writer(set: &OptionSet, solutions: &[Solution], text: &str) {
     let (mut options, unsupported) = set.pos_options();
-    assert_eq!(keys(&unsupported), "out-outopt", "unusual.conf");
+    assert_eq!(keys(&unsupported), "", "unusual.conf");
     options.base = set.base_position();
-    options.option_lines = option_lines_of(text);
+    options.option_lines = set.option_lines(None);
     let header = header_of(text).filter(|_| set.writes_header());
     let mut writer = PosWriter::with_options(Vec::new(), header.as_ref(), &options).unwrap();
     for solution in solutions {

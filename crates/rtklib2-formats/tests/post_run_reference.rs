@@ -34,7 +34,7 @@ use common::{
 };
 use rtk_harness::{
     WHOLE_C_TEXT_RULE, check_post_lines, pair_options, pos_solution_text_lines, read_post_run,
-    read_rtk_run, run_engine, solve_post_run,
+    read_rtk_run, run_engine, solve_post_run, take_time_step,
 };
 
 const GPS: [&str; 3] = [
@@ -64,6 +64,8 @@ struct PostCase {
     inputs: [&'static str; 3],
     /// The end of the span of the option `-te`, as a time of the GPS week.
     end: Option<(i32, f64)>,
+    /// The step of the epochs (s) of the option `-ti`.
+    step: Option<f64>,
     /// The number of solution lines of the C file.
     lines: usize,
 }
@@ -73,6 +75,7 @@ const fn case(name: &'static str, inputs: [&'static str; 3], lines: usize) -> Po
         name,
         inputs,
         end: None,
+        step: None,
         lines,
     }
 }
@@ -86,6 +89,7 @@ const fn tie(name: &'static str) -> PostCase {
         name,
         inputs: MULTI60,
         end: Some((2442, 173_400.0)),
+        step: None,
         lines: 21,
     }
 }
@@ -108,12 +112,18 @@ const fn one(name: &'static str) -> PostCase {
         name,
         inputs: MULTI,
         end: Some((2442, 172_920.0)),
+        step: None,
         lines: 1,
     }
 }
 const ONE_FORE: PostCase = one("one_fore");
 const ONE_BACK: PostCase = one("one_back");
 const ONE_COMB: PostCase = one("one_comb");
+/// `-ti 1800`.
+const FORM_ZTD: PostCase = PostCase {
+    step: Some(1800.0),
+    ..case("form_ztd", MULTI, 2)
+};
 
 /// Checks solutions against the C file of the run and prints the count of equal lines.
 fn check_case(case: &PostCase, solutions: &[Solution]) {
@@ -127,7 +137,12 @@ fn check_case(case: &PostCase, solutions: &[Solution]) {
 /// The solutions of `case` with the options and the direction that `post_options` takes
 /// from its option file, and the base position of that file.
 fn solve_from_option_set(case: &PostCase) -> Vec<Solution> {
-    let (run, _) = read_post_run(case.name, case.inputs, case.end);
+    let (mut run, _) = read_post_run(case.name, case.inputs, case.end);
+    if let Some(step) = case.step {
+        for epochs in [&mut run.rover, &mut run.base] {
+            take_time_step(epochs, step);
+        }
+    }
     let set = option_set(case.name);
     let (options, unsupported) = set.post_options();
     assert_eq!(unsupported, [], "{}", case.name);
@@ -256,6 +271,13 @@ fn combined_run_that_checks_the_two_directions_is_that_of_c() {
     assert_eq!(count_status(&solutions, 2), 2);
 }
 
+/// Troposphere estimated with its gradients, ionosphere estimated, four frequencies and
+/// GLONASS calibration, at a step of 1800 s. The options are those of the stored file.
+#[test]
+fn combined_run_with_estimated_troposphere_is_that_of_c() {
+    check_run(&FORM_ZTD);
+}
+
 /// The solution lines of `solutions` in the form of `set`, with `base` as the origin of a
 /// baseline.
 fn written_lines(set: &OptionSet, base: EcefPosition, solutions: &[Solution]) -> Vec<String> {
@@ -363,7 +385,7 @@ fn combined_run_with_a_baseline_is_that_of_c() {
 
 /// An option file that the program `rtkpost` wrote: a combined run with fix-and-hold, a mask
 /// of the signal strength and four systems. As in the C run, the base position is that of
-/// the command line, and the file has no status lines and no option lines.
+/// the command line, and no status file is written.
 #[test]
 fn combined_run_of_an_option_file_of_rtkpost_is_that_of_c() {
     let (mut set, _) =
@@ -374,7 +396,6 @@ fn combined_run_of_an_option_file_of_rtkpost_is_that_of_c() {
         ("ant2-pos2", "3436570"),
         ("ant2-pos3", "3717371"),
         ("out-outstat", "off"),
-        ("out-outopt", "off"),
     ] {
         set.set(key, value).expect("a value");
     }

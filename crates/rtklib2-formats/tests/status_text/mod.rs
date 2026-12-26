@@ -205,3 +205,35 @@ pub fn without_satellite_lines(status: &str) -> String {
         .filter(|line| !line.starts_with("$SAT,"))
         .collect()
 }
+
+/// The fields of the velocity of a `$VELACC` line.
+pub const VELOCITY_FIELDS: [(&str, std::ops::Range<usize>); 1] = [("$VELACC", 4..7)];
+
+/// The kind, the week, the time and the satellite of each status line.
+pub fn status_keys(text: &str) -> Vec<Vec<&str>> {
+    let keys = |line: &str| if line.starts_with("$SAT") { 5 } else { 3 };
+    text.lines()
+        .map(|line| line.split(',').take(keys(line)).collect())
+        .collect()
+}
+
+/// Velocity lines of a status file that are equal up to one unit of the last digit (known
+/// difference K8, point 7, of `rtklib2_formats::rinex::obs`: the Doppler of the reader).
+pub fn assert_single_status(port: &str, c: &str) {
+    assert_eq!(port.lines().count(), c.lines().count());
+    for (port, c) in port.lines().zip(c.lines()) {
+        if port == c {
+            continue;
+        }
+        assert!(c.starts_with("$VELACC"), "{port}\n{c}");
+        let numbers = |line: &str| -> Vec<f64> {
+            let fields = line.split(',').skip(1);
+            fields
+                .map(|field| field.parse().expect("a number"))
+                .collect()
+        };
+        for (ours, theirs) in numbers(port).iter().zip(numbers(c)) {
+            assert!((ours - theirs).abs() < 1.5e-4, "{port}\n{c}");
+        }
+    }
+}

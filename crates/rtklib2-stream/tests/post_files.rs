@@ -1,8 +1,8 @@
 //! Runs over files (`rtklib2_stream::post_files`) against the files of the C program.
 //!
 //! Source of every expected file: the C program `rnx2rtkp` built from the reference commit,
-//! run as `testdata/reference/commands.txt` says (sections 42, 38 and 49). The option files
-//! of those runs give the options of the port.
+//! run as `testdata/reference/commands.txt` says (sections 42, 38, 44 and 49). The
+//! option files of those runs give the options of the port.
 //!
 //! In a release build on macOS ARM64 a file must equal the C file byte for byte. In every
 //! other build the header must be equal and every solution line within the bounds of the
@@ -12,6 +12,8 @@
 mod common;
 #[path = "../../rtklib2-formats/tests/rtk_harness/mod.rs"]
 mod rtk_harness;
+#[path = "../../rtklib2-formats/tests/status_text/mod.rs"]
+mod status_text;
 
 use std::io::Write;
 use std::ops::ControlFlow;
@@ -39,6 +41,7 @@ use common::{
 use rtk_harness::{
     RtkRun, WHOLE_C_TEXT_RULE, navsys_systems, pair_options, solution_from_pos_line,
 };
+use status_text::{assert_single_status, status_keys};
 
 /// The program name of the stored files.
 const PROGRAM: &str = "RTKLIB ver.EX 2.5.1";
@@ -290,6 +293,50 @@ fn a_run_with_a_step_and_a_span_gives_the_files_of_c() {
     check_base_llh("end", &to, "post_end.pos", 5, 5);
 }
 
+/// The header of a run that puts the option lines of its set into the writer, as
+/// `prepare` can do, is that of C: program, inputs, times, option lines, base line.
+/// The second run asks for a solid tide, which the engine does not model, so only the
+/// header is compared.
+#[test]
+fn the_option_lines_of_a_run_give_the_header_of_c() {
+    at_root();
+    for (name, conf, inputs) in [
+        ("lines-rtk", "post_form_rtk", &MULTI),
+        ("lines-opts", "pos_write_opts", &GPS),
+    ] {
+        let set = read_options_file(testdata("reference").join(format!("{conf}.conf")))
+            .expect("option file")
+            .0;
+        let folder = Temp::new(name);
+        let out = folder.name("out.pos");
+        let mut output = output();
+        output.pos = set.pos_options().0;
+        output.header = set.writes_header();
+        let base = BasePosition::Given(set.base_position().expect("a base position"));
+        run_to_files(
+            &files(inputs),
+            &span(None, None, 1800.0),
+            &base,
+            &output,
+            &out,
+            &mut |_, pos| {
+                pos.option_lines = set.option_lines(None);
+                Ok(set.post_options().0)
+            },
+            &mut |_| ControlFlow::Continue(()),
+        )
+        .expect("a run");
+        let header = |text: &str| -> String {
+            text.split_inclusive('\n')
+                .filter(|line| line.starts_with('%'))
+                .collect()
+        };
+        let c = read_stable_or_original_text(&format!("{conf}.pos"));
+        let text = std::fs::read_to_string(&out).expect("output");
+        assert_eq!(header(&text), header(&c), "{conf}");
+    }
+}
+
 #[test]
 fn a_backward_run_gives_the_file_of_c() {
     let (report, text) = run(
@@ -427,14 +474,6 @@ fn files_of_two_versions_give_the_lines_of_one_file() {
     }
     assert_lines("mix", &text, &c);
     assert_eq!(parse_pos_lines(&text).len(), 4);
-}
-
-/// The kind, the week, the time and the satellite of each status line.
-fn status_keys(text: &str) -> Vec<Vec<&str>> {
-    let keys = |line: &str| if line.starts_with("$SAT") { 5 } else { 3 };
-    text.lines()
-        .map(|line| line.split(',').take(keys(line)).collect())
-        .collect()
 }
 
 #[test]
@@ -981,27 +1020,6 @@ fn a_single_point_run_gives_the_lines_of_c() {
     }
     assert_lines("single", &text, &c);
     assert_eq!(lines.len(), 2);
-}
-
-/// Velocity lines of a status file that are equal up to one unit of the last digit (known
-/// difference K8, point 7, of `rtklib2_formats::rinex::obs`: the Doppler of the reader).
-fn assert_single_status(port: &str, c: &str) {
-    assert_eq!(port.lines().count(), c.lines().count());
-    for (port, c) in port.lines().zip(c.lines()) {
-        if port == c {
-            continue;
-        }
-        assert!(c.starts_with("$VELACC"), "{port}\n{c}");
-        let numbers = |line: &str| -> Vec<f64> {
-            let fields = line.split(',').skip(1);
-            fields
-                .map(|field| field.parse().expect("a number"))
-                .collect()
-        };
-        for (ours, theirs) in numbers(port).iter().zip(numbers(c)) {
-            assert!((ours - theirs).abs() < 1.5e-4, "{port}\n{c}");
-        }
-    }
 }
 
 /// The status file of a combined run holds the lines of both passes, forward first.
