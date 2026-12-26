@@ -37,6 +37,9 @@ const REASON_CHARS: usize = 200;
 /// Name of the thread that reads a list of mountpoints.
 const LIST_THREAD_NAME: &str = "rtklib2-ntrip-list";
 
+/// What the status bar says before the reason of the end of a connection.
+pub(crate) const ENDED_STATUS: &str = "The corrections ended: ";
+
 /// Said when the thread of a connection ends with no reason.
 const THREAD_ENDED_TEXT: &str = "the connection thread ended";
 
@@ -635,7 +638,7 @@ impl Corrections {
         self.handle = None;
         self.stop(at);
         let reason = reason_text(reason);
-        let status = format!("The corrections ended: {reason}");
+        let status = format!("{ENDED_STATUS}{reason}");
         self.state = State::Ended(reason);
         status
     }

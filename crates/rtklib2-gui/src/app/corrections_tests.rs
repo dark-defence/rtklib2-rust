@@ -192,6 +192,29 @@ fn the_end_of_the_program_waits_for_no_caster_thread() {
     drop(release);
 }
 
+// A new connection takes the end of the one before out of the status bar; another
+// text stays.
+#[test]
+fn a_new_connection_clears_the_old_end_from_the_status() {
+    for (before, after) in [
+        ("The corrections ended: made-up", ""),
+        ("made-up status", "made-up status"),
+    ] {
+        let mut app = App::offline();
+        let id = app.entry().id();
+        app.entry_mut().model.status = before.to_owned();
+        let (handle, _feed, _) = fed();
+        open(&mut app, id, handle);
+        let start = Instant::now();
+        while app.entry().corrections.state != State::Connected {
+            assert!(start.elapsed() < WAIT);
+            std::thread::yield_now();
+            poll(&mut app);
+        }
+        assert_eq!(app.entry().model.status, after);
+    }
+}
+
 #[cfg(debug_assertions)]
 mod draw {
     use eframe::egui;

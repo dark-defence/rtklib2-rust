@@ -9,7 +9,7 @@ use rtklib2_core::time::Time;
 use rtklib2_formats::ubx::nav_sat::NavSat;
 
 use crate::app::{DeviceOptions, request_after_event, wants_idle_repaint};
-use crate::corrections::Corrections;
+use crate::corrections::{Corrections, ENDED_STATUS, State};
 use crate::layers::Source;
 use crate::live_spp::{SppSwitch, SwitchStep, spp_outputs_request};
 use crate::message::Latest;
@@ -532,6 +532,11 @@ impl Receiver {
         self.take(events, thread_gone, options, now);
         if let Some(status) = self.corrections.poll(now) {
             self.model.status = status;
+        }
+        // The end of an earlier connection is old news while the caster is connected.
+        if self.corrections.state == State::Connected && self.model.status.starts_with(ENDED_STATUS)
+        {
+            self.model.status.clear();
         }
         self.corrections.follow_fix(&self.model.live, now);
         let idle = wants_idle_repaint(self.has_session(), &self.model.live, now)
