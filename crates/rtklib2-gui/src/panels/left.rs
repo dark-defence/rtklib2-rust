@@ -7,6 +7,7 @@
 use std::time::Instant;
 
 use eframe::egui;
+use rtklib2_core::time::Time;
 
 use crate::app::{DeviceOptions, OUTPUTS_STAY_TEXT};
 use crate::layers::{LayerAction, LayerList};
@@ -40,6 +41,8 @@ pub(crate) struct LeftPanel<'a> {
     pub(crate) ground: &'a mut Ground,
     /// The time of this frame.
     pub(crate) now: Instant,
+    /// The moment that the view shows; `None` for the newest.
+    pub(crate) moment: Option<Time>,
 }
 
 /// What the user asked for in the panel.
@@ -80,6 +83,7 @@ pub(crate) fn show(ui: &mut egui::Ui, input: LeftPanel<'_>) -> Asked {
         satellites,
         ground,
         now,
+        moment,
     } = input;
     // The block at the bottom takes its place first; the rest scrolls above it.
     let block = egui::Panel::bottom("ground_map").frame(egui::Frame::NONE);
@@ -109,6 +113,7 @@ pub(crate) fn show(ui: &mut egui::Ui, input: LeftPanel<'_>) -> Asked {
                         layers,
                         satellites,
                         now,
+                        moment,
                     },
                 );
                 ui.separator();

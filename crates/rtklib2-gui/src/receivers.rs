@@ -19,6 +19,7 @@ use crate::position::{Names, RECEIVER_NAME};
 use crate::recording::{self, Again, NOTHING_SENT_TEXT, Plot, Recording, UNWEIGHTED_TAIL};
 use crate::replay::{Replay, Timeline, Wake};
 use crate::satellites::Satellites;
+use crate::satellites::past::Past;
 use crate::session::{
     Command, DISCONNECTED_TEXT, EVENT_CHANNEL_SIZE, Event, Request, SessionHandle, Tag,
 };
@@ -537,6 +538,7 @@ pub(crate) struct Polled {
 /// What the map takes of the selected receiver besides its tracks.
 pub(crate) struct SkyOf<'a> {
     pub(crate) satellites: &'a mut Satellites,
+    pub(crate) past: &'a Past,
     pub(crate) sat: Option<&'a Latest<NavSat>>,
 }
 
@@ -761,6 +763,7 @@ impl Receivers {
             if selected {
                 sky = Some(SkyOf {
                     satellites: &mut one.model.satellites,
+                    past: &one.model.past,
                     sat: one.model.live.sat.as_ref(),
                 });
             }

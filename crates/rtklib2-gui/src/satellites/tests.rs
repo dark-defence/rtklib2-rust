@@ -489,6 +489,7 @@ fn a9_old_records_go_and_the_places_stay() {
     let mut all = Satellites::new();
     all.on_records(records.clone());
     let mut kept = Satellites::new();
+    kept.keep_records_of_a_recording();
     kept.on_time(now, Instant::now());
     kept.on_records(records);
     let holds = |satellites: &Satellites, age: f64| {
@@ -570,4 +571,39 @@ fn a_moment_of_the_same_minute_keeps_the_paths() {
     model.see(made().seen());
     model.satellites.path(&entry, time);
     assert_eq!(PATHS_MADE.get() - before, 1, "A14 paths");
+}
+
+// A path is made from the records of its satellite alone.
+#[test]
+fn p9_a_path_of_own_records_is_that_of_the_whole_store() {
+    let satellites = loaded();
+    let time = at_clock(0, 7, 30.0);
+    let mut some = 0;
+    for key in traced("00:07:30").into_keys() {
+        let satellite = satellite_of(key);
+        let whole = |step: u32, ahead: f64| {
+            let at = time + ahead * f64::from(step) * PATH_STEP_S;
+            orbit(&satellites.records, satellite, at)
+        };
+        let past: Vec<_> = (0..=PATH_STEPS).map_while(|i| whole(i, -1.0)).collect();
+        let next: Vec<_> = (1..=PATH_STEPS).map_while(|i| whole(i, 1.0)).collect();
+        some += usize::from(!past.is_empty());
+        let path = satellites.new_path(Some(satellite), time);
+        assert_eq!((path.past, path.ahead), (past, next), "P9 {key:?}");
+    }
+    assert!(some > 40, "P9 bench {some}");
+}
+
+/// 12 h on the records come again, and the places of then are still there.
+#[test]
+fn p8_the_records_of_twelve_hours_ago_place_the_satellites() {
+    let mut satellites = loaded();
+    satellites.on_time(at_clock(12, 7, 30.0), Instant::now());
+    satellites.on_records(day_records());
+    for (key, traced) in traced("00:07:30") {
+        let time = sent_at(at_clock(0, 7, 30.0), &traced);
+        let place = satellites.place(&entry(key, None), None, Some(time));
+        let off = distance(place.expect("P8 a place").ecef, traced.rs);
+        assert!(off < 1.0, "P8 {key:?} {off}");
+    }
 }

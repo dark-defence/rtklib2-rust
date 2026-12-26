@@ -4,7 +4,9 @@
 
 use eframe::egui;
 
-use super::{MARK_RADIUS, RowChange, RowLook, box_and_mark, name_line, paint_mark, row_menu};
+use super::{
+    MARK_RADIUS, RowChange, RowLook, box_and_mark, name_line, number_of, paint_mark, row_menu,
+};
 use crate::map::shapes::{Colours, Prepared, Shapes, TRACKS_TIMED_MAX};
 use crate::open::OpenKml;
 use crate::solution_file::grouped;
@@ -280,6 +282,9 @@ fn sub_row(
                         _ => chosen.take(),
                     };
                 }
+                if let Some(track) = track {
+                    number_of(ui, track);
+                }
                 if !row.count.is_empty() {
                     let count = egui::RichText::new(&row.count).small().weak();
                     ui.add(egui::Label::new(count).selectable(false));
@@ -293,6 +298,11 @@ fn sub_row(
     let response = response.interact(egui::Sense::click());
     if response.double_clicked() && shown {
         chosen = Some(Chosen::GoTo(at));
+    }
+    if let Some(told) = track.and_then(|track| track.told.as_ref())
+        && !told.hover.is_empty()
+    {
+        response.on_hover_text(&told.hover);
     }
     chosen
 }

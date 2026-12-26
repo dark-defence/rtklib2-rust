@@ -22,6 +22,7 @@ use crate::open::OpenFile;
 use crate::receivers::ReceiverId;
 use crate::recording_clock::{RecordingClock, Step, Tick};
 use crate::replay::{self, Replay, State as Kept, Wake};
+use crate::satellites::past::Past;
 use crate::session::{Event, StreamStats};
 use crate::solution_file::{self, Failure};
 use crate::track::{TrackOrigin, TrackStore};
@@ -170,6 +171,8 @@ impl Stretch {
     fn new(id: ReceiverId, run: SppRun, base: Instant) -> Stretch {
         let mut model = Box::new(Model::of(id));
         model.history = crate::history::History::whole();
+        model.past = Past::none();
+        model.satellites.keep_records_of_a_recording();
         model.start_spp(run);
         Stretch {
             model,

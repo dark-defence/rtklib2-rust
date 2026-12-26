@@ -3,7 +3,7 @@
 
 use eframe::egui;
 
-use super::{Compare, Distance, Row, Table, number_text};
+use super::{Compare, Distance, Lines, Row, Table, number_text};
 use crate::estimate::Estimate;
 use crate::layers::{cut_middle, kind_name, paint_mark};
 use crate::panels::distance_text;
@@ -59,6 +59,21 @@ pub(crate) struct Card<'a, 't> {
     pub(crate) colouring: Colouring,
     /// The map looks dark.
     pub(crate) dark: bool,
+    /// The N of the lines every N seconds; `None` when the reference gives none.
+    pub(crate) every_s: Option<f64>,
+}
+
+/// The entry of the list of the lines that draws them every `every_s` seconds.
+fn every_text(every_s: Option<f64>) -> String {
+    let Some(seconds) = every_s else {
+        return "Lines: every N s".to_owned();
+    };
+    let (count, unit) = match seconds {
+        _ if seconds < 60.0 => (seconds, "s"),
+        _ if seconds < 3_600.0 => (seconds / 60.0, "min"),
+        _ => (seconds / 3_600.0, "h"),
+    };
+    format!("Lines: every {count} {unit}")
 }
 
 /// The estimate as a row says it.
@@ -178,13 +193,14 @@ fn controls(ui: &mut egui::Ui, card: &Card<'_, '_>, table: &Table, compare: &mut
                 }
             });
         let text = |lines| match lines {
-            true => "Lines: this moment",
-            false => "Lines: off",
+            Lines::Off => "Lines: off".to_owned(),
+            Lines::Moment => "Lines: this moment".to_owned(),
+            Lines::Every => every_text(card.every_s),
         };
         egui::ComboBox::from_id_salt("compare_lines")
             .selected_text(text(compare.lines))
             .show_ui(ui, |ui| {
-                for lines in [false, true] {
+                for lines in [Lines::Off, Lines::Moment, Lines::Every] {
                     ui.selectable_value(&mut compare.lines, lines, text(lines));
                 }
             });

@@ -557,7 +557,7 @@ fn the_strip_of_a_file_beside_a_live_track_is_made_once_a_second() {
     assert_eq!(app.bar.made, 2);
 }
 
-fn key(key: egui::Key, pressed: bool) -> egui::Event {
+pub(super) fn key(key: egui::Key, pressed: bool) -> egui::Event {
     egui::Event::Key {
         key,
         physical_key: None,

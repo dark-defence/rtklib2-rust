@@ -314,7 +314,8 @@ right, a distance or words that stand in its place (see below). The distance say
 of the points are at most this far from the mean place of the track, in the horizontal
 plane. It says how much the points spread. It is not an error against a known place. Point
 at one of these rows to read the number of points, the times and the solution types. For a
-file with a place on the map, the distance shows when you point at its row.
+file with a place on the map, the distance shows when you point at its row. While
+**Compare** is on, the number is another one, see [Compare tracks](#compare-tracks).
 
 A recording can have the third row **No weight**, see [Recordings](#recordings).
 
@@ -356,8 +357,10 @@ and differs from the line over the rows.
 
 When the row **Raw** says **base point**, the receiver is in base mode. It holds a fixed
 point, which was entered or found by its own survey, and computes only the time. The mark
-stands still because this position is not measured. The row then shows no distance. The view
-**rtklib2** compares its solution with this point.
+stands still because this position is not measured. The row then shows no distance. With
+**Compare** on it has the number of the comparison, and its second line says **base point,
+stored in the receiver, not measured**. The view **rtklib2** compares its solution with
+this point.
 
 **Processed** has no position at first. rtklib2 takes the orbits of the satellites from
 their signals after each start, not from the memory of the receiver. This can take about a
@@ -529,10 +532,27 @@ gives no distances.
 **Ellipses** draws the own estimate around each large mark, dashed for a reported radius.
 An estimate that is too small to see under the mark is not drawn; the number stands in the
 card. **Lines: this moment** draws a line from the reference to each other track between
-the two positions that are compared; **Lines: off** draws none. On a narrow map the card
-has the columns **Horizontal**, **Up** and **Type**; move the pointer over a row for East,
+the two positions that are compared; **Lines: every N s** draws these and, thinner, lines
+for every whole multiple of N seconds of GPS time, over the whole time of the reference,
+between the two positions that a row would compare then. N is shown in the list: it is at
+least the usual time between two positions of the reference, and it grows when the view is
+farther away, so that the lines do not run together. It also grows with the length of the
+reference and with the number of tracks, as there are at most 500 moments of one track and
+5,000 lines in all. A line longer than half of the smaller side of the map is not drawn,
+and the line of the moment stays. **Lines: off** draws none. On a narrow map the card has
+the columns **Horizontal**, **Up** and **Type**; move the pointer over a row for East,
 North and the own estimate, and over **Metres** for the notes. While the satellites are
 drawn there is no card.
+
+While the comparison is on, each shown track also has a number in its row in the left
+panel, and a note under the list says what it is: 95% of the horizontal distances of the
+track to the reference, over the whole of both at the moments that both have. So it stays
+while the time stands at a moment. The row of the reference says **reference**, and a
+track with no epoch at a time of the reference says **no common moment**. Move the pointer
+over a row for the number of moments, the mean East, North and Up, the root mean square
+and the longest time between the two epochs of a moment. A track that still grows gets a
+new number after some seconds; the old one stays until then. A track that is not shown has
+no number.
 
 ## Satellites
 
@@ -564,6 +584,14 @@ The box **Satellites** in the left panel shows or hides them. The numbers beside
 as **24 of 26**, are the satellites that the receiver uses and all from which it has a
 signal.
 
+While the time bar stands at a moment, the satellites, their lines, their paths and the
+card are those of that moment, and the lines start where the receiver was then. When it
+had no position at that moment, its last one before counts. For a live receiver the
+program keeps the satellites of the last 24 hours, one list each 10 seconds: the signal is
+that of the last list, and a satellite without orbit data stands still until the next one.
+In a time without data the satellites are grey and stand still. Before the first data
+there are none. A new connection starts with an empty list.
+
 ## Time bar
 
 The bar under the views **Map** and **Plots** picks one moment for all that they show: the
@@ -581,11 +609,11 @@ one day.
 speed: 1x, 10x, 60x or 600x of the time of the clock, 10x at the start. **Play** starts at
 the moment. It starts at the beginning when there is no moment, when the moment is the
 end, or when it lies outside what the bar goes over. At the end it stops: with a live
-track the map shows the newest data again, else the last epoch stays. A long empty time
-that the slider draws short is jumped over. The slider and the steps work while it plays,
-and it goes on from there. The pointer over a plot does not move the moment while it
-plays; a click does. It pauses when you leave the views that hold the bar: **Map** and
-**Plots**, and the views of a selected recording (see below).
+track or the satellites of a live receiver the map shows the newest data again, else the
+last epoch stays. A long empty time that the slider draws short is jumped over. The slider
+and the steps work while it plays, and it goes on from there. The pointer over a plot does
+not move the moment while it plays; a click does. It pauses when you leave the views that
+hold the bar: **Map** and **Plots**, and the views of a selected recording (see below).
 
 In the views **Map** and **Plots** the key Space plays and pauses, and `,` and `.` step to
 the epoch before and after. The keys work while no field, button or menu has the keyboard,
@@ -601,11 +629,12 @@ as long as that is less than one usual step of the track old. So the mark of a t
 one epoch a second stays beside a track with ten. When the time stands, such a mark is
 hollow and its name says how old it is, for example `0.3 s before`; while **Play** runs it
 looks like the others. In a gap, before its start and one step after its end a track has
-no large mark. Receivers go on receiving, and when a live track is shown, a line at the
-top says that the map does not show the newest data. **Live** goes back to the newest
-data. While a recording is selected there is no **Live**: select the live receiver to have
-it again. The views of a receiver (**Fix and sky**, **Signals** and the others) and the
-satellites of a live receiver show the newest data.
+no large mark. Receivers go on receiving, and when a live track or the satellites of a
+live receiver are shown, a line at the top says that the map does not show the newest
+data. **Live** goes back to the newest data. While a recording is selected there is no
+**Live**: select the live receiver to have it again. The views of a receiver
+(**Fix and sky**, **Signals** and the others) show the newest data of a live receiver. The
+satellites on the map are those of the moment, see **Satellites**.
 
 While a recording is selected, the bar goes over the epochs of that recording alone, also
 when its rows are off, and it stands under every view of it: **Fix and sky**, **Signals**,
@@ -614,10 +643,7 @@ keys of the bar work as well. These views and the satellites of the map show the
 at the moment: the values, counts and states as they were then, and the plots over time up
 to there. A new moment can take a short while, and the views keep the one before until it
 is there. A recording is not live, so **Play** stops at its last epoch. The times are GPS
-time. A recording of one epoch has no bar of its own. On the map, the distance in the card
-of a satellite, the signal lines, the mark of the receiver among the satellites and the
-look at the Earth that the button **Satellites** starts with use the last position of the
-recording, not that of the moment.
+time. A recording of one epoch has no bar of its own.
 
 | What is shown | What the time bar does |
 | --- | --- |
