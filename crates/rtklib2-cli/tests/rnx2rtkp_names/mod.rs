@@ -170,10 +170,12 @@ fn a_file_of_a_span_that_is_not_there_is_named_and_the_run_goes_on() {
     let inputs = ["rover_%h.obs", nav.as_str()];
     let (code, _, stderr) = run_in(&folder.0, &join(&[&options, &span, &inputs]));
     assert_eq!(code, Some(0), "{stderr}");
-    assert_eq!(
-        stderr,
-        "file not found, left out: rover_01.obs\nsolutions: 115 of 120 epochs\n"
-    );
+    let said = "file not found, left out: rover_01.obs\nsolutions: 115 of 120 epochs\n";
+    assert_eq!(stderr, said);
+    let args = join(&[&options[..4], &span, &inputs]);
+    let (code, stdout, stderr) = run_in(&folder.0, &args);
+    assert_eq!((code, stderr.as_str()), (Some(0), said));
+    assert_eq!(lines_of(&stdout, false).len(), 115);
 }
 
 /// Without `-o` the text of one run goes to standard output; several runs need a
@@ -237,12 +239,20 @@ fn a_single_point_run_takes_the_station_lists_as_names_only() {
     );
 }
 
-/// The first run that fails ends the call; the files of the runs before it stay.
-/// RTKLIB-EX goes on with the next rover.
+/// The names of the files of a folder.
+fn names_in(folder: &Path) -> Vec<String> {
+    let files = contents(folder).into_iter();
+    files.map(|(name, _)| name).collect()
+}
+
+/// An error of one output is its own line, the other outputs are done and the
+/// exit code is 1. A file of an earlier call at the name of the failed one
+/// stays, and the line says so.
 #[test]
-fn a_rover_with_no_file_ends_the_call_and_keeps_the_files_before_it() {
-    let folder = TempDir::new("later-fails");
+fn a_rover_with_no_file_is_named_and_the_others_run() {
+    let folder = TempDir::new("one-fails");
     let output = utf8(&folder.file("%r.pos"));
+    std::fs::write(folder.file("9999.pos"), "old").unwrap();
     let args = [
         "--rover",
         "0759 9999 3040",
@@ -253,13 +263,134 @@ fn a_rover_with_no_file_ends_the_call_and_keeps_the_files_before_it() {
     ];
     let (code, _, stderr) = run_in(&workspace(), &join(&[&SINGLE, &args]));
     assert_eq!(code, Some(1), "{stderr}");
+    let [first, failed, last] = ["0759", "9999", "3040"].map(|rover| {
+        let name = format!("{rover}.pos");
+        utf8(&folder.file(&name))
+    });
+    let lines: Vec<&str> = stderr.lines().collect();
     assert_eq!(
-        stderr,
-        "cannot open testdata/rinex/99990920.05o: no file of this name\n"
+        lines,
+        [
+            format!("{first}: solutions: 115 of 120 epochs"),
+            format!(
+                "{failed}: cannot open testdata/rinex/99990920.05o: no file of this name; \
+                 the file of an earlier call stays"
+            ),
+            format!("{last}: solutions: 115 of 120 epochs"),
+        ]
     );
-    let names: Vec<String> = contents(&folder.0)
-        .into_iter()
-        .map(|(name, _)| name)
+    let mut names = [first, failed, last];
+    names.sort();
+    assert_eq!(names_in(&folder.0), names);
+    assert_eq!(text(&folder.file("9999.pos")), "old");
+}
+
+/// A rover file that is no RINEX fails its own output, first or last: the other
+/// output is the file of the C program.
+#[test]
+fn a_rover_file_that_is_garbage_fails_its_output_only() {
+    let folder = TempDir::new("garbage");
+    for name in [
+        "testdata/rinex/30400920.05o",
+        "testdata/rinex/07590920.05n",
+        "testdata/reference/post_base_llh.conf",
+    ] {
+        let copy = folder.file(name);
+        std::fs::create_dir_all(copy.parent().unwrap()).unwrap();
+        std::fs::copy(workspace().join(name), copy).unwrap();
+    }
+    std::fs::write(folder.file("testdata/rinex/99990920.05o"), "garbage\n").unwrap();
+    for rovers in ["9999 3040", "3040 9999"] {
+        let options = [
+            "-k",
+            "testdata/reference/post_base_llh.conf",
+            "-o",
+            "post_key_%r_%b_%Y%m%d%h.pos",
+            "-ti",
+            "900",
+            "--rover",
+            rovers,
+            "--base",
+            "3040",
+        ];
+        let inputs = [
+            "testdata/rinex/%r%n0.%yo",
+            "testdata/rinex/%b%n0.%yo",
+            "testdata/rinex/07590920.05n",
+        ];
+        let (code, _, stderr) = run_in(&folder.0, &join(&[&options, &HOUR, &inputs]));
+        assert_eq!(code, Some(1), "{rovers}: {stderr}");
+        let lines: Vec<&str> = stderr.lines().collect();
+        assert_eq!(lines.len(), 2, "{stderr}");
+        for (line, rover) in lines.iter().zip(rovers.split(' ')) {
+            let start = format!("post_key_{rover}_3040_2005040200.pos: ");
+            let said = line.strip_prefix(&start).expect(line);
+            if rover == "3040" {
+                assert!(said.starts_with("solutions: 4 of "), "{line}");
+            } else {
+                assert!(said.contains("testdata/rinex/99990920.05o"), "{line}");
+                assert!(!said.contains("earlier call"), "{line}");
+                assert!(!folder.file(&start[..start.len() - 2]).exists());
+            }
+        }
+        let name = "post_key_3040_3040_2005040200.pos";
+        assert_c_output(&folder.file(name), name);
+    }
+}
+
+/// A base with no position fails the output of that base only.
+#[test]
+fn a_base_with_no_position_fails_its_output_only() {
+    let folder = TempDir::new("base-position");
+    let base = text(&workspace().join(GPS[1]));
+    let without: String = base
+        .split_inclusive('\n')
+        .filter(|line| !line.contains("APPROX POSITION XYZ"))
         .collect();
-    assert_eq!(names, [utf8(&folder.file("0759.pos"))]);
+    std::fs::write(folder.file("here.obs"), base).unwrap();
+    std::fs::write(folder.file("gone.obs"), without).unwrap();
+    std::fs::write(folder.file("o.conf"), "ant2-postype=rinexhead\n").unwrap();
+    let (rover, nav) = (absolute(GPS[0]), absolute(GPS[2]));
+    let args = [
+        "-k",
+        "o.conf",
+        "-i",
+        "--base",
+        "gone here",
+        "-o",
+        "%b.pos",
+        &rover,
+        "%b.obs",
+        &nav,
+    ];
+    let (code, _, stderr) = run_in(&folder.0, &args);
+    assert_eq!(code, Some(1), "{stderr}");
+    let lines: Vec<&str> = stderr.lines().collect();
+    assert_eq!(lines[0], "gone.pos: gone.obs: no position in the header");
+    assert!(lines[1].starts_with("here.pos: solutions: "), "{stderr}");
+    assert!(!folder.file("gone.pos").exists());
+    assert!(folder.file("here.pos").exists());
+}
+
+/// Two names of one file under two texts: the second run is refused, as its
+/// output is that of the first one.
+#[test]
+fn an_output_of_an_earlier_run_is_not_written_over() {
+    let folder = TempDir::new("two-texts");
+    let output = utf8(&folder.file("%r.pos"));
+    let args = [
+        "--rover",
+        "0759 ./0759",
+        "-o",
+        &output,
+        "testdata/rinex/%r0920.05o",
+        "testdata/rinex/07590920.05n",
+    ];
+    let (code, _, stderr) = run_in(&workspace(), &join(&[&SINGLE, &args]));
+    assert_eq!(code, Some(1), "{stderr}");
+    let second = utf8(&folder.file("./0759.pos"));
+    let refused =
+        format!("{second}: output names an input file or an output of an earlier run: {second}");
+    assert_eq!(stderr.lines().last(), Some(refused.as_str()), "{stderr}");
+    assert_eq!(lines_of(&text(&folder.file("0759.pos")), false).len(), 115);
 }
