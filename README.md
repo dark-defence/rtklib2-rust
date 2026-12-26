@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://raw.githubusercontent.com/dark-defence/rtklib2-rust/7501fc6e69d8d52b449b36edd11bbefa0d5b0fed/guide/images/logo.svg" width="120" alt="Logo of rtklib2-rust: a satellite sends its signal to a receiver">
+  <img src="https://raw.githubusercontent.com/dark-defence/rtklib2-rust/3b8f9beebfe7fd5147aa68d4722610f5e03498c2/guide/images/logo.svg" width="120" alt="Logo of rtklib2-rust: a satellite sends its signal to a receiver">
 </p>
 
 <h1 align="center">rtklib2-rust</h1>
@@ -27,7 +27,7 @@ Tests compare the results with the C program RTKLIB-EX.
 </p>
 
 <p align="center">
-<a href="https://github.com/dark-defence/rtklib2-rust/blob/main/guide/gui.md"><img src="https://raw.githubusercontent.com/dark-defence/rtklib2-rust/7501fc6e69d8d52b449b36edd11bbefa0d5b0fed/guide/images/gui-fix-and-sky.png" width="880" alt="Window of rtklib2-gui with position values and a sky plot"></a><br>
+<a href="https://github.com/dark-defence/rtklib2-rust/blob/main/guide/gui.md"><img src="https://raw.githubusercontent.com/dark-defence/rtklib2-rust/3b8f9beebfe7fd5147aa68d4722610f5e03498c2/guide/images/gui-fix-and-sky.png" width="880" alt="Window of rtklib2-gui with the state of the fix and a sky plot"></a><br>
 The desktop program <code>rtklib2-gui</code>.
 </p>
 
@@ -59,36 +59,67 @@ RINEX 4, no packed input files. See [limits and differences][guide-differences].
 
 ## A tour
 
-The desktop program `rtklib2-gui` shows and records the data of a u-blox receiver.
+The desktop program `rtklib2-gui` shows and records the data of a u-blox receiver,
+opens recordings, solution files and KML files, and shows them on a map and in plots.
 
 <table>
 <tr>
 <td width="420" valign="top">
-<img src="https://raw.githubusercontent.com/dark-defence/rtklib2-rust/7501fc6e69d8d52b449b36edd11bbefa0d5b0fed/guide/images/gui-dashboard.png" width="420" alt="Plots of satellites, signal strength, accuracy, PDOP and position scatter"><br>
+<img src="https://raw.githubusercontent.com/dark-defence/rtklib2-rust/3b8f9beebfe7fd5147aa68d4722610f5e03498c2/guide/images/gui-map.png" width="420" alt="Ways of two receivers at sea along the coast of New Zealand"><br>
+<b>Map.</b> Positions of every receiver.
+</td>
+<td width="420" valign="top">
+<img src="https://raw.githubusercontent.com/dark-defence/rtklib2-rust/3b8f9beebfe7fd5147aa68d4722610f5e03498c2/guide/images/gui-satellites.png" width="420" alt="Satellites with their paths around the globe, one with its values"><br>
+<b>Satellites.</b> Where they are around the Earth.
+</td>
+</tr>
+<tr>
+<td width="420" valign="top">
+<img src="https://raw.githubusercontent.com/dark-defence/rtklib2-rust/3b8f9beebfe7fd5147aa68d4722610f5e03498c2/guide/images/gui-compare.png" width="420" alt="Two tracks and a known point, with distances, lines and an ellipse"><br>
+<b>Compare.</b> Distances between tracks.
+</td>
+<td width="420" valign="top">
+<img src="https://raw.githubusercontent.com/dark-defence/rtklib2-rust/3b8f9beebfe7fd5147aa68d4722610f5e03498c2/guide/images/gui-plots.png" width="420" alt="East, north and up of two solution files over time"><br>
+<b>Plots.</b> Solution files over time.
+</td>
+</tr>
+<tr>
+<td width="420" valign="top">
+<img src="https://raw.githubusercontent.com/dark-defence/rtklib2-rust/3b8f9beebfe7fd5147aa68d4722610f5e03498c2/guide/images/gui-recording.png" width="420" alt="Three tracks of a recording on a map with a time bar and Play"><br>
+<b>Recording.</b> Open it and play it again.
+</td>
+<td width="420" valign="top">
+<img src="https://raw.githubusercontent.com/dark-defence/rtklib2-rust/3b8f9beebfe7fd5147aa68d4722610f5e03498c2/guide/images/gui-rinex.png" width="420" alt="Window that lists the RINEX files to make from a recording"><br>
+<b>Make RINEX files.</b> From a recording.
+</td>
+</tr>
+<tr>
+<td width="420" valign="top">
+<img src="https://raw.githubusercontent.com/dark-defence/rtklib2-rust/3b8f9beebfe7fd5147aa68d4722610f5e03498c2/guide/images/gui-dashboard.png" width="420" alt="Plots of satellites, signal strength, accuracy, PDOP and position scatter"><br>
 <b>Dashboard.</b> Ten minutes of the fix as plots.
 </td>
 <td width="420" valign="top">
-<img src="https://raw.githubusercontent.com/dark-defence/rtklib2-rust/7501fc6e69d8d52b449b36edd11bbefa0d5b0fed/guide/images/gui-signals.png" width="420" alt="Bars of signal strength for each satellite and signal"><br>
+<img src="https://raw.githubusercontent.com/dark-defence/rtklib2-rust/3b8f9beebfe7fd5147aa68d4722610f5e03498c2/guide/images/gui-signals.png" width="420" alt="Bars of signal strength for each satellite and signal"><br>
 <b>Signals.</b> Strength of every signal.
 </td>
 </tr>
 <tr>
 <td width="420" valign="top">
-<img src="https://raw.githubusercontent.com/dark-defence/rtklib2-rust/7501fc6e69d8d52b449b36edd11bbefa0d5b0fed/guide/images/gui-messages.png" width="420" alt="Table of UBX messages with count and rate"><br>
+<img src="https://raw.githubusercontent.com/dark-defence/rtklib2-rust/3b8f9beebfe7fd5147aa68d4722610f5e03498c2/guide/images/gui-messages.png" width="420" alt="Table of UBX messages with count and rate"><br>
 <b>Messages.</b> What the receiver sends, and how often.
 </td>
 <td width="420" valign="top">
-<img src="https://raw.githubusercontent.com/dark-defence/rtklib2-rust/7501fc6e69d8d52b449b36edd11bbefa0d5b0fed/guide/images/gui-device.png" width="420" alt="Version strings and radio state of a receiver"><br>
+<img src="https://raw.githubusercontent.com/dark-defence/rtklib2-rust/3b8f9beebfe7fd5147aa68d4722610f5e03498c2/guide/images/gui-device.png" width="420" alt="Version strings and radio state of a receiver"><br>
 <b>Device.</b> Version and radio state.
 </td>
 </tr>
 <tr>
 <td width="420" valign="top">
-<img src="https://raw.githubusercontent.com/dark-defence/rtklib2-rust/7501fc6e69d8d52b449b36edd11bbefa0d5b0fed/guide/images/gui-configuration.png" width="420" alt="Receiver settings by name, with a button for rover or base"><br>
+<img src="https://raw.githubusercontent.com/dark-defence/rtklib2-rust/3b8f9beebfe7fd5147aa68d4722610f5e03498c2/guide/images/gui-configuration.png" width="420" alt="Receiver settings by name, with a button for rover or base"><br>
 <b>Configuration.</b> Settings by name, rover or base.
 </td>
 <td width="420" valign="top">
-<img src="https://raw.githubusercontent.com/dark-defence/rtklib2-rust/7501fc6e69d8d52b449b36edd11bbefa0d5b0fed/guide/images/gui-rtklib2.png" width="420" alt="Position of rtklib2 next to the position of the receiver"><br>
+<img src="https://raw.githubusercontent.com/dark-defence/rtklib2-rust/3b8f9beebfe7fd5147aa68d4722610f5e03498c2/guide/images/gui-rtklib2.png" width="420" alt="Position of rtklib2 next to the position of the receiver"><br>
 <b>rtklib2.</b> The library computes its own position, live.
 </td>
 </tr>
