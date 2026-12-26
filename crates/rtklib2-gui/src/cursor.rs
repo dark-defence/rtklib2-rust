@@ -403,6 +403,16 @@ pub(crate) fn marks(layers: &[&dyn Epochs], at: Time) -> Vec<Option<Held>> {
         .collect()
 }
 
+/// The epochs of two layers that are compared for their large marks: those of [`moment`]
+/// at the earlier of the times of the marks, so that a held mark is never compared with
+/// an epoch of another time. `None` when the two have no such moment.
+pub(crate) fn pair(layers: [&dyn Epochs; 2], marks: [Held; 2]) -> Option<[usize; 2]> {
+    let [first, second] = marks.map(|mark| mark.time);
+    let time = if second - first < 0.0 { second } else { first };
+    let found = moment(&layers, time)?;
+    Some([found.epochs[0]?, found.epochs[1]?])
+}
+
 /// The last epoch of `layer` before `at`, with how long before it is, however long.
 pub(crate) fn last_before(layer: &dyn Epochs, at: Time) -> Option<Held> {
     let time = layer.beside(at, false)?;
