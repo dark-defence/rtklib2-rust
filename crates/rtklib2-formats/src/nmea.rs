@@ -1,9 +1,9 @@
 // Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu.
 // BSD 2-Clause license, see LICENSE.
 
-//! NMEA 0183 text: the GGA sentence.
+//! NMEA 0183 text: the sentences GGA, RMC and GST of a position fix.
 //!
-//! Writes the GGA sentence as RTKLIB-EX does, with the angles in degrees and arc minutes.
+//! Writes the sentences as RTKLIB-EX does, with the angles in degrees and arc minutes.
 //! Many NTRIP casters need a GGA sentence of the rover position, for example for virtual
 //! reference stations.
 //!
@@ -11,7 +11,10 @@
 //! geoid separation, the writer takes it from the built-in model of RTKLIB-EX
 //! ([`rtklib2_core::geoid::geoid_height`]) at the position of the fix, as RTKLIB-EX does.
 //!
-//! The module uses only `core` and `alloc` items and reads no clock.
+//! A fix from a solution of an engine comes from [`GgaFix::from_solution`].
+//!
+//! GGA ([`gga`]) uses only `core` and `alloc` items; RMC ([`RmcWriter`]) and GST ([`gst`])
+//! also need the float functions of `std`. The module reads no clock.
 //!
 //! Known differences from C:
 //!
@@ -30,6 +33,11 @@
 //!   tests the fraction of the calendar second against 0.995 minus 2^-47 s (about 7.1e-15
 //!   s). It carries a fraction in the 7.1e-15 s below 0.995 that C does not. Every carry of
 //!   C is also a carry here.
+//! - KD-NM1, held course. Below 1 m/s a RMC sentence repeats the last course of a faster
+//!   solution. RTKLIB-EX holds that course once for the whole program, which all outputs
+//!   share. Here each [`RmcWriter`] holds its own.
+//! - KD-NM2, course of 360. RTKLIB-EX prints a course from 359.995 deg as `360.00`. Here
+//!   it prints as `0.00`.
 //! - KD-R37-6, minute 60. C rounds the arc seconds to 7 decimals (1e-7 arc second) and
 //!   carries only arc seconds that round to 60. The sum of the minutes and the arc seconds
 //!   divided by 60 can still print as `60.0000000` with 7 decimals: latitude 48.9999999999
@@ -40,10 +48,10 @@
 use crate::angle::{self, Angle, SEXAGESIMAL_STEP as ARC_STEP};
 use alloc::format;
 use alloc::string::String;
-use rtklib2_core::coord::Geodetic;
+use rtklib2_core::coord::{Geodetic, ecef_to_geodetic};
 use rtklib2_core::geoid::geoid_height;
-use rtklib2_core::spp::SolutionStatus;
-use rtklib2_core::time::CalendarFields;
+use rtklib2_core::spp::{Solution, SolutionStatus};
+use rtklib2_core::time::{CalendarFields, Time};
 
 /// Talker id of the sentence.
 /// RTKLIB-EX value.
@@ -155,6 +163,52 @@ impl GgaFix {
             station: 0,
         }
     }
+
+    /// The fix of a solution, as RTKLIB-EX fills the sentence: the UTC time of the solution
+    /// with a second fraction of 0.995 or more carried to the next second (date included),
+    /// the geodetic position, the quality of the status, the number of satellites and the
+    /// age. `geoid_separation` is `None`, so the built-in geoid model gives it. `hdop` is
+    /// `None` and `station` is 0.
+    pub fn from_solution(solution: &Solution) -> GgaFix {
+        let geodetic = ecef_to_geodetic(&solution.position);
+        let mut fix = GgaFix::new(
+            utc_fields(solution.time),
+            geodetic.latitude_rad().to_degrees(),
+            geodetic.longitude_rad().to_degrees(),
+            geodetic.height_m(),
+            gga_quality(solution.status),
+            solution.satellites,
+        );
+        fix.age = solution.age;
+        fix
+    }
+}
+
+/// UTC calendar fields of a GPS time. A second fraction of 0.995 or more goes to the next
+/// whole second before the calendar is made, so minute, hour and date carry too.
+fn utc_fields(time: Time) -> CalendarFields {
+    let mut utc = time.gps_to_utc();
+    if utc.frac() >= SECOND_CARRY {
+        utc = Time::from_parts(utc.secs() + 1, 0.0).unwrap_or(utc);
+    }
+    utc.to_calendar()
+}
+
+/// Latitude and longitude fields `ddmm.mmmmmmm,N,dddmm.mmmmmmm,E` of angles (deg).
+fn position_fields(latitude: f64, longitude: f64) -> String {
+    let (lat_degrees, lat_minutes) = degrees_minutes(latitude.abs());
+    let (lon_degrees, lon_minutes) = degrees_minutes(longitude.abs());
+    let north = if latitude >= 0.0 { "N" } else { "S" };
+    let east = if longitude >= 0.0 { "E" } else { "W" };
+    format!(
+        "{lat_degrees:02.0}{lat_minutes:010.MINUTE_DECIMALS$},{north},\
+         {lon_degrees:03.0}{lon_minutes:010.MINUTE_DECIMALS$},{east}"
+    )
+}
+
+/// Time field `hhmmss.ss` of hour, minute and second, the second already carried.
+fn time_text(hour: f64, minute: f64, second: f64) -> String {
+    format!("{hour:02.0}{minute:02.0}{second:05.2}")
 }
 
 /// The GPS quality indicator of the sentence for a solution status.
@@ -251,8 +305,7 @@ fn finish(body: &str) -> String {
 /// ```
 pub fn gga(fix: &GgaFix) -> String {
     let (hour, minute, second) = clock(&fix.utc);
-    let (lat_degrees, lat_minutes) = degrees_minutes(fix.latitude.abs());
-    let (lon_degrees, lon_minutes) = degrees_minutes(fix.longitude.abs());
+    let time = time_text(hour as f64, minute as f64, second);
     let separation = fix.geoid_separation.unwrap_or_else(|| {
         geoid_height(&Geodetic::from_raw([
             fix.latitude.to_radians(),
@@ -260,12 +313,9 @@ pub fn gga(fix: &GgaFix) -> String {
             fix.height,
         ]))
     });
-    let north = if fix.latitude >= 0.0 { "N" } else { "S" };
-    let east = if fix.longitude >= 0.0 { "E" } else { "W" };
+    let position = position_fields(fix.latitude, fix.longitude);
     let body = format!(
-        "{TALKER}GGA,{hour:02}{minute:02}{second:05.2},\
-         {lat_degrees:02.0}{lat_minutes:010.MINUTE_DECIMALS$},{north},\
-         {lon_degrees:03.0}{lon_minutes:010.MINUTE_DECIMALS$},{east},{quality},{satellites:02},{hdop:.1},\
+        "{TALKER}GGA,{time},{position},{quality},{satellites:02},{hdop:.1},\
          {altitude:.3},M,{separation:.3},M,{age:.1},{station:04}",
         quality = fix.quality,
         satellites = fix.satellites,
