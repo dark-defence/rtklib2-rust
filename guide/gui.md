@@ -1,7 +1,7 @@
 # Desktop program rtklib2-gui
 
-This guide describes the source on this branch. The guide of each release stays on the
-branch `release/<version>` of the repository.
+This guide is for version 0.2.0. The guide of each release stays on the branch
+`release/<version>` of the repository.
 
 Pages: [library](library.md), [convbin](convbin.md), [rnx2rtkp](rnx2rtkp.md),
 [str2str](str2str.md), [limits and differences](differences.md),
@@ -73,6 +73,21 @@ connection.
 
 The view **Configuration** writes only what you choose: see
 [Configuration](#configuration).
+
+## What leaves your computer
+
+- **Map pictures.** While the view **Map** is open with **Satellite pictures** (the choice
+  at the start), **Streets** or **Topographic**, the program asks the map services of Esri
+  for pictures, over HTTPS. The service gets the address from which you connect, the parts
+  of the Earth that the map shows, and the name and version of the program. **World, built
+  in** asks nobody. See [Map](#map), also for proxies.
+- **Powered by Esri** on the map opens the page of Esri in your web browser.
+- **The receiver** gets the requests and the settings that this guide names, over its
+  serial port.
+
+The program opens no other network connection, and it sends no file that you open. It
+writes the recordings and the RINEX files that you ask for, and no settings file of its
+own.
 
 ## Connect and record
 
@@ -506,7 +521,9 @@ there is no legend.
 
 **Compare** above the map shows a card at its top right with the distance of each shown
 track from one of them, the reference. **Distances between tracks, not errors: the
-reference can be wrong too. Own estimate: what each solution says of itself.**
+reference can be wrong too. Own estimate: what each solution says of itself.** With the
+[known point](#known-point) as reference, the note says that the distances are to the point
+that you gave and that the program does not check that point.
 
 **Relative to** chooses the reference among the shown tracks, or the [known
 point](#known-point). At the start it is the first
@@ -799,7 +816,9 @@ In the view **Configuration** you choose what the program writes to the receiver
 opens the long text of a setting, its value in each memory of the receiver and its u-blox
 name. When you open the view after a connect, it reads the settings by itself; **Read
 again** reads them once more. A setting that the receiver does not have shows **not in
-this receiver**; the program finds these by reading again in smaller parts.
+this receiver**; the program finds these by reading again in smaller parts. In the details
+of a setting that is not part of the first card, **Use the factory value** sets the value
+that the receiver has from the factory, as a change that **Write** then sends.
 
 **Search a setting** looks in the names, the help lines and the u-blox names; Escape
 clears it. The line at the bottom says how many changes wait, or how many settings are
@@ -839,8 +858,7 @@ also after a new connection, take its USB cable out and put it back.
 
 In the ready programs of 0.1.0 and 0.1.1, this view shows the layer values of four rows
 below wrong headers: `CFG-RATE-MEAS`, `CFG-RATE-NAV`, `CFG-NAVSPG-INFIL_MINELEV` and
-`CFG-NAVSPG-INFIL_MINCNO`. A program built from the source of this page shows them below
-the right headers.
+`CFG-NAVSPG-INFIL_MINCNO`. Version 0.2.0 shows them below the right headers.
 
 ### Rover and base
 
