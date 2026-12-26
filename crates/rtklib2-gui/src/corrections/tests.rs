@@ -485,3 +485,26 @@ impl ByteLink for Written {
         Ok(())
     }
 }
+
+// A thread that ends with no event, here by a panic, does not leave the state at
+// `Connecting...`.
+#[test]
+fn a_thread_that_vanishes_ends_the_connection() {
+    let mut corrections = opened(|| panic!("made-up panic"));
+    let status = poll_until(&mut corrections, |c| !c.is_open());
+    let said = "the connection thread ended";
+    assert_eq!(corrections.state, State::Ended(said.to_owned()));
+    assert_eq!(status, Some(format!("The corrections ended: {said}")));
+}
+
+#[test]
+fn the_status_of_an_end_shows_no_hidden_character() {
+    let mut corrections = filled();
+    corrections.open(fed().0);
+    let status = corrections.take(CasterEvent::Ended {
+        reason: "no\u{2028}more\u{202e}".to_owned(),
+        at: Instant::now(),
+    });
+    let expected = r"The corrections ended: no\u{2028}more\u{202e}";
+    assert_eq!(status.as_deref(), Some(expected));
+}
