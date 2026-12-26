@@ -20,7 +20,7 @@ use std::collections::BTreeSet;
 
 /// The runs of section 42, part (b), in the order of the table, then those of sections 47 and
 /// 62: name, start option file and the changed keys as `key=value`, in the order of the table.
-const OPTION_FILES: [(&str, &str, &[&str]); 54] = [
+const OPTION_FILES: [(&str, &str, &[&str]); 60] = [
     ("back_float", "gps_nodyn", &["pos1-soltype=backward"]),
     ("back_fix", "gps_ar_cont", &["pos1-soltype=backward"]),
     ("back_intp", "gps_intp", &["pos1-soltype=backward"]),
@@ -326,6 +326,63 @@ const OPTION_FILES: [(&str, &str, &[&str]); 54] = [
         "multi_ar_glo",
         &["pos1-soltype=combined", "out-solformat=xyz"],
     ),
+    (
+        "dgps_comb",
+        "gps_kin",
+        &["pos1-posmode=dgps", "pos1-soltype=combined"],
+    ),
+    (
+        "fixed_comb",
+        "gps_ar_cont",
+        &[
+            "pos1-posmode=fixed",
+            "pos1-soltype=combined",
+            "ant1-postype=xyz",
+            "ant1-pos1=-3976219.6634",
+            "ant1-pos2=3382372.5400",
+            "ant1-pos3=3652513.0504",
+        ],
+    ),
+    (
+        "fixed_comb_dyn",
+        "gps_ar_default",
+        &[
+            "pos1-posmode=fixed",
+            "pos1-soltype=combined",
+            "ant1-postype=xyz",
+            "ant1-pos1=-3976219.6634",
+            "ant1-pos2=3382372.5400",
+            "ant1-pos3=3652513.0504",
+        ],
+    ),
+    (
+        "rover_single",
+        "gps_nodyn",
+        &[
+            "ant2-postype=single",
+            "pos1-posmode=fixed",
+            "ant1-postype=single",
+        ],
+    ),
+    (
+        "rover_sinex",
+        "multi_static",
+        &[
+            "ant2-postype=posfile",
+            "file-staposfile=testdata/station/igs20P2131_cut.snx",
+            "pos1-posmode=fixed",
+            "ant1-postype=posfile",
+        ],
+    ),
+    (
+        "rover_header",
+        "multi_static",
+        &[
+            "ant2-postype=rinexhead",
+            "pos1-posmode=fixed",
+            "ant1-postype=rinexhead",
+        ],
+    ),
 ];
 
 /// The names of the files of `testdata/reference` that start with `post_` and end with
@@ -366,7 +423,7 @@ fn option_files_are_start_files_with_the_changes_of_the_table() {
 
 /// Solution lines, lines with Q 1, with Q 2, with Q 4, with Q 5 and lines of the events file of
 /// each run of section 42, part (d), and of sections 47, 50, 61 and 62.
-const RESULTS: [(&str, [usize; 6]); 74] = [
+const RESULTS: [(&str, [usize; 6]); 80] = [
     ("back_float", [115, 0, 115, 0, 0, 0]),
     ("back_fix", [115, 109, 6, 0, 0, 0]),
     ("back_intp", [115, 0, 115, 0, 0, 0]),
@@ -441,6 +498,12 @@ const RESULTS: [(&str, [usize; 6]); 74] = [
     ("part_intp", [6, 0, 6, 0, 0, 0]),
     ("base_mask", [4, 0, 4, 0, 0, 0]),
     ("comb_enu_xyz", [120, 118, 2, 0, 0, 0]),
+    ("dgps_comb", [120, 0, 0, 120, 0, 0]),
+    ("fixed_comb", [115, 115, 0, 0, 0, 0]),
+    ("fixed_comb_dyn", [0, 0, 0, 0, 0, 0]),
+    ("rover_single", [4, 0, 4, 0, 0, 0]),
+    ("rover_sinex", [4, 0, 4, 0, 0, 0]),
+    ("rover_header", [4, 0, 4, 0, 0, 0]),
 ];
 
 /// The lines of a stored file that are no header lines, without the line ends.
@@ -903,6 +966,7 @@ fn files_have_the_listed_sizes() {
         (59, "Run of rnx2rtkp"),
         (61, "Runs of rnx2rtkp"),
         (62, "Combined runs of rnx2rtkp"),
+        (67, "Runs of rnx2rtkp"),
     ] {
         let later = commands
             .split_once(&format!("\n{number}. {title}"))
@@ -931,7 +995,15 @@ fn files_have_the_listed_sizes() {
 }
 
 /// Number of files of the changed program for the post-processing runs.
-const STABLE_POST_FILES: usize = 35;
+const STABLE_POST_FILES: usize = 36;
+
+/// In this run the deviations of the two programs differ by up to 0.0426 m, on lines whose
+/// deviations are metres. This bound compares the two programs of the reference, never the
+/// port with one of them.
+const DGPS_COMBINED_FILE: &str = "post_dgps_comb.pos";
+
+/// Largest difference of a deviation (m) in `DGPS_COMBINED_FILE`, with a float margin.
+const DGPS_COMBINED_DEVIATION_BOUND: f64 = 0.043;
 
 /// The file in which the covariance of the unchanged program collapses (variances of 0 and
 /// deviations of thousands of metres, with east, north, up positions): its deviations are no
@@ -1025,12 +1097,14 @@ fn check_line(file: &str, old: &str, new: &str) -> bool {
         }
         return changed;
     }
+    let deviation_bound = if file == DGPS_COMBINED_FILE {
+        DGPS_COMBINED_DEVIATION_BOUND
+    } else {
+        BASE_LINE_DEVIATION_BOUND
+    };
     for index in q + 2..q + 8 {
         let difference = (value(&new, index) - value(&old, index)).abs();
-        assert!(
-            difference <= BASE_LINE_DEVIATION_BOUND,
-            "{at}: deviation {index}"
-        );
+        assert!(difference <= deviation_bound, "{at}: deviation {index}");
     }
     let ratio = (value(&new, q + 9) - value(&old, q + 9)).abs();
     assert!(ratio <= RTK_RATIO_BOUND, "{at}: ratio");

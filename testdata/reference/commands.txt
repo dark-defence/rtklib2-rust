@@ -12346,3 +12346,127 @@ These 261364 bytes stand in the programs rnx2rtkp and str2str as they are.
 Tests: crates/rtklib2-core/src/geoid.rs, crates/rtklib2-formats/tests/nmea_reference.rs,
 crates/rtklib2-formats/tests/pos_write_reference.rs, crates/rtklib2-cli/tests/rnx2rtkp.rs,
 crates/rtklib2-stream/src/server/tests.rs.
+
+
+67. Runs of rnx2rtkp in the modes dgps and fixed
+
+Date of the runs: 2026-12-26. Platform: as section 3. Programs: rnx2rtkp of section 2 (the
+unchanged program) and the changed program of section 45 (with both of its changes). The
+files under testdata/reference/ are those of the unchanged program, the files under
+testdata/reference/stable/ those of the changed one. The working folder is the repository
+root; <bin> is the folder of the program, <conf> the folder of the option files and <out> a
+new folder. Run the commands with sh, not zsh: the variables must be split into words.
+
+(a) Option files
+
+Each option file is a start file of testdata/reference with the lines that are given here in
+place of its lines of the same key, or added at the end. make_conf.py writes all 14 files;
+run it with python3 -I make_conf.py <conf>:
+
+  # working folder: repository root; argument: output folder
+  import pathlib, sys
+  OUT, REF = pathlib.Path(sys.argv[1]), pathlib.Path("testdata/reference")
+  G = ["ant1-postype=xyz", "ant1-pos1=-3976219.6634", "ant1-pos2=3382372.5400", "ant1-pos3=3652513.0504"]
+  M = ["ant1-postype=xyz", "ant1-pos1=-4467103.1437", "ant1-pos2=2683039.4493", "ant1-pos3=-3666948.7079"]
+  D, F, C = ["pos1-posmode=dgps"], ["pos1-posmode=fixed"], ["pos1-soltype=combined"]
+  RUNS = {
+      "rtk_gps_dgps": ("rtk_gps_nodyn", D),
+      "rtk_gps_dgps_reject": ("rtk_gps_reject", D),
+      "rtk_multi_dgps_iono": ("rtk_multi_kin", D + ["pos1-ionoopt=est-stec", "pos1-tropopt=est-ztdgrad"]),
+      "rtk_gps_fixed_iono": ("rtk_gps_ar_iono", F + G),
+      "rtk_gps_fixed_dyn": ("rtk_gps_ar_default", F + G),
+      "rtk_multi_fixed_ar": ("rtk_multi_ar_cont", F + M),
+      "rtk_gps_dgps_dyn": ("rtk_gps_kin", D),
+      "rtk_multi_dgps_auto": ("rtk_multi_ar_auto", D),
+      "post_dgps_comb": ("rtk_gps_kin", D + C),
+      "post_fixed_comb": ("rtk_gps_ar_cont", F + C + G),
+      "post_fixed_comb_dyn": ("rtk_gps_ar_default", F + C + G),
+      "post_rover_single": ("post_base_single", F + ["ant1-postype=single"]),
+      "post_rover_sinex": ("post_base_sinex", F + ["ant1-postype=posfile"]),
+      "post_rover_header": ("post_base_header", F + ["ant1-postype=rinexhead"]),
+  }
+  for name, (start, changes) in RUNS.items():
+      lines = (REF / f"{start}.conf").read_text().splitlines()
+      for change in changes:
+          key, value = change.split("=", 1)
+          new = f"{key:<19}={value}"
+          at = [i for i, line in enumerate(lines) if line.split("=")[0].strip() == key]
+          if at:
+              lines[at[0]] = new
+          else:
+              lines.append(new)
+      (OUT / f"{name}.conf").write_text("\n".join(lines) + "\n")
+
+(b) Commands
+
+runs.sh <bin>/rnx2rtkp <conf> <out>, run with sh:
+
+  # runs.sh <program> <conf folder> <new output folder>; working folder: repository root
+  bin=$1; conf=$2; out=$3; r=testdata/rinex
+  GPS="$r/07590920.05o $r/30400920.05o $r/07590920.05n"
+  STR="$r/STR100AUS_R_20263000000_01H_30S_MO.rnx $r/STR200AUS_R_20263000000_01H_30S_MO.rnx $r/STR100AUS_R_20263000000_01D_MN.rnx"
+  for n in gps_dgps gps_dgps_reject gps_fixed_iono gps_fixed_dyn gps_dgps_dyn; do
+    "$bin" -k $conf/rtk_$n.conf -o $out/rtk_$n.pos -y 2 $GPS || echo "exit $? $n"
+  done
+  for n in multi_dgps_iono multi_fixed_ar; do
+    "$bin" -k $conf/rtk_$n.conf -o $out/rtk_$n.pos -y 2 -ti 300 $STR || echo "exit $? $n"
+  done
+  "$bin" -k $conf/rtk_multi_dgps_auto.conf -o $out/rtk_multi_dgps_auto.pos $STR || echo "exit $?"
+  for n in dgps_comb fixed_comb fixed_comb_dyn; do
+    "$bin" -k $conf/post_$n.conf -o $out/post_$n.pos $GPS || echo "exit $? $n"
+  done
+  "$bin" -k $conf/post_rover_single.conf -o $out/post_rover_single.pos -ti 900 $GPS || echo "exit $?"
+  for n in rover_sinex rover_header; do
+    "$bin" -k $conf/post_$n.conf -o $out/post_$n.pos -ti 900 $STR || echo "exit $? $n"
+  done
+
+Each command ends with exit code 0. The events file of a run holds the header only and is
+not stored, and neither are the status files of the runs without -y 2 (rtk_multi_dgps_auto
+and the post_ runs). For both programs the files of a run are equal, but for
+rtk_gps_dgps_dyn.pos (2 of 120 lines differ), rtk_multi_dgps_auto.pos (120 of 120 lines) and
+post_dgps_comb.pos (5 of 120 lines).
+
+Size and SHA-256:
+
+7874043cc5ff7d47c267a5385c4ec3685bc47481d75330195420149b0cb66e33 1980 rtk_gps_dgps.conf
+f708563d06386f8ba22374c33122007205b16f51bbe419cb93bbfad2ad0e6ec2 15986 rtk_gps_dgps.pos
+91185dc468e726d5d2d32af70b6e49f4d47dffc427cfc81e803e5bdd18927d81 161407 rtk_gps_dgps.pos.stat
+31675989e3b9a192b907b3232db6864fab2f858ec4c53e2d87cf92db22d44754 1982 rtk_gps_dgps_reject.conf
+78bd93f4fbcf5ea5b3a02ed2c21b959c1139dc662df898f91547f0442efd8806 15986 rtk_gps_dgps_reject.pos
+539b53a8f1ef4e19228bbc5148ba8c8f2a63c9de0a5eebcfa7da4aa85d123b74 161410 rtk_gps_dgps_reject.pos.stat
+18978aacb47e627bc0298df94bbd67bb4d8a170eb79ff221e8785978017fe1b1 1993 rtk_multi_dgps_iono.conf
+33b3ba758ca1692d6ee50a6ab6e272fa9795ce7496c6f8a55a7df0e22bc83242 2258 rtk_multi_dgps_iono.pos
+a23e82e4bab9a9996256ae750dacb486ee5bb51ee1b655c217d9bf1cce4532fe 102961 rtk_multi_dgps_iono.pos.stat
+e3d0bad51dc3eae3ea76ee29c126b43a3649f4e3cd2c9b086fbc254a3f555992 2416 rtk_gps_fixed_iono.conf
+5c13db084cc89cb573256acd3ff56be19ddf1041b8fbc8e3831385f2734f6724 15986 rtk_gps_fixed_iono.pos
+14f37b0b45dc98f61d82e01dffd2cc50e7ccd1dcfa2df88373f1264584a3da89 216612 rtk_gps_fixed_iono.pos.stat
+86729edf575a4407a8031ad0731bb2e5048b9ceaf4c55956e5cf62e4d7a957fd 2413 rtk_gps_fixed_dyn.conf
+3f2608d34a135dd83fd0a74dca1b4d59b7deb4d8ad9810d54123887e80be4797 16656 rtk_gps_fixed_dyn.pos
+82217bd74a82f6c9aa79ecd54361969977849d76bdb44ecaa3b3f2ad260eb7e2 185125 rtk_gps_fixed_dyn.pos.stat
+9a2f9e2c4c39d88858c30bbb440e5eb6bfbf097ea7e2c53e0121f76659e9a37f 2412 rtk_multi_fixed_ar.conf
+5a77d02087700788f4b3f706c92d5b25378e4c59163d885a545b0243a4c47b76 2258 rtk_multi_fixed_ar.pos
+72f4b5774ef63e20fbdd091e2f3dc80e57d2543f17dcb1ea6ec99c6f25ccb627 82653 rtk_multi_fixed_ar.pos.stat
+9501c6c0d5b4f697edc24e5d03edc8cdd3a5ea2dbd91bf0b8e12966e36b3afca 1979 rtk_gps_dgps_dyn.conf
+5166086982ce0b5ab435340059c622f318970e1e49a64af96aac5a248c4e186d 16656 rtk_gps_dgps_dyn.pos
+bd811bedf3b55aef8f42605ae745e9ffbf16482f994d0b0cee6fe0498428c925 167610 rtk_gps_dgps_dyn.pos.stat
+6d0b120e3af98503b80f97538ccab19ec0297ed4e44f54afbd6d8db1c7099697 2320 rtk_multi_dgps_auto.conf
+ecbf194d39e189bead17fb1868af1cf7b4fd775c5440aafe562c0112c7d6212e 16730 rtk_multi_dgps_auto.pos
+c269339c02eae11cbe8c1e198fcf53b02389f1adb7e4446570b2ff7da6da8174 1980 post_dgps_comb.conf
+6a18f28b75d0fb0772b6c28aea9e0597950519b4fdc3b41c456c440551d65215 16656 post_dgps_comb.pos
+33ede9f537ff65d79539710d9b20cca55cd1ca7909a6ed1223b6d2dd9d7a7577 2413 post_fixed_comb.conf
+bf90ca38e18d21fd7d7e9cc2132ff734de733df2e9acbbe7c63b55d7abb4394a 15986 post_fixed_comb.pos
+aeac0b757f799fa0220d706f93a57db8d37d844269d98985ea389530457a69a3 2414 post_fixed_comb_dyn.conf
+ace8e43086966bf4245dc6643c3fc2d9356996593dfc317cded449c7e5ebffbd 576 post_fixed_comb_dyn.pos
+dd8ddff9d05c98a6602d0d539078a816c446f6927245611688d3619d7d1a433a 1987 post_rover_single.conf
+145af8328348c0f3c0226198a83bc4d856b28d768d9a41072c40da7d925b1d2c 1112 post_rover_single.pos
+d6ed344cc7eb95709bb13069d2a66effd0259e2e0fa880da4b0ae79ffbcd3320 2046 post_rover_sinex.conf
+7f2111b7252a1775acb18962d79de48299314a460f365f9226d04178ce951f33 1186 post_rover_sinex.pos
+7f16833e43507edee29104f732e3b8ca842c779f9a896429b187e427ab4e1d98 1994 post_rover_header.conf
+f688f5fb803f76387dc9d4e0e8783d7fbce4d5f46dd310660aace1c4103eb576 1186 post_rover_header.pos
+b4f7d7f900aa6779a57f582cba652dcdf7da602265fd999a31fe70c20dbfc1ab 16656 stable/rtk_gps_dgps_dyn.pos
+ee5a0d371e75c98226d1e175b2005c3697f54fd1cbd3d04f8aa7650691843e3a 16730 stable/rtk_multi_dgps_auto.pos
+2284d1e8dd806029d9111692b9ce5d0b0ca3add605ea8822fb475b3154737110 16656 stable/post_dgps_comb.pos
+
+Tests: crates/rtklib2-formats/tests/rtk_mode_reference.rs, post_run_reference.rs,
+rtk_reference_data.rs, post_reference_data.rs; crates/rtklib2-stream/tests/post_files.rs;
+crates/rtklib2-cli/tests/rnx2rtkp.rs.

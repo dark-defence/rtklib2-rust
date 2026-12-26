@@ -2521,3 +2521,67 @@ pub fn rtk_single_positions(
         })
         .collect()
 }
+
+/// Number of velocity fields of a line.
+pub const POS_VELOCITY_FIELDS: usize = 9;
+
+/// Whether two fields are the same zero with another sign.
+pub fn same_zero(a: &str, b: &str) -> bool {
+    let [a, b] = [a, b].map(|field| field.strip_prefix('-').unwrap_or(field));
+    a == b && a.chars().all(|c| c == '0' || c == '.')
+}
+
+/// Whether two solution lines differ only in the sign of fields that print as zero:
+/// `-0.0000` against ` 0.0000`. The sign of a value below the print step is lost in the
+/// text of the stored file. Only the three covariances of the position, which stand
+/// before the age and the ratio, and the nine velocity fields may differ.
+pub fn only_zero_signs_differ(ours: &str, theirs: &str, separator: &str, velocity: bool) -> bool {
+    let fields = |line: &str| -> Vec<String> {
+        let line = line.trim_end();
+        let parts: Vec<&str> = match separator {
+            "" => line.split_whitespace().collect(),
+            "\\t" => line.split('\t').collect(),
+            separator => line.split(separator).collect(),
+        };
+        parts.iter().map(|part| part.trim().to_string()).collect()
+    };
+    if ours.len() != theirs.len() {
+        return false;
+    }
+    let (ours, theirs) = (fields(ours), fields(theirs));
+    let after = if velocity { POS_VELOCITY_FIELDS } else { 0 };
+    let end = ours.len().saturating_sub(after);
+    let covariances = end.saturating_sub(5)..end.saturating_sub(2);
+    ours.len() == theirs.len()
+        && (0..ours.len()).all(|i| {
+            ours[i] == theirs[i]
+                || (covariances.contains(&i) || i >= end) && same_zero(&ours[i], &theirs[i])
+        })
+}
+
+/// The stored files of which the port's text differs only in the sign of covariances that
+/// print as zero (known difference K10 of `rtklib2_formats::pos`): in the mode `fixed` the
+/// covariances of the position are very small.
+pub const ZERO_SIGN_FILES: [&str; 2] = ["post_rover_sinex.pos", "post_rover_header.pos"];
+
+/// The rule of a whole file of [`ZERO_SIGN_FILES`] in a build that has the text of C: the
+/// header lines are equal, and each solution line is equal or differs only in the sign of
+/// such a covariance; at least one line differs.
+pub fn assert_zero_sign_text(context: &str, port: &str, c: &str) {
+    let [ours, theirs] = [port, c].map(|text| text.split_inclusive('\n').collect::<Vec<_>>());
+    assert_eq!(ours.len(), theirs.len(), "{context}: lines");
+    let mut differ = 0;
+    for (ours, theirs) in ours.iter().zip(theirs) {
+        if *ours != theirs {
+            assert!(
+                !theirs.starts_with('%') && only_zero_signs_differ(ours, theirs, "", false),
+                "{context}:\nours   {ours:?}\ntheirs {theirs:?}"
+            );
+            differ += 1;
+        }
+    }
+    assert!(
+        differ > 0,
+        "{context}: no line differs; take the file out of the list"
+    );
+}
