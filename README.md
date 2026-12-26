@@ -54,8 +54,8 @@ effort.
 - **Ready programs.** Download `rtklib2` and `rtklib2-gui` for six targets. No Rust
   needed.
 
-**Limits of 0.1.1:** no fixed ambiguity solution, no PPP, no backward processing, no
-SBAS corrections, no RINEX 4. See [limits and differences][guide-differences].
+**Limits of 0.2.0:** no PPP, no moving base, no NMEA output, no SBAS corrections, no
+RINEX 4, no packed input files. See [limits and differences][guide-differences].
 
 ## A tour
 
@@ -98,7 +98,7 @@ The desktop program `rtklib2-gui` shows and records the data of a u-blox receive
 
 | Area | Highlights |
 | --- | --- |
-| Positions | Single point from code, velocity from Doppler. RTK with a fixed base, forward, backward or combined over stored epochs, static, kinematic or static start, one to three frequencies. Integer ambiguity search in each epoch, continuous, instantaneous or fix-and-hold (the default, as in RTKLIB; BeiDou left float unless switched on). GLONASS: on, off, auto calibration or fix-and-hold (the default of the library; `rtklib2 rnx2rtkp` without an option file takes `on`, as RTKLIB). |
+| Positions | Single point from code, velocity from Doppler. RTK with a fixed base, forward, backward or combined over stored epochs, static, kinematic or static start, one to three frequencies. Integer ambiguity search in each epoch, continuous, instantaneous or fix-and-hold (the default, as in RTKLIB; BeiDou left float unless switched on). GLONASS: on, off, auto calibration or fix-and-hold (the default of the library; `rtklib2 rnx2rtkp` without an option file takes `on`, as RTKLIB). Receiver antennas in RTK (ANTEX and NGS files). Positions at time marks. |
 | Satellites | Single point checks against C cover GPS, GLONASS, Galileo, BeiDou and QZSS. SBAS type 9 orbits. NavIC follows the C rules, no stored data checks it. |
 | RINEX | Reads 2.00 to 2.99 and 3.00 to 3.05. Writes 2.10 to 2.12 and 3.00 to 3.05, also from UBX and RTCM 3 logs (`rtklib2 convbin`). |
 | Receiver data | Decodes UBX and RTCM 3. Encodes RTCM 3. |
@@ -112,7 +112,7 @@ The desktop program `rtklib2-gui` shows and records the data of a u-blox receive
 ### Programs
 
 The archives are on the [releases list][releases]. They are named
-`rtklib2-0.1.1-<target>.tar.gz` (Windows: `.zip`) and have a `.sha256` file. Each holds
+`rtklib2-0.2.0-<target>.tar.gz` (Windows: `.zip`) and have a `.sha256` file. Each holds
 `rtklib2` and `rtklib2-gui`. The six targets are Linux, macOS and Windows on x86-64 and
 ARM64.
 
@@ -123,8 +123,7 @@ ARM64.
   [Guide][guide-convbin].
 - `rtklib2 rnx2rtkp` computes receiver positions from RINEX files, single point or
   relative to a base station. It takes unpacked RINEX files: packed files (`.gz`, `.Z`,
-  `.zip`, `.tar`, Hatanaka) are refused. It is on this branch, not in the 0.1.1 archives.
-  [Guide][guide-rnx2rtkp].
+  `.zip`, `.tar`, Hatanaka) are refused. [Guide][guide-rnx2rtkp].
 - `rtklib2-gui` is a desktop program for u-blox receivers. It shows the fix, the
   signals, the sky, a dashboard, the device and the messages. It records the bytes that
   it reads to a file, and it reads and changes the configuration of the receiver. It is
@@ -148,7 +147,7 @@ system with a receiver was checked.
 ### Library
 
 ```sh
-cargo add rtklib2@0.1.1
+cargo add rtklib2@0.2.0
 ```
 
 See [all versions on crates.io][versions]. API docs on docs.rs, latest published
@@ -157,7 +156,9 @@ version: [`rtklib2`][docs], [`rtklib2-core`][docs-core],
 
 ### From source
 
-Rust 1.89 builds the libraries and `rtklib2`. `rtklib2-gui` needs Rust 1.95 or newer.
+Rust 1.89 builds the libraries and `rtklib2`. `rtklib2-gui` needs Rust 1.95 or newer and
+a C compiler, which its HTTPS library `ring` uses; on Windows on ARM64 the program
+`clang` too. See the [GUI guide][guide-gui].
 
 ```sh
 cargo run --locked -p rtklib2-cli --release -- str2str -h
@@ -379,16 +380,87 @@ information. No whole-line assertion applies there.
 
 </details>
 
-## Version 0.1.1
+## Version 0.2.0
 
-This version repairs one defect of version 0.1.0 and adds links to the API docs. The
-features, the limits and the public API are those of version 0.1.0.
+If your project or your computer has version 0.1.0 or 0.1.1, read [Who must
+act](#who-must-act) first.
 
-On Windows, use version 0.1.1 for the TCP client and NTRIP client streams: download the
-new programs, or run `cargo update rtklib2` in a project that uses `rtklib2` 0.1.0.
+### What is new
+
+Library:
+
+- RTK with integer ambiguity search: each epoch, continuous, instantaneous or
+  fix-and-hold; GLONASS off, on, auto calibration or fix-and-hold; BeiDou on request.
+- RTK backward and combined, static start, and one solution for a static run.
+- Receiver antennas in RTK: ANTEX and NGS files and the antenna delta, by name or from
+  the observation header.
+- New options: weight and mask by signal strength, satellite lists, receiver error,
+  Doppler error.
+- Runs over all epochs of a file (`rtklib2::post`). The base position can come from the
+  data, the header, a station position file or a SINEX file.
+- Positions at time marks.
+- Reads `.pos` files. Writes more `.pos` forms (XYZ, baseline, UTC, JST,
+  degrees-minutes-seconds, velocity, option lines) and the solution status file.
+- Reads and writes option files (`.conf`).
+- The RINEX reader takes a time span and a step, joins files, and keeps the station data
+  and time marks of the header and the epochs.
+- Post-processing and RINEX output over files in `rtklib2-stream`; file names with `*`
+  and key words.
+- QZSS ionosphere values, a UBX-NAV-SVIN decoder and more configuration keys.
+
+Command:
+
+- `rtklib2 rnx2rtkp` computes positions from RINEX files: single point or relative,
+  option files, spans of files, several rovers and base stations, a status file and an
+  events file. [Guide][guide-rnx2rtkp].
+- `rtklib2 str2str` also writes a block that was read before the stop.
+
+GUI program `rtklib2-gui`:
+
+- A map as a globe, with pictures of Esri or a built-in world.
+- Opens solution files and KML and KMZ files.
+- Plots, and a view that compares tracks.
+- Recordings with a time bar and **Play**, and a position computed again without the
+  weight by signal strength.
+- A window that makes RINEX files from a recording.
+- Satellites around the globe, also at past moments.
+- Up to eight receivers, with the raw and the processed position.
+- The Configuration view with plain names, a switch between rover and base, and the
+  progress of a survey.
+- Its own icon. The weight by signal strength is on at the start, so the first live
+  position differs from that of 0.1.1.
+
+### Who must act
+
+- **Float RTK of 0.1.0 and 0.1.1 with dynamics on (the default) and 15 s or more between
+  epochs can give wrong positions.** Take 0.2.0. `cargo update` does not take 0.2.0 into
+  a project that says `rtklib2 = "0.1"`: write `rtklib2 = "0.2"` or run
+  `cargo add rtklib2@0.2.0`. See KD-RK18 in the [list of fixed
+  defects][guide-fixed-c-defects].
+- **The RTK default of the library now searches and holds the integers.** A fixed epoch
+  has the status `Fix`, not `Float`. To keep every solution float, set `ambiguity.mode`
+  to `AmbiguityMode::Off`. A fixed solution is no proof of right integers.
+- **Changed names.** `RtkOptions::acceleration_variance_limit` is now
+  `position_variance_limit` and also limits the integer search. `SignalObs` has two new
+  fields, so a full literal or pattern of it does not compile. See the [library
+  guide](https://github.com/dark-defence/rtklib2-rust/blob/main/guide/library.md#changes-in-version-020).
+- **GUI program on an Intel Mac:** it needs macOS 11 or newer.
+
+### Limits
+
+No PPP and no precise orbits. No moving base and no `dgps` or `fixed` mode. RTK with the
+ionosphere-free combination stays float. No NMEA output and no height above the geoid
+in the output. No packed RINEX files, no SBAS corrections, no RINEX 4. The single point
+solution has no other choice of ionosphere model (only the values of GPS or QZSS) or of
+troposphere model, and no antenna correction. Antenna files give one GPS value for all
+systems. No earth tides. The live position of the GUI program is single point only. No
+test measures the rate of wrong fixes.
 
 <details>
-<summary>What was repaired, Windows only</summary>
+<summary>Version 0.1.1</summary>
+
+Version 0.1.1 repaired one defect of version 0.1.0, on Windows only, and added links to
+the API docs. Version 0.2.0 holds the repair too.
 
 - What happens in version 0.1.0: the TCP client and NTRIP client streams can drop a good
   connection with a receive error. `TcpClientStream` and `NtripClientStream` connect
@@ -408,10 +480,6 @@ new programs, or run `cargo update rtklib2` in a project that uses `rtklib2` 0.1
 
 The release holds four library packages, the package `rtklib2-cli` with the program
 `rtklib2`, and the desktop program `rtklib2-gui`.
-
-Code written against source before version 0.1.0 needs changes: the method
-`first_pseudorange` of `SatObs` is removed, coordinate fields use new types, and
-`CalendarFields` is checked. See the [library guide][guide-library].
 
 The differences from RTKLIB-EX are always on, and no switch restores the C behavior.
 
