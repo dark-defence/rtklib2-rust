@@ -1559,13 +1559,18 @@ fn the_error_of_a_session_goes_out_when_the_events_file_fails_too() {
     }
 }
 
-/// The file of the second hour is there when the call lists it and gone when it is read.
+/// The base file of the second hour is there when the call lists it and gone when it is
+/// read.
 #[test]
 fn a_listed_file_that_is_gone_later_is_an_error() {
     let temp = Temp::new("plan-gone");
     let mut hours = two_hours(&temp);
     hours.output = temp.name("out.pos");
-    let second = temp.name("r_g.obs");
+    for hour in ["f", "g"] {
+        std::fs::copy(temp.name("r_f.obs"), temp.name(&format!("b_{hour}.obs"))).expect("copy");
+    }
+    hours.files.base = vec![temp.name("b_%H.obs")];
+    let second = temp.name("b_g.obs");
     let results = run_all(
         &plan(&hours).expect("plan"),
         &BasePosition::Header,
