@@ -3,10 +3,10 @@
 
 //! Height of the geoid above the WGS84 ellipsoid, from the built-in model of RTKLIB-EX.
 //!
-//! The model is EGM96 as a grid of 1 degree, the built-in model of RTKLIB-EX. Between the
-//! grid points the height is interpolated. The grid is data of the program: it takes about
-//! 130 kB, and only a program that calls [`geoid_height`], directly or through a writer
-//! that uses it, holds it. There are no other models and no model files.
+//! The model is EGM96 as a grid of 1 degree. Between the grid points the height is
+//! interpolated. The grid is data of the program: it takes about 130 kB, and only a
+//! program that calls [`geoid_height`], directly or through a writer that uses it, holds
+//! it. There are no other models and no model files.
 //!
 //! A height above the geoid (often called height above mean sea level) is the height above
 //! the ellipsoid minus [`geoid_height`].
