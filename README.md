@@ -76,7 +76,7 @@ opens recordings, solution files and KML files, and shows them on a map and in p
 <tr>
 <td width="420" valign="top">
 <img src="https://raw.githubusercontent.com/dark-defence/rtklib2-rust/3b8f9beebfe7fd5147aa68d4722610f5e03498c2/guide/images/gui-compare.png" width="420" alt="Two tracks and a known point, with distances, lines and an ellipse"><br>
-<b>Compare.</b> Distances between tracks.
+<b>Compare.</b> Distances between tracks, or to a known point.
 </td>
 <td width="420" valign="top">
 <img src="https://raw.githubusercontent.com/dark-defence/rtklib2-rust/3b8f9beebfe7fd5147aa68d4722610f5e03498c2/guide/images/gui-plots.png" width="420" alt="East, north and up of two solution files over time"><br>
