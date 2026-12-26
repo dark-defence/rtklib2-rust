@@ -41,6 +41,10 @@ const THREAD_NAME: &str = "rtklib2-ntrip";
 /// Size of the buffer of one read of the caster.
 const READ_BUFFER_SIZE: usize = 4096;
 
+/// Most reads and most messages with their arrival times that wait for the window: a
+/// bound of the memory, whatever a caster sends in [`HISTORY_WINDOW`].
+const MOST_WAITING: usize = 100_000;
+
 /// The numbers of the RTCM 3 messages that describe the base station: its place
 /// (1005, 1006), its antenna (1007, 1008), its receiver (1033) and its GLONASS biases
 /// (1230).
@@ -102,7 +106,8 @@ pub(crate) struct CasterData {
     pub(crate) reads: VecDeque<(Instant, usize)>,
     /// Arrival time and number of each good message, oldest first.
     pub(crate) messages: VecDeque<(Instant, u16)>,
-    /// Messages older than [`HISTORY_WINDOW`] that waited too long for the window.
+    /// Messages that waited too long for the window: older than [`HISTORY_WINDOW`], or
+    /// more than [`MOST_WAITING`].
     pub(crate) older: BTreeMap<u16, Older>,
     /// All bytes of the connection so far.
     pub(crate) bytes: u64,
@@ -115,8 +120,10 @@ pub(crate) struct CasterData {
 }
 
 impl CasterData {
-    /// Adds the data that came after this one. Counts and totals stay exact; an arrival
-    /// time older than [`HISTORY_WINDOW`] before the newest read goes.
+    /// Adds the data that came after this one. Counts and totals stay exact. An arrival
+    /// time older than [`HISTORY_WINDOW`] before the newest read goes, and so does the
+    /// oldest one above [`MOST_WAITING`]; the bytes of a read that goes then count to
+    /// the next read.
     fn join(&mut self, newer: CasterData) {
         for (number, newer) in newer.older {
             let older = self.older.entry(number).or_insert(Older {
@@ -139,8 +146,15 @@ impl CasterData {
         while self.reads.front().is_some_and(|&(at, _)| gone(at)) {
             self.reads.pop_front();
         }
+        while self.reads.len() > MOST_WAITING {
+            if let Some((_, bytes)) = self.reads.pop_front()
+                && let Some(next) = self.reads.front_mut()
+            {
+                next.1 += bytes;
+            }
+        }
         while let Some(&(at, number)) = self.messages.front() {
-            if !gone(at) {
+            if !gone(at) && self.messages.len() <= MOST_WAITING {
                 break;
             }
             self.messages.pop_front();

@@ -2589,3 +2589,33 @@ fn a_failed_write_of_a_message_ends_the_connection() {
         Flow::Continue => panic!("the failed write must end the session"),
     }
 }
+
+// The window takes nothing, so the last event waits. A command then has no reader, and
+// the caster forgets the port in place of filling a queue.
+#[test]
+fn the_end_of_a_session_takes_no_more_commands() {
+    let (link, _) = FakeLink::new(vec![]);
+    let (mut session, events, commands) = make_session(link, 1);
+    assert!(
+        session
+            .sink
+            .send_reliable(Event::SendFailed("made-up".to_owned()))
+    );
+    let thread = std::thread::spawn(move || session.finish("gone".to_owned()));
+    let start = Instant::now();
+    while commands.send(bytes_of_caster(b"x")).is_ok() {
+        assert!(
+            start.elapsed() < Duration::from_secs(10),
+            "commands are still taken"
+        );
+        std::thread::yield_now();
+    }
+    // The last event waits still: the channel of one slot was full.
+    assert!(!thread.is_finished());
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event, Event::Disconnected(_)))
+    );
+    thread.join().expect("the thread");
+}

@@ -994,3 +994,22 @@ fn a_connection_that_is_dropped_during_a_read_hands_nothing_over() {
     assert!(handed_over(&port_receiver).is_empty());
     assert!(events.try_recv().is_err());
 }
+
+// A caster can send more in the kept time than memory should hold: here 150,000 reads
+// and messages of one moment. The oldest go, the totals stay.
+#[test]
+fn joined_events_are_bounded_by_size_too() {
+    let at = Instant::now();
+    let mut total = CasterData::default();
+    for _ in 0..150 {
+        let mut data = CasterData::default();
+        data.reads.extend((0..1000).map(|_| (at, 8)));
+        data.messages.extend((0..1000).map(|_| (at, 1004)));
+        total.join(data);
+    }
+    assert_eq!(total.reads.len(), MOST_WAITING);
+    assert_eq!(total.messages.len(), MOST_WAITING);
+    assert_eq!(numbers(&total), BTreeMap::from([(1004, 150_000)]));
+    let bytes: usize = total.reads.iter().map(|read| read.1).sum();
+    assert_eq!(bytes, 150_000 * 8);
+}

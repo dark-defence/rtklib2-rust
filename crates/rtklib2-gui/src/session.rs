@@ -1208,8 +1208,15 @@ impl<L: ByteLink> Session<L> {
     /// join the thread at once.
     pub(crate) fn finish(mut self, reason: String) {
         self.stop_recording();
-        let Session { link, mut sink, .. } = self;
+        let Session {
+            link,
+            mut sink,
+            commands,
+            ..
+        } = self;
         drop(link);
+        // No command is read any more: what a caster gives must not pile up.
+        drop(commands);
         // Input and recording have ended: now the thread may wait for the window.
         sink.send_last(Event::Disconnected(reason));
     }
