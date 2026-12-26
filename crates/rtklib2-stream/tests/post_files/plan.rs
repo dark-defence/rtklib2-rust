@@ -1857,3 +1857,160 @@ fn two_epochs_that_sessions_share_have_one_line_each() {
         &|_, _| PostOptions::single(SppOptions::default()),
     );
 }
+
+/// The options of a relative run in `direction`.
+fn relative_to(direction: Direction) -> PostOptions {
+    let mut options = PostOptions::relative(RtkOptions::default());
+    options.direction = direction;
+    options
+}
+
+/// The lines of the C program for the epochs on the two borders, each from a session that
+/// runs backward and starts there (`commands.txt`, section 65).
+const C_BORDERS: [&str; 2] = [
+    "2442 174000.000  -35.315525860  149.010055463   799.8484   1  35   0.0028   0.0027   \
+     0.0069   0.0004  -0.0005   0.0010   0.00   11.7",
+    "2442 174600.000  -35.315525866  149.010055470   799.8489   1  36   0.0026   0.0026   \
+     0.0070  -0.0002  -0.0007  -0.0006   0.00   12.6",
+];
+
+#[test]
+fn a_backward_run_has_the_line_of_the_new_session_at_each_border() {
+    let temp = Temp::new("plan-border-backward-c");
+    let (mut options, conf) = options("rtk_multi_ar_kin.conf");
+    options.direction = Direction::Backward;
+    at_root();
+    run_all(
+        &plan(&ten_minutes(&temp.name("one.pos"))).expect("plan"),
+        &source(&conf),
+        &output(),
+        &mut |_, _, _| Ok(options.clone()),
+        &mut |_| ControlFlow::Continue(()),
+    )
+    .and_then(reports)
+    .expect("run");
+    let text = text_of(&temp, "one.pos");
+    for c in C_BORDERS {
+        let time = time_of(c);
+        let found: Vec<&str> = text.lines().filter(|line| time_of(line) == time).collect();
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_line("border", found[0], c);
+    }
+}
+
+/// The second session has no line, so the lines of the first one all stay in their places.
+#[test]
+fn a_backward_line_stays_when_the_new_session_has_none() {
+    let backward = [true; 3];
+    check_borders("plan-back-no-solution", backward, 0, &|run, _| {
+        let mut rtk = RtkOptions::default();
+        if run % 3 == 2 {
+            rtk.systems = Vec::new();
+        }
+        let mut options = PostOptions::relative(rtk);
+        options.direction = Direction::Backward;
+        options
+    });
+    check_borders("plan-back-limit", backward, 0, &|run, pos| {
+        if run % 3 == 2 {
+            pos.max_deviation = Some(1e-9);
+        }
+        relative_to(Direction::Backward)
+    });
+}
+
+/// The direction of the session that ends decides, not that of the new one.
+#[test]
+fn sessions_of_two_directions_have_one_line_at_each_border() {
+    check_borders("plan-back-mixed", [true, false, true], 2, &|run, _| {
+        relative_to(if run % 3 == 2 {
+            Direction::Forward
+        } else {
+            Direction::Backward
+        })
+    });
+}
+
+/// A single point run is forward, whatever the direction says.
+#[test]
+fn a_single_point_run_keeps_the_line_of_the_session_that_ends() {
+    check_borders("plan-back-single", [false; 3], 2, &|_, _| {
+        let mut options = PostOptions::single(SppOptions::default());
+        options.direction = Direction::Backward;
+        options
+    });
+}
+
+/// The files of the three sessions apart, and the call for one file in which `prepare`
+/// gets the number of the run and the observer says where to stop.
+fn backward_call(
+    temp: &Temp,
+    prepare: &dyn Fn(usize) -> Result<PostOptions, PostError>,
+    stop_at: usize,
+) -> (Vec<String>, PlannedResult) {
+    border_runs(&ten_minutes(&temp.name("s_%h%M.pos")), &|_, _| {
+        relative_to(Direction::Backward)
+    });
+    let apart = ["s_0010.pos", "s_0020.pos", "s_0030.pos"]
+        .map(|file| body(&text_of(temp, file)))
+        .to_vec();
+    let calls = std::cell::Cell::new(0);
+    let mut results = run_all(
+        &plan(&ten_minutes(&temp.name("one.pos"))).expect("plan"),
+        &BasePosition::Header,
+        &output(),
+        &mut |_, _, _| {
+            calls.set(calls.get() + 1);
+            prepare(calls.get())
+        },
+        &mut |_| {
+            if calls.get() == stop_at {
+                ControlFlow::Break(())
+            } else {
+                ControlFlow::Continue(())
+            }
+        },
+    )
+    .expect("results");
+    (apart, results.remove(0))
+}
+
+/// The lines of a backward session wait for the next one and are written when there is
+/// none: that session is left out, or the observer or `prepare` ends the call there.
+#[test]
+fn the_lines_of_a_backward_session_are_never_lost() {
+    let backward = |_| Ok(relative_to(Direction::Backward));
+    let temp = Temp::new("plan-back-skipped");
+    let (apart, result) = backward_call(
+        &temp,
+        &|run| match run {
+            2 => Err(PostError::NoNavigationData),
+            _ => Ok(relative_to(Direction::Backward)),
+        },
+        0,
+    );
+    let report = result.result.expect("report");
+    assert_eq!((report.solutions, report.rover_epochs), (41, 41));
+    let expected = format!("{}{}", apart[0], apart[2]);
+    assert_eq!(body(&text_of(&temp, "one.pos")), expected);
+
+    let temp = Temp::new("plan-back-stopped");
+    let (apart, result) = backward_call(&temp, &backward, 2);
+    assert!(result.result.expect("report").stopped);
+    let text = body(&text_of(&temp, "one.pos"));
+    assert!(text.starts_with(&apart[0]), "{text}");
+    // The epoch of the second session before the observer stopped it.
+    assert_eq!(text.lines().count(), apart[0].lines().count() + 1);
+
+    let temp = Temp::new("plan-back-refused");
+    let (apart, result) = backward_call(
+        &temp,
+        &|run| match run {
+            1 => Ok(relative_to(Direction::Backward)),
+            _ => Err(PostError::Refused("no".into())),
+        },
+        0,
+    );
+    assert!(matches!(result.result, Err(PostError::Refused(_))));
+    assert_eq!(body(&text_of(&temp, "one.pos")), apart[0]);
+}
