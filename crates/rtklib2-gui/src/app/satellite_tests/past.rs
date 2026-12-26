@@ -6,6 +6,7 @@
 //! find the check.
 
 use super::*;
+use crate::layers::Position;
 use crate::satellites::tests::nav_sat as made_nav_sat;
 
 /// 00:57:30 of the day of the stored data, after the epoch of [`ITOW_MS`] (s).
@@ -268,4 +269,168 @@ fn assert_stands_lines(app: &mut App, from: [f64; 3]) {
     assert_eq!(found.len(), 33, "P17 lines");
     let all = found.iter().all(|line| line.0.distance(start) < 0.5);
     assert!(all, "P17 start");
+}
+
+/// Plays at `speed` from 00:07:30 and counts the paths that each frame makes.
+fn play_paths(app: &mut App, speed: &str) {
+    app.cursor.keep(first());
+    press(app, WIDE, "Satellites");
+    click_text(app, "10x");
+    click_text(app, speed);
+    let paths = || crate::satellites::tests::PATHS_MADE.get();
+    let minute = |at: Time| (at.to_gps_week().1 / 60.0).floor();
+    hit_space(app);
+    let mut last = app.cursor.at().map(minute);
+    let (mut made, mut frames) = (0, 0);
+    let start = app.cursor.at().expect("P18 a moment");
+    while app.cursor.at().is_some_and(|at| at - start < 1500.0) {
+        frames += 1;
+        assert!(frames < 2000, "P18 Play goes on");
+        app.set_now = Some(app.now() + Duration::from_millis(100));
+        let before = paths();
+        one(app, WIDE, Vec::new());
+        let now = app.cursor.at().map(minute);
+        let new = paths() - before;
+        if now == last {
+            assert_eq!(new, 0, "P18 {speed} same minute");
+        }
+        assert!(new <= 33, "P18 {speed} {new}");
+        made += new;
+        last = now;
+        assert!(!app.entry().has_session(), "P18 session");
+        assert!(app.entry().recording().is_none(), "P18 job");
+        assert!(
+            app.entry_mut().model.take_outbox().is_empty(),
+            "P18 request"
+        );
+    }
+    assert!(made > 33, "P18 {speed} paths of new minutes {made}");
+    hit_space(app);
+}
+
+fn hit_space(app: &mut App) {
+    for pressed in [true, false] {
+        let key = egui::Event::Key {
+            key: egui::Key::Space,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        one(app, WIDE, vec![key]);
+    }
+}
+
+#[test]
+fn p18_play_makes_paths_only_for_a_new_minute() {
+    for speed in ["600x", "60x"] {
+        let mut app = seconds_bench(0..=1800, 0..=1800);
+        play_paths(&mut app, speed);
+    }
+}
+
+#[test]
+fn p19_row_key_and_status_tell_the_moment_and_other_views_the_newest() {
+    let mut app = past_bench();
+    app.cursor.keep(first());
+    press(&mut app, WIDE, "Satellites");
+    let text = all_words(&mut app);
+    for part in ["20 of 33", "33 satellites seen, 20 used", "4 of 8"] {
+        assert!(text.contains(part), "P19 {part}: {text}");
+    }
+    app.view = View::Receiver;
+    let text = all_words(&mut app);
+    assert!(text.contains("2 of 5"), "P19 newest row {text}");
+    assert!(!text.contains("of 33"), "P19 row {text}");
+    let later = later_keys();
+    let gone = stored_keys().into_iter().find(|key| !later.contains(key));
+    let gone = satellite_of(gone.expect("P19 bench")).to_string();
+    assert!(!text.contains(&gone), "P19 view {text}");
+    assert_eq!(app.cursor.at(), Some(first()), "P19 the moment stays");
+}
+
+#[test]
+fn p20_satellites_alone_offer_live() {
+    let mut app = past_bench();
+    open_at(&mut app, "p20", &[173_250.0, 173_251.0]);
+    drawn(&mut app, WIDE);
+    for position in [Position::Raw, Position::Processed] {
+        app.layers.set_all(position, false);
+    }
+    app.cursor.keep(first());
+    press(&mut app, WIDE, "Satellites");
+    let text = words(&drawn(&mut app, WIDE));
+    assert!(text.contains("Shows "), "P20 line {text}");
+    click_text(&mut app, "Live");
+    assert_eq!(app.cursor.at(), None, "P20 live");
+    let shapes = drawn(&mut app, WIDE);
+    assert_eq!(marks(&app, &shapes).len(), 5, "P20 newest");
+    app.satellites.shown = false;
+    app.cursor.keep(first());
+    let text = words(&drawn(&mut app, WIDE));
+    assert!(!text.contains("Shows "), "P20 box off {text}");
+    assert!(!text.contains("\nLive\n"), "P20 no button {text}");
+}
+
+#[test]
+fn p21_at_a_moment_the_satellites_are_those_of_the_selected_receiver() {
+    let mut app = past_bench();
+    let first_id = app.entry().id();
+    let other = app.receivers.add_selected();
+    let few: Vec<SatelliteKey> = stored_keys().into_iter().step_by(7).collect();
+    app.entry_mut().model.connected = true;
+    point(&mut app, TrackOrigin::Raw(other), first(), west());
+    point(&mut app, TrackOrigin::Raw(other), later(), west());
+    feed_at(&mut app, 0, nav_sat(&few));
+    feed_records(&mut app, day_records());
+    app.cursor.keep(first());
+    press(&mut app, WIDE, "Satellites");
+    let shapes = drawn(&mut app, WIDE);
+    assert_eq!(marks(&app, &shapes).len(), 5, "P21 second");
+    app.receivers.select(first_id);
+    press(&mut app, WIDE, "Satellites");
+    let shapes = drawn(&mut app, WIDE);
+    assert_eq!(marks(&app, &shapes).len(), 33, "P21 first");
+}
+
+#[test]
+fn p22_a_new_connection_empties_the_lists_and_a_new_weight_keeps_them() {
+    let mut app = past_bench();
+    let lists = |app: &App| app.entry().model.past.len();
+    assert_eq!(lists(&app), 2, "P22 bench");
+    let model = &mut app.entry_mut().model;
+    model.start_spp(crate::live_spp::SppRun::test(1));
+    model.change_spp(crate::live_spp::SppRun::test_with(2, false), test_now());
+    assert_eq!(lists(&app), 2, "P22 weight");
+    let model = &mut app.entry_mut().model;
+    model.begin_connect("/dev/x", TagIssuer::default(), &[]);
+    assert_eq!(lists(&app), 0, "P22 connection");
+}
+
+#[test]
+fn p24_a_moment_draws_in_both_themes_and_sizes() {
+    for theme in [egui::Theme::Dark, egui::Theme::Light] {
+        for size in [WIDE, LOW] {
+            let mut app = past_bench();
+            app.ctx.set_theme(theme);
+            app.ctx.enable_accesskit();
+            app.cursor.keep(first());
+            press(&mut app, size, "Satellites");
+            let shapes = drawn(&mut app, size);
+            let text = words(&shapes);
+            for clash in ["Double use of", "First use of", "Second use of"] {
+                assert!(!text.contains(clash), "P24 {size:?}");
+            }
+            assert!(text.contains("Shows "), "P24 {size:?}");
+            let map = app.map.rect().expect("a map");
+            let screen = Rect::from_min_size(Pos2::ZERO, size);
+            for (text, rect) in texts(&shapes) {
+                let on_map = rect.left() >= map.left() && map.y_range().contains(rect.center().y);
+                assert!(
+                    !on_map || screen.contains_rect(rect),
+                    "P24 {text:?} {rect:?}"
+                );
+            }
+        }
+    }
 }
