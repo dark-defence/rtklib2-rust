@@ -115,7 +115,9 @@ a whole is an error.
   into `-o`, before its extension. `out.%r` is refused, because the events file is named
   from `-o` without the extension, `out_events.pos` for each rover.
 - One name gives at most 100,000 names over a span, and one call at most 100,000 runs.
-- The program has no option for sessions of a given length, as `rnx2rtkp` has none.
+- The program has no option for sessions of a given length, as `rnx2rtkp` has none. Sessions
+  are in the library; there the epoch on the border of two sessions has one line in a file
+  of both.
 
 ## Base position
 

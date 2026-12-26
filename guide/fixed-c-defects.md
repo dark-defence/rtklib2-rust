@@ -32,7 +32,7 @@ row is complete on its own. Unless a row says so, it makes no claim that the cas
 happens in real data. A row says when a stored run of the tests reaches the case.
 
 Areas of this page, in order: Time and coordinates (1); Navigation data (2); RTK (23);
-Post-processing (7); Solution and text formats (20); Option files (6); RINEX (12);
+Post-processing (8); Solution and text formats (20); Option files (6); RINEX (12);
 RTCM 3 (17); UBX (11); Converter (5); Streams and stream server (9); NTRIP (5);
 Programs (8).
 
@@ -591,6 +591,27 @@ Programs (8).
   session of the file ran. The part about the events file was seen in a run of the C
   program for the second rover and read in the source for the sessions, as are the parts
   about the header and the status file; marks of the tests are made up.
+
+### KD-PP20
+
+- Kind: output that breaks the cited standard or the rule of the format.
+- Defined in: `rtklib2_stream::post_files` (file
+  `crates/rtklib2-stream/src/post_files.rs`).
+- C place: `src/postpos.c`: function `postpos`, lines 1415-1462; `src/rtkcmn.c`: function
+  `screent`, lines 3145-3150.
+- C does: A session ends 0.025 s before the next one starts, and both take an epoch less
+  than 0.025 s before that start, for some session lengths also one exactly at it. When
+  both solve it, one output file gets two lines of one time. In a relative run in one
+  direction one of them is from a filter that has just started: the second one in a forward
+  run, the first one in a backward run. Read from the C source; the program `rnx2rtkp` has
+  no sessions of a given length.
+- rtklib2 does: Writes one line, from the filter that has run longer: that of the session
+  that ends, and in a backward run that of the new session. When the preferred session has
+  no line for the epoch, the line of the other one stays. The one line of a static run stays
+  for each session. A file for each session keeps its own line.
+- Effect: A file has one line for an epoch. In a test with two borders the line left out of a
+  backward run was a float solution, 0.47 m and 0.27 m from the median of the fixed lines;
+  the one that stays is fixed, within 2 mm of it.
 
 ## Solution and text formats
 

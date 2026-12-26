@@ -42,7 +42,7 @@
 //! A session ends 0.025 s before the next one starts, and each takes epochs up to 0.025 s
 //! outside its span. An epoch less than 0.025 s before the start of a session is solved in
 //! both, and for some lengths (for example 10 minutes or 24 hours, not 1 hour) one exactly
-//! at the start too. One file then has two lines for it, as with RTKLIB-EX. A time mark
+//! at the start too. A file of both sessions has one line for it (KD-PP20). A time mark
 //! there has one line in the events file: a position when one of the two sessions has one.
 //!
 //! # Events file
@@ -121,6 +121,12 @@
 //!   that of the first session that ran. With several stations, a file for each and a
 //!   status file, RTKLIB-EX writes the status lines of all later sessions into the status
 //!   file of the last station; here each station has its own.
+//! - KD-PP20: an epoch that two sessions of one `.pos` file solve has one line, from the
+//!   filter that has run longer: that of the session that ends, and in a backward run that
+//!   of the new session. When the preferred session has no line for the epoch, the line of
+//!   the other one stays. The one line of a static run stays for each session. Both sessions
+//!   solve the epoch, so no other line changes. A file for each session keeps its own line,
+//!   and the status and events files are as without this rule. RTKLIB-EX writes both lines.
 //! - KD-ST6: a `.pos` file has one status file, with its name plus `.stat`; no part of
 //!   the name comes from the computer clock. RTKLIB-EX replaces time keywords that are
 //!   left in the name (a run with no start of the span) with the time of the computer
@@ -140,9 +146,10 @@ use rtklib2_core::coord::EcefPosition;
 use rtklib2_core::ephemeris::Navigation;
 use rtklib2_core::obs::{ObsEpoch, TimeMark};
 use rtklib2_core::post::{
-    MarkSolution, PostInput, PostMethod, PostOptions, PostStep, mean_position, process,
+    Direction, MarkSolution, PostInput, PostMethod, PostOptions, PostStep, mean_position, process,
 };
 use rtklib2_core::rtk::{Rtk, RtkOptions};
+use rtklib2_core::spp::Solution;
 use rtklib2_core::time::Time;
 use rtklib2_formats::pos::{PosForm, PosHeader, PosOptions, PosWriter};
 use rtklib2_formats::rinex::{
@@ -274,7 +281,10 @@ pub struct PostReport {
     pub earlier_events_file: Option<String>,
     /// Rover epochs in the span.
     pub rover_epochs: usize,
-    /// Solutions of the run.
+    /// Solutions of the run. With several sessions in one file, a solution whose line is left
+    /// out for that of the other session (KD-PP20) is not counted;
+    /// [`PostReport::rover_epochs`] counts that epoch in both sessions. A solution above
+    /// [`PosOptions::max_deviation`] is counted and has no line.
     pub solutions: usize,
     /// Whether the observer stopped the run.
     pub stopped: bool,
@@ -796,6 +806,60 @@ struct Status<'a> {
     writer: StatusWriter<&'a mut BufWriter<File>>,
 }
 
+/// One solution of a run that is to be written.
+struct Line {
+    /// The time of its rover epoch; `None` for the one line of a static run.
+    epoch: Option<Time>,
+    /// Whether the writer gives it a line; see [`PosWriter::leaves_out`].
+    shown: bool,
+    solution: Solution,
+}
+
+impl Line {
+    /// The epoch of a line that the file gets.
+    fn shown_epoch(&self) -> Option<Time> {
+        self.epoch.filter(|_| self.shown)
+    }
+}
+
+/// What [`Run::solve`] gives.
+struct Solved {
+    report: PostReport,
+    marks: Vec<MarkSolution>,
+    lines: Vec<Line>,
+}
+
+/// The lines of a backward session, kept until the next session is solved: a line of that
+/// one takes the place of the line of the same epoch.
+struct Held {
+    /// The form of the lines; the base position can differ by session.
+    pos: PosOptions,
+    lines: Vec<Line>,
+}
+
+/// Writes `lines` in the form `pos` into `out`, with no header, and flushes.
+fn write_lines(
+    out: &mut dyn Write,
+    name: Option<&str>,
+    pos: &PosOptions,
+    lines: &[Line],
+) -> Result<(), PostError> {
+    let failed = |error: rtklib2_formats::Error| PostError::Write {
+        name: name.map(str::to_owned),
+        error,
+    };
+    let off = Cell::new(false);
+    let text = Text { out, head: false };
+    let mut writer = form_writer(None, pos, text, &off).map_err(failed)?;
+    for line in lines {
+        writer.write(&line.solution).map_err(failed)?;
+    }
+    writer
+        .into_inner()
+        .flush()
+        .map_err(|error| failed(error.into()))
+}
+
 /// An output that takes no text while `off` is set: a session after the first one of a
 /// file writes no lines before its solutions.
 struct Gate<'a, W> {
@@ -833,21 +897,21 @@ fn form_writer<'c, 'a, 'o>(
 }
 
 impl Run {
-    /// Writes the headers into `out`, solves and writes the solutions, and gives the
-    /// results of the time marks. `name` is that of the output in errors.
+    /// Writes the headers into `out`, solves, and gives the solutions that are to be
+    /// written with [`write_lines`]. `name` is that of the output in errors.
     fn solve(
         &self,
         out: Text<'_, '_>,
         name: Option<&str>,
         mut status: Option<Status<'_>>,
         observer: &mut Observer<'_>,
-    ) -> Result<(PostReport, Vec<MarkSolution>), PostError> {
+    ) -> Result<Solved, PostError> {
         let failed = |error: rtklib2_formats::Error| PostError::Write {
             name: name.map(str::to_owned),
             error,
         };
         let off = Cell::new(false);
-        let mut writer = form_writer(self.header.as_ref(), &self.pos, out, &off).map_err(failed)?;
+        let writer = form_writer(self.header.as_ref(), &self.pos, out, &off).map_err(failed)?;
         let single = matches!(self.options.method, PostMethod::Single(_));
         let data = &self.data;
         let base = self.pos.base.filter(|_| !single);
@@ -877,24 +941,38 @@ impl Run {
         if let Some(error) = status_error {
             return Err(error);
         }
-        for solution in &result.solutions {
-            writer.write(solution).map_err(failed)?;
+        let mut lines = Vec::with_capacity(result.solutions.len());
+        let mut epochs = result.epochs.iter();
+        for solution in result.solutions {
+            // The one line of a static run has no epoch.
+            let epoch = epochs.next().map(|&epoch| data.rover[epoch].time);
+            lines.push(Line {
+                epoch,
+                shown: !writer.leaves_out(&solution),
+                solution,
+            });
         }
-        writer
-            .into_inner()
-            .flush()
-            .map_err(|error| failed(error.into()))?;
         let report = PostReport {
             files: Vec::new(),
             marks: result.marks.len(),
             earlier_events_file: None,
             rover_epochs: data.rover.len(),
-            solutions: result.solutions.len(),
+            solutions: lines.len(),
             stopped: result.stopped,
             base_position: base,
             missing_files: Vec::new(),
         };
-        Ok((report, result.marks))
+        Ok(Solved {
+            report,
+            marks: result.marks,
+            lines,
+        })
+    }
+
+    /// Whether the run goes back from the last epoch; a single point run never does.
+    fn runs_backward(&self) -> bool {
+        matches!(self.options.method, PostMethod::Relative(_))
+            && self.options.direction == Direction::Backward
     }
 }
 
@@ -920,8 +998,13 @@ pub fn run_to_writer(
     }
     let listed = plan::files_of(files)?;
     let run = prepare_run(files, &listed, span, base, output, prepare)?;
-    let text = Text { out, head: true };
-    Ok(run.solve(text, None, None, observer)?.0)
+    let text = Text {
+        out: &mut *out,
+        head: true,
+    };
+    let solved = run.solve(text, None, None, observer)?;
+    write_lines(out, None, &run.pos, &solved.lines)?;
+    Ok(solved.report)
 }
 
 /// A run over files that writes the `.pos` file `name` and, when `output.status` is set,
@@ -1013,6 +1096,10 @@ struct Sink {
     marks: Vec<MarkSolution>,
     /// The first line of the last session that gave lines.
     last_marks: usize,
+    /// The epoch times of the lines that a later session can have too.
+    border: Vec<Time>,
+    /// The lines of the last session, when it ran backward: not yet in the file.
+    held: Option<Held>,
     report: PostReport,
     /// The lines before the solutions of the `.pos` file, of its first session: the
     /// events file starts with the same ones.
@@ -1033,6 +1120,8 @@ impl Sink {
             station_files: Vec::new(),
             marks: Vec::new(),
             last_marks: 0,
+            border: Vec::new(),
+            held: None,
             report: PostReport {
                 files: Vec::new(),
                 marks: 0,
@@ -1053,6 +1142,37 @@ impl Sink {
                 self.report.missing_files.push(name);
             }
         }
+    }
+
+    /// Keeps the epoch times of `lines` that a later session can share: those within
+    /// [`SESSION_GAP`](plan::SESSION_GAP) of the `last` epoch of the session.
+    fn add_border(&mut self, lines: Vec<Time>, last: Option<&ObsEpoch>) {
+        let Some(last) = last else { return };
+        self.border.extend(lines);
+        self.border
+            .retain(|&time| last.time - time <= plan::SESSION_GAP);
+    }
+
+    /// Writes the lines that wait, without those of the epochs in `times`: they have a
+    /// line of the next session.
+    fn write_held(&mut self, times: &[Time]) -> Result<(), PostError> {
+        let (Some(mut held), Some(pos)) = (self.held.take(), self.pos.as_mut()) else {
+            return Ok(());
+        };
+        let all = held.lines.len();
+        // The lines fall in time: only a time up to the first one can be shared.
+        let last = held.lines.iter().find_map(|line| line.epoch);
+        let times: Vec<Time> = times
+            .iter()
+            .copied()
+            .filter(|&time| last.is_some_and(|last| time <= last))
+            .collect();
+        // A solution with no line stays counted.
+        let shared = |time| times.contains(&time);
+        held.lines
+            .retain(|line| !line.shown_epoch().is_some_and(shared));
+        self.report.solutions -= all - held.lines.len();
+        write_lines(pos, Some(&self.name), &held.pos, &held.lines)
     }
 
     /// Adds the marks of a session. One that the last session with marks gave too (the
@@ -1115,9 +1235,10 @@ impl Sink {
         Ok(())
     }
 
-    /// Does `run`, appends its text to the `.pos` and status files and keeps its marks.
-    /// These files are made at the first run, the events file at the first run with a time
-    /// mark. No output may be one of `inputs`. Gives whether the observer stopped the run.
+    /// Does `run`, appends its text to the `.pos` and status files and keeps its marks; the
+    /// lines of a backward run wait in `held`. These files are made at the first run, the
+    /// events file at the first run with a time mark. No output may be one of `inputs`. Gives
+    /// whether the observer stopped the run.
     fn add(
         &mut self,
         run: &Run,
@@ -1177,11 +1298,35 @@ impl Sink {
             out: pos,
             head: first,
         };
-        let (report, marks) = run.solve(text, Some(&self.name), writer, observer)?;
+        let Solved {
+            report,
+            marks,
+            mut lines,
+        } = run.solve(text, Some(&self.name), writer, observer)?;
+        // An epoch that the forward session before has a line for gets no second one.
+        let all = lines.len();
+        let taken = |time| self.border.contains(&time);
+        lines.retain(|line| !line.shown_epoch().is_some_and(taken));
+        let second = all - lines.len();
+        let shown: Vec<Time> = lines.iter().filter_map(Line::shown_epoch).collect();
+        self.write_held(&shown)?;
+        if run.runs_backward() {
+            self.border.clear();
+            self.held = Some(Held {
+                pos: run.pos.clone(),
+                lines,
+            });
+        } else {
+            let Some(pos) = self.pos.as_mut() else {
+                return Err(PostError::NoOutputName);
+            };
+            write_lines(pos, Some(&self.name), &run.pos, &lines)?;
+            self.add_border(shown, run.data.rover.last());
+        }
         self.add_marks(marks);
         let total = &mut self.report;
         total.rover_epochs += report.rover_epochs;
-        total.solutions += report.solutions;
+        total.solutions += report.solutions - second;
         total.stopped = report.stopped;
         total.base_position = total.base_position.or(report.base_position);
         Ok(report.stopped)
@@ -1245,6 +1390,7 @@ impl Sink {
 
     /// Ends the files and gives the report.
     fn finish(&mut self, inputs: &[String]) -> Result<PostReport, PostError> {
+        self.write_held(&[])?;
         self.write_events(inputs)?;
         if let Some(file) = self.status.as_mut() {
             file.flush().map_err(|error| PostError::Write {

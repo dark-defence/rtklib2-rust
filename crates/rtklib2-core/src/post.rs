@@ -348,6 +348,10 @@ pub struct PostSolution {
     /// The solutions in the order of the pass, of a combined run in time order. An epoch
     /// without a solution has no entry.
     pub solutions: Vec<Solution>,
+    /// The index in [`PostInput::rover`] of the epoch of each solution, in the order of
+    /// [`PostSolution::solutions`]. Empty for the one line of a static run
+    /// ([`PostOptions::one_solution`]), which stands for the whole run.
+    pub epochs: Vec<usize>,
     /// One result for each time mark of the input (see the module documentation).
     pub marks: Vec<MarkSolution>,
     /// Whether the observer stopped the run.
@@ -359,6 +363,7 @@ impl PostSolution {
     fn stopped_without_solutions() -> PostSolution {
         PostSolution {
             solutions: Vec::new(),
+            epochs: Vec::new(),
             marks: Vec::new(),
             stopped: true,
         }
@@ -566,13 +571,15 @@ pub fn process(
                 !pass.stopped || seen
             },
         );
-        let solutions = if one_line {
-            one_solution(pass.solutions, pass.first.map(|(_, time)| time))
+        let (solutions, epochs) = if one_line {
+            let start = pass.first.map(|(_, time)| time);
+            (one_solution(pass.solutions, start), Vec::new())
         } else {
-            pass.solutions
+            (pass.solutions, pass.epochs)
         };
         return Ok(PostSolution {
             solutions,
+            epochs,
             marks,
             stopped: pass.stopped,
         });
@@ -609,9 +616,11 @@ pub fn process(
     if one_line {
         let start = combined_start(pass.first, backward.last, epochs.first().copied());
         solutions = one_solution(solutions, start);
+        epochs.clear();
     }
     Ok(PostSolution {
         solutions,
+        epochs,
         marks,
         stopped: false,
     })

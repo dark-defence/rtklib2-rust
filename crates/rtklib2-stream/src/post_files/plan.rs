@@ -19,6 +19,7 @@ use rtklib2_formats::keywords::{
 use super::{
     BasePosition, Observer, PosOptions, PostData, PostError, PostFiles, PostOutput, PostReport,
     PostSpan, STATUS_SUFFIX, Sink, Text, events_name, obs_options, prepare_run, read_receiver,
+    write_lines,
 };
 use crate::patterns::expand;
 
@@ -36,7 +37,7 @@ const BROADCAST_MARK: &str = "brdc";
 const BROADCAST_EXTRA: f64 = 7_200.0;
 
 /// A session ends this long before the next one starts (s). RTKLIB-EX value.
-const SESSION_GAP: f64 = 0.025;
+pub(super) const SESSION_GAP: f64 = 0.025;
 
 /// The longest step (s) that the start of the first session is counted by: sessions that
 /// are not longer than this start at multiples of their length, counted from the start of
@@ -623,8 +624,13 @@ pub fn run_planned_to_writer(
         output,
         &mut |data, pos| prepare(run, data, pos),
     )?;
-    let text = Text { out, head: true };
-    let (mut report, _) = prepared.solve(text, None, None, observer)?;
+    let text = Text {
+        out: &mut *out,
+        head: true,
+    };
+    let solved = prepared.solve(text, None, None, observer)?;
+    write_lines(out, None, &prepared.pos, &solved.lines)?;
+    let mut report = solved.report;
     report.missing_files = found.missing;
     Ok(report)
 }
@@ -700,9 +706,13 @@ fn by_output(runs: &[PlannedRun], status: bool) -> Result<Vec<Vec<&PlannedRun>>,
 ///
 /// Sessions with one output name write one `.pos` file: the header of the first session,
 /// then the solutions of all in order, and in the same way one status file and one events
-/// file. A mark that two sessions of one events file share has one line there, with a
-/// position when one of them has it. The marks of a session with no data have lines without
-/// a position when its rover file can be read. Sessions with a file each are not compared.
+/// file. An epoch that two sessions solve has one line in the `.pos` file (KD-PP20 of
+/// `post_files`): that of the session that ends, and in a backward run that of the new one;
+/// when the preferred session has no line for it, the line of the other one stays. The
+/// lines of a backward session are written when the next session is solved, or at the end.
+/// A mark that two sessions of one events file share has one line there, with a position
+/// when one of them has it. The marks of a session with no data have lines without a
+/// position when its rover file can be read. Sessions with a file each are not compared.
 /// With a backward run the lines of a session fall in time, and those of a session with no
 /// data rise.
 ///

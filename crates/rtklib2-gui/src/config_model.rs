@@ -470,6 +470,9 @@ pub(crate) struct ConfigModel {
     /// Only changed or only lost settings are shown.
     only: bool,
     note: String,
+    /// What is under way, a read or a write; empty for nothing. It shows while `note` is
+    /// empty and ends when no request is open.
+    progress: String,
     restart_hint: bool,
 }
 
@@ -507,7 +510,7 @@ impl ConfigModel {
         for layer in LAYERS {
             requests.extend(self.start_column_read(tags, layer, &screen_keys()));
         }
-        self.note = READING_NOTE.to_owned();
+        self.start_progress(READING_NOTE.to_owned());
         requests
     }
 
@@ -644,10 +647,7 @@ impl ConfigModel {
                 "Read at connect".to_owned()
             }
         };
-        // Every request has its report, so nothing is read now. A newer note stays.
-        if self.note == READING_NOTE && !self.busy() {
-            self.note.clear();
-        }
+        self.end_progress();
         Some(ReportEffect { follow_up, what })
     }
 
@@ -681,6 +681,21 @@ impl ConfigModel {
                 uncertain: false,
             };
             self.on_report(tags, &report);
+        }
+        // Writes are ended above without a report.
+        self.end_progress();
+    }
+
+    /// Says what is under way, in the place of the note.
+    fn start_progress(&mut self, text: String) {
+        self.note.clear();
+        self.progress = text;
+    }
+
+    /// Ends what is under way once every request has its report. A newer note stays.
+    fn end_progress(&mut self) {
+        if !self.busy() {
+            self.progress.clear();
         }
     }
 
@@ -1236,9 +1251,12 @@ impl ConfigModel {
         self.confirm.as_ref()
     }
 
-    /// The last note of the screen.
+    /// The last note of the screen; without one, what is under way.
     pub(crate) fn note(&self) -> &str {
-        &self.note
+        match self.note.is_empty() {
+            true => &self.progress,
+            false => &self.note,
+        }
     }
 
     /// True after a delete was acknowledged: the screen shows the Restart button.
@@ -1373,7 +1391,7 @@ impl ConfigModel {
             ));
         }
         let keep = keep_of(also_bbr, also_flash);
-        self.note = config_text::writing_text(count, keep);
+        self.start_progress(config_text::writing_text(count, keep));
         requests
     }
 

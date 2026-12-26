@@ -622,7 +622,7 @@ While the comparison is on, each shown track also has a number in its row in the
 panel, and a note under the list says what it is: 95% of the horizontal distances of the
 track to the reference, over the whole of both at the moments that both have. So it stays
 while the time stands at a moment. The row of the reference says **reference**, and a
-track with no epoch at a time of the reference says **no common moment**. Move the pointer
+track with no epoch at a time of the reference says **no pair**. Move the pointer
 over a row for the number of moments, the mean East, North and Up, the root mean square
 and the longest time between the two epochs of a moment. A track that still grows gets a
 new number after some seconds; the old one stays until then. A track that is not shown has

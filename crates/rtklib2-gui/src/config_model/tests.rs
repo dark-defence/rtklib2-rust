@@ -1954,6 +1954,87 @@ fn a_disconnect_ends_the_reading_note() {
     assert_eq!(model.note(), "");
 }
 
+/// Answers the requests and those that follow: each write with `write`, each poll with
+/// the value `read_back` or, for `None`, with no answer. Before each answer the note
+/// says that the write is under way.
+fn drain(
+    model: &mut ConfigModel,
+    tags: &mut TagIssuer,
+    requests: Vec<(Tag, Request)>,
+    write: &RequestOutcome,
+    read_back: Option<u64>,
+) {
+    let mut queue = std::collections::VecDeque::from(requests);
+    while let Some((tag, request)) = queue.pop_front() {
+        assert!(model.note().starts_with("Writing 1 setting"), "{request:?}");
+        let outcome = match (&request, read_back) {
+            (Request::Read(read), Some(value)) => {
+                let value = raw(&keys::NAVSPG_DYNMODEL, value);
+                answer(read.layer, vec![(keys::NAVSPG_DYNMODEL.id, value)])
+            }
+            (Request::Read(_), None) => read_end(AckOutcome::NoAnswer),
+            _ => write.clone(),
+        };
+        let effect = model.on_report(tags, &report(tag, outcome, false));
+        queue.extend(effect.expect("the tag is open").follow_up);
+    }
+}
+
+#[test]
+fn the_writing_note_ends_with_the_last_report() {
+    let acked = RequestOutcome::Ack(AckOutcome::Acked);
+    let ends = [
+        ("written and read back", acked.clone(), Some(2)),
+        ("another value kept", acked.clone(), Some(4)),
+        ("no read back", acked, None),
+        (
+            "refused",
+            RequestOutcome::Ack(AckOutcome::Rejected),
+            Some(4),
+        ),
+        ("no answer", RequestOutcome::Ack(AckOutcome::NoAnswer), None),
+        (
+            "not sent",
+            RequestOutcome::NotSent("closed".to_owned()),
+            None,
+        ),
+    ];
+    for (name, write, read_back) in ends {
+        let (mut model, mut tags, requests) = write_dynmodel(false, false);
+        drain(&mut model, &mut tags, requests, &write, read_back);
+        assert!(!model.busy(), "{name}");
+        assert_eq!(model.note(), "", "{name}");
+    }
+}
+
+#[test]
+fn a_disconnect_ends_the_writing_note() {
+    let (mut model, mut tags, _requests) = write_dynmodel(false, false);
+    model.on_disconnect(&mut tags);
+    assert_eq!(model.note(), "", "during the write");
+    let (mut model, mut tags, requests) = write_dynmodel(false, false);
+    let tag = requests[0].0;
+    answer_write(&mut model, &mut tags, tag, AckOutcome::Acked, false);
+    model.on_disconnect(&mut tags);
+    assert_eq!(model.note(), "", "during the read back");
+}
+
+#[test]
+fn the_end_of_a_write_keeps_a_newer_note() {
+    let (mut model, mut tags, requests) = write_dynmodel(false, false);
+    assert!(model.press_write(&mut tags).is_empty());
+    let note = model.note().to_owned();
+    assert!(note.starts_with("Wait"), "{note}");
+    let outcome = RequestOutcome::Ack(AckOutcome::NoAnswer);
+    let effect = model.on_report(&mut tags, &report(requests[0].0, outcome, false));
+    for (tag, _) in effect.expect("the tag is open").follow_up {
+        let outcome = read_end(AckOutcome::NoAnswer);
+        model.on_report(&mut tags, &report(tag, outcome, false));
+    }
+    assert!(!model.busy());
+    assert_eq!(model.note(), note);
+}
+
 #[test]
 fn the_end_of_a_read_keeps_a_newer_note() {
     let mut model = ConfigModel::new();
