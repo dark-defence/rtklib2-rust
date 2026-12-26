@@ -136,7 +136,7 @@ opens recordings, solution files and KML files, and shows them on a map and in p
 | Streams | Serial, files, TCP, UDP and NTRIP. One input, up to four outputs, relayed or converted (`rtklib2 str2str`). |
 | Results | Writes `.pos` text of RTKLIB (degrees, XYZ, baseline, degrees-minutes-seconds, GPST, UTC, JST), with velocity columns and the lines of the processing options. Writes the solution status file of RTK and single point runs. Reads `.pos` text, with velocity columns, and GSI daily coordinates. Reads and writes option files (`.conf`). Computes `.pos` files from RINEX files (`rtklib2 rnx2rtkp`). |
 | Small targets | `rtklib2-core` builds without `std` (with `alloc`, feature `libm`). |
-| Desktop program | Shows fix, sky, signals and plots of a u-blox receiver, records its bytes, reads and changes its settings. |
+| Desktop program | Shows u-blox receivers, recordings, solution and KML files on a globe and in plots, with satellites and comparison. Records, makes RINEX files and changes receiver settings. |
 
 ## Get rtklib2
 
@@ -155,15 +155,21 @@ ARM64.
 - `rtklib2 rnx2rtkp` computes receiver positions from RINEX files, single point or
   relative to a base station. It takes unpacked RINEX files: packed files (`.gz`, `.Z`,
   `.zip`, `.tar`, Hatanaka) are refused. [Guide][guide-rnx2rtkp].
-- `rtklib2-gui` is a desktop program for u-blox receivers. It shows the fix, the
-  signals, the sky, a dashboard, the device and the messages. It records the bytes that
-  it reads to a file, and it reads and changes the configuration of the receiver. It is
-  a program, not part of the library, and it is not published on crates.io.
-  [Guide][guide-gui].
+- `rtklib2-gui` is a desktop program for u-blox receivers, their recordings, solution
+  files and KML files. It shows the fix, the signals and the satellites of receivers,
+  draws tracks on a globe and in plots, and compares them. It records the bytes of a
+  receiver, makes RINEX files from a recording, and reads and changes the configuration
+  of the receiver. It is a program, not part of the library, and it is not published on
+  crates.io. [Guide][guide-gui].
 
 `rtklib2-gui` changes message outputs of the receiver: its automatic requests use RAM
 only, and its Configuration view can also write BBR and Flash on request. Read its guide
 before you connect a receiver.
+
+The map takes its pictures from the services of Esri over the internet, only while the
+view **Map** is open with an online ground map, which is the choice at the start. The
+service sees which place is viewed. The ground map **World, built in** asks nobody. See
+[what leaves your computer][guide-gui-network].
 
 The program is built and its tests run on Linux, macOS and Windows, each on x86-64 and
 ARM64. It was tried with a u-blox ZED-F9P (HPG 1.32) over USB on macOS: the connection,
@@ -448,16 +454,18 @@ Command:
 
 GUI program `rtklib2-gui`:
 
-- A map as a globe, with pictures of Esri or a built-in world.
-- Opens solution files and KML and KMZ files.
-- Plots, and a view that compares tracks.
+- A map as a globe (Esri pictures or a built-in world), colours by track or solution type.
+- Several solution, KML, KMZ and recording files at once; drag and drop (not on Wayland).
+- Plots: position, difference of two files, satellites and ratio.
+- Compares tracks with each other or with a known point that you give, with lines and
+  each solution's own estimate as an ellipse.
 - Recordings with a time bar and **Play**, and a position computed again without the
   weight by signal strength.
 - A window that makes RINEX files from a recording.
 - Satellites around the globe, also at past moments.
 - Up to eight receivers, with the raw and the processed position.
-- The Configuration view with plain names, a switch between rover and base, and the
-  progress of a survey.
+- Configuration with plain names, a rover and base switch and the progress of a survey.
+- The difference plot of the view **rtklib2** marks each change of the weight.
 - Its own icon. The weight by signal strength is on at the start, so the first live
   position differs from that of 0.1.1.
 
@@ -532,6 +540,7 @@ User guide:
 [guide-convbin]: https://github.com/dark-defence/rtklib2-rust/blob/main/guide/convbin.md
 [guide-str2str]: https://github.com/dark-defence/rtklib2-rust/blob/main/guide/str2str.md
 [guide-gui]: https://github.com/dark-defence/rtklib2-rust/blob/main/guide/gui.md
+[guide-gui-network]: https://github.com/dark-defence/rtklib2-rust/blob/main/guide/gui.md#what-leaves-your-computer
 [guide-rnx2rtkp]: https://github.com/dark-defence/rtklib2-rust/blob/main/guide/rnx2rtkp.md
 [guide-differences]: https://github.com/dark-defence/rtklib2-rust/blob/main/guide/differences.md
 [guide-fixed-c-defects]: https://github.com/dark-defence/rtklib2-rust/blob/main/guide/fixed-c-defects.md
