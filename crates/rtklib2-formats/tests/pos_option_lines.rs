@@ -1,12 +1,11 @@
 //! The lines with the processing options against the headers of the stored files of the
 //! C program `rnx2rtkp` built from the reference commit (commands:
-//! `testdata/reference/commands.txt`, sections 42 and 50). The options of a run are read
-//! from its option file; the options of its command line that change a line are set
-//! beside them.
+//! `testdata/reference/commands.txt`, sections 42 and 44; files of the folder `stable`:
+//! section 45). The options of a run are read from its option file.
 
 mod common;
 
-use common::{header_of, read_stable_or_original_text, testdata};
+use common::{header_of, option_lines_of, read_stable_or_original_text, testdata};
 use rtklib2_formats::antex::read_antenna_file;
 use rtklib2_formats::options::{OptionSet, read_options_file};
 use rtklib2_formats::pos::{PosOptions, PosWriter};
@@ -45,18 +44,6 @@ const RUNS: [Run; 17] = [
     run("pos_write_systems", "reference/pos_write_systems.conf"),
 ];
 
-/// The label of the first option line.
-const FIRST_LINE: &str = "% pos mode  : ";
-
-/// The option lines of the header of `c`: they end with CR LF, the lines around them
-/// with LF alone or with the `%` line.
-fn lines_of_c(c: &str) -> Vec<&str> {
-    c.split_inclusive('\n')
-        .skip_while(|line| !line.starts_with(FIRST_LINE))
-        .map_while(|line| line.strip_suffix("\r\n")?.strip_prefix("% "))
-        .collect()
-}
-
 fn set_of(conf: &str) -> OptionSet {
     read_options_file(testdata(conf)).expect("option file").0
 }
@@ -86,7 +73,7 @@ fn c_file(run: &Run) -> String {
 fn the_option_lines_of_each_stored_run_are_those_of_c() {
     for run in &RUNS {
         let c = c_file(run);
-        let c = lines_of_c(&c);
+        let c = option_lines_of(&c);
         assert!(!c.is_empty(), "{}", run.name);
         assert_eq!(lines_of_run(run), c, "{}", run.name);
     }
@@ -133,11 +120,8 @@ fn holds(label: &str, value: &str, word: &str) -> bool {
 #[test]
 fn each_word_and_each_line_is_in_a_stored_file_of_c() {
     let files: Vec<String> = RUNS.iter().map(c_file).collect();
-    let lines: Vec<(&str, &str)> = files
-        .iter()
-        .flat_map(|c| lines_of_c(c))
-        .map(parts)
-        .collect();
+    let of_c: Vec<String> = files.iter().flat_map(|c| option_lines_of(c)).collect();
+    let lines: Vec<(&str, &str)> = of_c.iter().map(|line| parts(line)).collect();
     let mut reached = 0;
     for (label, words) in WORDS {
         for word in words {
@@ -160,18 +144,67 @@ fn each_word_and_each_line_is_in_a_stored_file_of_c() {
     }
 }
 
-/// The values that no stored run has, typed by hand: a value that the set holds is
-/// printed, whatever a run can do with it.
+/// Values that no stored run has, typed by hand: a line with no value to show is left
+/// out. There is no `baseline` line in a moving base run with a length of 0, nor in
+/// another mode with a length.
 #[test]
-fn a_number_without_a_word_gives_an_empty_value() {
+fn lines_without_a_value_are_left_out() {
     let mut set = OptionSet::default();
     set.set("pos1-navsys", "0").expect("no system");
     set.set("pos2-arthres", "0").expect("no threshold");
     let lines = set.option_lines(None);
     assert!(lines.iter().any(|line| line == "navi sys  :"), "{lines:?}");
-    assert!(!lines.iter().any(|line| line.starts_with("val thres")));
-    assert!(!lines.iter().any(|line| line.starts_with("amb glo")));
-    assert!(!lines.iter().any(|line| line.starts_with("baseline")));
+    for label in ["val thres", "amb glo", "amb bds", "baseline"] {
+        assert!(!lines.iter().any(|line| line.starts_with(label)), "{label}");
+    }
+    for (mode, length) in [("movingbase", "0"), ("kinematic", "100")] {
+        let mut set = OptionSet::default();
+        set.set("pos1-posmode", mode).expect("a mode");
+        set.set("pos2-baselen", length).expect("a length");
+        let lines = set.option_lines(None);
+        assert!(
+            !lines.iter().any(|line| line.starts_with("baseline")),
+            "{mode}: {lines:?}"
+        );
+    }
+}
+
+/// An antenna line holds the name and the delta of the set-up, not those of the keys.
+/// The type `*` takes both from the observation header: type `ASH701945C_M    NONE` and
+/// 0.004 m up. A type that the antenna file lacks has an empty name and the delta of the
+/// keys.
+#[test]
+fn antenna_lines_hold_the_name_and_delta_of_the_set_up() {
+    let mut set = OptionSet::default();
+    for (key, value) in [
+        ("ant1-anttype", "*"),
+        ("ant1-antdele", "1"),
+        ("ant1-antdeln", "2"),
+        ("ant1-antdelu", "3"),
+        ("ant2-anttype", "NO_SUCH_TYPE    NONE"),
+        ("ant2-antdele", "0.5"),
+        ("ant2-antdeln", "0.25"),
+        ("ant2-antdelu", "0.125"),
+    ] {
+        set.set(key, value).expect("a value");
+    }
+    let file = read_antenna_file(testdata("antenna/igs14_cut.atx")).expect("antenna file");
+    let header = testdata("rinex/STR100AUS_R_20263000000_01H_30S_MO.rnx");
+    let station = read_obs_file(header).expect("observations").station;
+    let (_, setups, _) = set.rtk_options_with_antennas(&station, &station, &file);
+    let lines = set.option_lines(Some(&setups));
+    let antennas: Vec<&str> = lines
+        .iter()
+        .map(String::as_str)
+        .filter(|line| line.starts_with("antenna"))
+        .collect();
+    assert_eq!(
+        antennas,
+        [
+            "antenna1  : ASH701945C_M    NONE  ( 0.0000  0.0000  0.0040)",
+            "antenna2  :                       ( 0.5000  0.2500  0.1250)",
+        ]
+    );
 }
 
 /// The writer puts the lines into the header of the C file: the header of these two runs
