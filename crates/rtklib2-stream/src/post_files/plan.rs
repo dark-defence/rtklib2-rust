@@ -36,7 +36,7 @@ const BROADCAST_MARK: &str = "brdc";
 const BROADCAST_EXTRA: f64 = 7_200.0;
 
 /// A session ends this long before the next one starts (s). RTKLIB-EX value.
-const SESSION_GAP: f64 = 0.025;
+pub(super) const SESSION_GAP: f64 = 0.025;
 
 /// The longest step (s) that the start of the first session is counted by: sessions that
 /// are not longer than this start at multiples of their length, counted from the start of
@@ -624,7 +624,7 @@ pub fn run_planned_to_writer(
         &mut |data, pos| prepare(run, data, pos),
     )?;
     let text = Text { out, head: true };
-    let (mut report, _) = prepared.solve(text, None, None, observer)?;
+    let (mut report, ..) = prepared.solve(text, None, None, &[], observer)?;
     report.missing_files = found.missing;
     Ok(report)
 }

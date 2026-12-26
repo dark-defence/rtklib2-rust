@@ -42,7 +42,7 @@
 //! A session ends 0.025 s before the next one starts, and each takes epochs up to 0.025 s
 //! outside its span. An epoch less than 0.025 s before the start of a session is solved in
 //! both, and for some lengths (for example 10 minutes or 24 hours, not 1 hour) one exactly
-//! at the start too. One file then has two lines for it, as with RTKLIB-EX. A time mark
+//! at the start too. A file of both sessions has one line for it (KD-PP20). A time mark
 //! there has one line in the events file: a position when one of the two sessions has one.
 //!
 //! # Events file
@@ -121,6 +121,11 @@
 //!   that of the first session that ran. With several stations, a file for each and a
 //!   status file, RTKLIB-EX writes the status lines of all later sessions into the status
 //!   file of the last station; here each station has its own.
+//! - KD-PP20: an epoch that two sessions of one `.pos` file solve has one line, that of the
+//!   session that ends. The line of the new session stays when the one before has none for
+//!   the epoch, and for the one line of a static run. Both sessions solve the epoch, so no
+//!   other line changes. A file for each session keeps its own line, and the status and
+//!   events files are as without this rule. RTKLIB-EX writes both lines.
 //! - KD-ST6: a `.pos` file has one status file, with its name plus `.stat`; no part of
 //!   the name comes from the computer clock. RTKLIB-EX replaces time keywords that are
 //!   left in the name (a run with no start of the span) with the time of the computer
@@ -274,7 +279,9 @@ pub struct PostReport {
     pub earlier_events_file: Option<String>,
     /// Rover epochs in the span.
     pub rover_epochs: usize,
-    /// Solutions of the run.
+    /// Solutions of the run. With several sessions in one file, the solution of an epoch
+    /// that has its line from the session before (KD-PP20) is not counted;
+    /// [`PostReport::rover_epochs`] counts that epoch in both sessions.
     pub solutions: usize,
     /// Whether the observer stopped the run.
     pub stopped: bool,
@@ -834,14 +841,16 @@ fn form_writer<'c, 'a, 'o>(
 
 impl Run {
     /// Writes the headers into `out`, solves and writes the solutions, and gives the
-    /// results of the time marks. `name` is that of the output in errors.
+    /// results of the time marks and the epoch times of the lines. An epoch in `taken` has
+    /// its line already and gets no second one. `name` is that of the output in errors.
     fn solve(
         &self,
         out: Text<'_, '_>,
         name: Option<&str>,
         mut status: Option<Status<'_>>,
+        taken: &[Time],
         observer: &mut Observer<'_>,
-    ) -> Result<(PostReport, Vec<MarkSolution>), PostError> {
+    ) -> Result<(PostReport, Vec<MarkSolution>, Vec<Time>), PostError> {
         let failed = |error: rtklib2_formats::Error| PostError::Write {
             name: name.map(str::to_owned),
             error,
@@ -877,7 +886,19 @@ impl Run {
         if let Some(error) = status_error {
             return Err(error);
         }
+        let mut lines = Vec::with_capacity(result.epochs.len());
+        let mut left_out = 0;
+        let mut epochs = result.epochs.iter();
         for solution in &result.solutions {
+            // The one line of a static run has no epoch.
+            let time = epochs.next().map(|&epoch| data.rover[epoch].time);
+            if time.is_some_and(|time| taken.contains(&time)) {
+                left_out += 1;
+                continue;
+            }
+            if !writer.leaves_out(solution) {
+                lines.extend(time);
+            }
             writer.write(solution).map_err(failed)?;
         }
         writer
@@ -889,12 +910,12 @@ impl Run {
             marks: result.marks.len(),
             earlier_events_file: None,
             rover_epochs: data.rover.len(),
-            solutions: result.solutions.len(),
+            solutions: result.solutions.len() - left_out,
             stopped: result.stopped,
             base_position: base,
             missing_files: Vec::new(),
         };
-        Ok((report, result.marks))
+        Ok((report, result.marks, lines))
     }
 }
 
@@ -921,7 +942,7 @@ pub fn run_to_writer(
     let listed = plan::files_of(files)?;
     let run = prepare_run(files, &listed, span, base, output, prepare)?;
     let text = Text { out, head: true };
-    Ok(run.solve(text, None, None, observer)?.0)
+    Ok(run.solve(text, None, None, &[], observer)?.0)
 }
 
 /// A run over files that writes the `.pos` file `name` and, when `output.status` is set,
@@ -1013,6 +1034,8 @@ struct Sink {
     marks: Vec<MarkSolution>,
     /// The first line of the last session that gave lines.
     last_marks: usize,
+    /// The epoch times of the lines that a later session can have too.
+    border: Vec<Time>,
     report: PostReport,
     /// The lines before the solutions of the `.pos` file, of its first session: the
     /// events file starts with the same ones.
@@ -1033,6 +1056,7 @@ impl Sink {
             station_files: Vec::new(),
             marks: Vec::new(),
             last_marks: 0,
+            border: Vec::new(),
             report: PostReport {
                 files: Vec::new(),
                 marks: 0,
@@ -1053,6 +1077,15 @@ impl Sink {
                 self.report.missing_files.push(name);
             }
         }
+    }
+
+    /// Keeps the epoch times of `lines` that a later session can share: those within
+    /// [`SESSION_GAP`](plan::SESSION_GAP) of the `last` epoch of the session.
+    fn add_border(&mut self, lines: Vec<Time>, last: Option<&ObsEpoch>) {
+        let Some(last) = last else { return };
+        self.border.extend(lines);
+        self.border
+            .retain(|&time| last.time - time <= plan::SESSION_GAP);
     }
 
     /// Adds the marks of a session. One that the last session with marks gave too (the
@@ -1177,7 +1210,9 @@ impl Sink {
             out: pos,
             head: first,
         };
-        let (report, marks) = run.solve(text, Some(&self.name), writer, observer)?;
+        let (report, marks, lines) =
+            run.solve(text, Some(&self.name), writer, &self.border, observer)?;
+        self.add_border(lines, run.data.rover.last());
         self.add_marks(marks);
         let total = &mut self.report;
         total.rover_epochs += report.rover_epochs;
