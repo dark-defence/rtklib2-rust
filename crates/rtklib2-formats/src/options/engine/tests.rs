@@ -75,7 +75,8 @@ fn values_of_the_engines_are_listed() {
         &["dgps", "static", "static-start"],
         ["", "", "", ""],
     );
-    // With the default `llh` and no position the value is in no list; the engine refuses it.
+    // With the default `llh` and no position the value is in no list; the engine
+    // refuses it.
     check_values("pos1-posmode", &["fixed"], ["", "", "", ""]);
     check_values("pos1-posmode", &["single"], ["pos1-posmode", "", "", ""]);
     check_values("pos1-soltype", &["backward"], ["pos1-soltype", "", "", ""]);

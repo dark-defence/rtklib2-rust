@@ -63,12 +63,13 @@ pub(super) fn base_position(set: &OptionSet, single: bool) -> Result<BasePositio
     })
 }
 
-/// Where the rover position of a run in the mode `fixed` comes from (`ant1-postype`).
-/// `None`: the run is in another mode.
+/// Where the rover position of a run in the mode `fixed` comes from
+/// (`ant1-postype`). `None`: the run is in another mode.
 ///
 /// # Errors
 ///
-/// A position of `llh` or `xyz` that gives none, or `posfile` with no station file.
+/// A position of `llh` or `xyz` that gives none, or `posfile` with no station
+/// file.
 pub(super) fn rover_source(set: &OptionSet) -> Result<Option<BasePosition>, &'static str> {
     if word(set, "pos1-posmode") != "fixed" {
         return Ok(None);

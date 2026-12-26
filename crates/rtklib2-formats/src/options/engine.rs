@@ -440,9 +440,9 @@ impl OptionSet {
     /// An angle of the file is in degrees, the options hold radians. A key in the list
     /// leaves its field, if it has one, at the default of the engine. The engine runs
     /// forward, so each other `pos1-soltype` is in the list, and it takes no position of
-    /// the base from data, so each `ant2-postype` but `llh` and `xyz` is in the list too;
-    /// in the mode `fixed` the same holds for `ant1-postype`.
-    /// see [`OptionSet::post_options`] for a run over whole files. A value that the engine
+    /// the base from data, so each `ant2-postype` but `llh` and `xyz` is in the list too
+    /// (in the mode `fixed` the same holds for `ant1-postype`); see
+    /// [`OptionSet::post_options`] for a run over whole files. A value that the engine
     /// refuses, as `pos2-niter` 0, is passed on: [`Rtk::new`] gives the error.
     /// `pos1-navsys` 0 gives an empty list of systems, and a run then has no solution.
     ///

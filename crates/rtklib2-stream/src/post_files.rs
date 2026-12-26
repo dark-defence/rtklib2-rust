@@ -96,8 +96,8 @@
 //!   A receiver with no epoch in the span is an error too. RTKLIB-EX takes the base as the
 //!   rover when the rover has none. When the base has none, it writes a file with the
 //!   header only, or with `out-outsingle` on the single point solutions of the rover.
-//!   In the mode `fixed`, a rover with no position is an error too; RTKLIB-EX writes the
-//!   header only.
+//!   In the mode `fixed`, a rover with no position is an error too; RTKLIB-EX writes
+//!   the header only.
 //!   In a [`plan`], also unlike RTKLIB-EX: a keyword of an empty station list, a list of
 //!   several names that no input takes and a time keyword with no start are errors
 //!   (RTKLIB-EX does no run, keeps the keyword or takes the name as written, with no

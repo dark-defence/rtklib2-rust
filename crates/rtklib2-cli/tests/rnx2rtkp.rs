@@ -903,8 +903,9 @@ fn runs_with_fix_and_hold_give_the_files_of_c() {
     check("over", &join(&[&over, &GPS]), "post_flags_over.pos");
 }
 
-/// `-p 1` and `-p 6` give the files of the two new modes: DGPS of a run with code and
-/// phase, and the known rover position of a run that the option file has in another mode.
+/// `-p 1` and `-p 6` give the files of the two new modes: DGPS of a run with
+/// code and phase, and the known rover position of a run that the option file
+/// has in another mode.
 #[test]
 fn the_dgps_and_fixed_modes_of_the_command_line_give_the_files_of_c() {
     let conf = ["-k", "testdata/reference/rtk_gps_nodyn.conf", "-p", "1"];
@@ -919,8 +920,8 @@ fn the_dgps_and_fixed_modes_of_the_command_line_give_the_files_of_c() {
     check("fixed", &args, "rtk_gps_fixed_iono.pos");
 }
 
-/// A mode `fixed` with no rover position is refused before the inputs are read, so that
-/// the files that are not there are not reached.
+/// A mode `fixed` with no rover position is refused before the inputs are read,
+/// so that the files that are not there are not reached.
 #[test]
 fn a_fixed_run_without_a_rover_position_is_refused() {
     let inputs = ["gone.obs", "gone2.obs", "gone.nav"];
