@@ -633,3 +633,29 @@ fn a_recording_with_three_tracks_has_three_rows_and_lines_to_two() {
     let (one, _) = every_lines(&mut app);
     assert!(one > 0 && both > one, "{one} {both}");
 }
+
+// Both computations of a recording with no moment of the reference, a file of another
+// time: the value in the list is so short that the two names stay whole.
+#[test]
+fn names_stay_whole_beside_the_value_of_no_common_moment() {
+    let (mut app, _file) = opened("again-list-values", LOG);
+    compute(&mut app);
+    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../testdata/reference");
+    app.open(vec![format!("{folder}/rtk_multi_ar_cont.pos").into()]);
+    crate::open::tests::settle(&mut app.files, &app.ctx);
+    app.view = View::Map;
+    app.map.compare.on = true;
+    // As narrow as the smallest window, and high enough that no row is out of view.
+    let shapes = numbered(&mut app, egui::vec2(800.0, 1_400.0));
+    let texts = left_texts(&shapes);
+    let galleys = shapes.iter().filter_map(|shape| match shape {
+        egui::Shape::Text(text) if !text.galley.elided => Some(text.galley.text()),
+        _ => None,
+    });
+    let whole: Vec<&str> = galleys.collect();
+    for name in ["Processed", UNWEIGHTED_WORD] {
+        assert!(whole.contains(&name), "L9 {name}: {texts:?}");
+    }
+    let said = texts.iter().filter(|one| one.0 == "no pair").count();
+    assert_eq!(said, 2, "L9 {texts:?}");
+}

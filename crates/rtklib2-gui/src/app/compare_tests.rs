@@ -875,10 +875,7 @@ fn a_track_with_no_moment_of_the_reference_says_so_in_the_list() {
     app.map.compare.on = true;
     let shapes = numbered(&mut app, HIGH);
     let words = left_words(&shapes);
-    assert!(
-        words.lines().any(|line| line == "no common moment"),
-        "{words}"
-    );
+    assert!(words.lines().any(|line| line == "no pair"), "{words}");
 }
 
 // Off again, the list is that of before.
@@ -914,7 +911,7 @@ fn the_numbers_fit_the_list_of_a_small_window() {
     // As narrow as the smallest window, and high enough that no row is out of view.
     let shapes = numbered(&mut app, egui::vec2(LOW.x, 1_400.0));
     let texts = left_texts(&shapes);
-    for wanted in ["999.9 m", "1.1 km", "no common moment", "reference"] {
+    for wanted in ["999.9 m", "1.1 km", "no pair", "reference"] {
         let (_, number) = texts
             .iter()
             .find(|one| one.0 == wanted)

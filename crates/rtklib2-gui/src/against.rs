@@ -31,7 +31,9 @@ const WAIT_TIMES: u32 = 10;
 /// What the row of a track says before its first number.
 const COMPUTING_TEXT: &str = "computing";
 const REFERENCE_TEXT: &str = "reference";
-const NO_MOMENT_TEXT: &str = "no common moment";
+/// The row of a track with no moment of the reference. It is short, so that the name
+/// beside it stays whole; the hover text says more.
+const NO_PAIR_TEXT: &str = "no pair";
 const REFERENCE_HOVER: &str = "The other tracks are compared with this one.";
 const NONE_TEXT: &str = "none";
 const NO_POSITION_TEXT: &str = "no position";
@@ -248,7 +250,7 @@ fn three([east, north, up]: [f64; 3], counts: bool) -> String {
 fn numbers_hover(name: &str, outcome: &Outcome) -> String {
     let Some(summary) = &outcome.summary else {
         return format!(
-            "{NO_MOMENT_TEXT}: no epoch of this track is at the time of an epoch of {name}."
+            "no common moment: no epoch of this track is at the time of an epoch of {name}."
         );
     };
     let moments = if outcome.moments == 1 {
@@ -437,7 +439,7 @@ impl Against {
                 Some(Some(outcome)) => Told {
                     number: Some(outcome.summary.map_or_else(
                         || match reference {
-                            Some(_) => NO_MOMENT_TEXT.to_owned(),
+                            Some(_) => NO_PAIR_TEXT.to_owned(),
                             None => NO_POSITION_TEXT.to_owned(),
                         },
                         |summary| distance_text(summary.horizontal_95),
