@@ -133,7 +133,8 @@ fn a_slow_track_has_its_lines_at_the_times_of_its_own_positions() {
     assert_eq!(ends, wanted);
 }
 
-// A track at its limit loses old points while its newest multiple stays.
+// A track at its limit loses old points while its newest multiple stays. That takes the
+// lines of those points, for the reference and for another track.
 #[test]
 fn old_points_that_leave_take_their_lines() {
     let full = track(100, 1, 1.0, 0.0);
@@ -146,6 +147,16 @@ fn old_points_that_leave_take_their_lines() {
     let mut links = Links::default();
     assert_eq!(links.lines(layer(1, &full), &others, 10.0).len(), 10);
     assert_eq!(links.lines(layer(1, &cut), &others, 10.0).len(), 5);
+    // Only the other track loses its first points.
+    let mut cut = Points::default();
+    for point in other.points().skip(50) {
+        cut.push(*point);
+    }
+    cut.set_step(Some(1.0));
+    let mut links = Links::default();
+    assert_eq!(links.lines(layer(1, &full), &others, 10.0).len(), 10);
+    let others = [layer(2, &cut)];
+    assert_eq!(links.lines(layer(1, &full), &others, 10.0).len(), 5);
 }
 
 #[test]

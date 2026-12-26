@@ -1,18 +1,18 @@
-//! What the positions of the view Plots are relative to: the list, the typed place, and
+//! What the positions of the view Plots are relative to: the list, the known point, and
 //! the work in a thread that takes each file about that origin and counts its numbers.
-//! A typed place is only drawn: it goes into no status, log, file or `Debug`.
+//! The known point goes into no status, log, file or `Debug`.
 
 use crate::panels::keep_together;
+use crate::panels::known_point::BUTTON;
 
 use eframe::egui;
-use rtklib2_core::coord::Geodetic;
 
 use super::{PlotFile, Tab, number_now};
 use crate::compare::{Summary, rank_value, summary};
 use crate::job::{Job, Polled, Progress};
 use crate::series::Series;
-use crate::series::origin::{About, Input, Missing, NoUp, Origin, TypedPlace, about, mean_place};
-use crate::solution_file::{Heights, Places};
+use crate::series::origin::{About, Input, Missing, NoUp, Origin, TypedPlace, about};
+use crate::solution_file::Places;
 use crate::track::SolutionKind;
 
 #[cfg(test)]
@@ -24,7 +24,8 @@ const SHOWN_PER_MILLE: usize = 995;
 
 const NO_BASE_TEXT: &str = "The file names no base station.";
 const FRAMES_TEXT: &str = "The program does not change reference frames.";
-const UNTYPED_TEXT: &str = "Type a latitude, a longitude and a height.";
+const NO_POINT_TEXT: &str = "There is no known point.";
+const NO_HEIGHT_TEXT: &str = "The known point has no height, no Up here.";
 const FAILED_TEXT: &str = "The numbers were not computed: an error in the program.";
 const COMPUTING_TEXT: &str = "computing";
 
@@ -38,7 +39,7 @@ pub(crate) enum Relative {
     LastPoint,
     Line,
     BaseStation,
-    Typed,
+    Known,
 }
 
 const CHOICES: [(Relative, &str); 7] = [
@@ -48,7 +49,7 @@ const CHOICES: [(Relative, &str); 7] = [
     (Relative::LastPoint, "last point of reference file"),
     (Relative::Line, "straight line of reference file"),
     (Relative::BaseStation, "base station of reference file"),
-    (Relative::Typed, "typed point"),
+    (Relative::Known, "known point"),
 ];
 
 /// How the points are coloured.
@@ -63,23 +64,6 @@ const SHADES: [(Shade, &str); 2] = [
     (Shade::ByFile, "by file"),
     (Shade::ByType, "by solution type"),
 ];
-
-/// The fields of a typed place: name, smallest and largest value.
-const FIELDS: [(&str, f64, f64); 3] = [
-    ("Latitude (deg)", -90.0, 90.0),
-    ("Longitude (deg)", -180.0, 180.0),
-    ("Height, ellipsoid (m)", -10_000.0, 100_000.0),
-];
-
-/// Decimals of the fields that the program fills: about a millimetre on the ground.
-const PLACE_DECIMALS: [usize; 3] = [8, 8, 3];
-
-/// The number in `text`, when it is one in the range of field `field`.
-fn parsed(text: &str, field: usize) -> Option<f64> {
-    let (_, low, high) = FIELDS[field];
-    let value: f64 = text.trim().parse().ok()?;
-    (low..=high).contains(&value).then_some(value)
-}
 
 /// One file as the work gets it.
 pub(crate) struct Request {
@@ -134,8 +118,6 @@ pub(crate) struct Outcome {
     /// The name of the reference file. It stands in the texts of this result also after
     /// the file is removed, until the next result is there.
     pub(crate) reference_name: String,
-    /// The mean place of the reference file.
-    pub(crate) reference_mean: Option<(Geodetic, Heights)>,
     /// Half of the width of the ground plot (m): at the start, and for all points.
     pub(crate) extent: [f64; 2],
 }
@@ -195,7 +177,6 @@ pub(crate) fn compute(
     Outcome {
         files: entries,
         reference_name: of_reference.map_or_else(String::new, |file| file.name.clone()),
-        reference_mean: of_reference.and_then(|file| mean_place(&file.input)),
         extent,
     }
 }
@@ -221,12 +202,10 @@ pub(crate) struct Position {
     pub(crate) shade: Shade,
     /// The reference file that the user picked.
     pub(crate) reference: Option<u64>,
-    /// The fields of the typed place.
-    pub(crate) text: [String; 3],
-    /// The last good place of the fields.
-    point: Option<TypedPlace>,
-    /// Whether the user wrote into a field.
-    pub(crate) edited: bool,
+    /// The known point of the program.
+    pub(crate) point: Option<TypedPlace>,
+    /// The user pressed the button of the window of the known point.
+    pub(crate) wants_point: bool,
     outcome: Option<(Key, Outcome)>,
     /// Counts the results, so that drawings of an old one are made again.
     version: u64,
@@ -287,44 +266,7 @@ impl Position {
             Relative::LastPoint => Origin::LastPoint,
             Relative::Line => Origin::Line,
             Relative::BaseStation => Origin::BaseStation,
-            Relative::Typed => Origin::Typed(self.point),
-        }
-    }
-
-    /// Fills the fields with the mean of the reference file, so that nobody types from
-    /// nothing, and takes the place of the fields when it is good. The field of the
-    /// height is above the ellipsoid: it stays empty for a file with heights above
-    /// the geoid.
-    fn read_fields(&mut self, reference: u64) {
-        let mean = self
-            .outcome
-            .as_ref()
-            .filter(|(key, _)| key.reference == reference)
-            .and_then(|(_, outcome)| outcome.reference_mean)
-            .filter(|_| !self.edited);
-        if let Some((mean, heights)) = mean {
-            let values = [
-                Some(mean.latitude_rad().to_degrees()),
-                Some(mean.longitude_rad().to_degrees()),
-                (heights == Heights::Ellipsoid).then_some(mean.height_m()),
-            ];
-            self.text = std::array::from_fn(|i| {
-                values[i].map_or_else(String::new, |v| format!("{:.*}", PLACE_DECIMALS[i], v))
-            });
-        }
-        let read: [Option<f64>; 3] = std::array::from_fn(|i| parsed(&self.text[i], i));
-        let place = match read {
-            [Some(latitude_deg), Some(longitude_deg), Some(height_m)] => Some(TypedPlace {
-                latitude_deg,
-                longitude_deg,
-                height_m,
-            }),
-            _ => None,
-        };
-        // A field that the user writes into keeps the last good place; fields that the
-        // program fills have no other place than their own.
-        if place.is_some() || mean.is_some() {
-            self.point = place;
+            Relative::Known => Origin::Typed(self.point),
         }
     }
 
@@ -365,7 +307,6 @@ impl Position {
             }
         }
         let reference = self.reference_of(files);
-        self.read_fields(reference);
         let key = Key {
             numbers: files.iter().map(|f| f.file.number()).collect(),
             reference,
@@ -391,6 +332,15 @@ impl Position {
         }
     }
 
+    /// Takes the known point; what was computed about another one is forgotten.
+    pub(crate) fn set_point(&mut self, point: Option<TypedPlace>) {
+        let old = self.outcome.as_ref().map(|(key, _)| key.origin);
+        if self.point != point && matches!(old, Some(Origin::Typed(_))) {
+            self.outcome = None;
+        }
+        self.point = point;
+    }
+
     /// Forgets the files; the choices stay.
     pub(crate) fn clear(&mut self) {
         self.outcome = None;
@@ -398,7 +348,7 @@ impl Position {
         self.failed = None;
     }
 
-    /// The tab, the lists and the fields of the typed place.
+    /// The tab, the lists and the button of the known point.
     pub(super) fn head(&mut self, ui: &mut egui::Ui, files: &[PlotFile<'_>], tab: &mut Tab) {
         let reference = self.reference_of(files);
         let named = files.iter().find(|f| f.file.number() == reference);
@@ -439,7 +389,7 @@ impl Position {
                     });
                 [word, list.response]
             });
-            let needs = !matches!(self.relative, Relative::EachMean | Relative::Typed);
+            let needs = !matches!(self.relative, Relative::EachMean | Relative::Known);
             if needs && files.len() > 1 {
                 keep_together(ui, "reference", |ui| {
                     let word = ui.label("Reference file");
@@ -457,6 +407,9 @@ impl Position {
                     [word, list.response]
                 });
             }
+            if self.relative == Relative::Known {
+                self.wants_point |= ui.button(BUTTON).clicked();
+            }
             if self.computing() {
                 ui.weak(COMPUTING_TEXT);
             }
@@ -464,38 +417,9 @@ impl Position {
                 ui.label(FAILED_TEXT);
             }
         });
-        if self.relative == Relative::Typed {
-            self.typed_fields(ui);
+        if self.relative == Relative::Known {
+            ui.label(FRAMES_TEXT);
         }
-    }
-
-    fn typed_fields(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal_wrapped(|ui| {
-            for (i, (name, _, _)) in FIELDS.iter().enumerate() {
-                keep_together(ui, name, |ui| {
-                    let word = ui.label(*name);
-                    let bad = parsed(&self.text[i], i).is_none();
-                    let field = ui.scope(|ui| {
-                        if bad {
-                            let visuals = ui.visuals_mut();
-                            visuals.text_edit_bg_color =
-                                Some(visuals.error_fg_color.gamma_multiply(0.3));
-                        }
-                        let field = egui::TextEdit::singleline(&mut self.text[i]);
-                        ui.add(field.desired_width(100.0).id_salt(("plots_place", i)))
-                    });
-                    self.edited |= field.inner.changed();
-                    [word, field.response]
-                });
-            }
-        });
-        for (i, (name, low, high)) in FIELDS.iter().enumerate() {
-            if parsed(&self.text[i], i).is_none() {
-                let error = ui.visuals().error_fg_color;
-                ui.colored_label(error, format!("{name}: a number from {low} to {high}."));
-            }
-        }
-        ui.label(FRAMES_TEXT);
     }
 
     /// Says what the values on screen are relative to.
@@ -512,7 +436,7 @@ impl Position {
             Origin::LastPoint => of("last point"),
             Origin::Line => of("straight line"),
             Origin::BaseStation => of("base station"),
-            Origin::Typed(_) => "Relative to the typed point.".to_owned(),
+            Origin::Typed(_) => "Relative to the known point.".to_owned(),
         }
     }
 
@@ -534,6 +458,7 @@ impl Position {
             let name = plotted.file.name();
             match self.entry(plotted.file.number()).and_then(|e| e.note) {
                 None => (),
+                Some(Note::NoUp(NoUp::Point)) => add(NO_HEIGHT_TEXT.to_owned()),
                 Some(Note::NoUp(lost)) => {
                     let above = if lost == NoUp::File { name } else { reference };
                     add(format!(
@@ -555,7 +480,7 @@ impl Position {
                 Some(Note::Missing(Missing::NoBaseStation)) => {
                     add(format!("{reference}: the file names no base station."));
                 }
-                Some(Note::Missing(Missing::Untyped)) => add(UNTYPED_TEXT.to_owned()),
+                Some(Note::Missing(Missing::Untyped)) => add(NO_POINT_TEXT.to_owned()),
             }
         }
         lines

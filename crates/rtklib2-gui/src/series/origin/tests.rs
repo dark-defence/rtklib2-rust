@@ -25,7 +25,7 @@ fn typed() -> Origin {
     Origin::Typed(Some(TypedPlace {
         latitude_deg: -35.315_525_8,
         longitude_deg: 149.010_055_5,
-        height_m: 799.84,
+        height_m: Some(799.84),
     }))
 }
 

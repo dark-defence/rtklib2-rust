@@ -5,6 +5,8 @@
 //! The two positions of a row are of one moment that both tracks have. A held large
 //! mark of a slow track is never compared with a position of another time.
 
+use std::fmt;
+
 use rtklib2_core::coord::{EcefPosition, ecef_to_geodetic};
 use rtklib2_core::time::Time;
 
@@ -13,6 +15,7 @@ use crate::compare::{self, Difference};
 use crate::cursor::{self, Epochs, Held};
 use crate::estimate::Estimate;
 use crate::history::GeoPoint;
+use crate::known_point::KnownPoint;
 use crate::layers::Shown;
 use crate::series::difference::up_counts;
 use crate::solution_file::{Heights, grouped};
@@ -41,6 +44,8 @@ pub(crate) struct Compared<'a> {
     /// What the heights of each shown track are measured from; `None` when its source
     /// does not say.
     pub(crate) heights: &'a [Option<Heights>],
+    /// The known point of the program.
+    pub(crate) point: Option<&'a KnownPoint>,
 }
 
 /// The choice of the user for the comparison. It stays until the program ends.
@@ -48,13 +53,28 @@ pub(crate) struct Compared<'a> {
 pub(crate) struct Compare {
     /// The card is shown, with its lines and ellipses.
     pub(crate) on: bool,
-    /// The track that the user chose to compare with. It holds while that track is
-    /// shown.
-    pub(crate) reference: Option<TrackOrigin>,
+    /// What the user chose to compare with. A track holds while it is shown, the known
+    /// point while there is one.
+    pub(crate) reference: Option<Chosen>,
     /// Which lines lead from the reference to the other tracks.
     pub(crate) lines: Lines,
     /// The estimates of the tracks are drawn.
     pub(crate) ellipses: bool,
+}
+
+/// The reference that the user chose.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Chosen {
+    Track(TrackOrigin),
+    Point,
+}
+
+/// The reference of the card.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Referred {
+    /// The place of a track among the shown ones.
+    Track(usize),
+    Point,
 }
 
 /// The lines from the reference to the other tracks.
@@ -95,7 +115,7 @@ pub(crate) enum Distance {
 }
 
 /// One row of the card.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy)]
 pub(crate) struct Row {
     /// The place of the track among the shown ones.
     pub(crate) index: usize,
@@ -110,22 +130,47 @@ pub(crate) struct Row {
     pub(crate) ends: Option<[[f64; 3]; 2]>,
 }
 
-/// The card: the place of the reference among the shown tracks, and a row for each.
+/// It says nothing of `ends`: an end can be the known point.
+impl fmt::Debug for Row {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Row")
+            .field("index", &self.index)
+            .field("distance", &self.distance)
+            .field("kind", &self.kind)
+            .field("estimate", &self.estimate)
+            .field("age_s", &self.age_s)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The card: its reference, and a row for each shown track.
 #[derive(Clone, Debug)]
 pub(crate) struct Table {
-    pub(crate) reference: usize,
+    pub(crate) reference: Referred,
     /// The reference has a position at the moment.
     pub(crate) found: bool,
     pub(crate) rows: Vec<Row>,
 }
 
-/// The place of the reference among `tracks`: the choice of the user while it is shown,
-/// else the first shown solution file, else the first shown track.
-pub(crate) fn reference_of(shown: &[Shown<'_>], choice: Option<TrackOrigin>) -> Option<usize> {
+/// The reference of the card: the choice of the user while it is there (`point`: there
+/// is a known point), else the first shown solution file, else the first shown track.
+/// `None` without a shown track.
+pub(crate) fn reference_of(
+    shown: &[Shown<'_>],
+    choice: Option<Chosen>,
+    point: bool,
+) -> Option<Referred> {
     let origins = || shown.iter().map(|one| one.track.origin());
-    let chosen = choice.and_then(|choice| origins().position(|origin| origin == choice));
+    if shown.is_empty() {
+        return None;
+    }
+    let chosen = match choice {
+        Some(Chosen::Point) if point => return Some(Referred::Point),
+        Some(Chosen::Track(choice)) => origins().position(|origin| origin == choice),
+        _ => None,
+    };
     let file = || origins().position(|origin| matches!(origin, TrackOrigin::File(_)));
-    chosen.or_else(file).or((!shown.is_empty()).then_some(0))
+    Some(Referred::Track(chosen.or_else(file).unwrap_or(0)))
 }
 
 /// The large marks of the shown tracks that the rows are measured at: those of the map,
@@ -145,27 +190,34 @@ fn marks_of(tracks: Tracks<'_>) -> Vec<Option<Held>> {
 }
 
 /// The rows of the card, in the order of the tracks; `None` without a shown track.
-pub(crate) fn table(tracks: Tracks<'_>, choice: Option<TrackOrigin>) -> Option<Table> {
-    let reference = reference_of(tracks.shown, choice)?;
+pub(crate) fn table(tracks: Tracks<'_>, choice: Option<Chosen>) -> Option<Table> {
+    let point = tracks.compared.point;
+    let reference = reference_of(tracks.shown, choice, point.is_some())?;
     let marks = marks_of(tracks);
-    let of_reference = marks.get(reference).copied().flatten();
+    let of_track = match reference {
+        Referred::Track(at) => Some(at),
+        Referred::Point => None,
+    };
+    let of_reference = of_track.and_then(|at| marks.get(at).copied().flatten());
     let rows = (0..tracks.shown.len()).map(|index| {
         let mark = marks.get(index).copied().flatten();
         let track = tracks.shown[index].track.epochs();
-        let point = |mark: Option<Held>| mark.and_then(|mark| track.get(mark.index));
+        let at = mark.and_then(|mark| track.get(mark.index));
         let mut row = Row {
             index,
             distance: Distance::Nothing,
-            kind: point(mark).map(TrackPoint::kind),
-            estimate: point(mark).map_or(Estimate::None, TrackPoint::estimate),
+            kind: at.map(TrackPoint::kind),
+            estimate: at.map_or(Estimate::None, TrackPoint::estimate),
             age_s: None,
             ends: None,
         };
-        if index == reference {
+        if Some(index) == of_track {
             row.distance = Distance::Reference;
-        } else if let Some(mark) = mark {
-            if let Some(of_reference) = of_reference {
-                measure(tracks, reference, [of_reference, mark], &mut row);
+        } else if let Some((mark, place)) = mark.zip(at) {
+            if let Some((of_track, of_reference)) = of_track.zip(of_reference) {
+                measure(tracks, of_track, [of_reference, mark], &mut row);
+            } else if let Some(point) = point.filter(|_| of_track.is_none()) {
+                measure_to(tracks, point, place, mark, &mut row);
             }
         } else {
             row.distance = Distance::NoPosition;
@@ -174,9 +226,28 @@ pub(crate) fn table(tracks: Tracks<'_>, choice: Option<TrackOrigin>) -> Option<T
     });
     Some(Table {
         reference,
-        found: of_reference.is_some(),
+        found: of_track.is_none() || of_reference.is_some(),
         rows: rows.collect(),
     })
+}
+
+/// Measures the row of a track against the known point, at the position `place` of its
+/// large mark `mark`: the point has every moment.
+fn measure_to(
+    tracks: Tracks<'_>,
+    point: &KnownPoint,
+    place: &TrackPoint,
+    mark: Held,
+    row: &mut Row,
+) {
+    let heights = tracks.compared.heights.get(row.index).copied().flatten();
+    let up = point.place.height_m.is_some() && heights == Some(Heights::Ellipsoid);
+    let offset = point.place.difference(&place.ecef());
+    row.distance = Distance::Of { offset, up };
+    row.ends = Some([point.ground(), place.ground()]);
+    // An age is said only while the time stands at a moment.
+    let stands = tracks.compared.at.is_some() && !tracks.playing;
+    row.age_s = mark.age_s.filter(|_| stands);
 }
 
 /// Measures the row of a track against the reference at the moment that both have: that

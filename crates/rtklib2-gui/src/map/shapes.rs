@@ -181,6 +181,14 @@ impl Shapes {
         self.corners
     }
 
+    /// The dots of the places (ECEF, m), with their names.
+    pub(crate) fn places(&self) -> impl Iterator<Item = ([f64; 3], Option<&Arc<str>>)> {
+        self.items.iter().filter_map(|item| match item.form {
+            Form::Dot(at) => Some((at, item.name.as_ref())),
+            _ => None,
+        })
+    }
+
     fn push(&mut self, form: Form, look: Look, name: Option<Arc<str>>) {
         let mut ball = Ball::around(form.points());
         if let Form::Area(area) = &form {
