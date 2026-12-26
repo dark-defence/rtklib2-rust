@@ -96,16 +96,14 @@
 //!   A receiver with no epoch in the span is an error too. RTKLIB-EX takes the base as the
 //!   rover when the rover has none. When the base has none, it writes a file with the
 //!   header only, or with `out-outsingle` on the single point solutions of the rover.
-//!   In the mode `fixed`, a rover with no position is an error too; RTKLIB-EX writes
-//!   the header only.
-//!   In a [`plan`], also unlike RTKLIB-EX: a keyword of an empty station list, a list of
-//!   several names that no input takes and a time keyword with no start are errors
-//!   (RTKLIB-EX does no run, keeps the keyword or takes the name as written, with no
-//!   message); with no session length the span is one run, and a length above 100
-//!   days is taken as given (RTKLIB-EX splits both at 100 days); more than 100,000
-//!   names are an error (RTKLIB-EX cuts at 1,000 files). In [`run_all`] the error of a
-//!   station is that of its `.pos` file, and the other files are done, as with
-//!   RTKLIB-EX.
+//!   In the mode `fixed`, a rover with no position is an error too; RTKLIB-EX writes the
+//!   header only. In a [`plan`], also unlike RTKLIB-EX: a keyword of an empty station
+//!   list, a list of several names that no input takes and a time keyword with no start
+//!   are errors (RTKLIB-EX does no run, keeps the keyword or takes the name as written,
+//!   with no message); with no session length the span is one run, and a length above 100
+//!   days is taken as given (RTKLIB-EX splits both at 100 days); more than 100,000 names
+//!   are an error (RTKLIB-EX cuts at 1,000 files). In [`run_all`] the error of a station
+//!   is that of its `.pos` file, and the other files are done, as with RTKLIB-EX.
 //! - KD-PP9: an output that names an input is refused (on Windows not through a hard
 //!   link). RTKLIB-EX empties the input and writes the solution over it.
 //! - KD-PP14: RTKLIB-EX names the events file by cutting the output name at the last dot of
