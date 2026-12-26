@@ -454,7 +454,9 @@ Each receiver and each file is a thing on the map with a name: the name of the r
 or of the file; a KML file of one place differs, see below. The newest position of a
 receiver carries the name, and its state in words when it is not **live**: **Receiver 1,
 no fix**. When the newest points of **Raw** and **Processed** are far apart on the screen,
-each has its own name, **Receiver 1, raw** and **Receiver 1, processed**. From far, where
+each has its own name, **Receiver 1, raw** and **Receiver 1, processed**. The track **No
+weight** of a recording has its own name, such as **log.ubx, no weight**, when no other
+name of the recording stands for its place. From far, where
 the tracks of a thing are too small to see, a ring with the name stands at its place.
 Things that are near each other share one ring, which lists up to four names, or three and
 **+ n more** for the rest. The selected receiver comes first. Names do not cover each
