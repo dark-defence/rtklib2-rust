@@ -1257,6 +1257,8 @@ impl App {
 #[cfg(all(test, debug_assertions))]
 mod again_tests;
 #[cfg(all(test, debug_assertions))]
+mod compare_size_tests;
+#[cfg(all(test, debug_assertions))]
 mod compare_tests;
 
 #[cfg(all(test, debug_assertions))]

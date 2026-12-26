@@ -32,9 +32,9 @@ fn start() -> Geodetic {
 
 /// A file: its name, whether its heights are above the geoid, and the seconds after
 /// [`midnight`] with the place east, north and up of [`start`] (m).
-type Made<'a> = (&'a str, bool, Vec<(f64, [f64; 3])>);
+pub(super) type Made<'a> = (&'a str, bool, Vec<(f64, [f64; 3])>);
 
-fn open_made(app: &mut App, made: &[Made<'_>]) {
+pub(super) fn open_made(app: &mut App, made: &[Made<'_>]) {
     open_with(app, made, "", |_| "1 9".to_owned());
 }
 
@@ -85,19 +85,19 @@ fn open(app: &mut App, paths: Vec<PathBuf>) {
 }
 
 /// 1 m north each 0.1 s from 0 to 10 s.
-fn fast() -> Made<'static> {
+pub(super) fn fast() -> Made<'static> {
     let at = |i: i32| (f64::from(i) / 10.0, [0.0, f64::from(i), 0.0]);
     ("fast", false, (0..=100).map(at).collect())
 }
 
 /// The place of [`fast`] at each whole second, 5 m east, 2 m north and 1 m up of it.
-fn slow() -> Made<'static> {
+pub(super) fn slow() -> Made<'static> {
     let at = |i: i32| (f64::from(i), [5.0, f64::from(10 * i) + 2.0, 1.0]);
     ("slow", false, (0..=10).map(at).collect())
 }
 
 /// A map with the card of the comparison on, over `made`.
-fn compared(made: &[Made<'_>]) -> App {
+pub(super) fn compared(made: &[Made<'_>]) -> App {
     let mut app = App::offline();
     open_made(&mut app, made);
     app.map.compare.on = true;
@@ -105,7 +105,7 @@ fn compared(made: &[Made<'_>]) -> App {
 }
 
 /// Each text of the card with its box.
-fn card_texts(app: &App, shapes: &[egui::Shape]) -> Vec<(String, egui::Rect)> {
+pub(super) fn card_texts(app: &App, shapes: &[egui::Shape]) -> Vec<(String, egui::Rect)> {
     let area = app.map.card.as_ref().expect("a card").0;
     let mut out = texts_on_map(shapes);
     out.retain(|(_, rect)| area.contains(rect.center()));
@@ -138,7 +138,7 @@ fn row(app: &App, shapes: &[egui::Shape], name: &str) -> Vec<String> {
     line.into_iter().map(|(text, _)| text.clone()).collect()
 }
 
-fn keep(app: &mut App, second: f64) {
+pub(super) fn keep(app: &mut App, second: f64) {
     app.cursor.keep(midnight() + second);
 }
 
@@ -352,7 +352,7 @@ fn one_track_gives_the_text_of_one_track_and_no_line() {
 }
 
 /// Eight files beside each other.
-fn eight() -> Vec<Made<'static>> {
+pub(super) fn eight() -> Vec<Made<'static>> {
     let names = ["f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8"];
     let file = |(i, name): (usize, &'static str)| {
         let at = |second: i32| (f64::from(second), [3.0 * i as f64, f64::from(second), 0.0]);

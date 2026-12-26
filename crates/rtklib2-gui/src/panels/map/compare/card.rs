@@ -168,6 +168,9 @@ fn content(
         return ui.button(BUTTON).clicked();
     };
     let top = ui.cursor().top();
+    // An area offers its content the size that it had in the frame before, and the rows
+    // that scroll take no more than they are offered: offer the whole height.
+    ui.set_max_height((most - FRAME_HEIGHT).max(0.0));
     controls(ui, card, table, compare);
     if let Referred::Track(at) = table.reference
         && !table.found
