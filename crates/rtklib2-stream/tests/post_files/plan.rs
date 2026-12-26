@@ -4,9 +4,13 @@
 //! What C cannot give (sessions in one file, the refused calls) follows from the rules in
 //! the module documentation of `rtklib2_stream::post_files`; the marks are made up.
 
-use rtklib2_stream::post_files::{PlanTemplate, PlannedRun, plan, run_all};
+use rtklib2_stream::post_files::{
+    PlanTemplate, PlannedResult, PlannedRun, plan, run_all, run_planned_to_writer,
+};
 
 use super::*;
+use rtklib2_core::rtk::RtkOptions;
+use rtklib2_core::sat::System;
 
 const ROVER: &str = "testdata/rinex/07590920.05o";
 const BASE: &str = "testdata/rinex/30400920.05o";
@@ -25,29 +29,34 @@ fn template(rover: &[&str], base: &[&str], nav: &[&str], output: &str) -> PlanTe
     template
 }
 
+/// The reports, or the first error of a file.
+fn reports(results: Vec<PlannedResult>) -> Result<Vec<PostReport>, PostError> {
+    results.into_iter().map(|one| one.result).collect()
+}
+
 /// Does a plan with the options of `conf`.
 fn call(template: &PlanTemplate, conf: &str) -> Result<Vec<PostReport>, PostError> {
     at_root();
     let (options, conf) = options(conf);
-    run_all(
+    reports(run_all(
         &plan(template)?,
         &source(&conf),
         &output(),
         &mut |_, _| Ok(options.clone()),
         &mut |_| ControlFlow::Continue(()),
-    )
+    )?)
 }
 
-/// A single point run of a plan, with the observation times that `seen` counts.
+/// The reports of a single point run of a plan.
 fn single(template: &PlanTemplate) -> Result<Vec<PostReport>, PostError> {
     at_root();
-    run_all(
+    reports(run_all(
         &plan(template)?,
         &BasePosition::Header,
         &output(),
         &mut |_, _| Ok(PostOptions::single(SppOptions::default())),
         &mut |_| ControlFlow::Continue(()),
-    )
+    )?)
 }
 
 fn text(name: &str) -> String {
@@ -125,7 +134,8 @@ fn sessions_of_one_file_have_the_lines_of_the_two_c_runs() {
     assert_eq!(reports[0].files, std::slice::from_ref(&name));
     assert_eq!((reports[0].rover_epochs, reports[0].solutions), (8, 8));
     // The first session ends before 00:20:00, so it has the first 4 of the 5 lines of
-    // `post_span.pos`; the header is that of the first session.
+    // `post_span.pos`; the header is that of the first session. The epochs of this file
+    // are 1 ms after the full second; one at 00:20:00.000 would be in both sessions.
     let first = read_stable_or_original_text("post_span.pos");
     let second = read_stable_or_original_text("post_span_next.pos");
     let lines: Vec<&str> = first.split_inclusive('\n').collect();
@@ -163,12 +173,13 @@ fn an_output_with_a_time_key_word_gives_a_file_for_each_session() {
             &mut |_, _| Ok(options.clone()),
             &mut |_| ControlFlow::Continue(()),
         )
+        .and_then(reports)
         .expect("run")
     };
-    let reports = call("s_%h%M.pos");
+    let each = call("s_%h%M.pos");
     let names = ["s_0010.pos", "s_0020.pos"].map(|file| temp.name(file));
     let status = ["s_0010.pos.stat", "s_0020.pos.stat"].map(|file| temp.name(file));
-    let files: Vec<&String> = reports.iter().flat_map(|report| &report.files).collect();
+    let files: Vec<&String> = each.iter().flat_map(|report| &report.files).collect();
     assert_eq!(files, [&names[0], &status[0], &names[1], &status[1]]);
     assert_file(
         "second session",
@@ -211,6 +222,7 @@ fn a_stop_starts_no_further_session_and_each_run_asks_for_its_options() {
                 }
             },
         )
+        .and_then(reports)
         .expect("run");
         assert_eq!(prepared, asked);
         assert_eq!(reports[0].stopped, stop.is_some());
@@ -355,12 +367,89 @@ fn two_stations_with_one_output_name_are_refused_before_the_start() {
     key.rovers = texts(&["0759", "3040"]);
     key.span.start = Some(time(0.0, 0.0, 0.0));
     let error = single(&key).expect_err("one name");
-    assert!(matches!(error, PostError::SameOutput { .. }), "{error}");
+    let name = temp.name("out.pos");
+    assert_eq!(error.to_string(), one_name(&name));
     // The events file of the two rovers would be one too.
     key.output = temp.name("out.%r");
     let error = single(&key).expect_err("one events name");
-    assert!(matches!(error, PostError::SameOutput { .. }), "{error}");
+    let both = |first: &str, second: &str| {
+        let [first, second, events] = [first, second, "out_events.pos"].map(|file| temp.name(file));
+        format!(
+            "outputs {first} and {second} would both write {events}: put the keyword \
+             (for example %r) before the extension"
+        )
+    };
+    assert_eq!(error.to_string(), both("out.0759", "out.3040"));
+    // And that of two sessions of one station.
+    let mut hours = two_sessions(&temp.name("out.%h"));
+    hours.span = span(Some(time(0.0, 0.0, 0.0)), Some(time(1.0, 59.0, 0.0)), 900.0);
+    hours.session = Some(3600.0);
+    let error = single(&hours).expect_err("one events name");
+    assert_eq!(error.to_string(), both("out.00", "out.01"));
     assert!(folder(&temp).is_empty());
+}
+
+fn one_name(name: &str) -> String {
+    format!("output {name}: two stations would write it: put %r or %b into the output name")
+}
+
+#[test]
+fn runs_of_two_plans_with_one_output_name_are_refused() {
+    let temp = Temp::new("plan-two-plans");
+    let name = temp.name("out.pos");
+    let mut runs = plan(&template(&[ROVER], &[], &[NAV], &name)).expect("plan");
+    runs.extend(plan(&template(&[BASE], &[], &[NAV], &name)).expect("plan"));
+    at_root();
+    let error = run_all(
+        &runs,
+        &BasePosition::Header,
+        &output(),
+        &mut |_, _| Ok(PostOptions::single(SppOptions::default())),
+        &mut |_| ControlFlow::Continue(()),
+    )
+    .expect_err("one name");
+    assert_eq!(error.to_string(), one_name(&name));
+    assert!(folder(&temp).is_empty());
+}
+
+/// Hand values: a broadcast file of a day takes the names of two more hours; a span with no
+/// end has the name at its start.
+#[test]
+fn broadcast_names_go_two_hours_past_the_end() {
+    let mut names = template(&["r.obs"], &[], &["brdc_%H.nav", "other_%H.nav"], "o.pos");
+    names.span = span(Some(time(0.0, 0.0, 0.0)), Some(time(0.0, 30.0, 0.0)), 0.0);
+    let runs = plan(&names).expect("plan");
+    assert_eq!(
+        runs[0].files().navigation,
+        ["brdc_a.nav", "brdc_b.nav", "brdc_c.nav", "other_a.nav"]
+    );
+    names.span.end = None;
+    let runs = plan(&names).expect("plan");
+    assert_eq!(runs[0].files().navigation, ["brdc_a.nav", "other_a.nav"]);
+}
+
+#[test]
+fn a_plan_goes_by_session_then_base_then_rover() {
+    let mut all = template(&["%r.obs"], &["%b.obs"], &["n.nav"], "%r_%b_%h%M.pos");
+    all.rovers = texts(&["r1", "r2"]);
+    all.bases = texts(&["b1", "b2"]);
+    all.span = span(Some(time(0.0, 0.0, 0.0)), Some(time(0.0, 19.0, 0.0)), 0.0);
+    all.session = Some(600.0);
+    let runs = plan(&all).expect("plan");
+    let outputs: Vec<&str> = runs.iter().map(PlannedRun::output).collect();
+    assert_eq!(
+        outputs,
+        [
+            "r1_b1_0000.pos",
+            "r2_b1_0000.pos",
+            "r1_b2_0000.pos",
+            "r2_b2_0000.pos",
+            "r1_b1_0010.pos",
+            "r2_b1_0010.pos",
+            "r1_b2_0010.pos",
+            "r2_b2_0010.pos",
+        ]
+    );
 }
 
 #[test]
@@ -436,6 +525,7 @@ fn a_session_without_data_is_left_out_and_named() {
     gap.session = Some(600.0);
     let reports = single(&gap).expect("run");
     assert_eq!(reports[0].files, std::slice::from_ref(&name));
+    assert!(reports[0].skipped.iter().all(|s| s.output == name));
     let skipped: Vec<Option<Time>> = reports[0].skipped.iter().map(|s| s.span.start).collect();
     assert_eq!(
         skipped,
@@ -570,4 +660,449 @@ fn arguments_with_patterns_and_key_words_are_sorted_by_their_files() {
     sorted.rovers.clear();
     let error = sorted.sort_arguments(&texts(&["testdata/rinex/none*"]));
     assert!(matches!(error, Err(PostError::Open { .. })));
+}
+
+/// The line that the C program writes for the mark at 05:59:40.000 (`commands.txt`,
+/// section 63; the mark is made up).
+const C_MARK_40: &str = "1481 107980.000   35.872925666  138.389813445   993.2264   5   8   \
+3.5549   3.4110   9.2570   1.7451   1.8077   3.0485   0.00    0.0";
+
+fn assert_line(context: &str, port: &str, c: &str) {
+    assert_file(context, &format!("{port}\n"), &format!("{c}\n"));
+}
+
+/// The observation file with time marks, with `mark` before the epoch line that starts with
+/// `before`, and without the epochs for which `drop` holds; its name.
+fn changed_rover(temp: &Temp, mark: &str, before: &str, drop: &dyn Fn(&str) -> bool) -> String {
+    at_root();
+    let [rover, _, _] = MARKED;
+    let text = std::fs::read_to_string(rover).expect("rover");
+    let mut made = String::new();
+    let mut skip = 0;
+    for line in text.split_inclusive('\n') {
+        if skip > 0 {
+            skip -= 1;
+            continue;
+        }
+        if line.starts_with(before) {
+            made += &format!("{mark}\n");
+        }
+        // An epoch line of flag 0 has the count of its satellite lines.
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        if line.starts_with("> ") && fields[7] == "0" && drop(line) {
+            skip = fields[8].parse().expect("count");
+            continue;
+        }
+        made += line;
+    }
+    assert!(made.contains(mark));
+    let name = temp.name("marked.obs");
+    std::fs::write(&name, made).expect("made file");
+    name
+}
+
+/// Sessions over `rover` from 05:59:30 to 05:59:`end`.
+fn mark_sessions(rover: &str, output: &str, end: f64, length: f64) -> PlanTemplate {
+    let [_, _, navigation] = MARKED;
+    let mut marked = template(&[rover], &[], &[navigation], output);
+    marked.span = span(Some(made_time(30.0)), Some(made_time(end)), 0.0);
+    marked.session = Some(length);
+    marked
+}
+
+/// The rover of the case with the mark at 05:59:40.000, between the epochs 39.999 and
+/// 40.999: the session before it has no epoch behind it.
+fn border_mark(temp: &Temp) -> String {
+    let mark = "> 2008 05 26 05 59 40.0000000  5  0";
+    changed_rover(temp, mark, "> 2008 05 26 05 59 40.999", &|_| false)
+}
+
+#[test]
+fn a_line_without_a_position_takes_that_of_the_next_session() {
+    let temp = Temp::new("plan-m1");
+    let rover = border_mark(&temp);
+    let name = temp.name("out.pos");
+    let reports = single(&mark_sessions(&rover, &name, 49.0, 20.0)).expect("run");
+    let events = temp.name("out_events.pos");
+    assert_eq!(reports[0].files, [name, events.clone()]);
+    assert_eq!(
+        mark_seconds(&events),
+        ["30.40", "36.60", "40.00", "47.50", "48.50"]
+    );
+    assert_eq!(reports[0].marks, 5);
+    assert_line("border mark", &event_lines(&events)[2], C_MARK_40);
+}
+
+#[test]
+fn sessions_with_a_file_each_both_have_the_shared_mark() {
+    let temp = Temp::new("plan-m7");
+    let rover = border_mark(&temp);
+    single(&mark_sessions(&rover, &temp.name("out_%S.pos"), 49.0, 20.0)).expect("run");
+    let first = event_lines(&temp.name("out_30_events.pos"));
+    let second = event_lines(&temp.name("out_40_events.pos"));
+    let mark = |lines: &[String]| {
+        let found = lines.iter().find(|line| line.contains("107980.000"));
+        found.expect("mark").clone()
+    };
+    assert!(mark(&first).contains("not valid"), "{first:?}");
+    assert_line("second file", &mark(&second), C_MARK_40);
+}
+
+#[test]
+fn the_marks_of_a_session_without_data_have_lines_without_a_position() {
+    let temp = Temp::new("plan-m2");
+    // Without the epochs 34.999 to 39.999 the second session has none.
+    let gone = |line: &str| {
+        (34..40).any(|second| line.starts_with(&format!("> 2008 05 26 05 59 {second}.999")))
+    };
+    let mark = "> 2008 05 26 05 59 39.9900000  5  0";
+    let rover = changed_rover(&temp, mark, "> 2008 05 26 05 59 40.999", &gone);
+    let name = temp.name("out.pos");
+    let reports = single(&mark_sessions(&rover, &name, 44.0, 5.0)).expect("run");
+    assert_eq!(reports[0].skipped.len(), 1);
+    let events = temp.name("out_events.pos");
+    assert_eq!(mark_seconds(&events), ["30.40", "36.60", "39.99"]);
+    let lines = event_lines(&events);
+    assert!(lines[1].contains("not valid") && lines[2].contains("not valid"));
+    assert_eq!(reports[0].marks, lines.len());
+}
+
+/// A time of the day of the 30 s recordings.
+fn multi_time(minute: f64, second: f64) -> Time {
+    let fields = [2026.0, 10.0, 27.0, 0.0, minute, second];
+    Time::from_calendar(CalendarFields::from_raw(fields)).expect("time")
+}
+
+#[test]
+fn sessions_without_a_base_keep_a_line_for_each_mark() {
+    let temp = Temp::new("plan-m3");
+    at_root();
+    let [rover, base, navigation] = MULTI;
+    let mut marked = std::fs::read_to_string(rover).expect("rover");
+    for minute in [12, 22, 32] {
+        let before = format!("> 2026 10 27 00 {minute} 30.0000000");
+        assert!(marked.contains(&before));
+        let mark = format!("> 2026 10 27 00 {minute} 10.0000000  5  0\n{before}");
+        marked = marked.replace(&before, &mark);
+    }
+    std::fs::write(temp.name("rover.obs"), marked).expect("made file");
+    let full = std::fs::read_to_string(base).expect("base");
+    let end = full.find("> 2026 10 27  0 15 30").expect("epoch");
+    std::fs::write(temp.name("base.obs"), &full[..end]).expect("made file");
+    let mut sessions = template(
+        &[&temp.name("rover.obs")],
+        &[&temp.name("base.obs")],
+        &[navigation],
+        &temp.name("out.pos"),
+    );
+    sessions.span = span(
+        Some(multi_time(10.0, 0.0)),
+        Some(multi_time(39.0, 59.0)),
+        0.0,
+    );
+    sessions.session = Some(600.0);
+    let reports = run_all(
+        &plan(&sessions).expect("plan"),
+        &BasePosition::Header,
+        &output(),
+        &mut |_, _| Ok(PostOptions::relative(RtkOptions::default())),
+        &mut |_| ControlFlow::Continue(()),
+    )
+    .and_then(reports)
+    .expect("run");
+    assert_eq!(reports[0].skipped.len(), 2);
+    assert_eq!(reports[0].marks, 3);
+    let lines = event_lines(&temp.name("out_events.pos"));
+    assert_eq!(lines.len(), 3);
+    let invalid: Vec<bool> = lines.iter().map(|l| l.contains("not valid")).collect();
+    assert_eq!(invalid, [false, true, true]);
+}
+
+/// Two observation files of the hours 5 and 6 (`r_f.obs` and `r_g.obs`), cut before the
+/// epoch 05:59:59.999; the second has a made mark at 05:59:59.9995 behind its first epoch.
+fn two_hours(temp: &Temp) -> PlanTemplate {
+    at_root();
+    let [_, rover, navigation] = MARKED;
+    let text = std::fs::read_to_string(rover).expect("rover");
+    let header = &text[..text.find("> ").expect("epoch")];
+    let cut = text.find("> 2008 05 26 05 59 59.999").expect("cut");
+    let next = cut + 2 + text[cut + 2..].find("> ").expect("next epoch");
+    let mark = "> 2008 05 26 05 59 59.9995000  5  0\n";
+    let second = format!("{header}{}{mark}{}", &text[cut..next], &text[next..]);
+    std::fs::write(temp.name("r_f.obs"), &text[..cut]).expect("made file");
+    std::fs::write(temp.name("r_g.obs"), second).expect("made file");
+    let mut hours = template(
+        &[&temp.name("r_%H.obs")],
+        &[],
+        &[navigation],
+        &temp.name("out.pos"),
+    );
+    let end = [2008.0, 5.0, 26.0, 6.0, 0.0, 30.0];
+    let end = Time::from_calendar(CalendarFields::from_raw(end)).expect("time");
+    hours.span = span(Some(made_time(30.0)), Some(end), 0.0);
+    hours.session = Some(3600.0);
+    hours
+}
+
+#[test]
+fn a_mark_in_the_file_of_the_later_session_only_has_its_line() {
+    let temp = Temp::new("plan-m4");
+    single(&two_hours(&temp)).expect("run");
+    let lines = event_lines(&temp.name("out_events.pos"));
+    let shared: Vec<&String> = lines
+        .iter()
+        .filter(|line| line.starts_with("1481 108000.000"))
+        .collect();
+    assert_eq!(shared.len(), 1, "{lines:?}");
+    assert!(!shared[0].contains("not valid"), "{lines:?}");
+}
+
+#[test]
+fn a_later_session_that_fails_keeps_the_lines_so_far() {
+    let temp = Temp::new("plan-m6");
+    let mut hours = two_hours(&temp);
+    // The second session reads a navigation file in place of its observation file.
+    let [_, _, navigation] = MARKED;
+    std::fs::copy(navigation, temp.name("r_g.obs")).expect("copy");
+    let first = std::fs::read_to_string(temp.name("r_f.obs")).expect("rover");
+    let before = "> 2008 05 26 05 59 58.999";
+    assert!(first.contains(before));
+    let mark = format!("> 2008 05 26 05 59 58.5000000  5  0\n{before}");
+    std::fs::write(temp.name("r_f.obs"), first.replace(before, &mark)).expect("made file");
+    hours.output = temp.name("out.pos");
+    let error = single(&hours).expect_err("kind of file");
+    assert!(matches!(error, PostError::FileKind { .. }), "{error}");
+    let lines = event_lines(&temp.name("out_events.pos"));
+    let made = lines
+        .iter()
+        .filter(|line| line.starts_with("1481 107998.500"));
+    assert_eq!(made.count(), 1, "{lines:?}");
+}
+
+#[test]
+fn an_epoch_that_two_sessions_share_has_two_lines() {
+    let temp = Temp::new("plan-m5");
+    let [rover, _, navigation] = MULTI;
+    let name = temp.name("out.pos");
+    let mut sessions = template(&[rover], &[], &[navigation], &name);
+    sessions.span = span(
+        Some(multi_time(10.0, 0.0)),
+        Some(multi_time(29.0, 59.0)),
+        0.0,
+    );
+    sessions.session = Some(600.0);
+    at_root();
+    run_all(
+        &plan(&sessions).expect("plan"),
+        &BasePosition::Header,
+        &output(),
+        &mut |_, _| {
+            let mut spp = SppOptions::default();
+            spp.systems = vec![
+                System::Gps,
+                System::Glonass,
+                System::Galileo,
+                System::Qzss,
+                System::BeiDou,
+            ];
+            Ok(PostOptions::single(spp))
+        },
+        &mut |_| ControlFlow::Continue(()),
+    )
+    .expect("run");
+    let c = read_stable_or_original_text("spp_multi_str1.pos");
+    let seconds = |line: &str| -> f64 {
+        line.split_whitespace()
+            .nth(1)
+            .expect("tow")
+            .parse()
+            .expect("tow")
+    };
+    // 00:10:00 is 173400 s of the week.
+    let part = |from: f64, to: f64| -> String {
+        c.split_inclusive('\n')
+            .filter(|line| !line.starts_with('%') && (from..=to).contains(&seconds(line)))
+            .collect()
+    };
+    let expected = part(173_400.0, 174_000.0) + &part(174_000.0, 174_570.0);
+    assert_eq!(expected.lines().count(), 41);
+    assert_file("shared epoch", &body(&text(&name)), &expected);
+}
+
+/// The plan of the two rovers against the base station, with `first` as name of the first.
+fn two_rovers(first: &str, rover_files: &str, output: &str) -> PlanTemplate {
+    let mut key = template(
+        &[rover_files],
+        &["testdata/rinex/%b%n0.%yo"],
+        &[NAV],
+        output,
+    );
+    key.rovers = texts(&[first, "0759"]);
+    key.bases = texts(&["3040"]);
+    key.span = span(Some(time(0.0, 0.0, 0.0)), Some(time(1.0, 0.0, 0.0)), 900.0);
+    key
+}
+
+/// The results of a plan with the options of the C files of two rovers.
+fn results(template: &PlanTemplate) -> Vec<PlannedResult> {
+    at_root();
+    let (options, conf) = options("post_base_llh.conf");
+    run_all(
+        &plan(template).expect("plan"),
+        &source(&conf),
+        &output(),
+        &mut |_, _| Ok(options.clone()),
+        &mut |_| ControlFlow::Continue(()),
+    )
+    .expect("results")
+}
+
+/// The rover file of the first station: not there, with no epoch in the span, or no RINEX.
+#[test]
+fn a_station_that_fails_does_not_end_the_call() {
+    at_root();
+    let rover = std::fs::read_to_string(ROVER).expect("rover");
+    let header = &rover[..rover.find("END OF HEADER").expect("header")];
+    let header = format!("{header}END OF HEADER\n");
+    let cases = [
+        ("missing", None),
+        ("no epoch", Some(header.as_str())),
+        ("garbage", Some("x")),
+    ];
+    for (index, (case, text)) in cases.into_iter().enumerate() {
+        let temp = Temp::new(&format!("plan-fails-{index}"));
+        std::fs::copy(ROVER, temp.name("r_0759.obs")).expect("copy");
+        if let Some(text) = text {
+            std::fs::write(temp.name("r_9999.obs"), text).expect("made file");
+        }
+        let key = two_rovers("9999", &temp.name("r_%r.obs"), &temp.name("%r.pos"));
+        let results = results(&key);
+        let outputs: Vec<&str> = results.iter().map(|one| one.output.as_str()).collect();
+        assert_eq!(
+            outputs,
+            [temp.name("9999.pos"), temp.name("0759.pos")],
+            "{case}"
+        );
+        let error = results[0].result.as_ref().expect_err(case);
+        let expected = match case {
+            "missing" => matches!(error, PostError::Open { .. }),
+            "no epoch" => matches!(error, PostError::NoRoverData),
+            _ => matches!(error, PostError::Read { .. } | PostError::FileKind { .. }),
+        };
+        assert!(expected, "{case}: {error}");
+        assert!(
+            !std::path::Path::new(&temp.name("9999.pos")).exists(),
+            "{case}"
+        );
+        let report = results[1].result.as_ref().expect(case);
+        assert_eq!(report.files, [temp.name("0759.pos")], "{case}");
+        // The header names another rover file: the solution lines are those of C.
+        let c = read_stable_or_original_text("post_key_0759_3040_2005040200.pos");
+        assert_file(case, &body(&text_of(&temp, "0759.pos")), &body(&c));
+    }
+}
+
+fn text_of(temp: &Temp, file: &str) -> String {
+    text(&temp.name(file))
+}
+
+#[test]
+fn a_missing_rover_file_gives_the_whole_file_of_c_for_the_other_station() {
+    let temp = Temp::new("plan-first-missing");
+    let key = two_rovers(
+        "9999",
+        "testdata/rinex/%r%n0.%yo",
+        &temp.name("post_key_%r_%b_%Y%m%d%h.pos"),
+    );
+    let results = results(&key);
+    assert!(results[0].result.is_err());
+    let file = "post_key_0759_3040_2005040200.pos";
+    assert_file(
+        file,
+        &text_of(&temp, file),
+        &read_stable_or_original_text(file),
+    );
+}
+
+#[test]
+fn every_station_that_fails_has_its_error() {
+    let temp = Temp::new("plan-all-fail");
+    let mut key = two_rovers("9999", "testdata/rinex/%r%n0.%yo", &temp.name("%r.pos"));
+    key.rovers = texts(&["9999", "8888"]);
+    let results = results(&key);
+    assert_eq!(results.len(), 2);
+    assert!(results.iter().all(|one| one.result.is_err()));
+    assert!(folder(&temp).is_empty());
+}
+
+#[test]
+fn a_later_station_that_fails_has_its_error_after_the_report_of_the_first() {
+    let temp = Temp::new("plan-second-fails");
+    std::fs::write(temp.name("r_9999.obs"), "x").expect("made file");
+    at_root();
+    std::fs::copy(ROVER, temp.name("r_0759.obs")).expect("copy");
+    let mut key = two_rovers("9999", &temp.name("r_%r.obs"), &temp.name("%r.pos"));
+    key.rovers = texts(&["0759", "9999"]);
+    let results = results(&key);
+    assert!(results[0].result.is_ok());
+    assert!(results[1].result.is_err());
+}
+
+/// The first station has no navigation file, and its rover file has the name of the output
+/// of the second one.
+#[test]
+fn an_output_that_is_an_input_of_a_failed_station_is_refused() {
+    let temp = Temp::new("plan-failed-input");
+    at_root();
+    let [rover, output] = ["r.obs", "r.obs.out"].map(|file| temp.name(file));
+    std::fs::copy(ROVER, &rover).expect("copy");
+    std::fs::copy(ROVER, &output).expect("copy");
+    std::fs::copy(NAV, temp.name("r.obs.nav")).expect("copy");
+    let mut key = template(&["%r"], &[], &["%r.nav"], "%r.out");
+    key.rovers = vec![output.clone(), rover];
+    let before = std::fs::read(&output).expect("input");
+    let results = run_all(
+        &plan(&key).expect("plan"),
+        &BasePosition::Header,
+        &super::output(),
+        &mut |_, _| Ok(PostOptions::single(SppOptions::default())),
+        &mut |_| ControlFlow::Continue(()),
+    )
+    .expect("results");
+    assert!(matches!(results[0].result, Err(PostError::Open { .. })));
+    let error = results[1].result.as_ref().expect_err("input");
+    assert!(matches!(error, PostError::Output { .. }), "{error}");
+    assert_eq!(std::fs::read(&output).expect("input"), before);
+}
+
+#[test]
+fn a_writer_leaves_out_a_missing_hour_and_names_it() {
+    let temp = Temp::new("plan-writer-hours");
+    at_root();
+    for hour in ["a", "c"] {
+        std::fs::copy(ROVER, temp.name(&format!("r_{hour}.obs"))).expect("copy");
+    }
+    let mut hours = template(&[&temp.name("r_%H.obs")], &[], &[NAV], "");
+    hours.span = span(Some(time(0.0, 0.0, 0.0)), Some(time(2.0, 0.0, 0.0)), 900.0);
+    let runs = plan(&hours).expect("plan");
+    let mut out = Vec::new();
+    let report = run_planned_to_writer(
+        &runs[0],
+        &BasePosition::Header,
+        &output(),
+        &mut out,
+        &mut |_, _| Ok(PostOptions::single(SppOptions::default())),
+        &mut |_| ControlFlow::Continue(()),
+    )
+    .expect("run");
+    assert_eq!(report.missing_files, [temp.name("r_b.obs")]);
+    assert_eq!(report.rover_epochs, 4);
+    // The lines are those of the run of a `.pos` file over the same plan.
+    let mut file = hours.clone();
+    file.output = temp.name("out.pos");
+    single(&file).expect("run");
+    assert_eq!(
+        String::from_utf8(out).expect("text"),
+        text_of(&temp, "out.pos")
+    );
 }

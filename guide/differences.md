@@ -670,13 +670,25 @@ Each row below is complete on its own, with the C place at the reference commit.
 - C place: `src/rinex.c`: function `readrnxfile`, lines 1690-1697.
 - C place: `src/postpos.c`: function `readobsnav`, lines 733-775.
 - C place: `src/rtkpos.c`: function `rtkpos`, lines 2402-2416.
+- C place: `src/postpos.c`: function `execses_r`, lines 1253-1275; function `execses_b`,
+  lines 1312-1328; function `postpos`, lines 1410, 1450-1453, 1482-1487.
 - C does: A post-processing run goes on without an input file that is not there or cannot
   be read, and without a third receiver, with no message. RTKLIB-EX takes the base as the
   rover when the rover has no epoch in the span. When the base has none, it writes a file
   with the header only, or with `out-outsingle` on the single point solutions of the rover.
+  With names and station lists it does the following, with no message: a `%r` or `%b`
+  keyword with an empty list gives no run; a list is not used when no input has its
+  keyword, so the output name keeps the keyword; a time keyword with no start stays as
+  written; with no session length, or one above 100 days, the span is split at 100 days;
+  names above 1,000 files are cut.
 - rtklib2 does: Ends the run with an error that names the file, before any output is made.
   The same holds for a file that is not a RINEX file of the kind of its list. A receiver
-  with no epoch in the span is an error too.
+  with no epoch in the span is an error too. With names and station lists: an empty list
+  for a keyword, several names that no input takes and a time keyword with no start are
+  errors (one name of a list fills the output name also when no input takes it); the span
+  is not split at 100 days; more than 100,000 names are an error. In a call with several
+  `.pos` files the error is the result of that file, and the others are done, as with
+  RTKLIB-EX.
 - Effect: A run over a wrong file name gives an error where C gives a solution from fewer
   files.
 
@@ -763,7 +775,7 @@ Each row below is complete on its own, with the C place at the reference commit.
 - C does: The path keyword function `reppath` returns a status: 1 keywords replaced, 0
   no valid keyword in the path, -1 no valid time.
 - rtklib2 does: Returns the text, and the error `Error::PathKeyword` for the case -1.
-- Effect: No caller of the port reads the status 0 or 1.
+- Effect: The post-processing runs compare the output names instead.
 
 ### KD-R37-1
 

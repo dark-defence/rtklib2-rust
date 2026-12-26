@@ -8,6 +8,7 @@ use std::fmt;
 
 /// A matched file name that is not UTF-8, as lossy path text.
 #[derive(Debug)]
+#[non_exhaustive]
 pub struct ExpandError(pub String);
 
 impl fmt::Display for ExpandError {
