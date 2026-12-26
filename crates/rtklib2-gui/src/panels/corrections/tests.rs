@@ -31,25 +31,44 @@ fn data_at(corrections: &mut Corrections, at: Instant) {
     corrections.take(CasterEvent::Data(Box::new(data)));
 }
 
-// Each state has its own shape, colour and words.
+/// The names that a screen reader gets for the pictures of the line of the state.
+fn mark_names(corrections: &Corrections, now: Instant) -> Vec<String> {
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+        state_line(ui, corrections, now);
+    });
+    output.textures_delta.clear();
+    let update = output.platform_output.accesskit_update.expect("an update");
+    update
+        .nodes
+        .iter()
+        .filter(|(_, node)| node.role() == egui::Role::Image)
+        .filter_map(|(_, node)| node.label().map(str::to_owned))
+        .collect()
+}
+
+// Each state has its own shape, colour and words; the words name the mark.
 #[test]
 fn each_state_has_its_mark_colour_and_words() {
     let now = Instant::now();
     let old = now + Duration::from_millis(3_001);
-    let mut states = vec![state_of(&Corrections::default(), now)];
+    let seen =
+        |corrections: &Corrections, at| (state_of(corrections, at), mark_names(corrections, at));
+    let mut states = vec![seen(&Corrections::default(), now)];
     let mut connecting = Corrections::default();
     connecting.open(fed().0);
-    states.push(state_of(&connecting, now));
+    states.push(seen(&connecting, now));
     let mut corrections = connected();
-    states.push(state_of(&corrections, now));
+    states.push(seen(&corrections, now));
     data_at(&mut corrections, now);
-    states.push(state_of(&corrections, now));
-    states.push(state_of(&corrections, old));
+    states.push(seen(&corrections, now));
+    states.push(seen(&corrections, old));
     corrections.take(CasterEvent::Ended {
         reason: "closed\u{202e}".to_owned(),
         at: now,
     });
-    states.push(state_of(&corrections, now));
+    states.push(seen(&corrections, now));
     let expected = [
         (Mark::Square, SolutionKind::Other, "Not connected"),
         (Mark::Diamond, SolutionKind::Float, "Connecting..."),
@@ -66,8 +85,10 @@ fn each_state_has_its_mark_colour_and_words() {
         ),
         (Mark::Cross, SolutionKind::Single, r"Ended: closed\u{202e}"),
     ];
-    for (state, (mark, kind, words)) in states.into_iter().zip(expected) {
+    assert_eq!(states.len(), expected.len());
+    for ((state, names), (mark, kind, words)) in states.into_iter().zip(expected) {
         assert_eq!(state, (mark, kind, words.to_owned()));
+        assert_eq!(names, [words]);
     }
 }
 

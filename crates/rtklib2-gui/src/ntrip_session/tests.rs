@@ -18,7 +18,9 @@ use super::*;
 use crate::common::{read_bytes, read_rtcm3_frames};
 use crate::live_spp::tests::{live, pvt};
 use crate::message::Latest;
-use crate::session::{Event, EventSink, Flow, Session};
+use crate::session::{
+    ByteLink, Command, Event, EventSink, Flow, PortCorrections, Session, SessionHandle,
+};
 use loopback::{accept_before, read_request, read_until, repeat_connect};
 
 /// The bounded peers of the loopback tests of `rtklib2-stream`.
@@ -871,4 +873,93 @@ fn a_refusal_ends_with_a_reason_without_the_password() {
         !reason.contains("pw") && !reason.contains("dXNl"),
         "{reason}"
     );
+}
+
+/// A port that gives nothing and takes everything.
+struct SilentPort;
+
+impl ByteLink for SilentPort {
+    fn read(&mut self, _: &mut [u8]) -> Result<usize, rtklib2_stream::Error> {
+        std::thread::sleep(Duration::from_millis(5));
+        Ok(0)
+    }
+
+    fn write_all(&mut self, _: &[u8]) -> Result<(), rtklib2_stream::Error> {
+        Ok(())
+    }
+}
+
+// A whole connection with a port that records: no event of the caster or of the port
+// and no file name holds the user, the password or their base64 form.
+#[test]
+fn no_event_and_no_file_name_holds_the_user_or_the_password() {
+    let folder = std::env::temp_dir().join(format!("rtklib2-secrets-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).expect("a folder");
+    let port = SessionHandle::over_thread(|commands, events| {
+        let sink = EventSink::new(events, Box::new(|| {}));
+        let timeout = Duration::from_millis(100);
+        Session::new(SilentPort, sink, commands, timeout, Vec::new()).run();
+    });
+    assert!(port.send(Command::StartRecording(folder.join("ubx_a.ubx"))));
+
+    let listener = TcpListener::bind("127.0.0.1:0").expect("a listener");
+    let address = listener.local_addr().expect("address").port();
+    let (close, closed) = mpsc::channel::<()>();
+    let message = messages_of("rtcm/station_in_b.rtcm3").swap_remove(0);
+    let caster = std::thread::spawn(move || {
+        let mut stream = accept_before(&listener);
+        read_request(&mut stream);
+        stream.write_all(b"ICY 200 OK\r\n").expect("answer");
+        stream.write_all(&message).expect("data");
+        let _ = closed.recv_timeout(WAIT);
+    });
+    let handle = connect(local_caster(address));
+    assert!(handle.send(CasterCommand::Port(Some(port.commands()))));
+
+    let mut texts = Vec::new();
+    let start = Instant::now();
+    let mut stopped = false;
+    let mut close = Some(close);
+    while !stopped {
+        assert!(start.elapsed() < WAIT, "{texts:?}");
+        std::thread::yield_now();
+        while let Ok(event) = port.try_recv() {
+            match &event {
+                Event::Corrections(PortCorrections::FileStarted(_)) => close = None,
+                Event::Corrections(PortCorrections::FileStopped { .. }) => stopped = true,
+                _ => (),
+            }
+            texts.push(format!("{event:?}"));
+        }
+        if close.is_none() {
+            // The caster has closed; after its end the recording stops.
+            if let Ok(CasterEvent::Ended { reason, .. }) = handle.try_recv() {
+                texts.push(reason);
+                assert!(port.send(Command::StopRecording));
+            }
+        }
+    }
+    caster.join().expect("the caster");
+    drop(port);
+
+    let mut names: Vec<String> = std::fs::read_dir(&folder)
+        .expect("the folder")
+        .map(|file| {
+            file.expect("a file")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    names.sort();
+    std::fs::remove_dir_all(&folder).expect("removed");
+    assert_eq!(names, ["rtcm_a.rtcm3", "ubx_a.ubx"]);
+    let folder = folder.display().to_string();
+    for text in texts.iter().chain(&names) {
+        // The folder of temporary files can have any name.
+        let text = text.replace(&folder, "");
+        for secret in ["user", "pw", "dXNlcjpwdw"] {
+            assert!(!text.contains(secret), "{secret}: {text}");
+        }
+    }
 }
