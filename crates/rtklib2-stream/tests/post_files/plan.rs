@@ -1641,20 +1641,29 @@ fn time_of(line: &str) -> Vec<&str> {
     line.split_whitespace().take(2).collect()
 }
 
-/// The lines of the sessions one after the other, without a line whose time the session
-/// before has a line for; and how many lines are left out.
-fn joined(sessions: &[String]) -> (String, usize) {
+/// The lines of the sessions one after the other, with one line for each time that two
+/// neighbors share: that of the session that ends, or that of the new one when the session
+/// that ends ran backward. Also how many lines are left out.
+fn joined(sessions: &[String], backward: &[bool]) -> (String, usize) {
+    let times: Vec<Vec<Vec<&str>>> = sessions
+        .iter()
+        .map(|session| session.lines().map(time_of).collect())
+        .collect();
     let (mut text, mut left) = (String::new(), 0);
-    let mut before: Vec<Vec<&str>> = Vec::new();
-    for session in sessions {
+    for (index, session) in sessions.iter().enumerate() {
         for line in session.split_inclusive('\n') {
-            if before.contains(&time_of(line)) {
+            let time = time_of(line);
+            let from_before = index > 0 && !backward[index - 1] && times[index - 1].contains(&time);
+            let from_next = backward[index]
+                && times
+                    .get(index + 1)
+                    .is_some_and(|next| next.contains(&time));
+            if from_before || from_next {
                 left += 1;
             } else {
                 text.push_str(line);
             }
         }
-        before = session.lines().map(time_of).collect();
     }
     (text, left)
 }
@@ -1667,6 +1676,7 @@ fn check_one_file(
     template: &dyn Fn(&Temp, &str) -> PlanTemplate,
     each: &str,
     files: &[&str],
+    backward: &[bool],
     left_out: usize,
     prepare: &dyn Fn(usize, &mut PosOptions) -> PostOptions,
 ) {
@@ -1674,7 +1684,7 @@ fn check_one_file(
     let apart = border_runs(&template(&temp, &temp.name(each)), prepare);
     let one = border_runs(&template(&temp, &temp.name("one.pos")), prepare);
     let bodies: Vec<String> = files.iter().map(|f| body(&text_of(&temp, f))).collect();
-    let (expected, left) = joined(&bodies);
+    let (expected, left) = joined(&bodies, backward);
     assert_eq!(left, left_out, "{name}");
     assert_eq!(body(&text_of(&temp, "one.pos")), expected, "{name}");
     let sum = |count: fn(&Done) -> usize| apart.iter().map(count).sum::<usize>();
@@ -1690,6 +1700,7 @@ fn check_one_file(
 /// [`check_one_file`] for the sessions of [`ten_minutes`].
 fn check_borders(
     name: &str,
+    backward: [bool; 3],
     left_out: usize,
     prepare: &dyn Fn(usize, &mut PosOptions) -> PostOptions,
 ) {
@@ -1698,6 +1709,7 @@ fn check_borders(
         &|_, output| ten_minutes(output),
         "s_%h%M.pos",
         &["s_0010.pos", "s_0020.pos", "s_0030.pos"],
+        &backward,
         left_out,
         prepare,
     );
@@ -1710,7 +1722,8 @@ fn each_kind_of_run_has_one_line_at_each_border() {
         ("plan-border-backward", Direction::Backward),
         ("plan-border-combined", Direction::Combined),
     ] {
-        check_borders(name, 2, &|_, _| {
+        let backward = [direction == Direction::Backward; 3];
+        check_borders(name, backward, 2, &|_, _| {
             let mut options = PostOptions::relative(RtkOptions::default());
             options.direction = direction;
             options
@@ -1721,7 +1734,7 @@ fn each_kind_of_run_has_one_line_at_each_border() {
 /// The line of a static run stands for its whole session, so none is left out.
 #[test]
 fn a_static_run_with_one_line_keeps_the_line_of_each_session() {
-    check_borders("plan-border-static", 0, &|_, _| {
+    check_borders("plan-border-static", [false; 3], 0, &|_, _| {
         let mut rtk = RtkOptions::default();
         rtk.mode = RtkMode::Static;
         let mut options = PostOptions::relative(rtk);
@@ -1734,7 +1747,7 @@ fn a_static_run_with_one_line_keeps_the_line_of_each_session() {
 /// deviation: the line of the new session stays. The border at 00:30:00 has one line.
 #[test]
 fn the_line_of_the_new_session_stays_when_the_one_before_has_none() {
-    check_borders("plan-border-no-solution", 1, &|run, _| {
+    check_borders("plan-border-no-solution", [false; 3], 1, &|run, _| {
         let mut spp = SppOptions::default();
         // The first of the three runs of a call solves nothing.
         if run % 3 == 1 {
@@ -1742,7 +1755,7 @@ fn the_line_of_the_new_session_stays_when_the_one_before_has_none() {
         }
         PostOptions::single(spp)
     });
-    check_borders("plan-border-limit", 1, &|run, pos| {
+    check_borders("plan-border-limit", [false; 3], 1, &|run, pos| {
         if run % 3 == 1 {
             pos.max_deviation = Some(1e-9);
         }
@@ -1803,6 +1816,7 @@ fn an_epoch_just_before_a_border_has_one_line() {
         &|_, output| mark_sessions(rover, output, 49.0, 10.0),
         "s_%S.pos",
         &["s_30.pos", "s_40.pos"],
+        &[false; 2],
         1,
         &|_, _| PostOptions::single(SppOptions::default()),
     );
@@ -1838,6 +1852,7 @@ fn two_epochs_that_sessions_share_have_one_line_each() {
         &|temp, output| mark_sessions(&twice_before_the_border(temp), output, 49.0, 10.0),
         "s_%S.pos",
         &["s_30.pos", "s_40.pos"],
+        &[false; 2],
         2,
         &|_, _| PostOptions::single(SppOptions::default()),
     );

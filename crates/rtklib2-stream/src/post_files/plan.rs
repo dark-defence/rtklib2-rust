@@ -19,6 +19,7 @@ use rtklib2_formats::keywords::{
 use super::{
     BasePosition, Observer, PosOptions, PostData, PostError, PostFiles, PostOutput, PostReport,
     PostSpan, STATUS_SUFFIX, Sink, Text, events_name, obs_options, prepare_run, read_receiver,
+    write_lines,
 };
 use crate::patterns::expand;
 
@@ -623,8 +624,13 @@ pub fn run_planned_to_writer(
         output,
         &mut |data, pos| prepare(run, data, pos),
     )?;
-    let text = Text { out, head: true };
-    let (mut report, ..) = prepared.solve(text, None, None, &[], observer)?;
+    let text = Text {
+        out: &mut *out,
+        head: true,
+    };
+    let solved = prepared.solve(text, None, None, observer)?;
+    write_lines(out, None, &prepared.pos, &solved.lines)?;
+    let mut report = solved.report;
     report.missing_files = found.missing;
     Ok(report)
 }
@@ -700,8 +706,10 @@ fn by_output(runs: &[PlannedRun], status: bool) -> Result<Vec<Vec<&PlannedRun>>,
 ///
 /// Sessions with one output name write one `.pos` file: the header of the first session,
 /// then the solutions of all in order, and in the same way one status file and one events
-/// file. An epoch that two sessions solve has one line in the `.pos` file: that of the
-/// session that ends, or that of the new one when the first has none. A mark that two
+/// file. An epoch that two sessions solve has one line in the `.pos` file (KD-PP20): that
+/// of the session that ends, and in a backward run that of the new one; when the preferred
+/// session has no line for it, the line of the other one stays. The lines of a backward
+/// session are written when the next session is solved, or at the end. A mark that two
 /// sessions of one events file share has one line there, with a position when one of them
 /// has it. The marks of a session with no data have lines without a position when its rover
 /// file can be read. Sessions with a file each are not compared. With a backward run the
