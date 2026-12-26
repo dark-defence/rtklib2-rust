@@ -567,7 +567,8 @@ fn each_epoch_gives_the_satellites_of_the_reference_file() {
     assert_eq!(sets(&steps_of(pieces, Some(gpst(TESTGLO_TIME)))), expected);
 }
 
-// Messages of station 4095 stand between the epochs of station 0: the decoder of the
+// Messages of station 4095 stand after each observation message of station 0, inside
+// the epochs (after GPS) and between them (after GLONASS): the decoder of the
 // observations does not see them, so the base is shown and no set is lost.
 #[test]
 fn station_messages_with_another_id_lose_no_epoch() {
@@ -576,7 +577,7 @@ fn station_messages_with_another_id_lose_no_epoch() {
     for message in messages_of("rtcm/testglo.rtcm3") {
         let number = read_rtcm3_frames(&message, message.len()).0[0].number();
         pieces.push(message);
-        if number == 1012 {
+        if number == 1004 || number == 1012 {
             pieces.extend(station.iter().cloned());
         }
     }
