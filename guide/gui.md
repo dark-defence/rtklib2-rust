@@ -573,6 +573,8 @@ There are three ways to give the point:
 - **Base station of a file...** takes the base station that the header of a solution file
   names. That is the place of the base station, not of the rover.
 
+**Use**, a pick and a base station make the point the reference of the card.
+
 **The program does not check the point and does not change reference frames. The point and
 the tracks must have the same frame and the same antenna point, or every distance is off by
 that much.** The point stands on the map as a ring with a cross and its name. The program
@@ -583,7 +585,7 @@ alone, and each row is of the large mark of its track. **Up** says **none** when
 no height, or the heights of the track are not above the ellipsoid. **Lines: this moment**
 draws a line from the point to each mark; there are no lines at every N seconds. The number
 in the row of the left panel is 95% of the horizontal distances of all positions of the
-track from the point. **Remove** takes the point away, and the reference of the card is
+track that have a time, from the point. **Remove** takes the point away, and the reference of the card is
 again the one of the start.
 
 ## Satellites
@@ -649,7 +651,8 @@ hold the bar: **Map** and **Plots**, and the views of a selected recording (see 
 
 In the views **Map** and **Plots** the key Space plays and pauses, and `,` and `.` step to
 the epoch before and after. The keys work while no field, button or menu has the keyboard,
-the window that makes RINEX files is closed and no Ctrl, Cmd or Alt is held.
+the window that makes RINEX files and the window **Known point** are closed and no Ctrl, Cmd
+or Alt is held.
 
 On the map, point at a mark of a track to read its name, time and solution type, and click
 it to pick its moment. A double click zooms or goes to a mark as without the bar, and
