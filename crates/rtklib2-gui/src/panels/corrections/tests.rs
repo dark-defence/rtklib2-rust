@@ -14,6 +14,7 @@ use crate::live_spp::tests::live;
 use crate::message::Latest;
 use crate::ntrip_session::CasterEvent;
 use crate::ntrip_session::tests::noon_pvt;
+use crate::panels::STALE_COLOR;
 use crate::panels::dashboard::lines_are_grey;
 use crate::session::{PortCorrections, PortCounts};
 
@@ -473,4 +474,34 @@ fn without_a_set_the_part_says_so() {
             if text.galley.text() == "No satellites from the base yet")
     });
     assert!(none);
+}
+
+// Grey means old data: the line of a file that is written or saved is not grey.
+#[test]
+fn the_line_of_a_file_is_not_grey() {
+    let path = std::path::PathBuf::from("rtcm_a.rtcm3");
+    let files = [
+        FileState::Recording {
+            path: path.clone(),
+            bytes: 1,
+        },
+        FileState::Saved { path, bytes: 1 },
+    ];
+    for file in files {
+        let mut corrections = connected();
+        corrections.file = file;
+        let size = egui::vec2(800.0, 2000.0);
+        let shapes = shapes_of(&mut corrections, size, Instant::now());
+        let lines: Vec<_> = flat(&shapes)
+            .into_iter()
+            .filter_map(|shape| match shape {
+                egui::Shape::Text(text) if text.galley.text().contains("rtcm_a") => {
+                    Some(text.galley.job.sections[0].format.color)
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(lines.len(), 1);
+        assert_ne!(lines[0], STALE_COLOR);
+    }
 }

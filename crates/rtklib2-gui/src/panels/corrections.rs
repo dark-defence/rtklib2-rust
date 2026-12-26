@@ -12,9 +12,7 @@ use rtklib2_formats::ntrip::SourceTableEntry;
 
 use super::dashboard::{LINE_COLOR, LineData, PlotSpec, time_plot};
 use super::plots::Y_AXIS_WIDTH;
-use super::{
-    STALE_COLOR, distance_text, kind_color, number_text, place_text, shown_text, value_label,
-};
+use super::{distance_text, kind_color, number_text, place_text, shown_text, value_label};
 use crate::corrections::{Corrections, FileState, State, Table, distance_m, station_position};
 use crate::history::HISTORY_WINDOW;
 use crate::layers::{Mark, paint_mark};
@@ -419,30 +417,26 @@ fn boxes(ui: &mut egui::Ui, corrections: &mut Corrections, seen: &Seen<'_>) {
     }
 }
 
-/// What the file of the corrections does.
+/// What the file of the corrections does. Grey means old data in this view, so the line
+/// of a file has the colour of the text.
 fn file_line(ui: &mut egui::Ui, file: &FileState) {
-    let (text, warning) = match file {
-        FileState::None => (FILE_HINT.to_owned(), false),
+    let text = match file {
+        FileState::None => egui::RichText::new(FILE_HINT).weak(),
         FileState::Recording { path, bytes } => {
             let path = path.display();
-            (
-                format!("Recording the corrections to {path}: {bytes} bytes"),
-                false,
-            )
+            egui::RichText::new(format!(
+                "Recording the corrections to {path}: {bytes} bytes"
+            ))
         }
         FileState::Saved { path, bytes } => {
             let path = path.display();
-            (format!("Corrections saved: {path}, {bytes} bytes"), false)
+            egui::RichText::new(format!("Corrections saved: {path}, {bytes} bytes"))
         }
-        FileState::Failed(text) => (text.clone(), true),
+        FileState::Failed(text) => {
+            egui::RichText::new(text.as_str()).color(ui.visuals().warn_fg_color)
+        }
     };
-    let text = egui::RichText::new(text);
-    let color = if warning {
-        ui.visuals().warn_fg_color
-    } else {
-        STALE_COLOR
-    };
-    ui.add(egui::Label::new(text.color(color)).wrap());
+    ui.add(egui::Label::new(text).wrap());
 }
 
 /// True when the values that came are grey: the newest data is old, or the connection
