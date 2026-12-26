@@ -2,6 +2,8 @@
 //! option values that are refused. Expected files: those of the C program,
 //! commands of `testdata/reference/commands.txt`, sections 39, 42 and 44.
 
+use std::collections::BTreeSet;
+
 use super::*;
 
 /// A run of the single point solution with velocity over the first minutes of the
@@ -196,30 +198,144 @@ fn a_hand_written_option_file_gives_the_file_of_c() {
     check("unusual", &join(&[&conf, &GPS]), "post_opt_unusual.pos");
 }
 
+/// The heading of the list of refused option values in `guide/library.md`.
+const GUIDE_HEADING: &str = "### Option values that are not supported";
+
+/// The count of entries of that list.
+const GUIDE_ENTRIES: usize = 8;
+
+/// The names in the list that no case below holds: values that other tests refuse, and the
+/// keys, values and methods that the list names to say what is taken.
+const GUIDE_OTHERS: &[&str] = &[
+    // The modes, the solution types and antenna types, `rtcm` and `nmea`.
+    "pos1-posmode",
+    "dgps",
+    "movingbase",
+    "fixed",
+    "single",
+    "pos1-soltype",
+    "backward",
+    "combined",
+    "combined-nophasereset",
+    "ant1-anttype",
+    "ant2-anttype",
+    "rtcm",
+    "out-solformat",
+    "nmea",
+    // What is taken.
+    "pos1-posopt2",
+    "llh",
+    "xyz",
+    "brdc",
+    "qzs-brdc",
+    // Methods of the library.
+    "rtk_options",
+    "post_options",
+    "rtk_options_with_antennas",
+    "pos_options",
+    "unsupported",
+];
+
+/// The entries of the list of the guide, each as one text.
+fn guide_entries() -> Vec<String> {
+    let guide = std::fs::read_to_string(workspace().join("guide/library.md")).expect("guide");
+    let mut lines = guide.lines().skip_while(|line| *line != GUIDE_HEADING);
+    assert!(lines.next().is_some(), "no heading {GUIDE_HEADING}");
+    let mut entries: Vec<String> = Vec::new();
+    for line in lines.skip_while(|line| !line.starts_with("- ")) {
+        if let Some(entry) = line.strip_prefix("- ") {
+            entries.push(entry.to_owned());
+        } else if let (Some(more), Some(entry)) = (line.strip_prefix("  "), entries.last_mut()) {
+            *entry = format!("{entry} {more}");
+        } else {
+            break;
+        }
+    }
+    entries
+}
+
 /// One value of each entry of the list in `guide/library.md` is refused by the command;
 /// the modes, `nmea` and `ant2-postype=rtcm` are in other tests. All values of the list
-/// are held by the unit tests of `rtklib2_formats::options`.
+/// are held by the unit tests of `rtklib2_formats::options`. The names that the list has
+/// are those of the cases and of [`GUIDE_OTHERS`], so a new one in the guide is seen.
 #[test]
 fn a_value_of_each_entry_of_the_guide_list_is_refused() {
-    let folder = TempDir::new("guide-list");
-    let conf = utf8(&folder.file("o.conf"));
-    for (mode, lines, refused_line) in [
-        ("kinematic", "pos1-sateph=precise", "pos1-sateph=precise"),
-        ("kinematic", "pos1-tidecorr=1", "pos1-tidecorr=1"),
-        ("kinematic", "misc-rnxopt1=-GL1X", "misc-rnxopt1=-GL1X"),
-        ("kinematic", "misc-rnxopt2=-GL1X", "misc-rnxopt2=-GL1X"),
-        ("kinematic", "file-dcbfile=a.dcb", "file-dcbfile=a.dcb"),
-        ("kinematic", "out-height=geodetic", "out-height=geodetic"),
-        ("kinematic", "pos2-niter=-1", "pos2-niter=-1"),
+    let cases: &[(&str, &str, &str, &[&str])] = &[
+        (
+            "kinematic",
+            "pos1-sateph=precise",
+            "pos1-sateph=precise",
+            &["pos1-sateph"],
+        ),
+        (
+            "kinematic",
+            "pos1-tidecorr=1",
+            "pos1-tidecorr=1",
+            &["pos1-tidecorr"],
+        ),
+        (
+            "kinematic",
+            "misc-rnxopt1=-GL1X",
+            "misc-rnxopt1=-GL1X",
+            &["misc-rnxopt1"],
+        ),
+        (
+            "kinematic",
+            "misc-rnxopt2=-GL1X",
+            "misc-rnxopt2=-GL1X",
+            &["misc-rnxopt2"],
+        ),
+        (
+            "kinematic",
+            "file-dcbfile=a.dcb",
+            "file-dcbfile=a.dcb",
+            &["file-dcbfile"],
+        ),
+        (
+            "kinematic",
+            "out-height=geodetic",
+            "out-height=geodetic",
+            &["out-height", "geodetic"],
+        ),
+        ("kinematic", "pos2-niter=-1", "pos2-niter=-1", &[]),
         (
             "kinematic",
             "ant2-postype=llh\nant2-pos1=200",
             "ant2-pos1=200",
+            &["ant2-postype"],
         ),
-        ("single", "pos1-ionoopt=sbas", "pos1-ionoopt=sbas"),
-        ("single", "pos1-tropopt=off", "pos1-tropopt=off"),
-        ("single", "pos1-tropopt=sbas", "pos1-tropopt=sbas"),
-    ] {
+        (
+            "single",
+            "pos1-ionoopt=sbas",
+            "pos1-ionoopt=sbas",
+            &["sbas"],
+        ),
+        ("single", "pos1-tropopt=off", "pos1-tropopt=off", &["off"]),
+        (
+            "single",
+            "pos1-tropopt=sbas",
+            "pos1-tropopt=sbas",
+            &["sbas"],
+        ),
+    ];
+
+    let entries = guide_entries();
+    assert_eq!(entries.len(), GUIDE_ENTRIES, "{entries:?}");
+    let named: BTreeSet<&str> = entries
+        .iter()
+        .flat_map(|entry| entry.split('`').skip(1).step_by(2))
+        .collect();
+    let held: BTreeSet<&str> = cases
+        .iter()
+        .flat_map(|case| case.3)
+        .chain(GUIDE_OTHERS)
+        .copied()
+        .collect();
+    assert_eq!(named, held);
+
+    let folder = TempDir::new("guide-list");
+    let conf = utf8(&folder.file("o.conf"));
+    for &(mode, lines, refused_line, _) in cases {
         std::fs::write(&conf, format!("pos1-posmode={mode}\n{lines}\n")).unwrap();
         let args = join(&[&["-k", &conf], &GPS]);
         let stderr = refused("guide-value", &args);
