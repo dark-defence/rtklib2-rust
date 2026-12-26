@@ -986,13 +986,62 @@ fn compare_picture(state: &RenderState) -> Shot {
     settled(state, &mut app)
 }
 
+/// The epochs of the drive of the two files of the plots, one a second, and those of
+/// the float part of the first file.
+const DRIVE_EPOCHS: u32 = 300;
+const FLOAT_EPOCHS: std::ops::Range<u32> = 70..100;
+
+/// The noise in m of a fixed, a float and a single solution, horizontally; the height
+/// has this times [`UP_NOISE`].
+const FIXED_NOISE_M: f64 = 0.008;
+const FLOAT_NOISE_M: f64 = 0.15;
+const SINGLE_NOISE_M: f64 = 1.8;
+const UP_NOISE: f64 = 2.0;
+
+/// A repeatable noise between -1 and 1 with no tie between two epochs `k`.
+fn noise(k: u32, seed: f64) -> f64 {
+    let value = (f64::from(k) * 12.9898 + seed * 78.233).sin() * 43_758.545_3;
+    2.0 * value.rem_euclid(1.0) - 1.0
+}
+
+/// Writes `rtk.pos` and `single.pos` into `folder`: the same drive to the north with a
+/// bend, the first fixed with a short float part, the second single.
+fn write_drive(folder: &Path) -> [PathBuf; 2] {
+    [("rtk.pos", 0.0), ("single.pos", 10.0)].map(|(name, seed)| {
+        let mut text = String::from(
+            "%  GPST  latitude(deg) longitude(deg)  height(m)   Q  ns  sdn(m)  sde(m)  sdu(m)  \
+             sdne(m)  sdeu(m)  sdun(m)\n",
+        );
+        for k in 0..=DRIVE_EPOCHS {
+            let (q, size) = match name {
+                "single.pos" => (5, SINGLE_NOISE_M),
+                _ if FLOAT_EPOCHS.contains(&k) => (2, FLOAT_NOISE_M),
+                _ => (1, FIXED_NOISE_M),
+            };
+            let second = f64::from(k);
+            let way = second / f64::from(DRIVE_EPOCHS) * std::f64::consts::PI;
+            let north = 1.5 * second - 225.0 + size * noise(k, seed + 1.0);
+            let east = 60.0 * way.sin() + size * noise(k, seed + 2.0);
+            let up = HEIGHT_M + size * UP_NOISE * noise(k, seed + 3.0);
+            let (lat, lon) = place(north, east);
+            text += &format!(
+                "{WEEK} {:.3} {lat:.9} {lon:.9} {up:.4} {q} 9 {size} {size} {size} 0 0 0\n",
+                388_800.0 + second,
+            );
+        }
+        let path = folder.join(name);
+        std::fs::write(&path, text).expect("write the file");
+        path
+    })
+}
+
 /// The view Plots with two solution files of one drive.
 fn plots_picture(state: &RenderState) -> Shot {
     let mut app = offline_window();
-    open_drive(&mut app);
-    // The third file is of another day, far from the others on the time axis.
-    let last = app.files.rows().last().expect("a row").number();
-    app.files.stop(last);
+    let folder = own_folder("plots");
+    std::fs::create_dir_all(&folder).expect("make the folder");
+    open_and_read(&mut app, write_drive(&folder).to_vec());
+    std::fs::remove_dir_all(&folder).expect("remove the folder");
     app.view = View::Plots;
     app.cursor
         .keep(Time::from_gps_week(WEEK, 388_950.0).expect("a time"));
@@ -2022,7 +2071,10 @@ fn own_folder(name: &str) -> PathBuf {
 fn open_compared(app: &mut App) {
     let folder = own_folder("compare");
     std::fs::create_dir_all(&folder).expect("make the folder");
-    let files = [("fast.pos", 10, 0.0, 1, 0.01), ("slow.pos", 1, 6.0, 5, 2.5)];
+    let files = [
+        ("rtk.pos", 10, 0.0, 1, 0.01),
+        ("single.pos", 1, 6.0, 5, 2.5),
+    ];
     let paths = files.map(|(name, per_s, east, q, deviation)| {
         let mut text = String::from(
             "%  GPST  latitude(deg) longitude(deg)  height(m)   Q  ns  sdn(m)  sde(m)  sdu(m)  \
@@ -2116,8 +2168,8 @@ fn open_drive(app: &mut App) {
     let folder = own_folder("drive");
     std::fs::create_dir_all(&folder).expect("make the folder");
     let files = [
-        ("rover.pos", 0.0, 0.0, 1, 0.01),
-        ("second.pos", 14.0, 0.0, 5, 2.5),
+        ("survey_rtk.pos", 0.0, 0.0, 1, 0.01),
+        ("second_receiver.pos", 14.0, 0.0, 5, 2.5),
         ("another_day.pos", -20.0, 90_000.0, 5, 2.5),
     ];
     let paths = files.map(|(name, beside, later, q, deviation)| {
