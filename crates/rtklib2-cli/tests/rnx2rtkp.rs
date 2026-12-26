@@ -106,9 +106,9 @@ fn lines_of(text: &str, header: bool) -> Vec<&str> {
         .collect()
 }
 
-/// The words of a solution line; `;` is the separator of one run.
+/// The words of a solution line; `;`, `,` and a tab are the separators of runs.
 fn words(line: &str) -> Vec<&str> {
-    line.split([' ', ';', '\r', '\n'])
+    line.split([' ', ';', ',', '\t', '\r', '\n'])
         .filter(|word| !word.is_empty())
         .collect()
 }
