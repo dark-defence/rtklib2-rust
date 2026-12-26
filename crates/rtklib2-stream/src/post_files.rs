@@ -83,6 +83,13 @@
 //!   A receiver with no epoch in the span is an error too. RTKLIB-EX takes the base as the
 //!   rover when the rover has none. When the base has none, it writes a file with the
 //!   header only, or with `out-outsingle` on the single point solutions of the rover.
+//!   In a [`plan`], also unlike RTKLIB-EX: a keyword of an empty station list, a list of
+//!   several names that no input takes and a time keyword with no start are errors
+//!   (RTKLIB-EX does no run, keeps the keyword or takes the name as written, with no
+//!   message); without sessions a station with no file ends the call (RTKLIB-EX goes on
+//!   with the next one); with no session length, or one above 100 days, the span is not
+//!   split (RTKLIB-EX splits at 100 days); more than 100,000 names are an error
+//!   (RTKLIB-EX cuts at 1,000 files).
 //! - KD-PP9: an output that names an input is refused (on Windows not through a hard
 //!   link). RTKLIB-EX empties the input and writes the solution over it.
 //! - KD-PP14: RTKLIB-EX names the events file by cutting the output name at the last dot of
@@ -91,15 +98,19 @@
 //! - KD-PP16: RTKLIB-EX makes the events file at every run, also with no mark and for
 //!   standard output. Here there is one only with a mark, and none beside a device or a
 //!   named pipe.
-//! - KD-PP12: two stations that would write one file, for example two rovers and an output
-//!   name with no `%r`, are an error before any file is read. RTKLIB-EX writes the second
-//!   result over the first, with no message.
+//! - KD-PP12: two outputs of a call that would write one file, for example two rovers and
+//!   an output name with no `%r` or two base stations and no `%b`, are an error before any
+//!   file is read. RTKLIB-EX writes the second result over the first, with no message.
 //! - KD-PP13: sessions that write one `.pos` file write one events file with the marks of
 //!   all of them, each mark once. RTKLIB-EX starts the events file new in each session, so
 //!   the marks of earlier ones are lost, and a second rover without marks of its own gets
 //!   a line of the first. Sessions whose output name has time keywords and still is one
 //!   name (a name of the year only) are all in one file here; RTKLIB-EX keeps the last
-//!   one.
+//!   one. When the first session has no data, RTKLIB-EX writes the later ones with no
+//!   header, also behind the text of an earlier call; here the header is that of the first
+//!   session that ran. With several stations, a file for each and a status file,
+//!   RTKLIB-EX writes the status lines of all later sessions into the status file of the
+//!   last station; here each station has its own.
 
 use std::cell::Cell;
 use std::error::Error as StdError;
@@ -334,10 +345,15 @@ pub enum PostError {
         /// The keyword of the list.
         keyword: &'static str,
     },
-    /// Two stations of a call would write one file (known difference KD-PP12).
+    /// Two outputs of a call would write one file (known difference KD-PP12).
     SameOutput {
         /// Name of the file.
         name: String,
+        /// The `.pos` name of the earlier output.
+        first: String,
+        /// The `.pos` name of the later output; equal to `first` for two stations with
+        /// one output name.
+        second: String,
     },
     /// `prepare` does not want this run. The text is that of the caller.
     Refused(String),
@@ -405,12 +421,41 @@ impl fmt::Display for PostError {
             PostError::KeywordNotUsed { keyword } => {
                 write!(f, "several names and no input with {keyword}")
             }
-            PostError::SameOutput { name } => {
-                write!(f, "output {name}: more than one station would write it")
+            PostError::SameOutput {
+                name,
+                first,
+                second,
+            } if first == second => {
+                write!(
+                    f,
+                    "output {name}: two stations would write it: put %r or %b into the output name"
+                )
             }
+            PostError::SameOutput {
+                name,
+                first,
+                second,
+            } => write!(
+                f,
+                "outputs {first} and {second} would both write {name}: put the keyword \
+                 (for example %r) before the extension"
+            ),
             PostError::Refused(text) => f.write_str(text),
             PostError::Engine(error) => write!(f, "{error}"),
-            PostError::Output { name, error } => write!(f, "output {name}: {error}"),
+            PostError::Output { name, error } => {
+                if !matches!(error.failure, OutputFailure::InputAlias { .. }) {
+                    return write!(f, "output {name}: {error}");
+                }
+                write!(
+                    f,
+                    "output {name}: the file is an input, or an output of an earlier run of \
+                     this call"
+                )?;
+                for path in &error.cleanup {
+                    write!(f, "; cleanup failed: {}", path.display())?;
+                }
+                Ok(())
+            }
             PostError::Write { name, error } => {
                 let name = name.as_deref().unwrap_or("the writer");
                 write!(f, "cannot write to {name}: {error}")
@@ -463,20 +508,36 @@ impl PostFiles {
     pub fn from_arguments(arguments: &[String]) -> Result<PostFiles, PostError> {
         let mut files = PostFiles::default();
         for name in arguments {
-            let letter = read_file_type(open(name)?).map_err(|error| PostError::Read {
-                name: name.clone(),
-                error: error.into(),
-            })?;
-            match letter {
-                Some('O') if files.rover.is_empty() => files.rover.push(name.clone()),
-                Some('O') if files.base.is_empty() => files.base.push(name.clone()),
-                Some('O') => return Err(PostError::ThirdReceiver { name: name.clone() }),
-                Some('N' | 'G' | 'H' | 'J' | 'L') => files.navigation.push(name.clone()),
-                _ => return Err(PostError::FileKind { name: name.clone() }),
-            }
+            files.list_by_type(name, name)?;
         }
         files.argument_order = arguments.to_vec();
         Ok(files)
+    }
+
+    /// Puts `entry` into the list that the file type letter of the first line of `file`
+    /// asks for.
+    fn list_by_type(&mut self, entry: &str, file: &str) -> Result<(), PostError> {
+        let letter = read_file_type(open(file)?).map_err(|error| PostError::Read {
+            name: file.to_owned(),
+            error: error.into(),
+        })?;
+        let list = match letter {
+            Some('O') if self.rover.is_empty() => &mut self.rover,
+            Some('O') if self.base.is_empty() => &mut self.base,
+            Some('O') => {
+                return Err(PostError::ThirdReceiver {
+                    name: file.to_owned(),
+                });
+            }
+            Some('N' | 'G' | 'H' | 'J' | 'L') => &mut self.navigation,
+            _ => {
+                return Err(PostError::FileKind {
+                    name: file.to_owned(),
+                });
+            }
+        };
+        list.push(entry.to_owned());
+        Ok(())
     }
 
     /// The input names of the header: the order of the arguments while the lists still

@@ -3,7 +3,7 @@
 
 //! Plan of a call with names that hold `*` and keywords, station lists and sessions.
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::io;
 use std::path::Path;
 
@@ -11,11 +11,10 @@ use rtklib2_core::time::Time;
 use rtklib2_formats::keywords::{
     KeywordValues, has_time_keyword, replace_keywords, replace_keywords_span,
 };
-use rtklib2_formats::rinex::read_file_type;
 
 use super::{
     BasePosition, Observer, PostError, PostFiles, PostOutput, PostReport, PostSpan, Prepare,
-    STATUS_SUFFIX, Sink, events_name, open, prepare_run,
+    STATUS_SUFFIX, Sink, events_name, prepare_run,
 };
 use crate::patterns::expand;
 
@@ -81,6 +80,7 @@ pub struct PlanTemplate {
     /// `None`: the whole span is one run.
     pub session: Option<f64>,
     /// The name of the `.pos` file. It may hold the time keywords, `%r` and `%b`.
+    /// [`plan`] takes an empty name, for a run into a writer; [`run_all`] does not.
     pub output: String,
 }
 
@@ -99,7 +99,9 @@ pub struct PlannedRun {
 
 impl PlannedRun {
     /// The inputs: names with keywords replaced, patterns as given. A name may be of a
-    /// file that is not there.
+    /// file that is not there. [`run_to_writer`](super::run_to_writer) and
+    /// [`run_to_files`](super::run_to_files) take each name by itself, so for them such a
+    /// name is an error; [`run_all`] leaves it out when its argument has another file.
     pub fn files(&self) -> &PostFiles {
         &self.files
     }
@@ -121,6 +123,8 @@ impl PlannedRun {
 pub struct SkippedRun {
     /// The span of the session.
     pub span: PostSpan,
+    /// The name of the `.pos` file that the session was for.
+    pub output: String,
     /// Why, as the text of the [`PostError`].
     pub reason: String,
 }
@@ -365,32 +369,26 @@ impl PlanTemplate {
             ..PostFiles::default()
         };
         for (at, argument) in arguments.iter().enumerate() {
-            let first = runs
-                .iter()
-                .find_map(|run| {
-                    let before: usize = run.groups[2].iter().take(at).sum();
-                    let names = run.files.navigation.iter().skip(before);
-                    names.take(run.groups[2][at]).find_map(|name| {
-                        let found = one_argument(name).ok()?;
-                        found.into_iter().next()
-                    })
-                })
-                .ok_or_else(|| no_file(argument))?;
-            let letter = read_file_type(open(&first)?).map_err(|error| PostError::Read {
-                name: first.clone(),
-                error: error.into(),
-            })?;
-            match letter {
-                Some('O') if files.rover.is_empty() => files.rover.push(argument.clone()),
-                Some('O') if files.base.is_empty() => files.base.push(argument.clone()),
-                Some('O') => return Err(PostError::ThirdReceiver { name: first }),
-                Some('N' | 'G' | 'H' | 'J' | 'L') => files.navigation.push(argument.clone()),
-                _ => return Err(PostError::FileKind { name: first }),
-            }
+            let first = first_file(&runs, at)?.ok_or_else(|| no_file(argument))?;
+            files.list_by_type(argument, &first)?;
         }
         self.files = files;
         Ok(())
     }
+}
+
+/// The first file that the argument at place `at` of the navigation list names in any run.
+fn first_file(runs: &[PlannedRun], at: usize) -> Result<Option<String>, PostError> {
+    for run in runs {
+        let before: usize = run.groups[2].iter().take(at).sum();
+        let names = run.files.navigation.iter().skip(before);
+        for name in names.take(run.groups[2][at]) {
+            if let Some(file) = one_argument(name)?.into_iter().next() {
+                return Ok(Some(file));
+            }
+        }
+    }
+    Ok(None)
 }
 
 /// The error of a name that gives no file.
@@ -493,10 +491,11 @@ fn outputs_of(name: &str, status: bool) -> Vec<String> {
 ///
 /// # Errors
 ///
-/// [`PostError::SameOutput`] when runs of two station pairs would write one file.
+/// [`PostError::SameOutput`] when runs of two station pairs, or two runs of one span,
+/// would write one file.
 fn by_output(runs: &[PlannedRun], status: bool) -> Result<Vec<Vec<&PlannedRun>>, PostError> {
     let mut groups: Vec<Vec<&PlannedRun>> = Vec::new();
-    let mut places = std::collections::HashMap::new();
+    let mut places = HashMap::new();
     for run in runs {
         if run.output.is_empty() {
             return Err(PostError::NoOutputName);
@@ -505,25 +504,41 @@ fn by_output(runs: &[PlannedRun], status: bool) -> Result<Vec<Vec<&PlannedRun>>,
             .entry((run.stations, run.output.as_str()))
             .or_insert(groups.len());
         match groups.get_mut(at) {
+            // Runs of one plan with one output are sessions, so their spans differ.
+            Some(group) if group.iter().any(|other| other.span == run.span) => {
+                return Err(PostError::SameOutput {
+                    name: run.output.clone(),
+                    first: run.output.clone(),
+                    second: run.output.clone(),
+                });
+            }
             Some(group) => group.push(run),
             None => groups.push(vec![run]),
         }
     }
-    let mut taken = HashSet::new();
-    for first in groups.iter().filter_map(|group| group.first()) {
-        let names = outputs_of(&first.output, status);
-        if let Some(name) = names.iter().find(|name| taken.contains(*name)) {
-            return Err(PostError::SameOutput { name: name.clone() });
+    let mut taken: HashMap<String, &str> = HashMap::new();
+    for run in groups.iter().filter_map(|group| group.first()) {
+        for name in outputs_of(&run.output, status) {
+            if let Some(&first) = taken.get(&name) {
+                return Err(PostError::SameOutput {
+                    name,
+                    first: first.to_owned(),
+                    second: run.output.clone(),
+                });
+            }
+            taken.insert(name, &run.output);
         }
-        taken.extend(names);
     }
     Ok(groups)
 }
 
-/// Does the runs of a [`plan`] and gives one report for each `.pos` file.
+/// Does the runs of a [`plan`] and gives one report for each `.pos` file. `runs` are the
+/// runs of one plan, in its order; runs of another plan need another call.
 ///
 /// Each run is as [`run_to_files`](super::run_to_files): `prepare` is called for each, with
-/// a new copy of the form of [`PostOutput::pos`], and each starts a new filter.
+/// a new copy of the form of [`PostOutput::pos`], and each starts a new filter. The header
+/// of a file is that of its first session, so `prepare` must not change the form between
+/// sessions: the columns would differ.
 ///
 /// Sessions with one output name write one `.pos` file: the header of the first session,
 /// then the solutions of all in order, and in the same way one status file and one events
@@ -531,8 +546,10 @@ fn by_output(runs: &[PlannedRun], status: bool) -> Result<Vec<Vec<&PlannedRun>>,
 /// out there.
 ///
 /// Before any output is made, all inputs of all runs are listed, so no output can be one
-/// of them, and the output names of different stations are compared. After a run that the
-/// observer stopped no further run is started.
+/// of them, and the output names of different stations are compared. Two names that are one
+/// file under two texts (`out` and `./out`, or another letter case where the system
+/// ignores it) are refused only at the second run; the result of the first is written by
+/// then. After a run that the observer stopped no further run is started.
 ///
 /// In a call of several sessions, a session with no data (no epoch, no navigation record or
 /// no file) is left out and named in [`PostReport::skipped`]; a `.pos` file with no session
@@ -542,7 +559,8 @@ fn by_output(runs: &[PlannedRun], status: bool) -> Result<Vec<Vec<&PlannedRun>>,
 /// # Errors
 ///
 /// [`PostError::SameOutput`] and the errors of [`run_to_files`](super::run_to_files). The
-/// first run that fails ends the call: files of runs before it stay.
+/// first run that fails ends the call: files of runs before it stay, their reports are not
+/// given, and the files of the run that failed can be incomplete.
 ///
 /// ```no_run
 /// use std::ops::ControlFlow;
@@ -578,13 +596,19 @@ pub fn run_all(
     }
     let groups = by_output(runs, output.status.is_some())?;
     let several = runs.windows(2).any(|pair| pair[0].span != pair[1].span);
-    let listed: Vec<Vec<Result<Sources, PostError>>> = groups
-        .iter()
-        .map(|group| {
-            let list = |run: &&PlannedRun| sources(&run.files, &run.groups);
-            group.iter().map(list).collect()
-        })
-        .collect();
+    // A file that is missing for a later run ends the call before the first output, unless
+    // its session is only left out.
+    let mut listed = Vec::with_capacity(groups.len());
+    for group in &groups {
+        let mut found = Vec::with_capacity(group.len());
+        for run in group {
+            match sources(&run.files, &run.groups) {
+                Err(error) if !(several && has_no_data(&error)) => return Err(error),
+                one => found.push(one),
+            }
+        }
+        listed.push(found);
+    }
     // Every input of the call, also of runs that will fail, and then every output: no run
     // writes over them.
     let mut kept: Vec<String> = Vec::new();
@@ -592,7 +616,7 @@ pub fn run_all(
         let files = &run.files;
         let lists = [&files.rover, &files.base, &files.navigation];
         for name in lists.into_iter().flatten() {
-            kept.extend(one_argument(name).unwrap_or_default());
+            kept.extend(one_argument(name)?);
         }
         kept.extend(files.protected.iter().cloned());
     }
@@ -618,6 +642,7 @@ pub fn run_all(
                 Err(error) if several && has_no_data(&error) => {
                     sink.report.skipped.push(SkippedRun {
                         span: run.span,
+                        output: run.output.clone(),
                         reason: error.to_string(),
                     });
                     first_skip.get_or_insert(error);
