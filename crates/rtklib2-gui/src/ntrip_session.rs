@@ -15,7 +15,9 @@ use std::time::{Duration, Instant};
 
 use rtklib2_core::spp::SolutionStatus;
 use rtklib2_formats::nmea::{GgaFix, gga, gga_quality};
-use rtklib2_formats::rtcm3::{ReaderStats, Rtcm3Frame, Rtcm3Reader};
+use rtklib2_formats::rtcm3::{
+    ReaderStats, Rtcm3Decoder, Rtcm3Frame, Rtcm3Output, Rtcm3Reader, StationInfo,
+};
 use rtklib2_stream::Error;
 use rtklib2_stream::ntrip::NtripClient;
 
@@ -29,6 +31,11 @@ pub(crate) const GGA_PERIOD: Duration = Duration::from_secs(10);
 
 /// Size of the buffer of one read of the caster.
 const READ_BUFFER_SIZE: usize = 4096;
+
+/// The numbers of the RTCM 3 messages that describe the base station: its place
+/// (1005, 1006), its antenna (1007, 1008), its receiver (1033) and its GLONASS biases
+/// (1230).
+const STATION_MESSAGES: [u16; 6] = [1005, 1006, 1007, 1008, 1033, 1230];
 
 /// What the program tells the thread of a caster. It can hold the position of the
 /// antenna, so it has no `Debug` text.
@@ -50,8 +57,8 @@ pub(crate) enum CasterCommand {
 pub(crate) enum CasterEvent {
     /// The caster took the request.
     Connected(Instant),
-    /// What came from the caster.
-    Data(CasterData),
+    /// What came from the caster. Boxed: it is much larger than the other arms.
+    Data(Box<CasterData>),
     /// A GGA sentence went to the caster.
     GgaSent(Instant),
     /// The connection is gone. This is the last event.
@@ -87,6 +94,8 @@ pub(crate) struct CasterData {
     pub(crate) bytes: u64,
     /// Counters of all messages of the connection so far.
     pub(crate) reader: ReaderStats,
+    /// The base station as its newest message left it; `None` without a new message.
+    pub(crate) station: Option<StationInfo>,
 }
 
 impl CasterData {
@@ -97,6 +106,7 @@ impl CasterData {
         self.messages.extend(newer.messages);
         self.bytes = newer.bytes;
         self.reader = newer.reader;
+        self.station = newer.station.or(self.station.take());
         let Some(&(newest, _)) = self.reads.back() else {
             return;
         };
@@ -119,6 +129,33 @@ impl CasterData {
     }
 }
 
+/// A decoder that starts again for a new station id.
+///
+/// [`Rtcm3Decoder`] refuses the first message of another station than the one before.
+/// Then a new decoder tries the message once, and takes the place of the old one when it
+/// takes the message: no message of the new station is lost, and no text of the old one
+/// stays.
+#[derive(Default)]
+struct Restarting {
+    decoder: Rtcm3Decoder,
+}
+
+impl Restarting {
+    /// The result of the message; `None` when no decoder takes it.
+    fn decode(&mut self, frame: &Rtcm3Frame) -> Option<Rtcm3Output> {
+        if let Ok(output) = self.decoder.decode_frame(frame) {
+            return Some(output);
+        }
+        let mut fresh = Rtcm3Decoder::new();
+        if let Some(time) = self.decoder.time() {
+            fresh.set_time(time);
+        }
+        let output = fresh.decode_frame(frame).ok()?;
+        self.decoder = fresh;
+        Some(output)
+    }
+}
+
 /// Sends the events to the window and never waits, except for the last one.
 struct CasterSink {
     sender: SyncSender<CasterEvent>,
@@ -138,7 +175,7 @@ impl CasterSink {
                     _ => None,
                 });
                 match waiting {
-                    Some(data) => data.join(newer),
+                    Some(data) => data.join(*newer),
                     None => self.waiting.push_back(CasterEvent::Data(newer)),
                 }
             }
@@ -212,6 +249,9 @@ pub(crate) struct CasterSession<L: ByteLink> {
     gga: GgaTimer,
     reader: Rtcm3Reader,
     bytes: u64,
+    /// Takes the messages of the station only: the observations of a station with
+    /// another id would reset its station again and again.
+    station: Restarting,
 }
 
 impl<L: ByteLink> CasterSession<L> {
@@ -236,6 +276,7 @@ impl<L: ByteLink> CasterSession<L> {
             gga: GgaTimer::default(),
             reader: Rtcm3Reader::new(),
             bytes: 0,
+            station: Restarting::default(),
         }
     }
 
@@ -340,9 +381,16 @@ impl<L: ByteLink> CasterSession<L> {
         data.reads.push_back((now, bytes.len()));
         data.messages
             .extend(frames.iter().map(|frame| (now, frame.number())));
+        for frame in &frames {
+            if STATION_MESSAGES.contains(&frame.number())
+                && let Some(Rtcm3Output::Station(station)) = self.station.decode(frame)
+            {
+                data.station = Some(station);
+            }
+        }
         // The port thread first: a slow window delays no corrections.
         self.hand_over(bytes.to_vec(), frames);
-        self.sink.send(CasterEvent::Data(data));
+        self.sink.send(CasterEvent::Data(Box::new(data)));
     }
 }
 
