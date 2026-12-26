@@ -948,8 +948,9 @@ fn runs_with_antennas_give_the_files_of_c() {
 }
 
 /// A type with no entry in the antenna file is named for each receiver (known
-/// difference KD-RX7), with a control character of the name escaped. The run
-/// goes on with the delta. A file that cannot be read ends it.
+/// difference KD-RX7 of `../src/rnx2rtkp/mod.rs`), with a control character of
+/// the name escaped. The run goes on with the delta. A file that cannot be read
+/// ends it.
 #[test]
 fn an_antenna_that_is_not_in_the_file_is_named() {
     let folder = TempDir::new("no-antenna");
@@ -1187,8 +1188,8 @@ fn a_status_file_is_that_of_c() {
     assert_eq!(status.lines().count(), 507);
 }
 
-/// Known difference KD-RX8: a status level above 0 with no output file is an
-/// error before any input is read, and no file is made.
+/// Known difference KD-RX8 of `../src/rnx2rtkp/mod.rs`: a status level above 0
+/// with no output file is an error before any input is read, and no file is made.
 #[test]
 fn a_status_file_without_an_output_file_is_an_error() {
     let folder = TempDir::new("stat-no-output");
