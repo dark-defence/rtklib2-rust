@@ -488,11 +488,44 @@ fn values_that_the_library_cannot_do_are_listed_and_change_nothing() {
         assert_eq!(refused(name, &join(&[options, fixed])), lines, "{name}");
     }
     let f9p = join(&[&["-k", "testdata/options/f9p_ppk.conf"], &GPS]);
-    let expected = ["out-outopt=on", "out-outstat=residual"];
-    let expected: String = expected
-        .map(|key| format!("option not supported: {key}\n"))
-        .concat();
-    assert_eq!(refused("f9p", &f9p), expected);
+    assert_eq!(
+        refused("f9p", &f9p),
+        "option not supported: out-outstat=residual\n"
+    );
+}
+
+/// The runs whose option file asks for the lines of the processing options: the whole
+/// header is that of C. The run `post_ant_name` takes the names and deltas of its
+/// antenna file.
+#[test]
+fn runs_with_option_lines_give_the_files_of_c() {
+    let runs: [(&str, &[&str], &[&str]); 5] = [
+        ("form_rtk", &["-ti", "1800"], &MULTI),
+        ("form_single", &["-ti", "1800"], &MULTI),
+        ("form_ztd", &["-ti", "1800"], &MULTI),
+        ("form_only_opts", &["-ti", "1800"], &GPS),
+        ("ant_name", &[], &MULTI),
+    ];
+    for (name, extra, files) in runs {
+        let conf = format!("testdata/reference/post_{name}.conf");
+        let args = join(&[&["-k", &conf], extra, files]);
+        check(name, &args, &format!("post_{name}.pos"));
+    }
+}
+
+/// The ionosphere-free combination weighs the phases in another way than RTKLIB-EX, so
+/// only the header of its run is compared.
+#[test]
+fn a_run_with_the_ionosphere_free_combination_has_the_header_of_c() {
+    let folder = TempDir::new("lc-header");
+    let output = utf8(&folder.file("out.pos"));
+    let conf = ["-k", "testdata/reference/post_form_lc.conf", "-ti", "1800"];
+    let args = join(&[&["-o", &output], &conf, &GPS]);
+    let (code, _, stderr) = run_in(&workspace(), &args);
+    assert_eq!(code, Some(0), "{stderr}");
+    let c = read_stable_or_original_text("post_form_lc.pos");
+    let port = as_c_program(&text(&folder.file("out.pos")), &c);
+    assert_eq!(lines_of(&port, true), lines_of(&c, true));
 }
 
 #[test]

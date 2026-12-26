@@ -63,7 +63,7 @@ use args::{Command, Config, HELP_TEXT};
 use rtklib2_core::post::{Direction, PostMethod, PostStep};
 use rtklib2_formats::keywords::has_time_keyword;
 use rtklib2_formats::options::{OptionSet, OptionValue, read_options_file};
-use rtklib2_formats::pos::PosForm;
+use rtklib2_formats::pos::{PosForm, PosOptions};
 use rtklib2_stream::file::OutputFailure;
 use rtklib2_stream::post_files::{
     PostData, PostError, PostFiles, PostReport, PostSpan, run_to_files, run_to_writer,
@@ -216,12 +216,15 @@ fn attempt(
         listen,
         epoch,
     } = stop;
-    let mut prepare = |data: &PostData, _: &mut _| {
+    let mut prepare = |data: &PostData, pos: &mut PosOptions| {
         listen(&flag)
             .map_err(|error| PostError::Refused(format!("signal handler error: {error}")))?;
         let mut options = options.clone();
-        if let Some(file) = &antennas {
-            setup::set_antennas(&set, data, file, &mut options, messages);
+        let setups = antennas
+            .as_ref()
+            .and_then(|file| setup::set_antennas(&set, data, file, &mut options, messages));
+        if set.writes_option_lines() {
+            pos.option_lines = set.option_lines(setups.as_ref());
         }
         Ok(options)
     };
