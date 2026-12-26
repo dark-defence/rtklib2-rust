@@ -22,7 +22,7 @@ use super::*;
 use crate::estimate::Estimate;
 use crate::map::projection::Camera;
 use crate::open::tests::settle;
-use crate::panels::map::{Colouring, Distance};
+use crate::panels::map::{Colouring, Distance, Lines};
 use crate::track::{SolutionKind, TrackPoint};
 
 /// 35 deg north, 139 deg east, 60 m: where the made-up tracks start.
@@ -557,13 +557,13 @@ fn the_estimates_are_drawn_around_the_large_marks() {
     assert!(ellipses(&off).is_empty(), "T1 ellipses off");
     assert_eq!(lines(&off).len(), 1, "T1 ellipses off");
     app.map.compare.ellipses = true;
-    app.map.compare.lines = false;
+    app.map.compare.lines = Lines::Off;
     let (_, off) = shown(&mut app, HIGH);
     assert_eq!(ellipses(&off).len(), 2, "T1 lines off");
     assert!(lines(&off).is_empty(), "T1 lines off");
     // From far away the ellipses are under the marks; the card says the same.
     app.map.camera.as_mut().expect("a camera").width_m = 100_000.0;
-    app.map.compare.lines = true;
+    app.map.compare.lines = Lines::Moment;
     let (_, far) = shown(&mut app, HIGH);
     assert!(ellipses(&far).is_empty(), "K9 far");
     assert_eq!(card_words(&app, &far), words, "K9 same text");
@@ -919,4 +919,37 @@ fn the_numbers_fit_the_list_of_a_small_window() {
             .collect();
         assert!(met.is_empty(), "N3 {wanted}: {met:?}");
     }
+}
+
+/// The line segments of the width of the lines every N seconds.
+fn thin_lines(shapes: &[egui::Shape]) -> usize {
+    fn walk(shape: &egui::Shape) -> usize {
+        match shape {
+            egui::Shape::LineSegment { stroke, .. } => usize::from(stroke.width == 1.0),
+            egui::Shape::Vec(shapes) => shapes.iter().map(walk).sum(),
+            _ => 0,
+        }
+    }
+    shapes.iter().map(walk).sum()
+}
+
+// The list of the lines of the card names N, and that choice draws a line at each of the
+// 11 whole seconds beside the line of the moment.
+#[test]
+fn lines_every_n_seconds_are_chosen_in_the_card() {
+    let mut app = compared(&[fast(), slow()]);
+    keep(&mut app, 3.0);
+    let (_, before) = shown(&mut app, HIGH);
+    let pick = |app: &mut App, shapes: &[egui::Shape], text: &str| {
+        let found = texts_on_map(shapes).into_iter().find(|one| one.0 == text);
+        let at = found.unwrap_or_else(|| panic!("{text}")).1.center();
+        click_at(app, at);
+        shown(app, HIGH).1
+    };
+    let open = pick(&mut app, &before, "Lines: this moment");
+    let after = pick(&mut app, &open, "Lines: every 1 s");
+    assert_eq!(app.map.compare.lines, Lines::Every);
+    assert_eq!(thin_lines(&after) - thin_lines(&before), 11);
+    assert_eq!(lines(&after).len(), 1);
+    assert!(card_words(&app, &after).contains("Lines: every 1 s"));
 }

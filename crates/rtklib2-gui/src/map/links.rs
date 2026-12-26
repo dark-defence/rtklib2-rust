@@ -246,3 +246,6 @@ pub(crate) fn shapes(
         .chain(seen.iter().map(line(over)))
         .collect()
 }
+
+#[cfg(test)]
+mod tests;
