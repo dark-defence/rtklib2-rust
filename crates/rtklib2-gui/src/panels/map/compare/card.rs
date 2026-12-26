@@ -243,7 +243,7 @@ fn cells(ui: &egui::Ui, card: &Card<'_, '_>, row: &Row, narrow: bool) -> Cells {
     };
     let name = cut(ui, one.name, most);
     let kind = row.kind.map_or("", kind_name);
-    let has = row.distance != Distance::NoPosition;
+    let has = row.kind.is_some();
     Cells {
         name: crate::position::with_age(name, row.age_s),
         numbers: numbers(row.distance)
@@ -349,18 +349,15 @@ fn head(ui: &mut egui::Ui, card: &Card<'_, '_>, layout: &Layout, narrow: bool) {
 /// The rows of the tracks.
 fn rows(ui: &mut egui::Ui, card: &Card<'_, '_>, table: &Table, layout: &Layout, narrow: bool) {
     for (row, texts) in table.rows.iter().zip(&layout.all) {
-        ui.horizontal(|ui| {
-            let name = name_cell(ui, card, row, layout.name, &texts.name);
-            if narrow {
-                name.on_hover_text(hover_text(row));
-            }
+        let line = ui.horizontal(|ui| {
+            name_cell(ui, card, row, layout.name, &texts.name);
             match &texts.numbers {
                 Ok(numbers) => {
                     let up = columns(narrow).iter().position(|&i| i == 2);
                     let parts = numbers.iter().zip(&layout.numbers).enumerate();
                     for (column, (text, &width)) in parts {
                         let response = cell(ui, width, true, text);
-                        if Some(column) == up && text == NONE_TEXT {
+                        if !narrow && Some(column) == up && text == NONE_TEXT {
                             response.on_hover_text(UP_HOVER);
                         }
                     }
@@ -374,22 +371,20 @@ fn rows(ui: &mut egui::Ui, card: &Card<'_, '_>, table: &Table, layout: &Layout, 
                 cell(ui, layout.estimate, true, &texts.estimate);
             }
         });
+        // On a narrow map the whole row tells what it has no column for.
+        if narrow {
+            line.response.on_hover_text(hover_text(row));
+        }
     }
 }
 
 /// The mark of the track of `row` and its name, as wide as `width`.
-fn name_cell(
-    ui: &mut egui::Ui,
-    card: &Card<'_, '_>,
-    row: &Row,
-    width: f32,
-    name: &str,
-) -> egui::Response {
+fn name_cell(ui: &mut egui::Ui, card: &Card<'_, '_>, row: &Row, width: f32, name: &str) {
     let one = &card.tracks.shown[row.index];
     let side = egui::Vec2::splat(MARK_SIDE);
     let size = egui::vec2(width, ui.spacing().interact_size.y);
     let layout = egui::Layout::left_to_right(egui::Align::Center);
-    let inner = ui.allocate_ui_with_layout(size, layout, |ui| {
+    ui.allocate_ui_with_layout(size, layout, |ui| {
         ui.set_min_size(size);
         let (area, _) = ui.allocate_exact_size(side, egui::Sense::hover());
         let kind = row.kind.unwrap_or(crate::track::SolutionKind::Other);
@@ -401,9 +396,8 @@ fn name_cell(
             one.mark,
             color,
         );
-        label(ui, name)
+        label(ui, name);
     });
-    inner.inner
 }
 
 /// What a row of a narrow map says in its hover: the numbers that it has no column for.
@@ -412,6 +406,11 @@ fn hover_text(row: &Row) -> String {
         Ok([east, north, ..]) => vec![format!("East {east}, North {north}")],
         Err(_) => Vec::new(),
     };
-    lines.push(format!("Own estimate {}", estimate_text(row.estimate)));
+    if matches!(row.distance, Distance::Of { up: false, .. }) {
+        lines.push(UP_HOVER.to_owned());
+    }
+    if row.kind.is_some() {
+        lines.push(format!("Own estimate {}", estimate_text(row.estimate)));
+    }
     lines.join("\n")
 }

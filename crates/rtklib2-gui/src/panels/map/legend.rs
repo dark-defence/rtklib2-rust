@@ -93,7 +93,8 @@ fn kinds_of(shown: &[Shown<'_>]) -> Vec<SolutionKind> {
 }
 
 /// The legend of the solution types of the shown tracks, at the left of the view `rect`
-/// above the box `below` and clear of all boxes of `taken`. A map that looks `dark` has
+/// above the box `below` and clear of all boxes of `taken`, as far as it stays inside of
+/// the view: a box that leaves no room above it does not move the legend. A map that looks `dark` has
 /// the colours and the plate of the dark theme. Returns the box of the legend; `None`
 /// when no track has a point.
 pub(super) fn draw(
@@ -132,7 +133,11 @@ pub(super) fn draw(
     let mut area = at(below.top() - TEXT_GAP);
     // Each step moves the legend up, above one more box.
     while let Some(other) = taken.iter().find(|other| other.intersects(area)) {
-        area = at(other.top() - TEXT_GAP);
+        let next = at(other.top() - TEXT_GAP);
+        if next.top() < rect.top() {
+            break;
+        }
+        area = next;
     }
     painter.rect_filled(area, PLATE_CORNER, visuals.panel_fill);
     let rows = kinds.iter().zip(words);
