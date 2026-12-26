@@ -187,9 +187,10 @@ fn with_station(name: &str) -> Corrections {
 }
 
 // The values of `station_in_b.rtcm3` by the stored list of the C program: id 4095,
-// x 3404918.7259, y -4272660.6400, z 3277500.0000 m, receiver type `RECEIVER B`. The
-// latitude is checked by its sign and size only: the place is near 31 degrees north and
-// 51 degrees west.
+// x 3404918.7259, y -4272660.6400, z 3277500.0000 m, antenna height 1.2345 m, receiver
+// type `RECEIVER B`. Latitude, longitude and height on the WGS 84 ellipsoid (a
+// 6378137 m, f 1/298.257223563) were worked out apart from the program, by the usual
+// iteration for the latitude. The antenna height is not part of the height.
 #[test]
 fn the_base_station_shows_what_came_and_names_what_did_not() {
     let empty = Corrections::default();
@@ -200,9 +201,10 @@ fn the_base_station_shows_what_came_and_names_what_did_not() {
     let rows = base_rows(&corrections, receiver).expect("a station");
     let value = |i: usize| rows[i].1.as_str();
     assert_eq!(value(0), "4095");
-    assert!(value(1).starts_with("lat 31."), "{}", value(1));
-    assert!(value(1).contains("lon -51."), "{}", value(1));
+    assert_eq!(value(1), "lat 31.1295159 deg, lon -51.4483678 deg");
+    assert_eq!(value(2), "-1341.741");
     assert_eq!(value(3), "5.00 m");
+    assert_eq!(value(4), "ANTENNA TYPE TEXT OF 31 BYTES..");
     assert_eq!(value(5), "RECEIVER B");
     let rows = base_rows(&corrections, None).expect("a station");
     assert_eq!(rows[3].1, "no receiver position");
@@ -572,4 +574,14 @@ fn the_table_of_messages_draws_only_the_rows_in_view() {
     assert!(has("Message") && has("0") && has("5"), "{drawn:?}");
     assert!(!has("100") && !has("4095"), "{drawn:?}");
     assert!(widgets < 200, "{widgets}");
+}
+
+// Each text of the caster that the pointer shows is escaped.
+#[test]
+fn the_hover_text_of_a_row_is_escaped() {
+    let line = "STR;MOUNT;\u{202e}City;RTCM;\u{202e}1004;2;GPS;\u{202e}NET;XXX;10.00;20.00;\
+                1;0;gen;none;B;N;9600;\r\nENDSOURCETABLE\r\n";
+    let rows = rtklib2_formats::ntrip::parse_source_table(line).expect("a row");
+    let expected = "\\u{202e}City\n\\u{202e}1004\n\\u{202e}NET";
+    assert_eq!(row_hover(&rows[0]), expected);
 }
