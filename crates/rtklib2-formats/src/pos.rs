@@ -21,11 +21,12 @@
 //! - `option_lines`: option `out-outopt`, lines of the header as given;
 //!   [`OptionSet::option_lines`](crate::options::OptionSet::option_lines) makes those of
 //!   RTKLIB.
+//! - `height`: option `out-height`, the height of the latitude, longitude and height
+//!   columns: above the ellipsoid, or above the geoid of the built-in model.
 //! - `velocity`: option `out-outvel`, nine velocity columns in the axes of the form.
 //! - `max_deviation`: option `out-maxsolstd`, a limit of the standard deviation.
 //!
-//! The header can be left out (`out-outhead=off`). NMEA sentences and the height above
-//! the geoid are not written.
+//! The header can be left out (`out-outhead=off`). NMEA sentences are not written.
 //!
 //! The header comes first, then the legend of two lines, then one line for each
 //! solution. A file of time marks has the same header, and [`PosWriter::write_mark`]
@@ -50,7 +51,7 @@
 //!
 //! In the degrees-minutes-seconds form the sixth deviation column is named `sdue(m)`
 //! although it holds the up-north value. The height of the line `ref pos` is above the
-//! ellipsoid in every form.
+//! ellipsoid in every form, also with [`PosHeight::Geodetic`].
 //!
 //! # Forms
 //!
@@ -283,7 +284,7 @@ mod columns;
 mod options;
 mod read;
 
-pub use options::{PosAngleForm, PosForm, PosOptions, PosTimeForm, PosTimeSystem};
+pub use options::{PosAngleForm, PosForm, PosHeight, PosOptions, PosTimeForm, PosTimeSystem};
 pub use read::{PosDeviations, PosPosition, PosReader, PosRecord, PosVelocity};
 
 use crate::Error;
@@ -663,7 +664,7 @@ fn base_line(base: &EcefPosition, options: &PosOptions) -> String {
 fn legend_text(legend: bool, options: &PosOptions) -> String {
     let mut text = String::new();
     if legend {
-        let word = columns::legend_word(options.form);
+        let word = columns::legend_word(options.form, options.height);
         text.push_str(&format!(
             "{COMMENT} ({word}{LEGEND_FLAGS}{SOLUTION_LINE_END}"
         ));
