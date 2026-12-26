@@ -830,35 +830,55 @@ fn settled(state: &RenderState, app: &mut App) -> Shot {
     shot
 }
 
-/// The epochs of a walk and the metres between two of them.
-const WALK_EPOCHS: u32 = 120;
-const WALK_STEP_M: f64 = 1.0;
+/// The points of a voyage, and the seconds between two of them.
+const VOYAGE_POINTS: u32 = 240;
+const VOYAGE_STEP_S: u32 = 20;
 
-/// The track of a walk that starts `east` metres from the place, and, with `processed`,
-/// that of the library beside it.
-fn walk(app: &mut App, origin: TrackOrigin, east: f64, processed: bool) {
-    let start = test_now()
-        .checked_sub(Duration::from_secs(u64::from(WALK_EPOCHS)))
-        .expect("a clock");
-    for k in 0..WALK_EPOCHS {
-        let along = f64::from(k) * WALK_STEP_M;
-        let mut north = along - f64::from(WALK_EPOCHS) * WALK_STEP_M / 2.0;
-        let mut side = east + 12.0 * (along / 25.0).sin();
-        if processed {
-            north += 1.0 + 0.9 * wave(k, 11.0);
-            side += -2.0 + 0.9 * wave(k, 12.0);
-        }
-        let (lat, lon) = place(north, side);
+/// The ways of the two receivers of the map: latitude and longitude in degrees of the
+/// places that each way goes through, at sea off New Zealand.
+const EAST_WAY: [(f64, f64); 6] = [
+    (-46.8, 170.6),
+    (-45.3, 172.0),
+    (-44.0, 173.8),
+    (-42.8, 174.6),
+    (-41.9, 176.0),
+    (-40.4, 177.6),
+];
+const WEST_WAY: [(f64, f64); 6] = [
+    (-45.4, 165.9),
+    (-43.6, 168.0),
+    (-42.0, 170.2),
+    (-40.4, 171.8),
+    (-38.9, 173.2),
+    (-37.3, 173.9),
+];
+
+/// The view of the map with both ways: its middle in degrees and its width in m.
+const VOYAGE_VIEW: (f64, f64, f64) = (-41.3, 172.3, 2_100_000.0);
+
+/// The track along `way`, its places spread evenly in time.
+fn voyage(app: &mut App, origin: TrackOrigin, way: &[(f64, f64)]) {
+    let legs = (way.len() - 1) as f64;
+    for k in 0..VOYAGE_POINTS {
+        let along = f64::from(k) / f64::from(VOYAGE_POINTS - 1) * legs;
+        let leg = (along as usize).min(way.len() - 2);
+        let part = along - leg as f64;
+        let [(lat_a, lon_a), (lat_b, lon_b)] = [way[leg], way[leg + 1]];
+        let lat = lat_a + (lat_b - lat_a) * part;
+        let lon = lon_a + (lon_b - lon_a) * part;
         let position = ecef(lat, lon, HEIGHT_M);
-        let tow = f64::from(LAST_ITOW_MS - 1000 * (WALK_EPOCHS - 1 - k)) / 1000.0;
+        let before_s = VOYAGE_STEP_S * (VOYAGE_POINTS - 1 - k);
+        let tow = f64::from(LAST_ITOW_MS) / 1000.0 - f64::from(before_s);
         let time = Time::from_gps_week(WEEK, tow).expect("a time");
         let point = TrackPoint::new(Some(time), position, SolutionKind::Single);
-        let at = start + Duration::from_secs(u64::from(k + 1));
+        let at = test_now()
+            .checked_sub(Duration::from_secs(u64::from(VOYAGE_POINTS - 1 - k)))
+            .expect("a clock");
         app.entry_mut().model.tracks.push(origin, point, at);
     }
 }
 
-/// The view Map with two receivers that walk, each with both of its positions.
+/// The view Map with two receivers on their ways, each with both of its positions.
 fn map_picture(state: &RenderState) -> Shot {
     let mut app = window_for(View::Map);
     app.ground.base = Base::World;
@@ -867,17 +887,17 @@ fn map_picture(state: &RenderState) -> Shot {
     connect(&mut app);
     let solved = spp_event(EPOCHS - 1, LAST_ITOW_MS, test_now());
     app.entry_mut().model.apply(solved);
-    for (id, east) in [(second, 25.0), (first, -25.0)] {
+    for (id, way) in [(second, &EAST_WAY), (first, &WEST_WAY)] {
         app.receivers.select(id);
         app.entry_mut().model.tracks = TrackStore::default();
-        walk(&mut app, TrackOrigin::Raw(id), east, false);
-        walk(&mut app, TrackOrigin::Processed(id), east, true);
+        voyage(&mut app, TrackOrigin::Raw(id), way);
+        voyage(&mut app, TrackOrigin::Processed(id), way);
     }
-    let (lat, lon) = place(0.0, 0.0);
+    let (lat, lon, width_m) = VOYAGE_VIEW;
     app.map.camera = Some(Camera {
         lat: lat.to_radians(),
         lon: lon.to_radians(),
-        width_m: 260.0,
+        width_m,
     });
     app.map.stay();
     settled(state, &mut app)
