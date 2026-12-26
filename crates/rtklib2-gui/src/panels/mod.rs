@@ -13,6 +13,7 @@ pub(crate) mod connection;
 pub(crate) mod dashboard;
 pub(crate) mod device;
 pub(crate) mod fix;
+pub(crate) mod known_point;
 pub(crate) mod left;
 pub(crate) mod map;
 pub(crate) mod messages;
