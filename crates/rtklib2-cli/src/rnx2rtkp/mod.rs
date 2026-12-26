@@ -131,9 +131,45 @@ fn option_set(config: &Config, messages: &mut dyn Write) -> Result<OptionSet, Op
     })
 }
 
+/// The option that lists the names of a receiver key word.
+fn list_option(keyword: &str) -> &'static str {
+    match keyword {
+        "%r" => "--rover",
+        _ => "--base",
+    }
+}
+
+/// The text of the error of two stations that would write `name`: the names of
+/// each list with several names, and what keeps their files apart.
+fn same_output(name: &str, config: &Config) -> String {
+    let (mut lists, mut keywords) = (Vec::new(), Vec::new());
+    for (what, keyword, names) in [
+        ("rovers", "%r", &config.rovers),
+        ("base stations", "%b", &config.bases),
+    ] {
+        if names.len() > 1 {
+            lists.push(format!("{what} {}", names.join(", ")));
+            keywords.push(keyword);
+        }
+    }
+    format!(
+        "output {name}: the {} would write it; put {} into the name of -o before its \
+         extension, as the events file is named without the extension",
+        lists.join(" and the "),
+        keywords.join(" and ")
+    )
+}
+
 /// The text of an error of the run.
 fn error_text(error: &PostError) -> String {
     match error {
+        PostError::NoValueForKeyword { name, keyword } => {
+            format!("{name}: no name for {keyword} ({})", list_option(keyword))
+        }
+        PostError::KeywordNotUsed { keyword } => format!(
+            "several names in {} and no input name with {keyword}",
+            list_option(keyword)
+        ),
         PostError::NoTimeForKeyword { name } => {
             format!("{name}: a key word of time needs -ts")
         }
@@ -169,6 +205,8 @@ fn template(config: &Config, set: &OptionSet) -> Result<PlanTemplate, PostError>
     span.end = config.end;
     span.interval = (config.interval > 0.0).then_some(config.interval);
     let mut template = PlanTemplate::default();
+    template.rovers.clone_from(&config.rovers);
+    template.bases.clone_from(&config.bases);
     template.files.protected = setup::protected(config, set);
     template.span = span;
     template.output = config.output.clone().unwrap_or_default();
@@ -221,6 +259,10 @@ fn attempt(
     let runs = template(config, &set)
         .and_then(|template| plan(&template))
         .map_err(|error| error_text(&error))?;
+    let failed = |error| match error {
+        PostError::SameOutput { name } => same_output(&name, config),
+        error => error_text(&error),
+    };
     let output = setup::output(&set, config.separator.as_deref());
 
     let Stop {
@@ -267,7 +309,7 @@ fn attempt(
         .map(|report| vec![report]),
         (None, _) => return Err("several runs need an output file (-o)".to_owned()),
     }
-    .map_err(|error| error_text(&error))?;
+    .map_err(failed)?;
     Ok(Done {
         seen: seen.get(),
         passes,
