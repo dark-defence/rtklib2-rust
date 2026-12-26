@@ -243,7 +243,9 @@ Each row below is complete on its own, with the C place at the reference commit.
 - Effect: More digits. Printed values can differ in the last digit. A covariance that prints
   as zero keeps its sign, and this sign can differ from the C file (`-0.0000` against
   `0.0000`). It happens in the mode `fixed`, where the covariances of the position are very
-  small.
+  small. A solution right at a limit can fall on the other side than in C: the limit
+  `out-maxsolstd`, and the check of the two directions of a combined run. Read from
+  the source; no stored run shows it.
 
 ### KB4
 
@@ -689,12 +691,12 @@ Each row below is complete on its own, with the C place at the reference commit.
 - rtklib2 does: Ends the run with an error that names the file, before any output is made.
   The same holds for a file that is not a RINEX file of the kind of its list. A receiver
   with no epoch in the span is an error too. In the mode `fixed`, a rover with no position
-  is an error, where C writes a file with the header only. With names and station lists: an empty list
-  for a keyword, several names that no input takes and a time keyword with no start are
-  errors (one name of a list fills the output name also when no input takes it); the span
-  is not split at 100 days; more than 100,000 names are an error. In a call with several
-  `.pos` files the error is the result of that file, and the others are done, as with
-  RTKLIB-EX.
+  is an error, where C writes a file with the header only. With names and station lists: an
+  empty list for a keyword, several names that no input takes and a time keyword with no
+  start are errors (one name of a list fills the output name also when no input takes it);
+  the span is not split at 100 days; more than 100,000 names are an error. In a call with
+  several `.pos` files the error is the result of that file, and the others are done, as
+  with RTKLIB-EX.
 - Effect: A run over a wrong file name gives an error where C gives a solution from fewer
   files.
 
