@@ -91,11 +91,20 @@ fn a_stop_of_a_combined_run_counts_both_passes_and_writes_no_solution() {
     let folder = TempDir::new("stop-combined");
     let output = folder.file("out.pos").to_str().unwrap().to_owned();
     let mut args = vec!["-c".to_owned(), "-o".to_owned(), output.clone()];
-    args.extend(["-r", "-3869317", "3436570", "3717371"].map(str::to_owned));
+    args.extend(["-r", "-3978242.4", "3382841.2", "3649902.8"].map(str::to_owned));
     args.extend(
         ["07590920.05o", "30400920.05o", "07590920.05n"].map(|f| data(&format!("rinex/{f}"))),
     );
     let config = front(&args, &mut Vec::new()).expect("a run");
+    // Without a stop the run has solutions.
+    let stop = Stop {
+        flag: Arc::default(),
+        listen: &mut |_| Ok(()),
+        epoch: &mut |_| {},
+    };
+    assert_eq!(execute(&config, &mut Vec::new(), &mut Vec::new(), stop), 0);
+    let whole = std::fs::read_to_string(&output).unwrap();
+    assert!(!solution_lines(&whole).is_empty(), "{whole}");
     // The rover file has 120 epochs; 130 calls end in the second pass.
     for calls in [EPOCHS_BEFORE_STOP, 130] {
         let flag = Arc::new(AtomicBool::new(false));
