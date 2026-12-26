@@ -17,6 +17,8 @@ use rtklib2_formats::ubx::nav::{UtcDate, UtcTime};
 use rtklib2_formats::ubx::nav_sat::{NavSat, NavSig};
 use rtklib2_formats::ubx::{Frame, Message};
 
+mod past;
+
 use super::draw_tests::collect_text;
 use super::*;
 use crate::live_spp::RecordsCopy;
