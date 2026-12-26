@@ -533,6 +533,8 @@ struct Offer {
     satellites: bool,
     /// The selected receiver is a recording.
     recording: bool,
+    /// The satellites are those of a moment of a live receiver.
+    past: bool,
     /// The buttons of the layer of the satellites, while it is on.
     layer: Option<Toggles>,
     all: Option<AllBoxes>,
@@ -545,6 +547,9 @@ struct Toggles {
     lines: bool,
     paths: bool,
 }
+
+/// Why the button **Satellites** is off at a moment of a live receiver.
+const PAST_HOVER: &str = "No satellite with a place at this moment.";
 
 /// Why the buttons of the layer of the satellites are off.
 const NEAR_HOVER: &str = "Zoom out or press Satellites to see them.";
@@ -629,10 +634,12 @@ fn buttons(
         let show_all = plain(ui, offer.any, "Show all", "Show all (A)");
         let response = ui
             .add_enabled(offer.satellites, egui::Button::new("Satellites"))
-            .on_disabled_hover_text(format!(
-                "{}.",
-                none_text("satellite with a place", offer.recording)
-            ));
+            .on_disabled_hover_text(if offer.past {
+                PAST_HOVER.to_owned()
+            } else {
+                let none = none_text("satellite with a place", offer.recording);
+                format!("{none}.")
+            });
         let satellites = response
             .on_hover_text("Shows the Earth and all satellites of the receiver.")
             .clicked();
@@ -833,6 +840,7 @@ impl MapView {
         let offer = Offer {
             satellites: any,
             recording: sky.as_ref().is_some_and(|sky| sky.recording),
+            past: tracks.moment.is_some() && sky.as_ref().is_some_and(|sky| !sky.recording),
             // They stand in the row by the box alone, so that the row does not change
             // with the range.
             layer: sky

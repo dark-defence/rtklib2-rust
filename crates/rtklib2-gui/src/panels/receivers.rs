@@ -107,6 +107,8 @@ pub(crate) struct Block<'a> {
     pub(crate) layers: &'a mut LayerList,
     pub(crate) satellites: &'a mut SatelliteView,
     pub(crate) now: Instant,
+    /// The moment that the view shows; `None` for the newest.
+    pub(crate) moment: Option<Time>,
 }
 
 impl ReceiversPanel {
@@ -119,6 +121,7 @@ impl ReceiversPanel {
             layers,
             satellites,
             now,
+            moment,
         } = block;
         let mut asked = Vec::new();
         ui.horizontal(|ui| {
@@ -173,7 +176,7 @@ impl ReceiversPanel {
                         &model.past,
                         &model.satellites,
                         sat,
-                        None,
+                        moment,
                         recording,
                         seen_at,
                     );

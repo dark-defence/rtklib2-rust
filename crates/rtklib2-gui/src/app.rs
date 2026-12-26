@@ -209,6 +209,12 @@ fn bar_layers<'a>(own: Option<&'a FileEpochs<'a>>, all: &[&'a dyn Epochs]) -> Ve
     }
 }
 
+/// Whether the line `Shows ..., not live` and the button **Live** have something to say:
+/// a connected receiver has a track in `shown`, or `satellites` of one are on the map.
+fn offers_live(shown: &[Shown<'_>], sources: &[Source<'_>], satellites: bool) -> bool {
+    satellites || has_live(shown, sources)
+}
+
 /// Whether a connected receiver has a track in `shown`.
 fn has_live(shown: &[Shown<'_>], sources: &[Source<'_>]) -> bool {
     shown.iter().any(|one| {
@@ -596,6 +602,9 @@ impl App {
         let barred = self.time_bar(ui, now);
         // After the bar, which moves the cursor, and before the views are drawn.
         self.follow_moment(ui.ctx());
+        // The views with the bar show their satellites at its moment, the others the
+        // newest.
+        let moment = matches!(self.view, View::Map | View::Plots).then(|| self.cursor.at());
         egui::Panel::left("connection")
             .frame(left::frame(ui.style()))
             .resizable(false)
@@ -613,6 +622,7 @@ impl App {
                         satellites: &mut self.satellites,
                         ground: &mut self.ground,
                         now,
+                        moment: moment.flatten(),
                     },
                 );
             });
@@ -809,6 +819,17 @@ impl App {
         }
     }
 
+    /// Whether the view Map shows the satellites of a connected receiver: at a moment
+    /// they are its past.
+    fn satellites_live(&self) -> bool {
+        let selected = self.receivers.selected();
+        self.view == View::Map
+            && self.satellites.shown
+            && selected.model.connected
+            && selected.recording().is_none()
+            && selected.model.live.sat.is_some()
+    }
+
     /// Fits the moment to the layers of the bar, and draws the time bar in the views
     /// that hold it when they give two or more moments. Returns whether it is drawn.
     fn time_bar(&mut self, ui: &mut egui::Ui, now: Instant) -> bool {
@@ -816,6 +837,7 @@ impl App {
         let holds = self.holds_bar();
         let own = self.receivers.selected().timeline();
         let own = own.as_ref().map(Timeline::layer);
+        let satellites = self.satellites_live();
         let (sources, _) = self.receivers.for_map();
         let shown = self.layers.shown_all(&sources, &self.files, dark);
         let plotted = self.layers.plot_files(&self.files, dark);
@@ -852,7 +874,7 @@ impl App {
                 None => strip_of(&plotted, &shown, &sources),
             },
             // A recording ends at its last epoch and has no newer data to go to.
-            live: own.is_none() && has_live(&shown, &sources),
+            live: own.is_none() && offers_live(&shown, &sources, satellites),
             keys: !self.rinex_shown,
             now,
         };
@@ -879,12 +901,13 @@ impl App {
     /// drawn in this frame.
     fn map_view(&mut self, ui: &mut egui::Ui, now: Instant, barred: bool) {
         let dark = self.ground.dark(ui.visuals().dark_mode);
-        // The satellites of a recording are seen at the moment of the bar, else at its
-        // end.
+        // The model of a recording holds the satellites of the moment of the bar, else of
+        // its end.
         let (_, seen_at) = self.receivers.selected().times(now);
         let recording = self.receivers.selected().recording().is_some();
         let own = self.receivers.selected().timeline();
         let own = own.as_ref().map(Timeline::layer);
+        let satellites = self.satellites_live();
         let (sources, selected) = self.receivers.for_map();
         let shown = self.layers.shown_all(&sources, &self.files, dark);
         let kml = self.layers.kml_shown(&self.files);
@@ -901,7 +924,7 @@ impl App {
         }
         let moment = self.cursor.at();
         let marks = moment.map(|at| cursor::marks(&layers, at));
-        let shows = moment.filter(|_| has_live(&shown, &sources));
+        let shows = moment.filter(|_| offers_live(&shown, &sources, satellites));
         let shows = shows.map(|at| {
             let days = scale.as_ref().is_some_and(time_bar::days);
             let time = time_bar::short_text(at, days);
@@ -938,7 +961,7 @@ impl App {
                 selected.past,
                 selected.satellites,
                 selected.sat,
-                None,
+                moment,
                 recording,
                 seen_at,
             ),
