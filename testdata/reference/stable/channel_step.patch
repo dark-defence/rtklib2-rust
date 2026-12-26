@@ -1,0 +1,11 @@
+--- a/src/rtkpos.c
++++ b/src/rtkpos.c
+@@ -1337,7 +1337,7 @@
+                 if (sysi==SYS_GLO&&sysj==SYS_GLO) {
+                     if (rtk->opt.glomodear==GLO_ARMODE_AUTOCAL && frq<NFREQGLO) {
+                         /* auto-cal method */
+-                        df=(freqi-freqj)/(f==0?DFRQ1_GLO:DFRQ2_GLO);
++                        df=(freqi-freqj)/(frq==0?DFRQ1_GLO:DFRQ2_GLO);
+                         v[nv]-=df*x[IL(frq,opt)];
+                         if (H) Hi[IL(frq,opt)]=df;
+                     }

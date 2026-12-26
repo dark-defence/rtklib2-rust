@@ -1,4 +1,5 @@
-// Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu. BSD 2-Clause license, see LICENSE.
+// Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu.
+// Copyright (C) 2014 by T.SUZUKI. BSD 2-Clause license, see LICENSE.
 
 //! UBX-RXM-RAW of u-blox 6 receivers: the raw measurements of one epoch.
 //!
@@ -222,6 +223,7 @@ impl RxmRaw {
                 doppler: measured(record.doppler_hz),
                 snr: measured(f64::from(record.snr_dbhz)),
                 lli: record.lli,
+                ..SignalObs::new(Code::L1C)
             };
             let signals = alloc::vec![signal];
             match satellites.iter_mut().find(|s| s.satellite == satellite) {
@@ -364,6 +366,7 @@ pub(crate) mod tests {
                 doppler: Some(-242.5),
                 snr: Some(49.0),
                 lli: 0,
+                ..SignalObs::new(Code::L1C)
             }]
         );
     }

@@ -1,6 +1,9 @@
 // Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu. BSD 2-Clause license, see LICENSE.
 
-use super::{NX, OFFSET_SYSTEMS, POSITION_STATES, Row, SatData, carrier_frequency, sqr};
+use super::{
+    NX, OFFSET_SYSTEMS, POSITION_STATES, Row, SatData, SppIonosphere, SppOptions,
+    carrier_frequency, snr_power_term, sqr,
+};
 use crate::atmos::{Klobuchar, klobuchar_delay, saastamoinen_delay};
 use crate::consts::{CLIGHT, FREQ1_GLO, FREQ2_GLO, FREQL1, FREQL5, FREQS};
 use crate::coord::{EcefPosition, ecef_to_geodetic};
@@ -35,15 +38,6 @@ const MIN_ELEVATION_DEG: f64 = 5.0;
 /// Largest variance of a broadcast ephemeris that is used (m2): 300 m squared.
 /// RTKLIB-EX value.
 const MAX_VAR_EPH: f64 = 300.0 * 300.0;
-
-/// Constant term of the pseudorange error (m). Default of RTKLIB-EX.
-const ERR_BASE: f64 = 0.003;
-
-/// Elevation term of the pseudorange error (m). Default of RTKLIB-EX.
-const ERR_ELEVATION: f64 = 0.003;
-
-/// Code error ratio. Default of RTKLIB-EX.
-const CODE_ERROR_RATIO: f64 = 300.0;
 
 /// Error factor of GPS. RTKLIB-EX value.
 const ERROR_FACTOR_GPS: f64 = 1.0;
@@ -105,28 +99,47 @@ fn clock_group(system: System) -> usize {
         .map_or(0, |index| index + 1)
 }
 
-/// Variance of the pseudorange error from the elevation (m2).
+/// Variance of the pseudorange error from the elevation, the signal strength and the
+/// deviation of the receiver (m2).
 ///
-/// With the default options. An elevation below 5 degrees counts as 5 degrees. As in RTKLIB-EX,
-/// the elevation term is divided by the sine, not by the square of the sine. The error
-/// factor depends on the system, see [`error_factor`].
-pub(super) fn pseudorange_variance(elevation: f64, system: System) -> f64 {
+/// The terms and the ratio are those of `options`, see
+/// [`SppOptions::phase_error`](crate::spp::SppOptions::phase_error). An elevation below
+/// 5 degrees counts as 5 degrees. As in RTKLIB-EX, the elevation term is divided by the
+/// sine, not by the square of the sine. `snr` (dB-Hz) is the 32-bit signal strength of
+/// the record, 0.0 when it has none; it acts only when `snr_error` is above 0. `std` (m)
+/// is the 32-bit pseudorange standard deviation of the record, 0.0 when it has none; it
+/// acts only when `receiver_error` is above 0 and the ratio does not scale it. The error
+/// factor depends on the system, see [`error_factor`], and scales every term.
+pub(super) fn pseudorange_variance(
+    options: &SppOptions,
+    elevation: f64,
+    system: System,
+    snr: f32,
+    std: f32,
+) -> f64 {
     let fact = error_factor(system);
     let min_el = MIN_ELEVATION_DEG.to_radians();
     let mut el = elevation;
     if el < min_el {
         el = min_el;
     }
-    let mut varr = sqr(ERR_BASE) + sqr(ERR_ELEVATION) / math::sin(el);
-    varr *= sqr(CODE_ERROR_RATIO);
+    let mut varr = sqr(options.phase_error) + sqr(options.phase_error_elevation) / math::sin(el);
+    if options.snr_error > 0.0 {
+        varr += sqr(options.snr_error) * snr_power_term(options.snr_max, snr);
+    }
+    varr *= sqr(options.error_ratio);
+    if options.receiver_error > 0.0 {
+        varr += sqr(options.receiver_error * f64::from(std));
+    }
     sqr(fact) * varr
 }
 
 /// Tests if the satellite is excluded by its health or the variance of its ephemeris.
 ///
-/// There is no system test and no list of excluded satellites. The caller chooses the
-/// systems: SPP uses only the records of
-/// [`SppOptions::systems`](crate::spp::SppOptions::systems); the RTK engine drops the
+/// There is no system test and no list of satellites. The caller chooses the systems and
+/// satellites: SPP uses only the records of
+/// [`SppOptions::systems`](crate::spp::SppOptions::systems) without the excluded ones,
+/// and does not call this function for an included satellite; the RTK engine drops the
 /// records outside `RtkOptions::systems` before the residuals. QZSS ignores the bit 0 of
 /// the health. GLONASS is unhealthy when bit 0 or bit 3 of the health is set, or bit 2 is
 /// set with bit 1 clear; every other system when the health is not 0. A variance above
@@ -195,15 +208,11 @@ pub(super) fn rescode(
     elevation_mask: f64,
 ) -> (Vec<Row>, Vec<(f64, f64)>) {
     let mut looks = vec![None; sats.len()];
-    rescode_with_looks(
-        iteration,
-        sats,
-        x,
-        time,
-        klobuchar,
+    let options = SppOptions {
         elevation_mask,
-        &mut looks,
-    )
+        ..SppOptions::default()
+    };
+    rescode_with_looks(iteration, sats, x, time, klobuchar, &options, &mut looks)
 }
 
 /// The rows of one iteration and the look angles of the used satellites.
@@ -224,7 +233,7 @@ pub(super) fn rescode_with_looks(
     x: &[f64; NX],
     time: Time,
     klobuchar: Option<&Klobuchar>,
-    elevation_mask: f64,
+    options: &SppOptions,
     looks: &mut [Option<(f64, f64)>],
 ) -> (Vec<Row>, Vec<(f64, f64)>) {
     looks.fill(None);
@@ -251,7 +260,8 @@ pub(super) fn rescode_with_looks(
         let Some(state) = &sat.state else {
             continue;
         };
-        if is_excluded(system, state) {
+        // a forced satellite skips the health and variance tests
+        if !options.included_satellites.contains(&sat.satellite) && is_excluded(system, state) {
             continue;
         }
         // geometric distance and elevation mask
@@ -265,14 +275,23 @@ pub(super) fn rescode_with_looks(
         if let Some(look) = looks.get_mut(record) {
             *look = Some((az, el));
         }
-        if el < elevation_mask {
+        if el < options.elevation_mask {
             continue;
         }
         let (mut dion, mut dtrp, mut vion, mut vtrp) = (0.0, 0.0, 0.0, 0.0);
         if iteration > 0 {
+            if let Some(mask) = &options.snr_mask
+                && mask.rejects(0, el, f64::from(sat.snr))
+            {
+                continue;
+            }
             // ionospheric correction with the broadcast model of GPS for every system,
-            // scaled to the frequency of the code
-            dion = klobuchar_delay(time, klobuchar, &pos, az, el);
+            // scaled to the frequency of the code; without values of QZSS the delay is 0,
+            // where GPS has a default set
+            dion = match (options.ionosphere, klobuchar) {
+                (SppIonosphere::BroadcastQzss, None) => 0.0,
+                _ => klobuchar_delay(time, klobuchar, &pos, az, el),
+            };
             vion = sqr(dion * ERR_BRDCI);
             let Some(freq) = sat
                 .observation
@@ -312,7 +331,7 @@ pub(super) fn rescode_with_looks(
             h[column] = 1.0;
         }
         let mut var = state.variance + vmeas + vion + vtrp;
-        var += pseudorange_variance(el, system);
+        var += pseudorange_variance(options, el, system, sat.snr, sat.pseudorange_std);
         rows.push(Row {
             v,
             h,

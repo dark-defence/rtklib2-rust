@@ -6,18 +6,32 @@ use rtklib2_core::sat::{Satellite, System};
 use rtklib2_formats::ubx::ids;
 use rtklib2_formats::ubx::nav_sat::{Health, SignalQuality};
 
+use crate::track::SolutionKind;
+
 pub(crate) mod config;
 pub(crate) mod connection;
 pub(crate) mod dashboard;
 pub(crate) mod device;
 pub(crate) mod fix;
+pub(crate) mod known_point;
+pub(crate) mod left;
+pub(crate) mod map;
 pub(crate) mod messages;
+pub(crate) mod plots;
+pub(crate) mod receivers;
+pub(crate) mod rinex;
 pub(crate) mod rtklib2;
+
+pub(crate) mod satellites;
+
 pub(crate) mod signals;
 pub(crate) mod sky;
+pub(crate) mod start;
+pub(crate) mod status_bar;
+pub(crate) mod time_bar;
 
-/// A plot that the user cannot move: zoom, drag, scroll and boxed zoom are off. All
-/// plots of the program start from it.
+/// A plot that the user cannot move: zoom, drag, scroll and boxed zoom are off. The
+/// plots of live values start from it.
 pub(crate) fn fixed_plot<'a>(id: impl egui::AsIdSalt) -> egui_plot::Plot<'a> {
     egui_plot::Plot::new(id)
         .allow_zoom(false)
@@ -26,8 +40,145 @@ pub(crate) fn fixed_plot<'a>(id: impl egui::AsIdSalt) -> egui_plot::Plot<'a> {
         .allow_boxed_zoom(false)
 }
 
+/// Draws a word and the box that belongs to it in a row that wraps, both in the
+/// same row: a new row starts before the word when the two do not fit beside what
+/// stands there. `add` draws them and gives the two responses; `salt` is unique in
+/// `ui`.
+pub(crate) fn keep_together<const N: usize>(
+    ui: &mut egui::Ui,
+    salt: &str,
+    add: impl FnOnce(&mut egui::Ui) -> [egui::Response; N],
+) {
+    kept(ui, salt, false, add);
+}
+
+/// The width of a separator, points: the default of `egui::Separator`.
+const SEPARATOR_WIDTH: f32 = 6.0;
+
+/// [`keep_together`] for a group that a separator sets off from the one before it.
+/// The separator is drawn only when the group stays in that line.
+pub(crate) fn keep_group<const N: usize>(
+    ui: &mut egui::Ui,
+    salt: &str,
+    add: impl FnOnce(&mut egui::Ui) -> [egui::Response; N],
+) {
+    kept(ui, salt, true, add);
+}
+
+fn kept<const N: usize>(
+    ui: &mut egui::Ui,
+    salt: &str,
+    separated: bool,
+    add: impl FnOnce(&mut egui::Ui) -> [egui::Response; N],
+) {
+    // The width of the parts is known from the frame before.
+    let id = ui.make_persistent_id(salt);
+    let known: Option<f32> = ui.data(|data| data.get_temp(id));
+    let at_start = ui.cursor().left() <= ui.max_rect().left() + 1.0;
+    let line = if separated {
+        SEPARATOR_WIDTH + ui.spacing().item_spacing.x
+    } else {
+        0.0
+    };
+    let room = ui.available_size_before_wrap().x;
+    if !at_start && known.is_some_and(|width| line + width > room) {
+        ui.end_row();
+        // The word stands in the middle of a row as high as the box.
+        ui.set_row_height(ui.spacing().interact_size.y);
+    } else if separated && !at_start {
+        ui.separator();
+    }
+    let parts = add(ui);
+    let gaps = ui.spacing().item_spacing.x * (N - 1) as f32;
+    let width = parts.iter().map(|part| part.rect.width()).sum::<f32>() + gaps;
+    if known != Some(width) {
+        ui.data_mut(|data| data.insert_temp(id, width));
+        ui.ctx().request_repaint();
+        // Parts that were drawn apart are laid out once more, before they are shown.
+        let row = parts[0].rect.y_range();
+        if parts
+            .iter()
+            .any(|part| !row.intersects(part.rect.y_range()))
+        {
+            ui.ctx().request_discard("a word apart from its box");
+        }
+    }
+}
+
 /// Colour of a value that is older than the stale limit.
 pub(crate) const STALE_COLOR: egui::Color32 = egui::Color32::GRAY;
+
+/// One row of the table of [`distance_text`]: a distance shows in `unit_m` metres
+/// with `decimals` decimals, while the rounded value stays below `below_m` metres.
+struct DistanceRow {
+    unit_m: f64,
+    decimals: usize,
+    unit: &'static str,
+    below_m: f64,
+}
+
+/// The rows of [`distance_text`], from the smallest distances up (start values,
+/// `untested`).
+const DISTANCE_ROWS: [DistanceRow; 5] = [
+    DistanceRow {
+        unit_m: 0.001,
+        decimals: 0,
+        unit: "mm",
+        below_m: 0.1,
+    },
+    DistanceRow {
+        unit_m: 1.0,
+        decimals: 2,
+        unit: "m",
+        below_m: 10.0,
+    },
+    DistanceRow {
+        unit_m: 1.0,
+        decimals: 1,
+        unit: "m",
+        below_m: 1000.0,
+    },
+    DistanceRow {
+        unit_m: 1000.0,
+        decimals: 1,
+        unit: "km",
+        below_m: 100_000.0,
+    },
+    DistanceRow {
+        unit_m: 1000.0,
+        decimals: 0,
+        unit: "km",
+        below_m: f64::INFINITY,
+    },
+];
+
+/// `value` with `decimals` decimals; a value that rounds to zero has no sign.
+pub(crate) fn number_text(value: f64, decimals: usize) -> String {
+    let text = format!("{value:.decimals$}");
+    match text.strip_prefix('-') {
+        Some(rest) if rest.chars().all(|c| c == '0' || c == '.') => rest.to_owned(),
+        _ => text,
+    }
+}
+
+/// A place: latitude and longitude in degrees with `decimals` decimals.
+pub(crate) fn place_text(lat_deg: f64, lon_deg: f64, decimals: usize) -> String {
+    format!("lat {lat_deg:.decimals$} deg, lon {lon_deg:.decimals$} deg")
+}
+
+/// The text of a distance of `m` metres, for example `8 mm`, `1.31 m` or `12.3 km`. A
+/// value that rounds up to the limit of its row shows in the next row.
+pub(crate) fn distance_text(m: f64) -> String {
+    for row in &DISTANCE_ROWS {
+        let scale = 10f64.powi(row.decimals as i32);
+        let shown = (m / row.unit_m * scale).round() / scale;
+        if shown * row.unit_m < row.below_m {
+            return format!("{shown:.*} {}", row.decimals, row.unit);
+        }
+    }
+    // Only a value that is not finite reaches this line.
+    format!("{m} m")
+}
 
 /// The label of a satellite: the id of the library (`G05`), or the raw `gnssId` and
 /// `svId` when the library has no satellite for them.
@@ -73,6 +224,19 @@ pub(crate) fn system_name(system: Option<System>) -> &'static str {
     }
 }
 
+/// The colour of a kind of solution, for the dark and the light theme.
+pub(crate) fn kind_color(kind: SolutionKind, dark: bool) -> egui::Color32 {
+    let (dark_color, light_color) = match kind {
+        SolutionKind::Fix => ((0x00, 0xa8, 0x88), (0x00, 0x8f, 0x78)),
+        SolutionKind::Float => ((0xfb, 0xb3, 0x15), (0xf2, 0xa6, 0x00)),
+        SolutionKind::Corrected => ((0x33, 0x8c, 0xed), (0x25, 0x7d, 0xe0)),
+        SolutionKind::Single => ((0xdc, 0x3c, 0x3d), (0xc4, 0x26, 0x2e)),
+        SolutionKind::Other => ((0x80, 0x80, 0x80), (0x80, 0x80, 0x80)),
+    };
+    let (r, g, b) = if dark { dark_color } else { light_color };
+    egui::Color32::from_rgb(r, g, b)
+}
+
 /// The colour of a system (start values, `untested`).
 pub(crate) fn system_color(system: Option<System>) -> egui::Color32 {
     match system {
@@ -111,10 +275,24 @@ pub(crate) fn health_text(health: Health) -> String {
     }
 }
 
+/// What a view says when it has no `what`. A recording is seen at the shown time, and
+/// the text speaks of the data up to it.
+pub(crate) fn none_text(what: &str, recording: bool) -> String {
+    if recording {
+        format!("No {what} in this recording up to this time")
+    } else {
+        format!("No {what} yet")
+    }
+}
+
 /// A text label, grey when the value is stale.
-pub(crate) fn value_label(ui: &mut egui::Ui, text: impl Into<String>, stale: bool) {
+pub(crate) fn value_label(
+    ui: &mut egui::Ui,
+    text: impl Into<String>,
+    stale: bool,
+) -> egui::Response {
     let text = egui::RichText::new(text);
-    ui.label(if stale { text.color(STALE_COLOR) } else { text });
+    ui.label(if stale { text.color(STALE_COLOR) } else { text })
 }
 
 #[cfg(test)]
@@ -160,6 +338,49 @@ mod tests {
         assert_eq!(system_of(None, 4), None, "IMES has no system");
         let gps5 = Satellite::new(System::Gps, 5).unwrap();
         assert_eq!(system_of(Some(gps5), 0), Some(System::Gps));
+    }
+
+    #[test]
+    fn a_value_that_rounds_to_zero_has_no_sign() {
+        for (value, decimals, text) in [
+            (-0.0, 3, "0.000"),
+            (-1e-12, 3, "0.000"),
+            (-0.000_4, 3, "0.000"),
+            (-0.000_6, 3, "-0.001"),
+            (-0.4, 0, "0"),
+            (12.5, 1, "12.5"),
+        ] {
+            assert_eq!(number_text(value, decimals), text, "{value}");
+        }
+    }
+
+    // The values of each row, and the three values that round up to the next row.
+    #[test]
+    fn distance_texts() {
+        for (m, text) in [
+            (0.0, "0 mm"),
+            (0.008, "8 mm"),
+            (0.0996, "0.10 m"),
+            (1.314, "1.31 m"),
+            (9.996, "10.0 m"),
+            (131.46, "131.5 m"),
+            (999.96, "1.0 km"),
+            (12_340.0, "12.3 km"),
+            (99_960.0, "100 km"),
+            (1_234_000.0, "1234 km"),
+        ] {
+            assert_eq!(distance_text(m), text, "{m}");
+        }
+    }
+
+    // A connection can still send it; a recording cannot.
+    #[test]
+    fn the_words_for_a_missing_thing() {
+        assert_eq!(none_text("NAV-SAT", false), "No NAV-SAT yet");
+        assert_eq!(
+            none_text("NAV-SAT", true),
+            "No NAV-SAT in this recording up to this time"
+        );
     }
 
     #[test]

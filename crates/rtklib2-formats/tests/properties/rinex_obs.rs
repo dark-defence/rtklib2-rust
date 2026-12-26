@@ -3,13 +3,14 @@
 //! Every epoch has positive measurements. No discarded header field compared.
 
 use super::{field_units, runner::check};
+use proptest::prelude::{any, prop};
 use rtklib2_core::obs::{ObsEpoch, SatObs, SignalObs};
 use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::signal::Code;
 use rtklib2_core::time::Time;
 use rtklib2_formats::rinex::{
-    ObsHeader, ObsTypes, ObservationKind, ObservationType, read_obs, write_obs_epoch,
-    write_obs_header,
+    ObsHeader, ObsReadOptions, ObsTypes, ObservationKind, ObservationType, join_obs, read_obs,
+    read_obs_with, write_obs_epoch, write_obs_header,
 };
 
 const VALUE_STEP: f64 = 0.001;
@@ -59,6 +60,7 @@ fn observation_files_keep_decimal_projection_and_missing_fields() {
                                             Some(value(40_000 + q))
                                         },
                                         lli: if id == 4 { 1 } else { lli },
+                                        ..SignalObs::new(Code::L1C)
                                     };
                                     SatObs {
                                         satellite: Satellite::new(System::Gps, id).unwrap(),
@@ -150,6 +152,61 @@ fn observation_files_keep_decimal_projection_and_missing_fields() {
                         }
                     }
                 }
+            }
+            Ok(())
+        },
+    );
+}
+
+/// Any bytes behind a header, with any options, give a result or an error.
+#[test]
+fn any_bytes_and_options_give_no_panic() {
+    let header = [
+        (
+            "     3.04           OBSERVATION DATA    G",
+            "RINEX VERSION / TYPE",
+        ),
+        ("G    2 C1C L1C", "SYS / # / OBS TYPES"),
+        ("", "END OF HEADER"),
+    ]
+    .map(|(data, label)| format!("{data:<60}{label}\n"))
+    .concat();
+    let line = prop::sample::select(vec![
+        "> 2005 04 02 00 00  0.0000000  0  1\n",
+        "> 2005 04 02 00 00 30.0000000  5  0\n",
+        "> 2005 04 01 23 59  0.0000000  5  1\n",
+        "> 2005 04 01 23 59  0.0000000  1  1\n",
+        "G03  24767686.375   100000000.00018\n",
+        "G03\n",
+    ]);
+    let body = prop::collection::vec(
+        prop::strategy::Union::new_weighted(vec![
+            (
+                8,
+                prop::strategy::Strategy::boxed(prop::strategy::Strategy::prop_map(line, |l| {
+                    l.as_bytes().to_vec()
+                })),
+            ),
+            (
+                1,
+                prop::strategy::Strategy::boxed(prop::collection::vec(any::<u8>(), 0..40)),
+            ),
+        ]),
+        0..24,
+    );
+    check(
+        128,
+        0x726e_786e,
+        (body, any::<f64>(), any::<bool>()),
+        |(body, interval, engine_signals_only)| {
+            let mut bytes = header.clone().into_bytes();
+            bytes.extend(body.concat());
+            let mut options = ObsReadOptions::default();
+            options.interval = Some(interval);
+            options.engine_signals_only = engine_signals_only;
+            if let Ok(obs) = read_obs_with(bytes.as_slice(), &options) {
+                let all = join_obs(vec![obs.clone(), obs]);
+                assert!(all.marks.iter().all(|m| m.epoch <= all.epochs.len()));
             }
             Ok(())
         },

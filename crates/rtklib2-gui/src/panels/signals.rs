@@ -9,11 +9,13 @@ use rtklib2_core::sat::System;
 use rtklib2_formats::ubx::Message;
 use rtklib2_formats::ubx::nav_sat::{CorrectionSource, IonoModel, NavSig, SignalInfo};
 
+use super::satellites::{Choice, chosen_colour};
 use super::{
-    STALE_COLOR, fixed_plot, health_text, not_listed_text, quality_text, satellite_label,
-    system_color, system_of, value_label, yes_no,
+    STALE_COLOR, fixed_plot, health_text, none_text, not_listed_text, quality_text,
+    satellite_label, system_color, system_of, value_label, yes_no,
 };
 use crate::message::Latest;
+use crate::satellites::SatelliteKey;
 
 /// Height of the chart in points (start value, `untested`).
 const CHART_HEIGHT: f32 = 220.0;
@@ -23,6 +25,8 @@ const BAR_WIDTH: f64 = 0.8;
 const BAR_SPACING: f64 = 1.0;
 /// The width of the outline of a bar in points.
 const BAR_OUTLINE_WIDTH: f32 = 1.0;
+/// The width of the outline of the bars of the chosen satellite in points.
+const CHOSEN_OUTLINE_WIDTH: f32 = 2.0;
 /// The title of the value axis and of the C/N0 column.
 const CNO_AXIS_LABEL: &str = "C/N0 (dB-Hz)";
 /// The empty space between the bars of two satellites, on the argument axis.
@@ -37,6 +41,8 @@ const AXIS_MATCH: f64 = 0.25;
 /// One bar of the chart.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct BarSpec {
+    /// The ids of the satellite in the message.
+    pub(crate) key: SatelliteKey,
     /// Place on the argument axis.
     pub(crate) x: f64,
     /// The text of the axis mark and the tooltip, for example `G05 1C`.
@@ -66,6 +72,13 @@ fn sorted_signals(signals: &[SignalInfo]) -> Vec<&SignalInfo> {
     sorted
 }
 
+fn key_of(signal: &SignalInfo) -> SatelliteKey {
+    SatelliteKey {
+        gnss_id: signal.gnss_id,
+        sv_id: signal.sv_id,
+    }
+}
+
 /// The bars of the chart, in the order of [`sorted_signals`], one bar each,
 /// [`BAR_SPACING`] apart; a gap of [`SATELLITE_GAP`] stands between two satellites.
 pub(crate) fn bar_specs(signals: &[SignalInfo]) -> Vec<BarSpec> {
@@ -80,6 +93,7 @@ pub(crate) fn bar_specs(signals: &[SignalInfo]) -> Vec<BarSpec> {
         }
         previous = Some(satellite);
         specs.push(BarSpec {
+            key: key_of(signal),
             x,
             label: format!(
                 "{} {}",
@@ -132,8 +146,17 @@ pub(crate) fn iono_model_text(model: IonoModel) -> String {
     }
 }
 
-/// Draws the chart.
-fn chart(ui: &mut egui::Ui, specs: &[BarSpec], stale: bool) {
+/// The satellite of the bar at the place `x`, `y` of the chart.
+fn bar_at(specs: &[BarSpec], x: f64, y: f64) -> Option<SatelliteKey> {
+    let on = |spec: &&BarSpec| {
+        (x - spec.x).abs() <= BAR_WIDTH / 2.0 && (0.0..=spec.cno_dbhz).contains(&y)
+    };
+    specs.iter().find(on).map(|spec| spec.key)
+}
+
+/// Draws the chart. A click on a bar chooses its satellite, or ends that.
+fn chart(ui: &mut egui::Ui, specs: &[BarSpec], stale: bool, choice: &mut Choice) {
+    let outline = chosen_colour(ui.visuals().dark_mode);
     let bars: Vec<Bar> = specs
         .iter()
         .map(|spec| {
@@ -149,7 +172,11 @@ fn chart(ui: &mut egui::Ui, specs: &[BarSpec], stale: bool) {
                 .name(&spec.label)
                 .width(BAR_WIDTH)
                 .fill(color)
-                .stroke(egui::Stroke::new(BAR_OUTLINE_WIDTH, color))
+                .stroke(if choice.holds(spec.key) {
+                    egui::Stroke::new(CHOSEN_OUTLINE_WIDTH, outline)
+                } else {
+                    egui::Stroke::new(BAR_OUTLINE_WIDTH, color)
+                })
         })
         .collect();
     let labels = specs.to_vec();
@@ -162,16 +189,34 @@ fn chart(ui: &mut egui::Ui, specs: &[BarSpec], stale: bool) {
         .x_axis_formatter(move |mark, _| axis_label(&labels, mark.value))
         .show(ui, |plot_ui| {
             plot_ui.bar_chart(BarChart::new("C/N0", bars));
+            let clicked = plot_ui.response().clicked();
+            let at = plot_ui.pointer_coordinate().filter(|_| clicked);
+            if let Some(key) = at.and_then(|at| bar_at(specs, at.x, at.y)) {
+                choice.toggle(key);
+                // The bars are made already.
+                plot_ui.ctx().request_repaint();
+            }
         });
 }
 
-/// Draws the table of the signals.
-fn table(ui: &mut egui::Ui, signals: &[SignalInfo], stale: bool) {
+/// Draws the table of the signals. The rows of the chosen satellite have the background
+/// of a selection; a click on a row chooses its satellite, or ends that.
+fn table(ui: &mut egui::Ui, signals: &[SignalInfo], stale: bool, choice: &mut Choice) {
     egui::ScrollArea::both()
         .auto_shrink([false, true])
         .show(ui, |ui| {
+            let marked = *choice;
+            let keys: Vec<SatelliteKey> = sorted_signals(signals).into_iter().map(key_of).collect();
             egui::Grid::new("signal_table")
-                .striped(true)
+                .with_row_color(move |row, style| {
+                    // The first row holds the titles.
+                    let key = row.checked_sub(1).and_then(|i| keys.get(i));
+                    if key.is_some_and(|&key| marked.holds(key)) {
+                        Some(style.visuals.selection.bg_fill)
+                    } else {
+                        (row % 2 == 1).then_some(style.visuals.grid_stripe_fill())
+                    }
+                })
                 .num_columns(12)
                 .show(ui, |ui| {
                     for title in [
@@ -191,7 +236,7 @@ fn table(ui: &mut egui::Ui, signals: &[SignalInfo], stale: bool) {
                         ui.strong(title);
                     }
                     ui.end_row();
-                    for s in sorted_signals(signals) {
+                    for (place, s) in sorted_signals(signals).into_iter().enumerate() {
                         let cells = [
                             satellite_label(s.satellite, s.gnss_id, s.sv_id),
                             code_text(s),
@@ -216,28 +261,41 @@ fn table(ui: &mut egui::Ui, signals: &[SignalInfo], stale: bool) {
                             iono_model_text(s.iono_model),
                             yes_no(s.pr_smoothed).to_owned(),
                         ];
-                        for cell in cells {
-                            value_label(ui, cell, stale);
-                        }
+                        let texts = cells.map(|cell| value_label(ui, cell, stale).rect);
                         ui.end_row();
+                        // The whole row takes the click, also between its texts.
+                        if let Some(mut row) = texts.into_iter().reduce(egui::Rect::union) {
+                            row.max.x = ui.clip_rect().right();
+                            let id = ui.scope_id().with(("signal_row", place));
+                            if ui.interact(row, id, egui::Sense::click()).clicked() {
+                                choice.toggle(key_of(s));
+                                ui.ctx().request_repaint();
+                            }
+                        }
                     }
                 });
         });
 }
 
 /// Draws the signal panel.
-pub(crate) fn show(ui: &mut egui::Ui, sig: Option<&Latest<NavSig>>, now: Instant) {
+pub(crate) fn show(
+    ui: &mut egui::Ui,
+    sig: Option<&Latest<NavSig>>,
+    now: Instant,
+    choice: &mut Choice,
+    recording: bool,
+) {
     ui.heading("Signals");
     let Some(sig) = sig else {
-        ui.label(format!("No {} yet", NavSig::NAME));
+        ui.label(none_text(NavSig::NAME, recording));
         return;
     };
     let stale = sig.is_stale(now);
     let specs = bar_specs(&sig.value.signals);
     ui.label("Dark bar: the signal is used in the solution (prUsed). Pale bar: not used.");
-    chart(ui, &specs, stale);
+    chart(ui, &specs, stale, choice);
     ui.separator();
-    table(ui, &sig.value.signals, stale);
+    table(ui, &sig.value.signals, stale, choice);
 }
 
 #[cfg(test)]

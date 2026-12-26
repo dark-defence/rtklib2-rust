@@ -1,3 +1,6 @@
+// Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu.
+// BSD 2-Clause license, see LICENSE.
+
 //! NMEA 0183 text: the GGA sentence.
 //!
 //! Writes the GGA sentence as RTKLIB-EX does, with the angles in degrees and arc minutes.
@@ -34,6 +37,7 @@
 //!   and gives `4900.0000000`. A degree of 90 or 180 after the carry prints `9000.0000000`
 //!   or `18000.0000000`.
 
+use crate::angle::{self, Angle, SEXAGESIMAL_STEP as ARC_STEP};
 use alloc::format;
 use alloc::string::String;
 use rtklib2_core::spp::SolutionStatus;
@@ -71,9 +75,6 @@ const SECOND_CARRY_MARGIN: f64 = 1.0 / 140_737_488_355_328.0;
 ///
 /// RTKLIB-EX value.
 const ARC_SECOND_UNIT: f64 = 1e-7;
-
-/// Arc minutes of one degree. Also arc seconds of one arc minute.
-const ARC_STEP: f64 = 60.0;
 
 /// Decimals of the arc minutes in the sentence.
 /// RTKLIB-EX value.
@@ -172,24 +173,16 @@ pub fn gga_quality(status: SolutionStatus) -> u8 {
 
 /// Splits a non-negative angle (deg) into whole degrees and arc minutes with 7 decimals.
 ///
-/// The arc seconds are rounded to 7 decimals (a unit of 1e-7 arc second). A rounding of
-/// the arc seconds to 60 goes to the minutes, and 60 minutes go to the degrees. The
-/// truncation to whole numbers is the floor of a non-negative value. Minutes that print
-/// as 60 with 7 decimals go to the degree (known difference KD-R37-6).
+/// The arc seconds are rounded to 7 decimals (a unit of 1e-7 arc second), with the carry
+/// of [`angle::split`]. Minutes that print as 60 with 7 decimals go to the degree (known
+/// difference KD-R37-6).
 fn degrees_minutes(angle: f64) -> (f64, f64) {
-    let mut degrees = (angle as u64) as f64;
-    let rest = (angle - degrees) * ARC_STEP;
-    let mut minutes = (rest as u64) as f64;
-    let rest = (rest - minutes) * ARC_STEP;
-    let mut seconds = ((rest / ARC_SECOND_UNIT + 0.5) as u64) as f64 * ARC_SECOND_UNIT;
-    if seconds >= ARC_STEP {
-        seconds = 0.0;
-        minutes += 1.0;
-        if minutes >= ARC_STEP {
-            minutes = 0.0;
-            degrees += 1.0;
-        }
-    }
+    let Angle {
+        degrees,
+        minutes,
+        seconds,
+        ..
+    } = angle::split(angle, ARC_SECOND_UNIT);
     let minutes = minutes + seconds / ARC_STEP;
     let printed = format!("{minutes:.MINUTE_DECIMALS$}");
     if printed.parse::<f64>().is_ok_and(|value| value >= ARC_STEP) {

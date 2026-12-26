@@ -115,6 +115,7 @@ fn signal(code: Code, pseudorange: f64, phase: f64, lli: u8) -> SignalObs {
         doppler: None,
         snr: None,
         lli,
+        ..SignalObs::new(code)
     }
 }
 
@@ -197,6 +198,7 @@ fn a_zero_field_is_none() {
             doppler: None,
             snr: None,
             lli: 0,
+            ..SignalObs::new(Code::L2W)
         }]
     );
     assert_eq!(sat.best_pseudorange(0), None);
@@ -583,6 +585,9 @@ fn doppler_strength_and_two_lines_of_types() {
         doppler: Some(-3.5),
         snr: Some(45.0),
         lli: 1,
+        // The digit 5 after the L1 value: 5 * 0.004 cycles.
+        phase_std: Some(5.0 * 0.004),
+        ..SignalObs::new(Code::L1C)
     };
     let l2w = SignalObs {
         source_slot: None,
@@ -592,6 +597,7 @@ fn doppler_strength_and_two_lines_of_types() {
         doppler: Some(-4.5),
         snr: Some(46.0),
         lli: 4,
+        ..SignalObs::new(Code::L2W)
     };
     let l5x = SignalObs {
         source_slot: None,
@@ -601,8 +607,99 @@ fn doppler_strength_and_two_lines_of_types() {
         doppler: None,
         snr: None,
         lli: 2,
+        ..SignalObs::new(Code::L5X)
     };
     assert_eq!(sat.signals, vec![l1c, l2w, l5x]);
+}
+
+/// The deviations of the digits 1 to 9: 0.01 * 2^(digit + 5) m for a pseudorange and
+/// digit * 0.004 cycles for a phase (the rule of RTKLIB-EX). Any other character, also
+/// 0 and a blank, gives no deviation and no error. The digit after a Doppler or a signal
+/// strength value is not read.
+#[test]
+fn digit_after_a_value_gives_the_deviation() {
+    let code_std = [0.64, 1.28, 2.56, 5.12, 10.24, 20.48, 40.96, 81.92, 163.84];
+    let mut cases: Vec<(char, Option<f64>, Option<f64>)> = (1..=9u8)
+        .zip(code_std)
+        .map(|(digit, code)| {
+            (
+                char::from(b'0' + digit),
+                Some(code),
+                Some(f64::from(digit) * 0.004),
+            )
+        })
+        .collect();
+    cases.extend(['0', ' ', 'A', 'd', '.', '-'].map(|other| (other, None, None)));
+    for (digit, code, phase) in cases {
+        let text = header_with_types("2.11", &["C1", "L1", "D1", "S1"]);
+        let data = [
+            obs_field("200.000", ' ', digit),
+            obs_field("100.000", ' ', digit),
+            obs_field("-3.500", ' ', digit),
+            obs_field("45.000", ' ', digit),
+        ]
+        .concat();
+        let text = format!("{text}{}  0  1G 3\n{data}\n", epoch_time("0.0000000"));
+        let obs = parse(&text).unwrap();
+        let expected = SignalObs {
+            pseudorange: Some(200.0),
+            phase: Some(100.0),
+            doppler: Some(-3.5),
+            snr: Some(45.0),
+            pseudorange_std: code,
+            phase_std: phase,
+            ..SignalObs::new(Code::L1C)
+        };
+        assert_eq!(
+            obs.epochs[0].satellites[0].signals,
+            vec![expected],
+            "digit {digit:?}"
+        );
+    }
+}
+
+/// C1 and P1 of one satellite are two records, and each keeps the digit of its own field.
+#[test]
+fn deviation_stays_with_the_record_of_its_field() {
+    let text = header_with_types("2.11", &["C1", "P1"]);
+    let data = [
+        obs_field("200.000", ' ', '3'),
+        obs_field("201.000", ' ', '7'),
+    ]
+    .concat();
+    let text = format!("{text}{}  0  1G 3\n{data}\n", epoch_time("0.0000000"));
+    let obs = parse(&text).unwrap();
+    let sat = &obs.epochs[0].satellites[0];
+    // C1 (code 1C) has the higher priority.
+    assert_eq!(sat.pseudorange_std(0, None), Some((Code::L1C, 2.56)));
+    assert_eq!(sat.signals[1].code, Code::L1W);
+    assert_eq!(sat.signals[1].pseudorange_std, Some(40.96));
+}
+
+/// A blank value gives no deviation, except a phase with a loss of lock indicator:
+/// RTKLIB-EX keeps that field with its digit. A field that ends before the digit has no
+/// deviation.
+#[test]
+fn deviation_of_a_field_with_a_blank_value() {
+    let text = header_with_types("2.11", &["C1", "L1", "P2"]);
+    let data = [
+        obs_field("", ' ', '7'),
+        obs_field("", '1', '7'),
+        format!("{:>14}", "300.000"),
+    ]
+    .concat();
+    let text = format!("{text}{}  0  1G 3\n{data}\n", epoch_time("0.0000000"));
+    let obs = parse(&text).unwrap();
+    let l1 = SignalObs {
+        lli: 1,
+        phase_std: Some(7.0 * 0.004),
+        ..SignalObs::new(Code::L1C)
+    };
+    let l2 = SignalObs {
+        pseudorange: Some(300.0),
+        ..SignalObs::new(Code::L2W)
+    };
+    assert_eq!(obs.epochs[0].satellites[0].signals, vec![l1, l2]);
 }
 
 #[test]
@@ -646,6 +743,7 @@ fn type_names_are_converted_by_version_and_system() {
                 doppler: None,
                 snr: None,
                 lli: 0,
+                ..SignalObs::new(Code::L1W)
             },
             SignalObs {
                 source_slot: None,
@@ -655,6 +753,7 @@ fn type_names_are_converted_by_version_and_system() {
                 doppler: None,
                 snr: None,
                 lli: 0,
+                ..SignalObs::new(Code::L1C)
             },
         ]
     );
@@ -841,6 +940,40 @@ fn a_file_that_ends_inside_an_epoch_gives_the_epochs_before_it() {
     );
     let obs = parse(&text).unwrap();
     assert_eq!(obs.epochs.len(), 1);
+}
+
+/// Epoch count and satellites of the last epoch of a file that is read from bytes.
+fn epochs_of(bytes: &[u8]) -> (usize, usize) {
+    let obs = read_obs(bytes).unwrap();
+    let last = obs.epochs.last().map_or(0, |epoch| epoch.satellites.len());
+    (obs.epochs.len(), last)
+}
+
+// Source: the lines of the stored file. Line 251 is the record of the last satellite of
+// the epoch 00:12:30, the 26th epoch; a value ends in column 14 of its field of 16 columns.
+#[test]
+fn a_file_cut_inside_a_value_of_the_last_record_drops_the_epoch() {
+    let file = stored_file();
+    let lines: Vec<&[u8]> = file.split_inclusive(|byte| *byte == b'\n').collect();
+    let before = lines[..250].concat();
+    let record = lines[250].strip_suffix(b"\n").unwrap();
+    let cut = |last: &[u8]| epochs_of(&[before.as_slice(), last].concat());
+    for column in [3, 9, 13, 24, 25, 27, 40] {
+        assert_eq!(cut(&record[..column]).0, 25, "column {column}");
+    }
+    assert_eq!(cut(format!("{:>13}", "-").as_bytes()).0, 25);
+    let whole = epochs_of(&lines[..251].concat());
+    assert_eq!(whole.0, 26);
+    assert_eq!(cut(record), whole);
+    assert_eq!(cut(&[record, b"\r".as_slice()].concat()), whole);
+}
+
+// Source: the lines of the stored C file `testglo_211.obs`: each record has two lines.
+#[test]
+fn a_file_without_the_second_line_of_the_last_record_drops_the_epoch() {
+    let text = std::fs::read_to_string(testdata("reference").join("testglo_211.obs")).unwrap();
+    let cut = text.trim_end_matches('\n').rsplit_once('\n').unwrap().0;
+    assert_eq!(epochs_of(format!("{cut}\n").as_bytes()).0, 185);
 }
 
 // Source: the rule of no panic on input data and the count fields of RTKLIB-EX (3

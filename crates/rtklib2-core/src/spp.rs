@@ -2,11 +2,19 @@
 
 //! Single point positioning (SPP) with the pseudoranges of all satellite systems.
 //!
-//! The engine follows the single point positioning of RTKLIB-EX for the default options of
-//! `rnx2rtkp`: the first frequency pseudorange, the broadcast ionosphere model, the
-//! Saastamoinen troposphere model and the broadcast ephemeris. Which systems are used is the
-//! option [`SppOptions::systems`]. The SNR mask and code bias files are not supported.
-//! Explicit SBAS selection uses type 9 satellite positions, without SBAS corrections.
+//! The engine follows the single point positioning of RTKLIB-EX. It always uses what the
+//! default options of `rnx2rtkp` select: the first frequency pseudorange, the broadcast
+//! ionosphere model, the Saastamoinen troposphere model and the broadcast ephemeris. The
+//! values of the ionosphere model are those of GPS or those of QZSS
+//! ([`SppOptions::ionosphere`]). Which systems are used is the option
+//! [`SppOptions::systems`]. The weight of a pseudorange follows the error terms of the
+//! options ([`SppOptions::phase_error`]), also the signal strength term
+//! ([`SppOptions::snr_error`]) and the receiver error term
+//! ([`SppOptions::receiver_error`]), both off by default. An SNR mask
+//! ([`SppOptions::snr_mask`]) and lists of excluded and included satellites
+//! ([`SppOptions::excluded_satellites`], [`SppOptions::included_satellites`]) select the
+//! satellites, all off by default. Code bias files are not supported. Explicit SBAS
+//! selection uses type 9 satellite positions, without SBAS corrections.
 //!
 //! The states are the receiver position and clock values in m. RTKLIB-EX estimates nine
 //! states: the position, the clock of GPS and SBAS, and one clock offset for each of
@@ -71,6 +79,7 @@ mod options;
 mod position;
 mod pseudorange;
 mod raim;
+mod snr;
 mod solution;
 mod velocity;
 use crate::atmos::Klobuchar;
@@ -81,8 +90,10 @@ use crate::sat::{Satellite, System};
 use crate::signal::Code;
 use crate::time::Time;
 use alloc::vec::Vec;
-pub use options::SppOptions;
+pub use options::{SppIonosphere, SppOptions};
 pub(crate) use pseudorange::{error_factor, is_excluded};
+pub use snr::SnrMask;
+pub(crate) use snr::power_term as snr_power_term;
 pub use solution::{EnuDeviations, Solution, SolutionStatus, TimeOffset, Velocity};
 
 /// Number of states of the RTKLIB-EX least squares problem: the position, the clock of GPS
@@ -138,6 +149,13 @@ struct SatData {
     /// The Doppler (Hz) of the first frequency, as stored,
     /// from [`SatObs::doppler`](crate::obs::SatObs::doppler).
     doppler: Option<f64>,
+    /// Signal strength (dB-Hz) of the first frequency as a 32-bit value, from
+    /// [`SatObs::snr`](crate::obs::SatObs::snr); 0.0 when the record has none.
+    snr: f32,
+    /// Pseudorange standard deviation (m) of the first frequency as a 32-bit value, from
+    /// [`SatObs::pseudorange_std`](crate::obs::SatObs::pseudorange_std); 0.0 when the
+    /// record has none.
+    pseudorange_std: f32,
 }
 
 /// One row of the least squares problem, from [`rescode_with_looks`].
@@ -176,6 +194,34 @@ struct Kept {
     looks: Vec<Option<(f64, f64)>>,
     /// The used records of the last residual pass with their residuals.
     rows: Vec<(usize, f64)>,
+}
+
+/// One record of an epoch as [`Spp::solve_with_satellites`] gives it.
+///
+/// Known difference K13: when a kept RAIM trial has two records of one satellite side by
+/// side, RTKLIB-EX never writes the slot of the second one in the residual pass, and still
+/// copies that slot: the angles hold 0 or the value of an earlier trial; the used flag and
+/// the residual hold the value of an earlier trial or memory that was never set. Here that
+/// record has no angles, is not used and has no residual, and so does the second record of
+/// such a pair when no trial is kept.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq)]
+pub struct SppSatellite {
+    /// The satellite.
+    pub satellite: Satellite,
+    /// Azimuth (rad). `None` when the record did not reach the elevation step of the last
+    /// iteration. After a kept RAIM trial the dropped record has the value that it had
+    /// before that trial.
+    pub azimuth: Option<f64>,
+    /// Elevation (rad), also below the mask; `None` as for the azimuth.
+    pub elevation: Option<f64>,
+    /// The record is used in the last iteration.
+    pub used: bool,
+    /// The pseudorange residual (m) of a used record; `None` when the record is not used.
+    pub residual: Option<f64>,
+    /// Signal strength (dB-Hz) of the first frequency, in single precision as RTKLIB-EX
+    /// holds it; `None` when the record has none.
+    pub snr: Option<f64>,
 }
 
 /// What the RTK engine reads from the SPP of its rover: the solution, the look angles, the
@@ -217,6 +263,8 @@ pub(crate) struct RecordForRtk {
     pub used: bool,
     /// The residual of a used record, else 0.0.
     pub residual: f64,
+    /// Signal strength (dB-Hz), 0.0 when the record has none.
+    pub snr: f32,
 }
 
 /// Square.
@@ -243,9 +291,10 @@ impl Spp {
     /// Computes the position of one epoch from the first frequency pseudoranges of the
     /// satellites of [`SppOptions::systems`].
     ///
-    /// Records of other systems are dropped first, also before the rule for duplicated
-    /// records. The satellite states come from [`Navigation::satellite_state`] at the
-    /// observation time with the transmission pseudorange.
+    /// Records of other systems and of [`SppOptions::excluded_satellites`] are dropped
+    /// first, also before the rule for duplicated records. The satellite states come from
+    /// [`Navigation::satellite_state`] at the observation time with the transmission
+    /// pseudorange.
     ///
     /// The pseudorange of a satellite and its code are those of the slot 0, and the
     /// transmission time uses the first slot that has a value: with a code selection of the
@@ -264,8 +313,8 @@ impl Spp {
     /// with a bad geometry still moves the start of the next epoch.
     ///
     /// RAIM ([`SppOptions::raim`]) runs only when the first solve fails with any error and
-    /// the epoch has 6 or more records of the systems of the options. The records without a
-    /// satellite state count; the number 6 changes no result, because a trial has one
+    /// the epoch has 6 or more records that are not dropped (see above). The records without
+    /// a satellite state count; the number 6 changes no result, because a trial has one
     /// record less and needs 5 used satellites. Trial `i` solves again without the record
     /// `i` (one record, not one satellite), in the order of the records, with the same
     /// satellite states and clock values 0. The first trial starts at (0, 0, 0), and each
@@ -287,10 +336,10 @@ impl Spp {
     /// The velocity ([`Solution::velocity`]) is estimated after a valid position, also
     /// after a kept RAIM trial, from the Doppler of the used records of that solution: four
     /// states, the velocity and the clock drift, by least squares with the standard
-    /// deviation of 1 Hz for each Doppler. The Doppler of a record is [`SatObs::doppler`]
-    /// of the first frequency index, and its frequency is the one of the code of the
-    /// pseudorange. After a kept trial the records and look angles are those of the trial,
-    /// mapped back to the list of the records.
+    /// deviation [`SppOptions::doppler_error`] for each Doppler. The Doppler of a record is
+    /// [`SatObs::doppler`] of the first frequency index, and its frequency is the one of
+    /// the code of the pseudorange. After a kept trial the records and look angles are
+    /// those of the trial, mapped back to the list of the records.
     ///
     /// Each iteration estimates the position, the clock of GPS and SBAS when a satellite of
     /// one of them is used, and the clock value of each other group that has a used
@@ -300,18 +349,17 @@ impl Spp {
     /// observation time, and each value of [`Solution::time_offsets`] is the whole receiver
     /// clock bias of its system.
     ///
-    /// Errors: [`Error::NoObservations`] when no record of the epoch belongs to a system of
-    /// the options; [`Error::TooFewSatellites`] when an iteration has fewer used satellites
-    /// than 3 plus the number of groups with a used satellite (in RTKLIB-EX the constraint
-    /// rows count); [`Error::SingularMatrix`]; [`Error::NotConverged`];
-    /// [`Error::BadGeometry`] when the GDOP of the used satellites is not above 0 or is above
-    /// 30.
+    /// Errors: [`Error::NoObservations`] when every record of the epoch is dropped (see
+    /// above); [`Error::TooFewSatellites`] when an iteration has fewer used satellites than 3
+    /// plus the number of groups with a used satellite (in RTKLIB-EX the constraint rows
+    /// count); [`Error::SingularMatrix`]; [`Error::NotConverged`]; [`Error::BadGeometry`]
+    /// when the GDOP of the used satellites is not above 0 or is above 30.
     ///
     /// The group delay of a satellite is the one of `SatState::group_delay` (the first
     /// record); see the module text for the rules of each system. The ionosphere model is
-    /// the one of GPS for every system, scaled by the frequency of the code (the GLONASS
-    /// channel is the one of the first record). NavIC is not checked against the output of
-    /// the C program.
+    /// the one of GPS for every system, with the values that [`SppOptions::ionosphere`]
+    /// selects, scaled by the frequency of the code (the GLONASS channel is the one of the
+    /// first record). NavIC is not checked against the output of the C program.
     ///
     /// Differences from C, besides K10 and K11 (K13 is the last bullet; K14 is the one before):
     ///
@@ -366,12 +414,74 @@ impl Spp {
         if sats.is_empty() {
             return Err(Error::NoObservations);
         }
-        self.solve_records(epoch.time, sats, nav.klobuchar())
+        let klobuchar = self.ionosphere_values(nav);
+        self.solve_records(epoch.time, sats, klobuchar)
+    }
+
+    /// [`Spp::solve`], and the records of the epoch with their look angles, use, residual
+    /// and signal strength.
+    ///
+    /// The solution and the change of the engine position are those of [`Spp::solve`]. The
+    /// list has one entry for each record of the systems of the options, without the
+    /// excluded satellites, in the order of `epoch.satellites`. The number of used entries
+    /// is [`Solution::satellites`].
+    ///
+    /// Errors: those of [`Spp::solve`]; there is no list then.
+    ///
+    /// ```
+    /// use rtklib2_core::ephemeris::Navigation;
+    /// use rtklib2_core::obs::ObsEpoch;
+    /// use rtklib2_core::spp::{Spp, SppOptions};
+    /// use rtklib2_core::time::Time;
+    /// use rtklib2_core::Error;
+    ///
+    /// let mut spp = Spp::new(SppOptions::default());
+    /// let nav = Navigation::new(Vec::new(), None);
+    /// let epoch = ObsEpoch {
+    ///     time: Time::from_gps_week(1316, 0.0)?,
+    ///     satellites: Vec::new(),
+    ///     code_selection: None,
+    /// };
+    /// assert_eq!(spp.solve_with_satellites(&epoch, &nav), Err(Error::NoObservations));
+    /// # Ok::<(), Error>(())
+    /// ```
+    pub fn solve_with_satellites(
+        &mut self,
+        epoch: &ObsEpoch,
+        nav: &Navigation,
+    ) -> Result<(Solution, Vec<SppSatellite>), Error> {
+        let detail = self.solve_for_rtk(self.position, epoch, nav);
+        let solution = detail.result?;
+        let satellites = detail
+            .records
+            .into_iter()
+            .map(|record| SppSatellite {
+                satellite: record.satellite,
+                azimuth: record.azel.map(|(azimuth, _)| azimuth),
+                elevation: record.azel.map(|(_, elevation)| elevation),
+                used: record.used,
+                residual: record.used.then_some(record.residual),
+                snr: (record.snr > 0.0).then(|| f64::from(record.snr)),
+            })
+            .collect();
+        Ok((solution, satellites))
+    }
+
+    /// The Klobuchar values of the store that [`SppOptions::ionosphere`] selects.
+    fn ionosphere_values<'a>(&self, nav: &'a Navigation) -> Option<&'a Klobuchar> {
+        match self.options.ionosphere {
+            SppIonosphere::Broadcast => nav.klobuchar(),
+            // eight values of 0 are no values, as for a missing message
+            SppIonosphere::BroadcastQzss => {
+                nav.qzss_klobuchar().filter(|values| values.has_values())
+            }
+        }
     }
 
     /// Satellites whose states this epoch requests, in observation order.
     ///
-    /// Includes only enabled systems with a transmission pseudorange from the epoch's
+    /// Includes only enabled systems, without the excluded satellites
+    /// ([`SppOptions::excluded_satellites`]), with a transmission pseudorange from the epoch's
     /// code selection. A range in another usable primary slot still requests a state.
     /// Missing ranges keep their ordinary solve behavior but request no state.
     /// Use with [`LiveNavigation::set_epoch`](crate::ephemeris::LiveNavigation::set_epoch)
@@ -389,16 +499,19 @@ impl Spp {
         epoch: &'a ObsEpoch,
     ) -> impl Iterator<Item = (&'a SatObs, Option<f64>)> + 'a {
         let systems = &self.options.systems;
+        let excluded = &self.options.excluded_satellites;
         let selection = epoch.code_selection.as_ref();
         epoch
             .satellites
             .iter()
-            .filter(move |obs| systems.contains(&obs.satellite.system()))
+            .filter(move |obs| {
+                systems.contains(&obs.satellite.system()) && !excluded.contains(&obs.satellite)
+            })
             .map(move |obs| (obs, obs.transmission_pseudorange(selection)))
     }
 
-    /// The records of the systems of the options with the satellite state and the first
-    /// frequency observation, in the order of the epoch.
+    /// The records of the systems of the options, without the excluded satellites, with the
+    /// satellite state and the first frequency observation, in the order of the epoch.
     fn records(&self, epoch: &ObsEpoch, nav: &Navigation) -> Vec<SatData> {
         let selection = epoch.code_selection.as_ref();
         let mut sats = Vec::new();
@@ -410,14 +523,19 @@ impl Spp {
                 observation: obs.pseudorange(0, selection),
                 channel: nav.glonass_channel(obs.satellite),
                 doppler: obs.doppler(0, selection).map(|(_, doppler)| doppler),
+                snr: obs.snr(0, selection).map_or(0.0, |(_, snr)| snr as f32),
+                pseudorange_std: obs
+                    .pseudorange_std(0, selection)
+                    .map_or(0.0, |(_, std)| std as f32),
             });
         }
         sats
     }
 
-    /// [`Spp::solve`] for the RTK engine: it sets the start position, runs the same solve
-    /// and also gives what RTKLIB-EX keeps for the solution (see [`SppForRtk`]). An epoch
-    /// without records of the systems gives [`Error::NoObservations`] and no records.
+    /// [`Spp::solve`] for the RTK engine and [`Spp::solve_with_satellites`]: it sets the
+    /// start position, runs the same solve and also gives what RTKLIB-EX keeps for the
+    /// solution (see [`SppForRtk`]). An epoch without records of the systems gives
+    /// [`Error::NoObservations`] and no records.
     pub(crate) fn solve_for_rtk(
         &mut self,
         start: [f64; 3],
@@ -434,7 +552,8 @@ impl Spp {
                 Kept::default(),
             );
         }
-        self.solve_detail(epoch.time, sats, nav.klobuchar())
+        let klobuchar = self.ionosphere_values(nav);
+        self.solve_detail(epoch.time, sats, klobuchar)
     }
 
     /// [`Spp::solve_kept`] with the data that RTKLIB-EX keeps, for [`Spp::solve_for_rtk`] (see
@@ -480,6 +599,7 @@ impl Spp {
                     azel,
                     used: row.is_some(),
                     residual: row.map_or(0.0, |&(_, residual)| residual),
+                    snr: sat.snr,
                 }
             });
         SppForRtk {

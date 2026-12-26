@@ -4,7 +4,7 @@ use super::least_squares::least_squares;
 use super::pseudorange::rescode_with_looks;
 use super::{
     CLOCK_GROUPS, Kept, MAX_ITERATIONS, NX, OFFSET_SYSTEMS, POSITION_STATES, SatData, Solution,
-    SolutionStatus, Spp, TimeOffset, UsedRecord,
+    SolutionStatus, Spp, SppOptions, TimeOffset, UsedRecord,
 };
 use crate::atmos::Klobuchar;
 use crate::consts::CLIGHT;
@@ -33,7 +33,11 @@ impl Spp {
         sats: &[SatData],
         klobuchar: Option<&Klobuchar>,
     ) -> Result<(Solution, Vec<f64>, Vec<UsedRecord>), Error> {
-        Self::estimate_into(position, elevation_mask, time, sats, klobuchar, None)
+        let options = SppOptions {
+            elevation_mask,
+            ..SppOptions::default()
+        };
+        Self::estimate_into(position, &options, time, sats, klobuchar, None)
     }
 
     /// The iteration of the least squares and the check of the solution for the records of
@@ -50,7 +54,7 @@ impl Spp {
     /// [`Kept`]); without it nothing is built for them.
     pub(super) fn estimate_into(
         position: &mut [f64; POSITION_STATES],
-        elevation_mask: f64,
+        options: &SppOptions,
         time: Time,
         sats: &[SatData],
         klobuchar: Option<&Klobuchar>,
@@ -71,7 +75,7 @@ impl Spp {
                 &x,
                 time,
                 klobuchar,
-                elevation_mask,
+                options,
                 kept.as_deref_mut()
                     .map_or(&mut [][..], |k| &mut k.looks[..]),
             );
@@ -113,7 +117,7 @@ impl Spp {
             if norm(&dx) < CONVERGENCE_LIMIT {
                 // The position is set before the solution is validated.
                 *position = [x[0], x[1], x[2]];
-                let gdop = dops(&azels, elevation_mask).map(|d| d.gdop);
+                let gdop = dops(&azels, options.elevation_mask).map(|d| d.gdop);
                 let geometry_ok = matches!(gdop, Some(g) if g > 0.0 && g <= MAX_GDOP);
                 // Without `kept` nothing reads the `Solution` on this path, so the test comes
                 // first and nothing is built.

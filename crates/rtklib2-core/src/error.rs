@@ -10,7 +10,8 @@ pub enum Error {
     InvalidCoordinate,
     /// A satellite system, PRN number or satellite id is not valid.
     InvalidSatellite,
-    /// The epoch has no observation of a system that the engine uses.
+    /// The epoch has no observation of a satellite that the engine uses: its system is in
+    /// the options and it is not excluded.
     NoObservations,
     /// Too few satellites are usable: fewer than 3 plus one clock state for each system
     /// group with a used satellite (GPS and SBAS are one group). `used` is the number of
@@ -19,9 +20,13 @@ pub enum Error {
         /// Number of satellites that the last iteration used.
         used: usize,
     },
-    /// The normal matrix of the least squares problem cannot be inverted.
+    /// A matrix cannot be inverted: the normal matrix of a least squares problem, or the
+    /// transformation of [`lambda`](crate::lambda). In [`rtk`](crate::rtk), also the
+    /// matrix of a measurement update that is not positive definite, or a gain that is not
+    /// finite.
     SingularMatrix,
-    /// The iteration did not converge within the limit.
+    /// An iteration or a search did not end within its limit, or a search found fewer
+    /// results than asked.
     NotConverged,
     /// The solution has a bad satellite geometry: the GDOP is not above 0 or is
     /// above the limit. `gdop` is `None` when the GDOP cannot be computed.
@@ -31,8 +36,10 @@ pub enum Error {
     },
     /// An option of the RTK engine is not valid: for example the number of frequencies is
     /// not 1 to 4, the number of iterations is 0, or a number is not finite or is negative
-    /// where it must not be. RTKLIB-EX does not check these options (known difference K15
-    /// of the module documentation of `rtklib2_core::rtk`).
+    /// where it must not be. Also a level of an SNR mask that is not finite
+    /// ([`SnrMask::try_new`](crate::spp::SnrMask::try_new)). RTKLIB-EX does not check
+    /// these values (known difference K15 of the module documentation of
+    /// `rtklib2_core::rtk`).
     InvalidOptions,
     /// The base station has no observation for the epoch.
     NoBaseObservations,
@@ -60,6 +67,11 @@ pub enum Error {
     /// [`Rtk::solve`](crate::rtk::Rtk::solve) gives it and keeps the state of before the
     /// call (known difference D20 of `rtklib2_core::rtk`).
     NotFinite,
+    /// The size of an input is not valid: no value, no result asked for, or a matrix that
+    /// is not square or does not fit the vector.
+    InvalidSize,
+    /// A matrix that must be positive definite, such as a covariance, is not.
+    NotPositiveDefinite,
 }
 
 impl fmt::Display for Error {
@@ -92,6 +104,8 @@ impl fmt::Display for Error {
                 write!(f, "not enough double differences: {count}")
             }
             Error::NotFinite => f.write_str("value is not finite"),
+            Error::InvalidSize => f.write_str("invalid size"),
+            Error::NotPositiveDefinite => f.write_str("matrix is not positive definite"),
         }
     }
 }
@@ -108,6 +122,15 @@ mod tests {
         assert_eq!(Error::InvalidCoordinate.to_string(), "invalid coordinate");
         assert_eq!(Error::NotFinite.to_string(), "value is not finite");
         assert_ne!(Error::InvalidCoordinate, Error::NotFinite);
+    }
+
+    #[test]
+    fn the_matrix_errors_have_a_text() {
+        assert_eq!(Error::InvalidSize.to_string(), "invalid size");
+        assert_eq!(
+            Error::NotPositiveDefinite.to_string(),
+            "matrix is not positive definite"
+        );
     }
 
     /// The text of each variant that the RTK engine adds.

@@ -1,3 +1,6 @@
+// Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu.
+// BSD 2-Clause license, see LICENSE.
+
 //! The replay of an input file by its time tag file (`::T`): the read side of the file
 //! stream of RTKLIB-EX. A read gives the bytes of the data file up to the position of
 //! the first record whose tick is above the target tick,

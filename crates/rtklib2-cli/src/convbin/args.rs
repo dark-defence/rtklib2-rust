@@ -6,11 +6,14 @@
 
 use rtklib2_core::coord::EcefPosition;
 use rtklib2_core::sat::{Satellite, System};
+// The tests of this module build the times that they expect.
+#[cfg(test)]
 use rtklib2_core::time::{CalendarFields, Time};
 use rtklib2_formats::convert::obstypes::{ObsKinds, SignalMask};
 use rtklib2_formats::convert::options::{ConvertOptions, InputFormat, add_comment};
+use rtklib2_stream::rinex_files::RINEX_FILES;
 
-use crate::options::{OptionError, number, value};
+use crate::options::{OptionError, number, read_time, real, value, values};
 
 /// Help text of the command, for the options and the format of this program.
 pub(crate) const HELP_TEXT: &str = "
@@ -92,7 +95,7 @@ pub(crate) const HELP_TEXT: &str = "
 const OUTPUT_OPTIONS: [&str; OUTPUT_COUNT] = ["-o", "-n", "-g", "-h", "-q", "-l", "-b", "-i", "-s"];
 
 /// Number of the output files: observation, navigation (seven kinds) and SBAS log.
-pub(crate) const OUTPUT_COUNT: usize = 9;
+pub(crate) const OUTPUT_COUNT: usize = RINEX_FILES.len();
 
 /// The RINEX versions of `-v` that the converter writes, in hundredths.
 const VERSIONS_2: std::ops::RangeInclusive<i32> = 210..=212;
@@ -109,9 +112,6 @@ const END_DATE: [f64; 6] = [2037.0, 12.0, 31.0, 0.0, 0.0, 0.0];
 
 /// Initial RTCM date of RTKLIB-EX.
 const REFERENCE_DATE: [f64; 6] = [2010.0, 1.0, 1.0, 0.0, 0.0, 0.0];
-
-/// Index of the hour in a date of six fields.
-const TIME_FIELD: usize = 3;
 
 /// Seconds in an hour, for `-span`.
 const SECONDS_PER_HOUR: f64 = 3600.0;
@@ -201,16 +201,6 @@ pub(crate) struct Config {
     pub(crate) input: String,
 }
 
-/// The number that `text` holds, for the option `name`.
-pub(crate) fn real(name: &str, text: &str) -> Result<f64, OptionError> {
-    match text.parse::<f64>() {
-        Ok(number) if number.is_finite() => Ok(number),
-        _ => Err(OptionError(format!(
-            "value of {name} is not a number: {text}"
-        ))),
-    }
-}
-
 /// The integer at the start of `text`: blanks, a sign and digits; the rest of the
 /// text is ignored. Known difference KD-CB1 of the module documentation of
 /// `convbin/mod.rs`: a number that does not fit an `i32` has no defined result in
@@ -256,60 +246,6 @@ pub(crate) fn glonass_channels(text: &str, warnings: &mut Vec<String>) -> Vec<(u
 /// The pieces of `text` between `/`, with no empty piece.
 fn pieces(text: &str) -> impl Iterator<Item = &str> {
     text.split('/').filter(|piece| !piece.is_empty())
-}
-
-/// Reads the numbers of `text`, split at `separator`, into `fields` from its start;
-/// the other fields keep their value.
-fn fill_numbers(
-    name: &str,
-    text: &str,
-    separator: char,
-    fields: &mut [f64],
-) -> Result<(), OptionError> {
-    let mut texts = text.split(separator);
-    for (field, piece) in fields.iter_mut().zip(&mut texts) {
-        *field = real(name, piece)?;
-    }
-    Ok(())
-}
-
-/// The two values of the option at `args[*index]` (`-ts`, `-te`; two more arguments
-/// are needed); moves `index` to the second value.
-fn two_values<'a>(
-    args: &'a [String],
-    index: &mut usize,
-) -> Result<(&'a str, &'a str), OptionError> {
-    let name = &args[*index];
-    let first = value(args, index)?;
-    match args.get(*index + 1) {
-        Some(second) => {
-            *index += 1;
-            Ok((first, second))
-        }
-        None => Err(OptionError::missing_value(name)),
-    }
-}
-
-/// The time of the two values of `-ts` or `-te`: the date `y/m/d` and the time of day
-/// `h:m:s`. A field that the texts leave out keeps its value in `date`.
-fn read_time(
-    name: &str,
-    date_text: &str,
-    time_text: &str,
-    date: &mut [f64; 6],
-) -> Result<Time, OptionError> {
-    let error = || {
-        OptionError(format!(
-            "value of {name} is not a time: {date_text} {time_text}"
-        ))
-    };
-    let (day, hour) = date.split_at_mut(TIME_FIELD);
-    fill_numbers(name, date_text, '/', day).map_err(|_| error())?;
-    fill_numbers(name, time_text, ':', hour).map_err(|_| error())?;
-    if date_text.split('/').count() > day.len() || time_text.split(':').count() > hour.len() {
-        return Err(error());
-    }
-    Time::from_calendar(CalendarFields::from_raw(*date)).map_err(|_| error())
 }
 
 /// The error of a signal mask text of the option `name`.
@@ -432,7 +368,7 @@ pub(crate) fn parse(args: &[String], warnings: &mut Vec<String>) -> Result<Comma
         match name {
             "-r" => format = value(args, &mut index)?.to_owned(),
             "-ts" | "-te" | "-tr" => {
-                let (date_text, time_text) = two_values(args, &mut index)?;
+                let [date_text, time_text] = values(args, &mut index)?;
                 let (date, time) = match name {
                     "-ts" => (&mut start_date, &mut options.start),
                     "-te" => (&mut end_date, &mut options.end),

@@ -90,11 +90,10 @@ mod args;
 mod paths;
 
 #[cfg(test)]
-#[path = "../../tests/shared/temp_dir.rs"]
-mod temp_dir;
+use crate::temp_dir;
 
 use std::fs::File;
-use std::io::{BufReader, BufWriter, Read, Write};
+use std::io::{BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -102,12 +101,12 @@ use rtklib2_core::time::Time;
 use rtklib2_formats::convert::options::ConvertInput;
 use rtklib2_formats::convert::options::InputFormat;
 use rtklib2_formats::convert::scan::scan;
-use rtklib2_formats::convert::write::{RinexOutputs, WriteCounts, write_rinex};
 use rtklib2_formats::keywords::{KeywordValues, replace_keywords};
-use rtklib2_formats::rinex::{NavFileKind, run_date_text};
+use rtklib2_formats::rinex::run_date_text;
 use rtklib2_formats::timetag::{FILE_TIME_HEADER_LEN, decode_file_time};
 use rtklib2_stream::clock::system_time;
-use rtklib2_stream::file::{OutputError, OutputFailure, create_distinct_outputs};
+use rtklib2_stream::file::{OutputError, OutputFailure};
+use rtklib2_stream::rinex_files::{RinexFileSet, RinexFilesError};
 
 use args::{Command, Format, FormatError, OUTPUT_COUNT};
 
@@ -122,17 +121,6 @@ const LABELS: [&str; OUTPUT_COUNT] = [
     "->rinex cnav: ",
     "->rinex inav: ",
     "->sbas log  : ",
-];
-
-/// The kind of the navigation file at the outputs 1 to 7.
-const NAVIGATION_KINDS: [NavFileKind; 7] = [
-    NavFileKind::Mixed,
-    NavFileKind::Glonass,
-    NavFileKind::Sbas,
-    NavFileKind::Qzss,
-    NavFileKind::Galileo,
-    NavFileKind::BeiDou,
-    NavFileKind::NavIc,
 ];
 
 /// The letter of each output in the status line: `ONGHQLCISET` of RTKLIB-EX, without
@@ -216,22 +204,6 @@ fn file_reference_time(path: &Path) -> Option<Time> {
     (time.secs() != 0).then_some(time)
 }
 
-/// Keeps the output slot order and buffered writers, with identity preparation of
-/// KD-CB5 before writing.
-fn open_outputs(
-    names: &[String],
-    inputs: &[&dyn ConvertInput],
-) -> Result<Vec<Option<BufWriter<File>>>, OutputError> {
-    let inputs: Vec<_> = inputs.iter().map(|input| input.name()).collect();
-    let outputs: Vec<_> = names.iter().map(String::as_str).collect();
-    create_distinct_outputs(&inputs, &outputs).map(|files| {
-        files
-            .into_iter()
-            .map(|file| file.map(BufWriter::new))
-            .collect()
-    })
-}
-
 fn output_error(error: OutputError, names: &[String]) -> ExitCode {
     let text = match &error.failure {
         OutputFailure::InputAlias { output, .. } => {
@@ -254,24 +226,6 @@ fn output_error(error: OutputError, names: &[String]) -> ExitCode {
         crate::say(&format!("file cleanup error: {}", path.display()));
     }
     exit
-}
-
-/// The records written to each output, in the order of the outputs. An output that is
-/// not open has 0.
-fn counts_by_output(counts: &WriteCounts, open: &[bool]) -> [usize; OUTPUT_COUNT] {
-    let mut result = [0; OUTPUT_COUNT];
-    let mut navigation = counts.navigation.iter();
-    for (index, is_open) in open.iter().enumerate() {
-        if !is_open {
-            continue;
-        }
-        result[index] = match index {
-            0 => counts.observation,
-            1..=7 => navigation.next().copied().unwrap_or(0),
-            _ => counts.sbas_log,
-        };
-    }
-    result
 }
 
 /// The status line: the first and the last time of the observations when there are
@@ -428,44 +382,27 @@ pub(crate) fn run(args: &[String]) -> ExitCode {
             Err(_) => return fail(&format!("no time for output path: {name}")),
         }
     }
-    let mut files = match open_outputs(&names, &inputs) {
+    let paths: Vec<&str> = inputs.iter().map(|input| input.name()).collect();
+    let outputs = names.each_ref().map(String::as_str);
+    let files = match RinexFileSet::create(&paths, &outputs) {
         Ok(files) => files,
         Err(error) => return output_error(error, &names),
     };
-    let open: Vec<bool> = files.iter().map(Option::is_some).collect();
-    let counts = {
-        let mut outputs = RinexOutputs::new();
-        for (index, file) in files.iter_mut().enumerate() {
-            let Some(file) = file else { continue };
-            match index {
-                0 => outputs.observation = Some(file),
-                1..=7 => outputs.navigation.push((NAVIGATION_KINDS[index - 1], file)),
-                _ => outputs.sbas_log = Some(file),
-            }
+    let written = match files.write(&inputs, &scanned) {
+        Ok(written) => written,
+        Err(RinexFilesError::Flush { file, error }) => {
+            return fail(&format!("file write error: {}: {error}", names[file]));
         }
-        match write_rinex(&inputs, &scanned, &mut outputs) {
-            Ok(counts) => counts,
-            Err(error) => return fail(&error.to_string()),
-        }
+        Err(error) => return fail(&error.to_string()),
     };
-    for (name, file) in names.iter().zip(files.iter_mut()) {
-        if let Some(Err(error)) = file.as_mut().map(Write::flush) {
-            return fail(&format!("file write error: {name}: {error}"));
-        }
+    for &index in &written.not_removed {
+        crate::say(&format!("file remove error: {}", names[index]));
     }
-    // Closes the files before they are removed.
-    drop(files);
-    let by_output = counts_by_output(&counts, &open);
-    // Only opened outputs are removed, with their final keyword and suffix text.
-    for (index, name) in names.iter().enumerate() {
-        if open[index] && by_output[index] == 0 && std::fs::remove_file(name).is_err() {
-            crate::say(&format!("file remove error: {name}"));
-        }
-    }
-    let span = (open[0] && by_output[0] > 0)
-        .then_some((scanned.obs_header.first, scanned.obs_header.last));
-    let marks = if open[0] { counts.time_marks } else { 0 };
-    show(&status_line(span, &by_output, marks));
+    show(&status_line(
+        written.span,
+        &written.records,
+        written.time_marks,
+    ));
     crate::say("");
     ExitCode::SUCCESS
 }
@@ -573,19 +510,6 @@ mod tests {
         assert_eq!(
             status_line(Some((first, first + 0.5)), &counts, 0),
             "2008/05/26 05:59:25: O=242 N=22 H=4 S=482 "
-        );
-    }
-
-    #[test]
-    fn counts_follow_the_open_outputs() {
-        let mut counts = WriteCounts::default();
-        counts.observation = 5;
-        counts.navigation = vec![7, 9];
-        counts.sbas_log = 3;
-        let open = [true, true, false, false, false, true, false, false, true];
-        assert_eq!(
-            counts_by_output(&counts, &open),
-            [5, 7, 0, 0, 0, 9, 0, 0, 3]
         );
     }
 }

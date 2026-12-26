@@ -10,14 +10,71 @@
 
 use rtklib2_core::Error;
 use rtklib2_core::consts::RE_WGS84;
-use rtklib2_core::coord::ecef_to_geodetic;
+use rtklib2_core::coord::{EcefPosition, Geodetic, ecef_to_geodetic, geodetic_to_ecef};
 use rtklib2_core::ephemeris::Navigation;
 use rtklib2_core::obs::ObsEpoch;
-use rtklib2_core::spp::Solution;
+use rtklib2_core::rtk::{Rtk, RtkOptions};
+use rtklib2_core::spp::{Solution, SolutionStatus, SppOptions};
 use rtklib2_core::time::{CalendarFields, Time};
+use rtklib2_formats::pos::PosHeader;
 use rtklib2_formats::rinex::{read_nav_file, read_obs_file};
 use rtklib2_formats::rtcm3::{Rtcm3Decoder, Rtcm3Frame, Rtcm3Options, Rtcm3Reader};
+use std::collections::BTreeSet;
 use std::path::PathBuf;
+
+/// End of the line of a time mark that has no position in a stored `.pos` file.
+/// RTKLIB-EX value. The writer does not write these lines.
+pub const NO_POSITION_MARK: &str = "Q=0, Time mark is not valid";
+
+/// The `.pos` files below `folder`, sorted.
+pub fn stored_pos_files(folder: &std::path::Path, out: &mut Vec<PathBuf>) {
+    for entry in std::fs::read_dir(folder).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            stored_pos_files(&path, out);
+        } else if path.extension().is_some_and(|e| e == "pos") {
+            out.push(path);
+        }
+    }
+    out.sort();
+}
+
+/// The time of the line `obs start` or `obs end`, from its week and time of week.
+fn header_time(line: &str) -> Time {
+    let after = line.split("(week").nth(1).unwrap();
+    let mut words = after.trim_end_matches("s)").split_whitespace();
+    let week = words.next().unwrap().parse().unwrap();
+    let tow = words.next().unwrap().parse().unwrap();
+    Time::from_gps_week(week, tow).unwrap()
+}
+
+/// The header of a stored file, when it has one.
+pub fn header_of(text: &str) -> Option<PosHeader> {
+    let value = |line: &str, label: &str| line.strip_prefix(label).map(str::to_string);
+    let mut lines = text.split('\n');
+    let program = value(lines.next()?, "% program   : ")?;
+    let inputs = lines
+        .clone()
+        .filter_map(|line| value(line, "% inp file  : "))
+        .collect();
+    let time = |label: &str| header_time(text.split('\n').find(|l| l.starts_with(label)).unwrap());
+    Some(PosHeader {
+        program,
+        inputs,
+        first_epoch: time("% obs start :"),
+        last_epoch: time("% obs end   :"),
+    })
+}
+
+/// The option lines of a stored file: header lines with CR LF that are not the legend
+/// or the column line.
+pub fn option_lines_of(text: &str) -> Vec<String> {
+    text.split('\n')
+        .filter(|line| line.starts_with("% ") && !line.starts_with("% (") && line.ends_with('\r'))
+        .filter(|line| !line.starts_with("%  "))
+        .map(|line| line[2..].trim_end_matches('\r').to_string())
+        .collect()
+}
 
 /// The path of a file in the folder `testdata/` of the workspace root.
 pub fn testdata(relative: &str) -> PathBuf {
@@ -395,12 +452,128 @@ pub fn parse_pos_lines(text: &str) -> Vec<PosLine> {
         .collect()
 }
 
+/// The text of the stored C output or option file `testdata/reference/<name>`.
+pub fn read_reference_text(name: &str) -> String {
+    let path = testdata("reference").join(name);
+    std::fs::read_to_string(&path)
+        .unwrap_or_else(|error| panic!("cannot read {}: {error}", path.display()))
+}
+
+/// The text of the file that the unchanged C program wrote for the run `run`:
+/// `testdata/reference/rtk_<run><suffix>`.
+pub fn read_original_run_file(run: &str, suffix: &str) -> String {
+    read_reference_text(&format!("rtk_{run}{suffix}"))
+}
+
+/// The text of `testdata/reference/stable/<name>` when that file is there, else of
+/// `testdata/reference/<name>`. The folder `stable` holds the files of the C program with one
+/// changed function, only where they differ (`testdata/reference/commands.txt`, "Runs of
+/// rnx2rtkp with a stable covariance update").
+pub fn read_stable_or_original_text(name: &str) -> String {
+    let stable = format!("stable/{name}");
+    if testdata("reference").join(&stable).exists() {
+        read_reference_text(&stable)
+    } else {
+        read_reference_text(name)
+    }
+}
+
+/// The names of the files of `testdata/reference/stable`, without the patch of the C program.
+pub fn stable_file_names() -> BTreeSet<String> {
+    std::fs::read_dir(testdata("reference").join("stable"))
+        .expect("stable folder")
+        .map(|entry| {
+            entry
+                .expect("entry")
+                .file_name()
+                .into_string()
+                .expect("name")
+        })
+        .filter(|name| !name.ends_with(".patch"))
+        .collect()
+}
+
+/// The print step of a deviation of a solution line (m).
+const DEVIATION_PRINT_STEP: f64 = 1e-4;
+
+/// The number of lines with a deviation that is printed as 0, and the number of lines with a
+/// covariance above the product of its two deviations, each one step larger. A sound file gives
+/// 0 and 0.
+pub fn soundness_counts(lines: &[PosLine]) -> [usize; 2] {
+    let zero = lines
+        .iter()
+        .filter(|l| l.sdn == 0.0 || l.sde == 0.0 || l.sdu == 0.0)
+        .count();
+    let over = lines
+        .iter()
+        .filter(|l| {
+            let [n, e, u] = [l.sdn, l.sde, l.sdu].map(|sd| sd + DEVIATION_PRINT_STEP);
+            l.sdne * l.sdne > n * e || l.sdeu * l.sdeu > e * u || l.sdun * l.sdun > u * n
+        })
+        .count();
+    [zero, over]
+}
+
+/// The position of the mark `code` in the block `SOLUTION/ESTIMATE` of
+/// `testdata/station/igs20P2131_cut.snx` (m, ECEF), the weekly station solution of the IGS.
+pub fn station_mark(code: &str) -> [f64; 3] {
+    let text = String::from_utf8(read_bytes("station/igs20P2131_cut.snx")).expect("text");
+    let block: Vec<Vec<&str>> = text
+        .lines()
+        .skip_while(|line| *line != "+SOLUTION/ESTIMATE")
+        .take_while(|line| *line != "-SOLUTION/ESTIMATE")
+        .map(|line| line.split_whitespace().collect())
+        .collect();
+    ["STAX", "STAY", "STAZ"].map(|kind| {
+        let words = block
+            .iter()
+            .find(|words| words.get(1..3) == Some(&[kind, code]))
+            .unwrap_or_else(|| panic!("no {kind} of {code}"));
+        number(words[8])
+    })
+}
+
+/// The distance (m) of each line from the position that the surveyed marks give: STR1 plus the
+/// base position `base` of the run (m, ECEF) minus STR2.
+pub fn vector_errors(lines: &[PosLine], base: [f64; 3]) -> Vec<f64> {
+    let (rover_mark, base_mark) = (station_mark("STR1"), station_mark("STR2"));
+    let expected: [f64; 3] = std::array::from_fn(|i| rover_mark[i] + base[i] - base_mark[i]);
+    lines
+        .iter()
+        .map(|line| {
+            let position = Geodetic::try_new(
+                line.latitude.to_radians(),
+                line.longitude.to_radians(),
+                line.height,
+            )
+            .expect("position");
+            let got = geodetic_to_ecef(&position).into_array();
+            got.iter()
+                .zip(expected)
+                .map(|(a, b)| (a - b) * (a - b))
+                .sum::<f64>()
+                .sqrt()
+        })
+        .collect()
+}
+
 /// Reads `testdata/reference/spp_gps_0759.pos` and parses its solution lines.
 pub fn read_pos_lines() -> Vec<PosLine> {
-    let path = testdata("reference").join("spp_gps_0759.pos");
-    let text = std::fs::read_to_string(&path)
-        .unwrap_or_else(|error| panic!("cannot read {}: {error}", path.display()));
-    parse_pos_lines(&text)
+    parse_pos_lines(&read_reference_text("spp_gps_0759.pos"))
+}
+
+/// Epochs of the observation file of station STR1 (`testdata/reference/commands.txt`,
+/// run `spp_multi_str1`).
+pub fn str1_epochs() -> Vec<ObsEpoch> {
+    read_obs_file(testdata("rinex").join("STR100AUS_R_20263000000_01H_30S_MO.rnx"))
+        .expect("stored observation file")
+        .epochs
+}
+
+/// Navigation data of the navigation file of station STR1.
+pub fn str1_nav() -> Navigation {
+    read_nav_file(testdata("rinex").join("STR100AUS_R_20263000000_01D_MN.rnx"))
+        .expect("stored navigation file")
 }
 
 /// Epochs of the observation file of run `spp_gps_0759` (`testdata/reference/commands.txt`).
@@ -621,6 +794,64 @@ pub const TIME_BOUND: f64 = 0.0005 + 1e-6;
 /// 5.55e-5, 4.53e-5 and 4.98e-5 m (north, east, up), that is the print rounding. The
 /// bound is 1e-4 m, a little below twice the largest print rounding. `untested`.
 pub const POSITION_BOUND: f64 = 1e-4;
+
+/// Largest difference of a position column between two printed `.pos` lines, in steps of its
+/// last printed digit. One step of a latitude (1e-9 deg) is 1.11e-4 m, above
+/// [`POSITION_BOUND`], which bounds a value of the engine: two right results of two systems
+/// can round to the two sides of one digit.
+pub const PRINTED_POSITION_STEPS: i64 = 1;
+
+/// The digits of a printed number as a whole number, and the count of its decimals.
+fn printed_digits(word: &str) -> (i64, u32) {
+    let (whole, decimals) = word.split_once('.').unwrap_or((word, ""));
+    let digits = format!("{whole}{decimals}");
+    let number = digits
+        .parse()
+        .unwrap_or_else(|_| panic!("not a number: {word}"));
+    (number, decimals.len() as u32)
+}
+
+/// The position columns of the words of a solution line, each as a whole number of its last
+/// printed digit with the count of its decimals. An angle in degrees, minutes and seconds is
+/// one number of the last digit of the seconds.
+fn printed_position(words: &[&str]) -> Vec<(i64, u32)> {
+    // Two words of time come first. Degrees without decimals start an angle of three words.
+    if words[2].contains('.') {
+        return words[2..5]
+            .iter()
+            .map(|word| printed_digits(word))
+            .collect();
+    }
+    let angle = |at: usize| {
+        let [degrees, minutes] =
+            [words[at], words[at + 1]].map(|word| printed_digits(word).0.abs());
+        let (seconds, decimals) = printed_digits(words[at + 2]);
+        let total = (degrees * 60 + minutes) * 60 * 10_i64.pow(decimals) + seconds;
+        // The sign of the degrees is that of the angle, also of `-0`.
+        let sign = if words[at].starts_with('-') { -1 } else { 1 };
+        (sign * total, decimals)
+    };
+    vec![angle(2), angle(5), printed_digits(words[8])]
+}
+
+/// Compares the position columns of the words of two printed solution lines of one form:
+/// each differs by at most [`PRINTED_POSITION_STEPS`]. Gives the count of words of the
+/// position: 3, or 7 with angles in degrees, minutes and seconds.
+pub fn assert_printed_position(context: &str, port: &[&str], c: &[&str]) -> usize {
+    let (own, theirs) = (printed_position(port), printed_position(c));
+    for (axis, (own, theirs)) in own.iter().zip(&theirs).enumerate() {
+        assert_eq!(own.1, theirs.1, "{context}: position {axis}: decimals");
+        assert!(
+            (own.0 - theirs.0).abs() <= PRINTED_POSITION_STEPS,
+            "{context}: position {axis} differs by more than one printed step"
+        );
+    }
+    if c[2].contains('.') { 3 } else { 7 }
+}
+
+/// Largest difference of a deviation between the files of the unchanged and of the changed C
+/// program (m). Largest measured: 0.0054 (RTK runs), 0.0033 (post-processing runs).
+pub const BASE_LINE_DEVIATION_BOUND: f64 = 6e-3 + 1e-9;
 
 /// Start value of the bound of the GDOP of a rejected epoch: the trace prints 1
 /// decimal (at most 0.05). `untested`.
@@ -1162,7 +1393,7 @@ pub fn rounding_steps(solution: &Solution, line: &VelocityLine) -> Option<[usize
     Some(steps)
 }
 
-// Helpers and bounds of the checks of the RTK float engine. The files, the runs and the
+// Helpers and bounds of the checks of the RTK engine. The files, the runs and the
 // formats of the lines are in `testdata/reference/commands.txt`, sections 13 to 15. The
 // bounds below are start values.
 
@@ -1234,10 +1465,10 @@ pub const RTK_RUNS: [&str; 20] = [
 ];
 
 /// Reads a stored file of a run: `suffix` is `.conf`, `.pos`, `.pos.stat` or `_trace.txt`.
+/// It is the file of the C program with one changed function where the folder `stable` has it
+/// ([`read_stable_or_original_text`]); [`read_original_run_file`] gives the unchanged one.
 pub fn read_rtk_run_file(run: &str, suffix: &str) -> String {
-    let path = testdata("reference").join(format!("rtk_{run}{suffix}"));
-    std::fs::read_to_string(&path)
-        .unwrap_or_else(|error| panic!("cannot read {}: {error}", path.display()))
+    read_stable_or_original_text(&format!("rtk_{run}{suffix}"))
 }
 
 /// Reads the satellite id of a line `$ION` or `$SAT`: the text of the satellite id of C
@@ -1342,7 +1573,18 @@ pub struct StatEpoch {
     pub clock: [f64; 6],
     pub ionosphere: Vec<StatIonosphere>,
     pub troposphere: Vec<StatTroposphere>,
+    /// `$HWBIAS`: the receiver bias between the GLONASS channels, one line for each frequency.
+    pub hardware_bias: Vec<StatHardwareBias>,
     pub satellites: Vec<StatSatellite>,
+}
+
+/// `$HWBIAS`: the frequency (from 1), the bias and the bias with the fixed integers (m for
+/// each step of the channel number).
+#[derive(Clone, Debug, PartialEq)]
+pub struct StatHardwareBias {
+    pub frequency: usize,
+    pub bias: f64,
+    pub fixed_bias: f64,
 }
 
 fn csv_numbers<T: std::str::FromStr, const N: usize>(fields: &[&str], first: usize) -> [T; N] {
@@ -1352,10 +1594,10 @@ fn csv_numbers<T: std::str::FromStr, const N: usize>(fields: &[&str], first: usi
         .unwrap_or_else(|_| panic!("{N} values expected in {fields:?}"))
 }
 
-/// Parses a status file. A line `$POS` starts an epoch, and `$VELACC` and `$CLK` follow it; the
-/// lines `$ION`, `$TROP` and `$SAT` follow. Every line of an epoch has the week, the time of
-/// week and the status of its `$POS`. Panics on any other line, a missing line or a wrong
-/// number of fields.
+/// Parses a status file. A line `$POS` starts an epoch, and `$VELACC` and `$CLK` follow it;
+/// the lines `$ION`, `$TROP`, `$HWBIAS` and `$SAT` follow. Every line of an epoch has the
+/// week, the time of week and the status of its `$POS`. Panics on any other line, a missing
+/// line or a wrong number of fields.
 pub fn parse_stat(text: &str) -> Vec<StatEpoch> {
     struct Partial {
         epoch: StatEpoch,
@@ -1378,15 +1620,16 @@ pub fn parse_stat(text: &str) -> Vec<StatEpoch> {
         // status output: `$POS` (tag, week, tow, stat, 3 position values, 3 fixed position
         // values), `$VELACC` (tag, week, tow, stat, 12 values), `$CLK` (tag, week, tow,
         // stat, the constant 1, 6 clock values), `$ION` (tag, week, tow, stat, id, az, el,
-        // x, xa), `$TROP` (tag, week, tow, stat, receiver, x, xa), `$SAT` (tag, week, tow,
-        // id and 16 more fields: no stat). The offsets of `csv_numbers` below follow the
-        // same formats.
+        // x, xa), `$TROP` (tag, week, tow, stat, receiver, x, xa), `$HWBIAS` (tag, week,
+        // tow, stat, frequency, x, xa), `$SAT` (tag, week, tow, id and 16 more fields: no
+        // stat). The offsets of `csv_numbers` below follow the same formats.
         let expected = match tag {
             "$POS" => 10,
             "$VELACC" => 16,
             "$CLK" => 11,
             "$ION" => 9,
             "$TROP" => 7,
+            "$HWBIAS" => 7,
             "$SAT" => 20,
             _ => panic!("unknown line in the status file: {line:?}"),
         };
@@ -1411,6 +1654,7 @@ pub fn parse_stat(text: &str) -> Vec<StatEpoch> {
                     clock: [0.0; 6],
                     ionosphere: Vec::new(),
                     troposphere: Vec::new(),
+                    hardware_bias: Vec::new(),
                     satellites: Vec::new(),
                 },
                 velocity_seen: false,
@@ -1448,6 +1692,11 @@ pub fn parse_stat(text: &str) -> Vec<StatEpoch> {
                 receiver: number(fields[4]),
                 delay: number(fields[5]),
                 fixed_delay: number(fields[6]),
+            }),
+            "$HWBIAS" => epoch.hardware_bias.push(StatHardwareBias {
+                frequency: number(fields[4]),
+                bias: number(fields[5]),
+                fixed_bias: number(fields[6]),
             }),
             // `$SAT` has no status field: the 4th field is the satellite id.
             _ => epoch.satellites.push(StatSatellite {
@@ -1976,13 +2225,95 @@ pub fn conf_value<'a>(entries: &'a [(String, String)], key: &str) -> &'a str {
         .1
 }
 
-/// Bound of the six deviations of a kinematic RTK run (m), start value. Measured on the run
-/// `gps_nodyn`. On macOS: LU of `nalgebra` 1.95e-4, a change of `R` by one unit in the last
-/// place 1.71e-4. With the exact C inverse, macOS ARM64, local stable: debug build 1.833e-4
-/// (sdn, epoch 97), release build 4.999e-5. The check passes inside 1e-3 on Linux, macOS and
-/// Windows in CI (the values are not printed there). The filter of a kinematic run is
-/// ill-conditioned, so a last bit of the input moves the print by more than one print step.
-pub const RTK_KINEMATIC_DEVIATION_BOUND: f64 = 1e-3;
+/// The option keys of the SNR mask levels, by frequency index.
+pub const SNR_MASK_KEYS: [&str; 4] = [
+    "pos1-snrmask_L1",
+    "pos1-snrmask_L2",
+    "pos1-snrmask_L5",
+    "pos1-snrmask_L6",
+];
+
+/// The 9 levels (dB-Hz) of a value of one of [`SNR_MASK_KEYS`]: a list with commas.
+pub fn snr_mask_row(value: &str) -> [f64; 9] {
+    let row: Vec<f64> = value
+        .split(',')
+        .map(|level| level.trim().parse().expect("a level"))
+        .collect();
+    row.try_into().expect("9 levels")
+}
+
+/// The excluded and the included satellites of a value of the key `pos1-exclsats`: ids with
+/// blanks between them, `+` before an included one.
+pub fn satellite_lists(
+    value: &str,
+) -> (
+    Vec<rtklib2_core::sat::Satellite>,
+    Vec<rtklib2_core::sat::Satellite>,
+) {
+    let (mut excluded, mut included) = (Vec::new(), Vec::new());
+    for id in value.split_whitespace() {
+        let (list, id) = match id.strip_prefix('+') {
+            Some(id) => (&mut included, id),
+            None => (&mut excluded, id),
+        };
+        list.push(id.parse().expect("a satellite id"));
+    }
+    (excluded, included)
+}
+
+/// The names of the runs of `testdata/reference/commands.txt`, section 37, that change one
+/// option of the run `multi_static`. They have the files `rtk_<run>.conf` and `.pos` only.
+pub const RTK_OPTION_RUNS: [&str; 5] = [
+    "multi_snr",
+    "multi_mask_rover",
+    "multi_mask_base",
+    "multi_exclude",
+    "multi_std",
+];
+
+/// The names of the runs with integer ambiguities that the engine can run, of
+/// `testdata/reference/commands.txt`, section 38.
+pub const RTK_FIX_RUNS: [&str; 14] = [
+    "gps_ar_cont",
+    "gps_ar_iono",
+    "multi_ar_cont",
+    "multi_ar_part",
+    "gps_ar_inst",
+    "multi_ar_inst",
+    "gps_ar_start",
+    "gps_ar_gap",
+    "gps_ar_hold",
+    "multi_ar_kin",
+    "multi_ar_hold",
+    "multi_ar_glo",
+    "multi_ar_slip",
+    "multi_ar_auto",
+];
+
+/// The stored run of `commands.txt`, the section on the stable covariance update, with
+/// dynamics on and 30 s between the epochs. It has no trace and no status file.
+pub const RTK_DYNAMICS_RUN: &str = "multi_ar_dyn";
+
+/// The stored run of `commands.txt`, the section on the run with dynamics and fix-and-hold
+/// on the GPS pair: its mode, dynamics and integer mode are those that the C program takes
+/// without an option file. It has no trace and no status file.
+pub const RTK_DEFAULT_RUN: &str = "gps_ar_default";
+
+/// The stored run of `commands.txt`, the section on the moving receiver: five minutes of a
+/// receiver that drives, one epoch each second, with the default options. It has no trace and
+/// no status file.
+pub const RTK_MOVE_RUN: &str = "move_default";
+
+/// Bound of the channel bias of a status file (cycles): one print step of the `%.5f` of the
+/// C program.
+pub const STAT_CHANNEL_BIAS_BOUND: f64 = 1e-5;
+
+/// Bound of the receiver bias of GLONASS of a status file (m for each step of the channel
+/// number): one print step of the `%.4f` of the C program.
+pub const STAT_HARDWARE_BIAS_BOUND: f64 = 1e-4;
+
+/// Bound of the printed ratio: one print step of `%6.1f` of the `.pos` file plus 1e-9.
+pub const RTK_RATIO_BOUND: f64 = 0.1 + 1e-9;
 
 /// Bound of the Doppler difference and of its mean in the trace line "slip detected doppler"
 /// (cycles/s): one print step of the `%.3f` format of RTKLIB-EX plus 1e-9.
@@ -1998,16 +2329,195 @@ pub const TRACE_INTERVAL_BOUND: f64 = 0.01 + 1e-9;
 /// functions of the system math library can differ.
 pub const STORED_OUTPUT_HOST: bool = cfg!(all(target_os = "macos", target_arch = "aarch64"));
 
-/// Bound of the variance of the phase bias of `$SAT` (m^2). On the host of the stored C
-/// output it is `STAT_VARIANCE_BOUND`, one print step of `%.6f`. On another target it is
-/// `TRACE_STATE_BOUND`, one print step of `%.3f`: C prints the same variance as `P=%.3f` in
-/// the trace line "3 sat=", and the test `rtk_double_differences_agree_with_the_c_trace`
-/// holds that print on every target. Reason, a reading: at the first epochs of a static run
-/// the value can move by more than one step of `%.6f` when the last bits of the math library
-/// change. Runs of the C program on other targets that check this reading are in
-/// `testdata/reference/commands.txt`, section 16 and later.
-pub const STAT_BIAS_VARIANCE_BOUND: f64 = if STORED_OUTPUT_HOST {
-    STAT_VARIANCE_BOUND
-} else {
-    TRACE_STATE_BOUND
-};
+/// The line `resamb : validation ok` or the message "ambiguity validation failed" of one
+/// search.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FixTraceVerdict {
+    pub passed: bool,
+    /// The number of pairs.
+    pub pairs: usize,
+    /// Second squared norm over the first one, `%.2f`.
+    pub ratio: f64,
+    /// The threshold of the ratio, `%.2f`.
+    pub threshold: f64,
+    /// The squared norms of the two candidates, `%.2f`.
+    pub norms: [f64; 2],
+}
+
+/// The lines of one search, from the line `3 ddidx` on. The satellites are C satellite
+/// numbers. A search with too few pairs has only the two satellite lists, and none of them
+/// without a pair.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FixTraceAttempt {
+    pub reference: Vec<u8>,
+    pub satellite: Vec<u8>,
+    /// `N(0)`: the float values (cycles), `%.2f`.
+    pub float: Vec<f64>,
+    /// `Qb*1000`: their variances times 1000, `%.4f`.
+    pub variance: Vec<f64>,
+    /// `N(1)`: the best integers.
+    pub best: Vec<f64>,
+    pub verdict: Option<FixTraceVerdict>,
+}
+
+/// One epoch of a trace extract of a run with integer ambiguities (section 38 of
+/// `testdata/reference/commands.txt`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FixTraceEpoch {
+    /// The line `3 Skip AR`: no search.
+    pub skipped: bool,
+    pub searches: Vec<FixTraceAttempt>,
+    /// The messages of the lines `2 <time>: `, without the time.
+    pub messages: Vec<String>,
+    /// The line `3 holdamb :`: a call of the hold, also one with too few pairs.
+    pub held: bool,
+    /// Lines `3 udbias : obs outage counter overflow`.
+    pub outages: usize,
+    /// The satellites of the lines `3 AR: exclude sat`.
+    pub excluded: Vec<u8>,
+    /// The satellites of the lines `3 AR: restore sat`.
+    pub restored: Vec<u8>,
+    /// Satellite and frequency index of the lines `3 remove sat`.
+    pub delayed: Vec<(u8, usize)>,
+    /// The line `3 Fix and hold complete`: the static start ends.
+    pub switched: bool,
+    /// The line `3 No data for > 5 min`: back to the static start.
+    pub returned: bool,
+}
+
+fn parse_verdict(passed: bool, text: &str) -> FixTraceVerdict {
+    let (_, norms) = text.split_once(" s=").expect("s=");
+    let (first, second) = norms
+        .trim_end_matches(')')
+        .split_once('/')
+        .expect("two norms");
+    FixTraceVerdict {
+        passed,
+        pairs: number(token_after(text, "nb=")),
+        ratio: number(token_after(text, "ratio=")),
+        threshold: number(token_after(text, "thresh=")),
+        norms: [number(first), number(second)],
+    }
+}
+
+/// The number of values of a list line of a trace.
+fn numbers<T: std::str::FromStr>(text: &str) -> Vec<T> {
+    text.split_whitespace().map(number).collect()
+}
+
+/// Parses a trace extract of a run with integer ambiguities. Panics on a line of another
+/// kind.
+pub fn parse_fix_trace_extract(text: &str) -> Vec<FixTraceEpoch> {
+    let mut epochs: Vec<FixTraceEpoch> = Vec::new();
+    for line in text.lines() {
+        if line.starts_with("3 rtkpos  : time=") {
+            epochs.push(FixTraceEpoch::default());
+            continue;
+        }
+        let epoch = epochs.last_mut().expect("a line 3 rtkpos first");
+        let list = |key: &str| line.strip_prefix(key);
+        let search = epoch.searches.last_mut();
+        if line == "3 Skip AR" {
+            epoch.skipped = true;
+        } else if line.starts_with("3 ddidx: ") {
+            epoch.searches.push(FixTraceAttempt::default());
+        } else if let Some(rest) = list("3 refSats=") {
+            search.expect("a search").reference = numbers(rest);
+        } else if let Some(rest) = list("3 fixSats=") {
+            search.expect("a search").satellite = numbers(rest);
+        } else if let Some(rest) = list("3 N(0)=") {
+            search.expect("a search").float = numbers(rest);
+        } else if let Some(rest) = list("3 Qb*1000=") {
+            search.expect("a search").variance = numbers(rest);
+        } else if let Some(rest) = list("3 N(1)=") {
+            search.expect("a search").best = numbers(rest);
+        } else if let Some(rest) = list("3 AR: exclude sat ") {
+            epoch.excluded.push(number(rest));
+        } else if let Some(rest) = list("3 AR: restore sat ") {
+            epoch.restored.push(number(rest));
+        } else if let Some(rest) = list("3 remove sat ") {
+            // 3 remove sat 18:1 lock=0
+            let (satellite, rest) = rest.split_once(':').expect("a frequency");
+            let (frequency, _) = rest.split_once(' ').expect("a lock");
+            epoch.delayed.push((number(satellite), number(frequency)));
+        } else if let Some(rest) = list("3 resamb : validation ok ") {
+            search.expect("a search").verdict = Some(parse_verdict(true, rest));
+        } else if let Some(rest) = list("2 ") {
+            let (_, message) = rest.split_once(": ").expect("a message");
+            if message.starts_with("ambiguity validation failed") {
+                search.expect("a search").verdict = Some(parse_verdict(false, message));
+            }
+            epoch.messages.push(message.to_string());
+        } else if line == "3 holdamb :" {
+            epoch.held = true;
+        } else if let Some(message) = list("3 holdamb: ") {
+            // too few pairs: the message is a trace line, kept with the other messages
+            epoch.messages.push(message.to_string());
+        } else if line.starts_with("3 udbias : obs outage counter overflow") {
+            epoch.outages += 1;
+        } else if line.starts_with("3 Fix and hold complete") {
+            epoch.switched = true;
+        } else if line.starts_with("3 No data for > 5 min") {
+            epoch.returned = true;
+        } else {
+            let known = [
+                "3 posvar=",
+                "3 prevRatios= ",
+                "3 num ambiguities ",
+                "3 N(2)=",
+                "3 low ratio: ",
+                "3 rerun AR ",
+            ];
+            assert!(
+                known.iter().any(|key| line.starts_with(key)),
+                "unknown line in the trace extract: {line:?}"
+            );
+        }
+    }
+    epochs
+}
+
+/// The solutions of an [`Rtk`] engine over `epochs` of the station STR1 with the error model,
+/// the selection and the Doppler error of `single`, with no base record, `output_single` and
+/// no dynamics: each solution is the single point position of the rover.
+pub fn rtk_single_positions(
+    single: SppOptions,
+    epochs: &[ObsEpoch],
+    context: &str,
+) -> Vec<Solution> {
+    let nav = str1_nav();
+    let mut options = RtkOptions::default();
+    options.systems = single.systems;
+    options.dynamics = false;
+    options.output_single = true;
+    options.error_ratio[0] = single.error_ratio;
+    options.phase_error = single.phase_error;
+    options.phase_error_elevation = single.phase_error_elevation;
+    options.snr_max = single.snr_max;
+    options.snr_error = single.snr_error;
+    options.receiver_error = single.receiver_error;
+    options.doppler_error = single.doppler_error;
+    options.snr_mask_rover = single.snr_mask.is_some();
+    options.snr_mask = single.snr_mask.unwrap_or_default();
+    options.excluded_satellites = single.excluded_satellites;
+    options.included_satellites = single.included_satellites;
+    let mut rtk = Rtk::new(options).expect("valid options");
+    // Any position: there is no base record.
+    let base_position = EcefPosition::from_raw([RE_WGS84, 0.0, 0.0]);
+    epochs
+        .iter()
+        .enumerate()
+        .map(|(index, rover)| {
+            let base = ObsEpoch {
+                time: rover.time,
+                satellites: Vec::new(),
+                code_selection: None,
+            };
+            let solution = rtk
+                .solve(rover, &base, &base_position, &nav)
+                .unwrap_or_else(|error| panic!("{context}: epoch {index}: {error:?}"));
+            assert_eq!(solution.status, SolutionStatus::Single, "epoch {index}");
+            solution
+        })
+        .collect()
+}

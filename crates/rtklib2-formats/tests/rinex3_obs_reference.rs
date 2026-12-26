@@ -1768,3 +1768,16 @@ fn k8_a_blank_second_type_of_one_code_keeps_the_first_value() {
     assert_eq!(g01.signals[0].code, Code::L2W);
     assert_eq!(g01.signals[0].pseudorange, Some(21000000.25));
 }
+
+// Source: the lines of the stored file: 120 epochs, and a record starts with the
+// satellite id in 3 columns, then fields of 16 columns.
+#[test]
+fn a_file_cut_inside_the_last_record_drops_the_epoch() {
+    let text = stored_text().trim_end_matches('\n');
+    let (before, record) = text.rsplit_once('\n').unwrap();
+    let count = |last: &str| parse(&format!("{before}\n{last}")).unwrap().epochs.len();
+    for column in [2, 10] {
+        assert_eq!(count(&record[..column]), 119, "column {column}");
+    }
+    assert_eq!(count(record), 120);
+}

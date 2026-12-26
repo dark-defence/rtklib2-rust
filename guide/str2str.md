@@ -1,9 +1,9 @@
 # Relay and convert streams
 
-This guide is for version 0.1.1. The guide of each release stays on the branch
+This guide is for version 0.2.0. The guide of each release stays on the branch
 `release/<version>` of the repository.
 
-Pages: [library](library.md), [convbin](convbin.md), [GUI](gui.md),
+Pages: [library](library.md), [convbin](convbin.md), [rnx2rtkp](rnx2rtkp.md), [GUI](gui.md),
 [limits and differences](differences.md), [fixed C defects](fixed-c-defects.md).
 
 `rtklib2 str2str` reads one input stream and writes it to up to four output streams. It

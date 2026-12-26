@@ -1,9 +1,9 @@
 # Use the library
 
-This guide is for version 0.1.1. The guide of each release stays on the branch
+This guide is for version 0.2.0. The guide of each release stays on the branch
 `release/<version>` of the repository.
 
-Pages: [convbin](convbin.md), [str2str](str2str.md), [GUI](gui.md),
+Pages: [convbin](convbin.md), [rnx2rtkp](rnx2rtkp.md), [str2str](str2str.md), [GUI](gui.md),
 [limits and differences](differences.md), [fixed C defects](fixed-c-defects.md).
 
 API docs on docs.rs, latest published version: [rtklib2](https://docs.rs/rtklib2),
@@ -17,11 +17,12 @@ The release has five packages: four library packages and the program package
 `rtklib2-cli`. They are listed in dependency order.
 
 1. `rtklib2-core`: time, coordinates, measurements, broadcast satellite states, single
-   point positioning (SPP) and float RTK.
+   point positioning (SPP) and RTK.
 2. `rtklib2-formats`: RINEX, UBX, RTCM 3, conversion and protocol text.
 3. `rtklib2-stream`: serial, files, standard I/O, TCP, UDP, NTRIP and the stream server.
 4. `rtklib2`: one public entry to the three libraries above.
-5. `rtklib2-cli`: the program `rtklib2` with the commands `convbin` and `str2str`.
+5. `rtklib2-cli`: the program `rtklib2` with the commands `convbin`, `str2str` and
+   `rnx2rtkp`.
 
 The desktop program `rtklib2-gui` is not part of these packages and is not on crates.io.
 Most users add only `rtklib2`. It re-exports the modules of `rtklib2-core` and
@@ -32,7 +33,7 @@ Most users add only `rtklib2`. It re-exports the modules of `rtklib2-core` and
 Add the library with this command.
 
 ```sh
-cargo add rtklib2@0.1.1
+cargo add rtklib2@0.2.0
 ```
 
 The three other library packages have the same version number. All versions are listed at
@@ -80,12 +81,20 @@ A usual file run has these steps.
 3. For relative positioning, make one `rtklib2::rtk::Rtk` for the whole run and call
    `Rtk::solve` for each rover epoch. You pair the epochs: you choose the base epoch for
    each rover epoch, and you give the base position as an ECEF position in metres.
+   With all epochs in memory, `rtklib2::post::process` does steps 2 and 3 for you and
+   pairs the epochs. An RTK run goes forward, backward or both ways with one combined
+   result; a single point run is always forward. With `PostOptions::one_solution` a static
+   run gives one solution in place of one for each epoch; the time of that solution is
+   that of the first epoch that the relative step took up; a backward run gives the time
+   of the solution.
 4. Write the positions with `rtklib2::pos::PosWriter`. It writes the `.pos` text of
-   RTKLIB, without velocity columns.
+   RTKLIB, with velocity columns on request.
 
 Check every solve result. `Rtk::solve` can give these outcomes.
 
 - `Float`: a float solution.
+- `Fix`: a solution with fixed integer ambiguities. It comes only when the search is on, as
+  it is by default.
 - `Dgps`: used when fewer than four satellites have a valid phase.
 - `Single`: only when the option `output_single` is on, and the relative step ends early
   or its iteration fails. If the single point step was skipped, an earlier status and
@@ -94,7 +103,254 @@ Check every solve result. `Rtk::solve` can give these outcomes.
 
 Check both the result and the status that the solution returns.
 
+With dynamics (`options.dynamics`, on by default) the RTK filter also carries the velocity
+and acceleration of the rover. With long epochs RTKLIB-EX can then be wrong by kilometres;
+rtklib2 fixes this (KD-RK18 in the [list of fixed defects](fixed-c-defects.md)). In the
+stored run with 30 s epochs and surveyed marks, rtklib2 stays within 0.46 m of the
+surveyed position. With 300 s or more between the epochs and dynamics on, the precision
+of `f64` is at its limit and some epochs can give an error (`Error::SingularMatrix`):
+then set `options.dynamics` to `false`.
+
+## From files to a solution file
+
+`rtklib2::stream::post_files` runs a whole run over RINEX files, as the program
+`rnx2rtkp` of RTKLIB does. It reads the observation and navigation files, asks you for the
+options, solves and writes the `.pos` file.
+
+```rust,ignore
+let names = ["rover.obs", "base.obs", "brdc.nav"].map(String::from);
+let files = PostFiles::from_arguments(&names)?;
+let report = run_to_files(
+    &files,
+    &PostSpan::default(),
+    &BasePosition::Given(base_position),
+    &PostOutput::default(),
+    "rover.pos",
+    &mut |_data, _form| Ok(PostOptions::relative(RtkOptions::default())),
+    &mut |_step| ControlFlow::Continue(()),
+)?;
+println!("{} solutions", report.solutions);
+```
+
+- `prepare` (the first closure) gets the data that was read, for example the antenna values
+  of the headers. It gives the options and can change the form of the `.pos` file.
+  `prepare` can also set `PosOptions::option_lines`; a run writes no option lines by
+  itself.
+- The observer sees each rover epoch and can stop the run.
+- `PostOutput::status` asks for the status file `<name>.stat` of an RTK or single point run.
+- `run_to_writer` writes the `.pos` text into a writer and makes no file.
+- `read_data` gives the data in memory, for a run with `rtklib2::post::process`.
+- When the rover files have time marks (epoch flag 5) in the span, `run_to_files` also
+  writes the events file `<name without extension>_events.pos` with the position at each
+  mark. `PostReport::marks` has the count. A run without marks leaves an events file of an
+  earlier run as it is; `PostReport::earlier_events_file` names it. A writer gets no events
+  file: there, give `RinexObs::marks` to `PostInput::marks`, run `rtklib2::post::process`
+  and write `PostSolution::marks` with `PosWriter::write_mark` into a second writer.
+- No file is made or changed before all inputs are read, the options are checked and the
+  base position is found. An output that names an input is refused (on Windows not through
+  a hard link).
+
+Both receivers are in memory for the whole run. One receiver of a station with all systems
+takes about 60 MB for a day at 30 s and about 1.8 GB for a day at 1 Hz (from the layout of
+the types, not measured). For long data at a high rate set `PostSpan::interval` or a time
+span.
+
+`BasePosition` says where the base position of a relative run comes from: your own
+(`Given`), the header of the base file (`Header`), a station position file
+(`StationFile`) or the mean of the single point solutions of the base
+(`MeanOfSinglePoints`). The [documentation of the module](../crates/rtklib2-stream/src/post_files.rs)
+has the rules.
+
+A file name may hold `*`. For names with time keywords (`%Y`, `%n`, `%h` and the others of
+`rtklib2::keywords`), with `%r` and `%b` for lists of rovers and base stations, or for
+sessions, fill a `PlanTemplate`, call `plan` and then `run_all`:
+
+```rust,ignore
+let mut template = PlanTemplate::default();
+template.files.rover = vec!["%r%n0.%yo".to_owned()];
+template.files.base = vec!["3040%n0.%yo".to_owned()];
+template.files.navigation = vec!["brdc%n0.%yn".to_owned()];
+template.rovers = vec!["0759".to_owned()];
+template.span.start = Some(start);
+template.span.end = Some(end);
+template.session = Some(3600.0);
+template.output = "%r_%Y%m%d%h.pos".to_owned();
+let results = run_all(&plan(&template)?, &BasePosition::Header, &output, prepare, observer)?;
+```
+
+`plan` gives the names of all runs before a file is read. `run_all` gives one result for
+each `.pos` file: the report, or the error of that file. An error of one file does not end
+the others, but `PostError::Stopped` from `prepare` does: no further run is started.
+`run_planned_to_writer` does one run of the plan into a writer. An output name
+without time keywords gets all sessions in one file. `PlannedResult` names the files that
+were made, the input files that are not there (`missing_files`) and the sessions that had no
+data (`skipped`), also when the result is an error. `prepare` of `run_all` and
+`run_planned_to_writer` gets the `PlannedRun` first.
+
+A session ends 0.025 s before the next one starts, and each takes epochs up to 0.025 s
+outside its span. An epoch less than 0.025 s before the start of a session is solved in
+both, and for some lengths (for example 10 minutes or 24 hours, not 1 hour) one exactly at
+the start too. A file of both sessions has one line for it, from the filter that has run
+longer: that of the session that ends, and in a backward run that of the new session. When
+the preferred session has no line for the epoch, the line of the other one stays
+(RTKLIB-EX writes both lines). A time mark there has one line in the events file: a position
+when one of the two sessions has one.
+
+## Solution status files
+
+`rtklib2::status::StatusWriter` writes the status file (`.stat`) of RTKLIB: the states of
+each epoch, and with the level `Residual` one line for each satellite and frequency. For an
+RTK run, call `write_rtk` right after each `Ok` of `Rtk::solve`. In a run of
+`rtklib2::post::process`, call it in the observer with the engine of the step
+(`PostStep::rtk`).
+
+```rust,ignore
+let file = BufWriter::new(File::create("run.pos.stat")?);
+let mut writer = StatusWriter::new(file, StatusLevel::Residual);
+for (rover, base) in &pairs {
+    if let Ok(solution) = rtk.solve(rover, base, &base_position, &nav) {
+        writer.write_rtk(&solution, &rtk)?;
+    }
+}
+writer.into_inner().flush()?;
+```
+
+For single point positioning, solve each epoch with `Spp::solve_with_satellites` and give
+both results to `write_single`. In a run of `rtklib2::post::process`, call it in the
+observer with the satellites of the step (`PostStep::satellites`).
+
+```rust,ignore
+for epoch in &epochs {
+    if let Ok((solution, satellites)) = spp.solve_with_satellites(epoch, &nav) {
+        writer.write_single(&solution, &satellites)?;
+    }
+}
+```
+
+The [documentation of the module](../crates/rtklib2-formats/src/status.rs) lists each
+line with its fields and units.
+
+With the GLONASS mode auto calibration the file has the receiver bias lines (`$HWBIAS`),
+and with the mode fix-and-hold each satellite line has the channel bias that the holds
+learned.
+
+## Fixed ambiguities
+
+The integer ambiguity search of RTK is on by default, as in RTKLIB-EX: the options of
+`RtkOptions::default()` search and hold the integers (`AmbiguityMode::FixAndHold`, GLONASS
+with `GlonassAmbiguity::FixAndHold`). So the status of a fixed epoch is `Fix`: code that
+takes only `Float` solutions must take `Fix` ones too. A fixed solution is no proof that
+the integers are right. To switch the search off, set `options.ambiguity.mode` to
+`AmbiguityMode::Off`; then every relative solution is float. The modes are these, set in
+`options.ambiguity.mode`; the [RTK example](../crates/rtklib2/src/lib.rs) takes the
+default.
+
+- `AmbiguityMode::Continuous`: the filter carries the float ambiguities from epoch to
+  epoch, and each epoch searches their integers.
+- `AmbiguityMode::Instantaneous`: the ambiguities start new in each epoch, from the data
+  of that epoch alone.
+- `AmbiguityMode::FixAndHold`: as continuous, and after
+  `options.ambiguity.min_fixed_epochs` fixed epochs in a row the integers go back into the
+  filter and reach the later epochs. A wrong integer is held in the same way.
+
+With `RtkMode::StaticStart` in `options.mode` the rover is static until
+`options.ambiguity.min_fixed_epochs` epochs in a row are fixed, and kinematic after
+that. More than 300 s without rover data lead back to the static phase. `Rtk::mode`
+gives the phase.
+
+A `Fix` solution has the position of the fixed integers. `Solution::ratio` is the ratio of
+the second best integer candidate over the best one; it is also there in a float epoch whose
+ratio was below the threshold. `Rtk::ambiguity_attempts` gives each search of the last
+call: its satellite pairs, ratio, threshold and outcome. `Rtk::events` says why a search
+did not run or did not pass; with the ionosphere-free combination there is no such
+event.
+
+An epoch stays float, for example:
+
+- when the mean position variance is above `options.position_variance_limit` (default
+  0.25 m^2). In kinematic mode without dynamics with the instantaneous search, the
+  variance of one epoch alone can be above it, so no search runs;
+- when there are fewer satellite pairs than `options.ambiguity.min_fixed_satellites`
+  minus 1;
+- when the ratio is below the threshold (default 3).
+
+A fixed solution can be wrong: the ratio test is no proof that the integers are right.
+
+By default GLONASS is `GlonassAmbiguity::FixAndHold` (below): its satellites enter the
+search after the first hold. With `GlonassAmbiguity::On` they are searched from the start,
+and no bias between the GLONASS channels is estimated, so this is right only when both
+receivers have the same bias, as two receivers of one type mostly have. Two modes are for
+receivers of different types.
+
+With `GlonassAmbiguity::AutoCalibration` the filter estimates one bias between the
+channels for each of the first two frequencies, and `Rtk::states` shows it
+(`glonass_bias`, m for each step of the channel number). It runs also without the
+integer search. With the default start variance
+(`options.ambiguity.glonass_bias_variance`, 1e-9 m^2) the bias moves by less than
+0.001 m in one hour, while the bias of two receivers of different types was about 0.006
+m in a trial run. So set the start value (`glonass_bias`) and a start variance that lets
+it move. With a very large start variance (0.01 m^2 in a trial run) the code
+measurements pull the bias far off, and no epoch is fixed.
+
+With `GlonassAmbiguity::FixAndHold` and `AmbiguityMode::FixAndHold`, GLONASS enters the
+search after the first hold, and each hold moves a part (`options.ambiguity.hold_gain`,
+default 0.01) of the fraction of the GLONASS and SBAS phase biases into channel biases
+of the first two GLONASS frequencies and of SBAS. `GlonassAmbiguity::Off` leaves GLONASS
+float. BeiDou satellites stay float unless `options.ambiguity.beidou` is on, which is
+off by default as in RTKLIB-EX. With the ionosphere-free combination no search runs: a
+run that asks for both stays float.
+
+## Integer least squares for your own filter
+
+`rtklib2::lambda` gives the integer least squares step of carrier phase ambiguities alone
+(LAMBDA with the MLAMBDA search), for a program with its own filter. Give it the float
+ambiguities and their covariance to `integer_least_squares`; it gives the best integer
+vectors with their squared norms. The values carry small rounding errors: round them before
+you convert them to an integer type. The ratio test on the two best norms is the work of the
+caller. The RTK engine uses this module for its own search. Its full documentation is the
+rustdoc of `rtklib2::lambda`.
+
+## Correct receiver antennas
+
+The RTK engine applies the antenna of each receiver to its ranges: the offset of the phase
+center, the delta from the station mark and, when `antenna_variation` is on, the phase
+center variation. The calibration comes from an antenna file (ANTEX or NGS). The name `*`
+takes the antenna type and the delta from the observation header.
+
+```rust
+use rtklib2::antex::{read_antenna_file, set_up_antenna};
+use rtklib2::coord::EnuVector;
+use rtklib2::rinex::read_obs_file;
+use rtklib2::rtk::RtkOptions;
+
+let file = read_antenna_file("igs14.atx")?;
+let rover = read_obs_file("rover.obs")?.station;
+let base = read_obs_file("base.obs")?.station;
+let delta = EnuVector::try_new(0.0, 0.0, 0.0)?;
+let setups = [rover, base].map(|station| set_up_antenna("*", delta, &station, &file));
+for setup in &setups {
+    if setup.matched.is_none() {
+        println!("no calibration of {}: only the antenna delta is used", setup.asked);
+    }
+}
+let mut options = RtkOptions::default();
+options.antenna_variation = true;
+[options.antenna_rover, options.antenna_base] = setups.map(|setup| setup.antenna);
+```
+
+- With a delta, the solution is that of the station mark, and the base position must be
+  that of the mark of the base. The single point positions, also those of `out-outsingle`
+  and the base position of `ant2-postype=single`, have no antenna term: they are positions
+  of the antenna phase center.
+- A frequency with no calibration gets the delta only. So does an antenna that is not in
+  the file: the library prints nothing, and `matched` is `None`.
+- For an option set, `rtk_options_with_antennas` does both set-ups from
+  `ant1-anttype`, `ant2-anttype`, the antenna deltas and the two headers.
+
 ## What the libraries read and write
+
+Antenna files: read ANTEX (`.atx`) and NGS files for receiver antennas. Satellite antennas
+and values that depend on the azimuth are not read.
 
 RINEX files:
 
@@ -110,19 +366,21 @@ Positioning:
   The checks against RTKLIB-EX cover GPS, GLONASS, Galileo, BeiDou and QZSS. SBAS type 9
   broadcast records can supply the positions of SBAS satellites. SBAS corrections are
   not applied.
-- Forward relative positioning with a fixed base, static or kinematic, on one to three
-  frequencies. Options include base interpolation, cycle slip checks, a baseline length
-  constraint, an estimated ionosphere or the ionosphere-free combination, and a
-  troposphere model or estimation with gradients.
+- Relative positioning with a fixed base, static, kinematic or static start, on one to
+  four frequencies, over stored epochs forward, backward or combined. An integer ambiguity
+  search in each epoch, continuous, instantaneous or fix-and-hold (the default), can fix the
+  solution. Options include base interpolation, cycle slip checks, a baseline length
+  constraint, an estimated ionosphere or the ionosphere-free combination, and a troposphere
+  model or estimation with gradients.
 
 Receiver data:
 
 - Observation and navigation input from UBX covers RXM-RAWX, RXM-RAW, RXM-SFRBX,
   RXM-SFRB, NAV-SOL, NAV-TIMEGPS and TIM-TM2. The module `rtklib2::ubx` also decodes
-  other messages, among them NAV-PVT, NAV-HPPOSLLH, NAV-DOP, NAV-SAT, NAV-SIG, MON-VER,
-  MON-RF, CFG-VALGET answers and ACK. Navigation messages cover GPS and QZSS LNAV,
-  GLONASS, Galileo I/NAV, BeiDou D1 and D2, and SBAS type 9. Galileo F/NAV comes through
-  RTCM 1045, not through UBX.
+  other messages, among them NAV-PVT, NAV-HPPOSLLH, NAV-DOP, NAV-SAT, NAV-SIG, NAV-SVIN,
+  MON-VER, MON-RF, CFG-VALGET answers and ACK. Navigation messages cover GPS and QZSS
+  LNAV, GLONASS, Galileo I/NAV, BeiDou D1 and D2, and SBAS type 9. Galileo F/NAV comes
+  through RTCM 1045, not through UBX.
 - RTCM 3 decoding and encoding cover different message sets.
 
 | Data | Decode | Encode |
@@ -140,12 +398,71 @@ Other protocol parts: NMEA GGA output (`rtklib2::nmea::gga`), time tag files
 (`rtklib2::timetag`), path keywords (`rtklib2::keywords::replace_keywords`) and receiver
 command files (`rtklib2::stream::command`).
 
+Solution files:
+
+- Write the `.pos` text of RTKLIB with `rtklib2::pos::PosWriter`: latitude and longitude
+  in degrees or degrees-minutes-seconds, XYZ, or east, north and up from a base station;
+  GPST, UTC or JST; week or date and time; 0 to 20 decimals; any separator; the header on
+  or off; velocity columns (with east, north and up they are in the frame of the base
+  station, where RTKLIB-EX writes their names and no numbers); a limit of the standard
+  deviation, above which a solution gives no line.
+- Read a `.pos` file record by record with `rtklib2::pos::PosReader`: latitude, longitude
+  and height, XYZ, or east, north and up from a base station, with velocity columns, in
+  GPST, UTC or JST. GSI daily coordinate files are read too; their time of day minus 12
+  hours is taken as GPS time, as RTKLIB-EX does, and only made-up lines check this form.
+  NMEA sentences and solution status lines give an error.
+
+`PosWriter::new` gives the default form of `rnx2rtkp`. `PosWriter::with_options` takes
+`PosOptions` for the others. A baseline needs the base station; an error tells when it is
+missing. A separator that holds a digit, a sign, a point, `/`, `:`, a letter or a line
+end can give a file that no reader can read back.
+
+This program writes an XYZ file and a file of east, north and up from a base station.
+
+```rust
+use rtklib2::coord::EcefPosition;
+use rtklib2::pos::{PosForm, PosOptions, PosWriter};
+
+fn main() -> Result<(), rtklib2::FormatsError> {
+    let base = EcefPosition::from_raw([-3_978_242.4, 3_382_841.2, 3_649_902.8]);
+    for form in [PosForm::Ecef, PosForm::Baseline] {
+        let mut options = PosOptions::default();
+        options.form = form;
+        options.base = Some(base);
+        let writer = PosWriter::with_options(Vec::new(), None, &options)?;
+        print!("{}", String::from_utf8_lossy(&writer.into_inner()));
+    }
+    Ok(())
+}
+```
+
+This program prints the status and the position of each record.
+
+```rust
+use rtklib2::pos::PosReader;
+
+fn main() -> Result<(), rtklib2::FormatsError> {
+    for record in PosReader::open("rover.pos")? {
+        let record = record?;
+        println!("{:?} {:?}", record.status(), record.position);
+    }
+    Ok(())
+}
+```
+
+The memory does not grow with the file. `?` stops at the first line that cannot be read;
+use `filter_map` to skip such lines.
+
 ## Convert receiver logs
 
 `rtklib2::convert::scan::scan` reads the inputs and collects the header values.
 `rtklib2::convert::write::write_rinex` then writes the records. This is the two pass
 method of the command `convbin`. The inputs are repeatable: both passes read them. The
 library opens no receiver. See [convbin](convbin.md) for the program.
+
+To turn a log into RINEX files, use `rtklib2::stream::rinex_files`. It gives the default
+file names, opens the files and writes them as the command does; see
+[the module](../crates/rtklib2-stream/src/rinex_files.rs).
 
 ## Streams and the stream server
 
@@ -164,6 +481,343 @@ history is missing, when storage is full and nothing can be removed safely, or w
 live input is invalid, the calculation stops with a visible reason. Read
 `UbxSppSession::stopped`, and start a fresh `UbxSppSession` to go on. Ordinary
 positioning errors are separate from this stop.
+
+`UbxSppSession::set_options` changes the options of a running session. The navigation data
+stays, and the next epoch starts from no position. A stopped session stays stopped.
+
+## Read an option file
+
+`rtklib2::options` reads and writes the option files (`.conf`) of RTKLIB. The set keeps
+all 128 keys under their RTKLIB names, also the keys that this library does not use.
+A value keeps the unit of the file: `pos1-elmask` is in degrees, while `elevation_mask`
+of the engine options is in radians.
+
+```rust
+use rtklib2::options::read_options_file;
+use std::fs::File;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let (mut set, notes) = read_options_file("survey.conf")?;
+    for note in &notes {
+        eprintln!("survey.conf: {note}");
+    }
+    if let Some(mask) = set.get("pos1-elmask") {
+        println!("elevation mask: {mask} deg");
+    }
+    set.set("pos1-elmask", "10")?;
+    set.write(File::create("again.conf")?, "my program")?;
+    Ok(())
+}
+```
+
+The set also gives the options of the positioning engines. `post_options` gives the
+engine of `pos1-posmode` with its options and the direction of `pos1-soltype`, for
+`rtklib2::post::process`. `rtk_options` and `spp_options` give the options of one engine.
+`pos_options` gives the options of `PosWriter` from the `out-` keys, and `writes_header`
+says whether the file has a header. With the options comes the list of the values that the
+library cannot do. Look at it: a run with the options alone does not do what such a value
+asks.
+
+```rust
+use rtklib2::options::read_options_file;
+use rtklib2::pos::{PosHeader, PosWriter};
+use rtklib2::post::{PostInput, process};
+use rtklib2::rinex::{read_nav_file, read_obs_file};
+use std::fs::File;
+use std::ops::ControlFlow;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let (set, _notes) = read_options_file("survey.conf")?;
+    let unsupported = set.unsupported();
+    for option in &unsupported {
+        eprintln!("survey.conf: not supported: {option}");
+    }
+    if !unsupported.is_empty() {
+        return Err("the run would not do what the file asks".into());
+    }
+
+    // A relative run: rover, base and navigation file, and the position of the base.
+    let rover = read_obs_file("rover.obs")?.epochs;
+    let base = read_obs_file("base.obs")?.epochs;
+    let navigation = read_nav_file("base.nav")?;
+    let base_position = set.base_position().ok_or("no base position")?;
+    let input = PostInput::relative(&rover, &base, base_position, &navigation);
+    let (options, _) = set.post_options();
+    let result = process(&input, &options, &mut |_| ControlFlow::Continue(()))?;
+
+    let (mut solution_options, _) = set.pos_options();
+    solution_options.base = Some(base_position);
+    if set.writes_option_lines() {
+        solution_options.option_lines = set.option_lines(None);
+    }
+    let (first, last) = rover.first().zip(rover.last()).ok_or("no rover epoch")?;
+    let header = set.writes_header().then(|| PosHeader {
+        program: "my program".to_owned(),
+        inputs: vec!["rover.obs".into(), "base.obs".into(), "base.nav".into()],
+        first_epoch: first.time,
+        last_epoch: last.time,
+    });
+    let file = File::create("survey.pos")?;
+    let mut writer = PosWriter::with_options(file, header.as_ref(), &solution_options)?;
+    for solution in &result.solutions {
+        writer.write(solution)?;
+    }
+    Ok(())
+}
+```
+
+- A key that the file does not have counts with its RTKLIB default. So a file without
+  `pos2-armode` or `pos2-gloarmode` asks for `fix-and-hold`.
+- `pos1-navsys` 0 gives an empty list of systems, and a run then has no solution. The
+  program `rnx2rtkp` takes GPS, GLONASS, Galileo and BeiDou in its place.
+- `unsupported` is the list of a whole file: that of `post_options` and that of
+  `pos_options`.
+- `pos_options` leaves the base station and the option lines empty: the program sets
+  them. With `out-outopt` `on` (`writes_option_lines`), `option_lines` gives the lines
+  of the processing options of RTKLIB; it takes the two antenna set-ups of
+  `rtk_options_with_antennas`, or `None` when no antenna type is named. The lines say
+  what the set holds, also a value that the engines cannot do.
+- A file of east, north and up needs the base station. RTKLIB writes the `ref pos`
+  line for relative runs with a fixed base only, so leave the base empty for a single
+  point file.
+- What is in the list is under [option values that are not
+  supported](#option-values-that-are-not-supported).
+- Notes: the reader takes a value as RTKLIB-EX takes it. Where it guesses or ignores
+  something, it gives a note with the line number. Only a file that cannot be read is an
+  error. A note never holds the value of an unknown key: an option file can hold
+  passwords.
+- `set` is stricter than the reader: it takes the whole key and an exact value only.
+- Writing: all 128 keys are written, in the order of RTKLIB-EX. This library reads the
+  file back into the same set. RTKLIB-EX reads at most 2047 bytes of a line and shorter
+  texts; the documentation of `OptionSet::write` names the limits.
+- Differences: see [option files](differences.md#option-files) and the
+  [fixed C defects](fixed-c-defects.md#option-files).
+
+### Write the options of a program as a file
+
+`set_rtk_options` and `set_spp_options` put the options of an engine into a set, and
+`set_base_position` the position of the base. `write` then makes an option file.
+
+```rust
+use rtklib2::coord::EcefPosition;
+use rtklib2::options::OptionSet;
+use rtklib2::rtk::RtkOptions;
+use std::fs::File;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut options = RtkOptions::default();
+    options.elevation_mask = 10.0_f64.to_radians();
+    let base = EcefPosition::try_new(-3_978_242.437, 3_382_841.172, 3_649_902.767)?;
+
+    let mut set = OptionSet::default();
+    set.set_rtk_options(&options);
+    set.set_base_position(&base);
+    set.write(File::create("survey.conf")?, "my program")?;
+    Ok(())
+}
+```
+
+- Start from a set that you read to keep the other keys of a file. The keys that the
+  engine options do not have, such as those of the solution file, stay as they are.
+- There is no method that takes `PosOptions` back into a set. Set those keys with `set`,
+  for example `set("out-solformat", "xyz")`.
+- A key with no field that decides what an engine can do is set to what the engine
+  does: for example `pos1-soltype` `forward` and empty antenna types (a file cannot hold
+  phase centers; the antenna deltas are written). Change
+  `pos1-soltype` with `set` for a backward or combined run.
+- `set_spp_options` sets `pos1-posmode` to `single`.
+- The way back keeps what the engines do, not each detail of the values; the
+  documentation of `OptionSet::set_rtk_options` names the limits.
+
+### Option values that are not supported
+
+The set keeps every value. The engines and the position writer cannot do the values
+below; the methods that give options list them.
+
+- `pos1-posmode`: `dgps`, `movingbase`, `fixed` and the three PPP modes (`rtk_options`
+  also `single`).
+- `pos1-soltype`, for `rtk_options` only: `backward`, `combined` and
+  `combined-nophasereset`, because the engine alone runs forward. `post_options` takes each
+  of them.
+- Antenna types (`ant1-anttype`, `ant2-anttype`) for `rtk_options` and `post_options`: a
+  type needs an antenna file. `rtk_options_with_antennas` takes it; the antenna deltas and
+  `pos1-posopt2` are in the options of each method.
+- A base position from RTCM (`ant2-postype` `rtcm`). For the engine alone
+  (`rtk_options`), each `ant2-postype` but `llh` and `xyz`: it takes no position from
+  data.
+- Precise ephemerides and SBAS or SSR corrections (`pos1-sateph`), tide corrections
+  (`pos1-tidecorr`), receiver options (`misc-rnxopt1`, `misc-rnxopt2`) and code bias
+  files (`file-dcbfile`).
+- For the single point solution: an ionosphere other than `brdc` and `qzs-brdc`, and
+  the troposphere `off` and `sbas`.
+- A latitude or longitude out of range in a position, and a negative count.
+- Keys of the solution file: `out-solformat` `nmea` and `out-height` `geodetic`.
+  `pos_options` and `unsupported` list them.
+
+The list does not name `out-outstat`, and no method takes it into options. A program that
+wants a status file reads the key with `get` and writes the file with
+`rtklib2::status::StatusWriter` (see [solution status files](#solution-status-files)).
+The command `rtklib2 rnx2rtkp` reads the key; its option `-y` sets it.
+
+Nor does the list name `out-outopt`: `pos_options` leaves the lines of the processing
+options out. When `writes_option_lines` is true, put `option_lines` into
+`PosOptions::option_lines`.
+
+## Choose weights and satellites
+
+The single point solution and the RTK engine weight each pseudorange with error terms.
+Both can also leave satellites out by their signal strength (C/N0) or by their id, and can
+force satellites in. The defaults are those of RTKLIB-EX. The signal strength weight, the
+receiver error term, the SNR mask and both satellite lists are off.
+
+| RTKLIB-EX option | `SppOptions` | `RtkOptions` | Unit | Default |
+| --- | --- | --- | --- | --- |
+| `stats-errphase` | `phase_error` | `phase_error` | m | 0.003 |
+| `stats-errphaseel` | `phase_error_elevation` | `phase_error_elevation` | m | 0.003 |
+| `stats-eratio1` | `error_ratio` | `error_ratio[0]` | none | 300 |
+| `stats-snrmax` | `snr_max` | `snr_max` | dB-Hz | 52 |
+| `stats-errsnr` | `snr_error` | `snr_error` | m | 0 (off) |
+| `stats-errrcv` | `receiver_error` | `receiver_error` | none | 0 (off) |
+| `pos1-snrmask_r` | `snr_mask` is `Some` | `snr_mask_rover` | none | off |
+| `pos1-snrmask_b` | no field | `snr_mask_base` | none | off |
+| `pos1-snrmask_L1` to `_L6` | `snr_mask` (only `_L1` used) | `snr_mask` | dB-Hz | all 0 |
+| `pos1-exclsats` (ids) | `excluded_satellites` | `excluded_satellites` | none | empty |
+| `pos1-exclsats` (ids with `+`) | `included_satellites` | `included_satellites` | none | empty |
+| `stats-errdoppler` | `doppler_error` | `doppler_error` | Hz | 1 |
+| `pos1-ionoopt` | `ionosphere` (`qzs-brdc` is `BroadcastQzss`) | no field | none | `Broadcast` (`brdc`) |
+
+The Doppler error weights the velocity estimate. The RTK engine uses it for the single
+point position of the rover. With 0 or below each range rate has the same deviation,
+1 m/s. With `BroadcastQzss` the single point solution takes the ionosphere values that
+QZSS sends; without QZSS values the ionosphere delay counts as 0.
+
+The RTK engine uses the weight, the receiver error term, the mask of the rover and both
+lists also for the single point position of the rover. It has one mask table for both
+receivers, with a switch for each. A frequency below the mask gives no residual, and the
+other frequencies of the satellite stay. With the ionosphere-free combination a masked
+frequency of the combination removes the satellite. Set the same fields of `RtkOptions` as
+of `SppOptions` in the next example, and set `snr_mask_rover` or `snr_mask_base` for the
+mask.
+
+To turn the signal strength weight on, set `snr_error` above 0. The next example does
+that, sets a mask of 35 dB-Hz on the first frequency, leaves E33 out and forces E14 in:
+
+```rust
+use rtklib2::sat::Satellite;
+use rtklib2::spp::{SnrMask, SppOptions};
+
+let mut options = SppOptions::default();
+// Weight by signal strength: a weak signal gets a larger variance.
+options.snr_error = 0.003;
+// SNR mask: at every elevation at least 35 dB-Hz on the first frequency.
+let mut levels = [[0.0; 9]; 4];
+levels[0] = [35.0; 9];
+options.snr_mask = Some(SnrMask::try_new(levels)?);
+// Leave E33 out, and use E14 although its ephemeris says that it is not healthy.
+options.excluded_satellites = vec!["E33".parse::<Satellite>()?];
+options.included_satellites = vec!["E14".parse::<Satellite>()?];
+```
+
+With the weight on or a mask above 0, a record without a signal strength counts as 0
+dB-Hz: it gets a large variance, and a level above 0 rejects it. A satellite in both lists
+is excluded. A forced satellite skips only the health and variance tests: the elevation
+mask, the SNR mask and a missing ephemeris still remove it.
+
+The receiver error term adds the square of `receiver_error` times the standard deviation
+of the record: `SignalObs::pseudorange_std` in m, and for the phase of the RTK engine also
+`SignalObs::phase_std` in cycles times 0.2. The RTK engine reads the record of the rover
+only. A record without a deviation gets no term. A file holds real deviations when its
+writer put them in the digit after a value, as RTKLIB-EX `convbin` does with the option
+`-RCVSTDS`. Ordinary RINEX files hold the signal strength indicator there, and the reader
+reads it as a deviation (a digit 7 after a pseudorange gives 40.96 m), so leave the factor
+at 0 for them.
+
+## Changes in version 0.2.0
+
+These notes are for code that used version 0.1.1.
+
+### Code and results that change
+
+- `RtkOptions::default()` now searches and holds the integers, as RTKLIB-EX does
+  (`AmbiguityMode::FixAndHold`, `GlonassAmbiguity::FixAndHold`). A fixed epoch is `Fix`,
+  no longer `Float`: code that takes only `Float` must take `Fix` too. A fixed solution is
+  no proof of right integers. To keep every solution float, set `ambiguity.mode` to
+  `AmbiguityMode::Off`.
+- `Rtk` computes the covariance after a measurement update in another form (KD-RK18 in
+  the [list of fixed defects](fixed-c-defects.md)). With dynamics on (the default) and
+  long epochs, positions and deviations change, and float RTK of 0.1.0 and 0.1.1 can give
+  wrong positions from 15 s between the epochs on. In the stored runs of one direction
+  without dynamics, deviations change by at most 0.006 m. A matrix that is not positive
+  definite gives `Error::SingularMatrix`.
+- The field `RtkOptions::acceleration_variance_limit` is now `position_variance_limit`,
+  with the same default. It also limits the integer search.
+- `SignalObs` has the two new public fields `pseudorange_std` and `phase_std`. A full
+  literal or a full pattern of `SignalObs` does not compile. End a literal with
+  `..SignalObs::new(code)`, and a pattern with `..`.
+- A `SignalObs` that the RINEX reader gives can hold deviations, from the digit after a
+  pseudorange or phase value. A comparison with `==` against a record of a receiver
+  decoder can then be false where it was true before. RINEX names that digit the signal
+  strength indicator, and ordinary files hold that indicator there. RTKLIB-EX reads it as
+  a deviation, and so does rtklib2: a digit 7 after a pseudorange gives 40.96 m. The
+  column holds real deviations in files that RTKLIB-EX `convbin` writes with the option
+  `-RCVSTDS`.
+- `RinexObs` has the new public field `station` (`ObsStation`: antenna type and antenna
+  delta of the header, marker name and approximate position) and the new field `marks`
+  (the times of epoch flag 5). A comparison of two `RinexObs` with `==` compares them too.
+- `Navigation` keeps the ionosphere values of QZSS (`qzss_klobuchar`), and a comparison of
+  two `Navigation` with `==` compares them too. A value in a `QZSA` or `QZSB` header line
+  that does not parse gives `Error::Header`; the reader ignored these lines before.
+- The RINEX reader drops the last epoch of an observation file that is cut inside the
+  record of its last satellite (KD-PP17 in the [list of fixed
+  defects](fixed-c-defects.md)); version 0.1.1 kept it.
+- `Rtk` with a non-default `phase_error`, `phase_error_elevation`, `error_ratio[0]`,
+  `snr_max` or `snr_error` uses these values in its single point position too. With the
+  default values of these options this changes nothing.
+
+### New parts
+
+- `rtklib2::post` runs an engine over all epochs that are in memory (RTK forward,
+  backward or combined, single point forward). `post::mean_position` gives the mean single
+  point position of a receiver, and `RtkOptions::single_point_options` the single point
+  options of a run. `rtklib2::lambda` solves integer least squares for ambiguities.
+- `Rtk` searches integer ambiguities and has the mode `RtkMode::StaticStart`;
+  `Rtk::ambiguity_attempts` gives each search: see [Fixed ambiguities](#fixed-ambiguities).
+- `SppOptions` and `RtkOptions` have new fields for weights, a signal strength mask and
+  satellite lists: see [Choose weights and satellites](#choose-weights-and-satellites).
+- `rtklib2::antenna` corrects ranges for a receiver antenna, and `rtklib2::antex` reads
+  antenna calibration files (ANTEX and NGS). The RTK engine uses them through the new
+  fields `antenna_rover`, `antenna_base` and `antenna_variation` of `RtkOptions`; results
+  change only when they are set. `AntennaFile::find` gives the entry of an antenna type and
+  radome, and `set_up_antenna` gives the antenna of one receiver from a name, a delta, the
+  header of the observation file and an antenna file. The name `*` takes the type and the
+  delta of the header. When no entry fits there is only the delta, and `matched` is
+  `None`. An entry of another antenna type is never taken (KD-AN1 in the [list of fixed
+  defects](fixed-c-defects.md)).
+- `rtklib2::options` reads and writes option files of RTKLIB, gives the options of the
+  engines and of the position writer from them and writes engine options back into them.
+  `OptionSet::rtk_options_with_antennas` gives the engine options with both antennas set
+  up. `OptionSet::option_lines` gives the lines of the processing options for
+  `PosOptions::option_lines`; with `out-outopt` `on`, look at
+  `OptionSet::writes_option_lines` and set the lines yourself.
+- `rtklib2::status` writes the solution status file of an RTK run or a single point run,
+  and `rtklib2::station` finds the position of a station in a station position file or a
+  SINEX file.
+- `rtklib2::stream::post_files` runs post-processing over files and writes the `.pos`
+  file, the status file and the events file of time marks. It takes names with `*` and
+  keywords, lists of stations and sessions (`plan`, `run_all`).
+  `rtklib2::stream::patterns` lists the files of a name with `*`, and
+  `rtklib2::stream::rinex_files` holds the output files of a conversion to RINEX.
+- `rtklib2::ubx::nav_svin` decodes UBX-NAV-SVIN.
+- `PosWriter::with_options` writes the further forms of a solution file from `PosOptions`,
+  and `PosWriter::write_mark` writes the line of a time mark. `PosWriter::leaves_out` says
+  whether a solution gets no line. `PosWriter::new` writes the same text as before.
+- `rtklib2::pos::PosReader` reads `.pos` files.
+- `rinex::read_obs_with` reads an observation file with a time span, a step or only the
+  signals of the engines, `join_obs` joins the files of one receiver, and
+  `rinex::read_file_type` gives the kind of a RINEX file.
+- `UbxSppSession::set_options` changes the options of a running session.
+- `Spp::solve_with_satellites` gives the satellites of an epoch with its solution, and
+  `Rtk::processed_time` the time of the last epoch that the engine took up.
 
 ## Changes for code written against source before version 0.1.0
 

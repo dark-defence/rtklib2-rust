@@ -4,9 +4,10 @@
 //! [`RtkOptions::interpolate_base`] is `true`.
 //!
 //! The caller pairs the epochs: the base epoch is the first one with a time after the rover
-//! time minus 0.025 s, so it is less than 0.025 s before the rover epoch, or after it.
-//! [`interpolate_base`] keeps the base epochs of earlier calls and mixes the residuals of the
-//! two base epochs linearly to the rover time.
+//! time minus 0.025 s, so it is less than 0.025 s before the rover epoch, or after it. In a
+//! backward run it is the first one, from the end, with a time before the rover time plus
+//! 0.025 s. [`interpolate_base`] keeps the base epochs of earlier calls and mixes the
+//! residuals of the two base epochs linearly to the rover time.
 //!
 //! Kept from C:
 //!
@@ -275,6 +276,8 @@ mod tests {
             pseudorange: [None; 4],
             doppler: [None; 4],
             snr: [None; 4],
+            pseudorange_std: [0.0; 4],
+            phase_std: [0.0; 4],
             lli,
         }
     }

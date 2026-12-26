@@ -156,6 +156,16 @@ pub struct ObsEpoch {
     pub code_selection: Option<CodeSelection>,
 }
 
+/// A time mark: the time of an external event, for example the pulse of a camera shutter,
+/// and its place in a list of epochs.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TimeMark {
+    /// Time of the event in GPST.
+    pub time: Time,
+    /// Index of the epoch after the place of the mark. The length of the list: no epoch.
+    pub epoch: usize,
+}
+
 /// The observations of one satellite in one epoch.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SatObs {
@@ -166,6 +176,20 @@ pub struct SatObs {
 }
 
 /// The observation of one signal. A value that is not in the data is `None`.
+///
+/// [`SignalObs::new`] makes a record with every value empty. End a literal with
+/// `..SignalObs::new(code)` to set only the values that you have.
+///
+/// ```
+/// use rtklib2_core::obs::SignalObs;
+/// use rtklib2_core::signal::Code;
+///
+/// let signal = SignalObs {
+///     pseudorange: Some(2.0e7),
+///     ..SignalObs::new(Code::L1C)
+/// };
+/// assert_eq!(signal.phase, None);
+/// ```
 #[derive(Clone, Debug, PartialEq)]
 pub struct SignalObs {
     /// The observation code of the signal.
@@ -189,6 +213,41 @@ pub struct SignalObs {
     /// of receiver data sets the bits as RTKLIB-EX does: UBX-RXM-RAWX sets 0x01, 0x02
     /// and 0x40.
     pub lli: u8,
+    /// Standard deviation of the pseudorange (m), as the receiver gave it.
+    ///
+    /// The RINEX reader of `rtklib2-formats` takes it from the digit after the value, as
+    /// RTKLIB-EX does: a digit 1 to 9 gives 0.01 * 2^(digit + 5) m. RINEX names this
+    /// column the signal strength indicator, and ordinary files hold that indicator
+    /// there: a digit 7 is then read as a deviation of 40.96 m. The column holds a real
+    /// deviation in files that RTKLIB-EX `convbin` writes with the option `-RCVSTDS`. The
+    /// receiver decoders of this library give `None`.
+    pub pseudorange_std: Option<f64>,
+    /// Standard deviation of the carrier phase (cycles), as the receiver gave it.
+    ///
+    /// The RINEX reader of `rtklib2-formats` takes it from the digit after the value, as
+    /// RTKLIB-EX does: a digit 1 to 9 gives digit * 0.004 cycles. RINEX names this column
+    /// the signal strength indicator, and ordinary files hold that indicator there, so
+    /// read [`SignalObs::pseudorange_std`] before you use the value. The receiver
+    /// decoders of this library give `None`.
+    pub phase_std: Option<f64>,
+}
+
+impl SignalObs {
+    /// A record of one signal with no value: every optional value is `None` and `lli`
+    /// is 0.
+    pub const fn new(code: Code) -> SignalObs {
+        SignalObs {
+            code,
+            source_slot: None,
+            pseudorange: None,
+            phase: None,
+            doppler: None,
+            snr: None,
+            lli: 0,
+            pseudorange_std: None,
+            phase_std: None,
+        }
+    }
 }
 
 impl SatObs {
@@ -247,6 +306,7 @@ impl SatObs {
     ///     doppler: None,
     ///     snr: None,
     ///     lli: 0,
+    ///     ..SignalObs::new(code)
     /// };
     /// let sat = SatObs {
     ///     satellite: Satellite::new(System::Gps, 5)?,
@@ -339,6 +399,7 @@ impl SatObs {
     ///         doppler: Some(-1200.5),
     ///         snr: None,
     ///         lli: 0,
+    ///         ..SignalObs::new(Code::L1C)
     ///     }],
     /// };
     /// assert_eq!(sat.doppler(0, None), Some((Code::L1C, -1200.5)));
@@ -375,6 +436,65 @@ impl SatObs {
         selection: Option<&CodeSelection>,
     ) -> Option<(Code, f64)> {
         self.value(frequency_index, selection, |signal| signal.snr)
+    }
+
+    /// The pseudorange standard deviation (m) of one frequency index: the
+    /// [`SignalObs::pseudorange_std`] of the record whose pseudorange
+    /// [`SatObs::pseudorange`] gives, with the same code selection.
+    ///
+    /// `None` when the index has no pseudorange or its record has no deviation. The
+    /// deviation of another record of the index is never taken.
+    pub fn pseudorange_std(
+        &self,
+        frequency_index: usize,
+        selection: Option<&CodeSelection>,
+    ) -> Option<(Code, f64)> {
+        self.deviation(
+            frequency_index,
+            selection,
+            |signal| signal.pseudorange,
+            |signal| signal.pseudorange_std,
+        )
+    }
+
+    /// The carrier phase standard deviation (cycles) of one frequency index: the
+    /// [`SignalObs::phase_std`] of the record whose phase [`SatObs::phase`] gives, with
+    /// the same code selection.
+    ///
+    /// `None` when the index has no phase or its record has no deviation. The deviation
+    /// of another record of the index is never taken.
+    pub fn phase_std(
+        &self,
+        frequency_index: usize,
+        selection: Option<&CodeSelection>,
+    ) -> Option<(Code, f64)> {
+        self.deviation(
+            frequency_index,
+            selection,
+            |signal| signal.phase,
+            |signal| signal.phase_std,
+        )
+    }
+
+    /// The deviation that `deviation` gives, of the record that gives the slot its value
+    /// `value`.
+    fn deviation(
+        &self,
+        frequency_index: usize,
+        selection: Option<&CodeSelection>,
+        value: impl Fn(&SignalObs) -> Option<f64>,
+        deviation: impl Fn(&SignalObs) -> Option<f64>,
+    ) -> Option<(Code, f64)> {
+        let record = if selection.is_some_and(|s| s.uses_source_slots(self.satellite.system())) {
+            self.primary_source_signal(frequency_index)
+                .filter(|signal| value(signal).is_some())
+        } else {
+            let (code, _) = self.value(frequency_index, selection, &value)?;
+            self.signals
+                .iter()
+                .find(|signal| signal.code == code && value(signal).is_some())
+        }?;
+        deviation(record).map(|found| (record.code, found))
     }
 
     /// The loss of lock indicator of one frequency index: the bits 0 and 1 of `lli` (0 to
@@ -475,6 +595,7 @@ mod tests {
             doppler: None,
             snr: None,
             lli: 0,
+            ..SignalObs::new(code)
         }
     }
 
@@ -911,6 +1032,57 @@ mod tests {
         );
         assert_eq!(gps5(vec![c, w]).phase(0, None), Some((Code::L1C, 2.0e8)));
         assert_eq!(gps5(vec![]).phase(0, None), None);
+    }
+
+    /// A deviation is the one of the record that gives the value of the slot, not the
+    /// first one that the frequency index has.
+    #[test]
+    fn deviations_follow_the_record_of_the_slot() {
+        // L1C (priority 14) has a pseudorange and no deviation; only L1W has a phase.
+        let w = SignalObs {
+            pseudorange: Some(2.0e7),
+            phase: Some(1.0e8),
+            pseudorange_std: Some(0.64),
+            phase_std: Some(0.004),
+            source_slot: Some(1),
+            ..SignalObs::new(Code::L1W)
+        };
+        let c = SignalObs {
+            pseudorange: Some(2.1e7),
+            source_slot: Some(0),
+            ..SignalObs::new(Code::L1C)
+        };
+        let sat = gps5(vec![w.clone(), c.clone()]);
+        assert_eq!(sat.pseudorange_std(0, None), None);
+        assert_eq!(sat.phase_std(0, None), Some((Code::L1W, 0.004)));
+        let mut selection = CodeSelection::default();
+        selection.select(System::Gps, &[Code::L1W]);
+        assert_eq!(
+            sat.pseudorange_std(0, Some(&selection)),
+            Some((Code::L1W, 0.64))
+        );
+        assert_eq!(sat.phase_std(1, Some(&selection)), None);
+        // Decoder mode: the record of source slot 0 only, which has no deviation.
+        let decoder = CodeSelection::decoder_slots();
+        assert_eq!(sat.pseudorange_std(0, Some(&decoder)), None);
+        assert_eq!(sat.phase_std(0, Some(&decoder)), None);
+        assert_eq!(sat.phase_std(1, Some(&decoder)), Some((Code::L1W, 0.004)));
+    }
+
+    /// A record with a deviation and no value in the slot gives no deviation.
+    #[test]
+    fn deviation_without_the_value_of_the_slot_is_not_read() {
+        let blank = SignalObs {
+            pseudorange_std: Some(0.64),
+            phase_std: Some(0.004),
+            source_slot: Some(0),
+            ..SignalObs::new(Code::L1C)
+        };
+        let sat = gps5(vec![blank]);
+        for selection in [None, Some(&CodeSelection::decoder_slots())] {
+            assert_eq!(sat.pseudorange_std(0, selection), None);
+            assert_eq!(sat.phase_std(0, selection), None);
+        }
     }
 
     /// `snr` follows the rule of `doppler`.

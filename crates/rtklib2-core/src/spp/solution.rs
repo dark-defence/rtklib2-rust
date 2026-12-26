@@ -1,8 +1,9 @@
 // Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu. BSD 2-Clause license, see LICENSE.
 
+use crate::coord::covariance_roots;
 use crate::coord::{EcefPosition, EcefVector, covariance_to_enu, ecef_to_enu, ecef_to_geodetic};
-use crate::geometry::sqrt_or_zero;
-use crate::math;
+#[cfg(test)]
+pub(super) use crate::geometry::signed_sqrt;
 use crate::sat::{Satellite, System};
 use crate::time::Time;
 use alloc::vec::Vec;
@@ -38,6 +39,26 @@ impl SolutionStatus {
             SolutionStatus::Dgps => 4,
             SolutionStatus::Single => 5,
             SolutionStatus::Ppp => 6,
+        }
+    }
+
+    /// The status of the quality number `q`, the reverse of [`SolutionStatus::q`].
+    /// `None` for a number with no status (0, or above 6).
+    ///
+    /// ```
+    /// use rtklib2_core::spp::SolutionStatus;
+    /// assert_eq!(SolutionStatus::from_q(1), Some(SolutionStatus::Fix));
+    /// assert_eq!(SolutionStatus::from_q(0), None);
+    /// ```
+    pub fn from_q(q: u8) -> Option<SolutionStatus> {
+        match q {
+            1 => Some(SolutionStatus::Fix),
+            2 => Some(SolutionStatus::Float),
+            3 => Some(SolutionStatus::Sbas),
+            4 => Some(SolutionStatus::Dgps),
+            5 => Some(SolutionStatus::Single),
+            6 => Some(SolutionStatus::Ppp),
+            _ => None,
         }
     }
 }
@@ -107,9 +128,10 @@ pub struct Solution {
     /// Known difference K10 from C: C stores the covariance as `float`; this field is `f64`.
     ///
     /// The RTK engine gives the covariance of its filter when its relative step reached the
-    /// float solution. Else it is the covariance that the single point position of this call
-    /// left, or, when that step failed or was skipped, the one that an earlier call left
-    /// (which can be the filter's).
+    /// float solution, and with [`SolutionStatus::Fix`] the covariance with the fixed
+    /// integers, which the filter does not keep. Else it is the covariance that the single
+    /// point position of this call left, or, when that step failed or was skipped, the one
+    /// that an earlier call left (which can be the filter's).
     pub covariance: [[f64; 3]; 3],
     /// Receiver clock bias (s): the clock of GPS and SBAS. It is 0.0 when no GPS or SBAS
     /// satellite was used in any iteration: then the clock of GPS is not estimated and the
@@ -134,8 +156,8 @@ pub struct Solution {
     /// an end of the engine before its age test (no base record, base position error) it is
     /// 0.0 or the value of an earlier epoch.
     pub age: Option<f64>,
-    /// Ambiguity ratio; `None` for single point positioning (C prints 0) and for a float RTK
-    /// solution, which has no ambiguity resolution.
+    /// Ambiguity ratio of the integer search of the RTK engine, `Fix` or not; `None` for
+    /// single point positioning (C prints 0) and when no ratio test ran.
     pub ratio: Option<f64>,
     /// The satellite of the record that RAIM left out, `None` when RAIM did not run.
     ///
@@ -151,9 +173,10 @@ pub struct Solution {
     ///
     /// The solution of the RTK engine ([`Rtk::solve`](crate::rtk::Rtk::solve)) has the
     /// velocity of its filter instead when the engine runs with dynamics and its relative
-    /// step reached the float solution; that velocity has `clock_drift` `None`. After an
-    /// earlier end of the step it is the single point velocity or the last one written. The
-    /// rest of this text is about the single point velocity.
+    /// step reached the float solution; with [`SolutionStatus::Fix`] it is the velocity with
+    /// the fixed integers. Both have `clock_drift` `None`. After an earlier end of the step
+    /// it is the single point velocity or the last one written. The rest of this text is
+    /// about the single point velocity.
     ///
     /// The estimate runs after a valid position, also after a kept RAIM trial. It uses the
     /// records that the position of this solution used (for a kept RAIM trial the records of
@@ -188,15 +211,6 @@ pub struct EnuDeviations {
     pub east_up: f64,
     /// Signed root of the up-north covariance (m, or m/s for the velocity).
     pub up_north: f64,
-}
-
-/// Signed square root: the root of the absolute value with the sign of the number.
-pub(super) fn signed_sqrt(covar: f64) -> f64 {
-    if covar < 0.0 {
-        -math::sqrt(-covar)
-    } else {
-        math::sqrt(covar)
-    }
 }
 
 impl Solution {
@@ -234,12 +248,13 @@ impl Solution {
 fn enu_deviations_of(position: &EcefPosition, covariance: &[[f64; 3]; 3]) -> EnuDeviations {
     let pos = ecef_to_geodetic(position);
     let q = covariance_to_enu(&pos, covariance);
+    let ([east, north, up], [north_east, up_north, east_up]) = covariance_roots(&q);
     EnuDeviations {
-        north: sqrt_or_zero(q[1][1]),
-        east: sqrt_or_zero(q[0][0]),
-        up: sqrt_or_zero(q[2][2]),
-        north_east: signed_sqrt(q[1][0]),
-        east_up: signed_sqrt(q[2][0]),
-        up_north: signed_sqrt(q[2][1]),
+        north,
+        east,
+        up,
+        north_east,
+        east_up,
+        up_north,
     }
 }

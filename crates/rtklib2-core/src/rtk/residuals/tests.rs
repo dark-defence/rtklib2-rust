@@ -4,14 +4,16 @@
 //! (`reference_variances`, `satellite_variances`).
 
 use super::*;
+use crate::antenna::{PhaseCenter, ReceiverAntenna, VARIATION_VALUES};
 use crate::atmos::ionospheric_mapping;
 use crate::consts::{FREQL1, FREQL2, FREQL5, RE_WGS84};
-use crate::coord::{EcefPosition, Geodetic, enu_rotation, geodetic_to_ecef};
+use crate::coord::{EcefPosition, EnuVector, Geodetic, enu_rotation, geodetic_to_ecef};
 use crate::ephemeris::GroupDelay;
 use crate::rtk::atmosphere::tests::c_prectrop;
 use crate::rtk::slip::tests::{c_cycle_length, c_iono_free};
 use crate::rtk::{BaselineConstraint, RtkIonosphere, RtkTroposphere};
 use crate::signal::Code;
+use crate::spp::SnrMask;
 
 fn sat(system: System, prn: u8) -> Satellite {
     Satellite::new(system, prn).unwrap()
@@ -35,6 +37,8 @@ fn record(satellite: Satellite) -> ObsRecord {
         pseudorange: [Some(2.2e7), Some(2.2e7 + 3.0), None, None],
         doppler: [None; 4],
         snr: [None; 4],
+        pseudorange_std: [0.0; 4],
+        phase_std: [0.0; 4],
         lli: [0; 4],
     }
 }
@@ -225,6 +229,59 @@ fn a_slot_without_a_carrier_frequency_has_no_residual() {
     .unwrap();
     assert_eq!(out[2].frequency, [Some(FREQL1), None, None, None]);
     assert_eq!(out[2].phase[1], None);
+}
+
+/// Each receiver gets its own antenna: phase and code of each slot move by minus the
+/// correction of that antenna, the value of [`ReceiverAntenna::range_corrections`] for the
+/// look angles of the record. The third record slot has its own phase center.
+#[test]
+fn each_receiver_gets_the_correction_of_its_antenna() {
+    let rr = geodetic_to_ecef(&geodetic());
+    let records = [three_slot_record()];
+    let states = [Some(state(point(rr.as_array(), 0.6, 0.8), 1e-4, 0))];
+    let antenna = |up: f64| ReceiverAntenna {
+        delta: EnuVector::from_raw([0.0, 0.0, up]),
+        phase_centers: (0..3)
+            .map(|slot| PhaseCenter {
+                slot,
+                offset: EnuVector::from_raw([0.1 * slot as f64, 0.0, 0.05]),
+                variation: [0.001 * (slot + 1) as f64; VARIATION_VALUES],
+            })
+            .collect(),
+    };
+    let mut with = RtkOptions {
+        frequencies: 3,
+        antenna_variation: true,
+        antenna_rover: antenna(1.5),
+        antenna_base: antenna(-0.7),
+        ..options()
+    };
+    let plain = RtkOptions {
+        frequencies: 3,
+        ..options()
+    };
+    for (receiver, own) in [(Receiver::Rover, 1.5), (Receiver::Base, -0.7)] {
+        let run = |options: &RtkOptions| {
+            zero_difference(receiver, &records, &states, &rr, options, &nav())
+                .unwrap()
+                .remove(0)
+        };
+        let (before, after) = (run(&plain), run(&with));
+        let look = after.look.unwrap();
+        let dant = antenna(own).range_corrections(look.azimuth, look.elevation, true);
+        for (slot, want) in dant.into_iter().enumerate().take(3) {
+            for code in [false, true] {
+                let moved =
+                    before.residual(code, slot).unwrap() - after.residual(code, slot).unwrap();
+                assert!((moved - want).abs() < 1e-8, "{receiver:?} {slot} {code}");
+            }
+        }
+    }
+    with.antenna_variation = false;
+    let run = |options: &RtkOptions| {
+        zero_difference(Receiver::Rover, &records, &states, &rr, options, &nav()).unwrap()
+    };
+    assert_ne!(run(&with)[0].phase[0], run(&plain)[0].phase[0]);
 }
 
 /// `L*CLIGHT/freq-r-dant` and `P-r-dant` with
@@ -470,6 +527,7 @@ fn terms(system: System, frequency: usize, code: bool) -> VarianceTerms {
         elevation: 90.0 * D2R, // sin is exactly 1.0
         snr_rover: 0.0,
         snr_base: 0.0,
+        rover_std: 0.0,
         baseline: 0.0,
         dt: 0.0,
         frequency,
@@ -607,6 +665,62 @@ fn measurement_variance_has_the_ionosphere_free_factor() {
             assert_ne!(plain.replace(off), Some(off));
         }
     }
+}
+
+/// The receiver error term is `(2*std)^2` for code and `(2*std*0.2)^2` for phase, added
+/// after the other terms and before the ionosphere-free factor (4 here). A deviation of 0
+/// and a factor of 0 add nothing.
+#[test]
+fn measurement_variance_adds_the_receiver_error_term() {
+    let options = RtkOptions {
+        receiver_error: 2.0,
+        ..variance_options()
+    };
+    let with = |code, std| VarianceTerms {
+        rover_std: std,
+        iono_free_factor: 4.0,
+        ..terms(System::Gps, 0, code)
+    };
+    let var = |options: &RtkOptions, code, std| measurement_variance(options, &with(code, std));
+    // phase 0.625, code (fact 300): 2*(150^2 + 75^2) = 56250
+    assert_eq!(var(&options, true, 0.5), 56250.0 + 1.0);
+    let phase = 2.0 * f64::from(0.02_f32) * 0.2;
+    assert_eq!(var(&options, false, 0.02), 0.625 + phase * phase);
+    assert_eq!(var(&options, true, 0.0), 56250.0);
+    let iono_free = RtkOptions {
+        ionosphere: RtkIonosphere::IonoFree,
+        ..options.clone()
+    };
+    assert_eq!(var(&iono_free, true, 0.5), (56250.0 + 1.0) * 4.0);
+    assert_eq!(var(&variance_options(), true, 0.5), 56250.0);
+}
+
+/// Both variances of a double difference take the deviation of the rover record of their
+/// own satellite, code from the pseudorange and phase from the phase deviation. The base
+/// records are not read.
+#[test]
+fn the_receiver_error_term_reads_the_rover_record_only() {
+    let mut case = Case::new(&[(g(1), 30.0), (g(2), 60.0)]);
+    let plain = case.run(true);
+    case.options.receiver_error = 1.0;
+    for record in &mut case.base_records {
+        record.pseudorange_std = [9.0; 4];
+        record.phase_std = [9.0; 4];
+    }
+    let base_only = case.run(true);
+    assert_eq!(base_only.reference_variances, plain.reference_variances);
+    assert_eq!(base_only.satellite_variances, plain.satellite_variances);
+    case.records[1].pseudorange_std[0] = 3.0; // G02, the reference
+    case.records[0].phase_std[0] = 5.0; // G01, the other satellite
+    let out = case.run(true);
+    let added = |a: &[f64], b: &[f64]| [a[0] - b[0], a[1] - b[1]];
+    let reference = added(&out.reference_variances, &plain.reference_variances);
+    assert_eq!(reference, [0.0, 9.0]);
+    close(
+        out.satellite_variances[0] - plain.satellite_variances[0],
+        1.0,
+    );
+    assert_eq!(out.satellite_variances[1], plain.satellite_variances[1]);
 }
 
 /// `validate` does not reject an error ratio of 0, so `measurement_variance` runs with it.
@@ -2166,4 +2280,222 @@ fn the_covariance_of_the_baseline_group_is_its_own_block() {
     let r = double_difference_covariance(&[2, 1], &[1.0, 2.0, 0.0], &[10.0, 20.0, sigma_squared]);
     let expected = vec![11.0, 2.0, 0.0, 1.0, 22.0, 0.0, 0.0, 0.0, sigma_squared];
     assert_eq!(r, expected);
+}
+
+// ---- SNR mask and satellite lists ----
+
+/// Options with the levels 40 dB-Hz on the frequency indexes 0 and 1 and the switches of
+/// the receivers.
+fn masked_options(rover: bool, base: bool) -> RtkOptions {
+    let mut levels = [[0.0; 9]; 4];
+    levels[0] = [40.0; 9];
+    levels[1] = [40.0; 9];
+    RtkOptions {
+        snr_mask: SnrMask::try_new(levels).unwrap(),
+        snr_mask_rover: rover,
+        snr_mask_base: base,
+        ..options()
+    }
+}
+
+fn record_with_snr(snr: [Option<f32>; 4]) -> ObsRecord {
+    ObsRecord {
+        snr,
+        ..record(g(1))
+    }
+}
+
+/// The residuals of one record of a high satellite with a healthy or unhealthy state.
+fn one_record(
+    receiver: Receiver,
+    record: &ObsRecord,
+    health: u32,
+    options: &RtkOptions,
+) -> ZeroDifference {
+    let rr = geodetic_to_ecef(&geodetic()).into_array();
+    let high = state(point(&rr, 0.2, 0.8), 0.0, health);
+    let records = core::slice::from_ref(record);
+    let states = [Some(high)];
+    let position = EcefPosition::from_raw(rr);
+    zero_difference(receiver, records, &states, &position, options, &nav())
+        .unwrap()
+        .remove(0)
+}
+
+/// A masked slot has its frequency and no residual; the other slot keeps both residuals.
+#[test]
+fn a_masked_slot_loses_only_its_own_residuals() {
+    let options = masked_options(true, false);
+    let weak = Some(30.0);
+    let strong = Some(50.0);
+    for (snr, masked, kept) in [([weak, strong], 0, 1), ([strong, weak], 1, 0)] {
+        let record = record_with_snr([snr[0], snr[1], None, None]);
+        let out = one_record(Receiver::Rover, &record, 0, &options);
+        assert_eq!((out.phase[masked], out.code[masked]), (None, None));
+        assert!(out.phase[kept].is_some() && out.code[kept].is_some());
+        assert!(out.frequency[masked].is_some());
+    }
+    // a record without a signal strength counts as 0 dB-Hz
+    let out = one_record(Receiver::Rover, &record(g(1)), 0, &options);
+    assert_eq!(out.phase, [None; 4]);
+    assert_eq!(out.code, [None; 4]);
+}
+
+/// With the ionosphere-free combination a masked slot 0 or second slot leaves no
+/// residual and no frequency.
+#[test]
+fn a_masked_slot_removes_the_ionosphere_free_record() {
+    let options = RtkOptions {
+        ionosphere: RtkIonosphere::IonoFree,
+        ..masked_options(true, false)
+    };
+    let strong = Some(50.0);
+    let both = record_with_snr([strong, strong, None, None]);
+    let out = one_record(Receiver::Rover, &both, 0, &options);
+    assert!(out.phase[0].is_some() && out.frequency[0].is_some());
+    for snr in [[Some(30.0), strong], [strong, Some(30.0)]] {
+        let record = record_with_snr([snr[0], snr[1], None, None]);
+        let out = one_record(Receiver::Rover, &record, 0, &options);
+        assert!(out.look.is_some());
+        assert_eq!(out.phase, [None; 4]);
+        assert_eq!(out.code, [None; 4]);
+        assert_eq!(out.frequency, [None; 4]);
+    }
+}
+
+/// The switch of one receiver does not act on the other one.
+#[test]
+fn each_receiver_has_its_own_mask_switch() {
+    let record = record_with_snr([Some(30.0), Some(30.0), None, None]);
+    for (rover, base) in [(true, false), (false, true)] {
+        let options = masked_options(rover, base);
+        for (receiver, on) in [(Receiver::Rover, rover), (Receiver::Base, base)] {
+            let out = one_record(receiver, &record, 0, &options);
+            assert_eq!(out.phase[0].is_none(), on, "{rover} {base} {receiver:?}");
+            assert_eq!(out.code[1].is_none(), on, "{rover} {base} {receiver:?}");
+        }
+    }
+}
+
+/// An included satellite skips the health test, and the SNR mask still removes it.
+#[test]
+fn an_included_satellite_skips_the_health_test_only() {
+    let record = record_with_snr([Some(30.0), Some(30.0), None, None]);
+    let mut included = options();
+    included.included_satellites = vec![g(1)];
+    let out = one_record(Receiver::Rover, &record, 1, &included);
+    assert!(out.phase[0].is_some() && out.code[0].is_some());
+    let mut masked = masked_options(true, false);
+    masked.included_satellites = vec![g(1)];
+    let out = one_record(Receiver::Rover, &record, 1, &masked);
+    assert_eq!((out.phase[0], out.code[0]), (None, None));
+}
+
+/// With the GLONASS mode fix-and-hold a phase and a code row of a GPS reference and an SBAS
+/// satellite, and of two GLONASS satellites, are reduced by the channel biases: the carrier
+/// of G01 is `CLIGHT` (1 m for one cycle) and that of the other satellite `CLIGHT/2` (2 m),
+/// so with the biases 0.25 and 0.125 cycles both rows change by `-(0.25*1 - 0.125*2)` = 0,
+/// with 0.25 and 0.5 by `-(0.25 - 1.0)` = 0.75. In the mode on nothing changes.
+#[test]
+fn channel_biases_reduce_phase_and_code_rows() {
+    let sbas = Satellite::new(System::Sbas, 129).unwrap();
+    let glonass = |prn| Satellite::new(System::Glonass, prn).unwrap();
+    for (reference, other) in [(g(1), sbas), (glonass(1), glonass(2))] {
+        let residuals = |mode, biases: [f64; 2]| {
+            let mut case = Case::new(&[(reference, 60.0), (other, 30.0)]);
+            case.options.systems = vec![System::Gps, System::Glonass, System::Sbas];
+            case.options.ambiguity.glonass = mode;
+            case.rover[1].frequency[0] = Some(CLIGHT / 2.0);
+            for (satellite, bias) in [reference, other].into_iter().zip(biases) {
+                case.track(satellite).channel_bias[0] = bias;
+            }
+            let out = case.run(true);
+            assert_eq!(trace(&out), [(reference, other, L), (reference, other, P)]);
+            [out.trace[0].residual, out.trace[1].residual]
+        };
+        let plain = residuals(GlonassAmbiguity::FixAndHold, [0.0; 2]);
+        for (biases, change) in [([0.25, 0.125], 0.0), ([0.25, 0.5], 0.75)] {
+            let with = residuals(GlonassAmbiguity::FixAndHold, biases);
+            assert_eq!(with, plain.map(|v| v + change), "{other:?} {biases:?}");
+            assert_eq!(residuals(GlonassAmbiguity::On, biases), plain);
+        }
+    }
+}
+
+/// The pairs that take their channel biases.
+#[test]
+fn which_pairs_take_channel_biases() {
+    use System::{Galileo, Glonass, Gps, Sbas};
+    let cases = [
+        ((Glonass, Glonass), 1, true),
+        ((Glonass, Glonass), 2, false),
+        ((Gps, Sbas), 3, true),
+        ((Gps, Gps), 0, false),
+        ((Galileo, Galileo), 0, false),
+    ];
+    for (systems, frq, wanted) in cases {
+        assert_eq!(has_channel_bias(systems, frq), wanted, "{systems:?} {frq}");
+    }
+}
+
+/// Auto calibration: a phase and a code row of two GLONASS satellites are reduced by `df`
+/// times the bias of their frequency and get the coefficient `df`, the frequency
+/// difference divided by the channel step of its frequency, for code too. The carriers
+/// are 4 channels of the first frequency apart (step 0.5625 MHz), and 4 of the second
+/// (0.4375 MHz).
+#[test]
+fn an_auto_calibration_bias_reduces_phase_and_code_rows() {
+    let glonass = |prn| Satellite::new(System::Glonass, prn).unwrap();
+    let (reference, other) = (glonass(1), glonass(2));
+    let carriers = [
+        [1_603_687_500.0, 1_601_437_500.0],
+        [1_247_312_500.0, 1_245_562_500.0],
+    ];
+    let residuals = |mode| {
+        let mut case = Case::new(&[(reference, 60.0), (other, 30.0)]);
+        case.options.frequencies = 2;
+        case.options.systems = vec![System::Glonass];
+        case.options.ambiguity.glonass = mode;
+        for (receiver, difference) in case.rover.iter_mut().zip([0, 1]) {
+            receiver.phase[1] = receiver.phase[0];
+            receiver.code[1] = receiver.code[0];
+            receiver.frequency = [
+                Some(carriers[0][difference]),
+                Some(carriers[1][difference]),
+                None,
+                None,
+            ];
+        }
+        for receiver in &mut case.base {
+            receiver.phase[1] = receiver.phase[0];
+            receiver.code[1] = receiver.code[0];
+        }
+        for satellite in [reference, other] {
+            case.states.init(StateKey::Bias(1, satellite), 0.0, 1.0);
+        }
+        for (f, bias) in [0.25, 0.5].into_iter().enumerate() {
+            case.states.init(StateKey::GlonassBias(f), bias, 1.0);
+        }
+        case.run(true)
+    };
+    let (plain, auto) = (
+        residuals(GlonassAmbiguity::On),
+        residuals(GlonassAmbiguity::AutoCalibration),
+    );
+    // phase L1, phase L2, code L1, code L2: the difference of the channel numbers is 4 in
+    // each (known difference KD-RK20 of `rtklib2_core::rtk`)
+    let expected = [(0, 4.0), (1, 4.0), (0, 4.0), (1, 4.0)];
+    assert_eq!(auto.trace.len(), expected.len());
+    for (k, (f, df)) in expected.into_iter().enumerate() {
+        let bias = [0.25, 0.5][f];
+        let change = auto.trace[k].residual - plain.trace[k].residual;
+        assert!((change + df * bias).abs() < 1e-6, "row {k}: {change}");
+        let key = StateKey::GlonassBias(f);
+        assert!(
+            auto.rows[k].h.contains(&(key, df)),
+            "row {k}: {:?}",
+            auto.rows[k].h
+        );
+        assert!(plain.rows[k].h.iter().all(|(held, _)| *held != key));
+    }
 }

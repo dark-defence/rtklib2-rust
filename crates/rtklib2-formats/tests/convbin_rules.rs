@@ -56,6 +56,7 @@ fn signal(code: Code, pseudorange: Option<f64>, phase: Option<f64>, lli: u8) -> 
         doppler: None,
         snr: None,
         lli,
+        ..SignalObs::new(code)
     }
 }
 
@@ -2787,6 +2788,7 @@ fn full_signal(
         doppler: Some(doppler),
         snr: Some(snr),
         lli,
+        ..SignalObs::new(code)
     }
 }
 
@@ -3365,6 +3367,7 @@ fn scanned_types_304_a_zero_value_sets_no_bit() {
         doppler: Some(-1500.5),
         snr: None,
         lli: 0,
+        ..SignalObs::new(Code::L1C)
     };
     let result = scanned_types_304(&[epoch(100.0, vec![sat_obs(G, 1, vec![signal])])]);
     assert_eq!(scanned_of(&result, G), ["D1C"]);
@@ -3389,6 +3392,7 @@ fn scanned_types_304_adds_a_later_kind_and_reads_every_epoch() {
         doppler: Some(-1500.5),
         snr: None,
         lli: 0,
+        ..SignalObs::new(Code::L1C)
     };
     let early = vec![sat_obs(G, 1, vec![doppler])];
     let result = scanned_types_304(&[
@@ -4175,6 +4179,7 @@ fn signal_kind_value_follows_the_switch_of_outrnxobsb() {
         doppler: None,
         snr: None,
         lli: 0,
+        ..SignalObs::new(Code::L1C)
     };
     for kind in ['C', 'P', 'L', 'D', 'S'] {
         assert_eq!(signal_kind_value(&zero, kind), None);

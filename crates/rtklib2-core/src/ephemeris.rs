@@ -685,6 +685,7 @@ pub struct Navigation {
     glonass: Vec<GlonassEphemeris>,
     sbas: Vec<SbasEphemeris>,
     klobuchar: Option<Klobuchar>,
+    qzss_klobuchar: Option<Klobuchar>,
     index: Option<NavigationIndex>,
 }
 
@@ -739,6 +740,7 @@ impl PartialEq for Navigation {
             && self.glonass == other.glonass
             && self.sbas == other.sbas
             && self.klobuchar == other.klobuchar
+            && self.qzss_klobuchar == other.qzss_klobuchar
     }
 }
 
@@ -979,6 +981,7 @@ impl Navigation {
             glonass: Vec::new(),
             sbas: Vec::new(),
             klobuchar,
+            qzss_klobuchar: None,
             index: None,
         }
     }
@@ -1072,7 +1075,8 @@ impl Navigation {
     /// [`Navigation::insert_glonass`] and [`Navigation::insert_sbas`]. When `other` has no
     /// SBAS record, the SBAS list of `self` stays as it is, also in the order that
     /// [`Navigation::replace_sbas`] gave. The Klobuchar parameters of `other` replace those of
-    /// `self` when `other` has some; otherwise `self` keeps its own.
+    /// `self` when `other` has some; otherwise `self` keeps its own. The same holds for the
+    /// parameters of QZSS ([`Navigation::qzss_klobuchar`]), each set on its own.
     ///
     /// RTKLIB-EX reads the navigation files one after the other and each header with
     /// ionosphere parameters overwrites the earlier ones, so the last file that has them
@@ -1099,6 +1103,9 @@ impl Navigation {
         if other.klobuchar.is_some() {
             self.klobuchar = other.klobuchar;
         }
+        if other.qzss_klobuchar.is_some() {
+            self.qzss_klobuchar = other.qzss_klobuchar;
+        }
     }
 
     /// Kepler records: sorted and unique, or in decoder order after
@@ -1118,9 +1125,20 @@ impl Navigation {
         &self.sbas
     }
 
-    /// The Klobuchar ionosphere parameters, when known.
+    /// The Klobuchar ionosphere parameters of GPS, when known.
     pub fn klobuchar(&self) -> Option<&Klobuchar> {
         self.klobuchar.as_ref()
+    }
+
+    /// The Klobuchar ionosphere parameters that QZSS sends, when known. Only the single point
+    /// solution with `SppIonosphere::BroadcastQzss` uses them.
+    pub fn qzss_klobuchar(&self) -> Option<&Klobuchar> {
+        self.qzss_klobuchar.as_ref()
+    }
+
+    /// Replaces the Klobuchar ionosphere parameters of QZSS; `None` removes them.
+    pub fn set_qzss_klobuchar(&mut self, values: Option<Klobuchar>) {
+        self.qzss_klobuchar = values;
     }
 
     /// Selects the ephemeris of `satellite` for `time`.

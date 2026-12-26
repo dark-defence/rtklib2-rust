@@ -37,6 +37,18 @@ const U1_EPOCHS: usize = 242;
 /// decodes it, and each of the two decoders gives one epoch event.
 const COUNT_PER_EPOCH: usize = 3;
 
+/// Solution lines of `testdata/reference/pos_form_xyz.pos`, written by C
+/// `rnx2rtkp` (`testdata/reference/commands.txt`).
+const XYZ_SOLUTIONS: usize = 10;
+
+/// Receiver antennas of `testdata/antenna/igs14_cut.atx`: 7 antenna blocks, one
+/// of them a satellite (`testdata/reference/commands.txt`).
+const ANTEX_RECEIVERS: usize = 6;
+
+/// Antennas of `testdata/antenna/ngs_abs_cut.pcv`: the entries of two antenna
+/// types with four radomes each (`testdata/reference/commands.txt`).
+const NGS_ANTENNAS: usize = 8;
+
 /// A file of `testdata` of the repository.
 fn testdata(path: &str) -> Vec<u8> {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -113,9 +125,13 @@ fn each_target_reaches_its_decoder() {
     let header = timetag::encode_header(&TagHeader::new(String::new(), 0, start));
     for (name, run) in TARGETS {
         let (input, expected) = match name {
+            "antex" => (testdata("antenna/igs14_cut.atx"), Some(ANTEX_RECEIVERS)),
             // Run u1 of commands.txt: C convbin writes RINEX from this log.
             "convbin" => (ubx.clone(), None),
             "ntrip" => (request.clone(), Some(1)),
+            // An option file of a program of RTKLIB-EX.
+            "options" => (testdata("options/rtknavi_example.conf"), None),
+            "pos" => (testdata("reference/pos_form_xyz.pos"), Some(XYZ_SOLUTIONS)),
             // C rnx2rtkp reads these files (commands.txt).
             "rinex_nav" => (testdata("rinex/07590920.05n"), Some(1)),
             "rinex_obs" => (testdata("rinex/30400920_60s.05o"), Some(1)),
@@ -133,6 +149,20 @@ fn each_target_reaches_its_decoder() {
             None => assert!(results > 0, "target {name} reached no decoder"),
         }
     }
+}
+
+// The target reads with both antenna readers; an NGS file has no ANTEX label.
+#[test]
+fn antex_target_reads_an_ngs_file() {
+    assert_eq!(antex(&testdata("antenna/ngs_abs_cut.pcv")), NGS_ANTENNAS);
+}
+
+// The defaults of RTKLIB-EX are a mask of 15 degrees and broadcast ephemerides,
+// and no run of this library takes precise ephemerides: two values differ from
+// the defaults and one of them is in the list of the values that cannot be done.
+#[test]
+fn options_target_reaches_the_list_of_unsupported_values() {
+    assert_eq!(options(b"pos1-elmask =10\npos1-sateph =precise\n"), 2 + 1);
 }
 
 // RTKLIB-EX drops the messages of a station other than the one of `-STA=`.

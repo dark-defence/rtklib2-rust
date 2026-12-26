@@ -1,9 +1,9 @@
 # Convert receiver logs to RINEX
 
-This guide is for version 0.1.1. The guide of each release stays on the branch
+This guide is for version 0.2.0. The guide of each release stays on the branch
 `release/<version>` of the repository.
 
-Pages: [library](library.md), [str2str](str2str.md), [GUI](gui.md),
+Pages: [library](library.md), [str2str](str2str.md), [rnx2rtkp](rnx2rtkp.md), [GUI](gui.md),
 [limits and differences](differences.md), [fixed C defects](fixed-c-defects.md).
 
 `rtklib2 convbin` converts a receiver raw data log to RINEX files and an SBAS message
@@ -35,6 +35,9 @@ RTCM 3. With a pattern, the first file in byte order gives the format. Another f
 an error.
 
 ## Outputs
+
+The [desktop program](gui.md#make-rinex-files) makes the files of
+`rtklib2 convbin -od -os -oi` with a button.
 
 The program writes up to nine files. With a RINEX 3 version (the default), the
 navigation records of all systems go to the `-n` file. The files `-g`, `-h`, `-q`, `-l`,

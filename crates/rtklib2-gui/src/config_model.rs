@@ -8,42 +8,31 @@
 //! edits, presets and dialogs that only open never build one. The follow-up requests of
 //! a report are [`Request::Read`] polls, which change nothing in the receiver.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use rtklib2_formats::ubx::cfg::{
-    AckOutcome, KeyId, KeyInfo, Layer, MAX_ITEMS, RawValue, ValGetResult, ValueKind, ValueSize,
-    keys,
+    AckOutcome, KeyId, KeyInfo, Layer, MAX_ITEMS, RawValue, ValGetResult, keys,
 };
 
-use crate::history::SHORTEST_MEASUREMENT_PERIOD;
-use crate::panels::not_listed_text;
+use crate::config_base;
+use crate::config_text::{self, Entry, Group, reset_name};
 use crate::session::{
     GUI_MESSAGE_ITEMS, MSGOUT_ON, RAW_MESSAGE_ITEMS, ReadRequest, Request, RequestOutcome,
     RequestReport, ResetKind, Tag, TagIssuer, UNCERTAIN_CLAUSE, UserRequest,
 };
 
-/// The smallest `CFG-RATE-NAV` (6.9.18: "minimum 1").
-pub(crate) const RATE_NAV_MIN: u64 = 1;
+/// Said of a layer that holds no value for the key.
+pub(crate) const NOT_SET_TEXT: &str = "nothing stored";
 
-/// The largest `CFG-RATE-NAV` (6.9.18: "maximum 127").
-pub(crate) const RATE_NAV_MAX: u64 = 127;
-
-/// The raw unit of `CFG-RATE-MEAS` in milliseconds (6.9.18: raw unit 1 ms), so the raw
-/// value of the shortest period is the number of its milliseconds.
-const RATE_MEAS_RAW_MS: u128 = 1;
-
-/// Said in a cell when the layer holds no value for the key.
-pub(crate) const NOT_SET_TEXT: &str = "not set";
-
-/// Said in a column when the receiver rejected the poll of the layer (ACK-NAK).
-pub(crate) const POLL_REJECTED_TEXT: &str = "poll rejected";
+/// Said of a layer whose poll the receiver rejected (ACK-NAK).
+pub(crate) const POLL_REJECTED_TEXT: &str = "cannot be read";
 
 /// Said in a column or an item when no answer came in time.
 pub(crate) const NO_ANSWER_TEXT: &str = "no answer";
 
 /// Said on a preset that is off because no RAM read gave values.
 pub(crate) const PRESET_NEEDS_READ_TEXT: &str =
-    "Press Read all layers first: a preset needs the RAM values.";
+    "Press Read again first: a preset needs the values of the receiver.";
 
 /// Said on preset P4 when the read at connect did not give all eight message outputs.
 pub(crate) const PRESET_NO_CONNECT_READ_TEXT: &str = "The read at connect did not give all eight message outputs, so their old values are not known.";
@@ -53,206 +42,36 @@ pub(crate) const DISCONNECTED_REASON: &str = "disconnected";
 
 /// Said of a write or a delete that has no answer when the connection ends: its frame
 /// may have been written, so the receiver may hold the change (never "not sent").
-pub(crate) const INTERRUPTED_TEXT: &str = "disconnected before the answer: the receiver may hold the change; read all layers after the next connect";
+pub(crate) const INTERRUPTED_TEXT: &str = "Connection ended. Read again to see the values.";
 
 /// The layers that the screen reads, in the order of the columns (RAM, BBR, Flash,
 /// Default; 6.3).
 pub(crate) const LAYERS: [Layer; 4] = [Layer::Ram, Layer::Bbr, Layer::Flash, Layer::Default];
 
 /// The note while the layers are read.
-const READING_NOTE: &str = "Reading all layers";
+const READING_NOTE: &str = "Reading the settings";
 
-/// The name of a layer for the screen.
-pub(crate) fn layer_name(layer: Layer) -> &'static str {
-    match layer {
-        Layer::Ram => "RAM",
-        Layer::Bbr => "BBR",
-        Layer::Flash => "Flash",
-        Layer::Default => "Default",
-        Layer::Other(_) => "other layer",
-    }
-}
-
-/// The groups of the screen.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Group {
-    /// Measurement and navigation rate.
-    Rate,
-    /// The constellations and their signals.
-    Systems,
-    /// Navigation settings.
-    Navigation,
-    /// The RTK setting.
-    Rtk,
-    /// The time mode.
-    TimeMode,
-    /// The interference monitor.
-    Monitors,
-    /// The protocols of the USB port.
-    UsbProtocols,
-    /// The message outputs on USB.
-    MessageOutput,
-}
-
-impl Group {
-    /// Every group, in the order of the screen.
-    pub(crate) const ALL: [Group; 8] = [
-        Group::Rate,
-        Group::Systems,
-        Group::Navigation,
-        Group::Rtk,
-        Group::TimeMode,
-        Group::Monitors,
-        Group::UsbProtocols,
-        Group::MessageOutput,
-    ];
-
-    /// The title of the group.
-    pub(crate) fn title(self) -> &'static str {
-        match self {
-            Group::Rate => "Rate",
-            Group::Systems => "Systems and signals",
-            Group::Navigation => "Navigation",
-            Group::Rtk => "RTK",
-            Group::TimeMode => "Time mode",
-            Group::Monitors => "Monitors",
-            Group::UsbProtocols => "USB protocols",
-            Group::MessageOutput => "Message output on USB",
-        }
-    }
-
-    /// The group of a key: the groups of the Key IDs (bits 23 to 16, 6.2) of one
-    /// representative key of each configuration group.
-    fn of(id: KeyId) -> Option<Group> {
-        let group = id.group();
-        if group == keys::RATE_MEAS.id.group() {
-            Some(Group::Rate)
-        } else if group == keys::SIGNAL_GPS_ENA.id.group() {
-            Some(Group::Systems)
-        } else if group == keys::NAVSPG_DYNMODEL.id.group() {
-            Some(Group::Navigation)
-        } else if group == keys::NAVHPG_DGNSSMODE.id.group() {
-            Some(Group::Rtk)
-        } else if group == keys::TMODE_MODE.id.group() {
-            Some(Group::TimeMode)
-        } else if group == keys::ITFM_ENABLE.id.group() {
-            Some(Group::Monitors)
-        } else if group == keys::USBINPROT_UBX.id.group()
-            || group == keys::USBOUTPROT_UBX.id.group()
-        {
-            Some(Group::UsbProtocols)
-        } else if group == keys::MSGOUT_UBX_NAV_PVT_USB.id.group() {
-            Some(Group::MessageOutput)
-        } else {
-            None
-        }
-    }
-}
-
-/// One row of a group.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct ItemRow {
-    /// The key.
-    pub(crate) info: KeyInfo,
-    /// The row is a signal under its constellation row.
-    pub(crate) indented: bool,
-}
-
-/// The rows of a group, in the order of the screen. The signals of the group `Systems`
-/// stand under their constellation (6.9.23).
-pub(crate) fn group_rows(group: Group) -> Vec<ItemRow> {
-    let in_group: Vec<KeyInfo> = keys::ALL
+/// The rows of a group, in the order of the screen. The group `Receiver` is the card.
+pub(crate) fn group_rows(group: Group) -> Vec<&'static Entry> {
+    config_text::ENTRIES
         .iter()
-        .copied()
-        .filter(|info| Group::of(info.id) == Some(group))
-        .collect();
-    if group != Group::Systems {
-        return in_group
-            .into_iter()
-            .map(|info| ItemRow {
-                info,
-                indented: false,
-            })
-            .collect();
-    }
-    let mut rows = Vec::new();
-    for constellation in in_group
-        .iter()
-        .filter(|info| keys::constellation_enable(info.id).is_none())
-    {
-        rows.push(ItemRow {
-            info: *constellation,
-            indented: false,
-        });
-        for signal in in_group
-            .iter()
-            .filter(|info| keys::constellation_enable(info.id) == Some(constellation.id))
-        {
-            rows.push(ItemRow {
-                info: *signal,
-                indented: true,
-            });
-        }
-    }
-    rows
+        .filter(|entry| entry.group == group)
+        .collect()
 }
 
-/// The keys that the screen reads, writes and deletes: every key of the library.
+/// The keys that the screen reads and deletes: every key of the library.
 fn screen_keys() -> Vec<KeyId> {
     keys::ALL.iter().map(|info| info.id).collect()
+}
+
+/// The number of settings among keys: a value of two parts is one setting.
+fn fields_of(ids: impl Iterator<Item = KeyId>) -> usize {
+    ids.filter(|id| config_base::main_of(*id) == *id).count()
 }
 
 /// The info of a key of the library (see [`keys::info`]).
 fn info_of(id: KeyId) -> Option<KeyInfo> {
     keys::info(id).copied()
-}
-
-/// The most decimals of a number on the screen. The smallest scale of an item is
-/// 0.001 (CFG-RATE-MEAS, 6.9.18), so 6 decimals show every value without rounding.
-const NUMBER_DECIMALS: usize = 6;
-
-/// A number without trailing zeros: at most [`NUMBER_DECIMALS`] decimals.
-fn trim_number(number: f64) -> String {
-    let text = format!("{number:.NUMBER_DECIMALS$}");
-    text.trim_end_matches('0').trim_end_matches('.').to_owned()
-}
-
-/// A rate in Hz as text, for example `10 Hz` or `2.5 Hz`.
-pub(crate) fn hz_text(hz: f64) -> String {
-    format!("{} Hz", trim_number(hz))
-}
-
-/// The text of a value. A listed value of an E1 key shows its name, an unlisted one
-/// "not listed (n)", a boolean "true" or "false", a number its unit.
-pub(crate) fn value_text(info: &KeyInfo, raw: RawValue) -> String {
-    match info.kind {
-        ValueKind::L => info
-            .to_bool(raw)
-            .map_or_else(|_| "invalid".to_owned(), |flag| flag.to_string()),
-        ValueKind::E1 => match keys::value_name(info.id, raw.bits()) {
-            Some(name) => name.to_owned(),
-            None if keys::value_names(info.id).is_empty() => raw.bits().to_string(),
-            None => {
-                u8::try_from(raw.bits()).map_or_else(|_| raw.bits().to_string(), not_listed_text)
-            }
-        },
-        _ => match info.to_number(raw) {
-            Ok(number) => match info.unit {
-                Some(unit) => format!("{} {unit}", trim_number(number)),
-                None => trim_number(number),
-            },
-            Err(_) => "invalid".to_owned(),
-        },
-    }
-}
-
-/// The text of a value in a confirm text: a listed name also shows its number, for
-/// example `STAT (2)`.
-fn confirm_value_text(info: &KeyInfo, raw: RawValue) -> String {
-    match keys::value_name(info.id, raw.bits()) {
-        Some(name) => format!("{name} ({})", raw.bits()),
-        None => value_text(info, raw),
-    }
 }
 
 /// The state of a column (the values of one layer).
@@ -295,8 +114,8 @@ pub(crate) enum ItemState {
     Differs {
         /// The layer that was read.
         layer: Layer,
-        /// The value that the layer holds, or "not set".
-        read: String,
+        /// The value that the layer holds; `None` when it holds none.
+        read: Option<RawValue>,
     },
     /// The write was not sent.
     NotSent(String),
@@ -318,31 +137,39 @@ pub(crate) struct ItemStatus {
 }
 
 impl ItemStatus {
-    /// The text of the status.
-    pub(crate) fn text(&self) -> String {
+    /// What the row of the setting `key` says about the write. It is empty when every
+    /// read-back holds the written value.
+    pub(crate) fn text(&self, key: &KeyInfo) -> String {
+        let waits = !self.readback_failed;
         let mut text = match &self.state {
-            ItemState::Pending => "pending".to_owned(),
-            ItemState::Acknowledged => "acknowledged".to_owned(),
-            ItemState::Confirmed => "confirmed".to_owned(),
-            ItemState::Rejected => "rejected".to_owned(),
-            ItemState::NoAnswer => NO_ANSWER_TEXT.to_owned(),
+            ItemState::Pending => "writing ...".to_owned(),
+            ItemState::Acknowledged | ItemState::NoAnswer if waits => "writing ...".to_owned(),
+            ItemState::Acknowledged => {
+                "Written, but not read back. Read again to see the value.".to_owned()
+            }
+            ItemState::NoAnswer => "No answer. Read again to see the value.".to_owned(),
+            ItemState::Confirmed => String::new(),
+            ItemState::Rejected if self.answer_note.is_some() => {
+                "The receiver refused this.".to_owned()
+            }
+            ItemState::Rejected => "The receiver refused this. Nothing was written.".to_owned(),
+            ItemState::Differs { layer, read } if read.is_none() && *layer != Layer::Ram => {
+                "The receiver stored nothing for after power off.".to_owned()
+            }
             ItemState::Differs { layer, read } => {
-                format!("differs: {} holds {read}", layer_name(*layer))
+                let read = read.map_or_else(
+                    || NOT_SET_TEXT.to_owned(),
+                    |raw| config_text::plain(key, raw),
+                );
+                let place = match layer {
+                    Layer::Ram => "",
+                    _ => " for after power off",
+                };
+                format!("The receiver kept {read}{place}.")
             }
-            ItemState::NotSent(reason) => format!("not sent: {reason}"),
-            ItemState::Interrupted => INTERRUPTED_TEXT.to_owned(),
+            ItemState::NotSent(reason) => format!("Not sent: {reason}. Nothing was written."),
+            ItemState::Interrupted => "Connection ended. Read again to see the value.".to_owned(),
         };
-        if let Some(note) = self.answer_note {
-            if self.state == ItemState::Rejected {
-                // "rejected, not certain" says more than "rejected".
-                text = note.to_owned();
-            } else if text != note {
-                text.push_str(&format!("; {note}"));
-            }
-        }
-        if self.readback_failed {
-            text.push_str("; read-back failed");
-        }
         if self.uncertain {
             text.push_str(UNCERTAIN_CLAUSE);
         }
@@ -366,7 +193,7 @@ enum WriteEnd {
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Verdict {
     Matches,
-    Differs(String),
+    Differs(Option<RawValue>),
     Failed,
 }
 
@@ -428,7 +255,7 @@ impl WriteJob {
             .iter()
             .any(|(_, verdict)| matches!(verdict, Some(Verdict::Failed)));
         let differs = verdicts.iter().find_map(|(layer, verdict)| match verdict {
-            Some(Verdict::Differs(read)) => Some((*layer, read.clone())),
+            Some(Verdict::Differs(read)) => Some((*layer, *read)),
             _ => None,
         });
         status.state = if let Some((layer, read)) = differs {
@@ -502,36 +329,53 @@ pub(crate) enum Preset {
     NoNmeaOnUsb,
     /// P4: the message outputs as they were before the program connected.
     MessagesBeforeConnect,
-    /// P5: time mode off (rover).
-    TimeModeOff,
 }
 
 impl Preset {
     /// Every preset, in the order of the screen.
-    pub(crate) const ALL: [Preset; 5] = [
+    pub(crate) const ALL: [Preset; 4] = [
         Preset::GuiMessages,
         Preset::RawForRecording,
         Preset::NoNmeaOnUsb,
         Preset::MessagesBeforeConnect,
-        Preset::TimeModeOff,
     ];
 
     /// The name of the preset.
     pub(crate) fn name(self) -> &'static str {
         match self {
-            Preset::GuiMessages => "GUI messages",
-            Preset::RawForRecording => "Raw for recording",
-            Preset::NoNmeaOnUsb => "No NMEA on USB",
-            Preset::MessagesBeforeConnect => "Message outputs before the connect",
-            Preset::TimeModeOff => "Time mode off (rover)",
+            Preset::GuiMessages => "What this program needs",
+            Preset::RawForRecording => "Raw data for recording",
+            Preset::NoNmeaOnUsb => "No text (NMEA)",
+            Preset::MessagesBeforeConnect => "As before Connect",
         }
+    }
+}
+
+/// Where a write keeps the values (6.3): RAM, RAM and BBR, or RAM, BBR and Flash.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Keep {
+    /// Until power off.
+    #[default]
+    PowerOff,
+    /// With the backup battery.
+    Battery,
+    /// For good.
+    ForGood,
+}
+
+/// The choice "Keep" of a write with these layers besides RAM.
+fn keep_of(also_bbr: bool, also_flash: bool) -> Keep {
+    match (also_bbr, also_flash) {
+        (_, true) => Keep::ForGood,
+        (true, false) => Keep::Battery,
+        (false, false) => Keep::PowerOff,
     }
 }
 
 /// An open dialog. Only `confirm_ok` turns it into requests.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Confirm {
-    /// A write that includes Flash: the exact list.
+    /// A write that asks first: the exact list.
     Write {
         /// Also BBR.
         also_bbr: bool,
@@ -539,6 +383,9 @@ pub(crate) enum Confirm {
         also_flash: bool,
         /// The items, in the order they go out.
         items: Vec<(KeyId, RawValue)>,
+        /// The items among them that are no change: the point or the survey of a
+        /// base, kept with it.
+        with_base: WithBase,
     },
     /// Back to defaults: the layers to delete the saved values from.
     Defaults {
@@ -546,116 +393,20 @@ pub(crate) enum Confirm {
         bbr: bool,
         /// Delete from Flash.
         flash: bool,
+        /// Also the base point.
+        point: bool,
+        /// What each memory would lose.
+        lists: FactoryLists,
+    },
+    /// Keep for good the values of now that would be lost at power off.
+    KeepForGood {
+        /// Also BBR.
+        also_bbr: bool,
+        /// The items, in the order they go out.
+        items: Vec<(KeyId, RawValue)>,
     },
     /// A reset.
     Reset(ResetKind),
-}
-
-/// A word list with "and": `A`, `A and B`, `A, B and C`.
-fn and_list(words: &[&str]) -> String {
-    match words {
-        [] => String::new(),
-        [only] => (*only).to_owned(),
-        [first @ .., last] => format!("{} and {last}", first.join(", ")),
-    }
-}
-
-/// "1 item" or "n items".
-fn count_text(count: usize) -> String {
-    if count == 1 {
-        "1 item".to_owned()
-    } else {
-        format!("{count} items")
-    }
-}
-
-/// The names of the layers of a write: RAM always, then the chosen ones.
-fn write_layer_names(also_bbr: bool, also_flash: bool) -> Vec<&'static str> {
-    let mut names = vec![layer_name(Layer::Ram)];
-    if also_bbr {
-        names.push(layer_name(Layer::Bbr));
-    }
-    if also_flash {
-        names.push(layer_name(Layer::Flash));
-    }
-    names
-}
-
-/// The names of the layers of a delete.
-fn delete_layer_names(bbr: bool, flash: bool) -> Vec<&'static str> {
-    let mut names = Vec::new();
-    if bbr {
-        names.push(layer_name(Layer::Bbr));
-    }
-    if flash {
-        names.push(layer_name(Layer::Flash));
-    }
-    names
-}
-
-/// The text of a reset kind for the buttons and the dialog.
-pub(crate) fn reset_name(kind: ResetKind) -> &'static str {
-    match kind {
-        ResetKind::Hot => "Hot start",
-        ResetKind::Warm => "Warm start",
-        ResetKind::Cold => "Cold start",
-        ResetKind::Restart => "Restart",
-    }
-}
-
-/// The text of a confirm dialog: the action, the layers, the items, the new values.
-pub(crate) fn confirm_text(confirm: &Confirm) -> String {
-    match confirm {
-        Confirm::Write {
-            also_bbr,
-            also_flash,
-            items,
-        } => {
-            let list: Vec<String> = items
-                .iter()
-                .map(|(id, raw)| match info_of(*id) {
-                    Some(info) => format!("{} = {}", info.name, confirm_value_text(&info, *raw)),
-                    None => format!("0x{:08x} = {}", id.value(), raw.bits()),
-                })
-                .collect();
-            format!(
-                "Write {} to {}: {}.",
-                count_text(items.len()),
-                and_list(&write_layer_names(*also_bbr, *also_flash)),
-                list.join(", ")
-            )
-        }
-        Confirm::Defaults { bbr, flash } => {
-            let names: Vec<&str> = screen_keys()
-                .iter()
-                .filter_map(|id| info_of(*id).map(|info| info.name))
-                .collect();
-            let layers = delete_layer_names(*bbr, *flash);
-            if layers.is_empty() {
-                "Choose BBR, Flash or both. Nothing is deleted until you press Delete.".to_owned()
-            } else {
-                format!(
-                    "Delete {} from {}: {}. The defaults act after a restart.",
-                    count_text(names.len()),
-                    and_list(&layers),
-                    names.join(", ")
-                )
-            }
-        }
-        Confirm::Reset(kind) => {
-            let (mask, mode) = kind.parameters();
-            let parameters = format!("navBbrMask 0x{mask:04x}, resetMode 0x{:02x}.", mode.value());
-            match kind {
-                ResetKind::Restart => format!(
-                    "Restart the receiver: {parameters} The port closes. Values only in RAM are lost. Connect again after the restart."
-                ),
-                ResetKind::Hot | ResetKind::Warm | ResetKind::Cold => format!(
-                    "{} of the GNSS part: {parameters} The port may close; this is not checked yet.",
-                    reset_name(*kind)
-                ),
-            }
-        }
-    }
 }
 
 /// What a report of this model gives the caller.
@@ -667,27 +418,16 @@ pub(crate) struct ReportEffect {
     pub(crate) what: String,
 }
 
-/// The kinds of input of an item.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum InputKind {
-    /// A check box.
-    Bool,
-    /// A combo box with the listed names.
-    Named,
-    /// A number in the unit of the key.
-    Number,
+/// The typed text of a number field.
+#[derive(Clone, Debug)]
+struct Draft {
+    text: String,
+    error: Option<String>,
 }
 
-/// The kind of input of a key.
-pub(crate) fn input_kind(info: &KeyInfo) -> InputKind {
-    if info.kind == ValueKind::L {
-        InputKind::Bool
-    } else if !keys::value_names(info.id).is_empty() {
-        InputKind::Named
-    } else {
-        InputKind::Number
-    }
-}
+pub(crate) use live::Place;
+#[cfg(all(test, debug_assertions))]
+pub(crate) use live::{NO_END_TEXT, NO_TIME_TEXT};
 
 /// The model of the configuration screen.
 #[derive(Debug, Default)]
@@ -695,7 +435,12 @@ pub(crate) struct ConfigModel {
     columns: [Column; 4],
     builds: HashMap<usize, ColumnBuild>,
     edited: HashMap<KeyId, RawValue>,
-    refused: HashMap<KeyId, String>,
+    /// The typed text of each number field, with the reason when it is wrong.
+    drafts: HashMap<KeyId, Draft>,
+    /// Lists whose "Other..." is chosen, so that the field shows.
+    other: HashSet<KeyId>,
+    /// Settings whose details are open.
+    details: HashSet<KeyId>,
     jobs: HashMap<Tag, Job>,
     writes: Vec<WriteJob>,
     item_job: HashMap<KeyId, usize>,
@@ -703,7 +448,31 @@ pub(crate) struct ConfigModel {
     confirm: Option<Confirm>,
     choose_bbr: bool,
     choose_flash: bool,
+    /// The choice of the list "Keep"; `None` when the two flags were set one by one.
+    keep: Option<Keep>,
+    /// The values that the open write dialog replaces, in the order of its items.
+    confirm_was: Vec<RawValue>,
+    /// The open write dialog is one for good without a readable BBR.
+    confirm_without_bbr: bool,
+    /// The dialog has not been drawn yet.
+    confirm_fresh: bool,
+    /// The write jobs and items of the last press of Write.
+    last_write: Option<(usize, usize)>,
+    auto_read_done: bool,
+    /// Keys that the receiver refused to read one by one.
+    unknown: HashSet<KeyId>,
+    /// Columns that were read again without the unknown keys.
+    reread: [bool; 4],
+    /// What the card of the receiver type keeps.
+    card: base::Card,
+    /// The typed search of the view.
+    search: String,
+    /// Only changed or only lost settings are shown.
+    only: bool,
     note: String,
+    /// What is under way, a read or a write; empty for nothing. It shows while `note` is
+    /// empty and ends when no request is open.
+    progress: String,
     restart_hint: bool,
 }
 
@@ -729,11 +498,19 @@ impl ConfigModel {
     /// The button Read: one poll per layer and 64 keys, in the order RAM, BBR, Flash,
     /// Default. Only polls: nothing is written.
     pub(crate) fn press_read(&mut self, tags: &mut TagIssuer) -> Vec<(Tag, Request)> {
+        self.auto_read_done = true;
+        self.last_write = None;
+        // The read shows what became of an earlier write; an open write keeps its state.
+        if !self.busy() {
+            self.item_job.clear();
+        }
+        self.unknown.clear();
+        self.reread = [false; 4];
         let mut requests = Vec::new();
         for layer in LAYERS {
             requests.extend(self.start_column_read(tags, layer, &screen_keys()));
         }
-        self.note = READING_NOTE.to_owned();
+        self.start_progress(READING_NOTE.to_owned());
         requests
     }
 
@@ -748,25 +525,10 @@ impl ConfigModel {
         let Some(index) = column_index(layer) else {
             return Vec::new();
         };
-        let mut requests = Vec::new();
-        for chunk in read_keys.chunks(MAX_ITEMS) {
-            let tag = tags.issue();
-            self.jobs.insert(
-                tag,
-                Job::Read {
-                    layer,
-                    keys: chunk.to_vec(),
-                    purpose: ReadPurpose::Column,
-                },
-            );
-            requests.push((
-                tag,
-                Request::Read(ReadRequest {
-                    layer,
-                    keys: chunk.to_vec(),
-                }),
-            ));
-        }
+        let requests: Vec<(Tag, Request)> = read_keys
+            .chunks(MAX_ITEMS)
+            .map(|chunk| self.poll(tags, layer, chunk, ReadPurpose::Column))
+            .collect();
         self.columns[index] = Column::Waiting;
         self.builds.insert(
             index,
@@ -786,14 +548,23 @@ impl ConfigModel {
         }
     }
 
-    /// The text of a cell: the value of the key in the layer, or why there is none.
+    /// The text of the value of a key in a layer, or why there is none.
     pub(crate) fn cell_text(&self, layer: Layer, info: &KeyInfo) -> String {
+        if config_base::fine_of(info.id).is_some()
+            && let Column::Values { values, .. } = self.column(layer)
+        {
+            return config_base::steps(info.id, |id| values.get(&id).copied()).map_or_else(
+                || NOT_SET_TEXT.to_owned(),
+                |steps| config_base::plain(info.id, steps),
+            );
+        }
         match self.column(layer) {
             Column::Unread => String::new(),
             Column::Waiting => "reading".to_owned(),
-            Column::Values { values, .. } => values
-                .get(&info.id)
-                .map_or_else(|| NOT_SET_TEXT.to_owned(), |raw| value_text(info, *raw)),
+            Column::Values { values, .. } => values.get(&info.id).map_or_else(
+                || NOT_SET_TEXT.to_owned(),
+                |raw| config_text::plain(info, *raw),
+            ),
             Column::PollRejected => POLL_REJECTED_TEXT.to_owned(),
             Column::NoAnswer => NO_ANSWER_TEXT.to_owned(),
             Column::NotSent(reason) => format!("not sent: {reason}"),
@@ -846,11 +617,13 @@ impl ConfigModel {
                 keys: asked,
                 purpose,
             } => {
-                self.on_read(layer, &asked, purpose, report);
+                follow_up = self.on_read(tags, layer, &asked, purpose, report);
+                follow_up.extend(self.reread_refused(tags));
                 match purpose {
-                    ReadPurpose::Column => format!("Read of {}", layer_name(layer)),
-                    ReadPurpose::ReadBack(_) => format!("Read-back of {}", layer_name(layer)),
+                    ReadPurpose::Column => "Reading the settings",
+                    ReadPurpose::ReadBack(_) => "Checking what the receiver kept",
                 }
+                .to_owned()
             }
             Job::Write(index) => {
                 follow_up = self.on_write_report(tags, index, report);
@@ -858,7 +631,7 @@ impl ConfigModel {
             }
             Job::Delete(layer) => {
                 follow_up = self.on_delete_report(tags, layer, report);
-                format!("Delete from {}", layer_name(layer))
+                format!("Deleting {}", config_text::kept_text(layer))
             }
             Job::Reset(kind) => {
                 self.note = match &report.outcome {
@@ -874,10 +647,7 @@ impl ConfigModel {
                 "Read at connect".to_owned()
             }
         };
-        // Every request has its report, so nothing is read now. A newer note stays.
-        if self.note == READING_NOTE && !self.busy() {
-            self.note.clear();
-        }
+        self.end_progress();
         Some(ReportEffect { follow_up, what })
     }
 
@@ -897,9 +667,8 @@ impl ConfigModel {
                     }
                     continue;
                 }
-                Some(Job::Delete(layer)) => {
-                    let name = layer_name(*layer);
-                    self.note = format!("Delete from {name}: {INTERRUPTED_TEXT}");
+                Some(Job::Delete(_)) => {
+                    self.note = INTERRUPTED_TEXT.to_owned();
                     self.jobs.remove(&tag);
                     continue;
                 }
@@ -912,6 +681,21 @@ impl ConfigModel {
                 uncertain: false,
             };
             self.on_report(tags, &report);
+        }
+        // Writes are ended above without a report.
+        self.end_progress();
+    }
+
+    /// Says what is under way, in the place of the note.
+    fn start_progress(&mut self, text: String) {
+        self.note.clear();
+        self.progress = text;
+    }
+
+    /// Ends what is under way once every request has its report. A newer note stays.
+    fn end_progress(&mut self) {
+        if !self.busy() {
+            self.progress.clear();
         }
     }
 
@@ -927,20 +711,23 @@ impl ConfigModel {
         Some(answer.items.iter().copied().collect())
     }
 
+    /// Takes the answer of a poll. Returns the polls that follow a refused one.
     fn on_read(
         &mut self,
+        tags: &mut TagIssuer,
         layer: Layer,
         asked: &[KeyId],
         purpose: ReadPurpose,
         report: &RequestReport,
-    ) {
+    ) -> Vec<(Tag, Request)> {
+        let mut requests = Vec::new();
         let Some(index) = column_index(layer) else {
-            return;
+            return requests;
         };
         match purpose {
             ReadPurpose::Column => {
                 let Some(mut build) = self.builds.remove(&index) else {
-                    return;
+                    return requests;
                 };
                 match (&report.outcome, Self::answered(report)) {
                     (RequestOutcome::NotSent(reason), _) => {
@@ -948,10 +735,14 @@ impl ConfigModel {
                     }
                     (_, Some(values)) => build.values.extend(values),
                     (RequestOutcome::Read(result), None) => {
-                        if result.outcome == AckOutcome::Rejected {
-                            build.rejected = true;
-                        } else {
+                        if result.outcome != AckOutcome::Rejected {
                             build.no_answer = true;
+                        } else if layer != Layer::Ram {
+                            build.rejected = true;
+                        } else if !build.no_answer && build.not_sent.is_none() {
+                            // The first poll without an answer ends the search.
+                            requests = self.split_refused(tags, asked);
+                            build.remaining += requests.len();
                         }
                     }
                     _ => build.no_answer = true,
@@ -995,7 +786,7 @@ impl ConfigModel {
                     }
                 }
                 let Some(job) = self.writes.get_mut(job_index) else {
-                    return;
+                    return requests;
                 };
                 job.readback_uncertain |= report.uncertain;
                 for (id, written) in &job.items {
@@ -1003,17 +794,15 @@ impl ConfigModel {
                         None => Verdict::Failed,
                         Some(values) => match values.get(id) {
                             Some(read) if read == written => Verdict::Matches,
-                            Some(read) => Verdict::Differs(info_of(*id).map_or_else(
-                                || read.bits().to_string(),
-                                |info| value_text(&info, *read),
-                            )),
-                            None => Verdict::Differs(NOT_SET_TEXT.to_owned()),
+                            Some(read) => Verdict::Differs(Some(*read)),
+                            None => Verdict::Differs(None),
                         },
                     };
                     job.verdicts.insert((*id, layer.value()), verdict);
                 }
             }
         }
+        requests
     }
 
     fn on_write_report(
@@ -1072,34 +861,33 @@ impl ConfigModel {
         layer: Layer,
         report: &RequestReport,
     ) -> Vec<(Tag, Request)> {
-        let name = layer_name(layer);
+        let kept = config_text::kept_text(layer);
         match &report.outcome {
             RequestOutcome::Ack(AckOutcome::Acked) => {
-                self.note =
-                    format!("Delete from {name} acknowledged. The defaults act after a restart.");
+                self.note = format!("Deleted {kept}. The change acts after a restart.");
                 if report.uncertain {
                     self.note.push_str(UNCERTAIN_CLAUSE);
                 }
                 self.restart_hint = true;
-                self.start_column_read(tags, layer, &screen_keys())
+                self.start_column_read(tags, layer, &self.known_keys())
             }
             // A certain rejection is final. An uncertain one can be the late answer of an
             // earlier message, and no answer says nothing: the read of the layer decides.
             RequestOutcome::Ack(AckOutcome::Rejected) if !report.uncertain => {
-                self.note = format!("Delete from {name} rejected by the receiver");
+                self.note = format!("The receiver refused to delete {kept}.");
                 Vec::new()
             }
             RequestOutcome::Ack(AckOutcome::Rejected) => {
-                self.note = format!("Delete from {name}: rejected, not certain{UNCERTAIN_CLAUSE}");
-                self.start_column_read(tags, layer, &screen_keys())
+                self.note = format!("The receiver refused to delete {kept}.{UNCERTAIN_CLAUSE}");
+                self.start_column_read(tags, layer, &self.known_keys())
             }
             RequestOutcome::NotSent(reason) => {
-                self.note = format!("Delete from {name} was not sent: {reason}");
+                self.note = format!("Deleting {kept} was not sent: {reason}");
                 Vec::new()
             }
             _ => {
-                self.note = format!("Delete from {name}: no answer from the receiver");
-                self.start_column_read(tags, layer, &screen_keys())
+                self.note = format!("Deleting {kept}: no answer from the receiver");
+                self.start_column_read(tags, layer, &self.known_keys())
             }
         }
     }
@@ -1157,16 +945,48 @@ impl ConfigModel {
     }
 
     /// True when the edited value of the item differs from its RAM value.
+    /// A value of two parts is changed, both of its keys, when one of them is. A
+    /// setting that the card does not show is not changed.
     pub(crate) fn is_changed(&self, id: KeyId) -> bool {
-        match (self.edited.get(&id), self.ram_value(id)) {
-            (Some(edited), Some(ram)) => *edited != ram,
-            _ => false,
-        }
+        let differs = |id| {
+            matches!(
+                (self.edited.get(&id), self.ram_value(id)),
+                (Some(edited), Some(ram)) if *edited != ram
+            )
+        };
+        !self.hidden(id) && (differs(id) || config_base::partner(id).is_some_and(differs))
     }
 
     /// The reason that the last edit of an item was refused.
     pub(crate) fn refused(&self, id: KeyId) -> Option<&str> {
-        self.refused.get(&id).map(String::as_str)
+        self.drafts.get(&id)?.error.as_deref()
+    }
+
+    /// Keeps the text of an item with the reason that it is wrong.
+    fn refuse(&mut self, id: KeyId, reason: String) {
+        let text = self.drafts.remove(&id).map(|draft| draft.text);
+        let text = text.unwrap_or_else(|| self.ram_text(id));
+        self.edited.remove(&id);
+        self.item_job.remove(&id);
+        self.last_write = None;
+        self.drafts.insert(
+            id,
+            Draft {
+                text,
+                error: Some(reason),
+            },
+        );
+    }
+
+    /// A new value of an item: the state of an earlier write is over.
+    fn accept(&mut self, id: KeyId, raw: RawValue) {
+        self.card.made.remove(&id);
+        self.edited.insert(id, raw);
+        self.item_job.remove(&id);
+        self.last_write = None;
+        if let Some(draft) = self.drafts.get_mut(&id) {
+            draft.error = None;
+        }
     }
 
     /// Checks that the item may be edited now.
@@ -1175,8 +995,8 @@ impl ConfigModel {
             return Err("unknown key".to_owned());
         };
         if !self.is_editable(id) {
-            let reason = "this item cannot be edited now".to_owned();
-            self.refused.insert(id, reason.clone());
+            let reason = "This setting cannot be changed now.".to_owned();
+            self.refuse(id, reason.clone());
             return Err(reason);
         }
         Ok(info)
@@ -1186,14 +1006,12 @@ impl ConfigModel {
     fn take_edit(&mut self, id: KeyId, result: Result<RawValue, String>) -> Result<(), String> {
         match result {
             Ok(raw) => {
-                self.edited.insert(id, raw);
-                self.refused.remove(&id);
+                self.accept(id, raw);
                 Ok(())
             }
             Err(reason) => {
                 // A refused text leaves no older accepted value for the next write.
-                self.edited.remove(&id);
-                self.refused.insert(id, reason.clone());
+                self.refuse(id, reason.clone());
                 Err(reason)
             }
         }
@@ -1221,53 +1039,106 @@ impl ConfigModel {
     /// the type cannot hold, or a limit of the document, refuses it.
     pub(crate) fn set_number(&mut self, id: KeyId, number: f64) -> Result<(), String> {
         let info = self.check_editable(id)?;
-        let result = info
-            .raw_from_number(number)
-            .map_err(|error| error.to_string())
-            .and_then(|raw| check_limits(&info, raw).map(|()| raw));
+        let result = if !number.is_finite() {
+            Err(config_text::NOT_A_NUMBER_TEXT.to_owned())
+        } else if let Some(reason) = config_text::limit_text(&info, number) {
+            Err(reason)
+        } else {
+            info.raw_from_number(number)
+                .map_err(|_| config_text::step_text(&info))
+        };
         self.take_edit(id, result)
     }
 
-    /// Sets the edited value from the text of an input field.
+    /// Sets the edited value from the text of an input field. The text is kept until
+    /// [`ConfigModel::leave_field`] or [`ConfigModel::undo`].
     pub(crate) fn set_number_text(&mut self, id: KeyId, text: &str) -> Result<(), String> {
+        self.drafts.insert(
+            id,
+            Draft {
+                text: text.to_owned(),
+                error: None,
+            },
+        );
+        if text.contains(',') {
+            return self.take_edit(id, Err(config_text::COMMA_TEXT.to_owned()));
+        }
         match text.trim().parse::<f64>() {
             Ok(number) => self.set_number(id, number),
-            Err(_) => {
-                let reason = "this is not a number".to_owned();
-                self.edited.remove(&id);
-                self.refused.insert(id, reason.clone());
-                Err(reason)
-            }
+            Err(_) => self.take_edit(id, Err(config_text::NOT_A_NUMBER_TEXT.to_owned())),
         }
     }
 
-    /// The number of an item as the input field shows it, without the unit.
+    /// The field lost the focus: a right text gives way to the value.
+    pub(crate) fn leave_field(&mut self, id: KeyId) {
+        if self.refused(id).is_none() {
+            self.drafts.remove(&id);
+        }
+    }
+
+    /// Takes back every edit of an item: its value, text and state.
+    pub(crate) fn undo(&mut self, id: KeyId) {
+        if id == keys::TMODE_MODE.id {
+            if let Some(mode) = self.ram_mode() {
+                self.set_mode(mode);
+            }
+            return;
+        }
+        if base::of_card(id) {
+            self.undo_field(id);
+            return;
+        }
+        self.card.made.remove(&id);
+        self.edited.remove(&id);
+        self.drafts.remove(&id);
+        self.other.remove(&id);
+        self.item_job.remove(&id);
+        self.last_write = None;
+    }
+
+    /// The number of an item as the input field shows it, without the unit: the typed
+    /// text, or the value.
     pub(crate) fn edit_text(&self, info: &KeyInfo) -> String {
-        self.current_value(info.id)
-            .and_then(|raw| info.to_number(raw).ok())
-            .map(trim_number)
+        match self.drafts.get(&info.id) {
+            Some(draft) => draft.text.clone(),
+            None => self
+                .current_value(info.id)
+                .and_then(|raw| info.to_number(raw).ok())
+                .map(config_text::trim_number)
+                .unwrap_or_default(),
+        }
+    }
+
+    /// The text of the RAM value of an item in the unit of the key.
+    fn ram_text(&self, id: KeyId) -> String {
+        info_of(id)
+            .zip(self.ram_value(id))
+            .and_then(|(info, raw)| info.to_number(raw).ok())
+            .map(config_text::trim_number)
             .unwrap_or_default()
     }
 
-    /// The text of the rate of an item: for `CFG-RATE-MEAS` the measurement rate, for
-    /// `CFG-RATE-NAV` the navigation rate (measurement rate / `CFG-RATE-NAV`, 6.9.18).
-    pub(crate) fn rate_text(&self, id: KeyId) -> Option<String> {
-        let measurement = self
+    /// How many positions come each second, after the number of `CFG-RATE-NAV`: the
+    /// navigation rate is the measurement rate / `CFG-RATE-NAV` (6.9.18).
+    pub(crate) fn positions_text(&self) -> Option<String> {
+        let period = self
             .current_value(keys::RATE_MEAS.id)
-            .and_then(|raw| keys::RATE_MEAS.to_number(raw).ok())
-            .filter(|seconds| *seconds > 0.0)
-            .map(|seconds| 1.0 / seconds)?;
-        if id == keys::RATE_MEAS.id {
-            return Some(hz_text(measurement));
+            .and_then(|raw| keys::RATE_MEAS.to_number(raw).ok())?;
+        let divisor = self.current_value(keys::RATE_NAV.id)?.bits();
+        let interval = period * divisor as f64;
+        if interval <= 0.0 {
+            return None;
         }
-        if id == keys::RATE_NAV.id {
-            let divisor = self.current_value(keys::RATE_NAV.id)?.bits();
-            if divisor == 0 {
-                return None;
-            }
-            return Some(hz_text(measurement / divisor as f64));
-        }
-        None
+        Some(if interval > 1.0 {
+            format!(
+                "= 1 position every {} s",
+                config_text::trim_number(interval)
+            )
+        } else {
+            let rate = config_text::trim_number(1.0 / interval);
+            let word = if rate == "1" { "position" } else { "positions" };
+            format!("= {rate} {word} per second")
+        })
     }
 
     /// The items that a write would send: edited items with a RAM value that they
@@ -1276,11 +1147,8 @@ impl ConfigModel {
     pub(crate) fn changes(&self) -> Vec<(KeyId, RawValue)> {
         keys::ALL
             .iter()
-            .filter_map(|info| {
-                let edited = *self.edited.get(&info.id)?;
-                let ram = self.ram_value(info.id)?;
-                (edited != ram && !self.gated_off(info.id)).then_some((info.id, edited))
-            })
+            .filter(|info| self.is_changed(info.id) && !self.gated_off(info.id))
+            .filter_map(|info| Some((info.id, self.current_value(info.id)?)))
             .collect()
     }
 
@@ -1310,29 +1178,25 @@ impl ConfigModel {
     }
 
     /// Sets the edited values of a preset. Returns the number of items set. It sets only
-    /// editable items, except `CFG-TMODE-MODE` for P5. It builds no request and writes
-    /// nothing: the user still presses Write.
+    /// editable items. It builds no request and writes nothing: the user still presses
+    /// Write.
     pub(crate) fn apply_preset(&mut self, preset: Preset) -> usize {
         if !self.preset_active(preset) {
             return 0;
         }
         let mut set = 0;
         for (id, raw) in self.preset_values(preset) {
-            // P5 may set the time mode, which no edit can set.
-            let time_mode = id == keys::TMODE_MODE.id
-                && preset == Preset::TimeModeOff
-                && self.ram_value(id).is_some();
-            let allowed = time_mode || self.is_editable(id);
-            if allowed {
-                self.edited.insert(id, raw);
-                self.refused.remove(&id);
+            if self.is_editable(id) {
+                self.drafts.remove(&id);
+                self.accept(id, raw);
                 set += 1;
             }
         }
+        let them = if set == 1 { "it" } else { "them" };
         self.note = format!(
-            "Preset {}: {} set. Press Write to send.",
+            "{}: {} changed. Press Write to send {them}.",
             preset.name(),
-            count_text(set)
+            config_text::settings_text(set)
         );
         set
     }
@@ -1360,26 +1224,19 @@ impl ConfigModel {
                     .collect(),
                 _ => Vec::new(),
             },
-            Preset::TimeModeOff => {
-                // Table 52 (6.9.28): the listed value named DISABLED.
-                keys::value_names(keys::TMODE_MODE.id)
-                    .iter()
-                    .find(|(_, name)| *name == "DISABLED")
-                    .and_then(|(bits, _)| RawValue::new(ValueSize::One, *bits).ok())
-                    .map(|raw| vec![(keys::TMODE_MODE.id, raw)])
-                    .unwrap_or_default()
-            }
         }
     }
 
     // ---- buttons and dialogs ---------------------------------------------------------
 
     /// The choice "also write BBR".
+    #[cfg(test)]
     pub(crate) fn choose_bbr(&mut self, value: bool) {
         self.choose_bbr = value;
     }
 
     /// The choice "also write Flash".
+    #[cfg(test)]
     pub(crate) fn choose_flash(&mut self, value: bool) {
         self.choose_flash = value;
     }
@@ -1394,9 +1251,12 @@ impl ConfigModel {
         self.confirm.as_ref()
     }
 
-    /// The last note of the screen.
+    /// The last note of the screen; without one, what is under way.
     pub(crate) fn note(&self) -> &str {
-        &self.note
+        match self.note.is_empty() {
+            true => &self.progress,
+            false => &self.note,
+        }
     }
 
     /// True after a delete was acknowledged: the screen shows the Restart button.
@@ -1409,41 +1269,65 @@ impl ConfigModel {
         let Some(job) = self.writes.get(index) else {
             return "Write".to_owned();
         };
-        let names: Vec<&str> = job.layers.iter().map(|layer| layer_name(*layer)).collect();
-        format!(
-            "Write {} to {}",
-            count_text(job.items.len()),
-            and_list(&names)
-        )
+        let bbr = job.layers.contains(&Layer::Bbr);
+        let keep = keep_of(bbr, job.layers.contains(&Layer::Flash));
+        let count = fields_of(job.items.iter().map(|(id, _)| *id));
+        config_text::writing_text(count, keep)
     }
 
     /// USER ACTION: the button Write changes. Builds the VALSET requests for RAM and the
-    /// chosen BBR when Flash is not chosen. With Flash chosen it builds nothing and opens
-    /// the confirm dialog; [`ConfigModel::confirm_ok`] builds the requests. The choices
-    /// of BBR and Flash are off again after the button.
+    /// chosen BBR when no question is needed. With Flash chosen, or with a change of the
+    /// receiver type, it builds nothing and opens the confirm dialog;
+    /// [`ConfigModel::confirm_ok`] builds the requests. The choice of "Keep" stays until
+    /// a write goes out; layers set one by one are off again after the button.
     pub(crate) fn press_write(&mut self, tags: &mut TagIssuer) -> Vec<(Tag, Request)> {
-        let (also_bbr, also_flash) = self.chosen_layers();
-        // The choices are off after every press, also when nothing is written.
-        self.choose_bbr = false;
-        self.choose_flash = false;
+        let kept = self.keep;
+        let (also_bbr, also_flash) = match kept {
+            Some(keep) => self.layers_of(keep),
+            None => self.chosen_layers(),
+        };
+        self.drop_single_layers();
         if self.busy() {
             self.note = "Wait: an earlier request has no report yet".to_owned();
             return Vec::new();
         }
-        let items = self.changes();
+        if self.wrong_count() > 0 {
+            self.note = "Correct the wrong value first.".to_owned();
+            return Vec::new();
+        }
+        if kept == Some(Keep::Battery) && !self.bbr_readable() {
+            self.note = BBR_UNREADABLE_TEXT.to_owned();
+            return Vec::new();
+        }
+        let mut items = self.changes();
         if items.is_empty() {
             self.note = "No changes".to_owned();
             return Vec::new();
         }
-        if also_flash {
-            self.confirm = Some(Confirm::Write {
+        // A base that is kept beyond power off keeps its point.
+        let with_base = self.kept_with(also_bbr, also_flash, &items);
+        items.extend(
+            with_base
+                .keys
+                .iter()
+                .filter_map(|id| Some((*id, self.current_value(*id)?))),
+        );
+        items.sort_by_key(|item| keys::ALL.iter().position(|info| info.id == item.0));
+        if also_flash || items.iter().any(|(id, _)| asks_first(*id)) {
+            self.confirm_was = items
+                .iter()
+                .map(|(id, raw)| self.ram_value(*id).unwrap_or(*raw))
+                .collect();
+            self.confirm_without_bbr = also_flash && !also_bbr && !self.bbr_readable();
+            self.open_dialog(Confirm::Write {
                 also_bbr,
                 also_flash,
                 items,
+                with_base,
             });
             return Vec::new();
         }
-        self.write_requests(tags, also_bbr, also_flash, items)
+        self.write_requests(tags, also_bbr, also_flash, items, &WithBase::default())
     }
 
     /// Makes the VALSET requests of a write, in lists of at most [`MAX_ITEMS`].
@@ -1453,21 +1337,41 @@ impl ConfigModel {
         also_bbr: bool,
         also_flash: bool,
         items: Vec<(KeyId, RawValue)>,
+        with_base: &WithBase,
     ) -> Vec<(Tag, Request)> {
-        let mut layers = vec![Layer::Ram];
-        if also_bbr {
-            layers.push(Layer::Bbr);
-        }
-        if also_flash {
-            layers.push(Layer::Flash);
-        }
+        // The write goes out: "Keep" is back to "Until power off".
+        self.forget_keep();
         let mut requests = Vec::new();
-        for chunk in items.chunks(MAX_ITEMS) {
+        // The count of changes leaves out what is only kept with them.
+        let changes = items
+            .iter()
+            .map(|(id, _)| *id)
+            .filter(|id| !with_base.keys.contains(id));
+        let count = fields_of(changes);
+        self.last_write = Some((self.writes.len(), count));
+        // A memory that is no base gets the changes only, in a request of its own.
+        let apart = !with_base.keys.is_empty()
+            && (with_base.bbr, with_base.flash) != (also_bbr, also_flash);
+        let (kept, items): (Vec<_>, Vec<_>) = items
+            .into_iter()
+            .partition(|(id, _)| apart && with_base.keys.contains(id));
+        let changed = items.chunks(MAX_ITEMS);
+        let changed = changed.map(|chunk| (chunk, also_bbr, also_flash));
+        let kept = kept.chunks(MAX_ITEMS);
+        let kept = kept.map(|chunk| (chunk, with_base.bbr, with_base.flash));
+        for (chunk, bbr, flash) in changed.chain(kept) {
+            let mut layers = vec![Layer::Ram];
+            if bbr {
+                layers.push(Layer::Bbr);
+            }
+            if flash {
+                layers.push(Layer::Flash);
+            }
             let tag = tags.issue();
             let index = self.writes.len();
             self.writes.push(WriteJob {
                 items: chunk.to_vec(),
-                layers: layers.clone(),
+                layers,
                 answer: WriteEnd::Pending,
                 uncertain: false,
                 readback_uncertain: false,
@@ -1480,58 +1384,60 @@ impl ConfigModel {
             requests.push((
                 tag,
                 Request::User(UserRequest::Write {
-                    also_bbr,
-                    also_flash,
+                    also_bbr: bbr,
+                    also_flash: flash,
                     items: chunk.to_vec(),
                 }),
             ));
         }
-        self.note = format!("Writing {}", count_text(items.len()));
+        let keep = keep_of(also_bbr, also_flash);
+        self.start_progress(config_text::writing_text(count, keep));
         requests
-    }
-
-    /// The button Back to defaults: opens the dialog with both layers off.
-    pub(crate) fn ask_defaults(&mut self) {
-        if !self.busy() {
-            self.confirm = Some(Confirm::Defaults {
-                bbr: false,
-                flash: false,
-            });
-        }
-    }
-
-    /// The check boxes of the dialog Back to defaults.
-    pub(crate) fn set_defaults_layers(&mut self, bbr: bool, flash: bool) {
-        if let Some(Confirm::Defaults { .. }) = self.confirm {
-            self.confirm = Some(Confirm::Defaults { bbr, flash });
-        }
     }
 
     /// The buttons Hot, Warm, Cold and Restart: open the confirm dialog. They build
     /// nothing.
     pub(crate) fn ask_reset(&mut self, kind: ResetKind) {
-        self.confirm = Some(Confirm::Reset(kind));
+        self.open_dialog(Confirm::Reset(kind));
     }
 
-    /// The Cancel of a dialog: nothing is sent.
+    fn open_dialog(&mut self, confirm: Confirm) {
+        self.confirm = Some(confirm);
+        self.confirm_fresh = true;
+    }
+
+    /// The Cancel of a dialog: nothing is sent and the choice of "Keep" stays.
     pub(crate) fn confirm_cancel(&mut self) {
         self.confirm = None;
-        self.choose_bbr = false;
-        self.choose_flash = false;
+        self.drop_single_layers();
+    }
+
+    /// "Keep" is back to "Until power off".
+    pub(crate) fn forget_keep(&mut self) {
+        self.keep = None;
+        self.drop_single_layers();
+    }
+
+    /// Layers that were set one by one hold for one press only.
+    fn drop_single_layers(&mut self) {
+        if self.keep.is_none() {
+            self.choose_bbr = false;
+            self.choose_flash = false;
+        }
     }
 
     /// True when the OK of the open dialog can build a request: the dialog Back to
     /// defaults needs a layer.
     pub(crate) fn confirm_ready(&self) -> bool {
         match &self.confirm {
-            Some(Confirm::Defaults { bbr, flash }) => *bbr || *flash,
+            Some(Confirm::Defaults { bbr, flash, .. }) => *bbr || *flash,
             Some(_) => true,
             None => false,
         }
     }
 
     /// USER ACTION: the OK of the open dialog. This builds the requests that the dialog
-    /// names: the Flash write, one delete for each chosen layer, or the reset.
+    /// names: the write, one delete for each chosen layer, or the reset.
     pub(crate) fn confirm_ok(&mut self, tags: &mut TagIssuer) -> Vec<(Tag, Request)> {
         if !self.confirm_ready() {
             return Vec::new();
@@ -1544,10 +1450,22 @@ impl ConfigModel {
                 also_bbr,
                 also_flash,
                 items,
-            } => self.write_requests(tags, also_bbr, also_flash, items),
-            Confirm::Defaults { bbr, flash } => {
+                with_base,
+            } => self.write_requests(tags, also_bbr, also_flash, items, &with_base),
+            Confirm::KeepForGood { also_bbr, items } => {
+                self.write_requests(tags, also_bbr, true, items, &WithBase::default())
+            }
+            Confirm::Defaults {
+                bbr,
+                flash,
+                point,
+                lists,
+            } => {
                 let mut requests = Vec::new();
-                for (chosen, layer) in [(bbr, Layer::Bbr), (flash, Layer::Flash)] {
+                for (chosen, layer, keys) in [
+                    (bbr, Layer::Bbr, lists.keys(Layer::Bbr, point)),
+                    (flash, Layer::Flash, lists.keys(Layer::Flash, point)),
+                ] {
                     if !chosen {
                         continue;
                     }
@@ -1558,11 +1476,11 @@ impl ConfigModel {
                         Request::User(UserRequest::Delete {
                             bbr: layer == Layer::Bbr,
                             flash: layer == Layer::Flash,
-                            keys: screen_keys(),
+                            keys,
                         }),
                     ));
                 }
-                self.note = "Deleting the saved values".to_owned();
+                self.note = "Deleting the kept settings".to_owned();
                 requests
             }
             Confirm::Reset(kind) => {
@@ -1575,23 +1493,23 @@ impl ConfigModel {
     }
 }
 
-/// The limits of the document (6.9.18) for a raw value, as text of the refusal.
-fn check_limits(info: &KeyInfo, raw: RawValue) -> Result<(), String> {
-    if info.id == keys::RATE_MEAS.id {
-        let shortest = SHORTEST_MEASUREMENT_PERIOD.as_millis() / RATE_MEAS_RAW_MS;
-        if u128::from(raw.bits()) < shortest {
-            return Err(format!(
-                "the measurement period must be at least {} ms",
-                shortest
-            ));
-        }
-    } else if info.id == keys::RATE_NAV.id && !(RATE_NAV_MIN..=RATE_NAV_MAX).contains(&raw.bits()) {
-        return Err(format!(
-            "the navigation ratio must be from {RATE_NAV_MIN} to {RATE_NAV_MAX}"
-        ));
-    }
-    Ok(())
+/// The keys whose write asks first also in RAM: the time mode, the point and the
+/// survey (6.9.28) and the correction messages.
+fn asks_first(id: KeyId) -> bool {
+    base::of_card(id) || config_base::CORRECTIONS.iter().any(|key| key.id == id)
 }
+
+mod base;
+mod live;
+#[cfg(test)]
+pub(crate) use base::tests as card_tests;
+mod factory;
+mod missing;
+mod screen;
+
+pub(crate) use base::WithBase;
+pub(crate) use factory::FactoryLists;
+pub(crate) use screen::{BBR_UNREADABLE_TEXT, RowState, hit};
 
 #[cfg(test)]
 pub(crate) mod tests;

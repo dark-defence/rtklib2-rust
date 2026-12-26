@@ -15,8 +15,15 @@
 //! phases. Server sends fixed-position GGA requests to its input and converts UBX
 //! or RTCM 3 to RTCM 3 per output, with raw relay routes alongside.
 //!
+//! [`rinex_files`] writes the RINEX files and the SBAS message log of a conversion.
+//!
 //! [`clock`] has the clock of the streams: the time in UTC with an offset, and a
 //! tick in milliseconds.
+//!
+//! [`patterns`] lists the files of a name with `*`.
+//!
+//! [`post_files`] runs a post-processing run over files: from the names of RINEX files
+//! to a `.pos` file and a status file.
 //!
 //! It also has the live session of a u-blox byte stream
 //! ([`session::UbxSppSession`]): it cuts the frames, decodes them and gives the result of
@@ -43,7 +50,7 @@
 //! Protocol support does not imply hardware validation. No TLS transport is supplied.
 //! For local cross-crate navigation, build core and formats docs before this crate.
 //!
-#![doc(html_root_url = "https://docs.rs/rtklib2-stream/0.1.1")]
+#![doc(html_root_url = "https://docs.rs/rtklib2-stream/0.2.0")]
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 // Library code outside tests does not call unwrap, expect, panic! or a print macro:
@@ -84,5 +91,9 @@ pub mod clock;
 pub mod udp;
 
 pub mod command;
+
+pub mod patterns;
+pub mod post_files;
+pub mod rinex_files;
 
 pub use error::Error;

@@ -36,10 +36,10 @@ impl Spp {
         klobuchar: Option<&Klobuchar>,
         mut kept: Option<&mut Kept>,
     ) -> Result<Solution, Error> {
-        let mask = self.options.elevation_mask;
+        let options = &self.options;
         let first = Self::estimate_into(
             &mut self.position,
-            mask,
+            options,
             time,
             sats,
             klobuchar,
@@ -48,7 +48,8 @@ impl Spp {
         let error = match first {
             Ok((mut solution, _, used)) => {
                 // the velocity follows a valid position
-                solution.velocity = estimate_velocity(&solution.position, sats, &used);
+                solution.velocity =
+                    estimate_velocity(&solution.position, sats, &used, options.doppler_error);
                 return Ok(solution);
             }
             Err(error) => error,
@@ -65,8 +66,14 @@ impl Spp {
             // The trial drops the record i.
             let dropped = sats.remove(i);
             let mut trial_kept = kept.is_some().then(Kept::default);
-            let trial =
-                Self::estimate_into(&mut chain, mask, time, sats, klobuchar, trial_kept.as_mut());
+            let trial = Self::estimate_into(
+                &mut chain,
+                options,
+                time,
+                sats,
+                klobuchar,
+                trial_kept.as_mut(),
+            );
             sats.insert(i, dropped);
             let Ok((mut solution, residuals, mut used)) = trial else {
                 continue;
@@ -111,7 +118,8 @@ impl Spp {
         }
         // the velocity follows the kept trial
         let (mut solution, used) = best.ok_or(error)?;
-        solution.velocity = estimate_velocity(&solution.position, sats, &used);
+        let doppler_error = self.options.doppler_error;
+        solution.velocity = estimate_velocity(&solution.position, sats, &used, doppler_error);
         Ok(solution)
     }
 }

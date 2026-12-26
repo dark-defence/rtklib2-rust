@@ -1,4 +1,12 @@
 use super::*;
+use crate::coord::EcefPosition;
+use crate::ephemeris::Navigation;
+use crate::obs::{ObsEpoch, SatObs, SignalObs};
+use crate::sat::Satellite;
+use crate::signal::Code;
+use crate::spp::SnrMask;
+use crate::time::Time;
+use alloc::vec;
 use core::f64::consts::PI;
 
 /// Every default is the RTKLIB-EX default. Source: RTKLIB-EX source, read.
@@ -39,6 +47,12 @@ fn default_options_equal_the_c_defaults() {
     assert_eq!(o.phase_error_baseline, 0.0);
     assert_eq!(o.snr_max, 52.0);
     assert_eq!(o.snr_error, 0.0);
+    assert_eq!(o.snr_mask, SnrMask::default());
+    assert!(!o.snr_mask_rover);
+    assert!(!o.snr_mask_base);
+    assert_eq!(o.excluded_satellites, []);
+    assert_eq!(o.included_satellites, []);
+    assert_eq!(o.receiver_error, 0.0);
     assert_eq!(o.clock_stability, 5e-12);
     assert_eq!(o.bias_std, 30.0);
     assert_eq!(o.ionosphere_std, 0.03);
@@ -48,7 +62,8 @@ fn default_options_equal_the_c_defaults() {
     assert_eq!(o.troposphere_noise, 1e-4);
     assert_eq!(o.acceleration_noise_horizontal, 1e-1);
     assert_eq!(o.acceleration_noise_vertical, 1e-2);
-    assert_eq!(o.acceleration_variance_limit, 0.25);
+    assert_eq!(o.position_variance_limit, 0.25);
+    assert_eq!(o.ambiguity, AmbiguityOptions::default());
 }
 
 /// The default is accepted.
@@ -69,6 +84,61 @@ fn rejects(change: impl FnOnce(&mut RtkOptions)) {
     let mut o = RtkOptions::default();
     change(&mut o);
     assert_eq!(o.validate(), Err(Error::InvalidOptions));
+}
+
+/// The values of a hold that are not negative refuse a negative value, and each refuses a
+/// value that is not finite; the mask of the hold may be negative.
+#[test]
+fn validate_checks_the_values_of_a_hold() {
+    for value in [f64::NAN, f64::INFINITY, -0.1] {
+        rejects(|o| o.ambiguity.hold_variance = value);
+        rejects(|o| o.ambiguity.hold_gain = value);
+    }
+    for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        rejects(|o| o.ambiguity.hold_elevation_mask = value);
+    }
+    let mut options = RtkOptions::default();
+    options.ambiguity.hold_variance = 0.0;
+    options.ambiguity.hold_gain = 0.0;
+    options.ambiguity.hold_elevation_mask = -0.1;
+    assert_eq!(options.validate(), Ok(()));
+}
+
+/// The variance and the noise of the GLONASS bias refuse a negative value, and each
+/// value of it refuses one that is not finite; the start value may be negative.
+#[test]
+fn validate_checks_the_values_of_the_glonass_bias() {
+    for value in [f64::NAN, f64::INFINITY, -0.1] {
+        rejects(|o| o.ambiguity.glonass_bias_variance = value);
+        rejects(|o| o.ambiguity.glonass_bias_noise = value);
+    }
+    for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        rejects(|o| o.ambiguity.glonass_bias = value);
+    }
+    let mut options = RtkOptions::default();
+    options.ambiguity.glonass_bias = -0.1;
+    options.ambiguity.glonass_bias_variance = 0.0;
+    options.ambiguity.glonass_bias_noise = 0.0;
+    assert_eq!(options.validate(), Ok(()));
+}
+
+/// The defaults of the GLONASS bias. Source: RTKLIB-EX source, read.
+#[test]
+fn default_glonass_bias_values_equal_the_c_defaults() {
+    let ambiguity = RtkOptions::default().ambiguity;
+    assert_eq!(ambiguity.glonass_bias, 0.0);
+    assert_eq!(ambiguity.glonass_bias_variance, 1e-9);
+    assert_eq!(ambiguity.glonass_bias_noise, 1e-5);
+}
+
+/// The defaults of a hold. Source: RTKLIB-EX source, read.
+#[test]
+fn default_hold_values_equal_the_c_defaults() {
+    let ambiguity = RtkOptions::default().ambiguity;
+    assert_eq!(ambiguity.hold_variance, 0.1);
+    assert_eq!(ambiguity.hold_gain, 0.01);
+    assert_eq!(ambiguity.min_hold_pairs, 5);
+    assert_eq!(ambiguity.hold_elevation_mask, 0.0);
 }
 
 /// Zero frequencies.
@@ -185,10 +255,52 @@ fn validate_rejects_a_negative_error_ratio() {
     rejects(|o| o.error_ratio[2] = -300.0);
 }
 
-/// A negative acceleration variance limit.
+/// A negative position variance limit.
 #[test]
-fn validate_rejects_a_negative_acceleration_variance_limit() {
-    rejects(|o| o.acceleration_variance_limit = -0.25);
+fn validate_rejects_a_negative_position_variance_limit() {
+    rejects(|o| o.position_variance_limit = -0.25);
+}
+
+/// The defaults of the integer search are those of RTKLIB-EX: fix-and-hold, also for
+/// GLONASS.
+#[test]
+fn default_ambiguity_options() {
+    let a = AmbiguityOptions::default();
+    assert_eq!(a.mode, AmbiguityMode::FixAndHold);
+    assert_eq!(a.glonass, GlonassAmbiguity::FixAndHold);
+    assert!(!a.beidou);
+    assert!(a.filter_new_satellites);
+    assert_eq!(a.ratio_threshold, 3.0);
+    assert_eq!(a.ratio_threshold_min, 3.0);
+    assert_eq!(a.ratio_threshold_max, 3.0);
+    assert_eq!(a.elevation_mask, 0.0);
+    assert_eq!(a.min_fixed_satellites, 4);
+    assert_eq!(a.min_drop_pairs, 10);
+    assert_eq!(a.min_fixed_epochs, 20);
+}
+
+/// NaN, infinity and a negative number are refused in each ratio; the mask of the search
+/// may be negative but not infinite.
+#[test]
+fn validate_rejects_bad_ambiguity_numbers() {
+    for bad in [f64::NAN, f64::INFINITY, -1.0] {
+        rejects(|o| o.ambiguity.ratio_threshold = bad);
+        rejects(|o| o.ambiguity.ratio_threshold_min = bad);
+        rejects(|o| o.ambiguity.ratio_threshold_max = bad);
+    }
+    rejects(|o| o.ambiguity.elevation_mask = f64::NAN);
+    rejects(|o| o.ambiguity.elevation_mask = f64::INFINITY);
+}
+
+/// A threshold of 0, a lowest value above the highest and a negative mask are accepted.
+#[test]
+fn validate_accepts_the_edges_of_the_ambiguity_options() {
+    let mut options = RtkOptions::default();
+    options.ambiguity.ratio_threshold = 0.0;
+    options.ambiguity.ratio_threshold_min = 5.0;
+    options.ambiguity.ratio_threshold_max = 2.0;
+    options.ambiguity.elevation_mask = -0.1;
+    assert_eq!(options.validate(), Ok(()));
 }
 
 /// A negative max age.
@@ -231,6 +343,28 @@ fn validate_rejects_a_negative_phase_error_baseline() {
 #[test]
 fn validate_rejects_a_negative_snr_error() {
     rejects(|o| o.snr_error = -1.0);
+}
+
+/// A receiver error factor that is below 0 or not a number.
+#[test]
+fn validate_rejects_a_bad_receiver_error() {
+    rejects(|o| o.receiver_error = -1.0);
+    rejects(|o| o.receiver_error = f64::NAN);
+}
+
+/// The Doppler error may be 0 or below, as RTKLIB-EX uses it, but it must be finite.
+#[test]
+fn validate_takes_any_finite_doppler_error() {
+    for doppler_error in [0.0, -1.0] {
+        let options = RtkOptions {
+            doppler_error,
+            ..RtkOptions::default()
+        };
+        assert_eq!(options.validate(), Ok(()), "{doppler_error}");
+    }
+    rejects(|o| o.doppler_error = f64::NAN);
+    rejects(|o| o.doppler_error = f64::INFINITY);
+    rejects(|o| o.doppler_error = f64::NEG_INFINITY);
 }
 
 /// A negative clock stability.
@@ -472,6 +606,7 @@ fn a_new_engine_has_empty_views() {
         velocity: None,
         acceleration: None,
         troposphere: [None, None],
+        glonass_bias: [None, None],
     };
     assert_eq!(rtk.states(), empty);
     for (i, value) in [1.0, 2.0, 3.0].into_iter().enumerate() {
@@ -535,4 +670,95 @@ fn states_view_gives_the_troposphere_states() {
         rtk.states().troposphere,
         [Some([0.25, 0.3125, 0.375]), Some([0.75, 0.8125, 0.875])]
     );
+}
+
+/// An antenna with a delta or a phase center that is not finite, or with a slot above 3, is
+/// refused, for the rover and for the base. Source: the rule of the options.
+#[test]
+fn validate_rejects_a_bad_antenna() {
+    use crate::antenna::{PhaseCenter, ReceiverAntenna, VARIATION_VALUES};
+    use crate::coord::EnuVector;
+    let center = |slot, offset: f64, value: f64| PhaseCenter {
+        slot,
+        offset: EnuVector::from_raw([0.0, offset, 0.0]),
+        variation: [value; VARIATION_VALUES],
+    };
+    let bad = [
+        ReceiverAntenna {
+            delta: EnuVector::from_raw([0.0, 0.0, f64::NAN]),
+            ..ReceiverAntenna::default()
+        },
+        with_center(center(0, f64::INFINITY, 0.0)),
+        with_center(center(1, 0.0, f64::NAN)),
+        with_center(center(4, 0.0, 0.0)),
+    ];
+    for antenna in bad {
+        rejects(|o| o.antenna_rover = antenna.clone());
+        rejects(|o| o.antenna_base = antenna.clone());
+    }
+    let good = RtkOptions {
+        antenna_base: with_center(center(3, 0.1, 0.001)),
+        ..RtkOptions::default()
+    };
+    assert_eq!(good.validate(), Ok(()));
+}
+
+fn with_center(center: crate::antenna::PhaseCenter) -> crate::antenna::ReceiverAntenna {
+    crate::antenna::ReceiverAntenna {
+        phase_centers: alloc::vec![center],
+        ..crate::antenna::ReceiverAntenna::default()
+    }
+}
+
+/// An epoch with one GPS record that has a pseudorange of `pseudorange` m.
+fn one_record(pseudorange: f64) -> ObsEpoch {
+    let satellite = Satellite::new(System::Gps, 1).expect("a satellite");
+    let mut signal = SignalObs::new(Code::L1C);
+    signal.pseudorange = Some(pseudorange);
+    ObsEpoch {
+        time: Time::from_gps_week(2300, 10.0).expect("a time"),
+        satellites: vec![SatObs {
+            satellite,
+            signals: vec![signal],
+        }],
+        code_selection: None,
+    }
+}
+
+/// The documentation of `Rtk::processed_time`, case by case. Without navigation data there
+/// is no single point position: with dynamics the call goes on to the relative step and
+/// the time is that of the rover, without dynamics it ends before.
+#[test]
+fn processed_time_is_given_for_an_epoch_that_reached_the_relative_step() {
+    let nav = Navigation::new(Vec::new(), None);
+    let base = EcefPosition::from_raw([4.0e6, 3.0e6, 3.7e6]);
+    let rover = one_record(2.1e7);
+    let none = ObsEpoch {
+        satellites: Vec::new(),
+        ..rover.clone()
+    };
+    let mut rtk = Rtk::new(RtkOptions::default()).expect("options");
+    assert_eq!(rtk.processed_time(), None, "before the first call");
+    let processed = |rtk: &mut Rtk| {
+        // The step itself ends with an error: there is no base record.
+        let error = rtk.solve(&rover, &none, &base, &nav).expect_err("no base");
+        assert_eq!(error, Error::NoBaseObservations);
+        assert_eq!(rtk.processed_time(), Some(rover.time));
+    };
+    processed(&mut rtk);
+    let empty = rtk.solve(&none, &none, &base, &nav);
+    assert_eq!(empty, Err(Error::NoObservations));
+    assert_eq!(rtk.processed_time(), None, "no record of the systems");
+    processed(&mut rtk);
+    let bad = rtk.solve(&one_record(f64::NAN), &none, &base, &nav);
+    assert_eq!(bad, Err(Error::NotFinite));
+    assert_eq!(rtk.processed_time(), None, "a value that is not finite");
+
+    let options = RtkOptions {
+        dynamics: false,
+        ..RtkOptions::default()
+    };
+    let mut rtk = Rtk::new(options).expect("options");
+    assert!(rtk.solve(&rover, &rover, &base, &nav).is_err());
+    assert_eq!(rtk.processed_time(), None, "no position and no dynamics");
 }

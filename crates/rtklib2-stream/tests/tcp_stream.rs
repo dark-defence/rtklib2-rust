@@ -20,7 +20,7 @@ use rtklib2_stream::tcp::{TcpClientStream, TcpServerStream};
 
 mod loopback;
 
-use loopback::{TIMEOUT, accept_before};
+use loopback::{TIMEOUT, accept_before, repeat_connect};
 
 /// Reconnect interval of the client tests (start value, untested).
 const RECONNECT: Duration = Duration::from_millis(200);
@@ -40,6 +40,11 @@ fn listener() -> (TcpListener, SocketAddr) {
 
 fn client_to(address: SocketAddr, timeout: Option<Duration>) -> TcpClientStream {
     TcpClientStream::new("127.0.0.1", address.port(), &options(timeout)).expect("client")
+}
+
+/// A test client of a server, its connect repeated as [`repeat_connect`] says.
+fn connect(address: SocketAddr) -> std::io::Result<TcpStream> {
+    repeat_connect(|| TcpStream::connect(address))
 }
 
 /// Reads until `done` says so after a call, and gives the bytes read. Fails after
@@ -230,7 +235,7 @@ fn active_then_connected<K>(
 /// A server with one accepted client that has moved no data.
 fn server_with_client() -> (Box<dyn ByteStream>, TcpStream, ()) {
     let (mut server, address) = server(None);
-    let peer = TcpStream::connect(address).expect("connect");
+    let peer = connect(address).expect("connect");
     read_until_message(&mut server, "127.0.0.1");
     (Box::new(server), peer, ())
 }
@@ -365,9 +370,9 @@ fn receive(client: &mut TcpStream, count: usize) -> Vec<u8> {
 #[test]
 fn server_reads_one_client_and_writes_to_all() {
     let (mut server, address) = server(None);
-    let mut a = TcpStream::connect(address).expect("connect a");
+    let mut a = connect(address).expect("connect a");
     read_until_message(&mut server, "127.0.0.1");
-    let mut b = TcpStream::connect(address).expect("connect b");
+    let mut b = connect(address).expect("connect b");
     read_until_message(&mut server, "2 clients");
     a.write_all(b"from a").expect("write");
     let bytes = read_while(&mut server, |_, bytes| bytes.len() >= 6);
@@ -401,10 +406,10 @@ fn server_keeps_32_clients_and_accepts_the_33rd_when_a_slot_is_free() {
     const CLIENTS: usize = 32;
     let (mut server, address) = server(None);
     let mut clients: Vec<TcpStream> = (0..CLIENTS)
-        .map(|_| TcpStream::connect(address).expect("connect"))
+        .map(|_| connect(address).expect("connect"))
         .collect();
     read_until_message(&mut server, "32 clients");
-    let mut late = TcpStream::connect(address).expect("connect 33rd");
+    let mut late = connect(address).expect("connect 33rd");
     assert_eq!(server.write(b"abc").expect("write"), 3);
     for client in &mut clients {
         assert_eq!(receive(client, 3), b"abc");
@@ -458,8 +463,8 @@ fn server_with_a_stuck_client_serves_the_other_client() {
         (offset % 251) as u8
     }
     let (mut server, address) = server(Some(TIMEOUT_OF_STREAM));
-    let a = TcpStream::connect(address).expect("connect a");
-    let mut b = TcpStream::connect(address).expect("connect b");
+    let a = connect(address).expect("connect a");
+    let mut b = connect(address).expect("connect b");
     read_until_message(&mut server, "2 clients");
     // Client A reads in a thread and counts; the thread ends when `stop` is set.
     let count = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));

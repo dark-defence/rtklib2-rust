@@ -103,8 +103,8 @@ pub(super) const REASON_EPHEMERIS: &str = "no ephemeris of the last satellite fo
 /// use rtklib2_formats::rtcm3::Rtcm3Encoder;
 /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// let signal = SignalObs {
-///     code: Code::L1C, source_slot: Some(0), pseudorange: Some(21_000_000.0),
-///     phase: None, doppler: None, snr: Some(45.0), lli: 0,
+///     source_slot: Some(0), pseudorange: Some(21_000_000.0), snr: Some(45.0),
+///     ..SignalObs::new(Code::L1C)
 /// };
 /// let epoch = ObsEpoch {
 ///     time: Time::from_gps_week(2400, 1000.0)?,

@@ -421,6 +421,7 @@ fn live_state_requests_follow_enabled_selected_ranges() {
             doppler: None,
             snr: None,
             lli: 0,
+            ..SignalObs::new(code)
         }],
     };
     let mut epoch = ObsEpoch {
@@ -441,6 +442,7 @@ fn live_state_requests_follow_enabled_selected_ranges() {
     };
     let mut options = SppOptions::default();
     options.systems = vec![System::Gps];
+    assert_eq!(options.ionosphere, rtklib2::spp::SppIonosphere::Broadcast);
     let mut spp = Spp::new(options);
     assert_eq!(
         spp.state_satellites(&epoch).collect::<Vec<_>>(),
@@ -465,4 +467,113 @@ fn live_state_requests_follow_enabled_selected_ranges() {
         spp.solve(&epoch, &nav),
         Err(rtklib2::CoreError::NoObservations)
     );
+}
+
+#[test]
+fn option_files() -> Result<(), rtklib2::FormatsError> {
+    use rtklib2::options::{OptionSet, OptionValue, UnsupportedOption, read_options};
+
+    let (mut set, notes) = read_options(&b"pos1-elmask =10\n"[..])?;
+    assert!(notes.is_empty());
+    assert_eq!(set.get("pos1-elmask"), Some(&OptionValue::Number(10.0)));
+    set.set("pos1-elmask", "15")?;
+    assert_eq!(set, OptionSet::default());
+    set.set("pos1-posmode", "dgps")?;
+    let (options, unsupported): (rtklib2::post::PostOptions, Vec<UnsupportedOption>) =
+        set.post_options();
+    assert_eq!(options.direction, rtklib2::post::Direction::Forward);
+    assert_eq!(unsupported[0].to_string(), "pos1-posmode=dgps");
+    let mut file = Vec::new();
+    set.write(&mut file, "")?;
+    assert_eq!(read_options(&file[..])?.0, set);
+    Ok(())
+}
+
+#[test]
+fn antenna_types_and_readers() -> Result<(), rtklib2::FormatsError> {
+    use rtklib2::antenna::{PhaseCenter, ReceiverAntenna, VARIATION_STEP_DEG, VARIATION_VALUES};
+    use rtklib2::antex::{
+        AntennaFile, AntennaMatch, AntennaNote, AntennaNoteKind, AntennaSetup, CalibratedAntenna,
+        read_antenna_file, read_antex, read_ngs, set_up_antenna,
+    };
+    use rtklib2::coord::EnuVector;
+    use rtklib2::rinex::ObsStation;
+
+    let _: fn(&ReceiverAntenna, f64, f64, bool) -> [f64; 4] = ReceiverAntenna::range_corrections;
+    let _: fn(&'static str) -> Result<AntennaFile, rtklib2::FormatsError> =
+        read_antenna_file::<&str>;
+    let _: Option<(PhaseCenter, AntennaNote, AntennaNoteKind, CalibratedAntenna)> = None;
+    let _: fn(&str, EnuVector, &ObsStation, &AntennaFile) -> AntennaSetup = set_up_antenna;
+    assert_eq!(AntennaFile::default().find("A"), None::<(_, AntennaMatch)>);
+    assert_eq!(VARIATION_VALUES, 19);
+    assert_eq!(VARIATION_STEP_DEG, 5.0);
+    for read in [read_antex::<&[u8]>, read_ngs::<&[u8]>] {
+        assert_eq!(read(b"")?, AntennaFile::default());
+    }
+    assert_eq!(
+        ReceiverAntenna::default().range_corrections(0.0, 1.0, true),
+        [0.0; 4]
+    );
+    Ok(())
+}
+
+#[test]
+fn station_of_an_observation_file() {
+    use rtklib2::rinex::{ObsStation, RinexObs};
+
+    let _: fn(&RinexObs) -> &ObsStation = |obs| &obs.station;
+    let _ = rtklib2::station::find_station::<&[u8]>;
+    let station = ObsStation::default();
+    assert!(station.antenna_type.is_empty());
+    assert_eq!(station.antenna_delta.into_array(), [0.0; 3]);
+}
+
+#[test]
+fn reading_with_options_and_joining() {
+    use rtklib2::obs::TimeMark;
+    use rtklib2::rinex::{ObsReadOptions, RinexObs, join_obs, read_obs_with};
+
+    let read = read_obs_with(&[][..], &ObsReadOptions::default());
+    let _: Result<RinexObs, rtklib2::FormatsError> = read;
+    let _: fn(&RinexObs) -> &[TimeMark] = |obs| &obs.marks;
+    let joined = join_obs(Vec::new());
+    assert!(joined.epochs.is_empty() && joined.marks.is_empty());
+}
+
+#[test]
+fn post_processing_types_and_function() -> Result<(), rtklib2::CoreError> {
+    use rtklib2::ephemeris::Navigation;
+    use rtklib2::post::{
+        Direction, MarkSolution, PostInput, PostMethod, PostOptions, PostPass, PostSolution,
+        PostStep, process,
+    };
+
+    let _: Option<(Direction, PostMethod, PostPass, PostStep<'static>)> = None;
+    let _: fn(&PostSolution) -> &[MarkSolution] = |solution| &solution.marks;
+    let navigation = Navigation::new(Vec::new(), None);
+    let options = PostOptions::single(rtklib2::spp::SppOptions::default());
+    let result: PostSolution =
+        process(&PostInput::single(&[], &navigation), &options, &mut |_| {
+            core::ops::ControlFlow::Continue(())
+        })?;
+    assert!(result.solutions.is_empty() && !result.stopped);
+    Ok(())
+}
+
+#[test]
+fn status_writer() {
+    use rtklib2::status::{StatusLevel, StatusWriter};
+
+    let writer = StatusWriter::new(Vec::new(), StatusLevel::Residual);
+    assert!(writer.into_inner().is_empty());
+}
+
+#[test]
+fn post_processing_over_files() -> std::io::Result<()> {
+    use rtklib2::stream::post_files::{PostFiles, PostOutput, PostSpan, run_to_writer};
+    let _ = run_to_writer;
+    assert!(PostFiles::default().rover.is_empty());
+    assert!(PostSpan::default().start.is_none() && PostOutput::default().header);
+    assert_eq!(rtklib2::rinex::read_file_type(&b""[..])?, None);
+    Ok(())
 }

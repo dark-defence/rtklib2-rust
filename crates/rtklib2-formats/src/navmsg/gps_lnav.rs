@@ -1,4 +1,5 @@
-// Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu. BSD 2-Clause license, see LICENSE.
+// Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu.
+// Copyright (C) 2014 by T.SUZUKI. BSD 2-Clause license, see LICENSE.
 
 //! Decoder of the GPS and QZSS legacy navigation message (LNAV).
 //!
@@ -40,9 +41,9 @@
 //! - KQ1: UTC values of QZSS satellite not given, as for GPS (item above). Ionosphere
 //!   values given as for GPS: subframe 4 or 5 of QZSS satellite gives
 //!   [`NavEvent::QzssKlobuchar`] when a slot holds the page with SV id 56; slot of
-//!   the subframe that came in is cleared after the try, as C. The C single point
-//!   solution reads the QZSS ionosphere values only with its QZSS ionosphere option;
-//!   library has no such option.
+//!   the subframe that came in is cleared after the try, as C. The single point
+//!   solution reads the QZSS ionosphere values only with `SppIonosphere::BroadcastQzss`
+//!   of `rtklib2_core::spp`, as RTKLIB-EX does only with its QZSS ionosphere option.
 //!
 //! A QZSS record has `fit` of 4 h with the fit flag 1 and 2 h with the flag 0 (GPS: 6 h
 //! and 4 h). The state is keyed by the PRN; the GPS PRNs 1 to 32 and the QZSS PRNs 193 to

@@ -712,7 +712,7 @@ fn scan_file(path: &str, bytes: &[u8]) -> Vec<Hit> {
 /// that number, so an entry that is no longer needed fails the test. An entry holds no
 /// text of a line. The two files of the port map tool hold C paths as test data.
 const ALLOWED: &[(&str, &str, usize)] = &[
-    ("crates/rtklib2/tests/port_map.rs", "G13", 3),
+    ("crates/rtklib2/tests/port_map.rs", "G13", 4),
     ("crates/rtklib2/tests/port_map/tests.rs", "G13", 4),
 ];
 

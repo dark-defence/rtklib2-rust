@@ -1,4 +1,4 @@
-//! Fuzz targets for the decoders of `rtklib2-formats`.
+//! Fuzz targets for the decoders and the file readers of `rtklib2-formats`.
 //!
 //! Each target is a function that takes the bytes of one fuzzer input and feeds
 //! them to the decoders. It gives a count of the results of the decoders: the
@@ -8,8 +8,11 @@
 //!
 //! | Target | Input form |
 //! | --- | --- |
+//! | `antex` | An antenna file, through the ANTEX reader and the NGS reader. |
 //! | `convbin` | A UBX log, through both passes of the converter to RINEX, in memory. |
 //! | `ntrip` | A request or an answer; after a 0 byte, the caster's mountpoint and login. |
+//! | `options` | An option file (`.conf`) and the options that a run takes of it. |
+//! | `pos` | A solution file (`.pos`) and its solutions; also a station file. |
 //! | `rtcm3_stream` | A byte stream, pushed in chunks into the RTCM 3 reader and decoder. |
 //! | `rtcm3_messages` | Payloads packed into valid RTCM 3 frames (CRC passes). |
 //! | `ubx_stream` | A byte stream, pushed in chunks into the UBX reader and decoders. |
@@ -56,15 +59,20 @@
 
 use std::io::Read;
 
+use rtklib2_core::coord::EnuVector;
 use rtklib2_core::sat::System;
 use rtklib2_core::signal::Code;
 use rtklib2_core::time::Time;
+use rtklib2_formats::antex::{AntennaFile, read_antex, read_ngs, set_up_antenna};
 use rtklib2_formats::convert::options::{ConvertInput, ConvertOptions, InputFormat};
 use rtklib2_formats::convert::scan::scan;
 use rtklib2_formats::convert::write::{RinexOutputs, write_rinex};
 use rtklib2_formats::ntrip::{Answer, CasterDecision};
-use rtklib2_formats::rinex::NavFileKind;
+use rtklib2_formats::options::{OptionSet, read_options};
+use rtklib2_formats::pos::PosReader;
+use rtklib2_formats::rinex::{NavFileKind, ObsStation};
 use rtklib2_formats::rtcm3::{Rtcm3Decoder, Rtcm3Frame, Rtcm3Options, Rtcm3Reader};
+use rtklib2_formats::station::find_station;
 use rtklib2_formats::timetag::{self, PositionSize};
 use rtklib2_formats::ubx::ack::{AckAck, AckNak};
 use rtklib2_formats::ubx::cfg::ValGet;
@@ -72,6 +80,7 @@ use rtklib2_formats::ubx::decoder::UbxDecoder;
 use rtklib2_formats::ubx::mon::{MonRf, MonVer};
 use rtklib2_formats::ubx::nav::{NavDop, NavHpPosLlh, NavPvt};
 use rtklib2_formats::ubx::nav_sat::{NavSat, NavSig};
+use rtklib2_formats::ubx::nav_svin::NavSvin;
 use rtklib2_formats::ubx::nav_time::{NavSol, NavTimeGps};
 use rtklib2_formats::ubx::rawx::{CodeChoice, Rawx};
 use rtklib2_formats::ubx::rxm_raw::RxmRaw;
@@ -215,7 +224,7 @@ const CHUNK_SIZES: usize = 64;
 const RTCM_PAYLOAD_LIMIT: usize = 1024;
 
 /// Number of UBX message types that the library decodes.
-const UBX_TYPES: usize = 17;
+const UBX_TYPES: usize = 18;
 
 /// Makes `UBX_ROWS` and `decode_types` from one list of the UBX types.
 macro_rules! ubx_types {
@@ -252,6 +261,7 @@ ubx_types!(
     NavSol,
     NavTimeGps,
     TimTm2,
+    NavSvin,
 );
 
 /// A harness function: takes the bytes of one fuzzer input and gives a count of
@@ -259,9 +269,12 @@ ubx_types!(
 pub type Target = fn(&[u8]) -> usize;
 
 /// Name and function of every target, sorted by name.
-pub const TARGETS: [(&str, Target); 9] = [
+pub const TARGETS: [(&str, Target); 12] = [
+    ("antex", antex),
     ("convbin", convbin),
     ("ntrip", ntrip),
+    ("options", options),
+    ("pos", pos),
     ("rinex_nav", rinex_nav),
     ("rinex_obs", rinex_obs),
     ("rtcm3_messages", rtcm3_messages),
@@ -438,6 +451,86 @@ pub fn ntrip(data: &[u8]) -> usize {
     usize::from(matches!(decision, CasterDecision::Accept { .. })) + rows
 }
 
+/// The names of the stations that are searched in the bytes of the target `pos`;
+/// those of the stored station files, and an empty one.
+const STATION_NAMES: [&str; 3] = ["3040", "STR200AUS", ""];
+
+/// Solution file reader. Gives the number of records; each one is also turned into
+/// the common solution. The bytes are also searched as a station position file.
+pub fn pos(data: &[u8]) -> usize {
+    for name in STATION_NAMES {
+        let _ = find_station(data, name);
+    }
+    let Ok(reader) = PosReader::new(data) else {
+        return 0;
+    };
+    reader
+        .filter_map(Result::ok)
+        .inspect(|record| {
+            let _ = record.to_solution();
+        })
+        .count()
+}
+
+/// ANTEX reader and NGS antenna file reader on the same bytes, then the search of
+/// an antenna by the first and the last name that a reader found, also by the
+/// name `*` of an observation header. Gives the number of antennas of the two
+/// readers.
+pub fn antex(data: &[u8]) -> usize {
+    [read_antex(data), read_ngs(data)]
+        .into_iter()
+        .filter_map(Result::ok)
+        .map(|file| search_antennas(&file))
+        .sum()
+}
+
+/// Searches `file` as a run does. Gives the number of its antennas.
+fn search_antennas(file: &AntennaFile) -> usize {
+    for note in &file.notes {
+        let _ = note.to_string();
+    }
+    let delta = EnuVector::from_raw([0.0; 3]);
+    let ends = [file.antennas.first(), file.antennas.last()];
+    for antenna in ends.into_iter().flatten() {
+        let mut station = ObsStation::default();
+        station.antenna_type.clone_from(&antenna.name);
+        let _ = set_up_antenna(&antenna.name, delta, &station, file);
+        let _ = set_up_antenna("*", delta, &station, file);
+    }
+    file.antennas.len()
+}
+
+/// Option file reader, then each way from the set to the options of a run that
+/// the command `rnx2rtkp` takes. No file that the set names is opened. Gives the
+/// number of keys with another value than the default, plus the number of values
+/// that a run cannot do.
+pub fn options(data: &[u8]) -> usize {
+    let Ok((set, notes)) = read_options(data) else {
+        return 0;
+    };
+    for note in &notes {
+        let _ = note.to_string();
+    }
+    let refused = set.unsupported();
+    for value in &refused {
+        let _ = value.to_string();
+    }
+    let _ = set.post_options();
+    let _ = set.spp_options();
+    let _ = set.pos_options();
+    let _ = set.writes_header();
+    let _ = set.writes_option_lines();
+    let _ = set.base_position();
+    let _ = set.rover_position();
+    let station = ObsStation::default();
+    let (_, setups, _) = set.rtk_options_with_antennas(&station, &station, &AntennaFile::default());
+    let _ = set.option_lines(None);
+    let _ = set.option_lines(Some(&setups));
+    let defaults = OptionSet::default();
+    let changed = set.iter().zip(defaults.iter()).filter(|(a, b)| a != b);
+    changed.count() + refused.len()
+}
+
 /// RTCM 3 reader and decoder on a byte stream, pushed in chunks. Options, start
 /// time and chunk size from the control bytes. Gives the number of frames that
 /// the decoder took with `Ok`.
@@ -510,7 +603,7 @@ pub fn ubx_stream(data: &[u8]) -> usize {
 }
 
 /// UBX decoders on frames with a valid checksum. A selector byte picks one of the
-/// 17 known types (class and id from the list), or, for the other values, class
+/// 18 known types (class and id from the list), or, for the other values, class
 /// and id are the next two bytes. A 16 bit length (little endian) follows; it
 /// counts modulo `MAX_PAYLOAD` plus 1, so each frame can be built. Gives, summed
 /// over the frames, the number of message types that decoded a frame plus the
@@ -543,8 +636,18 @@ pub fn ubx_messages(data: &[u8]) -> usize {
     results
 }
 
-/// RINEX observation file reader. Gives 1 when the file is read.
+/// RINEX observation file reader, also with a time span, a step and the engine
+/// signals only, and the joining of what it reads. Gives 1 when the file is read.
 pub fn rinex_obs(data: &[u8]) -> usize {
+    let mut options = rinex::ObsReadOptions::default();
+    options.start = Time::from_gps_week(1300, 0.0).ok();
+    options.end = Time::from_gps_week(2500, 0.0).ok();
+    options.interval = Some(30.0);
+    options.engine_signals_only = true;
+    if let Ok(obs) = rinex::read_obs_with(data, &options) {
+        let joined = rinex::join_obs(vec![obs.clone(), obs]);
+        debug_assert!(joined.marks.iter().all(|m| m.epoch <= joined.epochs.len()));
+    }
     usize::from(rinex::read_obs(data).is_ok())
 }
 

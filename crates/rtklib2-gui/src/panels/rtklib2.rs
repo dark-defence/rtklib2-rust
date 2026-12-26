@@ -3,7 +3,7 @@
 //!
 //! [`spp_view`] makes every text of the view from the model, so tests check the texts;
 //! [`show`] only draws them. The view makes no request and no status text. It returns the
-//! new value of the switch when the user changed it; the program does the steps.
+//! new value of a check box when the user changed it; the program does the steps.
 
 use std::time::Instant;
 
@@ -18,15 +18,21 @@ use rtklib2_formats::ubx::rawx::Rawx;
 use rtklib2_formats::ubx::sfrbx::Sfrbx;
 use rtklib2_stream::session::SessionStats;
 
-use super::dashboard::{PlotSpec, line_data, time_plot};
+use super::dashboard::{LineData, Mark, PlotSpec, line_data, time_plot, x_seconds};
 use super::fix::{PVT_DEGREE_DECIMALS, PVT_METRE_DECIMALS, fix_type_text};
-use super::{system_name, value_label, yes_no};
+use super::{STALE_COLOR, none_text, place_text, system_name, yes_no};
 use crate::app::OUTPUTS_STAY_TEXT;
-use crate::history::{Difference, History};
-use crate::live_spp::{Newest, PAIR_GAP, SppModel, spp_options};
+use crate::compare::Difference;
+use crate::history::History;
+use crate::live_spp::{
+    Newest, PAIR_GAP, SppModel, SppRun, SppState, SppSwitch, WEIGHT_SNR_ERROR, spp_options,
+};
 
 /// The text of the check box.
 const SWITCH_LABEL: &str = "rtklib2 SPP";
+
+/// The text of the check box of the signal strength weight.
+const WEIGHT_LABEL: &str = "Weight by signal strength";
 
 /// The state text of a switch that is off.
 const OFF_TEXT: &str = "rtklib2 SPP is off.";
@@ -44,8 +50,9 @@ const RESTART_TEXT: &str = "Turn rtklib2 SPP off, then on to start a new run.";
 const PLOT_TITLE: &str = "rtklib2 minus receiver";
 const PLOT_ID: &str = "rtklib2_spp_difference";
 
-/// Shown in the title of the plot while no pair exists.
-const PLOT_EMPTY_TEXT: &str = "no pair yet";
+/// The labels of the marks of the plot: the new state of the signal strength weight.
+const WEIGHT_ON_MARK: &str = "weight on";
+const WEIGHT_OFF_MARK: &str = "weight off";
 
 /// The id of the grid.
 const GRID_ID: &str = "rtklib2_spp_grid";
@@ -81,10 +88,19 @@ const MASK_DECIMALS: usize = 0;
 /// Milliseconds in a second.
 const MS_PER_SECOND: f64 = 1000.0;
 
+/// A check box that the user changed, with its new value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SwitchChange {
+    /// The box "rtklib2 SPP".
+    Run(bool),
+    /// The box of the signal strength weight.
+    Weight(bool),
+}
+
 /// The texts of the view.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct SppView {
-    /// The options of the engine.
+    /// The options of the run whose values are shown; without one, of the box.
     pub(crate) options: String,
     /// The store of ephemerides; only while a run exists.
     pub(crate) ephemerides: Option<String>,
@@ -101,15 +117,24 @@ pub(crate) struct SppView {
 }
 
 /// The options as a text: "GPS, GLONASS, Galileo, QZSS, BeiDou, elevation mask 15 deg,
-/// RAIM off".
+/// RAIM off, weight by elevation", or at the end "weight by elevation and signal strength
+/// (0.01 m at 52 dB-Hz)".
 fn options_text(options: &SppOptions) -> String {
     let systems: Vec<&str> = options
         .systems
         .iter()
         .map(|system| system_name(Some(*system)))
         .collect();
+    let weight = if options.snr_error > 0.0 {
+        format!(
+            "elevation and signal strength ({} m at {} dB-Hz)",
+            options.snr_error, options.snr_max
+        )
+    } else {
+        "elevation".to_owned()
+    };
     format!(
-        "{}, elevation mask {:.MASK_DECIMALS$} deg, RAIM {}",
+        "{}, elevation mask {:.MASK_DECIMALS$} deg, RAIM {}, weight by {weight}",
         systems.join(", "),
         options.elevation_mask.to_degrees(),
         if options.raim { "on" } else { "off" }
@@ -129,8 +154,8 @@ fn metres_text(value: f64) -> String {
 /// A position: latitude and longitude in degrees, the height above the ellipsoid in m.
 fn position_text(lat_deg: f64, lon_deg: f64, height_m: f64) -> String {
     format!(
-        "lat {lat_deg:.PVT_DEGREE_DECIMALS$} deg, lon {lon_deg:.PVT_DEGREE_DECIMALS$} deg, \
-         height {} {UNIT}",
+        "{}, height {} {UNIT}",
+        place_text(lat_deg, lon_deg, PVT_DEGREE_DECIMALS),
         metres_text(height_m)
     )
 }
@@ -214,26 +239,6 @@ fn no_pair_text() -> String {
     )
 }
 
-/// The state text of the newest epoch. The store has no satellite of a used system and
-/// the epoch has an error: the program waits for ephemerides.
-fn state_text(newest: &Newest, spp: &SppModel, options: &SppOptions) -> String {
-    match &newest.result {
-        Ok(_) => SOLUTION_TEXT.to_owned(),
-        Err(error) => {
-            let has_ephemeris = options
-                .systems
-                .iter()
-                .any(|system: &System| spp.store().count(*system) > 0);
-            if has_ephemeris {
-                // The `Display` text of the library, never `Debug`.
-                format!("No solution: {error}")
-            } else {
-                format!("Waiting for ephemerides ({})", Sfrbx::NAME)
-            }
-        }
-    }
-}
-
 /// The systems other than GPS and SBAS that the solution used (`Solution::time_offsets`),
 /// in the order of `System`: "GLONASS, Galileo, BeiDou", or "none". No field of the
 /// solution names GPS.
@@ -296,10 +301,20 @@ fn rows_of(newest: &Newest, spp: &SppModel) -> Vec<(&'static str, String)> {
     rows
 }
 
-/// The texts of the view. `switch_on` is the check box; `connected` tells whether a port
-/// is open.
-pub(crate) fn spp_view(spp: &SppModel, switch_on: bool, connected: bool, now: Instant) -> SppView {
-    let options = spp_options();
+/// The texts of the view. `switch` holds the check boxes; `connected` tells whether a
+/// port is open.
+pub(crate) fn spp_view(
+    spp: &SppModel,
+    switch: &SppSwitch,
+    connected: bool,
+    now: Instant,
+) -> SppView {
+    let switch_on = switch.is_on();
+    let weighted = spp
+        .run()
+        .filter(|_| switch_on)
+        .map_or(switch.is_weighted(), SppRun::is_weighted);
+    let options = spp_options(weighted);
     let mut view = SppView {
         options: options_text(&options),
         ephemerides: None,
@@ -309,7 +324,8 @@ pub(crate) fn spp_view(spp: &SppModel, switch_on: bool, connected: bool, now: In
         grey: false,
         plot: false,
     };
-    if !switch_on {
+    let state = spp.state(switch_on, connected);
+    if state == SppState::Off {
         return view;
     }
     if spp.run().is_some() {
@@ -332,26 +348,31 @@ pub(crate) fn spp_view(spp: &SppModel, switch_on: bool, connected: bool, now: In
         view.plot = false;
         return view;
     }
-    match spp.newest() {
-        None => {
-            view.state = if spp.run().is_some() && connected {
-                format!("Waiting for {}", Rawx::NAME)
-            } else {
-                STARTS_TEXT.to_owned()
-            };
-        }
-        Some(newest) => {
-            // Without an open port the text says so; the kept values stay and turn grey.
-            view.state = if connected {
-                state_text(newest, spp, &options)
-            } else {
-                STARTS_TEXT.to_owned()
-            };
-            view.rows = rows_of(newest, spp);
-            view.grey = spp.is_grey(now);
-        }
+    view.state = match state {
+        SppState::WaitsForMeasurements => format!("Waiting for {}", Rawx::NAME),
+        SppState::Solution => SOLUTION_TEXT.to_owned(),
+        SppState::WaitsForOrbits => format!("Waiting for ephemerides ({})", Sfrbx::NAME),
+        // The `Display` text of the library, never `Debug`.
+        SppState::NoSolution => spp
+            .newest()
+            .and_then(|newest| newest.result.as_ref().err())
+            .map_or_else(String::new, |error| format!("No solution: {error}")),
+        SppState::NotStarted | SppState::Off | SppState::Stopped => STARTS_TEXT.to_owned(),
+    };
+    // Without an open port the kept values stay and turn grey.
+    if let Some(newest) = spp.newest() {
+        view.rows = rows_of(newest, spp);
+        view.grey = spp.is_grey(now);
     }
     view
+}
+
+/// The hover text of the box of the signal strength weight.
+fn weight_hover_text() -> String {
+    format!(
+        "Gives weak signals less weight. Uses the RTKLIB-EX option stats-errsnr = \
+         {WEIGHT_SNR_ERROR} m, which is off by default there. Sends nothing to the receiver."
+    )
 }
 
 /// The hover text of the check box.
@@ -365,78 +386,196 @@ fn hover_text() -> String {
     )
 }
 
-/// Draws the view. Returns the new value of the switch when the user changed it. The
-/// program does the steps; nothing here makes a request.
+/// A value of the grid. It wraps: a value on one line would make the view wider than the
+/// window.
+fn wrapped_value(ui: &mut egui::Ui, value: &str, grey: bool) {
+    let text = egui::RichText::new(value);
+    let text = if grey { text.color(STALE_COLOR) } else { text };
+    ui.add(egui::Label::new(text).wrap());
+}
+
+/// What the difference plot shows: the lines and the marks of the weight.
+struct DifferencePlot {
+    horizontal: LineData,
+    up: LineData,
+    marks: Vec<Mark>,
+}
+
+/// The difference plot as seen at `view_time`. The newest values of the title are
+/// only those of the run since the last change of the weight.
+fn difference_plot(history: &History, view_time: Instant) -> DifferencePlot {
+    let line = |pick: fn(&Difference) -> f64| {
+        let samples = history.differences(view_time);
+        let mut data = line_data(samples.map(|(at, d)| (*at, Some(pick(d)))), view_time);
+        let changed = history.weight_changed_at();
+        data.newest = data.newest.filter(|n| changed.is_none_or(|at| n.0 > at));
+        data
+    };
+    let marks = history
+        .weight_marks(view_time)
+        .map(|&(at, on)| Mark {
+            x: x_seconds(at, view_time),
+            text: if on { WEIGHT_ON_MARK } else { WEIGHT_OFF_MARK },
+            dashed: !on,
+        })
+        .collect();
+    DifferencePlot {
+        horizontal: line(Difference::horizontal),
+        up: line(|d| d.up),
+        marks,
+    }
+}
+
+/// Where the data of the view comes from.
+#[derive(Clone, Copy)]
+pub(crate) enum Feed {
+    /// The port of a receiver, which may be open.
+    Port { connected: bool },
+    /// A recording; `has_epochs`: rtklib2 had an epoch somewhere in it; `unweighted`:
+    /// it has a track without the weight too.
+    Recording { has_epochs: bool, unweighted: bool },
+}
+
+/// Draws the view. Returns the check box that the user changed. The program does the
+/// steps; nothing here makes a request.
 pub(crate) fn show(
     ui: &mut egui::Ui,
     spp: &SppModel,
     history: &History,
-    switch_on: bool,
-    connected: bool,
+    switch: &SppSwitch,
+    feed: Feed,
     view_time: Instant,
     now: Instant,
-) -> Option<bool> {
-    let view = spp_view(spp, switch_on, connected, now);
+) -> Option<SwitchChange> {
+    let recording = matches!(feed, Feed::Recording { .. });
+    let view = match feed {
+        Feed::Port { connected } => spp_view(spp, switch, connected, now),
+        Feed::Recording { has_epochs, .. } => recorded_view(spp, switch, has_epochs, now),
+    };
     let mut change = None;
-    ui.horizontal_wrapped(|ui| {
-        let mut on = switch_on;
-        let response = ui
-            .checkbox(&mut on, SWITCH_LABEL)
-            .on_hover_text(hover_text());
-        if response.changed() {
-            change = Some(on);
-        }
-        ui.label(&view.options);
-        if let Some(text) = &view.ephemerides {
-            ui.label(text);
-        }
-        if let Some(text) = &view.klobuchar {
-            ui.label(text);
-        }
-    });
-    ui.label(&view.state);
-    if !view.rows.is_empty() {
-        egui::Grid::new(GRID_ID)
-            .num_columns(2)
-            .striped(true)
-            .show(ui, |ui| {
-                for (name, value) in &view.rows {
-                    ui.label(*name);
-                    value_label(ui, value.clone(), view.grey);
-                    ui.end_row();
+    // A low window scrolls the view: the plot lies below the rows.
+    egui::ScrollArea::vertical()
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            if recording {
+                ui.label(RECORDED_TEXT);
+                if matches!(
+                    feed,
+                    Feed::Recording {
+                        unweighted: true,
+                        ..
+                    }
+                ) {
+                    ui.label(UNWEIGHTED_TEXT);
                 }
-            });
-    }
-    if view.plot {
-        let horizontal = line_data(
-            history
-                .differences(view_time)
-                .map(|(at, d)| (*at, Some(d.horizontal()))),
-            view_time,
-        );
-        let up = line_data(
-            history
-                .differences(view_time)
-                .map(|(at, d)| (*at, Some(d.up))),
-            view_time,
-        );
-        time_plot(
-            ui,
-            &PlotSpec {
-                id: PLOT_ID,
-                title: PLOT_TITLE,
-                decimals: PVT_METRE_DECIMALS,
-                unit: UNIT,
-                empty_text: PLOT_EMPTY_TEXT,
-            },
-            &[
-                (HORIZONTAL_NAME, &horizontal, HORIZONTAL_COLOR),
-                (UP_NAME, &up, UP_COLOR),
-            ],
-            now,
-        );
-    }
+            } else {
+                ui.horizontal_wrapped(|ui| {
+                    let mut on = switch.is_on();
+                    let response = ui
+                        .checkbox(&mut on, SWITCH_LABEL)
+                        .on_hover_text(hover_text());
+                    if response.changed() {
+                        change = Some(SwitchChange::Run(on));
+                    }
+                    let mut weighted = switch.is_weighted();
+                    let response = ui
+                        .checkbox(&mut weighted, WEIGHT_LABEL)
+                        .on_hover_text(weight_hover_text());
+                    if response.changed() {
+                        change = Some(SwitchChange::Weight(weighted));
+                    }
+                });
+            }
+            ui.label(&view.options);
+            if view.ephemerides.is_some() {
+                ui.horizontal_wrapped(|ui| {
+                    for text in [&view.ephemerides, &view.klobuchar].into_iter().flatten() {
+                        ui.label(text);
+                    }
+                });
+            }
+            ui.label(&view.state);
+            if !view.rows.is_empty() {
+                egui::Grid::new(GRID_ID)
+                    .num_columns(2)
+                    .striped(true)
+                    .show(ui, |ui| {
+                        for (name, value) in &view.rows {
+                            ui.label(*name);
+                            wrapped_value(ui, value, view.grey);
+                            ui.end_row();
+                        }
+                    });
+            }
+            if view.plot {
+                let plot = difference_plot(history, view_time);
+                // Shown in the title of the plot while no pair exists.
+                let no_pair = none_text("pair", recording).to_lowercase();
+                time_plot(
+                    ui,
+                    &PlotSpec {
+                        id: PLOT_ID,
+                        title: PLOT_TITLE,
+                        decimals: PVT_METRE_DECIMALS,
+                        unit: UNIT,
+                        empty_text: &no_pair,
+                        marks: &plot.marks,
+                        recorded: recording,
+                    },
+                    &[
+                        (HORIZONTAL_NAME, &plot.horizontal, HORIZONTAL_COLOR),
+                        (UP_NAME, &plot.up, UP_COLOR),
+                    ],
+                    now,
+                );
+            }
+        });
     change
+}
+
+/// Said of a recording in place of the two boxes.
+const RECORDED_TEXT: &str = "Computed when the recording was opened, weight by signal strength on.";
+/// Said of a recording that also has a track without the weight.
+pub(crate) const UNWEIGHTED_TEXT: &str =
+    "The track without the weight is on the map and in the plots.";
+/// Said of a recording that gave rtklib2 no epoch.
+const NO_RAW_TEXT: &str = "No raw measurements in this recording. Turn on raw \
+    measurements in RAM before you record.";
+
+/// Said of a recording with measurements and no whole orbit data.
+const NO_ORBITS_TEXT: &str = "Not enough orbit data (RXM-SFRBX) in this recording up to \
+    this time for a solution.";
+
+/// Said of a moment before the first epoch of rtklib2.
+const NO_EPOCH_YET_TEXT: &str = "No raw measurements in this recording up to this time.";
+
+/// The texts of the view of a recording: as of a run with an open port, but nothing
+/// that waits for more data or asks to start again. `has_epochs`: the recording has an
+/// epoch at another time, if not at this one.
+fn recorded_view(spp: &SppModel, switch: &SppSwitch, has_epochs: bool, now: Instant) -> SppView {
+    let mut view = spp_view(spp, switch, true, now);
+    if spp.newest().is_none() && spp.stopped().is_none() {
+        let text = if has_epochs {
+            NO_EPOCH_YET_TEXT
+        } else {
+            NO_RAW_TEXT
+        };
+        text.clone_into(&mut view.state);
+    } else if spp.state(switch.is_on(), true) == SppState::WaitsForOrbits {
+        NO_ORBITS_TEXT.clone_into(&mut view.state);
+    } else if let Some(reason) = view.state.strip_suffix(RESTART_TEXT) {
+        view.state = reason.trim_end().to_owned();
+    }
+    view
+}
+
+/// The texts of the view of a recording, for the tests of its moments.
+#[cfg(test)]
+pub(crate) fn recorded_text(spp: &SppModel, now: Instant) -> String {
+    let mut switch = SppSwitch::new();
+    let _ = switch.set(true, false);
+    let view = recorded_view(spp, &switch, true, now);
+    format!("{} {:?} {}", view.state, view.rows, view.grey)
 }
 
 #[cfg(test)]
@@ -450,6 +589,20 @@ mod tests {
     use crate::live_spp::tests::{
         ecef, failed, live, pvt, solved, solved_with_offsets, started, update,
     };
+    use crate::panels::dashboard::lines_are_grey;
+
+    /// The check boxes with the switch `on` and no weight.
+    fn boxes(on: bool) -> SppSwitch {
+        weighted_boxes(on, false)
+    }
+
+    /// The check boxes with these values.
+    fn weighted_boxes(on: bool, weighted: bool) -> SppSwitch {
+        let mut switch = SppSwitch::new();
+        switch.set(on, false);
+        switch.set_weight(weighted, false);
+        switch
+    }
 
     /// An update with a GPS store of 9 satellites and a Galileo one of 4.
     fn with_store(
@@ -464,23 +617,87 @@ mod tests {
         update
     }
 
+    // Samples at 0 and 1 s, weight off at 2 s, a sample at 3 s, weight on at 4 s, and
+    // then a sample at 5 s.
+    #[test]
+    fn the_title_takes_no_value_from_before_the_last_change() {
+        let base = Instant::now();
+        let at = |s| base + Duration::from_secs(s);
+        let difference = Difference {
+            east: 3.0,
+            north: 4.0,
+            up: 1.0,
+        };
+        let mut history = History::default();
+        history.push_difference(at(0), difference);
+        history.push_difference(at(1), difference);
+        history.mark_weight(at(2), false);
+        history.push_difference(at(3), difference);
+        history.mark_weight(at(4), true);
+        let plot = difference_plot(&history, at(4));
+        assert_eq!(plot.horizontal.newest, None);
+        assert_eq!(plot.up.newest, None);
+        assert_eq!(
+            plot.horizontal.points,
+            [[-4.0, 5.0], [-3.0, 5.0], [-1.0, 5.0]]
+        );
+        let mark = |x, text, dashed| Mark { x, text, dashed };
+        assert_eq!(
+            plot.marks,
+            [
+                mark(-2.0, "weight off", true),
+                mark(0.0, "weight on", false)
+            ]
+        );
+        history.push_difference(at(5), difference);
+        let plot = difference_plot(&history, at(5));
+        assert_eq!(plot.horizontal.newest, Some((at(5), 5.0)));
+        assert_eq!(plot.up.newest, Some((at(5), 1.0)));
+    }
+
+    // Samples of the run before at 0 and 1 s, a change at 2 s and no new pair: the old
+    // points turn grey 3 s after the last one, and the title has no value of them.
+    #[test]
+    fn old_points_turn_grey_while_no_pair_comes_after_a_change() {
+        let base = Instant::now();
+        let at = |s| base + Duration::from_secs(s);
+        let difference = Difference {
+            east: 3.0,
+            north: 4.0,
+            up: 1.0,
+        };
+        let mut history = History::default();
+        history.push_difference(at(0), difference);
+        history.push_difference(at(1), difference);
+        history.mark_weight(at(2), false);
+        for (now, grey) in [(3, false), (5, true)] {
+            let plot = difference_plot(&history, at(now));
+            let lines = [&plot.horizontal, &plot.up];
+            assert_eq!(lines_are_grey(lines, at(now)), grey, "{now} s");
+            assert_eq!(lines.map(|line| line.newest), [None, None]);
+        }
+    }
+
     // The state text of every state.
     #[test]
     fn the_state_texts_follow_the_record() {
         let now = Instant::now();
         let idle = SppModel::new();
         assert_eq!(
-            spp_view(&idle, false, false, now).state,
+            spp_view(&idle, &boxes(false), false, now).state,
             "rtklib2 SPP is off."
         );
         // Off with a run: still off.
-        assert_eq!(spp_view(&started(), false, true, now).state, OFF_TEXT);
         assert_eq!(
-            spp_view(&idle, true, false, now).state,
+            spp_view(&started(), &boxes(false), true, now).state,
+            OFF_TEXT
+        );
+        assert_eq!(
+            spp_view(&idle, &boxes(true), false, now).state,
             "rtklib2 SPP is on. It starts when a port is open."
         );
         assert_eq!(
-            spp_view(&started(), true, false, now).state,
+            spp_view(&started(), &boxes(true), false, now).state,
             "rtklib2 SPP is on. It starts when a port is open."
         );
         // With an epoch kept and no open port the text says so; the rows stay and are
@@ -488,26 +705,26 @@ mod tests {
         let mut kept = started();
         kept.on_update(update(1, vec![solved(1.0, ecef(0.0, 0.0, 0.0))], now));
         let later = now + Duration::from_millis(3001);
-        let view = spp_view(&kept, true, false, later);
+        let view = spp_view(&kept, &boxes(true), false, later);
         assert_eq!(view.state, STARTS_TEXT);
         assert!(!view.rows.is_empty(), "the rows stay");
         assert!(view.grey, "and are grey");
-        assert_eq!(spp_view(&kept, true, true, later).state, "Solution");
+        assert_eq!(spp_view(&kept, &boxes(true), true, later).state, "Solution");
         assert_eq!(
-            spp_view(&idle, true, true, now).state,
+            spp_view(&idle, &boxes(true), true, now).state,
             "rtklib2 SPP is on. It starts when a port is open.",
             "no run"
         );
         let mut model = started();
         assert_eq!(
-            spp_view(&model, true, true, now).state,
+            spp_view(&model, &boxes(true), true, now).state,
             "Waiting for RXM-RAWX"
         );
         // An error and no record of a listed system: waiting for ephemerides.
         let error = Error::TooFewSatellites { used: 3 };
         model.on_update(update(1, vec![failed(1.0, error.clone())], now));
         assert_eq!(
-            spp_view(&model, true, true, now).state,
+            spp_view(&model, &boxes(true), true, now).state,
             "Waiting for ephemerides (RXM-SFRBX)"
         );
         // A NavIC record is not a record of a listed system.
@@ -518,7 +735,7 @@ mod tests {
         };
         model.on_update(navic);
         assert_eq!(
-            spp_view(&model, true, true, now).state,
+            spp_view(&model, &boxes(true), true, now).state,
             "Waiting for ephemerides (RXM-SFRBX)"
         );
         // A Galileo record is a record of a listed system now (five systems): the reason
@@ -530,13 +747,13 @@ mod tests {
         };
         model.on_update(galileo);
         assert_eq!(
-            spp_view(&model, true, true, now).state,
+            spp_view(&model, &boxes(true), true, now).state,
             "No solution: too few satellites: 3 used"
         );
         // GPS records: the reason of the library, as `Display` gives it.
         model.on_update(with_store(vec![failed(3.0, error)], now));
         assert_eq!(
-            spp_view(&model, true, true, now).state,
+            spp_view(&model, &boxes(true), true, now).state,
             "No solution: too few satellites: 3 used"
         );
         model.on_update(with_store(
@@ -544,11 +761,11 @@ mod tests {
             now,
         ));
         assert_eq!(
-            spp_view(&model, true, true, now).state,
+            spp_view(&model, &boxes(true), true, now).state,
             "No solution: bad satellite geometry: GDOP not available"
         );
         model.on_update(with_store(vec![solved(5.0, ecef(0.0, 0.0, 0.0))], now));
-        assert_eq!(spp_view(&model, true, true, now).state, "Solution");
+        assert_eq!(spp_view(&model, &boxes(true), true, now).state, "Solution");
     }
 
     // No state text holds the `Debug` form of an error.
@@ -565,7 +782,7 @@ mod tests {
         .enumerate()
         {
             model.on_update(with_store(vec![failed(1.0 + n as f64, error)], now));
-            let view = spp_view(&model, true, true, now);
+            let view = spp_view(&model, &boxes(true), true, now);
             let all = format!("{} {:?}", view.state, view.rows);
             for debug in ["TooFewSatellites", "BadGeometry", "SingularMatrix"] {
                 assert!(!all.contains(debug), "{all}");
@@ -600,7 +817,7 @@ mod tests {
             let mut model = started();
             model.on_update(with_store(vec![solved(1.0, ecef(0.0, 0.0, 0.0))], now));
             model.on_update(with_store(vec![SessionEvent::Stopped { error }], now));
-            let view = spp_view(&model, true, true, now);
+            let view = spp_view(&model, &boxes(true), true, now);
             assert_eq!(
                 view.state,
                 format!("Calculation stopped: {reason}. {RESTART_TEXT}")
@@ -610,8 +827,34 @@ mod tests {
             assert!(!view.grey);
             assert!(!view.state.contains("G01"));
             assert!(!view.state.contains(&format!("{error:?}")));
-            assert_eq!(spp_view(&model, false, true, now).state, OFF_TEXT);
+            assert_eq!(spp_view(&model, &boxes(false), true, now).state, OFF_TEXT);
         }
+    }
+
+    // Nothing more comes from a recording: its view waits for no data and asks for no
+    // new start.
+    #[test]
+    fn the_view_of_a_recording_waits_for_nothing() {
+        let now = Instant::now();
+        let mut model = started();
+        let error = Error::TooFewSatellites { used: 0 };
+        model.on_update(update(1, vec![failed(1.0, error)], now));
+        let view = recorded_view(&model, &boxes(true), true, now);
+        assert_eq!(view.state, NO_ORBITS_TEXT);
+        assert!(!view.state.contains("Waiting"));
+        let mut model = started();
+        let error = LiveNavigationError::InvalidTime;
+        model.on_update(with_store(
+            vec![rtklib2_stream::session::SessionEvent::Stopped { error }],
+            now,
+        ));
+        let view = recorded_view(&model, &boxes(true), true, now);
+        assert_eq!(view.state, "Calculation stopped: invalid observation time.");
+        // A moment before the first epoch gives no advice on how to record.
+        let none = started();
+        let state = |later| recorded_view(&none, &boxes(true), later, now).state;
+        assert_eq!(state(false), NO_RAW_TEXT);
+        assert_eq!(state(true), NO_EPOCH_YET_TEXT);
     }
 
     // The options text and the row 1 texts.
@@ -619,16 +862,17 @@ mod tests {
     fn the_options_the_store_and_the_klobuchar_texts() {
         let now = Instant::now();
         let mut model = started();
-        let view = spp_view(&model, true, true, now);
+        let view = spp_view(&model, &boxes(true), true, now);
         // The five systems of `-sys G,R,E,J,C`, in the order of `System`.
         assert_eq!(
             view.options,
-            "GPS, GLONASS, Galileo, QZSS, BeiDou, elevation mask 15 deg, RAIM off"
+            "GPS, GLONASS, Galileo, QZSS, BeiDou, elevation mask 15 deg, RAIM off, weight by \
+             elevation"
         );
         assert_eq!(view.ephemerides.as_deref(), Some("ephemerides: none"));
         assert_eq!(view.klobuchar.as_deref(), Some("Klobuchar: no"));
         model.on_update(with_store(vec![failed(1.0, Error::NoObservations)], now));
-        let view = spp_view(&model, true, true, now);
+        let view = spp_view(&model, &boxes(true), true, now);
         assert_eq!(
             view.ephemerides.as_deref(),
             Some("ephemerides: GPS 9, Galileo 4")
@@ -647,18 +891,58 @@ mod tests {
             klobuchar: false,
         };
         model.on_update(all);
-        let view = spp_view(&model, true, true, now);
+        let view = spp_view(&model, &boxes(true), true, now);
         assert_eq!(
             view.ephemerides.as_deref(),
             Some("ephemerides: GPS 9, GLONASS 7, Galileo 4, QZSS 2, BeiDou 11")
         );
         assert_eq!(view.klobuchar.as_deref(), Some("Klobuchar: no"));
         // Off: only the options and the state text.
-        let off = spp_view(&model, false, true, now);
+        let off = spp_view(&model, &boxes(false), true, now);
         assert_eq!(off.ephemerides, None);
         assert_eq!(off.klobuchar, None);
         assert!(off.rows.is_empty());
         assert!(!off.plot);
+    }
+
+    // The options text names the weight of the run whose values are shown, and without
+    // one the weight of the box: with the switch off, on without a port, waiting, with a
+    // solution, after a disconnect and after a stop of the calculation.
+    #[test]
+    fn the_options_text_names_the_active_weight() {
+        use rtklib2_stream::session::SessionEvent;
+        let now = Instant::now();
+        let plain = "weight by elevation";
+        let strength = "weight by elevation and signal strength (0.01 m at 52 dB-Hz)";
+        let ends = |spp: &SppModel, on, weighted, connected, text: &str| {
+            let view = spp_view(spp, &weighted_boxes(on, weighted), connected, now);
+            let end = format!("RAIM off, {text}");
+            assert!(view.options.ends_with(&end), "{}", view.options);
+        };
+        for (weighted, text) in [(false, plain), (true, strength)] {
+            let idle = SppModel::new();
+            ends(&idle, false, weighted, true, text);
+            ends(&idle, true, weighted, false, text);
+            let mut model = SppModel::new();
+            model.start(SppRun::test_with(1, weighted));
+            // The box no longer says what the run does: the run counts.
+            ends(&model, true, !weighted, true, text);
+            let mut solution = update(1, vec![solved(1.0, ecef(0.0, 0.0, 0.0))], now);
+            solution.run = SppRun::test_with(1, weighted);
+            model.on_update(solution);
+            ends(&model, true, !weighted, true, text);
+            ends(&model, true, !weighted, false, text);
+            let error = LiveNavigationError::InvalidTime;
+            let mut stop = update(1, vec![SessionEvent::Stopped { error }], now);
+            stop.run = SppRun::test_with(1, weighted);
+            model.on_update(stop);
+            assert!(model.stopped().is_some(), "premise");
+            ends(&model, true, !weighted, true, text);
+        }
+        let text = weight_hover_text();
+        for part in ["stats-errsnr = 0.01 m", "Sends nothing to the receiver"] {
+            assert!(text.contains(part), "{text}");
+        }
     }
 
     /// The row with this name.
@@ -673,7 +957,7 @@ mod tests {
 
     // The rows of a solution with a pair. The receiver is at latitude 0 and longitude 0
     // at 10 m, the solution 1e-5 deg north of it at 10 m: north 1.1057 m (1.1057428 m
-    // of the test `difference_of_a_point_north_at_the_equator` of `history.rs`, plus
+    // of the test `difference_of_a_point_north_at_the_equator` of `compare.rs`, plus
     // 1.7e-6 m for the height), east 0, up about -1e-7 m, which shows as 0.000 and not
     // as -0.000.
     #[test]
@@ -682,7 +966,7 @@ mod tests {
         let mut model = started();
         model.observe_fix(&live(pvt(1_000_000, true, Some(0.0)), now));
         model.on_update(with_store(vec![solved(1000.0, ecef(1e-5, 0.0, 10.0))], now));
-        let view = spp_view(&model, true, true, now);
+        let view = spp_view(&model, &boxes(true), true, now);
         assert_eq!(view.state, "Solution");
         assert!(view.plot);
         assert!(!view.grey);
@@ -741,13 +1025,13 @@ mod tests {
             vec![solved_with_offsets(1.0, ecef(0.0, 0.0, 0.0), &order)],
             now,
         ));
-        let view = spp_view(&model, true, true, now);
+        let view = spp_view(&model, &boxes(true), true, now);
         assert_eq!(
             row(&view, "other systems"),
             "GLONASS, Galileo, QZSS, BeiDou"
         );
         model.on_update(with_store(vec![solved(2.0, ecef(0.0, 0.0, 0.0))], now));
-        let view = spp_view(&model, true, true, now);
+        let view = spp_view(&model, &boxes(true), true, now);
         assert_eq!(row(&view, "other systems"), "none");
     }
 
@@ -758,7 +1042,7 @@ mod tests {
         let now = Instant::now();
         let mut model = started();
         model.on_update(with_store(vec![solved(1000.0, ecef(1e-5, 0.0, 10.0))], now));
-        let view = spp_view(&model, true, true, now);
+        let view = spp_view(&model, &boxes(true), true, now);
         assert_eq!(
             row(&view, "receiver"),
             "No NAV-PVT with gnssFixOK within 12.5 ms of this epoch"
@@ -779,7 +1063,7 @@ mod tests {
             vec![failed(1000.0, Error::TooFewSatellites { used: 3 })],
             now,
         ));
-        let view = spp_view(&model, true, true, now);
+        let view = spp_view(&model, &boxes(true), true, now);
         let names: Vec<&str> = view.rows.iter().map(|(n, _)| *n).collect();
         assert_eq!(names, ["Epoch", "epochs", "library"]);
         assert_eq!(
@@ -795,8 +1079,8 @@ mod tests {
         let mut model = started();
         model.on_update(with_store(vec![solved(1000.0, ecef(0.0, 0.0, 0.0))], base));
         let at = |ms: u64| base + Duration::from_millis(ms);
-        assert!(!spp_view(&model, true, true, at(3000)).grey);
-        assert!(spp_view(&model, true, true, at(3001)).grey);
+        assert!(!spp_view(&model, &boxes(true), true, at(3000)).grey);
+        assert!(spp_view(&model, &boxes(true), true, at(3001)).grey);
     }
 
     #[test]

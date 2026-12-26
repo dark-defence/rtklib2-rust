@@ -1,15 +1,16 @@
 # Limits and differences from RTKLIB-EX
 
-This guide is for version 0.1.1. The guide of each release stays on the branch
+This guide is for version 0.2.0. The guide of each release stays on the branch
 `release/<version>` of the repository.
 
-Pages: [library](library.md), [convbin](convbin.md), [str2str](str2str.md),
-[GUI](gui.md), [fixed C defects](fixed-c-defects.md).
+Pages: [library](library.md), [convbin](convbin.md), [rnx2rtkp](rnx2rtkp.md),
+[str2str](str2str.md), [GUI](gui.md), [fixed C defects](fixed-c-defects.md).
 
 The rows of this page are listed by area, in this order: Time and coordinates (4);
-Navigation data (18); Positioning (3); RTK (8); Solution and text formats (8); RINEX
-(14); RTCM 3 (12); UBX (11); Converter (8); Streams and stream server (58); NTRIP (20);
-Programs (6). The group "Kept as in C" follows them.
+Navigation data (18); Positioning (3); RTK (9); Post-processing (7); Solution and text
+formats (12); Option files (2); RINEX (14); RTCM 3 (12); UBX (11); Converter (8);
+Streams and stream server (58); NTRIP (20); Programs (14). The group "Kept as in C"
+follows them.
 
 ## Reference and what "match" means
 
@@ -21,27 +22,39 @@ When a test says that the output matches RTKLIB-EX, it means that the two progra
 on the stored data. It does not mean that the position is accurate. It is also not a
 promise of byte identity with RTKLIB-EX. The README section [Checks against the C
 program](../README.md#checks-against-the-c-program) describes the comparison and its
-limits. Two RTK runs have their own checks, because of the changes named below. Debug
+limits. Two RTK runs have their own checks, because of the changes named below, and in
+the runs that KD-RK18 changes the expected text is that of RTKLIB-EX with one function
+changed, and for the run with GLONASS auto calibration also one line (KD-RK20). Debug
 builds and other targets have no whole-line assertion: the math library and the
-optimizer can change last bits, and an ill-conditioned filter can amplify them. The
-platform runs in the README that predate the RTK changes do not prove that the current
-version agrees on those targets.
+optimizer can change last bits. The platform runs in the README that predate the RTK
+changes do not prove that the current version agrees on those targets.
 
-## What version 0.1.1 does not have
+## What this version does not have
 
-- No fixed ambiguity solution, no backward or combined processing, no moving base.
-- No PPP and no positioning with precise products. No antenna models.
-- No RTK SNR mask and no RTK option for excluded satellites.
-- RTK has no earth tide correction, no receiver standard deviation term in the
-  measurement variance, no inter-channel bias of GLONASS and SBAS, and no static start.
-  Its ionosphere options are off, ionosphere-free combination and estimate only.
-- The single point solution uses the default options of `rnx2rtkp` (broadcast
-  ionosphere and ephemeris, Saastamoinen troposphere). It has no SNR mask and no code
-  bias files, and its Doppler error option is fixed at its default value.
-- The position writer has no velocity columns.
-- No post-processing program like `rnx2rtkp`: the caller reads the files, pairs each
-  rover epoch with a base epoch and calls the engines (see the
-  [library guide](library.md)).
+- No moving base.
+- With the ionosphere-free combination RTK stays float.
+- No PPP and no positioning with precise products.
+- Antenna corrections are applied by the RTK engine only, for receiver antennas. One GPS
+  value of a frequency slot serves all systems, there are no values that depend on the
+  azimuth, a slot without calibration (L5 of most antennas, and the fourth frequency) gets
+  the antenna delta only, dates and serial numbers of an entry are not used (the first
+  entry counts), the header line `ANTENNA: DELTA X/Y/Z` is not read and satellite
+  antennas are not corrected.
+- RTK has no earth tide correction. It learns a channel bias of single GLONASS and SBAS
+  satellites only at a hold of fixed integers, with the GLONASS mode `fix-and-hold`. Its
+  ionosphere options are off, ionosphere-free combination and estimate only.
+- The single point solution uses the broadcast ionosphere model with the values of GPS
+  or QZSS, the broadcast ephemeris and the Saastamoinen troposphere, with no other
+  choice. It has no code bias files.
+- The position writer has no NMEA sentences and no heights above the geoid.
+- The solution status file is written for RTK and single point runs: it has no lines of
+  PPP, and there is no reader of it.
+- Positioning from files takes no packed input files (`.gz`, `.Z`, `.zip`, `.tar`,
+  Hatanaka) and writes no trace file (`-x`). A single point run is always forward, as in
+  RTKLIB-EX.
+- An option file is read whole, but not every value of it works: the engines and the
+  position writer cannot do some (see [option values that are not
+  supported](library.md#option-values-that-are-not-supported)).
 - No SBAS correction service and no SBAS log reader. SBAS type 9 broadcast records give
   SBAS satellite positions only.
 - No RINEX 4, no RTCM 2 conversion, no general receiver format support, and no decoding
@@ -363,8 +376,8 @@ Each row below is complete on its own, with the C place at the reference commit.
   `IONOOPT_QZS`.
 - rtklib2 does: Gives no UTC values of a QZSS satellite, as for GPS. Subframe 4 or 5 of
   a QZSS satellite gives `NavEvent::QzssKlobuchar` when a slot holds the page with SV id
-  56. The slot of the subframe that came in is cleared after the try, as in C. The
-  library has no option `IONOOPT_QZS`.
+  56. The slot of the subframe that came in is cleared after the try, as in C. The single
+  point solution reads the ionosphere values only with `SppIonosphere::BroadcastQzss`.
 - Effect: The UTC values of a QZSS satellite are not given to the caller.
 
 ### KQ3
@@ -483,8 +496,9 @@ Each row below is complete on its own, with the C place at the reference commit.
   1392), and the C lines do not show when a finite matrix gives an inverse that is not
   finite. This row is the case of finite inputs. A non-finite input value is the row D20
   on the page of fixed defects.
-- rtklib2 does: `geometry::invert_finite` gives `None`, an error, for such an inverse.
-  Events have no length limit.
+- rtklib2 does: `geometry::invert_finite` gives `None`, an error, for such an inverse. The
+  measurement update of the RTK engine uses no inverse (row KD-RK18 on the page of fixed
+  defects); there a gain that is not finite gives the error. Events have no length limit.
 - Effect: The epoch gives an error and the state stays.
 
 ### D5
@@ -621,6 +635,134 @@ Each row below is complete on its own, with the C place at the reference commit.
   with the start variance.
 - Effect: The ionosphere state has its start variance after a zero baseline.
 
+### KD-LA2
+
+- Kind: stricter input check.
+- Defined in: `rtklib2_core::lambda` (file `crates/rtklib2-core/src/lambda.rs`).
+- C place: `src/lambda.c`: function `reduction`, lines 80-88.
+- C does: The reduction has no limit for the number of exchanges.
+- rtklib2 does: The reduction stops after 100000 exchanges with `Error::NotConverged`.
+- Effect: None is known. The largest number seen with real data is 792 (1169 calls, up to 51
+  ambiguities).
+
+## Post-processing
+
+### KD-PP3
+
+- Kind: design choice.
+- Defined in: `rtklib2_core::post::combine` (file
+  `crates/rtklib2-core/src/post/combine.rs`).
+- C place: `src/postpos.c`: function `combres`, lines 608, 612 and 633.
+- C does: A combined run writes no line for an epoch whose two solutions have the same
+  status, when a covariance of one of them has no inverse. With dynamics, a solution
+  without a velocity counts as velocity 0 with the velocity covariance of an earlier epoch.
+- rtklib2 does: Takes the whole forward solution of that epoch, also when one of the two
+  solutions has no velocity in a run with dynamics.
+- Effect: The epoch stays in the result. For a missing velocity C can give the mean
+  position instead. Read from the source; no stored data has such an epoch.
+
+### KD-PP8
+
+- Kind: stricter input check.
+- Defined in: `rtklib2_stream::post_files` (file
+  `crates/rtklib2-stream/src/post_files.rs`).
+- C place: `src/rinex.c`: function `readrnxfile`, lines 1690-1697.
+- C place: `src/postpos.c`: function `readobsnav`, lines 733-775.
+- C place: `src/rtkpos.c`: function `rtkpos`, lines 2402-2416.
+- C place: `src/postpos.c`: function `execses_r`, lines 1253-1275; function `execses_b`,
+  lines 1312-1328; function `postpos`, lines 1410, 1450-1453, 1482-1487.
+- C does: A post-processing run goes on without an input file that is not there or cannot
+  be read, and without a third receiver, with no message. RTKLIB-EX takes the base as the
+  rover when the rover has no epoch in the span. When the base has none, it writes a file
+  with the header only, or with `out-outsingle` on the single point solutions of the rover.
+  With names and station lists it does the following, with no message: a `%r` or `%b`
+  keyword with an empty list gives no run; a list is not used when no input has its
+  keyword, so the output name keeps the keyword; a time keyword with no start stays as
+  written; with no session length, or one above 100 days, the span is split at 100 days;
+  names above 1,000 files are cut.
+- rtklib2 does: Ends the run with an error that names the file, before any output is made.
+  The same holds for a file that is not a RINEX file of the kind of its list. A receiver
+  with no epoch in the span is an error too. With names and station lists: an empty list
+  for a keyword, several names that no input takes and a time keyword with no start are
+  errors (one name of a list fills the output name also when no input takes it); the span
+  is not split at 100 days; more than 100,000 names are an error. In a call with several
+  `.pos` files the error is the result of that file, and the others are done, as with
+  RTKLIB-EX.
+- Effect: A run over a wrong file name gives an error where C gives a solution from fewer
+  files.
+
+### KD-PP10
+
+- Kind: design choice.
+- Defined in: `rtklib2_core::post` (file `crates/rtklib2-core/src/post.rs`).
+- C place: `src/postpos.c`: function `inputobs`, lines 286-298; function `execses`, line
+  1155.
+- C place: `src/rtkcmn.c`: function `cmpobs`, lines 3101-3102.
+- C does: In a forward run without time interpolation, the search for the base epoch of
+  the first rover epoch starts at the first record of the sorted observations. When the
+  rover epoch is not more than 0.025 s after the first base epoch, that record is a rover
+  record. The first distance is then 0, and C takes the first base epoch.
+- rtklib2 does: Takes the base epoch that is closest to the first rover epoch too.
+- Effect: The first epoch can get another base epoch, so its age and solution can differ.
+  This needs two first base epochs not more than 0.05 s apart. Read from the source; no
+  stored data has base epochs that close.
+
+### KD-PP16
+
+- Kind: design choice.
+- Defined in: `rtklib2_stream::post_files` (file
+  `crates/rtklib2-stream/src/post_files.rs`).
+- C place: `src/postpos.c`: function `execses`, lines 1150-1213.
+- C does: A run makes the events file `_events.pos`, also when the rover file has no time
+  mark. It then has the header only. Without an output name it makes `_events.pos` in the
+  working folder. When the events file cannot be made, for example beside `/dev/null`, it
+  writes no solution (read in the source).
+- rtklib2 does: Makes the file only when there is a time mark in the time span. An events
+  file of an earlier run stays as it is, and the command names it. It makes none for
+  standard output, a device or a named pipe.
+- Effect: A run without marks writes one file less.
+
+### KD-PP18
+
+- Kind: stricter input check.
+- Defined in: `rtklib2_formats::station` (file `crates/rtklib2-formats/src/station.rs`).
+- C place: `src/rtkcmn.c`: function `getstapos`, lines 4185-4294.
+- C does: A position is computed from a latitude beyond 90 degrees of a station list, a
+  SINEX value that is not a number is read as 0, and a long line is read in pieces of 255
+  bytes.
+- rtklib2 does: Gives no position for such a line of a list, leaves out such a SINEX
+  line, and leaves out a line of more than 1,024 bytes.
+- Effect: A wrong line of a station file gives an error where C gives a base position far
+  away and no solution. Seen with changed copies of the test files only.
+
+### KD-PP19
+
+- Kind: design choice.
+- Defined in: `rtklib2_formats::rinex::join_obs` (file
+  `crates/rtklib2-formats/src/rinex/obs_select.rs`).
+- C place: `src/rinex.c`: function `readrnxobs`, lines 1156-1162.
+- C does: Several observation files of one receiver are read as one list. A time mark of a
+  later file that is earlier than the first epoch of that file, and stands behind its
+  second epoch, goes back by one epoch only.
+- rtklib2 does: The mark goes to the first epoch of its file.
+- Effect: C can draw the position of the mark back from the first two epochs of the later
+  file. In a made-up file the height differs by 0.6 m.
+
+### KD-AN4
+
+- Kind: design choice.
+- Defined in: `rtklib2_formats::antex` (file `crates/rtklib2-formats/src/antex.rs`).
+- C place: `src/rtkcmn.c`: function `decodef`, lines 2462-2472; function `readngspcv`,
+  lines 2490-2535; function `readantex`, lines 2556-2564, 2590-2592 and 2597-2601.
+- C does: A value of an antenna file that is no number is 0. An offset row with fewer
+  than three numbers is skipped, so the offset is 0. The numbers that a variation row of
+  an NGS file does not have are 0. An entry that has no end is dropped with no word.
+- rtklib2 does: Leaves out an entry with a value that is not a finite number, with a
+  missing number or with no end, and names its line. An ANTEX variation row that ends
+  before 90 degrees is kept with its last value up to 90 degrees, as in C.
+- Effect: A damaged antenna file gives no values of zero. No stored file has such an
+  entry.
+
 ## Solution and text formats
 
 ### KD-KW2
@@ -632,7 +774,7 @@ Each row below is complete on its own, with the C place at the reference commit.
 - C does: The path keyword function `reppath` returns a status: 1 keywords replaced, 0
   no valid keyword in the path, -1 no valid time.
 - rtklib2 does: Returns the text, and the error `Error::PathKeyword` for the case -1.
-- Effect: No caller of the port reads the status 0 or 1.
+- Effect: The post-processing runs compare the output names instead.
 
 ### KD-R37-1
 
@@ -719,6 +861,94 @@ Each row below is complete on its own, with the C place at the reference commit.
   The C text is read from the sources and the rules of the C library, not from a run.
   This page does not claim that a solution of a program holds a NaN.
 
+### KD-PS10
+
+- Kind: design choice.
+- Defined in: `rtklib2_formats::pos` (file `crates/rtklib2-formats/src/pos.rs`).
+- C place: `src/solution.c`: function `readsolopt`, lines 765-776.
+- C place: `src/solution.c`: function `decode_solopt`, lines 727-731.
+- C does: C takes the form of the lines from the first 100 lines of a file. It takes the
+  time label from the last header line among them that holds `GPST`, `UTC` or `JST`,
+  also when that line names an input file.
+- rtklib2 does: Takes form, separator and time label from each column line, wherever it
+  stands. The base station line and the legend belong to the next column line.
+- Effect: A file with a long header and two joined files read right. The difference
+  needs a header that `rnx2rtkp` writes only with many input files or after a join. Read
+  from the C source; the C reader was not run.
+
+### KD-PS11
+
+- Kind: design choice.
+- Defined in: `rtklib2_formats::pos` (file `crates/rtklib2-formats/src/pos.rs`).
+- C place: `src/solution.c`: function `inputsol`, lines 801-821.
+- C place: `src/solution.c`: function `tonum`, lines 124-128.
+- C place: `src/postpos.c`: function `outinvalidtm`, line 385.
+- C does: C drops a line that does not decode, with no message. It reads the leading
+  number of a field such as `12ab`, takes a field with no number as 0, moves all later
+  fields for an empty field between two separators, and drops a last line with no line
+  end. The events file of `rnx2rtkp` can hold lines that end with
+  `Q=0, Time mark is not valid`: in the default form C reads such a line as latitude,
+  longitude and height 0 with quality 0.
+- rtklib2 does: Gives one error for each such line, also one for data lines that have no
+  column line.
+- Effect: Nothing is lost in silence, and no text becomes a position. A caller can skip
+  the errors. Read from the C source; the C reader was not run. No line of this kind was
+  seen in real data.
+
+### KD-PS12
+
+- Kind: wider counter.
+- Defined in: `rtklib2_formats::pos` (file `crates/rtklib2-formats/src/pos.rs`).
+- C place: `src/solution.c`: function `covtosol`, lines 160-168; function
+  `covtosol_vel`, lines 180-188.
+- C place: `src/solution.c`: function `decode_solxyz`, lines 449, 461-462 and 483.
+- C place: `src/solution.c`: function `decode_solllh`, lines 511-512, 525-526 and 549;
+  function `decode_solenu`, lines 566-567, 579-580 and 601.
+- C does: C keeps the covariances, the age and the ratio in single precision, sets a
+  quality number above 7 to 0 and keeps the number of satellites in 8 bits.
+- rtklib2 does: Keeps `f64` values, and the quality number and the number of satellites
+  as the file has them.
+- Effect: Values can differ from C in their last bits, and large numbers are not cut.
+  Read from the C source; the C reader was not run.
+
+### KD-PS15
+
+- Kind: design choice.
+- Defined in: `rtklib2_formats::pos` (file `crates/rtklib2-formats/src/pos.rs`).
+- C place: `src/solution.c`: function `outsols`, line 1745.
+- C does: In the form east, north, up with no base station C writes the header and no
+  solution line, with no message.
+- rtklib2 does: `PosWriter::with_options` gives an error and writes nothing.
+- Effect: A run of `rnx2rtkp` in single mode with the option `-a` writes a file that
+  holds only a header. A stored run of the tests shows it.
+
+## Option files
+
+### KD-OF7
+
+- Kind: design choice.
+- Defined in: `rtklib2_formats::options` (file
+  `crates/rtklib2-formats/src/options.rs`).
+- C place: `src/options.c`: function `str2opt`, lines 281-286; function `str2enum`, line 232.
+- C does: Takes `nan`, an infinite or hexadecimal number, a whole number out of range and
+  a word that runs over the list of words (`off,1:on` is `off`). In runs of the C
+  program `nan` or an infinite number gave no solution line and no message, `0x14` was
+  20, and 99999999999 as `pos1-navsys` switched all systems on.
+- rtklib2 does: Does not use such a value: the earlier value stays, and a note says so.
+- Effect: A file with such a value does not give the options that C takes from it.
+
+### KD-OF8
+
+- Kind: design choice.
+- Defined in: `rtklib2_formats::options` (file
+  `crates/rtklib2-formats/src/options.rs`).
+- C place: `src/options.c`: function `opt2str`, line 306.
+- C does: Writes a number with 15 digits (`%.15g`), so a value with 16 or 17 digits
+  changes in its last place.
+- rtklib2 does: Writes the fewest digits that give the same value.
+- Effect: A written file gives the same numbers back. Up to 15 digits the text equals the
+  text of C. Read from the C source.
+
 ## RINEX
 
 ### KD-O1
@@ -779,8 +1009,7 @@ Each row below is complete on its own, with the C place at the reference commit.
   read only the bits 0 and 1 (row D14 on the page of fixed defects), and a field with a
   blank value is empty when these two bits are 0.
 - Effect: A position is the same as in C. A caller of the library that reads the stored
-  digit sees the bits 2 and 3 that C removes. No program of this repository reads a
-  RINEX observation file into a result.
+  digit sees the bits 2 and 3 that C removes.
 
 ### KD-NW1
 
@@ -856,7 +1085,8 @@ Each row below is complete on its own, with the C place at the reference commit.
 - C place: `src/rinex.c`: function `outrnxobsb`, lines 2557-2565.
 - C does: The signal strength digit (flag after a value) is written from the deviations
   `Pstd` and `Lstd`.
-- rtklib2 does: `SignalObs` has no deviation field, so the digit is always blank.
+- rtklib2 does: Writes no digit. `SignalObs::pseudorange_std` and `phase_std` are not
+  written.
 - Effect: The digit is blank in every file.
 
 ### KD-O7
@@ -1789,18 +2019,22 @@ Each row below is complete on its own, with the C place at the reference commit.
 - Defined in: `rtklib2_stream::server` (file `crates/rtklib2-stream/src/server.rs`).
 - C place: `src/streamsvr.c`: function `strsvrthread`, lines 507, 507-519, 527-539,
   545-550; function `strsvrstop`, lines 736-752.
+- C place: `src/stream.c`: function `strread`, lines 2934-2937.
 - C does: C writes each block to every output before it reads the next one, so no block
   waits at the stop. C writes no input block that it reads after the stop, but reads
-  back from each output and writes those bytes at once. C sends the stop commands while
-  its thread still runs, so the thread may send one more periodic GGA request after a
-  stop command (read, not run). C waits for its thread with no limit (on Windows at
-  most 10 s).
+  back from each output and writes those bytes at once. C counts an input block before
+  it checks the stop, so a stop between the two loses a block that the byte count showed
+  (read, not run). C sends the stop commands while its thread still runs, so the thread
+  may send one more periodic GGA request after a stop command (read, not run). C waits
+  for its thread with no limit (on Windows at most 10 s).
 - rtklib2 does: At the stop the worker threads write the queued blocks for at most the
   write-out time (the timeout of the options, 10 s for `None` or 0). Blocks that still
-  wait after that time are not written and are added to `dropped`. A block read after
-  the stop is not written. No GGA request follows the stop commands. The stop can take
-  longer when a stream call waits: a TCP server `write` up to 32 times the timeout, a
-  TCP or NTRIP client connect, a serial port that takes no bytes for 3 s.
+  wait after that time are not written and are added to `dropped`. The stop is checked
+  before the status shows the bytes of a block, so a block that the status showed before
+  the stop goes to its queues. A block whose read ends after the stop is not written. No
+  GGA request follows the stop commands. The stop can take longer when a stream call
+  waits: a TCP server `write` up to 32 times the timeout, a TCP or NTRIP client connect,
+  a serial port that takes no bytes for 3 s.
 - Effect: A stop never waits for ever, and queued data is written when the outputs take
   it.
 
@@ -2449,9 +2683,174 @@ Each row below is complete on its own, with the C place at the reference commit.
   name that is not UTF-8 text is an error.
 - Effect: No input file is dropped silently.
 
+### KD-RX2
+
+- Kind: design choice.
+- Defined in: program `rtklib2 rnx2rtkp` (file `crates/rtklib2-cli/src/rnx2rtkp/mod.rs`).
+- C place: `app/consapp/rnx2rtkp/rnx2rtkp.c`: function `main`, line 211.
+- C does: After most errors of the options or the files the program ends with exit code 0.
+- rtklib2 does: A wrong command line ends with exit code 2 before any file is opened,
+  another error with exit code 1.
+- Effect: A script sees 0 only after a run that is done, or after help or version.
+
+### KD-RX3
+
+- Kind: design choice.
+- Defined in: program `rtklib2 rnx2rtkp` (file `crates/rtklib2-cli/src/rnx2rtkp/mod.rs`).
+- C place: `app/consapp/rnx2rtkp/rnx2rtkp.c`: functions `printhelp`, line 92, and `main`,
+  lines 188-192.
+- C does: `--version` prints `rnx2rtkp RTKLIB EX 2.5.1`. An unknown option or an option
+  with no value prints the help and exits 0.
+- rtklib2 does: `--help`, `-?` and `-h` as the only argument print the help of the options
+  of this program. `--version` prints `rtklib2 <version>`. An unknown option and an
+  option with no value are errors. The trace option `-x` is not supported.
+- Effect: A wrong option is named and nothing runs.
+
+### KD-RX4
+
+- Kind: design choice.
+- Defined in: program `rtklib2 rnx2rtkp` (file `crates/rtklib2-cli/src/rnx2rtkp/mod.rs`).
+- C place: `app/consapp/rnx2rtkp/rnx2rtkp.c`: function `showmsg`, line 81.
+- C does: Prints a status line for each epoch.
+- rtklib2 does: Prints no status lines. Each note of the option file reader goes to
+  standard error as `<file>: <note>`, and one line at the end says how many epochs have a
+  solution. A run with time marks adds the line `time marks: <n>`. With several runs each
+  last line starts with the name of its output. A file of a name over a span that is not
+  there is named as `file not found, left out: <name>`, but not when a run without `-o`
+  fails.
+- Effect: The text on the screen differs. The files are not affected.
+
+### KD-RX5
+
+- Kind: design choice.
+- Defined in: program `rtklib2 rnx2rtkp` (file `crates/rtklib2-cli/src/rnx2rtkp/mod.rs`).
+- C place: `app/consapp/rnx2rtkp/rnx2rtkp.c`: function `main`, line 208.
+- C does: The program sets no signal handler. A signal ends it at once, and its file can
+  end inside a line.
+- rtklib2 does: After the inputs are read, `SIGINT` and `SIGTERM` stop the run cleanly:
+  the solutions of the epochs before the stop are written and the exit code is 1. A
+  combined run that is stopped has no solution line, and its count of epochs is twice that
+  of the rover, one for each pass. In a call of several runs, a signal while a later run
+  reads its inputs ends the call after the reading, and the files of that run are not made
+  or changed. `SIGHUP` keeps its action.
+- Effect: A stopped run leaves whole lines. Read from the C source.
+
+### KD-RX7
+
+- Kind: design choice.
+- Defined in: program `rtklib2 rnx2rtkp` (file `crates/rtklib2-cli/src/rnx2rtkp/mod.rs`).
+- C place: `src/postpos.c`: function `setpcv`, lines 943-984; function `openses`, lines
+  909-913.
+- C does: An antenna type with no entry in the antenna file gives no message (only a trace
+  line). An antenna file that cannot be opened ends the program, also when no type is
+  named.
+- rtklib2 does: Names the type on standard error for the rover or the base and goes on
+  with the antenna delta only. Reads the file only for a relative run that names a type,
+  and names each entry that it leaves out.
+- Effect: A wrong antenna name is seen. The solutions are those of C.
+
+### KD-RX8
+
+- Kind: design choice.
+- Defined in: program `rtklib2 rnx2rtkp` (file `crates/rtklib2-cli/src/rnx2rtkp/mod.rs`).
+- C place: `src/postpos.c`: function `execses`, lines 1138-1143; `src/rtkpos.c`: function
+  `rtkopenstat`, lines 182-201.
+- C does: With a status level above 0 and no output file name, the program writes a file
+  `.stat` in the working folder.
+- rtklib2 does: The run is an error before the inputs are read, with exit code 1.
+- Effect: No file that is not asked for. Measured with the C program on a made-up command
+  line, not seen in a log of real use.
+
+### KD-RX9
+
+- Kind: design choice.
+- Defined in: program `rtklib2 rnx2rtkp` (file `crates/rtklib2-cli/src/rnx2rtkp/mod.rs`).
+- C place: `src/rtkcmn.c`: function `reppath`, lines 3510-3551; `src/postpos.c`: functions
+  `execses_r`, lines 1229-1278, `execses_b`, lines 1280-1337, and `postpos`, lines
+  1482-1488.
+- C does: A key word with no value stays in the name of the output, which is written under
+  that name. An input with `%r` or `%b` and no list runs nothing, with exit code 0. A list
+  whose key word is in no input is ignored, and a list replaces its key word in the output
+  name only when an input has it. After a run with no data the next one is run, and the
+  exit code is that of the last run, 0 for a run with no data. Without an output name the
+  texts of all runs go to standard output.
+- rtklib2 does: A key word with no value is an error, and so is a list of several names
+  that no input takes. One name of a list replaces its key word in the output name in
+  every case. An error of one output is named on its own line; the other outputs are done,
+  the exit code is 1 and a file of an earlier call at that name stays. Without `-o` the
+  names must give one run.
+- Effect: No file with a key word in its name, and no call that does nothing without a
+  word. A script sees 0 only when every output was made. Read from the C source.
+
+### KD-ST6
+
+- Kind: design choice.
+- Defined in: `rtklib2_stream::post_files` (file
+  `crates/rtklib2-stream/src/post_files.rs`).
+- C place: `src/rtkpos.c`: function `rtkopenstat`, lines 182-201; function `swapsolstat`,
+  lines 325-346; `src/postpos.c`: function `execses`, lines 1138-1143.
+- C does: Time key words that are left in the name of the status file (a run without
+  `-ts`) are replaced with the time of the computer clock, and then a new file is started
+  at midnight. When the new name is the same, the earlier lines are lost. A status file
+  that cannot be opened gives only a trace line, and the run goes on without it.
+- rtklib2 does: One file for each `.pos` file, with its name plus `.stat`. The command
+  refuses a time key word in `-o` without `-ts`. A status file that cannot be opened is
+  an error with exit code 1, and no output of that run is made or changed.
+- Effect: No difference for a run with `-ts` or a name with no key word, and a file that
+  can be opened. Read from the C source.
+
 ## Kept as in C
 
 These behaviors of the C code are kept on purpose.
+
+### Antenna corrections
+
+- Kind: kept as in C.
+- Defined in: `rtklib2_core::rtk` (file `crates/rtklib2-core/src/rtk.rs`) and
+  `rtklib2_formats::antex` (file `crates/rtklib2-formats/src/antex.rs`).
+- C place: `src/postpos.c`: function `setpcv`, lines 943-984; `src/rtkpos.c`: function
+  `zdres`, lines 1067-1069; `src/pntpos.c`: function `rescode`, lines 277-369.
+- C does: An antenna that is not in the file keeps its antenna delta. The single point
+  position has no antenna term, so it is that of the antenna phase center. With the type
+  `*` the delta of the option file is dropped for that of the header, also when it is zero.
+- rtklib2 does: Does the same.
+- Effect: With a delta, the relative solution is that of the station mark when the base
+  position is that of the mark of the base. The single point positions, among them the lines
+  of `out-outsingle` and the base position of `ant2-postype=single`, are those of the antenna
+  phase center.
+
+### Doubtful lines of an option file
+
+- Kind: kept as in C.
+- Defined in: `rtklib2_formats::options` (file
+  `crates/rtklib2-formats/src/options.rs`).
+- C place: `src/options.c`: function `searchopt`, line 271; function `str2opt`, lines
+  284-285; function `str2enum`, line 232; function `buff2sysopts`, lines 408-464.
+- C does: A part of a key is enough: the first key of the table that holds it is taken.
+  An empty word is the first word of the list, and the beginning of a word is that word.
+  Text with no digit for a number is 0. Text after a number is ignored (`17,5` is 17).
+  An empty field of a signal strength mask falls out, and the later levels move one step
+  down in elevation. In `pos1-exclsats` only a blank separates, so a comma ends the
+  reading of a word.
+- rtklib2 does: Does the same, and gives a note with the line number (not for `off` as
+  `pos1-tidecorr`).
+- Effect: Old files read as in C, and the caller can see each guess.
+
+### KD-PP4
+
+- Kind: kept as in C.
+- Defined in: `rtklib2_core::post` (file `crates/rtklib2-core/src/post.rs`).
+- C place: `src/postpos.c`: function `procpos`, lines 481-489 and 519-521; function
+  `combres`, lines 584-586, 606-633, 642-651 and 667-669.
+- C does: The one line of a static run with `out-solstatic` `single` has the time of the
+  first epoch that reached the filter, also when that epoch has no solution. In a run that
+  goes back, a later solution with an earlier time takes that place.
+- rtklib2 does: Does the same but in one case: in a combined run with dynamics, when neither
+  pass solves the first epoch and the forward pass has no single point position or no
+  velocity there, RTKLIB-EX takes the time of a later epoch and rtklib2 that of the first.
+  Read in the source, seen in no data.
+- Effect: The time of the line can be that of an epoch without a solution: with a base
+  that starts late, a forward run writes the time of the first rover epoch and the age 0.
 
 ### K14
 
@@ -2463,3 +2862,24 @@ These behaviors of the C code are kept on purpose.
 - rtklib2 does: Does the same.
 - Effect: The receiver velocity can differ from C by more than the last bits. The
   reference test compares it within one print step of the `.pos` file.
+
+### Old values in the solution status file
+
+- Kind: kept as in C.
+- Defined in: `rtklib2_formats::status` (file
+  `crates/rtklib2-formats/src/status.rs`).
+- C place: `src/rtkpos.c`: function `rtkoutstat`, lines 217-323; function `rtkpos`,
+  lines 2412-2415; function `relpos`, lines 2000-2007 and 2031-2034; `src/pntpos.c`:
+  function `pntpos`, lines 670-676 and 699-711.
+- C does: The position, ionosphere, troposphere and receiver bias lines, and with dynamics the
+  velocity line, print the states of the filter also when the status of the epoch is single
+  point. The fields of the fixed states keep the last fix in the float epochs after it.
+  The ambiguity number of a satellite stays until the next integer search. In an epoch
+  with the status single point, the satellite lines can keep the slip, lock, outage and
+  count fields, the bias and the residuals of the frequencies after the first of an
+  earlier epoch. Without a base epoch the valid mark, and the signal strength of the
+  frequencies after the first, are old too. No mark stands between two passes over the
+  data.
+- rtklib2 does: Does the same.
+- Effect: The status file has the values that C writes. A reader must not take them all
+  as values of the epoch.

@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 license = "BSD-2-Clause"
 publish = false
-description = "Fuzz targets for the decoders of rtklib2-formats. Not published."
+description = "Fuzz targets for the decoders and readers of rtklib2-formats. Not published."
 
 [package.metadata]
 cargo-fuzz = true
@@ -32,6 +32,14 @@ unimplemented = "warn"
 
 # One block per target; name = file name in fuzz_targets.
 [[bin]]
+name = "antex"
+path = "fuzz_targets/antex.rs"
+required-features = ["libfuzzer"]
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "convbin"
 path = "fuzz_targets/convbin.rs"
 required-features = ["libfuzzer"]
@@ -42,6 +50,22 @@ bench = false
 [[bin]]
 name = "ntrip"
 path = "fuzz_targets/ntrip.rs"
+required-features = ["libfuzzer"]
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "options"
+path = "fuzz_targets/options.rs"
+required-features = ["libfuzzer"]
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pos"
+path = "fuzz_targets/pos.rs"
 required-features = ["libfuzzer"]
 test = false
 doc = false

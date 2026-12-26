@@ -1,4 +1,5 @@
-// Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu. BSD 2-Clause license, see LICENSE.
+// Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu.
+// Copyright (C) 2014 by T.SUZUKI. BSD 2-Clause license, see LICENSE.
 
 //! UBX-RXM-RAWX (3.17.6 of UBX-22008968 R01): the raw measurements of the receiver.
 //!
@@ -611,6 +612,7 @@ impl RawxDecoder {
                 doppler: measured(m.do_hz),
                 snr: measured(f64::from(m.cno_dbhz)),
                 lli,
+                ..SignalObs::new(code)
             };
             // One record for each satellite. With the slot rule a later measurement of
             // the same slot replaces every field and the code; without it, a later

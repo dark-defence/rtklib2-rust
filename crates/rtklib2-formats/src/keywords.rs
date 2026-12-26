@@ -1,7 +1,11 @@
+// Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu.
+// BSD 2-Clause license, see LICENSE.
+
 //! Keywords in file paths: date, time, rover and base station names.
 //!
-//! The stream server (file swap) and the converter (output names) use this module. It
-//! needs only `core` and `alloc`: no clock, no file access.
+//! The stream server (file swap), the converter (output names) and the post-processing
+//! runs (input and output names) use this module. It needs only `core` and `alloc`: no
+//! clock, no file access.
 //!
 //! Keywords. Time is GPS time.
 //!
@@ -33,8 +37,8 @@
 //! from C. C: week toward zero, negative day of week. Port: negative week, day 0 to 6.
 //!
 //! Known difference KD-KW2: C returns a status (1 keyword replaced, 0 none, -1 no time).
-//! The port returns the text, and the error [`Error::PathKeyword`] for -1. No ported
-//! caller reads the status 0 or 1.
+//! The port returns the text, and the error [`Error::PathKeyword`] for -1. The
+//! post-processing runs compare the output names instead of reading the status.
 //!
 //! Known difference KD-KW3: C prints the whole part of the calendar second for `%S`, so
 //! a time whose calendar second is 60.0 (a fraction of 1.0 at second 59, or one so near

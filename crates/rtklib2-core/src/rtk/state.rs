@@ -8,7 +8,7 @@
 //! use, in the index order of RTKLIB-EX: a sum over them has the same term order.
 //!
 //! A state that is set to 0.0 without [`States::init`] keeps only its variance: every reader
-//! of such a state in the float engine reads the diagonal only, the filter and the position
+//! of such a state in the engine reads the diagonal only, the filter and the position
 //! time update skip it, and `init` clears its row and column before it is used again.
 
 use super::Receiver;
@@ -23,7 +23,7 @@ pub(crate) const MAX_FREQUENCIES: usize = 4;
 
 /// The key of a state. The derived order is the index order of RTKLIB-EX:
 /// position block, ionosphere by satellite, troposphere of the rover then the
-/// base, phase bias by frequency then satellite.
+/// base, receiver bias of GLONASS by frequency, phase bias by frequency then satellite.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum StateKey {
     /// Position 0 to 2, velocity 3 to 5, acceleration 6 to 8 (ECEF).
@@ -32,6 +32,9 @@ pub(crate) enum StateKey {
     Ionosphere(Satellite),
     /// Troposphere of a receiver: zenith wet delay (0) and the two gradients (1, 2).
     Troposphere(Receiver, usize),
+    /// Receiver bias between the GLONASS channels of a frequency (index 0 or 1), in m for
+    /// each step of the channel number.
+    GlonassBias(usize),
     /// Phase bias of a frequency (index from 0) and a satellite.
     Bias(usize, Satellite),
 }
@@ -238,10 +241,9 @@ impl States {
     }
 }
 
-/// The status of a satellite, without the ambiguity resolution, the MW combination and the
-/// phase windup of PPP; one array entry for each frequency slot. The saved loss of lock
-/// indicator of the rover is in the bits 7-6 of `slip` and the one of the base in the bits
-/// 5-4.
+/// The status of a satellite, without the MW combination and the phase windup of PPP; one
+/// array entry for each frequency slot. The saved loss of lock indicator of the rover is
+/// in the bits 7-6 of `slip` and the one of the base in the bits 5-4.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct SatTrack {
     pub(crate) system: System,
@@ -254,14 +256,17 @@ pub(crate) struct SatTrack {
     pub(crate) valid: [bool; MAX_FREQUENCIES],                // used in the last update
     pub(crate) snr_rover: [f32; MAX_FREQUENCIES],             // (dB-Hz)
     pub(crate) snr_base: [f32; MAX_FREQUENCIES],              // (dB-Hz)
-    pub(crate) fix: [u8; MAX_FREQUENCIES],                    // 0 in the float engine
+    pub(crate) fix: [u8; MAX_FREQUENCIES],                    // flags of the integer search
     pub(crate) slip: [u8; MAX_FREQUENCIES], // with the saved LLI in bits 7-6 and 5-4
     pub(crate) half: [bool; MAX_FREQUENCIES], // the half-cycle flag is valid
     pub(crate) lock: [i32; MAX_FREQUENCIES], // lock count of the phase
-    pub(crate) outage: [u32; MAX_FREQUENCIES], // wraps
+    /// The channel bias (cycles) that the holds learned, 0.0 without one: of GLONASS and SBAS
+    /// satellites with [`GlonassAmbiguity::FixAndHold`](super::GlonassAmbiguity::FixAndHold).
+    pub(crate) channel_bias: [f64; MAX_FREQUENCIES],
+    pub(crate) outage: [u32; MAX_FREQUENCIES],     // wraps
     pub(crate) slip_count: [u32; MAX_FREQUENCIES], // wraps
     pub(crate) reject_count: [u32; MAX_FREQUENCIES], // wraps
-    pub(crate) gf: [f64; MAX_FREQUENCIES - 1], // geometry-free phase (m)
+    pub(crate) gf: [f64; MAX_FREQUENCIES - 1],     // geometry-free phase (m)
     pub(crate) phase_time: [[Option<Time>; MAX_FREQUENCIES]; 2], // [rover, base]
     pub(crate) phase: [[f64; MAX_FREQUENCIES]; 2], // (cycles): [rover, base]
     pub(crate) code: [[Option<Code>; 2]; MAX_FREQUENCIES], // per slot: [rover, base]
@@ -283,6 +288,7 @@ impl SatTrack {
             .chain(self.code_residual.iter().flatten())
             .chain(self.phase_residual.iter().flatten())
             .chain(&self.gf)
+            .chain(&self.channel_bias)
             .chain(self.phase.iter().flatten())
             .chain(self.cycle_length.iter());
         let mut times = self.phase_time.iter().flatten().flatten();
@@ -310,6 +316,7 @@ impl SatTrack {
             slip: [0; MAX_FREQUENCIES],
             half: [false; MAX_FREQUENCIES],
             lock: [0; MAX_FREQUENCIES],
+            channel_bias: [0.0; MAX_FREQUENCIES],
             outage: [0; MAX_FREQUENCIES],
             slip_count: [0; MAX_FREQUENCIES],
             reject_count: [0; MAX_FREQUENCIES],
@@ -405,11 +412,14 @@ pub(crate) struct ObsRecord {
     pub(crate) pseudorange: [Option<f64>; MAX_FREQUENCIES], // (m)
     pub(crate) doppler: [Option<f32>; MAX_FREQUENCIES], // (Hz)
     pub(crate) snr: [Option<f32>; MAX_FREQUENCIES],   // (dB-Hz)
+    pub(crate) pseudorange_std: [f32; MAX_FREQUENCIES], // (m), 0.0 is none
+    pub(crate) phase_std: [f32; MAX_FREQUENCIES],     // (cycles), 0.0 is none
     pub(crate) lli: [u8; MAX_FREQUENCIES],            // bits 0-1
 }
 
 impl ObsRecord {
-    /// Whether the time, the phases, the pseudoranges, the Dopplers and the SNRs are finite.
+    /// Whether the time, the phases, the pseudoranges, the Dopplers, the SNRs and the
+    /// standard deviations are finite.
     pub(crate) fn is_finite(&self) -> bool {
         self.time.frac().is_finite()
             && self
@@ -423,6 +433,8 @@ impl ObsRecord {
                 .iter()
                 .chain(&self.snr)
                 .flatten()
+                .chain(&self.pseudorange_std)
+                .chain(&self.phase_std)
                 .all(|v| v.is_finite())
     }
 }
@@ -706,14 +718,18 @@ mod tests {
             pseudorange: [Some(2.0e7); MAX_FREQUENCIES],
             doppler: [Some(3.0); MAX_FREQUENCIES],
             snr: [Some(40.0); MAX_FREQUENCIES],
+            pseudorange_std: [0.5; MAX_FREQUENCIES],
+            phase_std: [0.02; MAX_FREQUENCIES],
             lli: [0; MAX_FREQUENCIES],
         };
         assert!(record.is_finite());
-        let changes: [fn(&mut ObsRecord); 5] = [
+        let changes: [fn(&mut ObsRecord); 7] = [
             |r| r.phase[1] = Some(f64::NAN),
             |r| r.pseudorange[2] = Some(f64::INFINITY),
             |r| r.doppler[0] = Some(f32::NEG_INFINITY),
             |r| r.snr[3] = Some(f32::NAN),
+            |r| r.pseudorange_std[1] = f32::INFINITY,
+            |r| r.phase_std[2] = f32::NAN,
             |r| r.time = r.time + f64::NAN,
         ];
         for change in changes {

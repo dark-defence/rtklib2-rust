@@ -4,14 +4,16 @@
 use std::time::Instant;
 
 use eframe::egui;
-use egui_plot::{Legend, Line, Points};
+use egui_plot::{AxisHints, Legend, Line, LineStyle, PlotTransform, Points, VLine};
 use rtklib2_formats::ubx::Message;
 use rtklib2_formats::ubx::nav::NavPvt;
 use rtklib2_formats::ubx::nav_sat::NavSig;
 
 use super::fix::{HP_METRE_DECIMALS, PVT_METRE_DECIMALS};
-use super::{STALE_COLOR, fixed_plot, value_label};
-use crate::history::{EpochSample, HISTORY_WINDOW, History, Reference, local_points, statistics};
+use super::plots::{square_axes, value_axis};
+use super::{STALE_COLOR, fixed_plot, none_text, number_text, value_label};
+use crate::compare::{Reference, local_points, statistics};
+use crate::history::{EpochSample, HISTORY_WINDOW, History};
 use crate::message::{STALE_LIMIT, is_stale};
 
 /// Height of a time plot in points (start value, `untested`).
@@ -36,13 +38,10 @@ const SCATTER_DATA_ASPECT: f32 = 1.0;
 const PDOP_DECIMALS: usize = 2;
 /// The label of the time axis.
 const TIME_AXIS_LABEL: &str = "s before now";
+/// The same for a recording, which is seen at the shown time.
+const RECORDED_AXIS_LABEL: &str = "s before the shown time";
 /// The start reference of the scatter (start value, `untested`).
 pub(crate) const START_REFERENCE: Reference = Reference::FirstFix;
-/// Text of the line that says that no fix epoch has come.
-const NO_FIX_TEXT: &str = "No fix yet";
-/// Text of the line that says that no signal is used.
-const NO_USED_SIGNAL_TEXT: &str = "No used signal yet";
-
 /// The x value of a sample on the time axis: the seconds before the view time, so it
 /// is 0 or less. The view time is the time of the disconnect after a disconnect, so the
 /// plots stop moving then.
@@ -61,8 +60,20 @@ pub(crate) fn plot_is_grey(newest: Option<Instant>, now: Instant) -> bool {
 pub(crate) struct LineData {
     /// The points: seconds before the view time and the value.
     pub(crate) points: Vec<[f64; 2]>,
-    /// Arrival time and value of the newest sample that has a value.
+    /// Arrival time and value of the newest sample that has a value, for the title.
     pub(crate) newest: Option<(Instant, f64)>,
+    /// Arrival time of the newest point, for the grey of the plot. It stays when the
+    /// title takes no value of it.
+    pub(crate) last_at: Option<Instant>,
+}
+
+/// True when a plot of these lines is grey at `now`: by its newest point.
+pub(crate) fn lines_are_grey<'a>(
+    lines: impl IntoIterator<Item = &'a LineData>,
+    now: Instant,
+) -> bool {
+    let newest = lines.into_iter().filter_map(|data| data.last_at).max();
+    plot_is_grey(newest, now)
 }
 
 /// The line of the samples `(time, value)`, where a sample without a value is left
@@ -76,6 +87,7 @@ pub(crate) fn line_data<'a>(
         if let Some(value) = value {
             data.points.push([x_seconds(at, view_time), value]);
             data.newest = Some((at, value));
+            data.last_at = Some(at);
         }
     }
     data
@@ -96,8 +108,91 @@ fn epoch_line(
 /// The text of the newest value in the title of a plot: the value with `decimals` and
 /// the `unit`.
 pub(crate) fn newest_text(data: &LineData, decimals: usize, unit: &str) -> Option<String> {
-    data.newest
-        .map(|(_, value)| format!("{value:.decimals$} {unit}").trim_end().to_owned())
+    data.newest.map(|(_, value)| {
+        let value = number_text(value, decimals);
+        format!("{value} {unit}").trim_end().to_owned()
+    })
+}
+
+/// Empty space between two labels of one row in points (start value, `untested`).
+const LABEL_GAP: f32 = 6.0;
+/// The most rows of labels above a time plot (start value, `untested`).
+const LABEL_ROWS: usize = 3;
+/// Space between the edge of a label box and its text in points (start value,
+/// `untested`).
+const LABEL_PAD: egui::Vec2 = egui::vec2(4.0, 1.0);
+/// The width of the line of a mark in points (start value, `untested`).
+const MARK_WIDTH: f32 = 1.5;
+/// The length of a dash of a mark in points, as `LineStyle::dashed_dense`.
+const MARK_DASH: f32 = 5.0;
+/// The gap between two dashes of a mark: the dash in the golden ratio, as `egui_plot`
+/// draws it.
+const MARK_DASH_GAP: f32 = MARK_DASH * (std::f32::consts::GOLDEN_RATIO - 1.0);
+
+/// A change at one time of a plot: a vertical line with a label above the plot.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Mark {
+    /// Seconds before the view time.
+    pub(crate) x: f64,
+    /// The label.
+    pub(crate) text: &'static str,
+    /// The line is dashed, else solid.
+    pub(crate) dashed: bool,
+}
+
+/// The pieces of a line that is cut at the x values of `cuts`, which rise: a point at or
+/// left of a cut is on its left side. No piece is empty, but a line without points is
+/// one empty piece, so that it keeps its legend entry.
+pub(crate) fn cut_at(points: &[[f64; 2]], cuts: &[f64]) -> Vec<Vec<[f64; 2]>> {
+    let mut pieces = Vec::new();
+    let mut rest = points;
+    for &cut in cuts {
+        let (left, right) = rest.split_at(rest.partition_point(|p| p[0] <= cut));
+        if !left.is_empty() {
+            pieces.push(left.to_vec());
+        }
+        rest = right;
+    }
+    if !rest.is_empty() || pieces.is_empty() {
+        pieces.push(rest.to_vec());
+    }
+    pieces
+}
+
+/// The place of a label above a time plot.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct LabelPlace {
+    /// The row, 0 next to the plot.
+    pub(crate) row: usize,
+    /// The left edge of the box.
+    pub(crate) left: f32,
+}
+
+/// Places the labels `(x of the line, width of the box)`, which come in the order of x,
+/// in the strip from `left` to `right`. A box starts at its line and moves left when it
+/// would leave the strip. The label of the line at the right is placed first; each takes
+/// the lowest row where it is at least [`LABEL_GAP`] from every other box. `None` when
+/// [`LABEL_ROWS`] rows have no room.
+pub(crate) fn label_places(
+    left: f32,
+    right: f32,
+    labels: &[(f32, f32)],
+) -> Vec<Option<LabelPlace>> {
+    let mut places = vec![None; labels.len()];
+    let mut taken: [Vec<(f32, f32)>; LABEL_ROWS] = Default::default();
+    for (place, &(x, width)) in places.iter_mut().zip(labels).rev() {
+        let start = x.min(right - width).max(left);
+        let end = start + width;
+        let free = taken.iter().position(|row| {
+            row.iter()
+                .all(|&(a, b)| end + LABEL_GAP <= a || b + LABEL_GAP <= start)
+        });
+        if let Some(row) = free {
+            taken[row].push((start, end));
+            *place = Some(LabelPlace { row, left: start });
+        }
+    }
+    places
 }
 
 /// What a time plot says about itself.
@@ -112,6 +207,10 @@ pub(crate) struct PlotSpec<'a> {
     pub(crate) unit: &'a str,
     /// Shown when no line has a value.
     pub(crate) empty_text: &'a str,
+    /// The marks of the plot, oldest first. Each line is cut at each mark.
+    pub(crate) marks: &'a [Mark],
+    /// The data is that of a recording.
+    pub(crate) recorded: bool,
 }
 
 /// The text of the newest value of one line: the value, with the name of the line before
@@ -154,6 +253,65 @@ pub(crate) fn plot_lines(history: &History, view_time: Instant) -> PlotLines {
     }
 }
 
+/// The height of one row of labels.
+fn label_row_height(ui: &egui::Ui) -> f32 {
+    ui.text_style_height(&egui::TextStyle::Body) + 2.0 * LABEL_PAD.y
+}
+
+/// Draws the labels of `marks` in `strip`, the space above the plot of `transform`,
+/// and the line of each placed label up to its row. The lines are drawn first, so
+/// that each lies behind the labels of the others.
+fn mark_labels(ui: &egui::Ui, strip: egui::Rect, transform: &PlotTransform, marks: &[Mark]) {
+    let painter = ui.painter();
+    let color = ui.visuals().text_color();
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let height = label_row_height(ui);
+    let galleys: Vec<_> = marks
+        .iter()
+        .map(|mark| painter.layout_no_wrap(mark.text.to_owned(), font.clone(), color))
+        .collect();
+    let labels: Vec<(f32, f32)> = marks
+        .iter()
+        .zip(&galleys)
+        .map(|(mark, galley)| {
+            let x = transform.position_from_point_x(mark.x);
+            (x, galley.size().x + 2.0 * LABEL_PAD.x)
+        })
+        .collect();
+    let frame = transform.frame();
+    let places = label_places(frame.left(), frame.right(), &labels);
+    let stroke = egui::Stroke::new(MARK_WIDTH, color);
+    let row_top = |row: usize| strip.bottom() - height * (row as f32 + 1.0);
+    for ((mark, &(x, _)), place) in marks.iter().zip(&labels).zip(&places) {
+        let Some(place) = place else { continue };
+        let line = [
+            egui::pos2(x, frame.top()),
+            egui::pos2(x, row_top(place.row)),
+        ];
+        if mark.dashed {
+            painter.extend(egui::Shape::dashed_line(
+                &line,
+                stroke,
+                MARK_DASH,
+                MARK_DASH_GAP,
+            ));
+        } else {
+            painter.line_segment(line, stroke);
+        }
+    }
+    for ((galley, &(_, width)), place) in galleys.into_iter().zip(&labels).zip(&places) {
+        let Some(place) = place else { continue };
+        let min = egui::pos2(place.left, row_top(place.row));
+        // The plate starts right of a line at the left edge of the box.
+        let plate = egui::Rect::from_min_max(
+            min + egui::vec2(MARK_WIDTH, 0.0),
+            min + egui::vec2(width, height),
+        );
+        painter.rect_filled(plate, 0.0, ui.visuals().panel_fill);
+        painter.galley(min + LABEL_PAD, galley, color);
+    }
+}
+
 /// Draws one time plot with a title that shows the newest value of each line. `lines`
 /// holds the name, the data and the colour of each line.
 pub(crate) fn time_plot(
@@ -168,13 +326,10 @@ pub(crate) fn time_plot(
         decimals,
         unit,
         empty_text,
+        marks,
+        recorded,
     } = *spec;
-    let newest = lines
-        .iter()
-        .filter_map(|(_, data, _)| data.newest)
-        .map(|n| n.0)
-        .max();
-    let grey = plot_is_grey(newest, now);
+    let grey = lines_are_grey(lines.iter().map(|(_, data, _)| *data), now);
     let values: Vec<String> = lines
         .iter()
         .filter_map(|(name, data, _)| {
@@ -194,20 +349,52 @@ pub(crate) fn time_plot(
             ((*name).to_owned(), data.points.clone(), color)
         })
         .collect();
-    let mut plot = fixed_plot(id.to_owned()).height(PLOT_HEIGHT);
+    // The space of the labels, only while there is a mark: one row for each, up to
+    // the most rows.
+    let strip = (!marks.is_empty()).then(|| {
+        let rows = marks.len().min(LABEL_ROWS) as f32;
+        let size = egui::vec2(ui.available_width(), rows * label_row_height(ui));
+        ui.allocate_exact_size(size, egui::Sense::hover()).0
+    });
+    let cuts: Vec<f64> = marks.iter().map(|mark| mark.x).collect();
+    let stroke = egui::Stroke::new(MARK_WIDTH, ui.visuals().text_color());
+    let plot = fixed_plot(id.to_owned()).height(PLOT_HEIGHT);
+    // A value with no decimals is a count.
+    let mut plot = value_axis(plot, AxisHints::new_y(), decimals == 0);
     // A plot with several named lines needs a legend to tell them apart.
     if lines.len() > 1 {
         plot = plot.legend(Legend::default());
     }
-    plot.include_x(-HISTORY_WINDOW.as_secs_f64())
+    let response = plot
+        .include_x(-HISTORY_WINDOW.as_secs_f64())
         .include_x(0.0)
         .include_y(0.0)
-        .x_axis_label(TIME_AXIS_LABEL)
-        .show(ui, move |plot_ui| {
+        .x_axis_label(if recorded {
+            RECORDED_AXIS_LABEL
+        } else {
+            TIME_AXIS_LABEL
+        })
+        .show(ui, |plot_ui| {
+            // A line with no name has no legend entry.
+            for mark in marks {
+                let style = if mark.dashed {
+                    LineStyle::dashed_dense()
+                } else {
+                    LineStyle::Solid
+                };
+                let line = VLine::new("", mark.x).stroke(stroke).style(style);
+                plot_ui.vline(line.allow_hover(false));
+            }
+            // The pieces of one line share its name and so one legend entry.
             for (name, points, color) in series {
-                plot_ui.line(Line::new(name, points).color(color));
+                for piece in cut_at(&points, &cuts) {
+                    plot_ui.line(Line::new(name.clone(), piece).color(color));
+                }
             }
         });
+    if let Some(strip) = strip {
+        mark_labels(ui, strip, &response.transform, marks);
+    }
 }
 
 /// The local points (east, north, up in m) of the positions in the window at
@@ -228,6 +415,7 @@ fn scatter(
     reference: &mut Reference,
     view_time: Instant,
     now: Instant,
+    recording: bool,
 ) {
     ui.heading("Horizontal position");
     ui.horizontal(|ui| {
@@ -239,22 +427,24 @@ fn scatter(
     let grey = plot_is_grey(newest, now);
     let local = local_view(history, view_time, *reference);
     if local.is_empty() {
-        ui.label(NO_FIX_TEXT);
+        ui.label(none_text("fix", recording));
     }
     let color = if grey { STALE_COLOR } else { POINT_COLOR };
     let points: Vec<[f64; 2]> = local.iter().map(|p| [p[0], p[1]]).collect();
-    fixed_plot("dashboard_scatter")
+    let reach = points
+        .iter()
+        .flatten()
+        .fold(0.0_f64, |most, v| most.max(v.abs()));
+    let plot = fixed_plot("dashboard_scatter")
         .height(SCATTER_HEIGHT)
-        .data_aspect(SCATTER_DATA_ASPECT)
-        .x_axis_label("east (m)")
-        .y_axis_label("north (m)")
-        .show(ui, move |plot_ui| {
-            plot_ui.points(
-                Points::new("position", points)
-                    .color(color)
-                    .radius(POINT_RADIUS),
-            );
-        });
+        .data_aspect(SCATTER_DATA_ASPECT);
+    square_axes(plot, ui, reach, ["east (m)", "north (m)"]).show(ui, move |plot_ui| {
+        plot_ui.points(
+            Points::new("position", points)
+                .color(color)
+                .radius(POINT_RADIUS),
+        );
+    });
     let stats = statistics(&local);
     egui::Grid::new("dashboard_statistics")
         .striped(true)
@@ -270,7 +460,7 @@ fn scatter(
                 ui.label(name);
                 match stats {
                     Some(s) => {
-                        value_label(ui, format!("{:.*}", HP_METRE_DECIMALS, s.mean[axis]), grey);
+                        value_label(ui, number_text(s.mean[axis], HP_METRE_DECIMALS), grey);
                         value_label(
                             ui,
                             format!("{:.*}", HP_METRE_DECIMALS, s.std_dev[axis]),
@@ -295,10 +485,12 @@ pub(crate) fn show(
     reference: &mut Reference,
     view_time: Instant,
     now: Instant,
+    recording: bool,
 ) {
     let lines = plot_lines(history, view_time);
-    let no_pvt = format!("No {} yet", NavPvt::NAME);
-    let no_signal = format!("{NO_USED_SIGNAL_TEXT} ({})", NavSig::NAME);
+    let no_pvt = none_text(NavPvt::NAME, recording);
+    let no_fix = none_text("fix", recording);
+    let no_signal = format!("{} ({})", none_text("used signal", recording), NavSig::NAME);
     egui::ScrollArea::vertical()
         .auto_shrink([false, false])
         .show(ui, |ui| {
@@ -312,6 +504,8 @@ pub(crate) fn show(
                         decimals: SATELLITE_DECIMALS,
                         unit: "",
                         empty_text: &no_pvt,
+                        marks: &[],
+                        recorded: recording,
                     },
                     &[("", &lines.satellites, LINE_COLOR)],
                     now,
@@ -324,6 +518,8 @@ pub(crate) fn show(
                         decimals: CNO_DECIMALS,
                         unit: "dB-Hz",
                         empty_text: &no_signal,
+                        marks: &[],
+                        recorded: recording,
                     },
                     &[("", &lines.strength, LINE_COLOR)],
                     now,
@@ -335,7 +531,9 @@ pub(crate) fn show(
                         title: "Accuracy",
                         decimals: PVT_METRE_DECIMALS,
                         unit: "m",
-                        empty_text: NO_FIX_TEXT,
+                        empty_text: &no_fix,
+                        marks: &[],
+                        recorded: recording,
                     },
                     &[
                         ("horizontal", &lines.horizontal, LINE_COLOR),
@@ -350,12 +548,21 @@ pub(crate) fn show(
                         title: "PDOP",
                         decimals: PDOP_DECIMALS,
                         unit: "",
-                        empty_text: NO_FIX_TEXT,
+                        empty_text: &no_fix,
+                        marks: &[],
+                        recorded: recording,
                     },
                     &[("", &lines.pdop, LINE_COLOR)],
                     now,
                 );
-                scatter(&mut columns[1], history, reference, view_time, now);
+                scatter(
+                    &mut columns[1],
+                    history,
+                    reference,
+                    view_time,
+                    now,
+                    recording,
+                );
             });
         });
 }
@@ -442,6 +649,83 @@ mod tests {
     }
 
     #[test]
+    fn a_line_is_cut_at_each_mark() {
+        let points = [[-10.0, 1.0], [-8.0, 2.0], [-6.0, 3.0], [-4.0, 4.0]];
+        assert_eq!(
+            cut_at(&points, &[-8.0, -5.0]),
+            [
+                vec![[-10.0, 1.0], [-8.0, 2.0]],
+                vec![[-6.0, 3.0]],
+                vec![[-4.0, 4.0]]
+            ]
+        );
+    }
+
+    #[test]
+    fn a_line_without_a_mark_is_one_piece() {
+        let points = [[-10.0, 1.0], [-8.0, 2.0]];
+        assert_eq!(cut_at(&points, &[]), [points.to_vec()]);
+        assert_eq!(cut_at(&[], &[]), [Vec::<[f64; 2]>::new()]);
+        assert_eq!(cut_at(&points, &[-1.0]), [points.to_vec()]);
+    }
+
+    // Strip 0 to 500, boxes of 60. By hand: 495 moves to 440; 160 is row 0 (box 160 to
+    // 220); 140 meets it, row 1; 120 meets both, row 2; 100 (box 100 to 160) is closer
+    // than 6 to 160 and meets the other two: no row.
+    #[test]
+    fn close_labels_take_rows_and_the_newest_comes_first() {
+        let labels = [100.0, 120.0, 140.0, 160.0, 495.0].map(|x| (x, 60.0));
+        let place = |row, left| Some(LabelPlace { row, left });
+        assert_eq!(
+            label_places(0.0, 500.0, &labels),
+            [
+                None,
+                place(2, 120.0),
+                place(1, 140.0),
+                place(0, 160.0),
+                place(0, 440.0)
+            ]
+        );
+    }
+
+    // 300 sets of 1 to 8 lines from a fixed list of steps.
+    #[test]
+    fn placed_labels_never_touch_and_stay_in_the_strip() {
+        const STEPS: [u16; 11] = [3, 71, 12, 0, 58, 29, 133, 7, 44, 1, 90];
+        let (left, right, mut next) = (20.0_f32, 420.0_f32, 0);
+        let mut step = || {
+            next += 1;
+            f32::from(STEPS[next % STEPS.len()])
+        };
+        for set in 0..300 {
+            let mut x = left + step();
+            let labels: Vec<(f32, f32)> = (0..=set % 8)
+                .map(|_| {
+                    x = (x + step()).min(right);
+                    (x, 40.0 + step() / 4.0)
+                })
+                .collect();
+            let places = label_places(left, right, &labels);
+            assert_eq!(places.last().and_then(|p| p.map(|p| p.row)), Some(0));
+            let boxes: Vec<(usize, f32, f32)> = places
+                .iter()
+                .zip(&labels)
+                .filter_map(|(p, (_, w))| p.map(|p| (p.row, p.left, p.left + w)))
+                .collect();
+            for (i, &(row, a, b)) in boxes.iter().enumerate() {
+                assert!(
+                    row < 3 && a >= left && b <= right + 0.001,
+                    "{set}: {labels:?}"
+                );
+                for &(other, c, d) in &boxes[i + 1..] {
+                    let apart = b + LABEL_GAP <= c || d + LABEL_GAP <= a;
+                    assert!(row != other || apart, "{set}: {labels:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn the_newest_value_text_has_its_decimals_and_unit() {
         let base = Instant::now();
         let data = line_data([(base, Some(42.0))].into_iter(), base);
@@ -451,5 +735,156 @@ mod tests {
         );
         assert_eq!(newest_text(&data, 0, "").as_deref(), Some("42"));
         assert_eq!(newest_text(&LineData::default(), 1, "m"), None);
+    }
+
+    // A line between 0.90 and 1.10 keeps at least three values beside it, 0 among them.
+    #[test]
+    fn a_plot_over_time_has_values_that_can_be_read() {
+        let points = (0..60)
+            .map(|k| [-60.0 + f64::from(k), 1.0 + 0.1 * f64::from(k % 3 - 1)])
+            .collect();
+        let data = LineData {
+            points,
+            newest: None,
+            last_at: None,
+        };
+        let spec = PlotSpec {
+            id: "readable",
+            title: "Value",
+            decimals: 2,
+            unit: "m",
+            empty_text: "none",
+            marks: &[],
+            recorded: false,
+        };
+        let ctx = egui::Context::default();
+        let mut found = Vec::new();
+        for _ in 0..3 {
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                let lines = [("", &data, egui::Color32::RED)];
+                time_plot(ui, &spec, &lines, Instant::now());
+            });
+            output.textures_delta.clear();
+            found = output
+                .shapes
+                .iter()
+                .filter_map(|clipped| match &clipped.shape {
+                    egui::Shape::Text(text) => Some(text.galley.text().to_owned()),
+                    _ => None,
+                })
+                .collect();
+        }
+        for label in ["0.0", "0.5", "1.0"] {
+            assert!(found.iter().any(|text| text == label), "{label}: {found:?}");
+        }
+    }
+
+    /// NAV-PVT with a fix and NAV-HPPOSLLH of one epoch (UBX-22008968 R01, 3.15.13 and
+    /// 3.15.7); latitude and longitude in units of 1e-7 degrees.
+    fn position_events(itow: u32, lat: i32, lon: i32, at: Instant) -> [Event; 2] {
+        let mut pvt = [0u8; 92];
+        pvt[..4].copy_from_slice(&itow.to_le_bytes());
+        pvt[20] = 3;
+        pvt[21] = 1;
+        let mut hp = [0u8; 36];
+        hp[4..8].copy_from_slice(&itow.to_le_bytes());
+        hp[8..12].copy_from_slice(&lon.to_le_bytes());
+        hp[12..16].copy_from_slice(&lat.to_le_bytes());
+        [(0x07, &pvt[..]), (0x14, &hp[..])].map(|(id, payload)| {
+            let frame = Frame::new(0x01, id, payload.to_vec()).unwrap();
+            Event::Message(Decoded::from_frame(&frame), at)
+        })
+    }
+
+    /// The labels beside and below the scatter in a window of `size`, for positions up to
+    /// `step` units of 1e-7 degrees apart: the values along east and along north.
+    fn scatter_labels(size: egui::Vec2, step: i32) -> [Vec<(f64, egui::Rect)>; 2] {
+        let now = Instant::now();
+        let mut model = Model::new();
+        for k in 0..5 {
+            let lat = 470_000_000 + step * (k % 3);
+            let lon = 80_000_000 + step * k / 4;
+            for event in position_events(k as u32 * 1000, lat, lon, now) {
+                model.apply(event);
+            }
+        }
+        let ctx = egui::Context::default();
+        let mut reference = Reference::WindowMean;
+        let mut texts = Vec::new();
+        for _ in 0..3 {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                show(ui, &model.history, &mut reference, now, now, false);
+            });
+            output.textures_delta.clear();
+            texts = output
+                .shapes
+                .iter()
+                .filter_map(|clipped| match &clipped.shape {
+                    egui::Shape::Text(text) => Some((
+                        text.galley.text().to_owned(),
+                        text.galley.rect.translate(text.pos.to_vec2()),
+                        text.galley.job.sections[0].format.color,
+                    )),
+                    _ => None,
+                })
+                .collect();
+        }
+        let rect_of = |wanted: &str| {
+            let found = texts.iter().find(|(text, ..)| text == wanted);
+            let (_, rect, colour) = found.expect("an axis name");
+            (*rect, *colour)
+        };
+        let ((east, _), (north, _)) = (rect_of("east (m)"), rect_of("north (m)"));
+        // A label in full strength has the text colour of the theme.
+        let full = ctx.global_style().visuals.text_color();
+        let numbers = texts.iter().filter_map(|(text, rect, colour)| {
+            let value = text.parse::<f64>().ok().filter(|_| *colour == full)?;
+            Some((value, *rect))
+        });
+        // The row of values just above the name of the east axis is the lowest one of
+        // the plot; the column beside the plot lies above it.
+        let above = numbers
+            .clone()
+            .filter(|(_, rect)| rect.center().y < east.top());
+        let row = above
+            .clone()
+            .fold(0.0_f32, |low, (_, rect)| low.max(rect.center().y));
+        let along_east = above
+            .clone()
+            .filter(|(_, rect)| (rect.center().y - row).abs() < 2.0 && rect.left() > north.left());
+        let along_north = above.filter(|(_, rect)| {
+            let x = rect.center().x;
+            x > north.left() && x < north.left() + 90.0 && rect.center().y < row - 2.0
+        });
+        [along_east.collect(), along_north.collect()]
+    }
+
+    #[test]
+    fn the_scatter_has_values_along_both_axes_in_one_step() {
+        // From about 1 cm to about 1 km between positions.
+        for step in [1, 50, 150, 700, 100_000] {
+            for size in [egui::vec2(1280.0, 800.0), egui::vec2(800.0, 500.0)] {
+                let (mut steps, mut all) = (Vec::new(), Vec::new());
+                for found in scatter_labels(size, step) {
+                    let mut values: Vec<f64> = found.iter().map(|(v, _)| *v).collect();
+                    values.sort_by(f64::total_cmp);
+                    values.dedup();
+                    assert!(values.len() >= 3, "{size} {step}: {values:?}");
+                    steps.push(values[1] - values[0]);
+                    all.extend(found);
+                }
+                for (i, (_, a)) in all.iter().enumerate() {
+                    for (_, b) in &all[i + 1..] {
+                        assert!(!a.intersects(*b), "{size} {step}: {all:?}");
+                    }
+                }
+                let apart = (steps[0] - steps[1]).abs();
+                assert!(apart < 1e-6 * steps[0], "{size} {step}: {steps:?}");
+            }
+        }
     }
 }

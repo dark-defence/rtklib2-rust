@@ -8,15 +8,17 @@
 //!
 //! The file holds:
 //!
-//! - [`SppRun`], [`spp_options`] and [`spp_outputs_request`];
+//! - [`SppRun`], [`spp_options`], [`WEIGHT_SNR_ERROR`] and [`spp_outputs_request`];
 //! - [`SppFeed`], [`SppUpdate`] and [`StoreSummary`]: the part of the I/O thread;
-//! - [`SppSwitch`] and [`SwitchStep`]: the check box of the view and what it causes;
-//! - [`SppModel`]: what the window knows about the live solution.
+//! - [`SppSwitch`] and [`SwitchStep`]: the check boxes of the view and what they cause;
+//! - [`SppModel`]: what the window knows about the live solution, and in [`SppState`]
+//!   where it stands.
 //!
 //! Receiver rule. The only frame that the SPP switch can cause is the UBX-CFG-VALSET
 //! that turns on RXM-RAWX and RXM-SFRBX on USB, in the RAM layer only. It is the request
 //! [`spp_outputs_request`]; [`crate::session::request_frame`] makes its frame.
-//! `UbxSppSession` has no output. Switching SPP off writes nothing.
+//! `UbxSppSession` has no output. Switching SPP off writes nothing, and a change of the
+//! signal strength weight causes no frame.
 //!
 //! Privacy rule. The positions that this module handles are live data: nothing here
 //! prints or logs a value, and no value goes into the status text.
@@ -34,9 +36,14 @@ use rtklib2_formats::ubx::Frame;
 use rtklib2_formats::ubx::nav::FixType;
 use rtklib2_stream::session::{SessionEvent, SessionStats, UbxSppSession};
 
-use crate::history::{Difference, GeoPoint, SHORTEST_MEASUREMENT_PERIOD, difference};
+use crate::compare::{Difference, difference};
+use crate::history::{GeoPoint, SHORTEST_MEASUREMENT_PERIOD};
 use crate::message::{LiveData, STALE_LIMIT, is_stale};
 use crate::session::{MessageSet, Request};
+
+/// The longest time without a copy of the broadcast records in an update. The window
+/// drops updates while it does not run, so a record that it missed comes again.
+const RECORDS_PERIOD: Duration = Duration::from_secs(60);
 
 /// The most NAV-PVT fixes that wait for a solution (start value, `untested`).
 pub(crate) const FIX_BUFFER: usize = 16;
@@ -51,18 +58,40 @@ pub(crate) const OPEN_BUFFER: usize = 16;
 pub(crate) const PAIR_GAP: Duration =
     Duration::from_micros((SHORTEST_MEASUREMENT_PERIOD.as_micros() / 2) as u64);
 
-/// The number of a start of the SPP session. A new start has a new number, so that the
-/// window can drop an event of an earlier run.
+/// A run of the SPP session: a number and the options. Each start and each change of
+/// the options has a new number, so that the window can drop an event of an earlier run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct SppRun(u32);
+pub(crate) struct SppRun {
+    number: u32,
+    weighted: bool,
+}
 
 impl SppRun {
-    /// A run with this number, for tests.
+    /// True when the run weights by signal strength.
+    pub(crate) fn is_weighted(self) -> bool {
+        self.weighted
+    }
+
+    /// A run with this number and no signal strength weight, for tests.
     #[cfg(test)]
     pub(crate) fn test(number: u32) -> SppRun {
-        SppRun(number)
+        SppRun::test_with(number, false)
+    }
+
+    /// A run with this number and this weight, for tests.
+    #[cfg(test)]
+    pub(crate) fn test_with(number: u32, weighted: bool) -> SppRun {
+        SppRun { number, weighted }
     }
 }
+
+/// The signal strength term of the weight when it is on: `SppOptions::snr_error` in m,
+/// the option `stats-errsnr` of RTKLIB-EX. The default of the library is 0 (off).
+pub(crate) const WEIGHT_SNR_ERROR: f64 = 0.01;
+
+/// The state of the signal strength weight when the program starts: on. RTKLIB-EX and the
+/// library have the term off by default.
+pub(crate) const WEIGHT_AT_START: bool = true;
 
 /// The systems of the live SPP, in the order of `System`: the five systems of the option
 /// `-sys G,R,E,J,C` of `rnx2rtkp -p 0`.
@@ -75,8 +104,8 @@ const LIVE_SYSTEMS: [System; 5] = [
 ];
 
 /// The options of the live SPP: the defaults of the library with the five systems of
-/// `LIVE_SYSTEMS`. The list is fixed and has no user choice, because the live path is
-/// checked against RTKLIB-EX only with fixed lists (`-sys G,R,E` and `-sys G,R,E,J,C`). The
+/// `LIVE_SYSTEMS` and, when `weighted`, `snr_error` of [`WEIGHT_SNR_ERROR`]. The user
+/// chooses one of these two fixed lists, each checked by a stored run of RTKLIB-EX. The
 /// elevation mask of 15 degrees and RAIM off stay as the library gives them.
 ///
 /// A system without records does not block the others. In RTKLIB-EX the position of a
@@ -85,9 +114,12 @@ const LIVE_SYSTEMS: [System; 5] = [
 /// (its distance gives -1), and a clock group without a used satellite only gets a
 /// constraint row. The library does the same; the test
 /// `a_system_without_ephemerides_does_not_block_the_others` checks it.
-pub(crate) fn spp_options() -> SppOptions {
+pub(crate) fn spp_options(weighted: bool) -> SppOptions {
     let mut options = SppOptions::default();
     options.systems = LIVE_SYSTEMS.to_vec();
+    if weighted {
+        options.snr_error = WEIGHT_SNR_ERROR;
+    }
     options
 }
 
@@ -137,6 +169,20 @@ impl StoreSummary {
     }
 }
 
+/// A copy of the broadcast records of the session. `Debug` prints only how many records
+/// it holds: the satellites and times of records say roughly where a receiver is.
+#[derive(Clone, PartialEq)]
+pub(crate) struct RecordsCopy(pub(crate) Box<Navigation>);
+
+impl std::fmt::Debug for RecordsCopy {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let records = self.0.ephemerides().len()
+            + self.0.glonass_ephemerides().len()
+            + self.0.sbas_ephemerides().len();
+        write!(f, "RecordsCopy({records} records)")
+    }
+}
+
 /// What the I/O thread tells the window about the SPP session after one read.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct SppUpdate {
@@ -151,6 +197,9 @@ pub(crate) struct SppUpdate {
     pub(crate) stats: SessionStats,
     /// When the bytes of this update arrived.
     pub(crate) arrived: Instant,
+    /// A copy of the broadcast records of the session: in the first update, after a new
+    /// record and once in [`RECORDS_PERIOD`].
+    pub(crate) records: Option<RecordsCopy>,
 }
 
 impl SppUpdate {
@@ -163,12 +212,19 @@ impl SppUpdate {
 }
 
 /// The SPP session of the I/O thread and the events that it has not sent yet.
+#[derive(Clone)]
 pub(crate) struct SppFeed {
     run: SppRun,
     session: UbxSppSession,
     events: Vec<SessionEvent>,
     /// The counters of the last update that was taken.
     last_stats: SessionStats,
+    /// When the last copy of the records went into an update.
+    copied: Option<Instant>,
+    /// A record came, and its event went before a copy was made.
+    record_dropped: bool,
+    #[cfg(test)]
+    stopped_by_test: bool,
 }
 
 impl SppFeed {
@@ -176,10 +232,52 @@ impl SppFeed {
     pub(crate) fn new(run: SppRun) -> SppFeed {
         SppFeed {
             run,
-            session: UbxSppSession::new(spp_options()),
+            session: UbxSppSession::new(spp_options(run.is_weighted())),
             events: Vec::new(),
             last_stats: SessionStats::default(),
+            copied: None,
+            record_dropped: false,
+            #[cfg(test)]
+            stopped_by_test: false,
         }
+    }
+
+    /// Goes on as `run`: the next epochs use its options. The navigation data stays;
+    /// events that were not taken go.
+    pub(crate) fn change(&mut self, run: SppRun) {
+        self.run = run;
+        self.record_dropped |= self.has_record_event();
+        self.events.clear();
+        self.session.set_options(spp_options(run.is_weighted()));
+    }
+
+    /// True when an event that was not taken tells of a new record.
+    fn has_record_event(&self) -> bool {
+        self.events
+            .iter()
+            .any(|event| matches!(event, SessionEvent::Ephemeris { .. }))
+    }
+
+    /// True when the calculation of the session has stopped.
+    pub(crate) fn is_stopped(&self) -> bool {
+        #[cfg(test)]
+        if self.stopped_by_test {
+            return true;
+        }
+        self.session.stopped().is_some()
+    }
+
+    /// The session, for tests.
+    #[cfg(test)]
+    pub(crate) fn session(&self) -> &UbxSppSession {
+        &self.session
+    }
+
+    /// Makes [`SppFeed::is_stopped`] true, for tests. The stop of the session itself is
+    /// checked by the tests of `rtklib2-stream`.
+    #[cfg(test)]
+    pub(crate) fn stop_for_test(&mut self) {
+        self.stopped_by_test = true;
     }
 
     /// Gives one frame to the session. The session does no input or output.
@@ -195,12 +293,23 @@ impl SppFeed {
             return None;
         }
         self.last_stats = stats;
+        let records = (self.record_dropped
+            || self.has_record_event()
+            || self
+                .copied
+                .is_none_or(|at| arrived.saturating_duration_since(at) >= RECORDS_PERIOD))
+        .then(|| {
+            self.copied = Some(arrived);
+            self.record_dropped = false;
+            RecordsCopy(Box::new(self.session.navigation().clone()))
+        });
         Some(SppUpdate {
             run: self.run,
             events: std::mem::take(&mut self.events),
             store: StoreSummary::of(self.session.navigation()),
             stats,
             arrived,
+            records,
         })
     }
 }
@@ -212,22 +321,34 @@ pub(crate) enum SwitchStep {
     Start(SppRun),
     /// Stop the SPP session and the model.
     Stop,
+    /// The options changed: the session goes on as this run, and the model starts with it.
+    Change(SppRun),
     /// Queue [`spp_outputs_request`].
     RawOutputsOn,
 }
 
-/// The check box "rtklib2 SPP": its state and the runs that it gave. The state stays
+/// The check boxes of the view: their states and the runs that they gave. The states stay
 /// across connections.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub(crate) struct SppSwitch {
     on: bool,
+    weighted: bool,
     last_run: u32,
 }
 
 impl SppSwitch {
-    /// The switch is off.
+    /// The switch is off; the weight is as [`WEIGHT_AT_START`] says.
     pub(crate) fn new() -> SppSwitch {
-        SppSwitch::default()
+        SppSwitch {
+            on: false,
+            weighted: WEIGHT_AT_START,
+            last_run: 0,
+        }
+    }
+
+    /// True when the weight by signal strength is on.
+    pub(crate) fn is_weighted(&self) -> bool {
+        self.weighted
     }
 
     /// True when the switch is on.
@@ -239,7 +360,25 @@ impl SppSwitch {
     /// starts.
     fn next_run(&mut self) -> SppRun {
         self.last_run = self.last_run.wrapping_add(1);
-        SppRun(self.last_run)
+        SppRun {
+            number: self.last_run,
+            weighted: self.weighted,
+        }
+    }
+
+    /// The user sets the weight by signal strength to `on`. With the switch on and a
+    /// port open the running session gets the new options. No request goes to the
+    /// receiver.
+    pub(crate) fn set_weight(&mut self, on: bool, has_session: bool) -> Vec<SwitchStep> {
+        if on == self.weighted {
+            return Vec::new();
+        }
+        self.weighted = on;
+        if self.on && has_session {
+            vec![SwitchStep::Change(self.next_run())]
+        } else {
+            Vec::new()
+        }
     }
 
     /// The steps of the start: the run and the raw message outputs.
@@ -352,7 +491,27 @@ pub(crate) struct NewPair {
     pub(crate) difference: Difference,
 }
 
+/// Where the live solution stands: what it waits for, or what it has.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SppState {
+    /// The switch is off.
+    Off,
+    /// A fatal error stopped the calculation of the run.
+    Stopped,
+    /// No port is open, or no run exists.
+    NotStarted,
+    /// The run has no epoch yet.
+    WaitsForMeasurements,
+    /// The newest epoch has a solution.
+    Solution,
+    /// The newest epoch has no solution and no orbit of a used system is known.
+    WaitsForOrbits,
+    /// The newest epoch has no solution though orbits are known.
+    NoSolution,
+}
+
 /// What the window knows about the live solution.
+#[derive(Clone)]
 pub(crate) struct SppModel {
     /// The current run; `None` while the switch is off.
     run: Option<SppRun>,
@@ -416,6 +575,34 @@ impl SppModel {
     /// The counters of the session.
     pub(crate) fn stats(&self) -> Option<SessionStats> {
         self.stats
+    }
+
+    /// The number of satellites of the used systems that have an orbit.
+    pub(crate) fn orbits(&self) -> usize {
+        LIVE_SYSTEMS
+            .iter()
+            .map(|&system| self.store.count(system))
+            .sum()
+    }
+
+    /// Where the solution stands with the switch `switch_on` and a port open
+    /// (`connected`). The first line that fits wins, in the order of [`SppState`].
+    pub(crate) fn state(&self, switch_on: bool, connected: bool) -> SppState {
+        if !switch_on {
+            return SppState::Off;
+        }
+        if self.stopped.is_some() {
+            return SppState::Stopped;
+        }
+        if !connected || self.run.is_none() {
+            return SppState::NotStarted;
+        }
+        match &self.newest {
+            None => SppState::WaitsForMeasurements,
+            Some(Newest { result: Ok(_), .. }) => SppState::Solution,
+            Some(_) if self.orbits() == 0 => SppState::WaitsForOrbits,
+            Some(_) => SppState::NoSolution,
+        }
     }
 
     /// The newest epoch.
@@ -622,6 +809,8 @@ fn pair_of(position: &EcefPosition, fix: &StoredFix, dt_s: f64) -> PairView {
 
 /// Made-up data for the tests of this module and of the panel, the model and the draw
 /// tests. No value of a real receiver.
+/// An assert message that starts with an id names its check; search the id in this file
+/// to find the check.
 #[cfg(test)]
 pub(crate) mod tests {
     use std::path::{Path, PathBuf};
@@ -681,6 +870,7 @@ pub(crate) mod tests {
             store: StoreSummary::default(),
             stats: SessionStats::default(),
             arrived,
+            records: None,
         }
     }
 
@@ -750,6 +940,84 @@ pub(crate) mod tests {
         model
     }
 
+    // The feed gets made-up events; the content of the copy is that of the session. Each
+    // assert message of this test starts with C1.
+    #[test]
+    fn c1_the_records_come_at_first_after_a_new_one_and_once_in_a_minute() {
+        let mut feed = SppFeed::new(SppRun::test(1));
+        let start = Instant::now();
+        let at = |seconds| start + Duration::from_secs(seconds);
+        let other = || SessionEvent::Klobuchar;
+        let record = || SessionEvent::Ephemeris {
+            satellite: Satellite::new(System::Gps, 1).unwrap(),
+        };
+        let mut copy_at = |event, seconds| {
+            feed.events.push(event);
+            let update = feed.take_update(at(seconds)).expect("C1 update");
+            update.records.is_some()
+        };
+        assert!(copy_at(other(), 0), "C1 first");
+        assert!(!copy_at(other(), 1), "C1 nothing new");
+        assert!(copy_at(record(), 2), "C1 new record");
+        assert!(!copy_at(other(), 61), "C1 after 59 s");
+        assert!(copy_at(other(), 62), "C1 after 60 s");
+        feed.events.push(record());
+        feed.change(SppRun::test(2));
+        assert!(feed.take_update(at(63)).is_none(), "C1 nothing to tell");
+        feed.events.push(other());
+        let update = feed.take_update(at(64)).expect("C1 update");
+        assert!(update.records.is_some(), "C1 record before the change");
+        feed.events.push(other());
+        let update = feed.take_update(at(65)).expect("C1 update");
+        assert!(update.records.is_none(), "C1 only once");
+    }
+
+    // One record of each of two stored public lists. Each assert message of this test
+    // starts with C1.
+    #[test]
+    fn c1_the_debug_text_of_an_update_holds_only_the_number_of_records() {
+        let nav = read_nav_file(testdata("rinex").join("STR100AUS_R_20263000000_01D_MN.rnx"))
+            .expect("stored navigation file");
+        let mut two = Navigation::new(vec![nav.ephemerides()[0].clone()], None);
+        two.insert_glonass(nav.glonass_ephemerides()[0].clone());
+        let mut update = update(1, Vec::new(), Instant::now());
+        update.records = Some(RecordsCopy(Box::new(two)));
+        let text = format!("{update:?}");
+        assert!(
+            text.ends_with("records: Some(RecordsCopy(2 records)) }"),
+            "C1 {text}"
+        );
+    }
+
+    // One case for each state, and a stopped run without a port stays stopped.
+    #[test]
+    fn the_state_names_what_the_solution_waits_for() {
+        let at = Instant::now();
+        let mut model = SppModel::new();
+        assert_eq!(model.state(false, true), SppState::Off);
+        assert_eq!(model.state(true, true), SppState::NotStarted);
+        model.start(SppRun::test(1));
+        assert_eq!(model.state(true, false), SppState::NotStarted);
+        assert_eq!(model.state(true, true), SppState::WaitsForMeasurements);
+        let error = |used| failed(1.0, Error::TooFewSatellites { used });
+        model.on_update(update(1, vec![error(0)], at));
+        assert_eq!(model.state(true, true), SppState::WaitsForOrbits);
+        let mut with_orbits = update(1, vec![error(3)], at);
+        with_orbits.store.systems = vec![(System::Galileo, 4)];
+        model.on_update(with_orbits);
+        assert_eq!(
+            (model.state(true, true), model.orbits()),
+            (SppState::NoSolution, 4)
+        );
+        model.on_update(update(1, vec![solved(2.0, north_point())], at));
+        assert_eq!(model.state(true, true), SppState::Solution);
+        assert_eq!(model.state(true, false), SppState::NotStarted);
+        let error = LiveNavigationError::InvalidTime;
+        model.on_update(update(1, vec![SessionEvent::Stopped { error }], at));
+        assert_eq!(model.state(true, false), SppState::Stopped);
+        assert_eq!(model.state(false, false), SppState::Off);
+    }
+
     /// A made-up solution at latitude 1e-5 deg, as `solved` takes.
     fn north_point() -> [f64; 3] {
         ecef(1e-5, 0.0, 10.0)
@@ -764,19 +1032,24 @@ pub(crate) mod tests {
 
     // ---- the switch and the receiver rule -------------------------------------------
 
-    /// The actions: the user sets the switch (to on or off, with or without a
-    /// session), or a session opens.
+    /// The actions: the user sets the switch or the weight (to on or off, with or without
+    /// a session), or a session opens.
     #[derive(Clone, Copy, Debug)]
     enum Action {
         Set(bool, bool),
+        Weight(bool, bool),
         Connect,
     }
 
-    const ACTIONS: [Action; 5] = [
+    const ACTIONS: [Action; 9] = [
         Action::Set(true, true),
         Action::Set(true, false),
         Action::Set(false, true),
         Action::Set(false, false),
+        Action::Weight(true, true),
+        Action::Weight(true, false),
+        Action::Weight(false, true),
+        Action::Weight(false, false),
         Action::Connect,
     ];
 
@@ -828,6 +1101,18 @@ pub(crate) mod tests {
                             assert_eq!(switch.is_on(), on);
                             steps
                         }
+                        Action::Weight(on, has_session) => {
+                            let changes = on != switch.is_weighted() && was_on && has_session;
+                            let steps = switch.set_weight(on, has_session);
+                            if changes {
+                                assert!(matches!(steps[..], [SwitchStep::Change(_)]), "{steps:?}");
+                            } else {
+                                assert!(steps.is_empty(), "{action:?}");
+                            }
+                            assert_eq!(switch.is_weighted(), on);
+                            assert_eq!(switch.is_on(), was_on);
+                            steps
+                        }
                         Action::Connect => {
                             let steps = switch.on_connect();
                             assert_eq!(steps.is_empty(), !was_on, "{action:?}");
@@ -847,9 +1132,15 @@ pub(crate) mod tests {
                     };
                     for (index, step) in steps.iter().enumerate() {
                         match step {
+                            SwitchStep::Change(run) => {
+                                assert!(run.number > last_run, "the runs grow");
+                                assert_eq!(run.is_weighted(), switch.is_weighted());
+                                last_run = run.number;
+                            }
                             SwitchStep::Start(run) => {
-                                assert!(run.0 > last_run, "the runs grow");
-                                last_run = run.0;
+                                assert!(run.number > last_run, "the runs grow");
+                                assert_eq!(run.is_weighted(), switch.is_weighted());
+                                last_run = run.number;
                                 assert_eq!(steps.get(index + 1), Some(&SwitchStep::RawOutputsOn));
                             }
                             SwitchStep::RawOutputsOn => {
@@ -863,8 +1154,29 @@ pub(crate) mod tests {
                 }
             }
         }
-        // 5 + 25 + 125 + 625 sequences, with 1, 2, 3 and 4 actions each.
-        assert_eq!(checked, 5 + 2 * 25 + 3 * 125 + 4 * 625);
+        // 9 + 81 + 729 + 6561 sequences, with 1, 2, 3 and 4 actions each.
+        assert_eq!(checked, 9 + 2 * 81 + 3 * 729 + 4 * 6561);
+    }
+
+    // The weight stays when a port opens and when the switch goes off and on.
+    #[test]
+    fn the_weight_stays_over_connections_and_the_switch() {
+        for weighted in [true, false] {
+            let mut switch = SppSwitch::new();
+            switch.set_weight(weighted, false);
+            let mut starts = switch.set(true, true);
+            starts.extend(switch.on_connect());
+            switch.set(false, true);
+            starts.extend(switch.set(true, true));
+            let runs: Vec<bool> = starts
+                .iter()
+                .filter_map(|step| match step {
+                    SwitchStep::Start(run) => Some(run.is_weighted()),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(runs, [weighted; 3]);
+        }
     }
 
     // ---- the pairing ----------------------------------------------------------------
@@ -883,7 +1195,7 @@ pub(crate) mod tests {
         assert_eq!(pairs.len(), 1);
         assert!(newest_dt(&model).unwrap().abs() < 1e-9);
         // The point is 1e-5 deg north of the fix: 1.1057428 m (test
-        // `difference_of_a_point_north_at_the_equator` of `history.rs`).
+        // `difference_of_a_point_north_at_the_equator` of `compare.rs`).
         assert!(
             (pairs[0].difference.north - 1.1057428).abs() < 1e-5,
             "{pairs:?}"
@@ -1195,11 +1507,42 @@ pub(crate) mod tests {
         assert_eq!(PAIR_GAP, Duration::from_micros(12_500));
     }
 
-    // The options of the live SPP: the five systems of `-sys G,R,E,J,C`, 15 deg, RAIM
-    // off.
+    // The weight is on when the program starts.
+    #[test]
+    fn the_weight_is_on_at_the_start() {
+        assert!(SppSwitch::new().is_weighted());
+    }
+
+    // With the weight the options are those of the stored run `spp_live_weight_str1`,
+    // and only `snr_error` differs from the options without it.
+    #[test]
+    fn the_weighted_options_are_those_of_the_stored_run() {
+        let text = std::fs::read_to_string(testdata("reference").join("spp_live_weight.conf"))
+            .expect("the option file of the run");
+        let mut of_file = spp_options(false);
+        for line in text.lines() {
+            let (key, value) = line.split_once('=').expect("key=value");
+            match key.trim() {
+                // The time format of the output only.
+                "out-timeform" => {}
+                "stats-snrmax" => of_file.snr_max = value.parse().expect("a number"),
+                "stats-errsnr" => of_file.snr_error = value.parse().expect("a number"),
+                other => panic!("unknown key {other:?}"),
+            }
+        }
+        let weighted = spp_options(true);
+        assert_eq!(weighted, of_file);
+        assert_ne!(weighted, spp_options(false));
+        let mut without = weighted;
+        without.snr_error = spp_options(false).snr_error;
+        assert_eq!(without, spp_options(false));
+    }
+
+    // The options of the live SPP without the weight: the defaults of the library with
+    // the five systems of `-sys G,R,E,J,C`, 15 deg, RAIM off.
     #[test]
     fn the_options_are_the_five_systems_with_the_library_defaults() {
-        let options = spp_options();
+        let options = spp_options(false);
         let defaults = SppOptions::default();
         assert_eq!(
             options.systems,
@@ -1211,7 +1554,9 @@ pub(crate) mod tests {
                 System::BeiDou
             ]
         );
-        assert_eq!(options.elevation_mask, defaults.elevation_mask);
+        let mut five = defaults.clone();
+        five.systems = options.systems.clone();
+        assert_eq!(options, five);
         assert!((options.elevation_mask.to_degrees() - 15.0).abs() < 1e-9);
         assert!(!options.raim);
     }
@@ -1243,7 +1588,7 @@ pub(crate) mod tests {
 
     /// The options of the live SPP with another list of systems.
     fn options_with(systems: &[System]) -> SppOptions {
-        let mut options = spp_options();
+        let mut options = spp_options(false);
         options.systems = systems.to_vec();
         options
     }
@@ -1293,7 +1638,7 @@ pub(crate) mod tests {
                 !store.ephemerides().is_empty() || !store.glonass_ephemerides().is_empty(),
                 "AS6A {name}: the store has no record"
             );
-            let listed = spp_options().systems;
+            let listed = spp_options(false).systems;
             assert!(
                 epochs
                     .iter()
@@ -1303,7 +1648,7 @@ pub(crate) mod tests {
                     })),
                 "AS6A {name}: no satellite without a record in the epochs"
             );
-            let a = run(spp_options(), &epochs, &store);
+            let a = run(spp_options(false), &epochs, &store);
             let b = run(options_with(subset), &epochs, &store);
             let c = run(options_with(subset), &epochs, &nav);
             assert_eq!(a.len(), epochs.len(), "AS6B {name}: length of a");

@@ -2458,6 +2458,7 @@ pub fn spp_epoch(epoch: &WrittenEpoch, types: &[String]) -> Option<ObsEpoch> {
                 doppler: kept(signal.doppler, taken(b"D", index)),
                 snr: kept(signal.snr, taken(b"S", index)),
                 lli: signal.lli,
+                ..SignalObs::new(signal.code)
             };
             if kept_signal.pseudorange.is_some()
                 || kept_signal.phase.is_some()

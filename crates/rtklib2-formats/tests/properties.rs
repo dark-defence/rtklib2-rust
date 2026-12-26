@@ -9,6 +9,9 @@ mod rtk_harness;
 #[path = "properties/runner.rs"]
 mod runner;
 
+#[path = "properties/antex.rs"]
+mod antex;
+
 #[path = "properties/time.rs"]
 mod time;
 
@@ -17,6 +20,9 @@ mod frames;
 
 #[path = "properties/station.rs"]
 mod station;
+
+#[path = "properties/station_file.rs"]
+mod station_file;
 
 #[path = "properties/ephemeris.rs"]
 mod ephemeris;
@@ -27,8 +33,14 @@ mod legacy;
 #[path = "properties/msm.rs"]
 mod msm;
 
+#[path = "properties/pos.rs"]
+mod pos;
+
 #[path = "properties/position.rs"]
 mod position;
+
+#[path = "properties/options.rs"]
+mod options;
 
 #[path = "properties/rinex_obs.rs"]
 mod rinex_obs;

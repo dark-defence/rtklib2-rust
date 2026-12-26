@@ -1,5 +1,5 @@
 //! Core of the Rust rewrite of RTKLIB: time, constants, models, ephemerides, the single
-//! point positioning engine and the RTK engine (float solution, forward run).
+//! point positioning engine and the RTK engine (float and fixed solutions).
 //!
 //! This crate does no file or network input or output.
 //!
@@ -14,19 +14,17 @@
 //!   sine can differ in the last bit from the one of `sin`. So a debug build and a
 //!   release build can give results that differ in the last bits. The C program
 //!   RTKLIB-EX, built with `-O2` on macOS ARM64, makes the same call. With default `std`
-//!   math on macOS ARM64, release tests require every solution line of 18 of 20 stored
-//!   RTK runs to equal the whole stored C `.pos` text. This check excludes the headers.
-//!   Two runs use separate checks. In `multi_dop`, the changed choice of reference
-//!   satellite can alter deviation digits. In `gps_iflc`, the changed ionosphere-free
-//!   variance and bias units move positions and deviations. The position check for this
-//!   run allows 0.15 m per axis from C. Its deviations are only printed as information.
-//!   See [`rtk`] for the known differences and
+//!   math on macOS ARM64, release tests require every solution line of all stored RTK
+//!   float runs but two to equal the whole stored C `.pos` text. This check excludes the
+//!   headers. Two runs use separate checks. In `multi_dop`, the changed choice of
+//!   reference satellite can alter deviation digits. In `gps_iflc`, the changed
+//!   ionosphere-free variance and bias units move positions and deviations. The position
+//!   check for this run allows 0.15 m per axis from C. Its deviations are only printed
+//!   as information. See [`rtk`] for the known differences and
 //!   `crates/rtklib2-formats/tests/rtk_reference.rs` for current checks and bounds.
 //!   These tests check how closely the port agrees with C. They do not measure position
 //!   accuracy. Matching-line counts in debug and on other targets are printed as
-//!   information. No whole-line assertion applies there. In a filter that is badly
-//!   conditioned (for example RTK with dynamics and 30 s between epochs) a change in
-//!   the last bit can change the result by a large amount.
+//!   information. No whole-line assertion applies there.
 //! * `libm`: the crate builds without `std`. It needs `alloc` and takes the float
 //!   functions from the crate `libm`. When `std` and `libm` are both on, the `std`
 //!   math is used. The results of the `libm` path can differ in the last bits from
@@ -56,11 +54,15 @@
 //! Use [`time`] and [`coord`] for time scales and coordinate values, [`sat`], [`signal`]
 //! and [`obs`] for measurements, then [`ephemeris::Navigation`] for broadcast records.
 //! [`spp::Spp::solve`] computes Single. [`rtk`] has a runnable Single and Float example.
-//! [`atmos`] supplies atmosphere models. [`geometry`] gives range, look angles and DOP.
-//! [`consts`] defines physical constants. [`Error`] describes failed inputs and solves.
-//! Values retain their source frame and epoch. Caller must supply compatible data.
+//! [`post::process`] runs one of these engines over all epochs: RTK forward, backward or
+//! combined, single point always forward. [`atmos`] supplies atmosphere models.
+//! [`geometry`] gives range, look angles and DOP. [`lambda`] solves the integer least
+//! squares step of carrier phase ambiguities. [`consts`] defines physical constants.
+//! [`Error`] describes failed inputs and solves. Values retain their source frame
+//! and epoch. Caller must supply compatible data. [`antenna`] corrects ranges for the
+//! antenna of a receiver.
 //!
-#![doc(html_root_url = "https://docs.rs/rtklib2-core/0.1.1")]
+#![doc(html_root_url = "https://docs.rs/rtklib2-core/0.2.0")]
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 // Library code outside tests does not call unwrap, expect, panic! or a print macro:
@@ -94,13 +96,16 @@ extern crate alloc;
 mod error;
 mod math;
 
+pub mod antenna;
 pub mod atmos;
 pub mod consts;
 pub mod coord;
 pub mod ephemeris;
 pub mod geometry;
+pub mod lambda;
 
 pub mod obs;
+pub mod post;
 pub mod sat;
 pub mod signal;
 pub mod spp;

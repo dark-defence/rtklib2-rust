@@ -66,17 +66,35 @@
 //!
 //! - Read RINEX 2 and RINEX 3 observation and navigation files
 //!   ([`rinex::read_obs_file`], [`rinex::read_nav_file`]).
+//! - Read an option file (`.conf`) of RTKLIB, change its values and write it again
+//!   ([`options::read_options_file`], [`options::OptionSet`]). The set gives the
+//!   options of the positioning engines and of the writer of solution files, and the
+//!   list of its values that the library cannot do
+//!   ([`options::OptionSet::post_options`], [`options::OptionSet::pos_options`]).
 //! - Compute a single point position of each epoch with the pseudoranges of GPS,
 //!   GLONASS, Galileo, BeiDou and QZSS, with an optional RAIM check, and the receiver
 //!   velocity from the Doppler measurements ([`spp::Spp`]).
-//! - Compute a relative (RTK) position of each rover epoch against a base receiver from
-//!   the carrier phases and the pseudoranges ([`rtk::Rtk`]): the float solution, forward
-//!   in time, static or kinematic, with GPS, GLONASS, Galileo, BeiDou and QZSS on 1 to 3
-//!   frequencies. Options: the ionosphere (off, estimated, or the ionosphere-free
-//!   combination), the troposphere (model, estimated, with gradients), the slip checks,
-//!   a known baseline length and the time interpolation of the base.
-//! - Write the positions as a `.pos` file in the format of RTKLIB, without the velocity
-//!   columns ([`pos::PosWriter`]).
+//! - Compute a relative (RTK) position of each rover epoch against a base receiver
+//!   from the carrier phases and the pseudoranges ([`rtk::Rtk`]): static, kinematic
+//!   or static start, with GPS, GLONASS, Galileo, BeiDou and QZSS on 1 to 3
+//!   frequencies. An integer ambiguity search (on by default, as in RTKLIB-EX;
+//!   continuous, instantaneous or fix-and-hold) gives fixed solutions, with BeiDou
+//!   satellites left float unless switched on. Options: the ionosphere (off,
+//!   estimated, or the ionosphere-free combination), the troposphere (model,
+//!   estimated, with gradients), the slip checks, a known baseline length and the
+//!   time interpolation of the base.
+//! - Run the single point or the relative engine over all epochs of a rover and a base
+//!   that are in memory ([`post::process`]): a relative run forward, backward or
+//!   combined, a single point run always forward.
+//! - Write the positions as a `.pos` file in the format of RTKLIB: latitude and longitude
+//!   in degrees or in degrees, minutes and seconds, XYZ, or a baseline, with GPST, UTC or
+//!   JST times, with the velocity columns and a limit of the standard deviation
+//!   ([`pos::PosWriter`], [`pos::PosOptions`]).
+//! - Read a `.pos` solution file record by record ([`pos::PosReader`]).
+//! - Write the solution status file (`.stat`) of an RTK or single point run
+//!   ([`status::StatusWriter`]).
+//! - Find the position of a station by its name in a station position file or a SINEX
+//!   file ([`station::find_station`]).
 //! - Write RINEX 2 and RINEX 3 observation and navigation text
 //!   ([`rinex::write_obs_header`], [`rinex::write_obs_epoch`],
 //!   [`rinex::write_nav_header`], [`rinex::write_ephemeris`],
@@ -108,24 +126,31 @@
 //! RTKLIB-EX. The single point tests use GPS data and one hour of station STR1 with
 //! five systems. The RTK tests use the same GPS data with a base receiver and STR1
 //! with the base station STR2. Each test names the values that it holds within a
-//! tolerance and the values that it only prints. The stored C output was made on macOS
-//! on ARM64. On another target one value of the RTK status views, the variance of a
-//! phase bias, is held only to the print step of the C trace (0.001 m^2). The README
-//! gives historical platform comparisons that support the reading that the last bits
-//! of the math library cause this. NavIC follows the rules of the C program, but no
-//! stored data set checks it. The module [`rtk`] names the known differences of the
-//! RTK engine from C. The RTK engine has no ambiguity resolution (no fixed solution),
-//! no backward or combined run, no moving base, no antenna models, no SNR mask and no
-//! excluded satellites. Results can differ in the last bits between targets and, on
-//! macOS and iOS, between a debug and a release build. In the RTK filter such
-//! differences can grow. With default `std` math on macOS ARM64, release tests require
-//! every solution line of 18 of 20 stored RTK runs to equal the whole stored C `.pos`
-//! text. This check excludes the headers. Two runs use separate checks. In
-//! `multi_dop`, the changed choice of reference satellite can alter deviation digits.
-//! In `gps_iflc`, the changed ionosphere-free variance and bias units move positions
-//! and deviations. The position check for this run allows 0.15 m per axis from C. Its
-//! deviations are only printed as information. See [`rtk`] for the known differences
-//! and `crates/rtklib2-formats/tests/rtk_reference.rs` for current checks and bounds.
+//! tolerance and the values that it only prints. The stored C output was made on
+//! macOS on ARM64. Where the covariance form of the RTK filter changes the output
+//! (known difference KD-RK18 of [`rtk`]), the expected text is that of RTKLIB-EX with
+//! this one function changed, and for the run with GLONASS auto calibration also with
+//! one line, the channel step (KD-RK20). NavIC follows the rules of the C program,
+//! but no stored data set checks it. The module [`rtk`] names the known differences
+//! of the RTK engine from C. The RTK engine has no moving base. It applies the
+//! antenna of a receiver when the options have one (module [`antex`]). For GLONASS
+//! receivers of different types it estimates one bias between the channels for each
+//! of the first two frequencies (auto calibration), or learns a channel bias of each
+//! GLONASS and SBAS satellite at a hold of fixed integers (GLONASS mode
+//! fix-and-hold). Seventeen stored runs with the integer search, one of them of a
+//! moving receiver, are compared too: on macOS ARM64 in release all their 2086
+//! solution lines must equal the C text, and on every target each search of thirteen
+//! runs has the satellite pairs, integers and verdict of the C trace. Results can
+//! differ in the last bits between targets and, on macOS and iOS, between a debug
+//! and a release build. With default `std` math on macOS ARM64, release tests
+//! require every solution line of all stored RTK float runs but two to equal the
+//! whole stored C `.pos` text. This check excludes the headers. Two runs use
+//! separate checks. In `multi_dop`, the changed choice of reference satellite can
+//! alter deviation digits. In `gps_iflc`, the changed ionosphere-free variance and
+//! bias units move positions and deviations. The position check for this run allows
+//! 0.15 m per axis from C. Its deviations are only printed as information. See
+//! [`rtk`] for the known differences and
+//! `crates/rtklib2-formats/tests/rtk_reference.rs` for current checks and bounds.
 //! These tests check how closely the port agrees with C. They do not measure position
 //! accuracy. Matching-line counts in debug and on other targets are printed as
 //! information. No whole-line assertion applies there. See the feature `std` of
@@ -184,12 +209,14 @@
 //!
 //! # RTK example
 //!
-//! Solve each rover epoch against the base epoch of the same time:
+//! Solve each rover epoch against the base epoch of the same time, with the default
+//! options: the integers are searched and held.
 //!
 //! ```no_run
 //! use rtklib2::coord::EcefPosition;
 //! use rtklib2::rinex::{read_nav_file, read_obs_file};
 //! use rtklib2::rtk::{Rtk, RtkOptions};
+//! use rtklib2::spp::SolutionStatus;
 //!
 //! fn main() -> Result<(), Box<dyn std::error::Error>> {
 //!     let rover = read_obs_file("rover.05o")?;
@@ -199,6 +226,8 @@
 //!     let base_position = EcefPosition::from_raw([-3_978_242.4348, 3_382_841.1715, 3_649_902.7667]);
 //!
 //!     // One engine for the whole run: it keeps its states from epoch to epoch.
+//!     // A fixed epoch is `Fix`, not `Float`: take both. To keep every solution float, set
+//!     // `options.ambiguity.mode` to `AmbiguityMode::Off`.
 //!     let mut rtk = Rtk::new(RtkOptions::default())?;
 //!     for epoch in &rover.epochs {
 //!         // The caller pairs the epochs: here the base epoch of the same time.
@@ -207,15 +236,22 @@
 //!         let Some(base_epoch) = paired else {
 //!             continue; // no base epoch at this time
 //!         };
-//!         if let Ok(solution) = rtk.solve(epoch, base_epoch, &base_position, &nav) {
-//!             println!("{:?} {:?}", solution.status, solution.position);
+//!         let Ok(solution) = rtk.solve(epoch, base_epoch, &base_position, &nav) else {
+//!             continue;
+//!         };
+//!         match solution.status {
+//!             // fixed integers; the ratio test is no proof that they are right
+//!             SolutionStatus::Fix => {
+//!                 println!("fix {:?} {:?}", solution.ratio, solution.position);
+//!             }
+//!             status => println!("{status:?} {:?}", solution.position),
 //!         }
 //!     }
 //!     Ok(())
 //! }
 //! ```
 
-#![doc(html_root_url = "https://docs.rs/rtklib2/0.1.1")]
+#![doc(html_root_url = "https://docs.rs/rtklib2/0.2.0")]
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 // Library code outside tests does not call unwrap, expect, panic! or a print macro:
@@ -233,11 +269,13 @@
 
 pub use rtklib2_core::Error as CoreError;
 pub use rtklib2_core::{
-    atmos, consts, coord, ephemeris, geometry, obs, rtk, sat, signal, spp, time,
+    antenna, atmos, consts, coord, ephemeris, geometry, lambda, obs, post, rtk, sat, signal, spp,
+    time,
 };
 pub use rtklib2_formats::Error as FormatsError;
 pub use rtklib2_formats::{
-    convert, keywords, navmsg, nmea, ntrip, pos, raw, rinex, rtcm3, timetag, ubx,
+    antex, convert, keywords, navmsg, nmea, ntrip, options, pos, raw, rinex, rtcm3, station,
+    status, timetag, ubx,
 };
 #[doc(inline)]
 pub use rtklib2_stream as stream;

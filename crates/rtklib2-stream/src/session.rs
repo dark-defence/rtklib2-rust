@@ -27,8 +27,8 @@
 //!   also an error. Before the solve, the satellites of the epoch are sorted by
 //!   [`Satellite`] (the order of the satellite numbers of RTKLIB-EX), as the real-time
 //!   server of RTKLIB-EX does. RTKLIB-EX also removes a satellite that comes twice; the
-//!   decoder never gives one. One [`Spp`] lives as long as the session, so it starts each
-//!   epoch at the last converged position.
+//!   decoder never gives one. One [`Spp`] lives until [`UbxSppSession::set_options`], so
+//!   it starts each epoch at the last converged position.
 //! * A navigation result of a kind that this version does not know is ignored.
 //! * A time mark event (UBX-TIM-TM2) is ignored: the session solves epochs and keeps no
 //!   event records.
@@ -156,8 +156,13 @@ pub enum SessionEvent {
         /// The satellite of the record.
         satellite: Satellite,
     },
-    /// New Klobuchar values replaced the old ones.
+    /// New Klobuchar values of GPS replaced the old ones.
     Klobuchar,
+    /// New Klobuchar values of QZSS replaced the old ones
+    /// ([`Navigation::qzss_klobuchar`](rtklib2_core::ephemeris::Navigation::qzss_klobuchar)).
+    /// The engine uses them only with `SppIonosphere::BroadcastQzss` of
+    /// [`SppOptions::ionosphere`].
+    QzssKlobuchar,
     /// One epoch (RAWX or RXM-RAW): its time and the result of [`Spp::solve`].
     Epoch {
         /// The time of the epoch (the receiver time of the message).
@@ -190,7 +195,9 @@ pub struct SessionStats {
 }
 
 /// The live SPP session of a u-blox receiver. See the module documentation.
-#[derive(Debug)]
+///
+/// A clone is independent: what one of the two takes does not reach the other.
+#[derive(Clone, Debug)]
 pub struct UbxSppSession {
     reader: FrameReader,
     decoder: UbxDecoder,
@@ -200,7 +207,7 @@ pub struct UbxSppSession {
 }
 
 impl UbxSppSession {
-    /// A session with an empty store. `options` go to the one [`Spp`] of the session.
+    /// A session with an empty store. `options` go to the [`Spp`] of the session.
     pub fn new(options: SppOptions) -> UbxSppSession {
         UbxSppSession {
             reader: FrameReader::new(),
@@ -209,6 +216,16 @@ impl UbxSppSession {
             sbas: SbasNav::new(),
             spp: Spp::new(options),
         }
+    }
+
+    /// Solves the following epochs with `options`.
+    ///
+    /// The navigation data, the SBAS records, the decoder with its waiting subframes,
+    /// the bytes of the reader and the counters stay. The engine is new, so the first
+    /// epoch after the call starts from no position, as in a new session. The call
+    /// gives no event. A stopped session stays stopped.
+    pub fn set_options(&mut self, options: SppOptions) {
+        self.spp = Spp::new(options);
     }
 
     /// Appends the events of the frames that are complete now to `out`; `out` is not
@@ -295,6 +312,10 @@ impl UbxSppSession {
                 .navigation
                 .set_klobuchar(klobuchar)
                 .map(|()| SessionEvent::Klobuchar),
+            NavEvent::QzssKlobuchar(klobuchar) => self
+                .navigation
+                .set_qzss_klobuchar(klobuchar)
+                .map(|()| SessionEvent::QzssKlobuchar),
             NavEvent::GlonassEphemeris(ephemeris) => {
                 let satellite = ephemeris.satellite;
                 self.navigation
@@ -1082,6 +1103,7 @@ mod tests {
                 doppler: None,
                 snr: None,
                 lli: 0,
+                ..SignalObs::new(Code::L1C)
             }],
         }
     }
@@ -1155,6 +1177,94 @@ mod tests {
             session.apply_nav_event(NavEvent::GlonassEphemeris(record.clone()), &mut events);
         }
         (session, events)
+    }
+
+    /// New options act from the next epoch and keep the navigation data. Expected values:
+    /// an own `Spp` with the new options on the same epochs and the store of the session,
+    /// on the public files of the station STR1.
+    #[test]
+    fn set_options_keeps_the_store_and_starts_a_new_engine() {
+        let obs = read_obs_file(testdata("STR100AUS_R_20263000000_01H_30S_MO.rnx")).unwrap();
+        let nav = read_nav_file(testdata("STR100AUS_R_20263000000_01D_MN.rnx")).unwrap();
+        let mut old = SppOptions::default();
+        old.systems = RUN_5_SYSTEMS.to_vec();
+        let mut new = old.clone();
+        new.snr_error = 0.01;
+
+        let last_time = obs.epochs.last().unwrap().time;
+        let (mut session, mut events) = daily_navigation(&nav, old.clone(), Some(last_time));
+        assert_eq!(session.stopped(), None);
+        events.clear();
+        let (first, second) = obs.epochs.split_at(HOUR_EPOCHS / 2);
+        for epoch in first {
+            session.solve_epoch(epoch.clone(), &mut events);
+        }
+        assert!(epoch_results(&events).iter().any(Result::is_ok), "premise");
+
+        let store = session.navigation().clone();
+        let stats = session.stats();
+        events.clear();
+        session.set_options(new.clone());
+        assert!(events.is_empty());
+        assert_eq!(session.navigation(), &store);
+        assert_eq!(session.stats(), stats);
+
+        let mut own = Spp::new(new);
+        let mut unchanged = Spp::new(old);
+        let (mut expected, mut without_change) = (Vec::new(), Vec::new());
+        for epoch in second {
+            session.solve_epoch(epoch.clone(), &mut events);
+            let mut sorted = epoch.clone();
+            sort_satellites(&mut sorted);
+            expected.push(own.solve(&sorted, session.navigation()));
+            without_change.push(unchanged.solve(&sorted, session.navigation()));
+        }
+        assert!(expected.iter().any(Result::is_ok), "premise");
+        assert_ne!(expected, without_change, "premise: the options matter");
+        assert_eq!(epoch_results(&events), expected);
+    }
+
+    /// The values of QZSS go into the store, apart from those of GPS; a stopped session
+    /// takes none.
+    #[test]
+    fn values_of_qzss_go_into_the_store() {
+        let values = rtklib2_core::atmos::Klobuchar::DEFAULT;
+        let mut session = UbxSppSession::new(SppOptions::default());
+        let mut events = Vec::new();
+        session.apply_nav_event(NavEvent::QzssKlobuchar(values), &mut events);
+        assert_eq!(events, [SessionEvent::QzssKlobuchar]);
+        assert_eq!(session.navigation().qzss_klobuchar(), Some(&values));
+        assert_eq!(session.navigation().klobuchar(), None);
+
+        let mut bad = values;
+        bad.alpha[0] = f64::NAN;
+        session.apply_nav_event(NavEvent::QzssKlobuchar(bad), &mut events);
+        let error = LiveNavigationError::InvalidKlobuchar;
+        assert_eq!(session.stopped(), Some(error));
+        events.clear();
+        let mut other = values;
+        other.alpha[0] = 0.0;
+        session.apply_nav_event(NavEvent::QzssKlobuchar(other), &mut events);
+        assert!(events.is_empty());
+        assert_eq!(session.navigation().qzss_klobuchar(), Some(&values));
+    }
+
+    /// A stopped session stays stopped with new options.
+    #[test]
+    fn set_options_does_not_resume_a_stopped_session() {
+        let nav = read_nav_file(testdata("STR100AUS_R_20263000000_01D_MN.rnx")).unwrap();
+        let mut options = SppOptions::default();
+        options.systems = RUN_5_SYSTEMS.to_vec();
+        let (mut session, mut events) = daily_navigation(&nav, options.clone(), None);
+        let error = session.stopped().expect("premise: full storage");
+        let store = session.navigation().clone();
+        let before = events.clone();
+        options.snr_error = 0.01;
+        session.set_options(options);
+        session.push_frame(&rawx_frame(TEST_WEEK, TEST_TOW), &mut events);
+        assert_eq!(events, before);
+        assert_eq!(session.stopped(), Some(error));
+        assert_eq!(session.navigation(), &store);
     }
 
     // Checks known difference LD3 of `rtklib2_stream::session`: full storage stops this
@@ -1322,5 +1432,34 @@ mod tests {
         assert_eq!(epoch_results(&events), expected);
         assert_eq!(events.len(), 2);
         assert!(epoch_results(&events).iter().all(Result::is_err));
+    }
+
+    // Two sessions that go on from one state with the same frames give the same
+    // events, and what one of them takes does not reach the other.
+    #[test]
+    fn a_clone_goes_on_as_the_session_and_apart_from_it() {
+        let bytes = std::fs::read(testdata("../raw/ubx_20080526.ubx")).unwrap();
+        let mut reader = FrameReader::new();
+        reader.push(&bytes);
+        let frames: Vec<Frame> = std::iter::from_fn(|| reader.next_frame()).collect();
+        let (first, rest) = frames.split_at(frames.len() / 2);
+        let mut session = UbxSppSession::new(SppOptions::default());
+        let mut events = Vec::new();
+        for frame in first {
+            session.push_frame(frame, &mut events);
+        }
+        let mut copy = session.clone();
+        let stats = session.stats();
+        let (mut of_session, mut of_copy) = (Vec::new(), Vec::new());
+        for frame in rest {
+            copy.push_frame(frame, &mut of_copy);
+        }
+        assert_eq!(session.stats(), stats, "the copy reached the session");
+        for frame in rest {
+            session.push_frame(frame, &mut of_session);
+        }
+        assert!(of_session.len() > 100, "{}", of_session.len());
+        assert_eq!(of_session, of_copy);
+        assert_eq!(session.stats(), copy.stats());
     }
 }

@@ -3,6 +3,8 @@
 //! This crate reads and writes GNSS data files. It has the RINEX 2 and RINEX 3 observation
 //! reader ([`rinex::read_obs`]), the RINEX 2 and RINEX 3 navigation reader
 //! ([`rinex::read_nav`]) and the writer of the `.pos` solution file ([`pos::PosWriter`]).
+//! The module [`pos`] also reads that file record by record ([`pos::PosReader`]).
+//! The module [`antex`] reads antenna calibration files (ANTEX and NGS).
 //! The module [`ubx`] has the frame codec of the u-blox UBX protocol.
 //! The module [`navmsg`] decodes the navigation messages of the satellites (GPS and QZSS
 //! LNAV, GLONASS, Galileo I/NAV, BeiDou D1/D2 and SBAS); all receiver formats share it.
@@ -11,6 +13,9 @@
 //! The module [`timetag`] reads and writes the time-tag file (`.tag`) of RTKLIB as bytes.
 //! The module [`keywords`] replaces date, time and station keywords in file paths.
 //! The module [`ntrip`] builds and judges the NTRIP 1.0 texts and base64, with no I/O.
+//! The module [`options`] reads and writes the option files (`.conf`) of RTKLIB.
+//! The module [`status`] writes the status file (`.stat`) of RTK and single point runs.
+//! The module [`station`] finds the position of a station in a station list or SINEX file.
 //! Module [`rinex`] also writes RINEX 2 and RINEX 3 observation and navigation text
 //! ([`rinex::write_obs_header`], [`rinex::write_obs_epoch`], [`rinex::write_nav_header`],
 //! [`rinex::write_ephemeris`], [`rinex::write_glonass_ephemeris`],
@@ -35,12 +40,12 @@
 //!
 //! Read in-memory RINEX with [`rinex::read_obs`] and [`rinex::read_nav`]. Decode bytes
 //! with [`ubx`] or [`rtcm3`]. [`convert`] demonstrates a repeatable two-pass conversion
-//! to RINEX and reads the result back. [`pos`] writes solutions from `rtklib2-core`.
+//! to RINEX and reads the result back. [`pos`] writes and reads solution files.
 //! Modules above form the public map. Each lists accepted formats, units and errors.
 //! This crate requires `std`. Byte codecs take slices. File helpers do I/O.
 //! For local cross-crate navigation, build core docs before this crate's docs.
 //!
-#![doc(html_root_url = "https://docs.rs/rtklib2-formats/0.1.1")]
+#![doc(html_root_url = "https://docs.rs/rtklib2-formats/0.2.0")]
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 // Library code outside tests does not call unwrap, expect, panic! or a print macro:
@@ -63,7 +68,10 @@ extern crate alloc;
 /// build for 100 Hz observations).
 pub(crate) const DTTOL: f64 = 0.025;
 
+mod angle;
 mod error;
+
+pub mod antex;
 
 pub mod pos;
 
@@ -83,8 +91,14 @@ pub mod keywords;
 
 pub mod ntrip;
 
+pub mod options;
+
 pub mod raw;
 
 pub mod convert;
+
+pub mod status;
+
+pub mod station;
 
 pub use error::Error;

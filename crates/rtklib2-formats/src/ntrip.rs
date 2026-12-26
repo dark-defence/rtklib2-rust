@@ -1,3 +1,6 @@
+// Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu.
+// BSD 2-Clause license, see LICENSE.
+
 //! NTRIP 1.0 messages, source table and base64. No I/O.
 //!
 //! Bytes in, bytes and decisions out. No socket, no clock, no thread. Only `core` and
@@ -276,8 +279,8 @@ impl core::fmt::Display for Refusal {
     }
 }
 
-/// First position of `needle` in `hay`.
-fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
+/// First position of `needle` in `hay`; 0 for an empty `needle`.
+pub(crate) fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
     if needle.is_empty() {
         return Some(0);
     }

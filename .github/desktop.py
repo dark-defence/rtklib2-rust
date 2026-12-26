@@ -17,13 +17,15 @@ import struct
 import subprocess
 import tempfile
 import tarfile
+import time
 import tomllib
+import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ET
 import zipfile
 
 
-VERSION = "0.1.1"
+VERSION = "0.2.0"
 TARGETS = {
     "x86_64-unknown-linux-gnu": "tar.gz",
     "aarch64-unknown-linux-gnu": "tar.gz",
@@ -58,6 +60,13 @@ PE_IMPORT_DESCRIPTOR = struct.Struct("<IIIII")
 MAX_NATIVE_NAME_BYTES = 1024
 BUILD_TIMEOUT_SECONDS = 3600
 STARTUP_TIMEOUT_SECONDS = 30
+# Each archive build fetches its notice texts from one server, and that server can
+# answer once that it is busy. A text is asked for again after each of these waits.
+NOTICE_RETRY_WAITS_SECONDS = (5, 15, 45, 90)
+# HTTP status codes: too many requests (RFC 6585, section 4) and the first of the
+# server errors (RFC 9110, section 15.6).
+HTTP_TOO_MANY_REQUESTS = 429
+HTTP_SERVER_ERRORS = 500
 BLUR_INTERFACES = {"org_kde_kwin_blur", "org_kde_kwin_blur_manager"}
 # wayland-scanner 0.31.11 c_interfaces.rs:39-112 and protocol.rs:55-59,
 # applied only to the pinned blur.xml requests with named object arguments.
@@ -310,7 +319,8 @@ def check_startup(folder, target):
               (cli, ["-h"], "\n usage: rtklib2 <command> [options]\n", False),
               (cli, ["convbin", "-h"], "\n Synopsis\n\n rtklib2 convbin [option ...] file\n", False),
               (cli, ["str2str", "-h"],
-               "\n usage: rtklib2 str2str [-in stream] [-out stream [-out stream...]] [options]\n", False)]
+               "\n usage: rtklib2 str2str [-in stream] [-out stream [-out stream...]] [options]\n", False),
+              (cli, ["rnx2rtkp", "-h"], "\n usage: rtklib2 rnx2rtkp [option]... file file [...]\n", False)]
     for program, args, expected, exact in checks:
         result = command([str(program), *args], cwd=folder, timeout=STARTUP_TIMEOUT_SECONDS)
         stdout, stderr = (data.replace(b"\r\n", b"\n").decode("utf-8") for data in (result.stdout, result.stderr))
@@ -402,6 +412,26 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         raise ValueError("unexpected notice redirect")
 
 
+def fetch_notice(url, limit):
+    """At most `limit` bytes of a notice text. A busy server, a connection that
+    fails and a timeout are asked again. Any other end is final, also a text that
+    stops early."""
+    opener = urllib.request.build_opener(NoRedirect())
+    for wait in (*NOTICE_RETRY_WAITS_SECONDS, None):
+        try:
+            with opener.open(url, timeout=30) as response:
+                require(response.url == url, "notice origin differs")
+                return response.read(limit)
+        except OSError as error:
+            final = (isinstance(error, urllib.error.HTTPError)
+                     and error.code != HTTP_TOO_MANY_REQUESTS
+                     and error.code < HTTP_SERVER_ERRORS)
+            if final or wait is None:
+                raise
+            print(f"notice text: {error}; asked again in {wait} s", flush=True)
+        time.sleep(wait)
+
+
 def upstream_notice(pin, cache, offline=False):
     # URLs come only from the checked-in catalog, never from a crate manifest.
     require(re.fullmatch(r"https://raw\.githubusercontent\.com/[A-Za-z0-9_-]+/"
@@ -413,10 +443,7 @@ def upstream_notice(pin, cache, offline=False):
         data = checked(regular_bytes(file), pin)
     else:
         require(not offline, "offline notice text is not cached")
-        opener = urllib.request.build_opener(NoRedirect())
-        with opener.open(pin["url"], timeout=30) as response:
-            require(response.url == pin["url"], "notice origin differs")
-            data = checked(response.read(pin["bytes"] + 1), pin)
+        data = checked(fetch_notice(pin["url"], pin["bytes"] + 1), pin)
     blob = hashlib.sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest()
     require(blob == pin["git_blob"], "upstream Git blob differs")
     if not file.exists():
@@ -652,6 +679,14 @@ def release_options(program, target):
     return []
 
 
+def linked_packages(base, locked, program, target, packages, cwd=ROOT, env=None):
+    """Packages of the metadata that a build of the program for the target uses."""
+    tree = command([*base, "tree", *locked, "--target", target, "-p", program, "--edges", "normal,build",
+                    "--prefix", "none", "--no-dedupe", "--format", "{p}"], cwd=cwd, env=env).stdout.decode()
+    keys = {tuple(line.split()[:2]) for line in tree.splitlines()}
+    return [p for p in packages if (p["name"], "v" + p["version"]) in keys]
+
+
 def build_program(program, binary, target, scratch, catalog, checksums, offline=False, root=ROOT, replacement=None):
     directory = (scratch / program).resolve()
     require(not directory.exists(), "build folder already exists")
@@ -664,10 +699,7 @@ def build_program(program, binary, target, scratch, catalog, checksums, offline=
     metadata = json.loads(command([*base, *patch, "metadata", *locked, "--format-version", "1",
                                    "--filter-platform", target], cwd=root, env=env).stdout)
     packages = {p["id"]: p for p in metadata["packages"]}
-    tree = command([*base, *patch, "tree", *locked, "--target", target, "-p", program, "--edges", "normal,build",
-                    "--prefix", "none", "--no-dedupe", "--format", "{p}"], cwd=root, env=env).stdout.decode()
-    keys = {tuple(line.split()[:2]) for line in tree.splitlines()}
-    inputs = [p for p in packages.values() if (p["name"], "v" + p["version"]) in keys]
+    inputs = linked_packages([*base, *patch], locked, program, target, packages.values(), cwd=root, env=env)
     material = {}
     for package in inputs:
         key = f"{package['name']}@{package['version']}"

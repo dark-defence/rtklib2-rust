@@ -8,6 +8,7 @@
 
 mod nav;
 mod obs;
+mod obs_select;
 mod obs_type;
 
 pub(crate) mod header_text;
@@ -17,7 +18,8 @@ pub mod write_nav;
 
 pub use header_text::run_date_text;
 pub use nav::{read_nav, read_nav_file};
-pub use obs::{RinexObs, read_obs, read_obs_file};
+pub use obs::{ObsStation, RinexObs, read_obs, read_obs_file, read_obs_with};
+pub use obs_select::{ObsReadOptions, join_obs};
 pub use obs_type::{ObservationKind, ObservationType, ObservationTypeV2};
 pub use write_nav::{
     NavFileKind, NavHeader, NavIonosphere, write_ephemeris, write_glonass_ephemeris,
@@ -66,7 +68,7 @@ const FILE_TYPE_COLUMN: usize = 20;
 const SYSTEM_COLUMN: usize = 40;
 
 /// Column of the header label.
-const LABEL_COLUMN: usize = 60;
+pub(crate) const LABEL_COLUMN: usize = 60;
 
 /// Width of the text of the six calendar numbers of an epoch line (the epoch time).
 pub(crate) const EPOCH_TIME_WIDTH: usize = 26;
@@ -105,7 +107,7 @@ pub(crate) fn field(line: &[u8], start: usize, width: usize) -> &[u8] {
 pub(crate) struct BadNumber;
 
 /// True for the blank bytes: space, tab, line feed, vertical tab, form feed, carriage return.
-fn is_space(byte: u8) -> bool {
+pub(crate) fn is_space(byte: u8) -> bool {
     byte == b' ' || (b'\t'..=b'\r').contains(&byte)
 }
 
@@ -186,6 +188,41 @@ pub(crate) fn label_has(label: &[u8], text: &str) -> bool {
     label.windows(text.len()).any(|window| window == text)
 }
 
+/// Text of a field, trailing blanks cut. A byte that is not UTF-8 becomes U+FFFD.
+pub(crate) fn field_text(field: &[u8]) -> String {
+    let end = field
+        .iter()
+        .rposition(|b| !matches!(b, b' ' | b'\t' | b'\r' | b'\n'))
+        .map_or(0, |last| last + 1);
+    String::from_utf8_lossy(field.get(..end).unwrap_or_default()).into_owned()
+}
+
+/// The most bytes that [`read_file_type`] keeps of the first line.
+const FIRST_LINE_LIMIT: usize = 1024;
+
+/// The file type letter (`O`, `N`, `G`, ...) of a RINEX file, from its first line
+/// `RINEX VERSION / TYPE`. `None` when the first line is not that line, or there is none.
+/// It reads the first line only and keeps at most 1024 bytes of it.
+///
+/// # Errors
+///
+/// The error of the reader.
+///
+/// ```
+/// use rtklib2_formats::rinex::read_file_type;
+///
+/// let line = format!("{:<60}RINEX VERSION / TYPE\n", "     3.04           OBSERVATION DATA");
+/// assert_eq!(read_file_type(line.as_bytes())?, Some('O'));
+/// assert_eq!(read_file_type("text\n".as_bytes())?, None);
+/// # Ok::<(), std::io::Error>(())
+/// ```
+pub fn read_file_type<R: std::io::BufRead>(reader: R) -> std::io::Result<Option<char>> {
+    let mut line = Vec::new();
+    let read = Lines::new(reader).read_bounded(&mut line, FIRST_LINE_LIMIT)?;
+    let version = read.is_some() && label_has(header_label(&line), "RINEX VERSION / TYPE");
+    Ok(version.then(|| char::from(file_type_letter(&line))))
+}
+
 /// The file type letter of the line `RINEX VERSION / TYPE` (column 20): a blank for a
 /// short line.
 pub(crate) fn file_type_letter(line: &[u8]) -> u8 {
@@ -248,9 +285,23 @@ pub(crate) struct Line {
     pub(crate) number: usize,
     /// The bytes of the line.
     pub(crate) bytes: Vec<u8>,
+    /// False for a last line that the file ends without a line end.
+    pub(crate) ended: bool,
+}
+
+/// How a line that [`Lines::read_bounded`] gives ends.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LineEnd {
+    /// LF or CR LF.
+    Newline,
+    /// The file ends with no line end.
+    EndOfFile,
+    /// The line is longer than the limit; its rest is skipped.
+    TooLong,
 }
 
 /// Reads the lines of a file as bytes and counts them.
+#[derive(Debug)]
 pub(crate) struct Lines<R> {
     reader: R,
     number: usize,
@@ -275,7 +326,8 @@ impl<R: BufRead> Lines<R> {
             return Ok(None);
         }
         self.number = self.number.saturating_add(1);
-        if bytes.last() == Some(&b'\n') {
+        let ended = bytes.last() == Some(&b'\n');
+        if ended {
             bytes.pop();
             if bytes.last() == Some(&b'\r') {
                 bytes.pop();
@@ -284,6 +336,56 @@ impl<R: BufRead> Lines<R> {
         Ok(Some(Line {
             number: self.number,
             bytes,
+            ended,
+        }))
+    }
+
+    /// Reads the next line into `buffer`, without the line end, and says how it ends.
+    /// `Ok(None)` at the end of the file. At most `limit` bytes are kept, so the memory
+    /// does not grow with the line.
+    pub(crate) fn read_bounded(
+        &mut self,
+        buffer: &mut Vec<u8>,
+        limit: usize,
+    ) -> std::io::Result<Option<LineEnd>> {
+        // One byte more than the limit: the CR of a line of full length.
+        let keep = limit.saturating_add(1);
+        buffer.clear();
+        buffer.reserve_exact(keep);
+        let (mut found, mut newline, mut cut) = (false, false, false);
+        while !newline {
+            let chunk = match self.reader.fill_buf() {
+                Ok(chunk) => chunk,
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(error) => return Err(error),
+            };
+            if chunk.is_empty() {
+                break;
+            }
+            found = true;
+            let end = chunk.iter().position(|&b| b == b'\n');
+            newline = end.is_some();
+            let content = chunk.get(..end.unwrap_or(chunk.len())).unwrap_or(chunk);
+            let room = keep.saturating_sub(buffer.len()).min(content.len());
+            buffer.extend_from_slice(content.get(..room).unwrap_or_default());
+            cut |= room < content.len();
+            let used = content.len() + usize::from(newline);
+            self.reader.consume(used);
+        }
+        if !found {
+            return Ok(None);
+        }
+        self.number = self.number.saturating_add(1);
+        if newline && !cut && buffer.last() == Some(&b'\r') {
+            buffer.pop();
+        }
+        Ok(Some(if cut || buffer.len() > limit {
+            buffer.truncate(limit);
+            LineEnd::TooLong
+        } else if newline {
+            LineEnd::Newline
+        } else {
+            LineEnd::EndOfFile
         }))
     }
 }
@@ -493,10 +595,35 @@ mod tests {
         assert!(lines.next_line().unwrap().is_none());
     }
 
+    // Source: the documented behaviour of this crate. The reader gives 3 bytes a time, so a
+    // line spans several reads.
+    #[test]
+    fn bounded_lines_keep_the_limit_and_tell_the_end() {
+        let text = &b"abcd\r\nabcde\nabcdefghij\r\n\nabcd\r\r\nab"[..];
+        let mut lines = Lines::new(std::io::BufReader::with_capacity(3, text));
+        let mut buffer = Vec::new();
+        let mut seen = Vec::new();
+        while let Some(end) = lines.read_bounded(&mut buffer, 4).unwrap() {
+            seen.push((lines.number(), end, buffer.clone()));
+        }
+        assert_eq!(
+            seen,
+            [
+                (1, LineEnd::Newline, b"abcd".to_vec()),
+                (2, LineEnd::TooLong, b"abcd".to_vec()),
+                (3, LineEnd::TooLong, b"abcd".to_vec()),
+                (4, LineEnd::Newline, Vec::new()),
+                (5, LineEnd::TooLong, b"abcd".to_vec()),
+                (6, LineEnd::EndOfFile, b"ab".to_vec()),
+            ]
+        );
+    }
+
     fn version_line(text: &str) -> Line {
         Line {
             number: 7,
             bytes: format!("{text:<60}RINEX VERSION / TYPE").into_bytes(),
+            ended: true,
         }
     }
 

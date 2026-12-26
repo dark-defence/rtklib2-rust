@@ -207,6 +207,7 @@ mod tests {
                     doppler: None,
                     snr: Some(45.0),
                     lli: 0,
+                    ..SignalObs::new(Code::L1C)
                 }],
             }],
             code_selection: None,

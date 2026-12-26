@@ -1,3 +1,6 @@
+// Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu.
+// Copyright (C) 2014 by T.SUZUKI. BSD 2-Clause license, see LICENSE.
+
 //! One decoder from UBX bytes to observation epochs and navigation data.
 //!
 //! [`UbxDecoder`] is the one owner of the routing of a UBX log or stream: frames from
@@ -123,7 +126,7 @@ pub struct DecoderStats {
 }
 
 /// A message that waits for the first time.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 enum Waiting {
     /// An SFRBX message, or a GPS RXM-SFRB message as one.
     Sfrbx(Sfrbx),
@@ -132,7 +135,9 @@ enum Waiting {
 }
 
 /// The decoder of a UBX log or stream. See the module documentation.
-#[derive(Debug)]
+///
+/// A clone is independent: what one of the two takes does not reach the other.
+#[derive(Clone, Debug)]
 pub struct UbxDecoder {
     reader: FrameReader,
     rawx: RawxDecoder,

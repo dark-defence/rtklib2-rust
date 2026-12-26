@@ -888,6 +888,7 @@ fn signal(code: Code, values: [f64; 4], lli: u8) -> SignalObs {
         doppler: Some(values[2]),
         snr: Some(values[3]),
         lli,
+        ..SignalObs::new(code)
     }
 }
 
@@ -901,6 +902,7 @@ fn pseudorange_only(code: Code, value: f64) -> SignalObs {
         doppler: None,
         snr: None,
         lli: 0,
+        ..SignalObs::new(code)
     }
 }
 
@@ -1029,6 +1031,7 @@ fn value_forms_of_a_field() {
         doppler: None,
         snr: None,
         lli,
+        ..SignalObs::new(Code::L1C)
     };
     let rows: [(Option<f64>, u8, String); 7] = [
         (Some(1234567890.123), 0, field("1234567890.123", "")),
@@ -1065,6 +1068,7 @@ fn record_of_value(phase: bool, value: f64, lli: u8) -> String {
         doppler: None,
         snr: None,
         lli,
+        ..SignalObs::new(Code::L1C)
     };
     let e = epoch(FIRST, vec![convbin::sat_obs(System::Gps, 1, vec![signal])]);
     let text = epoch_text(&h, &e);
@@ -1143,6 +1147,7 @@ fn values_past_the_field_keep_their_residue() {
                     doppler: None,
                     snr: None,
                     lli: 0,
+                    ..SignalObs::new(Code::L1C)
                 };
                 let e = epoch(FIRST, vec![convbin::sat_obs(System::Gps, 1, vec![signal])]);
                 let record = epoch_text(&h, &e).lines().nth(1).unwrap().to_string();
@@ -1479,6 +1484,7 @@ fn first_matching_signal_wins() {
         doppler: None,
         snr: None,
         lli: 0,
+        ..SignalObs::new(Code::L1W)
     };
     let second = SignalObs {
         source_slot: None,
