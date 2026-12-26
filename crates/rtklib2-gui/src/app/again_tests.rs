@@ -8,7 +8,7 @@ use rtklib2_core::coord::{EcefPosition, ecef_to_geodetic};
 use rtklib2_formats::ubx::{Frame, FrameReader};
 use rtklib2_stream::session::UbxSppSession;
 
-use super::draw_tests::{SCREEN, click, click_spoken, place_of};
+use super::draw_tests::{SCREEN, click, click_spoken, place_of, rings};
 use super::recording_tests::{all, opened, texts};
 use super::time_tests::{shown, texts_on_map};
 use super::*;
@@ -493,5 +493,39 @@ fn the_head_of_the_table_keeps_the_tails_and_stays_over_the_rows() {
         for (text, rect) in firsts {
             assert!(rect.bottom() <= epochs.top(), "{width}: {text}");
         }
+    }
+}
+
+// Far off, the tracks of a recording are too small to see: a ring with its name stands at
+// their place, and a live receiver at the same place shares it.
+#[test]
+fn a_recording_seen_from_far_shares_a_ring_with_a_live_receiver_there() {
+    let (mut app, _file) = opened("again-ring", &mixed_dated());
+    compute(&mut app);
+    let entry = id(&app);
+    let live = ReceiverId::FIRST;
+    let newest = {
+        let tracks = app.entry().model.tracks.tracks().iter();
+        let mut raw = tracks.filter(|track| track.origin() == TrackOrigin::Raw(entry));
+        let track = raw.next().expect("the raw track");
+        *track.points().next_back().expect("a point")
+    };
+    app.receivers.select(live);
+    let store = &mut app.entry_mut().model.tracks;
+    store.push(TrackOrigin::Raw(live), newest, Instant::now());
+    app.receivers.select(entry);
+    let width_m = 10_000.0;
+    for second_only in [false, true] {
+        look_at_the_second_track(&mut app, width_m);
+        if second_only {
+            app.layers.hide(TrackOrigin::Raw(entry));
+            app.layers.hide(TrackOrigin::Processed(entry));
+        }
+        assert_eq!(rings(&mut app), 1, "{second_only}");
+        let (_, shapes) = shown(&mut app, SCREEN);
+        let names = texts_on_map(&shapes);
+        let ring = names.iter().find(|(text, _)| text.contains("log.ubx"));
+        let (text, _) = ring.expect("the name of the recording");
+        assert!(text.contains("Receiver 1, not connected"), "{text}");
     }
 }

@@ -1873,8 +1873,11 @@ fn names(
         };
         match small(projection, receiver()) {
             Some(middle) => {
-                let name = head.state.map(|state| state.after_name(head.head));
-                rings.extend(middle.zip(name));
+                // A recording has no state.
+                let name = head
+                    .state
+                    .map_or_else(|| head.head.to_owned(), |state| state.after_name(head.head));
+                rings.extend(middle.map(|at| (at, name)));
             }
             None => {
                 let [raw, processed, second] =

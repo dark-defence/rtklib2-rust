@@ -1548,7 +1548,7 @@ fn map_with_two_tracks(width_m: f64) -> App {
 const RING_NAMES: &str = "Receiver 1, not connected";
 
 /// The shapes of one frame of `app`.
-fn map_shapes(app: &mut App) -> Vec<egui::Shape> {
+pub(super) fn map_shapes(app: &mut App) -> Vec<egui::Shape> {
     let ctx = app.ctx.clone();
     let input = egui::RawInput {
         screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, SCREEN)),
@@ -1560,7 +1560,7 @@ fn map_shapes(app: &mut App) -> Vec<egui::Shape> {
 }
 
 /// The number of rings on the map.
-fn rings(app: &mut App) -> usize {
+pub(super) fn rings(app: &mut App) -> usize {
     let ring = |shape: &egui::Shape| matches!(shape, egui::Shape::Circle(c) if c.radius == 9.0 && c.fill == egui::Color32::TRANSPARENT);
     map_shapes(app).iter().filter(|shape| ring(shape)).count()
 }
