@@ -174,12 +174,14 @@ service sees which place is viewed. The ground map **World, built in** asks nobo
 The program is built and its tests run on Linux, macOS and Windows, each on x86-64 and
 ARM64. It was tried with a u-blox ZED-F9P (HPG 1.32) over USB on macOS: the connection,
 the fix and sky views, the dashboard, device and messages views, the recording of the
-bytes, and in the Configuration view reading RAM, Flash and Default and writing one
-value to RAM. The receiver rejected the read of BBR. Unit tests check the rest of that
-view. **Restart** was tried once: the receiver gave no data until its USB cable was
+bytes, the raw and the processed position in the list of receivers, and in the
+Configuration view reading RAM, Flash and Default and writing to RAM: the switch from
+base to rover and back, a short survey, the point taken from it into the fields, and the
+corrections on USB. The receiver rejected the read of BBR. Unit tests check the rest of
+that view. **Restart** was tried once: the receiver gave no data until its USB cable was
 taken out and put back. Writes to the BBR and Flash layers, the return to defaults and
-the other resets have not been tried on a receiver. No other receiver and no other
-system with a receiver was checked.
+the other resets have not been tried on a receiver. No other receiver and no other system
+with a receiver was checked.
 
 ### Library
 

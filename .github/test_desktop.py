@@ -11,6 +11,7 @@ import tempfile
 import tarfile
 import unittest
 from unittest import mock
+import urllib.error
 import zipfile
 import warnings
 
@@ -764,6 +765,36 @@ class SourceTests(unittest.TestCase):
             (Path(folder) / pin["sha256"]).write_bytes(b"good")
             with self.assertRaisesRegex(ValueError, "Git blob"):
                 desktop.upstream_notice(pin, Path(folder))
+
+    def test_a_busy_server_is_asked_again_for_a_notice(self):
+        url = "https://raw.githubusercontent.com/owner/repo/" + "a" * 40 + "/LICENSE"
+        def answer(code):
+            return urllib.error.HTTPError(url, code, "fixture", {}, None)
+        good = mock.MagicMock()
+        good.__enter__.return_value.url = url
+        good.__enter__.return_value.read.return_value = b"terms"
+        elsewhere = mock.MagicMock()
+        elsewhere.__enter__.return_value.url = "https://unrelated.example/LICENSE"
+        waits = list(desktop.NOTICE_RETRY_WAITS_SECONDS)
+        busy = [answer(503), answer(429), urllib.error.URLError("reset"), TimeoutError()]
+        cases = [
+            ("first answer", [good], None, []),
+            ("after each kind of a busy answer", busy + [good], None, waits),
+            ("busy to the end", [answer(503)] * (len(waits) + 1), urllib.error.HTTPError, waits),
+            ("not there", [answer(404), good], urllib.error.HTTPError, []),
+            ("another origin", [elsewhere, good], ValueError, []),
+        ]
+        for name, answers, error, slept in cases:
+            with (self.subTest(name), redirect_stdout(io.StringIO()),
+                  mock.patch("desktop.urllib.request.build_opener") as opener,
+                  mock.patch("desktop.time.sleep") as sleep):
+                opener.return_value.open.side_effect = answers
+                if error is None:
+                    self.assertEqual(desktop.fetch_notice(url, 6), b"terms")
+                else:
+                    with self.assertRaises(error):
+                        desktop.fetch_notice(url, 6)
+                self.assertEqual([call.args[0] for call in sleep.call_args_list], slept)
 
     def test_offline_notice_never_fetches(self):
         data = b"Full fixture terms."
