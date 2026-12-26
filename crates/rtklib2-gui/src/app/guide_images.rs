@@ -7,6 +7,7 @@
 //! `RTKLIB2_GUIDE_IMAGES=<folder> cargo test -p rtklib2-gui -- --ignored picture_`.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::task::{Context, Poll, Waker};
 use std::time::{Duration, Instant};
 
@@ -1187,6 +1188,14 @@ fn picture_receiver_map() {
 /// The numbers of receivers in the pictures of [`picture_several_receivers`].
 const RECEIVER_COUNTS: [usize; 3] = [2, 4, 8];
 
+/// Connects the selected receiver, with a run of its library.
+fn connect(app: &mut App) {
+    let model = &mut app.entry_mut().model;
+    model.begin_connect(PORT, TagIssuer::default(), &[]);
+    model.apply(Event::Opened);
+    model.spp.start(picture_run());
+}
+
 /// A window with `count` receivers, the first one selected. The first is the one of
 /// [`window_for`]; of the others some are not connected, some wait and some have a
 /// position beside it.
@@ -1199,10 +1208,8 @@ fn window_of_receivers(count: usize) -> App {
         if number % 3 == 0 {
             continue;
         }
+        connect(&mut app);
         let model = &mut app.entry_mut().model;
-        model.begin_connect(PORT, TagIssuer::default(), &[]);
-        model.apply(Event::Opened);
-        model.spp.start(picture_run());
         if number % 3 == 1 {
             let step = number as f64 * 2e-4;
             let place = Geodetic::from_raw([
@@ -1294,8 +1301,14 @@ const SKY_SYSTEMS: [(u8, u8); 7] = [(0, 8), (6, 5), (2, 6), (3, 6), (1, 2), (5, 
 
 /// A NAV-SAT of 30 satellites of seven systems, spread over the sky.
 fn sky() -> NavSat {
-    let satellites = SKY_SYSTEMS
-        .into_iter()
+    sky_of(&SKY_SYSTEMS)
+}
+
+/// A NAV-SAT of `systems` satellites (`gnssId` and count), spread over the sky.
+fn sky_of(systems: &[(u8, u8)]) -> NavSat {
+    let satellites = systems
+        .iter()
+        .copied()
         .flat_map(|(gnss_id, count)| (1..=count).map(move |sv_id| (gnss_id, sv_id)));
     let satellites: Vec<(u8, u8)> = satellites.collect();
     let count = u8::try_from(satellites.len()).expect("few");
@@ -1368,12 +1381,16 @@ fn sky_orbits(sat: &NavSat, receiver: [f64; 3], now: Time) -> Navigation {
 
 /// A window on the view Map with these satellites, which arrived `age_s` ago.
 fn sky_window(base: Base, age_s: u64) -> App {
+    sky_window_of(sky(), base, age_s)
+}
+
+/// [`sky_window`] with the satellites of `sky`.
+fn sky_window_of(sky: NavSat, base: Base, age_s: u64) -> App {
     let mut app = window_for(View::Map);
     app.ground.base = base;
     let at = test_now()
         .checked_sub(Duration::from_secs(age_s))
         .expect("a clock");
-    let sky = sky();
     let model = &app.entry().model;
     let receiver = receiver_position(&model.tracks, None).expect("a position");
     let time = model.satellites.time(test_now()).expect("a time");
@@ -1559,17 +1576,35 @@ fn picture_satellites() {
     }
 }
 
-/// The recording of [`mixed_dated`] with the satellites and signals of each epoch.
+/// How far the positions of [`sky_recording`] go to the side, in steps of 1e-7 deg of
+/// longitude (about 20 m), and the epochs of one radian of that way.
+const SIDE_E7: f64 = 2_200.0;
+const SIDE_EPOCHS: f64 = 35.0;
+
+/// `frame`, a NAV-HPPOSLLH, with its longitude moved to the side by the way of epoch `k`.
+fn bent(frame: &Frame, k: u32) -> Vec<u8> {
+    // 3.15.7: `lon` is the signed 32 bits at offset 8, in 1e-7 deg.
+    let mut payload = frame.payload().to_vec();
+    let lon = i32::from_le_bytes(payload[8..12].try_into().expect("four bytes"));
+    let side = (SIDE_E7 * (f64::from(k) / SIDE_EPOCHS).sin()).round() as i32;
+    payload[8..12].copy_from_slice(&(lon + side).to_le_bytes());
+    let made = Frame::new(NavHpPosLlh::CLASS, NavHpPosLlh::ID, payload);
+    made.expect("a frame").to_bytes()
+}
+
+/// The recording of [`mixed_dated`] with the satellites and signals of each epoch, and a
+/// way of the receiver that bends.
 fn sky_recording() -> Vec<u8> {
     let mut reader = FrameReader::new();
     reader.push(&mixed_dated());
     let (mut bytes, mut k) = (Vec::new(), 0);
     while let Some(frame) = reader.next_frame() {
-        bytes.extend(frame.to_bytes());
         // The position is the last message of each epoch.
         let Some(position) = frame.decode::<NavHpPosLlh>() else {
+            bytes.extend(frame.to_bytes());
             continue;
         };
+        bytes.extend(bent(&frame, k));
         let itow = position.expect("a position").itow_ms;
         k += 1;
         let made = [
@@ -1581,6 +1616,24 @@ fn sky_recording() -> Vec<u8> {
         }
     }
     bytes
+}
+
+/// Moves the cursor to the middle of the recording and waits for its moment.
+fn go_to_middle(app: &mut App) {
+    let timeline = app.entry().timeline().expect("epochs");
+    let layer = timeline.layer();
+    let moment = layer.midnight + layer.times[layer.times.len() / 2];
+    app.cursor.keep(moment);
+    // The moment comes from a thread.
+    app.entry_mut()
+        .show_moment(Some(moment), std::sync::Arc::new(|| {}));
+    let end = Instant::now() + Duration::from_secs(60);
+    while app.entry().replay().is_some_and(Replay::is_running) {
+        assert!(Instant::now() < end, "a moment is worked out");
+        std::thread::sleep(Duration::from_millis(1));
+        let ctx = app.ctx.clone();
+        app.poll(&ctx);
+    }
 }
 
 /// Draws the views of a recording at a moment in the middle of it.
@@ -1602,20 +1655,7 @@ fn picture_moment(state: &RenderState, folder: &Path) {
                 app.ground.base = Base::World;
                 open_and_read(&mut app, vec![log.path()]);
                 app.view = view;
-                let timeline = app.entry().timeline().expect("epochs");
-                let layer = timeline.layer();
-                let moment = layer.midnight + layer.times[layer.times.len() / 2];
-                app.cursor.keep(moment);
-                // The moment comes from a thread.
-                app.entry_mut()
-                    .show_moment(Some(moment), std::sync::Arc::new(|| {}));
-                let end = Instant::now() + Duration::from_secs(60);
-                while app.entry().replay().is_some_and(Replay::is_running) {
-                    assert!(Instant::now() < end, "a moment is worked out");
-                    std::thread::sleep(Duration::from_millis(1));
-                    let ctx = app.ctx.clone();
-                    app.poll(&ctx);
-                }
+                go_to_middle(&mut app);
                 let shot = shoot(state, &mut app, theme, size, 1.0);
                 let file = format!("moment-{name}-{size_name}-{theme_name}.png");
                 write(folder, &file, &shot.image);
@@ -1671,10 +1711,17 @@ fn picture_recording_views() {
     }
 }
 
+/// A folder that no other call of this run has.
+fn own_folder(name: &str) -> PathBuf {
+    static CALLS: AtomicUsize = AtomicUsize::new(0);
+    let call = CALLS.fetch_add(1, Ordering::Relaxed);
+    std::env::temp_dir().join(format!("rtklib2-{name}-{}-{call}", std::process::id()))
+}
+
 /// Two made-up solution files: `fast` 1 m north each 0.1 s, `slow` once a second, 6 m
 /// east of it, with a large estimate.
 fn open_compared(app: &mut App) {
-    let folder = std::env::temp_dir().join(format!("rtklib2-compare-{}", std::process::id()));
+    let folder = own_folder("compare");
     std::fs::create_dir_all(&folder).expect("make the folder");
     let files = [("fast.pos", 10, 0.0, 1, 0.01), ("slow.pos", 1, 6.0, 5, 2.5)];
     let paths = files.map(|(name, per_s, east, q, deviation)| {
@@ -1767,7 +1814,7 @@ fn picture_compare() {
 /// Opens a made-up drive of 5 minutes to the north with a bend: the reference, a track
 /// beside it whose distance grows and falls, and a file of another day.
 fn open_drive(app: &mut App) {
-    let folder = std::env::temp_dir().join(format!("rtklib2-drive-{}", std::process::id()));
+    let folder = own_folder("drive");
     std::fs::create_dir_all(&folder).expect("make the folder");
     let files = [
         ("survey_rtk.pos", 0.0, 0.0, 1, 0.01),
