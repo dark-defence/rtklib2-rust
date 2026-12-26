@@ -95,7 +95,6 @@ const CORRECTIONS_EXTENSION: &str = ".rtcm3";
 /// The file of the corrections that belongs to the recording `path`, in the same
 /// folder: a leading `ubx_` of the name becomes `rtcm_` and the ending `.ubx` becomes
 /// `.rtcm3`; a name with another ending gets `.rtcm3` behind it.
-#[allow(dead_code, reason = "used by the recording of the corrections")]
 pub(crate) fn corrections_name(path: &Path) -> PathBuf {
     let Some(name) = path.file_name() else {
         return path.to_path_buf();
