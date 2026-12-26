@@ -1212,3 +1212,107 @@ fn a_status_file_without_an_output_file_is_an_error() {
         assert_eq!(contents(&folder.0), before, "{options:?}");
     }
 }
+
+/// The level of `-y` and of `out-outstat`: the option wins. Level 0 and below
+/// write no status file and leave an old one; 1 has no satellite lines, 2 and
+/// more have them.
+#[test]
+fn the_status_level_says_whether_and_how_much_is_written() {
+    let folder = TempDir::new("stat-level");
+    let conf = utf8(&folder.file("o.conf"));
+    let stat = folder.file("out.pos.stat");
+    let output = utf8(&folder.file("out.pos"));
+    for (key, option, satellites) in [
+        ("off", None, None),
+        ("off", Some("0"), None),
+        ("off", Some("-1"), None),
+        ("residual", Some("0"), None),
+        ("state", None, Some(false)),
+        ("residual", None, Some(true)),
+        ("off", Some("1"), Some(false)),
+        ("residual", Some("1"), Some(false)),
+        ("off", Some("2"), Some(true)),
+        ("state", Some("5"), Some(true)),
+    ] {
+        let context = format!("{key} {option:?}");
+        std::fs::write(&conf, format!("pos1-posmode=single\nout-outstat={key}\n")).unwrap();
+        std::fs::write(&stat, "old").unwrap();
+        let level = option.map_or(vec![], |level| vec!["-y", level]);
+        let args = join(&[&["-k", &conf, "-o", &output], &level, &[GPS[0], GPS[2]]]);
+        let (code, _, stderr) = run_in(&workspace(), &args);
+        assert_eq!(code, Some(0), "{context}: {stderr}");
+        let written = text(&stat);
+        match satellites {
+            None => assert_eq!(written, "old", "{context}"),
+            Some(wanted) => {
+                assert!(written.starts_with("$POS,"), "{context}: {written}");
+                assert_eq!(written.contains("$SAT,"), wanted, "{context}");
+            }
+        }
+    }
+}
+
+/// A status file that names an input, an option file or a data file is refused,
+/// also by a link (Unix), and no byte changes.
+#[test]
+fn a_status_file_that_names_an_input_is_refused() {
+    let folder = TempDir::new("stat-alias");
+    for (name, source) in [
+        ("rover.obs", GPS[0]),
+        ("nav.nav", GPS[2]),
+        ("navigation.pos.stat", GPS[2]),
+    ] {
+        std::fs::copy(workspace().join(source), folder.file(name)).unwrap();
+    }
+    let single = "pos1-posmode=single\n";
+    std::fs::write(folder.file("options.pos.stat"), single).unwrap();
+    std::fs::write(folder.file("o.conf"), single).unwrap();
+    let data = format!("{single}file-satantfile=data.pos.stat\n");
+    std::fs::write(folder.file("data.conf"), data).unwrap();
+    std::fs::write(folder.file("data.pos.stat"), "data").unwrap();
+    let mut cases = vec![
+        ("o.conf", "navigation.pos", "navigation.pos.stat"),
+        ("o.conf", "./navigation.pos", "navigation.pos.stat"),
+        ("options.pos.stat", "options.pos", "nav.nav"),
+        ("data.conf", "data.pos", "nav.nav"),
+    ];
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("rover.obs", folder.file("linked.pos.stat")).unwrap();
+        cases.push(("o.conf", "linked.pos", "nav.nav"));
+    }
+    let before = contents(&folder.0);
+    for (conf, output, navigation) in cases {
+        let args = ["-k", conf, "-y", "1", "-o", output, "rover.obs", navigation];
+        let (code, _, stderr) = run_in(&folder.0, &args);
+        assert_eq!(code, Some(1), "{output}: {stderr}");
+        let named = format!("output names an input file: {output}.stat\n");
+        assert_eq!(stderr, named, "{output}");
+        assert_eq!(contents(&folder.0), before, "{output}");
+    }
+}
+
+/// A status file that is the solution file, by a link, is refused and no byte
+/// changes.
+#[cfg(unix)]
+#[test]
+fn a_status_file_that_is_the_solution_file_is_refused() {
+    let folder = TempDir::new("stat-two");
+    let root = workspace();
+    let [rover, navigation] = [GPS[0], GPS[2]].map(|name| utf8(&root.join(name)));
+    for (output, hard) in [("soft.pos", false), ("hard.pos", true)] {
+        std::fs::write(folder.file(output), "old").unwrap();
+        let status = folder.file(&format!("{output}.stat"));
+        match hard {
+            true => std::fs::hard_link(folder.file(output), status).unwrap(),
+            false => std::os::unix::fs::symlink(output, status).unwrap(),
+        }
+        let before = contents(&folder.0);
+        let args = ["-p", "0", "-y", "1", "-o", output, &rover, &navigation];
+        let (code, _, stderr) = run_in(&folder.0, &args);
+        assert_eq!(code, Some(1), "{output}: {stderr}");
+        let named = format!("output {output}.stat: ");
+        assert!(stderr.starts_with(&named), "{output}: {stderr}");
+        assert_eq!(contents(&folder.0), before, "{output}");
+    }
+}
