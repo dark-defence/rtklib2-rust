@@ -17,7 +17,7 @@ use crate::session::SessionHandle;
 const SIZES: [egui::Vec2; 2] = [SCREEN, egui::vec2(800.0, 500.0)];
 
 /// A program with the recording of `bytes` open, and its folder.
-fn opened(test: &str, bytes: &[u8]) -> (App, LogFile) {
+pub(super) fn opened(test: &str, bytes: &[u8]) -> (App, LogFile) {
     let file = LogFile::new(test, bytes);
     let mut app = App::offline();
     open_and_read(&mut app, vec![file.path()]);
@@ -25,7 +25,7 @@ fn opened(test: &str, bytes: &[u8]) -> (App, LogFile) {
 }
 
 /// The texts of a frame of the whole window of `size`, each with its place.
-fn texts(app: &mut App, size: egui::Vec2) -> Vec<(String, egui::Rect)> {
+pub(super) fn texts(app: &mut App, size: egui::Vec2) -> Vec<(String, egui::Rect)> {
     let ctx = app.ctx.clone();
     let mut found = Vec::new();
     for _ in 0..3 {
@@ -50,7 +50,7 @@ fn texts(app: &mut App, size: egui::Vec2) -> Vec<(String, egui::Rect)> {
     found
 }
 
-fn all(app: &mut App) -> String {
+pub(super) fn all(app: &mut App) -> String {
     let texts = texts(app, SCREEN).into_iter();
     texts.map(|(text, _)| text + "\n").collect()
 }

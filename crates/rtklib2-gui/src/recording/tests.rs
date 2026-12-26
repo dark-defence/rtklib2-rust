@@ -139,7 +139,7 @@ pub(crate) fn points(model: &Model, origin: TrackOrigin) -> Points {
     points.map(point_of).collect()
 }
 
-fn point_of(point: &TrackPoint) -> (Option<Time>, [u64; 3], crate::track::SolutionKind) {
+pub(crate) fn point_of(point: &TrackPoint) -> (Option<Time>, [u64; 3], crate::track::SolutionKind) {
     (point.time(), point.ecef().map(f64::to_bits), point.kind())
 }
 

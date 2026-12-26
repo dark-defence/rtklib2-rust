@@ -9,7 +9,7 @@ use rtklib2_formats::ubx::{Frame, FrameReader};
 use rtklib2_stream::session::UbxSppSession;
 
 use super::draw_tests::{SCREEN, click, click_spoken, place_of};
-use super::file_tests::open_and_read;
+use super::recording_tests::{all, opened, texts};
 use super::time_tests::{shown, texts_on_map};
 use super::*;
 use crate::estimate::Estimate;
@@ -23,49 +23,10 @@ use crate::panels::map::Distance;
 use crate::panels::receivers::AGAIN_TEXT;
 use crate::panels::rtklib2::UNWEIGHTED_TEXT;
 use crate::receivers::RECEIVERS_MAX;
-use crate::recording::tests::{LogFile, Points, history, mixed_dated, points, stretch};
+use crate::recording::tests::{LogFile, Points, history, mixed_dated, point_of, points, stretch};
 use crate::recording::{Again, CHANGED_TEXT};
 use crate::recording_clock::{RecordingClock, Tick};
 use crate::track::{TrackPoint, solution_points};
-
-/// A program with the recording of `bytes` open and selected, and its folder.
-fn opened(test: &str, bytes: &[u8]) -> (App, LogFile) {
-    let file = LogFile::new(test, bytes);
-    let mut app = App::offline();
-    open_and_read(&mut app, vec![file.path()]);
-    (app, file)
-}
-
-/// The texts of a frame of the whole window of `size`, each with its place.
-fn texts(app: &mut App, size: egui::Vec2) -> Vec<(String, egui::Rect)> {
-    let ctx = app.ctx.clone();
-    let mut found = Vec::new();
-    for _ in 0..3 {
-        let input = egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
-            ..egui::RawInput::default()
-        };
-        let mut output = ctx.run_ui(input, |ui| app.draw(ui));
-        output.textures_delta.clear();
-        found = output
-            .shapes
-            .iter()
-            .filter_map(|clipped| match &clipped.shape {
-                egui::Shape::Text(text) => {
-                    let rect = text.visual_bounding_rect();
-                    Some((text.galley.text().to_owned(), rect))
-                }
-                _ => None,
-            })
-            .collect();
-    }
-    found
-}
-
-fn all(app: &mut App) -> String {
-    let texts = texts(app, SCREEN).into_iter();
-    texts.map(|(text, _)| text + "\n").collect()
-}
 
 fn id(app: &App) -> ReceiverId {
     app.entry().id()
@@ -143,7 +104,7 @@ fn library(bytes: &[u8], weighted: bool) -> Points {
     session.push_bytes(bytes, &mut events);
     let update = crate::live_spp::tests::update(1, events, Instant::now());
     solution_points(&update)
-        .map(|p: TrackPoint| (p.time(), p.ecef().map(f64::to_bits), p.kind()))
+        .map(|point: TrackPoint| point_of(&point))
         .collect()
 }
 
