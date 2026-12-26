@@ -180,7 +180,8 @@ let results = run_all(&plan(&template)?, &BasePosition::Header, &output, prepare
 
 `plan` gives the names of all runs before a file is read. `run_all` gives one result for
 each `.pos` file: the report, or the error of that file. An error of one file does not end
-the others. `run_planned_to_writer` does one run of the plan into a writer. An output name without time keywords gets all sessions in one file.
+the others, but `PostError::Stopped` from `prepare` does: no further run is started.
+`run_planned_to_writer` does one run of the plan into a writer. An output name without time keywords gets all sessions in one file.
 `PostReport::missing_files` names the files of a span that are not there, and
 `PostReport::skipped` the sessions that had no data.
 
