@@ -376,3 +376,93 @@ fn a_station_without_a_place_message_has_no_place() {
     assert_eq!(station.station_id, Some(611));
     assert_eq!(station.position.into_array(), [0.0; 3]);
 }
+
+// Nobody reads: the channel of one slot is full, the steps go on and the events join.
+// One message 1005 of 25 bytes comes each second for 700 s.
+#[test]
+fn joined_events_keep_the_totals_and_drop_old_times() {
+    let frame = messages_of("rtcm/station_handover.rtcm3").swap_remove(0);
+    assert_eq!(frame.len(), 25);
+    let mut rig = rig(vec![frame; 700], 1);
+    let start = Instant::now();
+    for i in 0..700 {
+        let flow = rig.session.step(start + Duration::from_secs(i));
+        assert_eq!(flow, CasterFlow::Continue);
+    }
+    let mut total = CasterData::default();
+    take_data(&rig.events, &mut total);
+    rig.session.sink.flush();
+    let Ok(CasterEvent::Data(joined)) = rig.events.try_recv() else {
+        panic!("one joined event waits");
+    };
+    let newest = start + Duration::from_secs(699);
+    let kept = |at: Instant| newest - at <= HISTORY_WINDOW;
+    assert!(joined.reads.iter().all(|&(at, _)| kept(at)));
+    assert!(joined.messages.iter().all(|&(at, _)| kept(at)));
+    // The reads at 99 s to 699 s.
+    assert_eq!(joined.messages.len(), 601);
+    total.join(*joined);
+    assert_eq!(numbers(&total), BTreeMap::from([(1005, 700)]));
+    assert_eq!(total.bytes, 700 * 25);
+    assert_eq!(total.reader.frames, 700);
+    assert!(rig.events.try_recv().is_err(), "nothing else waits");
+}
+
+#[test]
+fn the_position_goes_to_the_caster_and_the_first_error_ends() {
+    let link = FakeCaster {
+        reads: VecDeque::from([Ok(Vec::new()), Err(ErrorKind::ConnectionReset)]),
+        ..FakeCaster::default()
+    };
+    let written = Arc::clone(&link.written);
+    let mut rig = rig_over(link, 8);
+    let start = Instant::now();
+    let fix = gga_fix(&live(noon_pvt(), start), start).expect("a fix");
+    rig.commands.send(CasterCommand::Gga(true)).unwrap();
+    rig.commands
+        .send(CasterCommand::Fix(fix.clone(), start))
+        .unwrap();
+    assert_eq!(rig.session.step(start), CasterFlow::Continue);
+    assert_eq!(*written.lock().unwrap(), gga(&fix).into_bytes());
+    assert!(matches!(rig.events.try_recv(), Ok(CasterEvent::GgaSent(at)) if at == start));
+    assert_eq!(
+        rig.session.step(start),
+        CasterFlow::Ended("input or output error: connection reset".to_owned())
+    );
+}
+
+#[test]
+fn a_port_that_is_gone_is_forgotten_and_the_switch_goes_at_once() {
+    let mut rig = rig(vec![vec![1, 2, 3]], 8);
+    let (port, port_receiver) = mpsc::channel();
+    rig.commands.send(CasterCommand::Port(Some(port))).unwrap();
+    rig.commands.send(CasterCommand::Forward(false)).unwrap();
+    assert_eq!(rig.session.step(Instant::now()), CasterFlow::Continue);
+    let handed = handed_over(&port_receiver);
+    // The switch first, with no bytes; then the read.
+    assert_eq!(handed.len(), 2);
+    assert!(handed[0].bytes.is_empty() && !handed[0].forward);
+    assert_eq!(handed[1].bytes, [1, 2, 3]);
+    drop(port_receiver);
+    rig.commands.send(CasterCommand::Forward(false)).unwrap();
+    assert_eq!(rig.session.step(Instant::now()), CasterFlow::Continue);
+    assert!(rig.session.port.is_none());
+}
+
+#[test]
+fn a_dropped_connection_reads_and_sends_nothing() {
+    let link = FakeCaster {
+        reads: VecDeque::from([Ok(vec![1])]),
+        ..FakeCaster::default()
+    };
+    let read_calls = Arc::clone(&link.read_calls);
+    let mut rig = rig_over(link, 8);
+    let (port, port_receiver) = mpsc::channel();
+    rig.commands.send(CasterCommand::Port(Some(port))).unwrap();
+    drop(rig.commands);
+    assert_eq!(rig.session.start(Instant::now()), CasterFlow::Dropped);
+    assert_eq!(rig.session.step(Instant::now()), CasterFlow::Dropped);
+    assert_eq!(*read_calls.lock().unwrap(), 0);
+    assert!(handed_over(&port_receiver).is_empty());
+    assert!(rig.events.try_recv().is_err());
+}
