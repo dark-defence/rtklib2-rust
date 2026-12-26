@@ -1,6 +1,6 @@
-//! East, north and up of the points of a file about an origin that the user picks: its own
-//! mean, the mean, an end or the straight line of a reference file, the base station, or the
-//! known point. It changes no reference frame and has no drawing code.
+//! East, north and up of the points of a file about an origin that the user picks: its
+//! own mean, the mean, an end or the straight line of a reference file, the base station,
+//! or the known point. It changes no reference frame and has no drawing code.
 
 use rtklib2_core::coord::{EcefPosition, Geodetic, ecef_to_geodetic};
 use rtklib2_core::time::Time;

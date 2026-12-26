@@ -184,8 +184,8 @@ fn the_rows_of_a_known_point_are_those_of_the_marks() {
         assert_eq!(has, up, "{row:?}");
         assert_eq!(row.ends.expect("a line")[0], point.ground());
     }
-    // No age while the time does not stand at a moment: without one the marks are those
-    // of the end of a recording, and the slow track ends before it.
+    // No age while the time does not stand at a moment: without one the marks are
+    // those of the end of a recording, and the slow track ends before it.
     let held = rows_with(&[&fast, &slow], None, false, chosen, Some(10.3));
     assert!(held.rows[1].kind.is_some(), "a mark: {held:?}");
     assert_eq!(held.rows[1].age_s, None, "{held:?}");
