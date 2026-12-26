@@ -1746,6 +1746,8 @@ fn picture_compute_again() {
             for (name, view) in [
                 ("running", View::Map),
                 ("map", View::Map),
+                ("alone", View::Map),
+                ("compare", View::Map),
                 ("plots", View::Plots),
             ] {
                 let mut app = App::offline();
@@ -1764,6 +1766,11 @@ fn picture_compute_again() {
                     std::thread::sleep(Duration::from_millis(1));
                     app.poll(&ctx);
                 }
+                if name == "alone" {
+                    app.layers.hide(TrackOrigin::Raw(id));
+                    app.layers.hide(TrackOrigin::Processed(id));
+                }
+                app.map.compare.on = name == "compare";
                 // **Show all**, so that the tracks fill the map.
                 let shot = shoot_frames(
                     &state,
