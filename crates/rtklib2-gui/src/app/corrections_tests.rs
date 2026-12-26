@@ -230,17 +230,20 @@ fn the_end_of_the_program_waits_for_no_caster_thread() {
     drop(release);
 }
 
-// A new connection takes the end of the one before out of the status bar; another
-// text stays.
+// A new connection takes the end of the one before out of the status bar, which then
+// tells the state of the port; another text stays.
 #[test]
 fn a_new_connection_clears_the_old_end_from_the_status() {
-    for (before, after) in [
-        ("The corrections ended: made-up", ""),
-        ("made-up status", "made-up status"),
+    let ended = "The corrections ended: made-up";
+    for (port, before, after) in [
+        (false, ended, "Not connected"),
+        (true, ended, "Connected"),
+        (false, "made-up status", "made-up status"),
     ] {
         let mut app = App::offline();
         let id = app.entry().id();
         app.entry_mut().model.status = before.to_owned();
+        app.entry_mut().model.connected = port;
         let (handle, _feed, _) = fed();
         open(&mut app, id, handle);
         let start = Instant::now();

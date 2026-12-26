@@ -29,6 +29,9 @@ use crate::track::{TrackOrigin, TrackStore, receiver_point, receiver_time, solut
 /// Text of the status bar while no receiver is connected.
 pub(crate) const STATUS_NOT_CONNECTED: &str = "Not connected";
 
+/// Text of the status bar once the port of the receiver is open.
+pub(crate) const STATUS_CONNECTED: &str = "Connected";
+
 /// What the status bar calls the write of the messages of the panels.
 const PURPOSE_GUI_MESSAGES: &str = "GUI messages in RAM";
 
@@ -325,7 +328,7 @@ impl Model {
     /// Takes one event of the I/O thread. Returns `true` when it was the last one.
     pub(crate) fn apply(&mut self, event: Event) -> bool {
         match event {
-            Event::Opened => self.status = "Connected".to_owned(),
+            Event::Opened => self.status = STATUS_CONNECTED.to_owned(),
             Event::Message(decoded, at) => {
                 self.counts.record(decoded.class_id(), at);
                 // Without a valid date and time the last time of the receiver stays.

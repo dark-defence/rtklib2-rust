@@ -13,7 +13,7 @@ use crate::corrections::{Corrections, ENDED_STATUS, State};
 use crate::layers::Source;
 use crate::live_spp::{SppSwitch, SwitchStep, spp_outputs_request};
 use crate::message::Latest;
-use crate::model::Model;
+use crate::model::{Model, STATUS_CONNECTED, STATUS_NOT_CONNECTED};
 use crate::open::OpenFile;
 use crate::panels::config::ConfigButton;
 use crate::position::{Names, RECEIVER_NAME};
@@ -536,7 +536,13 @@ impl Receiver {
         // The end of an earlier connection is old news while the caster is connected.
         if self.corrections.state == State::Connected && self.model.status.starts_with(ENDED_STATUS)
         {
-            self.model.status.clear();
+            // What holds for the port of the receiver takes its place.
+            let port = if self.model.connected {
+                STATUS_CONNECTED
+            } else {
+                STATUS_NOT_CONNECTED
+            };
+            self.model.status = port.to_owned();
         }
         self.corrections.follow_fix(&self.model.live, now);
         let idle = wants_idle_repaint(self.has_session(), &self.model.live, now)
