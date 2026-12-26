@@ -758,10 +758,7 @@ impl App {
             .collect();
         self.layers.follow(&self.files, &listed);
         for one in self.receivers.iter() {
-            let tracks = one.model.tracks.tracks().iter();
-            let unweighted = tracks
-                .map(crate::track::Track::origin)
-                .any(|origin| origin == TrackOrigin::Unweighted(one.id()));
+            let unweighted = one.model.tracks.has(TrackOrigin::Unweighted(one.id()));
             self.layers.note_unweighted(one.id(), unweighted);
             if one.recording().is_some() {
                 self.layers.note_recording(one.id());
@@ -973,10 +970,8 @@ impl App {
         let (view_time, now) = receiver.times(now);
         let recording = receiver.recording().is_some();
         let has_epochs = receiver.replay().is_some_and(Replay::has_epochs);
-        let tracks = receiver.model.tracks.tracks().iter();
-        let unweighted = tracks
-            .map(crate::track::Track::origin)
-            .any(|origin| origin == TrackOrigin::Unweighted(receiver.id()));
+        let second = TrackOrigin::Unweighted(receiver.id());
+        let unweighted = receiver.model.tracks.has(second);
         let switch = &receiver.spp_switch;
         let model = &mut receiver.model;
         let ended = model.has_ended();

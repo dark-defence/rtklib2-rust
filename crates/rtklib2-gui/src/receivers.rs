@@ -300,17 +300,16 @@ impl Receiver {
     }
 
     /// Whether **Compute without weight** can be asked for: a recording with a position
-    /// of rtklib2 that has no track without the weight, and with a file that was not
-    /// changed.
+    /// of rtklib2 that has no track without the weight, and with a file that is not known
+    /// to have changed.
     pub(crate) fn offers_again(&self) -> bool {
         let Some(recording) = self.recording() else {
             return false;
         };
-        let tracks = self.model.tracks.tracks();
-        let has = |origin| tracks.iter().any(|track| track.origin() == origin);
+        let tracks = &self.model.tracks;
         matches!(recording.again, Again::Idle | Again::Failed(_))
-            && has(TrackOrigin::Processed(self.id))
-            && !has(TrackOrigin::Unweighted(self.id))
+            && tracks.has(TrackOrigin::Processed(self.id))
+            && !tracks.has(TrackOrigin::Unweighted(self.id))
             && !recording
                 .replay
                 .as_ref()

@@ -726,12 +726,17 @@ impl TrackStore {
         }
     }
 
+    /// Whether there is a track of `origin`.
+    pub(crate) fn has(&self, origin: TrackOrigin) -> bool {
+        self.tracks.iter().any(|track| track.origin == origin)
+    }
+
     /// Removes the track of `origin`.
     pub(crate) fn clear(&mut self, origin: TrackOrigin) {
         self.tracks.retain(|track| track.origin != origin);
     }
 
-    /// The tracks: the receiver first, then rtklib2.
+    /// The tracks: the receiver first, then rtklib2, then that without the weight.
     pub(crate) fn tracks(&self) -> &[Track] {
         &self.tracks
     }

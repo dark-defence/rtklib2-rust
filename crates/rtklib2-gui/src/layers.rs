@@ -609,7 +609,7 @@ pub(crate) struct LayerList {
     /// The row of each calculation, in order.
     #[cfg(test)]
     calculated: Vec<TrackOrigin>,
-    /// Two rows for each receiver, one for each file of the list and one for each track
+    /// The rows of each receiver, one for each file of the list and one for each track
     /// with times of a KML file, which holds its look: its box is one of `kml`.
     rows: Vec<(TrackOrigin, RowState)>,
     /// The boxes of each open KML file, as [`kml_rows::start_boxes`] lays them out.
@@ -1220,7 +1220,7 @@ impl LayerList {
         })
     }
 
-    /// Draws the two rows of the receiver `id`. Returns what the user asks the program
+    /// Draws the rows of the receiver `id`. Returns what the user asks the program
     /// to do.
     pub(crate) fn receiver_rows(
         &mut self,

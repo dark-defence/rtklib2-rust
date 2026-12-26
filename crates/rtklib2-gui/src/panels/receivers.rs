@@ -333,7 +333,7 @@ fn origins(one: &Receiver) -> impl Iterator<Item = TrackOrigin> {
 }
 
 /// The position of `one` that **Copy** of its lines takes: the one that it reports,
-/// else the one of rtklib2.
+/// else the one of rtklib2, else the one without the weight.
 pub(crate) fn copy_origin(one: &Receiver) -> Option<TrackOrigin> {
     origins(one).min()
 }
