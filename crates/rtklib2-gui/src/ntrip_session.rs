@@ -102,6 +102,14 @@ impl CasterData {
     /// Adds the data that came after this one. Counts and totals stay exact; an arrival
     /// time older than [`HISTORY_WINDOW`] before the newest read goes.
     fn join(&mut self, newer: CasterData) {
+        for (number, newer) in newer.older {
+            let older = self.older.entry(number).or_insert(Older {
+                count: 0,
+                last: newer.last,
+            });
+            older.count += newer.count;
+            older.last = older.last.max(newer.last);
+        }
         self.reads.extend(newer.reads);
         self.messages.extend(newer.messages);
         self.bytes = newer.bytes;
