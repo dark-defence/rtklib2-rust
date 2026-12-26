@@ -379,9 +379,11 @@ fn planned(
 impl PlanTemplate {
     /// Sorts arguments that hold `*` or keywords into the lists of [`PlanTemplate::files`],
     /// as [`PostFiles::from_arguments`] sorts names of files: by the first header line of
-    /// the first file that an argument names in any run and that has a kind of a run, so
-    /// that a bad file of one station fails the runs of that station only. The other
-    /// fields are set first. The lists keep the arguments as given.
+    /// the first file of an argument, over all runs, that is a RINEX observation or
+    /// navigation file. A file that is not there, cannot be read or is of another kind is
+    /// passed over, so that a bad file of one station fails the runs of that station only.
+    /// When no file is left, the error is that of the first one. The other fields are set
+    /// first. The lists keep the arguments as given.
     ///
     /// # Errors
     ///
@@ -402,7 +404,7 @@ impl PlanTemplate {
             let mut first_error = None;
             let mut listed = false;
             for file in named_files(&runs, at) {
-                match files.list_by_type(argument, &file?) {
+                match file.and_then(|file| files.list_by_type(argument, &file)) {
                     Ok(()) => listed = true,
                     Err(error @ PostError::ThirdReceiver { .. }) => return Err(error),
                     Err(error) => {
