@@ -250,6 +250,12 @@ fn keys_in_a_field_change_no_moment() {
     assert!(app.known.fields()[0].contains('.'), "the field has it");
 }
 
+/// Presses `.` and Space: the next epoch, and Play.
+fn step_and_play(app: &mut App) {
+    frame_sized(app, HIGH, vec![key(egui::Key::Period, true)]);
+    hit(app, egui::Key::Space);
+}
+
 // The window alone keeps the keys of the time bar off, with no field in use.
 #[test]
 fn keys_change_no_moment_while_the_window_is_open() {
@@ -259,10 +265,14 @@ fn keys_change_no_moment_while_the_window_is_open() {
     app.cursor.keep(midnight() + 1.0);
     app.known.open();
     shown(&mut app, HIGH);
-    frame_sized(&mut app, HIGH, vec![key(egui::Key::Period, true)]);
-    hit(&mut app, egui::Key::Space);
+    step_and_play(&mut app);
     assert!(!app.cursor.playing());
     assert_eq!(app.cursor.at(), Some(midnight() + 1.0));
+    // Without the window the same keys work.
+    app.known.close();
+    shown(&mut app, HIGH);
+    step_and_play(&mut app);
+    assert!(app.cursor.playing());
 }
 
 /// The window of one KML place in the middle of a map 200 m wide, ready to pick.
@@ -273,6 +283,8 @@ fn picking() -> App {
     let camera = app.map.camera.as_mut().expect("a camera");
     camera.width_m = 200.0;
     app.known.open();
+    let (_, shapes) = shown(&mut app, HIGH);
+    assert!(has(&shapes, "Use"), "the window is there");
     click_on(&mut app, "Pick on the map");
     assert!(app.known.picking());
     app
@@ -369,6 +381,15 @@ fn a_pick_on_a_mark_takes_no_moment() {
     let before = app.cursor.at();
     assert_eq!(before, Some(midnight()), "a click on the mark keeps it");
     app.known.open();
+    // Without a pick a click on another mark keeps its moment.
+    for _ in 0..40 {
+        frame_sized(&mut app, HIGH, Vec::new());
+    }
+    click_in(&mut app, HIGH, marks[2]);
+    assert_ne!(app.cursor.at(), before);
+    app.cursor.keep(before.expect("a moment"));
+    app.known.open();
+    shown(&mut app, HIGH);
     click_on(&mut app, "Pick on the map");
     let other = marks[2];
     frame_sized(&mut app, HIGH, vec![egui::Event::PointerMoved(other)]);
@@ -413,16 +434,27 @@ fn the_base_station_of_a_file_is_taken() {
     assert!(matches!(point.source, Source::Base(_)));
 }
 
+// The list of the base stations is off without a file that names one, and holds only
+// the files that name one.
 #[test]
-fn a_file_without_a_base_station_leaves_the_button_off() {
-    let mut app = App::offline();
-    app.view = View::Map;
-    open_files(&mut app, &[("a", &[0.0, 1.0])]);
+fn only_files_with_a_base_station_are_offered() {
+    let mut app = stored(&["spp_multi_str1"]);
     app.known.open();
     click_on(&mut app, "Base station of a file...");
     shown(&mut app, HIGH);
     assert!(!egui::Popup::is_any_open(&app.ctx), "no list opens");
     assert!(app.known.point().is_none());
+    let mut app = stored(&["rtk_multi_ar_cont", "spp_multi_str1"]);
+    app.known.open();
+    let closed = shown(&mut app, HIGH).1;
+    let shapes = click_on(&mut app, "Base station of a file...");
+    assert!(egui::Popup::is_any_open(&app.ctx), "a list opens");
+    let count = |shapes: &[egui::Shape], name: &str| {
+        texts(shapes).iter().filter(|one| one.0 == name).count()
+    };
+    let more = |name: &str| count(&shapes, name) - count(&closed, name);
+    assert_eq!(more("rtk_multi_ar_cont.pos"), 1, "{}", words(&shapes));
+    assert_eq!(more("spp_multi_str1.pos"), 0, "{}", words(&shapes));
 }
 
 // A card of one track offers the button, a removed point gives back the default, and
@@ -484,7 +516,9 @@ fn the_point_is_in_no_status_line_and_no_debug_text() {
     for (text, _) in status {
         debug.push_str(&text);
     }
+    let held = app.known.fields().join(" ");
     for part in ["35.315", "149.010", "4321"] {
+        assert!(held.contains(part), "the panel has it: {held}");
         assert!(!debug.contains(part), "{debug}");
     }
 }

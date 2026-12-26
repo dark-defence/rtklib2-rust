@@ -56,6 +56,9 @@ fn a_debug_text_has_the_source_and_no_number_or_name() {
     ] {
         point.source = source;
         let text = format!("{point:?}");
+        // The point holds what its debug text leaves out.
+        let held = texts(&point.place).join(" ") + point.label();
+        assert!(held.contains("12.345") && held.contains("4321"), "{held}");
         for part in ["12.345", "98.765", "4321", "secret"] {
             assert!(!text.contains(part), "{text}");
         }

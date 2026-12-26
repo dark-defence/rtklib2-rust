@@ -112,6 +112,12 @@ impl KnownPanel {
         &self.texts
     }
 
+    /// Does what the cross of the window does.
+    #[cfg(all(test, debug_assertions))]
+    pub(crate) fn close(&mut self) {
+        self.open = false;
+    }
+
     /// Does what the button **Use** does, and closes the window.
     #[cfg(all(test, debug_assertions))]
     pub(crate) fn use_fields_of_window(&mut self) {

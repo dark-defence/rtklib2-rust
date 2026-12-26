@@ -74,7 +74,7 @@ fn slow() -> Track {
 fn rows(tracks: &[&Track], at: Option<f64>, playing: bool, choice: Option<usize>) -> Table {
     let choice = choice.map(|one| Chosen::Track(tracks[one].origin()));
     let heights = vec![Some(Heights::Ellipsoid); tracks.len()];
-    rows_with(tracks, at, playing, (choice, None, &heights))
+    rows_with(tracks, at, playing, (choice, None, &heights), None)
 }
 
 /// [`rows`] with the known point `point` and the heights of the tracks.
@@ -83,6 +83,7 @@ fn rows_with(
     at: Option<f64>,
     playing: bool,
     (choice, point, heights): (Option<Chosen>, Option<&KnownPoint>, &[Option<Heights>]),
+    end: Option<f64>,
 ) -> Table {
     let shown: Vec<Shown<'_>> = tracks
         .iter()
@@ -110,7 +111,7 @@ fn rows_with(
         shows: None,
         compared: Compared {
             at,
-            end: None,
+            end: end.map(|end| midnight() + end),
             heights,
             point,
         },
@@ -166,7 +167,7 @@ fn the_rows_of_a_known_point_are_those_of_the_marks() {
     let point = known(true);
     let heights = [Some(Heights::Ellipsoid), Some(Heights::Geoid)];
     let chosen = (Some(Chosen::Point), Some(&point), &heights[..]);
-    let got = rows_with(&[&fast, &slow], Some(3.3), false, chosen);
+    let got = rows_with(&[&fast, &slow], Some(3.3), false, chosen, None);
     assert_eq!(got.reference, Referred::Point);
     assert!(got.found);
     assert_eq!(offset(&got, 0)[..2], [0.0, 33.0]);
@@ -183,19 +184,22 @@ fn the_rows_of_a_known_point_are_those_of_the_marks() {
         assert_eq!(has, up, "{row:?}");
         assert_eq!(row.ends.expect("a line")[0], point.ground());
     }
-    // No age while the time does not stand at a moment: the slow track ends early.
-    let short = track(2, &[0.0, 1.0, 2.0], 1.0, beside);
-    let held = rows_with(&[&fast, &short], None, false, chosen);
+    // No age while the time does not stand at a moment: without one the marks are those
+    // of the end of a recording, and the slow track ends before it.
+    let held = rows_with(&[&fast, &slow], None, false, chosen, Some(10.3));
+    assert!(held.rows[1].kind.is_some(), "a mark: {held:?}");
     assert_eq!(held.rows[1].age_s, None, "{held:?}");
     // The point is in no debug text of the card.
     let text = format!("{got:?}");
     let end = got.rows[0].ends.expect("a line")[0][0];
     assert!(!text.contains(&format!("{end}")), "{text}");
-    let playing = rows_with(&[&fast, &slow], Some(3.3), true, chosen);
+    let ends = format!("{:?}", got.rows[0].ends);
+    assert!(ends.contains(&format!("{end}")), "{ends}");
+    let playing = rows_with(&[&fast, &slow], Some(3.3), true, chosen, None);
     assert_eq!(playing.rows[1].age_s, None);
     let flat = known(false);
     let chosen = (Some(Chosen::Point), Some(&flat), &heights[..]);
-    let got = rows_with(&[&fast, &slow], Some(3.3), false, chosen);
+    let got = rows_with(&[&fast, &slow], Some(3.3), false, chosen, None);
     assert!(
         got.rows
             .iter()
@@ -209,7 +213,7 @@ fn a_choice_of_no_known_point_is_the_default() {
     let (fast, slow) = (fast(), slow());
     let heights = [Some(Heights::Ellipsoid); 2];
     let chosen = (Some(Chosen::Point), None, &heights[..]);
-    let got = rows_with(&[&fast, &slow], Some(3.0), false, chosen);
+    let got = rows_with(&[&fast, &slow], Some(3.0), false, chosen, None);
     assert_eq!(got.reference, Referred::Track(0));
 }
 

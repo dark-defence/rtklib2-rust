@@ -313,6 +313,23 @@ fn the_hover_about_the_point_has_no_up_without_two_ellipsoid_heights() {
 }
 
 #[test]
+fn a_track_with_no_position_says_so_about_the_known_point() {
+    let empty = Arc::new(Points::default());
+    let mut untimed = Points::default();
+    untimed.push(TrackPoint::new(
+        None,
+        point(0.0, 1.0).ecef(),
+        SolutionKind::Fix,
+    ));
+    for points in [empty, Arc::new(untimed)] {
+        let tracks = [of(1, "a", 0, &points)];
+        let listed = computed(&mut Against::default(), &tracks, known(5.0, true, 1));
+        assert_eq!(number(&listed, 1), Some("no position"));
+        assert_eq!(listed.rows[&TrackOrigin::File(1)].hover, "no position");
+    }
+}
+
+#[test]
 fn a_point_without_a_time_is_not_counted_about_the_known_point() {
     let mut points = (*track(3, 0.0)).clone();
     let far = point(9.0, 100.0);

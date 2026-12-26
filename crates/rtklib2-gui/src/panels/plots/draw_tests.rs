@@ -912,16 +912,20 @@ fn a_known_point_is_in_no_debug_text() {
     let all = plotted(&files);
     let ctx = egui::Context::default();
     let (mut view, _) = about(&ctx, Relative::Known, &all, SCREEN);
-    view.set_known(Some(TypedPlace {
+    let place = TypedPlace {
         latitude_deg: 12.345_678_9,
         longitude_deg: 98.765_432_1,
         height_m: Some(4321.5),
-    }));
+    };
+    view.set_known(Some(place));
+    // The fields of the window show what the debug text leaves out.
+    let held = crate::known_point::texts(&place).join(" ");
     let last = settled(&ctx, &mut view, &all, true, SCREEN);
     assert!(last.text.contains("Relative to the known point."));
     let debug = format!("{view:?}");
     assert!(debug.contains("Known"), "{debug}");
     for number in ["12.3456", "98.7654", "4321"] {
+        assert!(held.contains(number), "{held}");
         assert!(!debug.contains(number), "{debug}");
     }
 }
