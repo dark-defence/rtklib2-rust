@@ -44,6 +44,14 @@
 //!   `file-rcvantfile` is read only by a relative run that names a type;
 //!   RTKLIB-EX ends with an error when it cannot open the file, also when no type
 //!   is named.
+//! - KD-RX8: a status level above 0, from `-y` or from `out-outstat`, with no `-o`
+//!   is an error. RTKLIB-EX writes a file `.stat` in the working folder.
+//! - KD-ST6: the status file has the name of the solution file plus `.stat`. This
+//!   command refuses time key words in `-o`. RTKLIB-EX replaces such words in the
+//!   name of the status file with the time of the computer clock and then starts
+//!   a new file at midnight; when the new name is the same, the earlier lines are
+//!   lost. A status file that cannot be opened is an error here, and no output is
+//!   made or changed. RTKLIB-EX goes on without it, with no message.
 //!
 //! An output that names an input, and the other inputs that the run refuses, have
 //! their labels in `rtklib2_stream::post_files`.
@@ -62,7 +70,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use args::{Command, Config, HELP_TEXT};
 use rtklib2_core::post::{Direction, PostMethod, PostStep};
 use rtklib2_formats::keywords::has_time_keyword;
-use rtklib2_formats::options::{OptionSet, OptionValue, read_options_file};
+use rtklib2_formats::options::{OptionSet, read_options_file};
 use rtklib2_formats::pos::{PosForm, PosOptions};
 use rtklib2_stream::file::OutputFailure;
 use rtklib2_stream::post_files::{
@@ -78,9 +86,6 @@ const EXIT_FAILURE: u8 = 1;
 
 /// The names of the receivers in a file name, which this command does not replace.
 const RECEIVER_KEYWORDS: [&str; 2] = ["%r", "%b"];
-
-/// The key of the status file, which this command does not write.
-const STATUS_KEY: &str = "out-outstat";
 
 /// Reads the arguments after the command name. Gives the arguments of a run, or
 /// the exit code of a program that is done: the help, the version or an error,
@@ -162,19 +167,12 @@ fn attempt(
 ) -> Result<(usize, usize, PostReport), String> {
     let set = option_set(config, messages).map_err(|error| error.to_string())?;
     // The antenna types are not refused here: `setup::set_antennas` takes them.
-    let mut refused: Vec<String> = set
+    let refused: Vec<String> = set
         .unsupported()
         .iter()
         .filter(|value| !setup::ANTENNA_TYPE_KEYS.contains(&value.key))
         .map(ToString::to_string)
         .collect();
-    // The lists of unsupported values do not name the key; this command writes no
-    // status file.
-    if let Some(OptionValue::Choice { name, number }) = set.get(STATUS_KEY)
-        && *number > 0
-    {
-        refused.push(format!("{STATUS_KEY}={name}"));
-    }
     if !refused.is_empty() {
         let lines: Vec<String> = refused
             .iter()

@@ -12,6 +12,8 @@
 mod common;
 #[path = "../../rtklib2-formats/tests/rtk_harness/mod.rs"]
 mod rtk_harness;
+#[path = "../../rtklib2-formats/tests/status_text/mod.rs"]
+mod status_text;
 
 use std::io::Write;
 use std::ops::ControlFlow;
@@ -39,6 +41,7 @@ use common::{
 use rtk_harness::{
     RtkRun, WHOLE_C_TEXT_RULE, navsys_systems, pair_options, solution_from_pos_line,
 };
+use status_text::{assert_single_status, status_keys};
 
 /// The program name of the stored files.
 const PROGRAM: &str = "RTKLIB ver.EX 2.5.1";
@@ -471,14 +474,6 @@ fn files_of_two_versions_give_the_lines_of_one_file() {
     }
     assert_lines("mix", &text, &c);
     assert_eq!(parse_pos_lines(&text).len(), 4);
-}
-
-/// The kind, the week, the time and the satellite of each status line.
-fn status_keys(text: &str) -> Vec<Vec<&str>> {
-    let keys = |line: &str| if line.starts_with("$SAT") { 5 } else { 3 };
-    text.lines()
-        .map(|line| line.split(',').take(keys(line)).collect())
-        .collect()
 }
 
 #[test]
@@ -1025,27 +1020,6 @@ fn a_single_point_run_gives_the_lines_of_c() {
     }
     assert_lines("single", &text, &c);
     assert_eq!(lines.len(), 2);
-}
-
-/// Velocity lines of a status file that are equal up to one unit of the last digit (known
-/// difference K8, point 7, of `rtklib2_formats::rinex::obs`: the Doppler of the reader).
-fn assert_single_status(port: &str, c: &str) {
-    assert_eq!(port.lines().count(), c.lines().count());
-    for (port, c) in port.lines().zip(c.lines()) {
-        if port == c {
-            continue;
-        }
-        assert!(c.starts_with("$VELACC"), "{port}\n{c}");
-        let numbers = |line: &str| -> Vec<f64> {
-            let fields = line.split(',').skip(1);
-            fields
-                .map(|field| field.parse().expect("a number"))
-                .collect()
-        };
-        for (ours, theirs) in numbers(port).iter().zip(numbers(c)) {
-            assert!((ours - theirs).abs() < 1.5e-4, "{port}\n{c}");
-        }
-    }
 }
 
 /// The status file of a combined run holds the lines of both passes, forward first.

@@ -83,6 +83,7 @@ a whole is an error.
 | `-u` | Time in UTC [GPST] |
 | `-d col` | Decimals of the time [3] |
 | `-s sep` | Field separator [blank] |
+| `-y level` | Solution status file, needs `-o`: 0 or below off, 1 states, 2 and more also the satellites (`out-outstat`) [0] |
 
 ## Base position
 
@@ -150,6 +151,16 @@ type with no entry in the file is named on standard error, and the delta alone i
   example `/dev/null` or a named pipe. A run without time marks leaves an events file of an
   earlier run as it is and says so. After a stop the file has the marks whose next epoch
   the run took up; after a stop of a combined run it has the header only.
+- With `-y 1` or `out-outstat` `state` the program also writes the solution status file:
+  the states of each epoch that has a solution. With `-y 2` or `residual` it also has one
+  line for each satellite and frequency. Its name is that of `-o` plus `.stat`:
+  `-o out.pos` gives `out.pos.stat`. It replaces an old one and follows the same rules for
+  inputs. `-y` stands over `out-outstat`; 0 writes no status file and leaves an old one.
+  Without `-o` a level above 0 is an error. The status file is made also when `-o` is no
+  regular file, for example beside a named pipe or a link to a device. For `-o /dev/null`
+  its name is `/dev/null.stat`; without the right to write in `/dev` the run ends with an
+  error. A combined run writes the lines of the forward pass and then those of the
+  backward pass.
 
 ## Exit codes and stop
 
@@ -165,8 +176,10 @@ All messages go to standard error. At the end of a run one line says
 `SIGINT` (Ctrl-C) and `SIGTERM` stop a run once its inputs are read: the solutions of the
 epochs before the stop are written, the last line is `stopped: <n> of <m> epochs` and the
 exit code is 1. A combined run that is stopped has no solution line, only the header; it
-solves each epoch twice, so `<m>` is twice the count of rover epochs. Before the inputs are
-read, the signal ends the program and nothing is written.
+solves each epoch twice, so `<m>` is twice the count of rover epochs. The status file holds
+the epochs that were solved before the stop, also in a combined run, whose solution file
+has only the header then. Before the inputs are read, the signal ends the program and
+nothing is written.
 
 ## Examples
 
@@ -181,7 +194,6 @@ rtklib2 rnx2rtkp -p 3 -i -a -l 35.13 139.62 75.8 -o out.pos rover.obs base.obs n
 This version refuses, each with a message:
 
 - the modes `dgps`, `movingbase`, `fixed` and PPP (`-p 1`, `5` to `9`);
-- a solution status file (`-y`, `out-outstat`), which the library can write;
 - NMEA output (`-n`);
 - the other values of the [list of option values that are not
   supported](library.md#option-values-that-are-not-supported), for example precise

@@ -38,8 +38,9 @@ use rtklib2_formats::options::read_options_file;
 use rtklib2_formats::rinex::{ObsReadOptions, read_nav_file, read_obs_file, read_obs_with};
 use rtklib2_formats::status::{StatusLevel, StatusWriter};
 use status_text::{
-    STATUS_FOLDER, VIEW_RUN_LINES, WHOLE_FILE_RUN, changed_lines, check_status_text, check_writers,
-    expected_status, information_of, lines_file_name, without_satellite_lines, writers,
+    STATUS_FOLDER, VELOCITY_FIELDS, VIEW_RUN_LINES, WHOLE_FILE_RUN, changed_lines,
+    check_status_text, check_writers, expected_status, information_of, lines_file_name,
+    without_satellite_lines, writers,
 };
 
 /// The fields that name a status line: the kind, the week and the time of week, and for a
@@ -160,9 +161,6 @@ fn the_status_text_of_three_more_runs_is_that_of_c() {
     }
     assert_eq!(VIEW_RUN_LINES + lines, STATUS_LINES);
 }
-
-/// The fields of the velocity of a `$VELACC` line.
-const VELOCITY_FIELDS: [(&str, std::ops::Range<usize>); 1] = [("$VELACC", 4..7)];
 
 /// The runs whose rover has Doppler, with the count of `$VELACC` lines that may differ from
 /// C on macOS on ARM64 in a release build when the Doppler is that of the reader (known

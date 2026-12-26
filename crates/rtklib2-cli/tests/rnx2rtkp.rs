@@ -15,21 +15,26 @@
 //! deviations must equal the text of the C file, so one step in the last digit of
 //! a position fails. The deviations are held within their bound.
 //!
-//! Errors, messages and exit codes follow the known differences KD-RX1 to KD-RX7
+//! Errors, messages and exit codes follow the known differences KD-RX1 to KD-RX8
 //! of `../src/rnx2rtkp/mod.rs`.
 
 #[path = "../../rtklib2-formats/tests/common/mod.rs"]
 mod common;
+#[path = "../../rtklib2-formats/tests/rtk_harness/mod.rs"]
+mod rtk_harness;
 mod shared;
+#[path = "../../rtklib2-formats/tests/status_text/mod.rs"]
+mod status_text;
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 use common::{
     BASE_LINE_DEVIATION_BOUND, DEVIATION_BOUND, RTK_RATIO_BOUND, STORED_OUTPUT_HOST,
-    assert_printed_position, read_stable_or_original_text,
+    assert_printed_position, read_reference_text, read_stable_or_original_text,
 };
 use shared::{TempDir, program};
+use status_text::{VELOCITY_FIELDS, check_status_text};
 
 /// The files of the GPS pair and its navigation file.
 const GPS: [&str; 3] = [
@@ -186,7 +191,11 @@ fn a_printed_position_passes_one_step_and_fails_two() {
 /// Runs `args` from the workspace root with an output file and compares it with
 /// the C file `c_name`. Gives the last line of stderr.
 fn check(test: &str, args: &[&str], c_name: &str) -> String {
-    let folder = TempDir::new(test);
+    check_in(&TempDir::new(test), test, args, c_name)
+}
+
+/// [`check`] with the output `out.pos` in `folder`.
+fn check_in(folder: &TempDir, test: &str, args: &[&str], c_name: &str) -> String {
     let output = utf8(&folder.file("out.pos"));
     let mut all = vec!["-o", output.as_str()];
     all.extend_from_slice(args);
@@ -474,11 +483,6 @@ fn values_that_the_library_cannot_do_are_listed_and_change_nothing() {
             "option not supported: out-solformat=nmea\n",
         ),
         (
-            "status",
-            &["-y", "1"],
-            "option not supported: out-outstat=state\n",
-        ),
-        (
             "two",
             &["-p", "7", "-n"],
             "option not supported: pos1-posmode=ppp-kine\n\
@@ -487,11 +491,6 @@ fn values_that_the_library_cannot_do_are_listed_and_change_nothing() {
     ] {
         assert_eq!(refused(name, &join(&[options, fixed])), lines, "{name}");
     }
-    let f9p = join(&[&["-k", "testdata/options/f9p_ppk.conf"], &GPS]);
-    assert_eq!(
-        refused("f9p", &f9p),
-        "option not supported: out-outstat=residual\n"
-    );
 }
 
 /// The runs whose option file asks for the lines of the processing options: the
@@ -881,24 +880,6 @@ fn a_base_position_that_the_command_cannot_take_is_refused() {
         let args = join(&[&["-k", &conf], &inputs]);
         assert_eq!(refused("base-refused", &args), expected);
     }
-    // With a status file too: the values that are not supported come in one list,
-    // the status file last, and before the check of the station file.
-    for (lines, expected) in [
-        (
-            "ant2-postype=rtcm",
-            "option not supported: ant2-postype=rtcm\n\
-             option not supported: out-outstat=state\n",
-        ),
-        (
-            "ant2-postype=posfile",
-            "option not supported: out-outstat=state\n",
-        ),
-    ] {
-        let text = format!("pos2-armode=off\n{lines}\nout-outstat=state\n");
-        std::fs::write(&conf, text).unwrap();
-        let args = join(&[&["-k", &conf], &GPS]);
-        assert_eq!(refused("base-and-status", &args), expected);
-    }
 }
 
 /// The options that the library took into the engines are those of a run: the run
@@ -911,31 +892,6 @@ fn a_run_with_the_ionosphere_of_qzss_gives_the_file_of_c() {
     let values = ["testdata/rinex/brdc3050_header.12q"];
     let args = join(&[&conf, &files, &values]);
     check("qzss", &args, "spp_qzss_str1.pos");
-}
-
-/// A status file that the library can write is no output of this command: the run
-/// is refused and no file is made, also for a single point run.
-#[test]
-fn a_status_file_of_an_option_file_or_of_the_command_line_is_refused() {
-    let folder = TempDir::new("status");
-    for (name, word) in [("state.conf", "state"), ("residual.conf", "residual")] {
-        let conf = utf8(&folder.file(name));
-        std::fs::write(&conf, format!("pos1-posmode=single\nout-outstat={word}\n")).unwrap();
-        let before = contents(&folder.0);
-        for args in [&["-k", &conf, "-o", "out.pos"][..], &["-k", &conf]] {
-            assert_eq!(
-                refused_in(&folder.0, args, false),
-                format!("option not supported: out-outstat={word}\n")
-            );
-            assert_eq!(contents(&folder.0), before, "{args:?}");
-        }
-    }
-    let folder = TempDir::new("status-y");
-    assert_eq!(
-        refused_in(&folder.0, &["-p", "0", "-y", "2", "-o", "out.pos"], false),
-        "option not supported: out-outstat=residual\n"
-    );
-    assert!(contents(&folder.0).is_empty());
 }
 
 /// Each input that cannot be used is refused with its own text, and no file is
@@ -1037,8 +993,9 @@ fn runs_with_antennas_give_the_files_of_c() {
 }
 
 /// A type with no entry in the antenna file is named for each receiver (known
-/// difference KD-RX7), with a control character of the name escaped. The run
-/// goes on with the delta. A file that cannot be read ends it.
+/// difference KD-RX7 of `../src/rnx2rtkp/mod.rs`), with a control character of
+/// the name escaped. The run goes on with the delta. A file that cannot be read
+/// ends it.
 #[test]
 fn an_antenna_that_is_not_in_the_file_is_named() {
     let folder = TempDir::new("no-antenna");
@@ -1218,4 +1175,220 @@ fn an_output_that_is_a_device_gets_no_events_file() {
         assert_eq!(stderr.lines().last(), Some("time marks: 6"), "{output}");
     }
     assert_eq!(contents(&folder.file("")), before);
+}
+
+/// Runs `args` with the output `out.pos`, compares it with the C file `c_pos` and
+/// gives the text of the status file `out.pos.stat`. A file that is not there
+/// gives an empty text, so the compare with C fails.
+fn status_of(test: &str, args: &[&str], c_pos: &str) -> String {
+    let folder = TempDir::new(test);
+    check_in(&folder, test, args, c_pos);
+    std::fs::read_to_string(folder.file("out.pos.stat")).unwrap_or_default()
+}
+
+/// The status file of each level and run is that of RTKLIB-EX. A number with a
+/// point may differ by one unit of its last digit. In a release build on macOS
+/// ARM64 only the velocity of `post_flags` and `post_stat_single` may differ so.
+#[test]
+fn a_status_file_is_that_of_c() {
+    // Level 1, a combined run by options only. The Doppler of the reader can
+    // move a velocity by one unit (known difference K8 of
+    // `rtklib2_formats::rinex::obs`).
+    let flags = [
+        &[
+            "-p", "3", "-m", "20", "-sys", "G,R,E", "-f", "1", "-c", "-i",
+        ][..],
+        &["-r", "-4467075.2351", "2683011.8470", "-3667007.0409"],
+        &["-t", "-u", "-d", "1", "-s", ";", "-y", "1", "-ti", "900"],
+        &MULTI,
+    ];
+    let status = status_of("flags-stat", &join(&flags), "post_flags.pos");
+    let c = read_reference_text("post_flags.pos.stat");
+    check_status_text("post_flags", &status, &c, &[], &VELOCITY_FIELDS);
+    assert_eq!(status.lines().count(), 24);
+
+    let option_file = |name: &str| format!("testdata/reference/{name}.conf");
+    let run = |name: &str, step: &str, inputs: &[&str]| {
+        let conf = option_file(name);
+        let args = join(&[&["-k", &conf, "-ti", step], inputs]);
+        let status = status_of(name, &args, &format!("{name}.pos"));
+        (status, read_reference_text(&format!("{name}.pos.stat")))
+    };
+    let (status, c) = run("post_stat_single", "600", &MULTI);
+    check_status_text("post_stat_single", &status, &c, &[], &VELOCITY_FIELDS);
+    assert_eq!(status.lines().count(), 230);
+
+    let (status, c) = run("post_stat_comb", "300", &GPS);
+    check_status_text("post_stat_comb", &status, &c, &[], &[]);
+    assert_eq!(status.lines().count(), 376);
+
+    let (status, c) = run("post_stat_state", "300", &MULTI);
+    check_status_text("post_stat_state", &status, &c, &[], &[]);
+    assert_eq!(status.lines().count(), 507);
+}
+
+/// Known difference KD-RX8 of `../src/rnx2rtkp/mod.rs`: a status level above 0
+/// with no output file is an error before any input is read, and no file is made.
+#[test]
+fn a_status_file_without_an_output_file_is_an_error() {
+    let folder = TempDir::new("stat-no-output");
+    let inputs = ["gone.obs", "gone.nav"];
+    for (name, level) in [("state.conf", "state"), ("residual.conf", "residual")] {
+        let lines = format!("pos1-posmode=single\nout-outstat={level}\n");
+        std::fs::write(folder.file(name), lines).unwrap();
+    }
+    let before = contents(&folder.0);
+    for options in [
+        &["-y", "1"][..],
+        &["-y", "2", "-o", ""],
+        &["-k", "state.conf"],
+        &["-k", "residual.conf"],
+    ] {
+        let (code, stdout, stderr) = run_in(&folder.0, &join(&[options, &inputs]));
+        assert_eq!((code, stdout.as_str()), (Some(1), ""), "{options:?}");
+        assert_eq!(
+            stderr, "a status file needs an output file (-o)\n",
+            "{options:?}"
+        );
+        assert_eq!(contents(&folder.0), before, "{options:?}");
+    }
+}
+
+/// The level of `-y` and of `out-outstat`: the option wins. Level 0 and below
+/// write no status file and leave an old one; 1 has no satellite lines, 2 and
+/// more have them.
+#[test]
+fn the_status_level_says_whether_and_how_much_is_written() {
+    let folder = TempDir::new("stat-level");
+    let conf = utf8(&folder.file("o.conf"));
+    let stat = folder.file("out.pos.stat");
+    let output = utf8(&folder.file("out.pos"));
+    for (key, option, satellites) in [
+        ("off", None, None),
+        ("off", Some("0"), None),
+        ("off", Some("-1"), None),
+        ("residual", Some("0"), None),
+        ("state", None, Some(false)),
+        ("residual", None, Some(true)),
+        ("off", Some("1"), Some(false)),
+        ("residual", Some("1"), Some(false)),
+        ("off", Some("2"), Some(true)),
+        ("state", Some("5"), Some(true)),
+    ] {
+        let context = format!("{key} {option:?}");
+        std::fs::write(&conf, format!("pos1-posmode=single\nout-outstat={key}\n")).unwrap();
+        std::fs::write(&stat, "old").unwrap();
+        let level = option.map_or(vec![], |level| vec!["-y", level]);
+        let args = join(&[&["-k", &conf, "-o", &output], &level, &[GPS[0], GPS[2]]]);
+        let (code, _, stderr) = run_in(&workspace(), &args);
+        assert_eq!(code, Some(0), "{context}: {stderr}");
+        let written = text(&stat);
+        match satellites {
+            None => assert_eq!(written, "old", "{context}"),
+            Some(wanted) => {
+                assert!(written.starts_with("$POS,"), "{context}: {written}");
+                assert_eq!(written.contains("$SAT,"), wanted, "{context}");
+            }
+        }
+    }
+}
+
+/// A status file that names an input, an option file or a data file is refused,
+/// also by a link (Unix), and no byte changes.
+#[test]
+fn a_status_file_that_names_an_input_is_refused() {
+    let folder = TempDir::new("stat-alias");
+    for (name, source) in [
+        ("rover.obs", GPS[0]),
+        ("nav.nav", GPS[2]),
+        ("navigation.pos.stat", GPS[2]),
+    ] {
+        std::fs::copy(workspace().join(source), folder.file(name)).unwrap();
+    }
+    let single = "pos1-posmode=single\n";
+    std::fs::write(folder.file("options.pos.stat"), single).unwrap();
+    std::fs::write(folder.file("o.conf"), single).unwrap();
+    let data = format!("{single}file-satantfile=data.pos.stat\n");
+    std::fs::write(folder.file("data.conf"), data).unwrap();
+    std::fs::write(folder.file("data.pos.stat"), "data").unwrap();
+    let mut cases = vec![
+        ("o.conf", "navigation.pos", "navigation.pos.stat"),
+        ("o.conf", "./navigation.pos", "navigation.pos.stat"),
+        ("options.pos.stat", "options.pos", "nav.nav"),
+        ("data.conf", "data.pos", "nav.nav"),
+    ];
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("rover.obs", folder.file("linked.pos.stat")).unwrap();
+        cases.push(("o.conf", "linked.pos", "nav.nav"));
+    }
+    let before = contents(&folder.0);
+    for (conf, output, navigation) in cases {
+        let args = ["-k", conf, "-y", "1", "-o", output, "rover.obs", navigation];
+        let (code, _, stderr) = run_in(&folder.0, &args);
+        assert_eq!(code, Some(1), "{output}: {stderr}");
+        let named = format!("output names an input file: {output}.stat\n");
+        assert_eq!(stderr, named, "{output}");
+        assert_eq!(contents(&folder.0), before, "{output}");
+    }
+}
+
+/// A status file that is the solution file, by a link, is refused and no byte
+/// changes.
+#[cfg(unix)]
+#[test]
+fn a_status_file_that_is_the_solution_file_is_refused() {
+    let folder = TempDir::new("stat-two");
+    let root = workspace();
+    let [rover, navigation] = [GPS[0], GPS[2]].map(|name| utf8(&root.join(name)));
+    for (output, hard) in [("soft.pos", false), ("hard.pos", true)] {
+        std::fs::write(folder.file(output), "old").unwrap();
+        let status = folder.file(&format!("{output}.stat"));
+        match hard {
+            true => std::fs::hard_link(folder.file(output), status).unwrap(),
+            false => std::os::unix::fs::symlink(output, status).unwrap(),
+        }
+        let before = contents(&folder.0);
+        let args = ["-p", "0", "-y", "1", "-o", output, &rover, &navigation];
+        let (code, _, stderr) = run_in(&folder.0, &args);
+        assert_eq!(code, Some(1), "{output}: {stderr}");
+        let named = format!("output {output}.stat: ");
+        assert!(stderr.starts_with(&named), "{output}: {stderr}");
+        assert_eq!(contents(&folder.0), before, "{output}");
+    }
+}
+
+/// An output that is a link to a device still gets its status file beside the
+/// link, with the lines of RTKLIB-EX, and no events file, also when the rover
+/// has time marks.
+#[cfg(unix)]
+#[test]
+fn an_output_that_is_a_device_gets_a_status_file() {
+    let folder = TempDir::new("stat-device");
+    let link = folder.file("link.pos");
+    std::os::unix::fs::symlink("/dev/null", &link).expect("link");
+    let link = utf8(&link);
+    let status = folder.file("link.pos.stat");
+    let names = || {
+        let entries = std::fs::read_dir(&folder.0).unwrap();
+        let mut names: Vec<_> = entries.map(|entry| entry.unwrap().file_name()).collect();
+        names.sort();
+        names
+    };
+
+    let conf = ["-k", "testdata/reference/post_stat_single.conf"];
+    let options = ["-ti", "600", "-o", link.as_str()];
+    let (code, _, stderr) = run_in(&workspace(), &join(&[&conf, &options, &MULTI]));
+    assert_eq!(code, Some(0), "{stderr}");
+    let c = read_reference_text("post_stat_single.pos.stat");
+    check_status_text("device", &text(&status), &c, &[], &VELOCITY_FIELDS);
+    assert_eq!(names(), ["link.pos", "link.pos.stat"]);
+
+    let args = join(&[&["-y", "1", "-o", link.as_str()], &MARKED]);
+    let (code, _, stderr) = run_in(&workspace(), &args);
+    assert_eq!(code, Some(0), "{stderr}");
+    assert_eq!(stderr.lines().last(), Some("time marks: 6"));
+    assert!(text(&status).starts_with("$POS,"));
+    assert!(!text(&status).contains("$SAT,"));
+    assert_eq!(names(), ["link.pos", "link.pos.stat"]);
 }
