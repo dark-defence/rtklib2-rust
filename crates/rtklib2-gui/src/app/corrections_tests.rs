@@ -7,8 +7,9 @@ use std::time::{Duration, Instant};
 use super::App;
 use crate::corrections::State;
 use crate::corrections::tests::{Fed, WAIT, fed};
+use crate::message::Latest;
 use crate::ntrip_session::CasterHandle;
-use crate::ntrip_session::tests::messages_of;
+use crate::ntrip_session::tests::{messages_of, noon_pvt};
 use crate::panels::corrections::Ask;
 use crate::receivers::ReceiverId;
 use crate::session::{Command, Event, SessionHandle};
@@ -160,6 +161,43 @@ fn a_receiver_with_a_caster_cannot_be_removed() {
     assert!(app.receivers.can_remove(a));
 }
 
+// A connect of the port, as the left panel makes it, gives the port to the caster.
+#[test]
+fn a_port_that_is_attached_gets_the_corrections() {
+    let mut app = App::offline();
+    let id = app.entry().id();
+    let (handle, feed, _) = fed();
+    open(&mut app, id, handle);
+    let (session, commands, events) = SessionHandle::fed();
+    app.entry_mut().attach(session, "made-up port");
+    let port = (commands, events);
+    assert_eq!(corrections_at(&mut app, &port, &feed), message());
+}
+
+// The fix of the receiver reaches the caster through the polls of the program.
+#[test]
+fn a_fix_of_the_receiver_goes_to_its_caster() {
+    let mut app = App::offline();
+    let (handle, _feed, written) = fed();
+    app.entry_mut().corrections.open(handle);
+    app.entry_mut().corrections.set_gga(true);
+    let at = app.now();
+    app.entry_mut().model.live.pvt = Some(Latest {
+        value: noon_pvt(),
+        at,
+    });
+    let start = Instant::now();
+    loop {
+        assert!(start.elapsed() < WAIT, "no position");
+        poll(&mut app);
+        app.entry_mut().model.live.pvt.as_mut().expect("a fix").at = app.now();
+        if let Ok(sentence) = written.recv_timeout(RETRY) {
+            assert!(sentence.starts_with(b"$GPGGA,115959.75,"));
+            break;
+        }
+    }
+}
+
 // The caster alone has no port: the window is still painted again, so that the plots
 // and the ages move.
 #[test]
@@ -219,19 +257,20 @@ fn a_new_connection_clears_the_old_end_from_the_status() {
 mod draw {
     use eframe::egui;
     use rtklib2_core::coord::EcefPosition;
+    use rtklib2_core::sat::{Satellite, System};
     use rtklib2_formats::ntrip::{SourceTableEntry, parse_source_table};
     use rtklib2_formats::rtcm3::StationInfo;
 
     use super::super::View;
     use super::super::draw_tests::{
-        Drawn, SCREEN, click, frame_of, spoken, window_with_two_tracks,
+        Drawn, SCREEN, click, collect_text, frame_of, spoken, window_with_two_tracks,
     };
     use super::*;
     use crate::corrections::Secret;
     use crate::job::Job;
     use crate::map::path::on_ellipsoid;
     use crate::map::projection::{Camera, Projection};
-    use crate::ntrip_session::{CasterData, CasterEvent};
+    use crate::ntrip_session::{BaseSatellites, CasterData, CasterEvent};
     use crate::panels::map::{Base, base_line};
 
     /// Draws the view Corrections for two frames in a window of `size` points.
@@ -392,7 +431,30 @@ mod draw {
         CasterEvent::Data(Box::new(data))
     }
 
-    // The narrowest window of the program, with a list of long texts and with data.
+    /// One event with all that a caster can send: a station with long texts, 30
+    /// satellites of one system and messages of 20 numbers.
+    fn full_data(at: Instant) -> CasterEvent {
+        let mut station = StationInfo::default();
+        station.position = EcefPosition::from_raw(on_ellipsoid([10.0, 20.0]));
+        station.antenna_descriptor = "A-LONG-ANTENNA-TEXT-".repeat(8);
+        station.receiver_type = "A-LONG-RECEIVER-TEXT-".repeat(8);
+        let satellites = (1..=30)
+            .map(|prn| Satellite::new(System::Gps, prn).expect("a satellite"))
+            .collect();
+        let mut data = CasterData {
+            bytes: 9_000_000,
+            station: Some(station),
+            satellites: Some(BaseSatellites { satellites, at }),
+            ..CasterData::default()
+        };
+        data.reads.push_back((at, 9_000_000));
+        data.messages
+            .extend((1001..1021).map(|number| (at, number)));
+        CasterEvent::Data(Box::new(data))
+    }
+
+    // The narrowest window of the program, with a list of long texts and with all
+    // parts of the view. A high window draws also what stands below the fold.
     #[test]
     fn nothing_is_wider_than_a_small_window_in_both_themes() {
         let long = "A-LONG-TEXT-OF-A-CASTER-".repeat(8);
@@ -403,13 +465,18 @@ mod draw {
         app.entry_mut()
             .corrections
             .take(CasterEvent::Connected(now));
-        app.entry_mut().corrections.take(data_at(now));
+        app.entry_mut().corrections.take(full_data(now));
         app.entry_mut().corrections.set_gga(true);
         app.entry_mut().corrections.set_forward(true);
         app.view = View::Corrections;
-        let size = egui::vec2(800.0, 500.0);
-        for theme in [egui::Theme::Dark, egui::Theme::Light] {
+        for (theme, height) in [
+            (egui::Theme::Dark, 500.0),
+            (egui::Theme::Light, 500.0),
+            (egui::Theme::Dark, 4000.0),
+            (egui::Theme::Light, 4000.0),
+        ] {
             app.ctx.set_theme(theme);
+            let size = egui::vec2(800.0, height);
             let ctx = app.ctx.clone();
             let mut shapes = Vec::new();
             for _ in 0..3 {
@@ -421,13 +488,30 @@ mod draw {
                 output.textures_delta.clear();
                 shapes = output.shapes;
             }
+            let mut drawn = String::new();
             for clipped in &shapes {
-                if let egui::Shape::Text(text) = &clipped.shape
-                    && !text.galley.text().is_empty()
+                collect_text(&clipped.shape, &mut drawn);
+                if matches!(&clipped.shape, egui::Shape::Text(text) if text.galley.text().is_empty())
                 {
-                    let shown = clipped.shape.visual_bounding_rect();
+                    continue;
+                }
+                let shown = clipped.shape.visual_bounding_rect();
+                if shown.is_finite() {
                     let wide = shown.right() - size.x;
-                    assert!(wide <= 0.5, "{:?}: {wide}", text.galley.text());
+                    assert!(wide <= 0.5, "{height}: {wide}: {:?}", clipped.shape);
+                }
+            }
+            if height > 1000.0 {
+                for part in [
+                    "Data rate (5 s): ",
+                    "Messages over time",
+                    "Since last",
+                    "Base station",
+                    "A-LONG-ANTENNA",
+                    "GPS: 30 from the base",
+                    "G30",
+                ] {
+                    assert!(drawn.contains(part), "{part}: {drawn}");
                 }
             }
         }
@@ -566,6 +650,30 @@ mod draw {
         assert!(!drawn.text.contains('\u{202e}'));
     }
 
+    // The box follows a pick; a change of the user then stays over frames and polls
+    // until the next pick.
+    #[test]
+    fn a_change_of_the_position_box_stays_until_the_next_pick() {
+        let mut app = with_table(vec![hidden_entry("TWO", "0")]);
+        app.ctx.enable_accesskit();
+        app.view = View::Corrections;
+        view(&mut app);
+        let row = spoken(&mut app, r"TWO\u{202e}");
+        click(&mut app, row);
+        assert!(!app.entry().corrections.gga());
+        view(&mut app);
+        let position = spoken(&mut app, "Send my position to the caster (GGA)");
+        click(&mut app, position);
+        for _ in 0..3 {
+            poll(&mut app);
+            view(&mut app);
+        }
+        assert!(app.entry().corrections.gga());
+        let row = spoken(&mut app, r"TWO\u{202e}");
+        click(&mut app, row);
+        assert!(!app.entry().corrections.gga());
+    }
+
     #[test]
     fn only_the_rows_in_view_of_a_long_list_are_drawn() {
         let rows = (0..5000)
@@ -627,6 +735,57 @@ mod draw {
             let drawn = map_drawn(&mut app);
             assert!(!drawn.has("Base of Receiver 1"), "{}", drawn.text);
             assert!(drawn.has("Base station"));
+        }
+    }
+
+    /// All shapes of a drawn map, with those of lists among them.
+    fn map_shapes(app: &mut App) -> Vec<egui::Shape> {
+        fn flat(shape: egui::Shape, out: &mut Vec<egui::Shape>) {
+            match shape {
+                egui::Shape::Vec(inner) => inner.into_iter().for_each(|one| flat(one, out)),
+                one => out.push(one),
+            }
+        }
+        map_drawn(app);
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, SCREEN)),
+            ..egui::RawInput::default()
+        };
+        let ctx = app.ctx.clone();
+        let mut output = ctx.run_ui(input, |ui| app.draw(ui));
+        output.textures_delta.clear();
+        let mut all = Vec::new();
+        for clipped in output.shapes {
+            flat(clipped.shape, &mut all);
+        }
+        all
+    }
+
+    /// The dashes of the line to a base station (6 points long, 1.5 wide) and the
+    /// open triangles of its mark (2 wide).
+    fn base_shapes(shapes: &[egui::Shape]) -> (usize, usize) {
+        let dashes = shapes.iter().filter(|shape| {
+            matches!(shape, egui::Shape::LineSegment { points, stroke }
+                if stroke.width == 1.5 && points[0].distance(points[1]) <= 6.01)
+        });
+        let triangles = shapes.iter().filter(|shape| {
+            matches!(shape, egui::Shape::Path(path)
+                if path.closed && path.points.len() == 3 && path.stroke.width == 2.0
+                    && path.fill == egui::Color32::TRANSPARENT)
+        });
+        (dashes.count(), triangles.count())
+    }
+
+    // In a view of 60 km both ends show; in one of 100 m, halfway, only the line does.
+    #[test]
+    fn the_drawn_map_has_the_line_and_the_mark_of_the_base() {
+        for (width_m, mark) in [(60_000.0, 1), (100.0, 0)] {
+            let mut app = map_with_base(width_m);
+            let (dashes, triangles) = base_shapes(&map_shapes(&mut app));
+            assert!(dashes >= 10, "{width_m}: {dashes}");
+            assert_eq!(triangles, mark, "{width_m}");
+            app.entry_mut().corrections.show_base = false;
+            assert_eq!(base_shapes(&map_shapes(&mut app)), (0, 0), "{width_m}");
         }
     }
 

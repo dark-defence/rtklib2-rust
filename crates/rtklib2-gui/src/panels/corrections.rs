@@ -580,8 +580,10 @@ fn base_station(
         return;
     };
     let grey = grey(corrections, now);
+    // The texts of a station can be long: they wrap, so that the view stays as wide.
     egui::Grid::new("corrections_base")
         .num_columns(2)
+        .max_col_width(ui.available_width() / 2.0 - ui.spacing().item_spacing.x)
         .show(ui, |ui| {
             for (name, value) in rows {
                 ui.label(name);
