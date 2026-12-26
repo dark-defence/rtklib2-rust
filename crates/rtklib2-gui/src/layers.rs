@@ -1667,12 +1667,18 @@ fn row_label(text: &str, shown: bool) -> egui::Label {
     egui::Label::new(text).selectable(false)
 }
 
+/// The room of a box and a mark, empty: what follows stands under the names of the rows.
+pub(crate) fn blank_box_and_mark(ui: &mut egui::Ui) {
+    let mut off = false;
+    ui.add_visible(false, egui::Checkbox::without_text(&mut off));
+    ui.allocate_exact_size(egui::Vec2::splat(2.0 * MARK_RADIUS), egui::Sense::hover());
+}
+
 /// Draws the box of the row `name` and its mark.
 fn box_and_mark(ui: &mut egui::Ui, name: &str, look: &RowLook, change: &mut Option<RowChange>) {
     let mut on = look.on;
     if look.bare {
-        ui.add_visible(false, egui::Checkbox::without_text(&mut on));
-        ui.allocate_exact_size(egui::Vec2::splat(2.0 * MARK_RADIUS), egui::Sense::hover());
+        blank_box_and_mark(ui);
         return;
     }
     let tick = ui.add(egui::Checkbox::without_text(&mut on));

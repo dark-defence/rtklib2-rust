@@ -9,7 +9,7 @@ use eframe::egui;
 use rtklib2_core::time::Time;
 
 use crate::job::Progress;
-use crate::layers::{LayerAction, LayerList, ListState, UNWEIGHTED_WORD};
+use crate::layers::{LayerAction, LayerList, ListState, UNWEIGHTED_WORD, blank_box_and_mark};
 use crate::panels::rinex::make_rinex_button;
 use crate::panels::satellites::{self, SatelliteView};
 use crate::position::PositionState;
@@ -422,7 +422,11 @@ fn again_row(ui: &mut egui::Ui, one: &Receiver, asked: &mut Vec<EntryAction>) {
         Some(Again::Idle | Again::Failed(_)) | None => return,
     };
     ui.horizontal(|ui| {
+        blank_box_and_mark(ui);
         ui.add(egui::Label::new(UNWEIGHTED_WORD).selectable(false));
+    });
+    ui.horizontal(|ui| {
+        blank_box_and_mark(ui);
         if cancel_and_progress(ui, part) {
             asked.push(EntryAction::DropAgain(one.id()));
         }
