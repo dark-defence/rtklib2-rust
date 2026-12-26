@@ -151,6 +151,19 @@ fn relative_negative(set: &OptionSet, run: Run, key: &str) -> bool {
     run != Run::Single && set.whole(key) < 0
 }
 
+/// A geoid model that is not the built-in one, in a solution file that has geoid heights:
+/// latitude and longitude with `out-height` `geodetic`, or NMEA sentences. RTKLIB-EX takes
+/// the built-in model with no word when `file-geoidfile` is empty; the key is listed also
+/// then.
+fn geoid_model_not_built_in(set: &OptionSet) -> bool {
+    set.word("out-geoid") != "internal"
+        && match set.word("out-solformat") {
+            "llh" => set.word("out-height") == "geodetic",
+            "nmea" => true,
+            _ => false,
+        }
+}
+
 /// A latitude or a longitude (degrees) out of range, of a position in the `llh` form.
 fn bad_angle(set: &OptionSet, run: Run, type_key: &str, key: &str, latitude: bool) -> bool {
     let angle = set.real(key).to_radians();
@@ -254,8 +267,8 @@ const STATES: [(&str, State); 128] = [
     ("out-fieldsep", Field),
     ("out-outsingle", Field),
     ("out-maxsolstd", Field),
-    ("out-height", Output(|s| s.word("out-height") == "geodetic")),
-    ("out-geoid", NoEffect(BEHIND)),
+    ("out-height", Field),
+    ("out-geoid", Output(geoid_model_not_built_in)),
     ("out-solstatic", Field),
     ("out-nmeaintv1", NoEffect(BEHIND)),
     ("out-nmeaintv2", NoEffect(BEHIND)),

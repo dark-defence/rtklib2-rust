@@ -1,6 +1,6 @@
 use super::super::table::TABLE;
 use super::*;
-use crate::pos::{PosAngleForm, PosForm, PosOptions, PosTimeForm, PosTimeSystem};
+use crate::pos::{PosAngleForm, PosForm, PosHeight, PosOptions, PosTimeForm, PosTimeSystem};
 use rtklib2_core::post::Direction;
 use rtklib2_core::spp::SppIonosphere;
 
@@ -231,12 +231,11 @@ fn the_ionosphere_of_qzss_goes_into_the_single_point_options() {
 
 #[test]
 fn keys_of_the_solution_file_are_listed_for_a_whole_run_only() {
-    for (key, value) in [("out-solformat", "nmea"), ("out-height", "geodetic")] {
-        check(&[(&[(key, value)], ["", "", "", key])]);
-        let single = ("pos1-posmode", "single");
-        check(&[(&[(key, value), single], ["pos1-posmode", "", "", key])]);
-        assert_eq!(keys(&set_of(&[(key, value)]).pos_options().1), [key]);
-    }
+    let (key, value) = ("out-solformat", "nmea");
+    check(&[(&[(key, value)], ["", "", "", key])]);
+    let single = ("pos1-posmode", "single");
+    check(&[(&[(key, value), single], ["pos1-posmode", "", "", key])]);
+    assert_eq!(keys(&set_of(&[(key, value)]).pos_options().1), [key]);
     // No list names the status file: a program reads the key itself.
     check_values("out-outstat", &["state", "residual"], ["", "", "", ""]);
 }
@@ -256,12 +255,51 @@ fn values_of_the_writer_are_not_listed() {
         ("out-outopt", "on"),
         ("out-fieldsep", ";"),
         ("out-outvel", "on"),
+        ("out-height", "geodetic"),
+        ("out-height", "ellipsoidal"),
         ("out-maxsolstd", "-1"),
         ("out-maxsolstd", "1"),
     ] {
         check_values(key, &[value], ["", "", "", ""]);
         assert_eq!(set_of(&[(key, value)]).pos_options().1, [], "{key}={value}");
     }
+}
+
+/// A geoid model that is not built in is listed where the solution file has geoid heights:
+/// latitude and longitude with geodetic heights, or NMEA sentences. With ellipsoidal
+/// heights, XYZ or east, north, up the model has no effect, and the built-in one is never
+/// listed, also not with a model file.
+#[test]
+fn a_geoid_model_that_is_not_built_in_is_listed_for_geoid_heights() {
+    let geodetic = ("out-height", "geodetic");
+    for model in ["egm96", "egm08_2.5", "egm08_1", "gsi2000"] {
+        let geoid = ("out-geoid", model);
+        check(&[
+            (&[geoid, geodetic], ["", "", "", "out-geoid"]),
+            (
+                &[geoid, ("out-solformat", "nmea")],
+                ["", "", "", "out-solformat out-geoid"],
+            ),
+            (&[geoid], ["", "", "", ""]),
+            (
+                &[geoid, geodetic, ("out-solformat", "xyz")],
+                ["", "", "", ""],
+            ),
+            (
+                &[geoid, geodetic, ("out-solformat", "enu")],
+                ["", "", "", ""],
+            ),
+        ]);
+        assert_eq!(
+            keys(&set_of(&[geoid, geodetic]).pos_options().1),
+            ["out-geoid"]
+        );
+    }
+    let file = ("file-geoidfile", "model.bin");
+    check(&[(
+        &[("out-geoid", "internal"), geodetic, file],
+        ["", "", "", ""],
+    )]);
 }
 
 /// The defaults of a file are the defaults of the writer but for the time form `hms`.
@@ -303,6 +341,12 @@ fn each_writer_field_takes_the_value_of_its_key() {
     ] {
         assert_eq!(options(&[("out-timesys", word)]).time_system, system);
     }
+    for (word, height) in [
+        ("ellipsoidal", PosHeight::Ellipsoidal),
+        ("geodetic", PosHeight::Geodetic),
+    ] {
+        assert_eq!(options(&[("out-height", word)]).height, height, "{word}");
+    }
     for form in ["llh", "xyz", "enu"] {
         let read = options(&[("out-outvel", "on"), ("out-solformat", form)]);
         assert!(read.velocity, "{form}");
@@ -339,7 +383,7 @@ fn values_with_no_effect_are_not_listed() {
             values += 1;
         }
     }
-    assert_eq!(values, 25);
+    assert_eq!(values, 24);
 }
 
 /// The defaults of the file ask for `fix-and-hold` for both keys, and the engine has

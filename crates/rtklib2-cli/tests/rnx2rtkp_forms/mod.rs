@@ -207,7 +207,8 @@ const GUIDE_ENTRIES: usize = 8;
 /// The names in the list that no case below holds: values that other tests refuse, and
 /// the keys, values and methods that the list names to say what is taken.
 const GUIDE_OTHERS: &[&str] = &[
-    // The modes, the solution types and antenna types, `rtcm` and `nmea`.
+    // The modes, the solution types and antenna types, `rtcm`, `nmea` and the built-in
+    // geoid model, `internal`.
     "pos1-posmode",
     "dgps",
     "movingbase",
@@ -222,6 +223,7 @@ const GUIDE_OTHERS: &[&str] = &[
     "rtcm",
     "out-solformat",
     "nmea",
+    "internal",
     // What is taken.
     "pos1-posopt2",
     "llh",
@@ -293,9 +295,9 @@ fn a_value_of_each_entry_of_the_guide_list_is_refused() {
         ),
         (
             "kinematic",
-            "out-height=geodetic",
-            "out-height=geodetic",
-            &["out-height", "geodetic"],
+            "out-height=geodetic\nout-geoid=egm96",
+            "out-geoid=egm96",
+            &["out-height", "geodetic", "out-geoid"],
         ),
         ("kinematic", "pos2-niter=-1", "pos2-niter=-1", &[]),
         (
