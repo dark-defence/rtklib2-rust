@@ -32,7 +32,7 @@ row is complete on its own. Unless a row says so, it makes no claim that the cas
 happens in real data. A row says when a stored run of the tests reaches the case.
 
 Areas of this page, in order: Time and coordinates (1); Navigation data (2); RTK (23);
-Post-processing (5); Solution and text formats (20); Option files (6); RINEX (12);
+Post-processing (7); Solution and text formats (20); Option files (6); RINEX (12);
 RTCM 3 (17); UBX (11); Converter (5); Streams and stream server (9); NTRIP (5);
 Programs (8).
 
@@ -555,6 +555,43 @@ Programs (8).
 - Effect: No time of an event is lost. The marks of the tests are made up, not from a
   receiver.
 
+### KD-PP12
+
+- Kind: data loss or damage of a file.
+- Defined in: `rtklib2_stream::post_files` (file
+  `crates/rtklib2-stream/src/post_files.rs`).
+- C place: `src/postpos.c`: function `execses_r`, lines 1229-1278; function `execses_b`,
+  lines 1280-1337.
+- C does: With several rovers and an output name without `%r`, each rover writes the same
+  file, and the result of the last one stays. The run ends with no message. The same
+  holds for several base stations and no `%b`.
+- rtklib2 does: Ends with an error before any file is read, when two stations, or two
+  outputs of one station, would write one `.pos` file, status file or events file.
+- Effect: No result is written over. Seen in a run of the C program.
+
+### KD-PP13
+
+- Kind: data loss or damage of a file.
+- Defined in: `rtklib2_stream::post_files` (file
+  `crates/rtklib2-stream/src/post_files.rs`).
+- C place: `src/postpos.c`: function `execses`, lines 1086-1091, 1138-1155; function
+  `postpos`, lines 1415-1462.
+- C does: With sessions and one output file, the events file is started new in each
+  session, so the marks of earlier sessions are lost. A second rover with no marks gets a
+  line of the first. An output name whose time keyword gives one name for several sessions
+  (a name of the year) keeps the result of the last session only. When the first session
+  has no data, the later ones are written with no header, also behind the text of an
+  earlier run. With several rovers or base stations, a file for each and a status file,
+  the status lines of all later sessions go into the status file of the last station.
+- rtklib2 does: One events file has the marks of all sessions of its `.pos` file, one line
+  for each mark, and one `.pos` file has all sessions that have its name. A mark of a
+  session with no data has a line without a position. The header is that of the first
+  session that ran, and each station has its own status file.
+- Effect: No session that ran is lost, and no mark of a rover file that is there, when a
+  session of the file ran. The part about the events file was seen in a run of the C
+  program for the second rover and read in the source for the sessions, as are the parts
+  about the header and the status file; marks of the tests are made up.
+
 ## Solution and text formats
 
 ### KD-PS1
@@ -968,8 +1005,9 @@ Programs (8).
   read, as the positioning of C uses it. The last printed digit of a velocity from the
   Doppler can differ. In each status file of three stored runs, 12 of 120 velocity lines
   differ by 0.0001 m/s (measured on macOS on ARM64). C drops the epoch after a time mark
-  where the step in time changes there, as at a gap of the file or at its first epoch, so
-  one computed position after such a mark is missing; rtklib2 keeps it. This case was seen
+  where the step in time changes there, as at a gap of the file or at the first epoch of
+  the time span, so one computed position after such a mark is missing and the position of
+  the mark is drawn from other epochs; rtklib2 keeps it. This case was seen
   only in a made-up test file (2 of 22 positions are missing there), in no real recording.
 
 ### D4
@@ -2020,18 +2058,20 @@ Programs (8).
 - Kind: a value computed from the wrong input.
 - Defined in: program `rtklib2 rnx2rtkp` (file `crates/rtklib2-cli/src/rnx2rtkp/mod.rs`).
 - C place: `app/consapp/rnx2rtkp/rnx2rtkp.c`: function `main`, lines 127-186.
-- C does: Reads option values with `sscanf`, `atof` and `atoi` and checks nothing. In runs
-  of the C program with made-up command lines: `-ts 2005-04-02 0:10:00` read the year only
-  and solved the whole file; `-sys GR` took GPS only; `-sys S` took the default systems;
-  `-p kinematic` was read as 0, a single point run; `-ti 5m` was read as 5 s; a `-te` date
-  with no day takes day 31, so for a shorter month the end falls in the next one (read
-  from the source). Also read from the source: a day that the month does not have moves
-  into the next month, a step below 0 takes every epoch, and the frequency count of `-f`
-  is not checked. `-te` before `-ts` gives an error text and exit code 0.
+- C does: Reads option values with `sscanf`, `atof` and `atoi` and checks nothing. In
+  runs of the C program with made-up command lines: `-ts 2005-04-02 0:10:00` read the
+  year only and solved the whole file; `-sys GR` took GPS only; `-sys S` took the default
+  systems; `-p kinematic` was read as 0, a single point run; `-ti 5m` was read as 5 s; a
+  `-te` date with no day takes day 31, so for a shorter month the end falls in the next
+  one (read from the source). Also read from the source: a day that the month does not
+  have moves into the next month, a step below 0 takes every epoch, and the frequency
+  count of `-f` is not checked. `-te` before `-ts` gives an error text and exit code 0. A
+  name that is given twice in `--rover` or `--base` is run twice (read from the source).
 - rtklib2 does: Such a value is an option error before any file is opened, and so are a
-  date or a time of day that the calendar does not have, a frequency count outside 1 to 4,
-  a step below 0 and an end before the start. `-p` also takes the word of a mode. A `-te`
-  date with no day is the last day of its month.
+  date or a time of day that the calendar does not have, a frequency count outside 1 to
+  4, a name that is given twice in `--rover` or `--base`, a step below 0 and an end
+  before the start. `-p` also takes the word of a mode. A `-te` date with no day is the
+  last day of its month.
 - Effect: A run never uses a value other than the one typed.
 
 ### KD-RX6

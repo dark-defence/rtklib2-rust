@@ -11943,6 +11943,29 @@ files too.
 
 Tests: crates/rtklib2-formats/tests/rtk_fix_reference.rs.
 
+59. Run of rnx2rtkp with the second of two time spans
+
+The working folder is the repository root. <bin>, <out> and the line ends are as in section 4.
+Date of the run: 2026-12-26. Platform: as section 3. The program is the one of section 14.
+Option file and input files are those of the run span of section 42.
+
+  <bin>/rnx2rtkp -k testdata/reference/post_base_llh.conf -o <out>/post_span_next.pos \
+    -ts 2005/4/2 0:20:00 -te 2005/4/2 0:29:59 -ti 150 \
+    testdata/rinex/07590920.05o testdata/rinex/30400920.05o testdata/rinex/07590920.05n
+
+Exit code 0; a second run gives equal bytes. The empty file of time marks is not stored.
+
+With post_span.pos this file gives the lines of two sessions of 600 s from 00:10:00: the first
+session has the first 4 lines of post_span.pos, the second the 4 lines of this file. The
+epochs of the observation file are 1 ms after the full second; one at 00:20:00.000 would be
+in both sessions.
+
+Size and SHA-256:
+c0425d19e1db2161fed294b58d45b1c9793c3a53b379b57318d76ccbc9f398e2    1112 post_span_next.pos
+
+Tests: crates/rtklib2-stream/tests/post_files.rs and
+crates/rtklib2-formats/tests/post_reference_data.rs.
+
 60. Antenna corrections of the ionosphere-free combination in the trace
 
 The working folder is the repository root. <bin> is as in section 2 and <out> as in section 4.
@@ -12106,3 +12129,69 @@ a13de9a87a822aab1eafd5e4baa6aab1e7501e1f9d7373898cb415d428a610f9     754 post_on
 ab9949761de44d3904e73eeea6187746b31ae9712f6fcbee1e2ffa37538fea54     754 post_one_late_comb.pos
 
 Tests: crates/rtklib2-formats/tests/post_reference_data.rs and post_run_reference.rs.
+
+63. Runs of rnx2rtkp with a time mark between two sessions
+
+The working folder is the repository root. <bin> and <out> are as in section 4. Date of the runs:
+2026-12-26. Platform: as section 3. The program is the one of section 14.
+
+(a) <in>/marked.obs is testdata/reference/ubx_20080526_tm2_304.obs with one made line before
+the epoch line of 05:59:40.999: "> 2008 05 26 05 59 40.0000000  5  0".
+
+  <bin>/rnx2rtkp -p 0 -o <out>/m1.pos -ts 2008/05/26 05:59:30 -te 2008/05/26 05:59:49 \
+    <in>/marked.obs testdata/reference/ubx_20080526_304.nav
+
+Exit code 0; a second run gives equal bytes. The line of the mark in <out>/m1_events.pos:
+
+1481 107980.000   35.872925666  138.389813445   993.2264   5   8   3.5549   3.4110   9.2570   1.7451   1.8077   3.0485   0.00    0.0
+
+(b) <in>/hours.obs is testdata/reference/ubx_20080526_304.obs with one made line before the
+epoch line of 06:00:00.999: "> 2008 05 26 05 59 59.9995000  5  0" (196547 bytes, SHA-256
+7f441d6f8436b6a52053b6ce90e0be292d7937ee65fa6fc612b5cac179f0095b).
+
+  <bin>/rnx2rtkp -p 0 -o <out>/m4.pos -ts 2008/05/26 05:59:30 -te 2008/05/26 06:00:30 \
+    <in>/hours.obs testdata/reference/ubx_20080526_304.nav
+
+Exit code 0; a second run gives equal bytes. The line of the mark in <out>/m4_events.pos:
+
+1481 108000.000   35.872922019  138.389822358   992.8815   5   8   3.5574   3.4091   9.2645   1.7403   1.8266   3.0625   0.00    0.0
+
+Both runs start 10 s or more before the mark. The program drops the epoch after a mark that
+stands behind the first epoch of the time span, so a run that starts at the mark, or over the
+second file alone, draws the position from other epochs (height 992.8816 in (b)).
+
+Tests: crates/rtklib2-stream/tests/post_files.rs.
+
+
+64. Second solution line of four runs of section 44 with the program of section 45
+
+Date of the runs: 2026-12-26. Platform: as section 3. Program: the changed program of
+section 45, part (a). The working folder is the repository root; <bin> is its folder and
+<out> a new folder. Run the commands with sh, not zsh: the variables must be split into
+words. The line ends are as in section 4.
+
+The runs xyz_utc, enu_jst, dec20 and long_sep of section 44 have receiver dynamics and
+1800 s between epochs. Their files in testdata/reference are those of the unchanged
+program; in their second solution line the covariance update has lost its digits. The
+files of the unchanged program stay as the base line. The second solution line that is
+expected comes from the program with that one function changed. The program of section 45
+has one more changed line, for the GLONASS mode auto calibration; these runs have GPS only
+and do not reach it. No file of the changed program is stored: the test of the command
+holds this one line of each run, and takes every other line from the stored file.
+
+  RTK="-p 2 -sys G -f 2 -r -3978242.4348 3382841.1715 3649902.7667"
+  GPS="testdata/rinex/07590920.05o testdata/rinex/30400920.05o testdata/rinex/07590920.05n"
+  "<bin>/rnx2rtkp" $RTK -e -u -t -d 2 -s , -ti 1800 -o <out>/xyz_utc.pos $GPS
+  "<bin>/rnx2rtkp" -k testdata/reference/pos_form_jst.conf $RTK -a -d 0 -s '\t' -ti 1800 -o <out>/enu_jst.pos $GPS
+  "<bin>/rnx2rtkp" $RTK -d 20 -ti 1800 -o <out>/dec20.pos $GPS
+  "<bin>/rnx2rtkp" $RTK -s ABCDEFGHIJKLMNOPQRST -ti 1800 -o <out>/long_sep.pos $GPS
+
+Each command ends with exit code 0. Every other line of the four files equals that of the
+file of section 44. SHA-256, bytes and name of the files of these runs:
+
+  c728191e41efa6114d9159c039ec8a632e27abbf6581f53b6b986e973d4acdfd    866 xyz_utc.pos
+  26e6ce00d1f111bc2f04f25da0be5bf55fd78d6aa622706fd8fb6218b3f1a186    831 enu_jst.pos
+  ce9f0e545aedaa1c9a09bdbf938df596574f185ebdfbc245f5537d7ddffa6c32    897 dec20.pos
+  9a8239cec12c19a75e20458ab7fe4ee3f74951860bb49f85942e57f09e9241d6   1655 long_sep.pos
+
+Tests: crates/rtklib2-cli/tests/rnx2rtkp_forms/mod.rs.

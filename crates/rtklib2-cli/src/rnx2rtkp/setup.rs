@@ -123,11 +123,13 @@ pub(super) fn antenna_file(
 
 /// Puts the antennas of the types into the options of a relative run, with the
 /// headers of the observation files for the type `*`, and says which type has no
-/// calibration. Gives the set-ups of a relative run, rover then base.
+/// calibration; `output` is the start of that line. Gives the set-ups of a
+/// relative run, rover then base.
 pub(super) fn set_antennas(
     set: &OptionSet,
     data: &PostData,
     file: &AntennaFile,
+    output: &str,
     options: &mut PostOptions,
     messages: &mut dyn Write,
 ) -> Option<[AntennaSetup; 2]> {
@@ -153,7 +155,7 @@ pub(super) fn set_antennas(
         };
         let _ = writeln!(
             messages,
-            "{receiver}: no calibration of {}: only the antenna delta is used",
+            "{output}{receiver}: no calibration of {}: only the antenna delta is used",
             asked.escape_debug()
         );
     }

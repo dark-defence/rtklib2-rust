@@ -396,6 +396,8 @@ fn help_names_each_option_of_the_parser() {
         "-s",
         "-r",
         "-l",
+        "--rover",
+        "--base",
         "-y",
         "--version",
     ];
@@ -425,6 +427,17 @@ fn file_names_are_kept() {
     assert_eq!(config(&names).inputs, many);
 }
 
+/// Blanks stand between the names of `--rover` and `--base`; a list of blanks
+/// only is empty, and the last list counts.
+#[test]
+fn station_lists_are_split_at_blanks() {
+    let config1 = config(&["--rover", " 0759  3040 ", "--base", "a,b", "x"]);
+    assert_eq!(config1.rovers, ["0759", "3040"]);
+    assert_eq!(config1.bases, ["a,b"]);
+    let config2 = config(&["--rover", "a b", "--rover", "  ", "--base", ""]);
+    assert!(config2.rovers.is_empty() && config2.bases.is_empty());
+}
+
 /// An unknown option, an option with no value and an option that this program does
 /// not have are errors with exit code 2; a command line with no input file is an
 /// error with exit code 1.
@@ -436,8 +449,10 @@ fn errors_name_the_option() {
         (&["a", "-o"], "option needs a value: -o"),
         (&["-k"], "option needs a value: -k"),
         (&["-x", "3", "a"], "option not supported: -x"),
-        (&["--rover", "r", "a"], "option not supported: --rover"),
-        (&["--base", "b", "a"], "option not supported: --base"),
+        (&["a", "--rover"], "option needs a value: --rover"),
+        (&["a", "--base"], "option needs a value: --base"),
+        (&["--rover", "r s r", "a"], "name given twice in --rover: r"),
+        (&["--base", "b  b", "a"], "name given twice in --base: b"),
     ] {
         assert_eq!(error_text(args), text);
         assert_eq!(done(args), (2, format!("{text}\n")), "{args:?}");

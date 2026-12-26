@@ -1,5 +1,12 @@
 use super::*;
+use crate::coord::EcefPosition;
+use crate::ephemeris::Navigation;
+use crate::obs::{ObsEpoch, SatObs, SignalObs};
+use crate::sat::Satellite;
+use crate::signal::Code;
 use crate::spp::SnrMask;
+use crate::time::Time;
+use alloc::vec;
 use core::f64::consts::PI;
 
 /// Every default is the RTKLIB-EX default. Source: RTKLIB-EX source, read.
@@ -701,4 +708,57 @@ fn with_center(center: crate::antenna::PhaseCenter) -> crate::antenna::ReceiverA
         phase_centers: alloc::vec![center],
         ..crate::antenna::ReceiverAntenna::default()
     }
+}
+
+/// An epoch with one GPS record that has a pseudorange of `pseudorange` m.
+fn one_record(pseudorange: f64) -> ObsEpoch {
+    let satellite = Satellite::new(System::Gps, 1).expect("a satellite");
+    let mut signal = SignalObs::new(Code::L1C);
+    signal.pseudorange = Some(pseudorange);
+    ObsEpoch {
+        time: Time::from_gps_week(2300, 10.0).expect("a time"),
+        satellites: vec![SatObs {
+            satellite,
+            signals: vec![signal],
+        }],
+        code_selection: None,
+    }
+}
+
+/// The documentation of `Rtk::processed_time`, case by case. Without navigation data there
+/// is no single point position: with dynamics the call goes on to the relative step and
+/// the time is that of the rover, without dynamics it ends before.
+#[test]
+fn processed_time_is_given_for_an_epoch_that_reached_the_relative_step() {
+    let nav = Navigation::new(Vec::new(), None);
+    let base = EcefPosition::from_raw([4.0e6, 3.0e6, 3.7e6]);
+    let rover = one_record(2.1e7);
+    let none = ObsEpoch {
+        satellites: Vec::new(),
+        ..rover.clone()
+    };
+    let mut rtk = Rtk::new(RtkOptions::default()).expect("options");
+    assert_eq!(rtk.processed_time(), None, "before the first call");
+    let processed = |rtk: &mut Rtk| {
+        // The step itself ends with an error: there is no base record.
+        let error = rtk.solve(&rover, &none, &base, &nav).expect_err("no base");
+        assert_eq!(error, Error::NoBaseObservations);
+        assert_eq!(rtk.processed_time(), Some(rover.time));
+    };
+    processed(&mut rtk);
+    let empty = rtk.solve(&none, &none, &base, &nav);
+    assert_eq!(empty, Err(Error::NoObservations));
+    assert_eq!(rtk.processed_time(), None, "no record of the systems");
+    processed(&mut rtk);
+    let bad = rtk.solve(&one_record(f64::NAN), &none, &base, &nav);
+    assert_eq!(bad, Err(Error::NotFinite));
+    assert_eq!(rtk.processed_time(), None, "a value that is not finite");
+
+    let options = RtkOptions {
+        dynamics: false,
+        ..RtkOptions::default()
+    };
+    let mut rtk = Rtk::new(options).expect("options");
+    assert!(rtk.solve(&rover, &rover, &base, &nav).is_err());
+    assert_eq!(rtk.processed_time(), None, "no position and no dynamics");
 }
