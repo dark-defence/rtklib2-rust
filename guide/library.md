@@ -190,8 +190,9 @@ data (`skipped`), also when the result is an error. `prepare` of `run_all` and
 A session ends 0.025 s before the next one starts, and each takes epochs up to 0.025 s
 outside its span. An epoch less than 0.025 s before the start of a session is solved in
 both, and for some lengths (for example 10 minutes or 24 hours, not 1 hour) one exactly at
-the start too. One file then has two lines for it, as with RTKLIB-EX. A time mark there has
-one line in the events file: a position when one of the two sessions has one.
+the start too. A file of both sessions has one line for it, that of the session that ends
+(RTKLIB-EX writes both lines). A time mark there has one line in the events file: a position
+when one of the two sessions has one.
 
 ## Solution status files
 
