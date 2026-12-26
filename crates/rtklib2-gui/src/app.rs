@@ -1100,6 +1100,9 @@ impl App {
 // build without debug assertions (for example `cargo test --release`); such a run has
 // none of the draw tests.
 #[cfg(all(test, debug_assertions))]
+mod again_tests;
+
+#[cfg(all(test, debug_assertions))]
 mod draw_tests;
 
 #[cfg(all(test, debug_assertions))]

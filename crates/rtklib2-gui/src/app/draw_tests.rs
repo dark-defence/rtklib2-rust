@@ -3519,7 +3519,7 @@ fn fill_app(app: &mut App, size: egui::Vec2) {
 
 /// The middle of the widget that a screen reader calls `label` in a window of `size`,
 /// and a click on it.
-fn click_spoken(app: &mut App, size: egui::Vec2, label: &str) {
+pub(super) fn click_spoken(app: &mut App, size: egui::Vec2, label: &str) {
     app.ctx.enable_accesskit();
     let ctx = app.ctx.clone();
     let input = |events| egui::RawInput {
