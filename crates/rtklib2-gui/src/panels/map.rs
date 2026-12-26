@@ -3017,4 +3017,39 @@ mod tests {
             assert_eq!(place_decimals(width_m / 1000.0), decimals, "{width_m}");
         }
     }
+
+    // The track without the weight has its own name only where no name of another point
+    // covers it: apart from both, beside a base point, or with another age.
+    #[test]
+    fn the_second_name_stands_where_no_other_covers_it() {
+        use crate::position::BASE_TEXT;
+
+        fn at(x: f32, name: &str, age_s: Option<f64>) -> Newest<'_> {
+            Newest {
+                at: egui::pos2(x, 0.0),
+                name,
+                state: PositionState::Live,
+                age_s,
+            }
+        }
+        let texts = |others, second| {
+            let found = second_name("R", others, second);
+            found.into_iter().map(|(_, text)| text).collect::<Vec<_>>()
+        };
+        let second = |x| Some(at(x, "R, no weight", None));
+        let others = [
+            Some(at(0.0, "R, raw", None)),
+            Some(at(100.0, "R, processed", None)),
+        ];
+        assert!(texts(others, second(10.0)).is_empty());
+        assert!(texts(others, second(90.0)).is_empty());
+        assert_eq!(texts(others, second(50.0)), ["R, no weight"]);
+        assert_eq!(texts([None, None], second(0.0)), ["R, no weight"]);
+        assert!(texts(others, None).is_empty());
+        let base = format!("R, {BASE_TEXT}");
+        let station = [Some(at(0.0, &base, None)), None];
+        assert_eq!(texts(station, second(0.0)), ["R, no weight"]);
+        let held = [Some(at(0.0, "R, raw", Some(5.0))), None];
+        assert_eq!(texts(held, second(0.0)), ["R, no weight"]);
+    }
 }
