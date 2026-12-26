@@ -87,7 +87,8 @@ use rtklib2_formats::options::{OptionSet, read_options_file};
 use rtklib2_formats::pos::{PosForm, PosOptions};
 use rtklib2_stream::file::OutputFailure;
 use rtklib2_stream::post_files::{
-    PlanTemplate, PostData, PostError, PostReport, PostSpan, plan, run_all, run_planned_to_writer,
+    PlanTemplate, PlannedRun, PostData, PostError, PostReport, PostSpan, plan, run_all,
+    run_planned_to_writer,
 };
 
 use crate::options::OptionError;
@@ -292,7 +293,7 @@ fn attempt(
     let mut listening = false;
     let seen = Cell::new(0);
     // Called once for each run; the handlers are set at the first one.
-    let mut prepare = |data: &PostData, pos: &mut PosOptions| {
+    let mut prepare = |_: &PlannedRun, data: &PostData, pos: &mut PosOptions| {
         if !listening {
             listen(&flag)
                 .map_err(|error| PostError::Refused(format!("signal handler error: {error}")))?;
