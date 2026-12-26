@@ -19,6 +19,7 @@ use crate::live_spp::spp_options;
 use crate::map::ground::Base;
 use crate::map::projection::Camera;
 use crate::message::Decoded;
+use crate::panels::config::tests::contrast;
 use crate::panels::map::Distance;
 use crate::panels::receivers::AGAIN_TEXT;
 use crate::panels::rtklib2::UNWEIGHTED_TEXT;
@@ -528,4 +529,67 @@ fn a_recording_seen_from_far_shares_a_ring_with_a_live_receiver_there() {
         let (text, _) = ring.expect("the name of the recording");
         assert!(text.contains("Receiver 1, not connected"), "{text}");
     }
+}
+
+// The names of the strips of the view Plots can be read in both themes.
+#[test]
+fn the_names_of_the_strips_have_a_contrast_of_4_5() {
+    let (mut app, _file) = opened("again-strips", &mixed_dated());
+    compute(&mut app);
+    app.view = View::Plots;
+    for theme in [egui::Theme::Dark, egui::Theme::Light] {
+        app.ctx.set_theme(theme);
+        let (_, shapes) = shown(&mut app, SCREEN);
+        let back = app.ctx.style_of(theme).visuals.panel_fill;
+        // Only a strip cuts these names; the head of the table breaks them.
+        let names: Vec<_> = shapes
+            .iter()
+            .filter_map(|shape| match shape {
+                egui::Shape::Text(text) => {
+                    let words = text.galley.text();
+                    let strip = words.contains("...") && words.contains(", ");
+                    strip.then(|| (words, text.galley.job.sections[0].format.color))
+                }
+                _ => None,
+            })
+            .collect();
+        assert!(!names.is_empty(), "{theme:?}");
+        for (name, color) in names {
+            let ratio = contrast(color, back);
+            assert!(ratio >= 4.5, "{theme:?} {name}: {ratio}");
+        }
+    }
+}
+
+// A moment that is picked while the second computation runs stays, and the new track
+// gets its mark at it.
+#[test]
+fn a_moment_picked_during_the_second_computation_holds_and_takes_its_track() {
+    let (mut app, _file) = opened("again-moment", &mixed_dated());
+    let entry = id(&app);
+    let second = library(&mixed_dated(), false);
+    let at = second[second.len() / 2].0.expect("a time");
+    app.view = View::Map;
+    app.map.compare.on = true;
+    app.receivers.compute_again(entry);
+    let ctx = app.ctx.clone();
+    app.poll(&ctx);
+    assert!(matches!(again(&app), Again::Running(_)));
+    app.cursor.keep(at);
+    texts(&mut app, SCREEN);
+    let picked = app.cursor.at();
+    assert!(picked.is_some());
+    finish(&mut app);
+    assert_eq!(app.cursor.at(), picked);
+    let words = all(&mut app);
+    assert!(words.contains("Metres at this moment"), "{words}");
+    let table = app.map.card.as_ref().and_then(|card| card.1.clone());
+    let table = table.expect("a table");
+    let (sources, _) = app.receivers.for_map();
+    let shown = app.layers.shown_all(&sources, &app.files, true);
+    let mut rows = table.rows.iter();
+    let row = rows.find(|row| shown[row.index].track.origin() == TrackOrigin::Unweighted(entry));
+    let row = row.expect("the row");
+    // A mark of this moment: it has a type, and it is not held from before.
+    assert!(row.kind.is_some() && row.age_s.is_none(), "{row:?}");
 }

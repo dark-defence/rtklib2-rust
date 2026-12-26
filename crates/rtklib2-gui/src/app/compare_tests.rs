@@ -697,6 +697,52 @@ fn without_a_moment_the_rows_are_of_the_last_common_epoch() {
     );
 }
 
+// The reference has no epoch near the held mark of the other track: it has a gap there,
+// and an epoch at the moment itself.
+#[test]
+fn a_row_of_tracks_with_no_moment_in_common_says_so() {
+    let at = |seconds: f64| (seconds, [0.0; 3]);
+    // 10 Hz from 0 to 10 s without the second from 3.0 to 3.9 s.
+    let fast = (0..=100).filter(|i| !(30..40).contains(i));
+    let fast = fast.map(|i| at(f64::from(i) / 10.0)).collect();
+    let slow = [0.3, 1.3, 2.3, 3.3, 5.3].map(at).to_vec();
+    let mut app = compared(&[("fast", false, fast), ("slow", false, slow)]);
+    keep(&mut app, 4.0);
+    let (_, shapes) = shown(&mut app, HIGH);
+    let got = row(&app, &shapes, "slow.pos");
+    assert_eq!(got, ["no common moment", "fix", "none"], "L7");
+    assert!(lines(&shapes).is_empty(), "L7");
+}
+
+// The word `none` under Up tells why on the pointer.
+#[test]
+fn the_pointer_on_a_missing_up_says_why() {
+    let geoid = ("geoid", true, slow().2);
+    let mut app = compared(&[fast(), geoid]);
+    app.ctx.global_style_mut(|style| {
+        style.interaction.tooltip_delay = 0.0;
+    });
+    keep(&mut app, 3.0);
+    let (_, shapes) = shown(&mut app, HIGH);
+    let texts = card_texts(&app, &shapes);
+    let found = texts.iter().rev().find(|(text, _)| text == "geoid.pos");
+    let middle = found.expect("L8 a row").1.center().y;
+    // Up is the first `none` of the row from the left.
+    let cells = texts
+        .iter()
+        .filter(|(text, rect)| text == "none" && (rect.center().y - middle).abs() < 4.0);
+    let up = cells.min_by(|a, b| a.1.left().total_cmp(&b.1.left()));
+    let up = up.expect("L8 Up").1.center();
+    frame_sized(&mut app, HIGH, vec![egui::Event::PointerMoved(up)]);
+    let (_, shapes) = shown(&mut app, HIGH);
+    let words: Vec<String> = texts_on_map(&shapes).into_iter().map(|one| one.0).collect();
+    let words = words.join("\n").replace('\n', " ");
+    assert!(
+        words.contains("The two heights are of different kinds, or one is missing."),
+        "L8 {words}"
+    );
+}
+
 // Colour by solution type, five types and eight rows on a small map with a line at the
 // top: the card reaches the place of the legend, and the legend stays inside of the map.
 #[test]
