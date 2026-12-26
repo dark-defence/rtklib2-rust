@@ -298,6 +298,12 @@ fn attempt(
                 .map_err(|error| PostError::Refused(format!("signal handler error: {error}")))?;
             listening = true;
         }
+        // A signal while the inputs of a later run were read: its outputs are not
+        // made, and no further run is started.
+        if flag.load(Ordering::SeqCst) {
+            let epochs = passes * data.rover.len();
+            return Err(PostError::Stopped(format!("stopped: 0 of {epochs} epochs")));
+        }
         seen.set(0);
         let mut options = options.clone();
         let setups = antennas

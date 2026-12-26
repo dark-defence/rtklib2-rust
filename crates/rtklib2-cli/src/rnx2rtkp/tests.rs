@@ -303,3 +303,38 @@ fn a_stop_ends_a_call_of_two_runs() {
         }
     }
 }
+
+/// A signal while the inputs of a run are read: no output is made or changed,
+/// and no further run is started.
+#[test]
+fn a_stop_while_the_inputs_are_read_leaves_every_file() {
+    let folder = TempDir::new("stop-reading");
+    let output = folder.file("%r.pos").to_str().unwrap().to_owned();
+    let mut args = vec!["-p".to_owned(), "0".to_owned(), "-o".to_owned(), output];
+    args.extend(["--rover", "0759 3040"].map(str::to_owned));
+    args.extend([data("rinex/%r0920.05o"), data("rinex/07590920.05n")]);
+    let config = front(&args, &mut Vec::new()).expect("a run");
+    let (first, second) = (folder.file("0759.pos"), folder.file("3040.pos"));
+    std::fs::write(&first, "old").unwrap();
+    let flag = Arc::new(AtomicBool::new(false));
+    let stop = Stop {
+        flag,
+        listen: &mut |flag| {
+            flag.store(true, Ordering::SeqCst);
+            Ok(())
+        },
+        epoch: &mut |_| {},
+    };
+    let mut messages = Vec::new();
+    let code = execute(&config, &mut Vec::new(), &mut messages, stop);
+    assert_eq!(code, EXIT_FAILURE);
+    assert_eq!(
+        String::from_utf8(messages).unwrap(),
+        format!(
+            "{}: stopped: 0 of 120 epochs; the file of an earlier call stays\n",
+            first.to_str().unwrap()
+        )
+    );
+    assert_eq!(std::fs::read_to_string(&first).unwrap(), "old");
+    assert!(!second.exists());
+}
