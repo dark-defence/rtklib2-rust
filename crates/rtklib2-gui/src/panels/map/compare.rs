@@ -5,6 +5,8 @@
 //! The two positions of a row are of one moment that both tracks have. A held large
 //! mark of a slow track is never compared with a position of another time.
 
+use std::fmt;
+
 use rtklib2_core::coord::{EcefPosition, ecef_to_geodetic};
 use rtklib2_core::time::Time;
 
@@ -113,7 +115,7 @@ pub(crate) enum Distance {
 }
 
 /// One row of the card.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy)]
 pub(crate) struct Row {
     /// The place of the track among the shown ones.
     pub(crate) index: usize,
@@ -126,6 +128,19 @@ pub(crate) struct Row {
     pub(crate) age_s: Option<f64>,
     /// The ground points of the reference and of the track that are compared.
     pub(crate) ends: Option<[[f64; 3]; 2]>,
+}
+
+/// It says nothing of `ends`: an end can be the known point.
+impl fmt::Debug for Row {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Row")
+            .field("index", &self.index)
+            .field("distance", &self.distance)
+            .field("kind", &self.kind)
+            .field("estimate", &self.estimate)
+            .field("age_s", &self.age_s)
+            .finish_non_exhaustive()
+    }
 }
 
 /// The card: its reference, and a row for each shown track.
@@ -230,7 +245,9 @@ fn measure_to(
     let offset = point.place.difference(&place.ecef());
     row.distance = Distance::Of { offset, up };
     row.ends = Some([point.ground(), place.ground()]);
-    row.age_s = mark.age_s.filter(|_| !tracks.playing);
+    // An age is said only while the time stands at a moment.
+    let stands = tracks.compared.at.is_some() && !tracks.playing;
+    row.age_s = mark.age_s.filter(|_| stands);
 }
 
 /// Measures the row of a track against the reference at the moment that both have: that

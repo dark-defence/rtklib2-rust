@@ -468,7 +468,7 @@ pub(crate) struct PlotsView {
     frames: [Option<egui::Rect>; AXES.len()],
 }
 
-/// It says what the user chose, and no number of a file and no typed place.
+/// It says what the user chose, and no number of a file and no known point.
 impl fmt::Debug for PlotsView {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("PlotsView")
@@ -514,7 +514,7 @@ impl PlotsView {
 
     /// Gives the tab Position the known point of the program.
     pub(crate) fn set_known(&mut self, place: Option<TypedPlace>) {
-        self.position.point = place;
+        self.position.set_point(place);
     }
 
     /// Makes the positions relative to the known point, as the list does.

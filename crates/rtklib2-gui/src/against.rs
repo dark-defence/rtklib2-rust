@@ -187,11 +187,12 @@ fn compute([track, reference]: [Arc<Points>; 2], up: bool, progress: &Progress) 
     }
 }
 
-/// The numbers of the points of `track` against the known `place`: all of them, each
-/// by itself. `up` says that Up counts.
+/// The numbers of the points of `track` against the known `place`: all that have a
+/// time, each by itself. `up` says that Up counts.
 fn compute_to(track: &Points, place: TypedPlace, up: bool, progress: &Progress) -> Outcome {
     let mut offsets = Vec::new();
-    for (at, point) in track.points().enumerate() {
+    let timed = track.points().filter(|point| point.time().is_some());
+    for (at, point) in timed.enumerate() {
         if at % CANCEL_STEP == 0 && progress.is_cancelled() {
             break;
         }
@@ -219,7 +220,7 @@ fn point_hover(outcome: &Outcome) -> String {
     [
         format!(
             "95% of the horizontal distances to the known point, over all points of the \
-             track: {}",
+             track that have a time: {}",
             metres_text(found.horizontal_95)
         ),
         format!("{} {points}", grouped(outcome.moments)),

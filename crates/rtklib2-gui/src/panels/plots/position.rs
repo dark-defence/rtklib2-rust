@@ -332,6 +332,15 @@ impl Position {
         }
     }
 
+    /// Takes the known point; what was computed about another one is forgotten.
+    pub(crate) fn set_point(&mut self, point: Option<TypedPlace>) {
+        let old = self.outcome.as_ref().map(|(key, _)| key.origin);
+        if self.point != point && matches!(old, Some(Origin::Typed(_))) {
+            self.outcome = None;
+        }
+        self.point = point;
+    }
+
     /// Forgets the files; the choices stay.
     pub(crate) fn clear(&mut self) {
         self.outcome = None;
