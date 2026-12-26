@@ -11943,6 +11943,27 @@ files too.
 
 Tests: crates/rtklib2-formats/tests/rtk_fix_reference.rs.
 
+59. Run of rnx2rtkp with the second of two time spans
+
+The working folder is the repository root. <bin>, <out> and the line ends are as in section 4.
+Date of the run: 2026-12-26. Platform: as section 3. The program is the one of section 14.
+Option file and input files are those of the run span of section 42.
+
+  <bin>/rnx2rtkp -k testdata/reference/post_base_llh.conf -o <out>/post_span_next.pos \
+    -ts 2005/4/2 0:20:00 -te 2005/4/2 0:29:59 -ti 150 \
+    testdata/rinex/07590920.05o testdata/rinex/30400920.05o testdata/rinex/07590920.05n
+
+Exit code 0; a second run gives equal bytes. The empty file of time marks is not stored.
+
+With post_span.pos this file gives the lines of two sessions of 600 s from 00:10:00: the first
+session has the first 4 lines of post_span.pos, the second the 4 lines of this file.
+
+Size and SHA-256:
+c0425d19e1db2161fed294b58d45b1c9793c3a53b379b57318d76ccbc9f398e2    1112 post_span_next.pos
+
+Tests: crates/rtklib2-stream/tests/post_files.rs and
+crates/rtklib2-formats/tests/post_reference_data.rs.
+
 60. Antenna corrections of the ionosphere-free combination in the trace
 
 The working folder is the repository root. <bin> is as in section 2 and <out> as in section 4.
