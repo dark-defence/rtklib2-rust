@@ -20,6 +20,8 @@
 //! [`clock`] has the clock of the streams: the time in UTC with an offset, and a
 //! tick in milliseconds.
 //!
+//! [`patterns`] lists the files of a name with `*`.
+//!
 //! [`post_files`] runs a post-processing run over files: from the names of RINEX files
 //! to a `.pos` file and a status file.
 //!
@@ -90,6 +92,7 @@ pub mod udp;
 
 pub mod command;
 
+pub mod patterns;
 pub mod post_files;
 pub mod rinex_files;
 

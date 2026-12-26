@@ -158,8 +158,40 @@ span.
 `BasePosition` says where the base position of a relative run comes from: your own
 (`Given`), the header of the base file (`Header`), a station position file
 (`StationFile`) or the mean of the single point solutions of the base
-(`MeanOfSinglePoints`). Wild cards, keywords in names and sessions are not supported. The
-[documentation of the module](../crates/rtklib2-stream/src/post_files.rs) has the rules.
+(`MeanOfSinglePoints`). The [documentation of the module](../crates/rtklib2-stream/src/post_files.rs)
+has the rules.
+
+A file name may hold `*`. For names with time keywords (`%Y`, `%n`, `%h` and the others of
+`rtklib2::keywords`), with `%r` and `%b` for lists of rovers and base stations, or for
+sessions, fill a `PlanTemplate`, call `plan` and then `run_all`:
+
+```rust,ignore
+let mut template = PlanTemplate::default();
+template.files.rover = vec!["%r%n0.%yo".to_owned()];
+template.files.base = vec!["3040%n0.%yo".to_owned()];
+template.files.navigation = vec!["brdc%n0.%yn".to_owned()];
+template.rovers = vec!["0759".to_owned()];
+template.span.start = Some(start);
+template.span.end = Some(end);
+template.session = Some(3600.0);
+template.output = "%r_%Y%m%d%h.pos".to_owned();
+let results = run_all(&plan(&template)?, &BasePosition::Header, &output, prepare, observer)?;
+```
+
+`plan` gives the names of all runs before a file is read. `run_all` gives one result for
+each `.pos` file: the report, or the error of that file. An error of one file does not end
+the others, but `PostError::Stopped` from `prepare` does: no further run is started.
+`run_planned_to_writer` does one run of the plan into a writer. An output name
+without time keywords gets all sessions in one file. `PlannedResult` names the files that
+were made, the input files that are not there (`missing_files`) and the sessions that had no
+data (`skipped`), also when the result is an error. `prepare` of `run_all` and
+`run_planned_to_writer` gets the `PlannedRun` first.
+
+A session ends 0.025 s before the next one starts, and each takes epochs up to 0.025 s
+outside its span. An epoch less than 0.025 s before the start of a session is solved in
+both, and for some lengths (for example 10 minutes or 24 hours, not 1 hour) one exactly at
+the start too. One file then has two lines for it, as with RTKLIB-EX. A time mark there has
+one line in the events file: a position when one of the two sessions has one.
 
 ## Solution status files
 
@@ -767,7 +799,9 @@ at 0 for them.
 - `read_obs_with` reads an observation file with a time span, a step or only the signals
   of the engines, and `join_obs` joins the files of one receiver.
 - The new module `rtklib2::stream::post_files` runs post-processing over files and writes
-  the `.pos` file, the status file and the events file of time marks. The new function
+  the `.pos` file, the status file and the events file of time marks. It takes names with
+  `*` and keywords, lists of stations and sessions (`plan`, `run_all`). The new module
+  `rtklib2::stream::patterns` lists the files of a name with `*`. The new function
   `rinex::read_file_type` gives the kind of a RINEX file.
 
 ## Changes for code written against source before version 0.1.0

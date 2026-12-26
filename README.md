@@ -98,7 +98,7 @@ The desktop program `rtklib2-gui` shows and records the data of a u-blox receive
 
 | Area | Highlights |
 | --- | --- |
-| Positions | Single point from code, velocity from Doppler. RTK with a fixed base, forward, backward or combined over stored epochs, static, kinematic or static start, one to three frequencies. Integer ambiguity search in each epoch, continuous, instantaneous or fix-and-hold (the default, as in RTKLIB; BeiDou left float unless switched on). GLONASS: on, off, auto calibration or fix-and-hold (the default). |
+| Positions | Single point from code, velocity from Doppler. RTK with a fixed base, forward, backward or combined over stored epochs, static, kinematic or static start, one to three frequencies. Integer ambiguity search in each epoch, continuous, instantaneous or fix-and-hold (the default, as in RTKLIB; BeiDou left float unless switched on). GLONASS: on, off, auto calibration or fix-and-hold (the default of the library; `rtklib2 rnx2rtkp` without an option file takes `on`, as RTKLIB). |
 | Satellites | Single point checks against C cover GPS, GLONASS, Galileo, BeiDou and QZSS. SBAS type 9 orbits. NavIC follows the C rules, no stored data checks it. |
 | RINEX | Reads 2.00 to 2.99 and 3.00 to 3.05. Writes 2.10 to 2.12 and 3.00 to 3.05, also from UBX and RTCM 3 logs (`rtklib2 convbin`). |
 | Receiver data | Decodes UBX and RTCM 3. Encodes RTCM 3. |
@@ -223,7 +223,7 @@ Table counts public C API of RTKLIB-EX v2.5.1 (commit 62d4677): 295 of 334 funct
 `src/rtklib.h`. Left out 39: Rust or its standard library replaces them, or they are
 dead code or stubs in C. All 1729 C functions: `testdata/port-map/port-map.tsv`.
 
-🟩🟩🟩🟨🟨⬜⬜⬜⬜⬜ 98 ported, 62 partly, 135 not yet.
+🟩🟩🟩🟨🟨⬜⬜⬜⬜⬜ 99 ported, 62 partly, 134 not yet.
 
 <details>
 <summary>Table by area</summary>
@@ -232,7 +232,7 @@ dead code or stubs in C. All 1729 C functions: `testdata/port-map/port-map.tsv`.
 
 | Area | Status | ported | partly | not yet | total |
 |:---|:---|---:|---:|---:|---:|
-| **All** | 🟩🟩🟩🟨🟨⬜⬜⬜⬜⬜ | 98 | 62 | 135 | 295 |
+| **All** | 🟩🟩🟩🟨🟨⬜⬜⬜⬜⬜ | 99 | 62 | 134 | 295 |
 | Atmosphere models | 🟩🟩🟩🟩🟩🟩🟩🟩⬜⬜ | 4 | 0 | 1 | 5 |
 | Broadcast orbits, almanac, TLE | 🟩🟩🟩🟩🟨🟨🟨⬜⬜⬜ | 4 | 4 | 4 | 12 |
 | Common utilities | 🟩🟩🟩🟨🟨⬜⬜⬜⬜⬜ | 13 | 8 | 22 | 43 |
@@ -240,7 +240,7 @@ dead code or stubs in C. All 1729 C functions: `testdata/port-map/port-map.tsv`.
 | Navigation message frames | 🟨🟨🟨🟨🟨🟨⬜⬜⬜⬜ | 0 | 7 | 4 | 11 |
 | Option files | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 | 9 | 0 | 0 | 9 |
 | PPP | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 3 | 3 |
-| Post-processing (rnx2rtkp) | 🟩🟩🟩🟩🟩🟩🟩🟩⬜⬜ | 3 | 0 | 1 | 4 |
+| Post-processing (rnx2rtkp) | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 | 4 | 0 | 0 | 4 |
 | Precise products and antennas | 🟩🟨⬜⬜⬜⬜⬜⬜⬜⬜ | 1 | 2 | 12 | 15 |
 | RINEX reading | 🟨🟨🟨🟨⬜⬜⬜⬜⬜⬜ | 0 | 2 | 3 | 5 |
 | RINEX writing, convbin | 🟩🟩🟩🟩🟨🟨🟨🟨🟨🟨 | 5 | 7 | 0 | 12 |
@@ -274,10 +274,10 @@ them, all but the left-out ones (last item below), and shows the 29 of 30 areas 
 have a counted function. Squares split by largest remainder; status above 0 gets one
 square at least. A test makes table and this text from the data file.
 
-Whole data file: 1729 C function definitions in 69 files, 30 areas: `Done` 379, `Partly`
-226, `Planned` 90, `New` 780, `Out` 254.
+Whole data file: 1729 C function definitions in 69 files, 30 areas: `Done` 382, `Partly`
+226, `Planned` 90, `New` 777, `Out` 254.
 
-- Ported (98, `Done` in data file): Rust code in a library crate does the work of the C
+- Ported (99, `Done` in data file): Rust code in a library crate does the work of the C
   function. Named test (column `check`) checks result against output of C program built
   from reference commit, C unit test (`test/utest`), or cited standard. Some tests need
   receiver logs not in repo; their names start with `local_`. Port differs from C on
@@ -285,7 +285,7 @@ Whole data file: 1729 C function definitions in 69 files, 30 areas: `Done` 379, 
   rustdoc in the file of the Rust item (column `rust`) names the known difference.
 - Partly ported (62, `Partly`): Rust code does part of the work, or all of it without
   named check. Column `note`: what is missing.
-- Not ported yet (135, `Planned`, `New` or `Out`): data file does not count the work as
+- Not ported yet (134, `Planned`, `New` or `Out`): data file does not count the work as
   ported. Rust code for a part can exist without check; column `note` says so where
   known. Its `Out` rows (16) wait for a decision whether the port needs them.
 - Left out (39, `Out`): port needs no Rust function of its own. Column `note` starts

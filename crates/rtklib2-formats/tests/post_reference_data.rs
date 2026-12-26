@@ -366,7 +366,7 @@ fn option_files_are_start_files_with_the_changes_of_the_table() {
 
 /// Solution lines, lines with Q 1, with Q 2, with Q 4, with Q 5 and lines of the events file of
 /// each run of section 42, part (d), and of sections 47, 50, 61 and 62.
-const RESULTS: [(&str, [usize; 6]); 73] = [
+const RESULTS: [(&str, [usize; 6]); 74] = [
     ("back_float", [115, 0, 115, 0, 0, 0]),
     ("back_fix", [115, 109, 6, 0, 0, 0]),
     ("back_intp", [115, 0, 115, 0, 0, 0]),
@@ -422,6 +422,7 @@ const RESULTS: [(&str, [usize; 6]); 73] = [
     ("mark_fore_bad", [8, 0, 8, 0, 0, 5]),
     ("vel_xyz", [24, 0, 24, 0, 0, 5]),
     ("span", [5, 0, 5, 0, 0, 0]),
+    ("span_next", [4, 0, 4, 0, 0, 0]),
     ("start", [3, 0, 3, 0, 0, 0]),
     ("end", [5, 0, 5, 0, 0, 0]),
     ("wild", [4, 0, 4, 0, 0, 0]),
@@ -899,6 +900,7 @@ fn files_have_the_listed_sizes() {
         (49, "Run of rnx2rtkp"),
         (50, "Runs of rnx2rtkp"),
         (52, "Runs of rnx2rtkp"),
+        (59, "Run of rnx2rtkp"),
         (61, "Runs of rnx2rtkp"),
         (62, "Combined runs of rnx2rtkp"),
     ] {

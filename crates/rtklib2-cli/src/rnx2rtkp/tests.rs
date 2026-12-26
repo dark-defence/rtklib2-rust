@@ -253,3 +253,148 @@ fn a_stop_keeps_the_status_lines_of_the_solved_epochs() {
         }
     }
 }
+
+/// A stop in the first of two runs ends the call: the second output is not made.
+/// The handlers are set once for all runs of a call.
+#[test]
+fn a_stop_ends_a_call_of_two_runs() {
+    let folder = TempDir::new("stop-two-runs");
+    let output = folder.file("%r.pos").to_str().unwrap().to_owned();
+    let mut args = vec!["-p".to_owned(), "0".to_owned(), "-o".to_owned(), output];
+    args.extend(["--rover", "0759 3040"].map(str::to_owned));
+    args.extend([data("rinex/%r0920.05o"), data("rinex/07590920.05n")]);
+    let config = front(&args, &mut Vec::new()).expect("a run");
+    let first = folder.file("0759.pos");
+    let second = folder.file("3040.pos");
+    for calls in [EPOCHS_BEFORE_STOP, usize::MAX] {
+        let flag = Arc::new(AtomicBool::new(false));
+        let raised = Arc::clone(&flag);
+        let mut listened = 0;
+        let stop = Stop {
+            flag,
+            listen: &mut |_| {
+                listened += 1;
+                Ok(())
+            },
+            epoch: &mut |seen| {
+                if seen == calls {
+                    raised.store(true, Ordering::SeqCst);
+                }
+            },
+        };
+        let mut messages = Vec::new();
+        let code = execute(&config, &mut Vec::new(), &mut messages, stop);
+        let messages = String::from_utf8(messages).unwrap();
+        assert_eq!(listened, 1);
+        if calls == EPOCHS_BEFORE_STOP {
+            assert_eq!(code, EXIT_FAILURE);
+            assert_eq!(
+                messages,
+                format!(
+                    "{}: stopped: {EPOCHS_BEFORE_STOP} of 120 epochs\n",
+                    first.to_str().unwrap()
+                )
+            );
+            assert!(!second.exists());
+        } else {
+            assert_eq!(code, 0, "{messages}");
+            assert_eq!(messages.lines().count(), 2, "{messages}");
+            assert!(second.exists());
+        }
+    }
+}
+
+/// A signal while the inputs of a run are read: no output is made or changed,
+/// and no further run is started.
+#[test]
+fn a_stop_while_the_inputs_are_read_leaves_every_file() {
+    let folder = TempDir::new("stop-reading");
+    let output = folder.file("%r.pos").to_str().unwrap().to_owned();
+    let mut args = vec!["-p".to_owned(), "0".to_owned(), "-o".to_owned(), output];
+    args.extend(["--rover", "0759 3040"].map(str::to_owned));
+    args.extend([data("rinex/%r0920.05o"), data("rinex/07590920.05n")]);
+    let config = front(&args, &mut Vec::new()).expect("a run");
+    let (first, second) = (folder.file("0759.pos"), folder.file("3040.pos"));
+    std::fs::write(&first, "old").unwrap();
+    let flag = Arc::new(AtomicBool::new(false));
+    let stop = Stop {
+        flag,
+        listen: &mut |flag| {
+            flag.store(true, Ordering::SeqCst);
+            Ok(())
+        },
+        epoch: &mut |_| {},
+    };
+    let mut messages = Vec::new();
+    let code = execute(&config, &mut Vec::new(), &mut messages, stop);
+    assert_eq!(code, EXIT_FAILURE);
+    assert_eq!(
+        String::from_utf8(messages).unwrap(),
+        format!(
+            "{}: stopped: 0 of 120 epochs; the file of an earlier call stays\n",
+            first.to_str().unwrap()
+        )
+    );
+    assert_eq!(std::fs::read_to_string(&first).unwrap(), "old");
+    assert!(!second.exists());
+}
+
+/// A messages writer that sets the stop flag at its first text.
+struct StopAtText(Arc<AtomicBool>, Vec<u8>);
+
+impl Write for StopAtText {
+    fn write(&mut self, text: &[u8]) -> io::Result<usize> {
+        self.0.store(true, Ordering::SeqCst);
+        self.1.write(text)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// A signal in a later run of a call ends it before that run makes a file. The
+/// signal comes with the antenna note of the first run, which fails on its base,
+/// and the note and the error name their output.
+#[test]
+fn a_stop_in_a_later_run_ends_the_call() {
+    let folder = TempDir::new("stop-later");
+    let name = |file: &str| folder.file(file).to_str().unwrap().to_owned();
+    let base = std::fs::read_to_string(data("rinex/30400920.05o")).unwrap();
+    let without: String = base
+        .split_inclusive('\n')
+        .filter(|line| !line.contains("APPROX POSITION XYZ"))
+        .collect();
+    std::fs::write(name("gone.obs"), without).unwrap();
+    std::fs::write(name("here.obs"), base).unwrap();
+    let conf = format!(
+        "ant2-postype=rinexhead\nant1-anttype=NOSUCH\nfile-rcvantfile={}\n",
+        data("antenna/igs14_cut.atx")
+    );
+    std::fs::write(name("o.conf"), conf).unwrap();
+    let mut args = vec!["-k".to_owned(), name("o.conf"), "--base".to_owned()];
+    args.extend(["gone here", "-o", &name("%b.pos")].map(str::to_owned));
+    args.extend([data("rinex/07590920.05o"), name("%b.obs")]);
+    args.push(data("rinex/07590920.05n"));
+    let config = front(&args, &mut Vec::new()).expect("a run");
+    let flag = Arc::new(AtomicBool::new(false));
+    let mut messages = StopAtText(Arc::clone(&flag), Vec::new());
+    let stop = Stop {
+        flag,
+        listen: &mut |_| Ok(()),
+        epoch: &mut |_| {},
+    };
+    let code = execute(&config, &mut Vec::new(), &mut messages, stop);
+    assert_eq!(code, EXIT_FAILURE);
+    let (gone, here) = (name("gone.pos"), name("here.pos"));
+    assert_eq!(
+        String::from_utf8(messages.1).unwrap(),
+        format!(
+            "{gone}: rover: no calibration of NOSUCH: only the antenna delta is used\n\
+             {gone}: {}: no position in the header\n\
+             {here}: stopped: 0 of 120 epochs\n",
+            name("gone.obs")
+        )
+    );
+    assert!(!folder.file("gone.pos").exists() && !folder.file("here.pos").exists());
+}

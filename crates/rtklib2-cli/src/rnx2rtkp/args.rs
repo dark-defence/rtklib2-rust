@@ -99,6 +99,10 @@ pub(crate) const HELP_TEXT: &str = "
  the relative modes the second one holds the observations of the reference (base)
  station. At least one navigation file is needed.
 
+ A file name may hold * in its last part (quote it for the shell). Input names
+ and -o may hold %r, %b and the key words of time, such as %Y; those of time
+ need -ts. Each rover of each base station is a run of its own.
+
  Options [default without -k]
 
      -?               print help (also --help, and -h as the only argument)
@@ -133,6 +137,8 @@ pub(crate) const HELP_TEXT: &str = "
      -r x y z         reference position, ECEF (m), also the rover position of the
                       fixed modes [mean of the single point solutions]
      -l lat lon hgt   the same as latitude, longitude (deg) and height (m)
+     --rover list     rover names for %r in file names, blanks between [none]
+     --base list      base station names for %b, blanks between [none]
      -y level         solution status file, needs -o: 0:off, 1:states,
                       2:residuals [0]
      --version        print the version
@@ -170,6 +176,10 @@ pub(crate) struct Config {
     pub(crate) interval: f64,
     /// The output file of `-o`; `None` for standard output.
     pub(crate) output: Option<String>,
+    /// The rover names of `--rover`, which take the place of `%r`.
+    pub(crate) rovers: Vec<String>,
+    /// The base station names of `--base`, which take the place of `%b`.
+    pub(crate) bases: Vec<String>,
     /// The input files, in order.
     pub(crate) inputs: Vec<String>,
 }
@@ -315,6 +325,25 @@ fn systems(text: &str) -> Result<i32, OptionError> {
     })
 }
 
+/// The names of a list of `--rover` or `--base`: blanks stand between them. A
+/// name that is given twice is an error.
+fn station_names(option: &str, text: &str) -> Result<Vec<String>, OptionError> {
+    let names: Vec<String> = text
+        .split(' ')
+        .filter(|name| !name.is_empty())
+        .map(str::to_owned)
+        .collect();
+    let twice = names.iter().enumerate();
+    match twice
+        .filter(|(at, name)| names[..*at].contains(name))
+        .map(|(_, name)| name)
+        .next()
+    {
+        Some(name) => Err(OptionError(format!("name given twice in {option}: {name}"))),
+        None => Ok(names),
+    }
+}
+
 /// Reads the arguments after the command name, in order.
 pub(crate) fn parse(args: &[String]) -> Result<Command, OptionError> {
     if args.len() == 1 && args[0] == "-h" {
@@ -398,8 +427,10 @@ pub(crate) fn parse(args: &[String]) -> Result<Command, OptionError> {
                 let text = value(args, &mut index)?;
                 config.output = (!text.is_empty()).then(|| text.to_owned());
             }
+            "--rover" => config.rovers = station_names(name, value(args, &mut index)?)?,
+            "--base" => config.bases = station_names(name, value(args, &mut index)?)?,
             // A trace file is no part of this program.
-            "-x" | "--rover" | "--base" => {
+            "-x" => {
                 return Err(OptionError(format!("option not supported: {name}")));
             }
             _ if name.starts_with('-') => {

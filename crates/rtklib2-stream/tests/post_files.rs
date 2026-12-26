@@ -1,7 +1,7 @@
 //! Runs over files (`rtklib2_stream::post_files`) against the files of the C program.
 //!
 //! Source of every expected file: the C program `rnx2rtkp` built from the reference commit,
-//! run as `testdata/reference/commands.txt` says (sections 42, 38, 44 and 49). The
+//! run as `testdata/reference/commands.txt` says (sections 42, 38, 44, 49 and 59). The
 //! option files of those runs give the options of the port.
 //!
 //! In a release build on macOS ARM64 a file must equal the C file byte for byte. In every
@@ -10,6 +10,8 @@
 
 #[path = "../../rtklib2-formats/tests/common/mod.rs"]
 mod common;
+#[path = "post_files/plan.rs"]
+mod plan_runs;
 #[path = "../../rtklib2-formats/tests/rtk_harness/mod.rs"]
 mod rtk_harness;
 #[path = "../../rtklib2-formats/tests/status_text/mod.rs"]
