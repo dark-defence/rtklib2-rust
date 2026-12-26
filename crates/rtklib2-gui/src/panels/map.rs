@@ -30,6 +30,7 @@ use crate::map::labels::{self, Newest, Wish};
 use crate::map::links::{self, Links};
 use crate::map::moves::{self, GO_TO_MIN_M, Moves, seen_at};
 use crate::map::orbits::{self, Colours, Object};
+use crate::map::path;
 use crate::map::pictures::Pictures;
 use crate::map::projection::{Camera, FREE_TURN_WIDTH_M, Projection, on_ground};
 use crate::map::shapes::Colours as ShapeColours;
@@ -65,6 +66,10 @@ const PICK_REACH_POINTS: f32 = 12.0;
 /// values, `untested`).
 const KNOWN_RING: f32 = 9.0;
 const KNOWN_ARM: f32 = 13.0;
+
+/// The width of the sides of the mark of a base station (points, start value,
+/// `untested`).
+const BASE_MARK_WIDTH: f32 = 2.0;
 
 /// What the top of the map says while a pick waits.
 const PICK_TEXT: &str = "Click the map to set the known point. Esc stops.";
@@ -428,6 +433,31 @@ pub(crate) struct Tracks<'a> {
     pub(crate) shows: Option<&'a str>,
     /// What the comparison of the tracks needs beside them.
     pub(crate) compared: Compared<'a>,
+    /// The base stations of the receivers whose box is on.
+    pub(crate) bases: &'a [Base],
+}
+
+/// The base station of the corrections of a receiver. It has no `Debug` text: it holds
+/// positions.
+pub(crate) struct Base {
+    /// The place of the station in ECEF (m).
+    pub(crate) station: [f64; 3],
+    /// The name of the receiver.
+    pub(crate) name: String,
+}
+
+impl Base {
+    /// The point on the ellipsoid below the station.
+    fn ground(&self) -> [f64; 3] {
+        let place = on_ground(self.station);
+        let lat_lon = [place.longitude_rad(), place.latitude_rad()];
+        path::on_ellipsoid(lat_lon.map(f64::to_degrees))
+    }
+
+    /// The name of the mark on the map.
+    fn label(&self) -> String {
+        format!("Base of {}", self.name)
+    }
 }
 
 /// The point of `one` that gets the large mark: with a moment, that of `mark`, else the
@@ -734,6 +764,20 @@ fn pick_at(projection: &Projection, kml: &[KmlShown<'_>], pos: egui::Pos2) -> Op
     }
     let ground = geodetic_to_ecef(&projection.ground_at(pos)?).into_array();
     Some(KnownPoint::on_ground(ground, PointSource::Picked))
+}
+
+/// An open triangle at a base station, over its rim.
+fn base_mark(at: egui::Pos2, color: egui::Color32, rim: egui::Color32) -> Vec<egui::Shape> {
+    // The corners of an equal-sided triangle on a circle of `KNOWN_RING`.
+    let (side, low) = (0.866 * KNOWN_RING, 0.5 * KNOWN_RING);
+    let corners = [(0.0, -KNOWN_RING), (side, low), (-side, low)];
+    let points: Vec<_> = corners.map(|(x, y)| at + egui::vec2(x, y)).to_vec();
+    [
+        (rim, BASE_MARK_WIDTH + 2.0 * TRACK_EDGE),
+        (color, BASE_MARK_WIDTH),
+    ]
+    .map(|(color, width)| egui::Shape::closed_line(points.clone(), egui::Stroke::new(width, color)))
+    .to_vec()
 }
 
 /// The ring with a cross at the known point, over its rim.
@@ -1098,6 +1142,13 @@ impl MapView {
         if let Some((at, _)) = known {
             over_lines.extend(known_ring(at, color, edge_colour(dark)));
         }
+        let mut bases = Vec::new();
+        for base in tracks.bases.iter().filter(|_| marks) {
+            if let Some(at) = seen_inside(&projection, base.ground()) {
+                over_lines.extend(base_mark(at, color, edge_colour(dark)));
+                bases.push((at, base.label()));
+            }
+        }
         painter.set(under, egui::Shape::Vec(over_lines));
         #[cfg(all(test, debug_assertions))]
         {
@@ -1176,7 +1227,10 @@ impl MapView {
             let shapes = layer.shapes(&painter, &projection, tracks, &mut taken, named);
             painter.set(over_tracks, egui::Shape::Vec(shapes));
         }
-        let used = names(&painter, &projection, tracks, &newest, known, taken, named);
+        // The known point and then the base stations have their names at their marks.
+        let known = known.map(|(at, label)| (at, label.to_owned()));
+        let marked: Vec<_> = known.into_iter().chain(bases).collect();
+        let used = names(&painter, &projection, tracks, &newest, marked, taken, named);
         let used = place_names(&painter, &projection, &places, used, named);
         if !over_pictures && layer.is_none() {
             cities(&painter, &projection, &used, ink.colour);
@@ -1973,7 +2027,7 @@ fn names(
     projection: &Projection,
     tracks: Tracks<'_>,
     newest: &[Option<egui::Pos2>],
-    known: Option<(egui::Pos2, &str)>,
+    marked: Vec<(egui::Pos2, String)>,
     mut taken: Vec<egui::Rect>,
     ink: Ink,
 ) -> Vec<egui::Rect> {
@@ -1986,10 +2040,10 @@ fn names(
     let mut rings: Vec<(egui::Pos2, String)> = Vec::new();
     // The names at points, each with its point.
     let mut texts: Vec<(egui::Pos2, String)> = Vec::new();
-    if let Some((at, label)) = known {
-        // Smaller than the ring with its cross, so that the name can stand beside it.
+    // Smaller than a ring with its cross, so that the name can stand beside it.
+    for (at, label) in marked {
         taken.push(square(at, NAME_KEEP - labels::GAP));
-        texts.push((at, label.to_owned()));
+        texts.push((at, label));
     }
     // The selected receiver first, the others in the order of their tracks, each with
     // its own ring or names.

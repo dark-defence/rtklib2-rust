@@ -289,7 +289,6 @@ pub(crate) struct Corrections {
     /// The box that sends the corrections to the receiver.
     forward: bool,
     /// The box of the base station on the map.
-    #[allow(dead_code, reason = "the map comes next")]
     pub(crate) show_base: bool,
     /// The plots show the longer time.
     pub(crate) long_range: bool,
@@ -326,6 +325,11 @@ impl Default for Corrections {
 }
 
 impl Corrections {
+    /// The place of the base station in ECEF (m), once a message gave it.
+    pub(crate) fn base(&self) -> Option<[f64; 3]> {
+        self.received.station.as_ref().and_then(station_position)
+    }
+
     /// A connection to the caster exists, or is being made.
     pub(crate) fn is_open(&self) -> bool {
         self.handle.is_some()

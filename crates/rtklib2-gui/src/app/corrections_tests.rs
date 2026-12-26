@@ -158,14 +158,19 @@ fn the_end_of_the_program_waits_for_no_caster_thread() {
 #[cfg(debug_assertions)]
 mod draw {
     use eframe::egui;
+    use rtklib2_core::coord::EcefPosition;
     use rtklib2_formats::ntrip::{SourceTableEntry, parse_source_table};
     use rtklib2_formats::rtcm3::StationInfo;
 
     use super::super::View;
-    use super::super::draw_tests::{Drawn, SCREEN, click, frame_of, spoken};
+    use super::super::draw_tests::{
+        Drawn, SCREEN, click, frame_of, spoken, window_with_two_tracks,
+    };
     use super::*;
     use crate::corrections::Secret;
     use crate::job::Job;
+    use crate::map::path::on_ellipsoid;
+    use crate::map::projection::Camera;
 
     /// Draws the view Corrections for two frames in a window of `size` points.
     pub(super) fn view_of(app: &mut App, size: egui::Vec2) -> Drawn {
@@ -400,5 +405,76 @@ mod draw {
         let drawn = view_of(&mut app, egui::vec2(800.0, 500.0));
         assert!(drawn.has("M0000"), "{}", drawn.text);
         assert!(!drawn.has("M0100") && !drawn.has("M4999"));
+    }
+
+    /// Gives the selected receiver a base station `east_deg` degrees east on the
+    /// equator.
+    fn give_base(app: &mut App, east_deg: f64) {
+        let mut station = StationInfo::default();
+        station.position = EcefPosition::from_raw(on_ellipsoid([east_deg, 0.0]));
+        let data = CasterData {
+            station: Some(station),
+            ..CasterData::default()
+        };
+        let event = CasterEvent::Data(Box::new(data));
+        app.entry_mut().corrections.take(event);
+    }
+
+    /// The map at the receiver, whose newest point is at 0.00001 deg north, 0 east.
+    fn map_with_base(width_m: f64) -> App {
+        let mut app = window_with_two_tracks();
+        app.view = View::Map;
+        // The map goes to the tracks in its first frames; then the camera is set.
+        map_drawn(&mut app);
+        app.map.camera = Some(Camera {
+            lat: 0.0,
+            lon: 0.09_f64.to_radians(),
+            width_m,
+        });
+        // 1 deg of longitude is 111,319.49 m at the equator: 20 km.
+        give_base(&mut app, 0.179_663);
+        app
+    }
+
+    fn map_drawn(app: &mut App) -> Drawn {
+        let ctx = app.ctx.clone();
+        frame_of(&ctx, SCREEN, Vec::new(), |ui| app.draw(ui));
+        frame_of(&ctx, SCREEN, Vec::new(), |ui| app.draw(ui))
+    }
+
+    #[test]
+    fn the_map_names_the_base_and_its_box_takes_it_away() {
+        for theme in [egui::Theme::Dark, egui::Theme::Light] {
+            let mut app = map_with_base(60_000.0);
+            app.ctx.set_theme(theme);
+            app.ctx.enable_accesskit();
+            let drawn = map_drawn(&mut app);
+            assert!(drawn.has("Base of Receiver 1"), "{}", drawn.text);
+            assert!(drawn.has("Base station") && drawn.has("20.0 km"));
+            let at = spoken(&mut app, "Show base station of Receiver 1");
+            click(&mut app, at);
+            assert!(!app.entry().corrections.show_base);
+            let drawn = map_drawn(&mut app);
+            assert!(!drawn.has("Base of Receiver 1"), "{}", drawn.text);
+            assert!(drawn.has("Base station"));
+        }
+    }
+
+    // A place of 0, 0, 0 means that no message gave one.
+    #[test]
+    fn a_station_without_a_place_has_no_row_and_no_mark() {
+        let mut app = map_with_base(60_000.0);
+        let data = CasterData {
+            station: Some(StationInfo::default()),
+            ..CasterData::default()
+        };
+        let event = CasterEvent::Data(Box::new(data));
+        app.entry_mut().corrections.take(event);
+        let drawn = map_drawn(&mut app);
+        assert!(
+            !drawn.has("Base station") && !drawn.has("Base of"),
+            "{}",
+            drawn.text
+        );
     }
 }

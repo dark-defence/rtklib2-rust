@@ -8,10 +8,12 @@ use std::time::Instant;
 use eframe::egui;
 use rtklib2_core::time::Time;
 
+use crate::corrections::distance_m;
 use crate::job::Progress;
 use crate::layers::{LayerAction, LayerList, ListState, UNWEIGHTED_WORD, blank_box_and_mark};
+use crate::panels::distance_text;
 use crate::panels::rinex::make_rinex_button;
-use crate::panels::satellites::{self, SatelliteView};
+use crate::panels::satellites::{self, SatelliteView, receiver_position};
 use crate::position::PositionState;
 use crate::receivers::{RECEIVERS_MAX, Receiver, ReceiverId, Receivers};
 use crate::recording::{Again, CHANGED_TEXT, Facts, NO_TIME_TEXT, State, Unread};
@@ -55,6 +57,9 @@ const AGAIN_HOVER: &str = "Computes the position again from the same recording, 
 /// The room between the lines of a receiver and the edge of its background, in points.
 const HEAD_MARGIN: egui::Margin = egui::Margin::symmetric(4, 2);
 
+/// The row of the base station of a receiver.
+const BASE_TEXT: &str = "Base station";
+
 /// The word of a receiver whose connection records.
 const RECORDING_TEXT: &str = "recording";
 
@@ -77,6 +82,8 @@ pub(crate) enum EntryAction {
     /// Move the receiver by this many places.
     Move(ReceiverId, isize),
     Remove(ReceiverId),
+    /// Show the base station of this receiver on the map, or not.
+    ShowBase(ReceiverId, bool),
     /// What a row of a position of this receiver asks for.
     Row(ReceiverId, LayerAction),
     /// Open the window that makes RINEX files at the file of this recording.
@@ -183,6 +190,7 @@ impl ReceiversPanel {
                     satellites::rows(ui, satellites, at.as_ref(), calculating, recording);
                 }
             }
+            base_row(ui, one, moment, &mut asked);
         }
         if any_rows {
             layers.notes(ui);
@@ -382,6 +390,32 @@ struct Edges {
     marked: bool,
     /// A position of the entry has a box that is on.
     go_to: bool,
+}
+
+/// The row of the base station of the corrections of `one`, once its position came:
+/// the box of the map and how far it is from the receiver at the moment.
+fn base_row(ui: &mut egui::Ui, one: &Receiver, moment: Option<Time>, asked: &mut Vec<EntryAction>) {
+    let Some(station) = one.corrections.base() else {
+        return;
+    };
+    ui.horizontal(|ui| {
+        let mut on = one.corrections.show_base;
+        let tick = ui.add(egui::Checkbox::without_text(&mut on));
+        let label = format!("Show base station of {}", one.name());
+        tick.widget_info(|| {
+            egui::WidgetInfo::selected(egui::Role::CheckBox, true, on, label.as_str())
+        });
+        if tick.changed() {
+            asked.push(EntryAction::ShowBase(one.id(), on));
+        }
+        ui.add(egui::Label::new(BASE_TEXT).selectable(false));
+        if let Some(receiver) = receiver_position(&one.model.tracks, moment) {
+            let distance = distance_text(distance_m(station, receiver));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.add(egui::Label::new(distance).selectable(false));
+            });
+        }
+    });
 }
 
 /// Below the name of a recording that is not read: its progress, or why it is not.

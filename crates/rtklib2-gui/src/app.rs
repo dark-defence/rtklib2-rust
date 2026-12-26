@@ -33,7 +33,7 @@ use crate::panels::dashboard::{self, START_REFERENCE};
 use crate::panels::known_point::{Change, KnownPanel};
 use crate::panels::left::{self, Asked, LeftPanel};
 use crate::panels::map::{
-    Chosen, Compared, GroundMap, MapView, MarkClick, Referred, Tracks, reference_of,
+    Base, Chosen, Compared, GroundMap, MapView, MarkClick, Referred, Tracks, reference_of,
 };
 use crate::panels::plots::{PlotFile, PlotsView};
 use crate::panels::receivers::{
@@ -1006,6 +1006,17 @@ impl App {
         let own = self.receivers.selected().timeline();
         let own = own.as_ref().map(Timeline::layer);
         let satellites = self.satellites_live();
+        let bases: Vec<Base> = self
+            .receivers
+            .iter()
+            .filter(|one| one.corrections.show_base)
+            .filter_map(|one| {
+                Some(Base {
+                    station: one.corrections.base()?,
+                    name: one.name().to_owned(),
+                })
+            })
+            .collect();
         let (sources, selected) = self.receivers.for_map();
         let shown = self.layers.shown_all(&sources, &self.files, dark);
         let kml = self.layers.kml_shown(&self.files);
@@ -1047,6 +1058,7 @@ impl App {
             known: sources.iter().any(|one| !one.tracks.tracks().is_empty()),
             now,
             all,
+            bases: &bases,
         };
         let map = GroundMap {
             ground: self.ground,
@@ -1217,6 +1229,7 @@ impl App {
                 self.receivers.add_selected();
             }
             EntryAction::Select(id) => self.receivers.select(id),
+            EntryAction::ShowBase(id, on) => self.receivers.show_base(id, on),
             EntryAction::Rename(id, name) => self.receivers.rename(id, &name),
             EntryAction::GoTo(id) => {
                 let receiver = self.receivers.get(id);

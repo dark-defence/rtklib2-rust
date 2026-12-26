@@ -655,6 +655,13 @@ impl Receivers {
         others.map(Receiver::name).collect()
     }
 
+    /// Sets the box of the base station of the entry `id`.
+    pub(crate) fn show_base(&mut self, id: ReceiverId, on: bool) {
+        if let Some(one) = self.list.iter_mut().find(|one| one.id == id) {
+            one.corrections.show_base = on;
+        }
+    }
+
     /// Gives the entry `id` the name that `typed` gives. An empty one changes
     /// nothing; a name in use gets a number.
     pub(crate) fn rename(&mut self, id: ReceiverId, typed: &str) {
