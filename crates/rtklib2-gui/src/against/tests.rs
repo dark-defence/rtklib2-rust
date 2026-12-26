@@ -213,19 +213,23 @@ fn work_that_has_failed_says_not_computed() {
         reference: Some(Reference::Track(1)),
         ..Against::default()
     };
-    let failed = Entry {
-        revisions: [0, 0],
-        outcome: None,
-        done_at: now,
-        took: Duration::ZERO,
-    };
-    against.entries.insert(2, failed);
-    let listed = against.update(
-        &tracks,
-        Some(With::Track(0)),
-        now,
-        &egui::Context::default(),
+    // Work that ends without a result: the panic hook is left out, so nothing is printed.
+    let job = Job::start(
+        "list-numbers",
+        |_| std::panic::resume_unwind(Box::new("the work fails on purpose")),
+        || (),
     );
+    against.job = Some(Running {
+        id: 2,
+        revisions: [0, 0],
+        job,
+    });
+    let ctx = egui::Context::default();
+    let mut listed = against.update(&tracks, Some(With::Track(0)), now, &ctx);
+    while number(&listed, 2) == Some("computing") {
+        std::thread::sleep(Duration::from_millis(1));
+        listed = against.update(&tracks, Some(With::Track(0)), now, &ctx);
+    }
     assert_eq!(number(&listed, 2), Some("not computed"));
     let hover = &listed.rows[&TrackOrigin::File(2)].hover;
     assert_eq!(
