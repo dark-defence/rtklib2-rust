@@ -10543,6 +10543,7 @@ with a time before the epoch that stands before it goes to that epoch instead (s
 lines 1156 to 1162). Where the step in time from the epoch before the place to the epoch after
 it differs from the step before, C drops the epoch after the place and gives the mark to the
 next one (lines 1152 and 1153); so also for a mark before the first or the second epoch.
+A run is in section 61.
 mark_bad and mark_comb_bad: a mark whose epoch has no solution gives the line "Q=0, Time mark is
 not valid", which ends with LF. mark_comb_bad has 4 of the 5 marks: a combined run writes at most
 one such line for each epoch (src/postpos.c line 652), and 05:59:22.600 is lost;
@@ -11642,6 +11643,21 @@ c2d3136ff9a5dad322abb1c7a89b305fea16f26dcebdb5d3576b84edf3a4c171    1112  stable
 
 Tests: crates/rtklib2-formats/tests/post_reference_data.rs,
 crates/rtklib2-stream/tests/post_files.rs and crates/rtklib2-cli/tests/rnx2rtkp.rs.
+An observation file that is cut in its last record. Line 251 of $r/07590920.05o is the record
+of the last satellite of the epoch 00:12:30. The files are made in <out> and are not stored.
+
+  f=$r/07590920.05o
+  { head -n 250 $f; sed -n 251p $f | head -c <column>; } > <out>/cut.05o
+  rnx2rtkp -k $u/post_base_llh.conf -ti 150 -o <out>/cut.pos <out>/cut.05o $r/30400920.05o $r/07590920.05n
+
+The line of the column "text -" is 12 blanks and "-". Solution lines of cut.pos:
+
+  column 9, 13, text -    6 lines, the sixth with height 68.3915, 6 satellites
+  column 24, 25           5 lines
+  column 27               6 lines, the sixth with height 68.3847, 7 satellites
+  column 40               6 lines, the sixth with height 68.3850, 7 satellites
+  whole, no line end      6 lines, the sixth with height 68.3892, 7 satellites (also with CR)
+
 
 53. Run of rnx2rtkp with slips of GLONASS satellites that have a channel bias
 
@@ -11759,3 +11775,107 @@ are above 100 degrees and all latitudes above 10 degrees, so no number is padded
 
 Test: crates/rtklib2-gui/src/kml/tests/real.rs and the test of the open files in
 crates/rtklib2-gui/src/open/tests.rs.
+
+60. Antenna corrections of the ionosphere-free combination in the trace
+
+The working folder is the repository root. <bin> is as in section 2 and <out> as in section 4.
+Date of the run: 2026-12-24. Platform: as section 3. The program is the one of section 14 (SHA-256
+97d6283f52a5980da795fa72075d33f8e8126973a735a991f7099e5dc3d695d6). Two option files in <out>:
+without.conf is testdata/reference/rtk_gps_iflc.conf; with.conf is the same file with these
+values: pos1-posopt2=on, ant1-anttype=TRM29659.00     SCIS, ant2-anttype=TRM29659.00     SCIS,
+ant1-antdele=0.01, ant1-antdeln=-0.02, ant1-antdelu=0.3,
+file-rcvantfile=testdata/antenna/igs14_cut.atx.
+
+Commands (sh), for <n> without and with:
+
+  r=testdata/rinex
+  <bin>/rnx2rtkp -k <out>/<n>.conf -x 4 -te 2005/4/2 0:00:10 -o <out>/<n>.pos $r/07590920.05o $r/30400920.05o $r/07590920.05n
+
+The trace files are not stored. In each trace the first two matrices after a line "3 y=" are
+those of the base and of the rover: row 1 the phase, row 2 the code, one column for each
+satellite of that receiver (base: G03 G07 G08 G11 G19 G20 G24 G27 G28; rover: without G27).
+A column of 0 is a satellite without residual. Values without antennas minus values with
+them (m), the phase row; the code row differs by 0.001 at most:
+
+  satellite    G07     G08     G11     G19     G20     G24     G28
+  base      -0.010  -0.016  -0.044  -0.034  -0.043  -0.034  -0.043
+  rover     -0.076  -0.120  -0.320  -0.200  -0.272  -0.204  -0.250
+
+Test: crates/rtklib2-formats/tests/rtk_antenna_reference.rs.
+
+
+61. Runs of rnx2rtkp with time marks in other places
+----------------------------------------------------
+
+The working folder is the repository root. <out> and the line ends are as in section 4. Date of
+the runs: 2026-12-24. Platform: as section 3. Program: the one of section 42, and for
+stable/ the one of section 45. All runs end with exit code 0. The marks of all files here are
+made up (no receiver sent them), set into a converted public receiver log.
+
+  u=testdata/reference; bin=reference/bin/rnx2rtkp
+  UBXPAIR="$u/ubx_20080526_tm2_304.obs $u/ubx_20080526_304.obs $u/ubx_20080526_304.nav"
+  NAV=$u/ubx_20080526_304.nav
+
+(a) Option files: one value differs from a stored file.
+
+  sed 's/^\(pos1-soltype *=\).*/\1forward/' $u/post_mark_comb_bad.conf > $u/post_mark_fore_bad.conf
+  sed 's/^\(out-solformat *=\).*/\1xyz/' $u/post_form_vel_enu.conf > $u/post_vel_xyz.conf
+
+(b) Stored runs. The program of section 45 writes into stable/; a file with no stable/ version
+has equal bytes from both programs.
+
+  for n in mark_fore_bad vel_xyz; do $bin -k $u/post_$n.conf -o <out>/post_$n.pos $UBXPAIR; done
+
+(c) Copies with other made-up marks, not stored; the script marks.py is below. The folders one,
+late and later must exist in <out>.
+
+  python3 -I marks.py $u/ubx_20080526_tm2_304.obs <out>
+  $bin -k $u/post_mark_single.conf -o <out>/gap.pos <out>/gap.obs $NAV
+  for f in one late later; do $bin -k $u/post_mark_single.conf -o <out>/$f.pos "<out>/$f/*.obs" $NAV; done
+
+(d) A limit of the deviation, not stored.
+
+  { cat $u/post_mark_single.conf; echo 'out-maxsolstd=6.821'; } > <out>/max.conf
+  $bin -k <out>/max.conf -o <out>/max.pos $u/ubx_20080526_tm2_304.obs $NAV
+
+(e) A step, not stored.
+
+  $bin -k $u/post_mark_single.conf -ti 5 -o <out>/step.pos $u/ubx_20080526_tm2_304.obs $NAV
+
+marks.py:
+
+  import sys
+  L=open(sys.argv[1],'rb').read().split(b'\n')[:-1]
+  h=next(i for i,l in enumerate(L) if l[60:73]==b'END OF HEADER')+1
+  E=[]
+  for l in L[h:]:
+      if l[:1]==b'>': E.append([l])
+      else: E[-1].append(l)
+  E=[e for e in E if e[0][31:32]!=b'5']                 # the 24 epochs without the marks
+  mark=lambda second: [b'> 2008 05 26 05 59 %10.7f  5  0'%second]
+  def write(name,parts): open(f'{sys.argv[2]}/{name}','wb').write(b'\n'.join(L[:h]+[l for e in parts for l in e])+b'\n')
+  write('gap.obs',[mark(24.5)]+E[:13]+[mark(38.5)]+E[15:])            # two epochs left out
+  write('one/all.obs',E[:10]+[mark(34.5)]+E[10:])                     # one file, mark in its place
+  for folder,place in ('late',1),('later',2):                         # two files, mark behind epoch 1 or 2
+      write(f'{folder}/part_1.obs',E[:10])
+      write(f'{folder}/part_2.obs',E[10:10+place]+[mark(34.5)]+E[10+place:])
+
+Solution lines and lines of the events file (unchanged program):
+
+  gap     20 of 22 (107965.000 and 107980.000 are missing); 1: 107978.500, height 992.7681
+  one     24; 1: height 992.5670
+  late    23 of 24; 1: height 992.5670
+  later   24; 1: 107974.500, 35.872924539, 138.389813055, height 991.9678
+  max     12; 4
+  step    5; 1: 107987.500, height 988.7684
+
+Size and SHA-256:
+ed675f2dd3a5e6e00caabfcdcebd72915aef2d225a3451dc2994de9372cfcc2d    1971  post_mark_fore_bad.conf
+510ff5c202ee2456b6954c5f4a0706cc82a4784eefcda8184a91f23d2f4c5387    1758  post_mark_fore_bad.pos
+c6ae91e3c4349bdf11ad7924b29b986a5be58609703aba023b4939bda7cbfb50    1758  stable/post_mark_fore_bad.pos
+1b2c74b5a5c78403ae1ad3a9e85fd2d4b79a2e19fc5f13e5982d37050a1a00f2     980  post_mark_fore_bad_events.pos
+ca13dd12dfa89b5c8d71ac0ecb476fc07597387f8889fe42f9efc91ad8244168    1968  post_vel_xyz.conf
+b101a3d80e5a896a0cb811fea7f338fe31e93420a34391bfd16a58603e77e7a3    6121  post_vel_xyz.pos
+c3db6bf810b65289b97a20be6b1477c751394a2884d4fe35cf83cb09e16f0640    1827  post_vel_xyz_events.pos
+
+Tests: crates/rtklib2-formats/tests/post_reference_data.rs and post_marks_reference.rs.

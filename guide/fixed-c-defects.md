@@ -32,7 +32,7 @@ row is complete on its own. Unless a row says so, it makes no claim that the cas
 happens in real data. A row says when a stored run of the tests reaches the case.
 
 Areas of this page, in order: Time and coordinates (1); Navigation data (2); RTK (23);
-Post-processing (3); Solution and text formats (19); Option files (6); RINEX (11);
+Post-processing (4); Solution and text formats (20); Option files (6); RINEX (12);
 RTCM 3 (17); UBX (11); Converter (5); Streams and stream server (9); NTRIP (5);
 Programs (8).
 
@@ -514,6 +514,27 @@ Programs (8).
 - Effect: No epoch is lost for the output format. A stored run of C has 118 lines of
   120 epochs.
 
+### KD-PP15
+
+- Kind: data loss or damage of a file.
+- Defined in: `rtklib2_core::post` (file `crates/rtklib2-core/src/post.rs`).
+- C place: `src/postpos.c`: function `procpos`, lines 468-477, 490-497; function
+  `combres`, lines 652-663.
+- C place: `src/solution.c`: function `outsols`, lines 1737-1746.
+- C place: `src/rinex.c`: function `readrnxobs`, lines 1149-1157.
+- C place: `src/rtkpos.c`: function `rtkpos`, lines 2402-2404, 2412-2415 and 2451-2456.
+- C does: C writes no line for a time mark when no epoch follows it, when the epoch behind
+  it is the first one that the run solves, when the position of the mark is above the limit
+  of the deviation, for output as east, north and up, and in a combined run for many epochs
+  without a solution. In a relative run in one direction with a fixed base and without
+  `out-outsingle`, an epoch with a single point position but no relative solution takes away
+  two more lines: that of a mark right before it, and that of a mark right before the next
+  solved epoch.
+- rtklib2 does: Each mark inside the span has one line: a position, or the words
+  `Q=0, Time mark is not valid`.
+- Effect: No time of an event is lost. The marks of the tests are made up, not from a
+  receiver.
+
 ## Solution and text formats
 
 ### KD-PS1
@@ -766,6 +787,20 @@ Programs (8).
 - Effect: On a full disk C leaves a cut file with no message. Read from the C source, not
   measured.
 
+### KD-ST5
+
+- Kind: a field read from or written to the wrong place.
+- Defined in: `rtklib2_formats::status` (file `crates/rtklib2-formats/src/status.rs`).
+- C place: `src/rtkpos.c`: function `rtkoutstat`, lines 296-301, with the macros `NL`,
+  `NR`, `IL` and `IB`, lines 83, 85, 91 and 92, and `NFREQGLO`, `src/rtklib.h` line 161.
+- C does: With GLONASS auto calibration the status file has one receiver bias line
+  (`$HWBIAS`) for each frequency, but there are receiver bias states for the first two
+  only. With three or more frequencies the third line prints the phase bias of satellite
+  G01, and the fourth that of G02.
+- rtklib2 does: Writes the lines of the two receiver bias states only.
+- Effect: Only runs with `pos2-gloarmode=autocal` and three or more frequencies. Read from
+  the C source, not measured. No stored status file has it.
+
 ### KD-PS16
 
 - Kind: output that breaks the cited standard or the format rule.
@@ -912,7 +947,10 @@ Programs (8).
   of one code in the extra slot of RINEX 2.11 are not kept: only the first value is
   read, as the positioning of C uses it. The last printed digit of a velocity from the
   Doppler can differ. In each status file of three stored runs, 12 of 120 velocity lines
-  differ by 0.0001 m/s (measured on macOS on ARM64).
+  differ by 0.0001 m/s (measured on macOS on ARM64). C drops the epoch after a time mark
+  where the step in time changes there, as at a gap of the file or at its first epoch, so
+  one computed position after such a mark is missing; rtklib2 keeps it. This case was seen
+  only in a made-up test file (2 of 22 positions are missing there), in no real recording.
 
 ### D4
 
@@ -1074,6 +1112,20 @@ Programs (8).
 - rtklib2 does: Converts both.
 - Effect: A mark has the time system of the epochs. Read from the C source; no real file
   with such a mark was seen.
+
+### KD-PP17
+
+- Kind: a value computed from the wrong input.
+- Defined in: `rtklib2_formats::rinex::read_obs` (file
+  `crates/rtklib2-formats/src/rinex/obs.rs`).
+- C place: `src/rinex.c`: function `decode_obsdata`, lines 826-836; function
+  `readrnxobsb`, lines 1101-1127.
+- C does: A file ends inside the record of the last satellite of its last epoch. C keeps
+  the epoch and takes the start of a cut number as the number.
+- rtklib2 does: Drops that epoch, when the last line has no line end and stops inside the
+  satellite id or inside a value.
+- Effect: A solution can have one line less, the last one. Seen on files that were cut for
+  a test; no stored file is cut.
 
 ## RTCM 3
 

@@ -5,12 +5,7 @@
 //! [`StatusWriter`] writes the lines of one epoch after each solution of the RTK engine,
 //! [`rtklib2_core::rtk::Rtk::solve`], or of single point positioning,
 //! [`rtklib2_core::spp::Spp::solve_with_satellites`]. The file holds what `rnx2rtkp` of
-//! RTKLIB-EX writes with its option `-y`. Two kinds of lines of that file are not written:
-//! the lines of PPP and the receiver bias lines (`$HWBIAS`). RTKLIB-EX writes the
-//! `$HWBIAS` lines only when it estimates the GLONASS receiver bias (option
-//! `pos2-gloarmode=autocal`). The engine estimates that bias with
-//! [`rtklib2_core::rtk::GlonassAmbiguity::AutoCalibration`]
-//! ([`rtklib2_core::rtk::RtkStates::glonass_bias`]), and this writer does not write it.
+//! RTKLIB-EX writes with its option `-y`. The lines of PPP are not written.
 //!
 //! # Lines
 //!
@@ -29,6 +24,12 @@
 //!   states (m).
 //! - `$TROP`, only when the troposphere is estimated: stat, receiver (1 rover, 2 base),
 //!   zenith delay of the float states and of the fixed states (m).
+//! - `$HWBIAS`, only with [`rtklib2_core::rtk::GlonassAmbiguity::AutoCalibration`] (option
+//!   `pos2-gloarmode=autocal`): stat, frequency, the GLONASS receiver bias of the float
+//!   states and of the fixed states (m for each step of the channel number). One line for
+//!   each of the first two frequencies of the run, one with the ionosphere-free combination
+//!   (KD-ST5). The values are those of [`rtklib2_core::rtk::RtkStates::glonass_bias`], 0
+//!   without a state.
 //! - `$SAT`, only with [`StatusLevel::Residual`]: satellite, frequency, azimuth,
 //!   elevation, code residual, phase residual, valid, signal strength, ambiguity, slip,
 //!   lock, outage, slips, rejects, bias, bias variance, channel bias. No `stat`.
@@ -41,8 +42,9 @@
 //! `slip` has bit 0 for a cycle slip and bit 1 for a half cycle that is not resolved.
 //! `lock` counts epochs and can be negative; `outage`, `slips` and `rejects` are counts.
 //! The phase bias and its variance are in cycles and cycles^2 (m and m^2 with the
-//! ionosphere-free combination). The channel bias is written as 0, also when a hold of
-//! fixed integers has moved it in the engine (GLONASS mode fix-and-hold).
+//! ionosphere-free combination). The channel bias (cycles) is
+//! [`rtklib2_core::rtk::FrequencyStatus::channel_bias`]: it is 0 unless a hold of fixed
+//! integers has moved it in the engine (GLONASS mode fix-and-hold).
 //!
 //! An epoch of single point positioning has the lines `$POS`, `$VELACC`, `$CLK` and `$SAT`.
 //! `$POS` holds the position of the solution, and its three fields of the fixed states are
@@ -58,8 +60,9 @@
 //!
 //! Some values are those of an earlier epoch, as in RTKLIB-EX:
 //!
-//! - `$POS`, `$ION`, `$TROP` and, with dynamics, `$VELACC` print the states of the filter
-//!   also when the status of the epoch is single point, so they can be old values.
+//! - `$POS`, `$ION`, `$TROP`, `$HWBIAS` and, with dynamics, `$VELACC` print the states of
+//!   the filter also when the status of the epoch is single point, so they can be old
+//!   values.
 //! - The fields of the fixed states keep the last fix in the float epochs after it.
 //! - The `ambiguity` number stays until the next integer search.
 //! - `$SAT` in an epoch with the status single point: when the relative step ended before
@@ -122,13 +125,18 @@
 //!   check, so a longer text writes past its end. The writer has no limit.
 //! - KD-ST4: RTKLIB-EX does not look at the result of a write, so a full disk leaves a cut
 //!   file with no message. The writer returns the error.
+//! - KD-ST5: the receiver bias lines with three or more frequencies. The engine has a
+//!   GLONASS receiver bias for the first two frequencies only. RTKLIB-EX writes one line
+//!   for each frequency, so the third line holds the phase bias of satellite G01 under the
+//!   name of a receiver bias. The writer writes the lines of the two biases only.
 
 use std::fmt::Write as _;
 use std::io::Write;
 
 use rtklib2_core::coord::{EcefVector, Geodetic, ecef_to_enu, ecef_to_geodetic};
 use rtklib2_core::rtk::{
-    AmbiguityUse, FrequencyStatus, Rtk, RtkIonosphere, RtkStates, RtkTroposphere, SatelliteStatus,
+    AmbiguityUse, FrequencyStatus, GlonassAmbiguity, Rtk, RtkIonosphere, RtkStates, RtkTroposphere,
+    SatelliteStatus,
 };
 use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::spp::{Solution, SppSatellite};
@@ -242,6 +250,22 @@ impl<W: Write> StatusWriter<W> {
                 troposphere_line(&mut self.text, stamp, number, delay, fixed_delay);
             }
         }
+        if rtk.options().ambiguity.glonass == GlonassAmbiguity::AutoCalibration {
+            let frequencies = match rtk.options().ionosphere {
+                RtkIonosphere::IonoFree => 1,
+                _ => rtk.options().frequencies,
+            };
+            let fixed_bias = fixed
+                .as_ref()
+                .map_or([None; 2], |states| states.glonass_bias);
+            receiver_bias_lines(
+                &mut self.text,
+                stamp,
+                frequencies,
+                states.glonass_bias,
+                fixed_bias,
+            );
+        }
         if self.level == StatusLevel::Residual {
             for view in views.iter().filter(|view| view.spp_valid) {
                 for (number, status) in (1..).zip(&view.frequencies) {
@@ -349,6 +373,26 @@ fn troposphere_line(text: &mut String, stamp: Stamp, number: u8, delay: f64, fix
     );
 }
 
+/// The lines `$HWBIAS` of a run with `frequencies` frequencies: the GLONASS receiver bias of
+/// the float states and of the fixed states (m for each step of the channel number), at most
+/// one line for each bias of the engine (KD-ST5).
+fn receiver_bias_lines(
+    text: &mut String,
+    stamp: Stamp,
+    frequencies: usize,
+    float: [Option<f64>; 2],
+    fixed: [Option<f64>; 2],
+) {
+    let Stamp { week, tow, status } = stamp;
+    for (number, (float, fixed)) in (1..).zip(float.into_iter().zip(fixed).take(frequencies)) {
+        let [float, fixed] = [float, fixed].map(|bias| bias.unwrap_or(0.0));
+        let _ = writeln!(
+            text,
+            "$HWBIAS,{week},{tow:.3},{status},{number},{float:.4},{fixed:.4}"
+        );
+    }
+}
+
 /// The values of one `$SAT` line; `None` is a value that the engine does not hold.
 struct SatelliteRow {
     satellite: Satellite,
@@ -370,6 +414,8 @@ struct SatelliteRow {
     rejects: u32,
     /// Phase bias (cycles; m with the ionosphere-free combination) and its variance.
     bias: [Option<f64>; 2],
+    /// Inter-channel bias of the satellite (cycles).
+    channel_bias: Option<f64>,
 }
 
 /// The row of frequency `frequency` (from 1) of a satellite.
@@ -398,6 +444,7 @@ fn satellite_row(
         slips: status.slip_count,
         rejects: status.reject_count,
         bias: [status.bias, status.bias_variance],
+        channel_bias: status.channel_bias,
     }
 }
 
@@ -418,11 +465,11 @@ fn single_row(entry: &SppSatellite) -> SatelliteRow {
         slips: 0,
         rejects: 0,
         bias: [None, None],
+        channel_bias: None,
     }
 }
 
-/// The line `$SAT`. The last field is the inter-channel bias of the satellite, which
-/// this writer writes as 0.
+/// The line `$SAT`. The last field is the inter-channel bias of the satellite.
 fn satellite_line(text: &mut String, week: i64, tow: f64, row: &SatelliteRow) {
     let SatelliteRow {
         satellite,
@@ -441,7 +488,7 @@ fn satellite_line(text: &mut String, week: i64, tow: f64, row: &SatelliteRow) {
     let snr = row.snr.unwrap_or(0.0);
     let [bias, variance] = row.bias.map(|value| value.unwrap_or(0.0));
     let valid = u8::from(valid);
-    let channel_bias = 0.0;
+    let channel_bias = row.channel_bias.unwrap_or(0.0);
     let _ = writeln!(
         text,
         "$SAT,{week},{tow:.3},{satellite},{frequency},{azimuth:.1},{elevation:.1},\

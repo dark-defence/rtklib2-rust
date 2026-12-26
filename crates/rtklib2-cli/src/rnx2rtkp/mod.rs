@@ -32,6 +32,13 @@
 //!   keeps its action.
 //! - KD-RX6: all input files are used. RTKLIB-EX drops the files after the 16th
 //!   with no message.
+//! - KD-RX7: an antenna type of `ant1-anttype` or `ant2-anttype` with no entry in
+//!   the antenna file is named on standard error; the run goes on with the
+//!   antenna delta only. RTKLIB-EX goes on with no message. Entries of the file
+//!   that the reader leaves out are named as `<file>: <note>`. The file of
+//!   `file-rcvantfile` is read only by a relative run that names a type;
+//!   RTKLIB-EX ends with an error when it cannot open the file, also when no type
+//!   is named.
 //!
 //! An output that names an input, and the other inputs that the run refuses, have
 //! their labels in `rtklib2_stream::post_files`.
@@ -54,7 +61,7 @@ use rtklib2_formats::options::{OptionSet, OptionValue, read_options_file};
 use rtklib2_formats::pos::PosForm;
 use rtklib2_stream::file::OutputFailure;
 use rtklib2_stream::post_files::{
-    PostError, PostFiles, PostReport, PostSpan, run_to_files, run_to_writer,
+    PostData, PostError, PostFiles, PostReport, PostSpan, run_to_files, run_to_writer,
 };
 
 use crate::options::OptionError;
@@ -148,7 +155,13 @@ fn attempt(
     stop: Stop<'_>,
 ) -> Result<(usize, PostReport), String> {
     let set = option_set(config, messages).map_err(|error| error.to_string())?;
-    let mut refused: Vec<String> = set.unsupported().iter().map(ToString::to_string).collect();
+    // The antenna types are not refused here: `setup::set_antennas` takes them.
+    let mut refused: Vec<String> = set
+        .unsupported()
+        .iter()
+        .filter(|value| !setup::ANTENNA_TYPE_KEYS.contains(&value.key))
+        .map(ToString::to_string)
+        .collect();
     // The lists of unsupported values do not name the key; this command writes no
     // status file.
     if let Some(OptionValue::Choice { name, number }) = set.get(STATUS_KEY)
@@ -175,6 +188,10 @@ fn attempt(
         return Err(format!("key words in names are not supported: {name}"));
     }
     let base = setup::base_position(&set, single)?;
+    let antennas = match single {
+        true => None,
+        false => setup::antenna_file(&set, messages)?,
+    };
     let mut files =
         PostFiles::from_arguments(&config.inputs).map_err(|error| error_text(&error))?;
     files.protected = setup::protected(config, &set);
@@ -189,10 +206,14 @@ fn attempt(
         listen,
         epoch,
     } = stop;
-    let mut prepare = |_: &_, _: &mut _| {
+    let mut prepare = |data: &PostData, _: &mut _| {
         listen(&flag)
             .map_err(|error| PostError::Refused(format!("signal handler error: {error}")))?;
-        Ok(options.clone())
+        let mut options = options.clone();
+        if let Some(file) = &antennas {
+            setup::set_antennas(&set, data, file, &mut options, messages);
+        }
+        Ok(options)
     };
     let mut seen = 0;
     let mut observer = |_: &PostStep<'_>| {

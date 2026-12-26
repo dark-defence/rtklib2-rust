@@ -46,18 +46,47 @@
 //! before the first such epoch, and no line at all when there is none. Here the base position
 //! is that of [`PostInput`] for every solution, and no solution is left out for it.
 //!
+//! # Time marks
+//!
+//! Each [`TimeMark`] of [`PostInput::marks`] gives one [`MarkSolution`] in
+//! [`PostSolution::marks`], in the order of the run: by the place of the mark, falling in a
+//! backward run. Marks of one place keep their order. A mark behind the last epoch comes last,
+//! in a backward run first.
+//!
+//! The position of a mark lies on a straight line, at the time of the mark, through two
+//! solutions: that of the epoch behind the mark and the one that the run solved before it,
+//! which in a backward run is that of a later epoch. A combined run takes the two from its
+//! combined list. The line goes on also outside the two times, as in RTKLIB-EX. The status is
+//! the worse one, the number of satellites and the ratio are the smaller ones, the velocity is
+//! there when both solutions have one, and every other value is that of the solution before.
+//!
+//! A mark has no position when the epoch behind it has no solution, when no solution was
+//! solved before that one, when there is no epoch behind it, and when the two solutions have
+//! the same time.
+//!
+//! KD-PP15: RTKLIB-EX writes no line for a time mark when no epoch follows it, when the epoch
+//! behind it is the first one that the run solves, when its position is above the deviation
+//! limit, for output as east, north and up, and in a combined run for many epochs without a
+//! solution. In a relative run in one direction with a fixed base and without
+//! `out-outsingle`, an epoch with a single point position but no relative solution takes away
+//! two more lines: that of a mark right before it, and that of a mark right before the next
+//! solved epoch. Here each mark of the input has one result, with a position or without one.
+//!
 //! # Memory
 //!
 //! [`process`] does not copy the input lists. It reserves room for one [`Solution`] for
 //! each rover epoch, about 300 bytes each: about 26 MB for a day at 1 Hz, 0.9 MB at 30 s. A
 //! combined run holds the lists of both passes and the combined list, about three times
-//! that.
+//! that. Each solution also has the index of its epoch (8 bytes on a 64-bit target), and
+//! each time mark has a result of about the size of a solution.
 //!
 //! # Stop
 //!
 //! The observer gives [`ControlFlow::Break`] to stop. [`PostSolution::stopped`] is then `true`
 //! and [`PostSolution::solutions`] holds the solutions up to and with the last observed
 //! epoch. A combined run that is stopped gives no solution, as RTKLIB-EX.
+//! [`PostSolution::marks`] then holds the marks whose epoch behind them was observed, and
+//! none of a combined run.
 //!
 //! # Example
 //!
@@ -101,6 +130,7 @@
 //! [`RtkOptions::interpolate_base`]: crate::rtk::RtkOptions::interpolate_base
 
 mod combine;
+mod marks;
 mod pairs;
 
 use alloc::boxed::Box;
@@ -110,10 +140,13 @@ use core::ops::ControlFlow;
 use crate::Error;
 use crate::coord::EcefPosition;
 use crate::ephemeris::Navigation;
-use crate::obs::ObsEpoch;
+use crate::obs::{ObsEpoch, TimeMark};
 use crate::rtk::{Rtk, RtkMode, RtkOptions};
 use crate::spp::{Solution, Spp, SppOptions, SppSatellite};
 pub use combine::{CombineOptions, combine};
+use combine::{Origin, merge};
+pub use marks::MarkSolution;
+use marks::solve_marks;
 use pairs::Pairing;
 
 /// The mean of the single point positions of one receiver (ECEF, m), for a receiver whose
@@ -217,10 +250,14 @@ pub struct PostInput<'a> {
     pub rover: &'a [ObsEpoch],
     /// The base epochs, in time order. Not used by [`PostMethod::Single`].
     pub base: &'a [ObsEpoch],
-    /// The ECEF position of the base antenna (m). Not used by [`PostMethod::Single`].
+    /// The ECEF position of the base (m): of its station mark when the options have an
+    /// antenna delta or a phase center for it. Not used by [`PostMethod::Single`].
     pub base_position: EcefPosition,
     /// The navigation data.
     pub navigation: &'a Navigation,
+    /// The time marks of the rover: [`TimeMark::epoch`] is an index into
+    /// [`PostInput::rover`]. Empty from both constructors.
+    pub marks: &'a [TimeMark],
 }
 
 impl<'a> PostInput<'a> {
@@ -241,6 +278,7 @@ impl<'a> PostInput<'a> {
             base,
             base_position,
             navigation,
+            marks: &[],
         }
     }
 }
@@ -278,6 +316,8 @@ pub struct PostSolution {
     /// The solutions in the order of the pass, of a combined run in time order. An epoch
     /// without a solution has no entry.
     pub solutions: Vec<Solution>,
+    /// One result for each time mark of the input (see the module documentation).
+    pub marks: Vec<MarkSolution>,
     /// Whether the observer stopped the run.
     pub stopped: bool,
 }
@@ -287,9 +327,22 @@ impl PostSolution {
     fn stopped_without_solutions() -> PostSolution {
         PostSolution {
             solutions: Vec::new(),
+            marks: Vec::new(),
             stopped: true,
         }
     }
+}
+
+/// What one pass over the rover epochs gave.
+struct PassResult {
+    /// The solutions in the order of the pass.
+    solutions: Vec<Solution>,
+    /// The index of the rover epoch of each solution.
+    epochs: Vec<usize>,
+    /// The number of epochs that the observer saw.
+    observed: usize,
+    /// Whether the observer stopped the pass.
+    stopped: bool,
 }
 
 /// The engine of a run.
@@ -350,39 +403,46 @@ impl<'a> Engine<'a> {
         }
     }
 
-    /// One pass over the rover epochs: its solutions in the order of the pass, and whether
-    /// the observer stopped it.
+    /// One pass over the rover epochs.
     fn run(
         &mut self,
         pass: PostPass,
         input: &PostInput<'_>,
         observer: &mut dyn FnMut(&PostStep<'_>) -> ControlFlow<()>,
-    ) -> (Vec<Solution>, bool) {
-        let mut solutions = Vec::with_capacity(input.rover.len());
+    ) -> PassResult {
+        let mut result = PassResult {
+            solutions: Vec::with_capacity(input.rover.len()),
+            epochs: Vec::with_capacity(input.rover.len()),
+            observed: 0,
+            stopped: false,
+        };
         for step in 0..input.rover.len() {
             let index = match pass {
                 PostPass::Forward => step,
                 PostPass::Backward => input.rover.len() - 1 - step,
             };
-            let (result, satellites) = match self.solve(&input.rover[index], input.navigation) {
+            let (solved, satellites) = match self.solve(&input.rover[index], input.navigation) {
                 Ok((solution, satellites)) => (Ok(solution), satellites),
                 Err(error) => (Err(error), Vec::new()),
             };
             let flow = observer(&PostStep {
                 pass,
                 index,
-                solution: result.as_ref(),
+                solution: solved.as_ref(),
                 rtk: self.rtk(),
                 satellites: &satellites,
             });
-            if let Ok(solution) = result {
-                solutions.push(solution);
+            result.observed += 1;
+            if let Ok(solution) = solved {
+                result.solutions.push(solution);
+                result.epochs.push(index);
             }
             if flow.is_break() {
-                return (solutions, true);
+                result.stopped = true;
+                break;
             }
         }
-        (solutions, false)
+        result
     }
 
     fn rtk(&self) -> Option<&Rtk> {
@@ -432,28 +492,66 @@ pub fn process(
         Direction::Backward => PostPass::Backward,
         _ => PostPass::Forward,
     };
-    let (mut solutions, stopped) = engine.run(first, input, observer);
+    let pass = engine.run(first, input, observer);
     let keep_filter = direction == Direction::CombinedKeepFilter;
     let combined = keep_filter || direction == Direction::Combined;
+    let length = input.rover.len();
     if !combined {
-        return Ok(PostSolution { solutions, stopped });
+        let backward = first == PostPass::Backward;
+        // A stopped pass gives the marks of the epochs that it saw.
+        let marks = solve_marks(
+            input.marks,
+            length,
+            &pass.solutions,
+            &pass.epochs,
+            backward,
+            |place| {
+                let seen = if backward {
+                    place < length && place + pass.observed >= length
+                } else {
+                    place < pass.observed
+                };
+                !pass.stopped || seen
+            },
+        );
+        return Ok(PostSolution {
+            solutions: pass.solutions,
+            marks,
+            stopped: pass.stopped,
+        });
     }
     // A single point run is forward, so a combined run has the options of the RTK engine.
-    let (PostMethod::Relative(rtk), false) = (&options.method, stopped) else {
+    let (PostMethod::Relative(rtk), false) = (&options.method, pass.stopped) else {
         return Ok(PostSolution::stopped_without_solutions());
     };
     if !keep_filter {
         engine.new_filter(rtk)?;
     }
     engine.turn_back(input.base, rtk.interpolate_base);
-    let (mut backward, stopped) = engine.run(PostPass::Backward, input, observer);
-    if stopped {
+    let mut backward = engine.run(PostPass::Backward, input, observer);
+    if backward.stopped {
         return Ok(PostSolution::stopped_without_solutions());
     }
-    backward.reverse();
-    solutions = combine(&solutions, &backward, &combine_options(rtk));
+    backward.solutions.reverse();
+    backward.epochs.reverse();
+    let mut solutions = Vec::with_capacity(length);
+    let mut epochs = Vec::with_capacity(length);
+    merge(
+        &pass.solutions,
+        &backward.solutions,
+        &combine_options(rtk),
+        |solution, origin| {
+            solutions.push(solution);
+            epochs.push(match origin {
+                Origin::Forward(index) => pass.epochs[index],
+                Origin::Backward(index) => backward.epochs[index],
+            });
+        },
+    );
+    let marks = solve_marks(input.marks, length, &solutions, &epochs, false, |_| true);
     Ok(PostSolution {
         solutions,
+        marks,
         stopped: false,
     })
 }

@@ -7,9 +7,9 @@ Pages: [library](library.md), [convbin](convbin.md), [rnx2rtkp](rnx2rtkp.md),
 [str2str](str2str.md), [GUI](gui.md), [fixed C defects](fixed-c-defects.md).
 
 The rows of this page are listed by area, in this order: Time and coordinates (4);
-Navigation data (18); Positioning (3); RTK (9); Post-processing (5); Solution and text
+Navigation data (18); Positioning (3); RTK (9); Post-processing (6); Solution and text
 formats (12); Option files (2); RINEX (14); RTCM 3 (12); UBX (11); Converter (8);
-Streams and stream server (58); NTRIP (20); Programs (10). The group "Kept as in C"
+Streams and stream server (58); NTRIP (20); Programs (11). The group "Kept as in C"
 follows them.
 
 ## Reference and what "match" means
@@ -33,8 +33,13 @@ changes do not prove that the current version agrees on those targets.
 
 - No moving base.
 - With the ionosphere-free combination RTK stays float.
-- No PPP and no positioning with precise products. The engines apply no antenna
-  corrections.
+- No PPP and no positioning with precise products.
+- Antenna corrections are applied by the RTK engine only, for receiver antennas. One GPS
+  value of a frequency slot serves all systems, there are no values that depend on the
+  azimuth, a slot without calibration (L5 of most antennas, and the fourth frequency) gets
+  the antenna delta only, dates and serial numbers of an entry are not used (the first
+  entry counts), the header line `ANTENNA: DELTA X/Y/Z` is not read and satellite
+  antennas are not corrected.
 - RTK has no earth tide correction. It learns a channel bias of single GLONASS and SBAS
   satellites only at a hold of fixed integers, with the GLONASS mode `fix-and-hold`. Its
   ionosphere options are off, ionosphere-free combination and estimate only.
@@ -44,10 +49,7 @@ changes do not prove that the current version agrees on those targets.
 - The position writer has no NMEA sentences and no heights above the geoid. It does not
   make the lines of options of `out-outopt`; a program can give its own lines.
 - The solution status file is written for RTK and single point runs: it has no lines of
-  PPP, and there is no reader of it. It also has no receiver bias lines (`$HWBIAS`), which
-  RTKLIB writes with `pos2-gloarmode=autocal`: the engine estimates the GLONASS receiver
-  bias (`RtkStates::glonass_bias`), the writer does not write it. It writes 0 as the channel
-  bias of each satellite.
+  PPP, and there is no reader of it.
 - The command `rtklib2 rnx2rtkp` does not do every run of the program `rnx2rtkp`: it
   refuses the values named in this list that the engines cannot do, a solution status
   file, NMEA output, receiver names (`--rover`, `--base`), key words in names, wildcards
@@ -710,6 +712,19 @@ Each row below is complete on its own, with the C place at the reference commit.
 - Effect: A wrong line of a station file gives an error where C gives a base position far
   away and no solution. Seen with changed copies of the test files only.
 
+### KD-PP19
+
+- Kind: design choice.
+- Defined in: `rtklib2_formats::rinex::join_obs` (file
+  `crates/rtklib2-formats/src/rinex/obs_select.rs`).
+- C place: `src/rinex.c`: function `readrnxobs`, lines 1156-1162.
+- C does: Several observation files of one receiver are read as one list. A time mark of a
+  later file that is earlier than the first epoch of that file, and stands behind its
+  second epoch, goes back by one epoch only.
+- rtklib2 does: The mark goes to the first epoch of its file.
+- Effect: C can draw the position of the mark back from the first two epochs of the later
+  file. In a made-up file the height differs by 0.6 m.
+
 ### KD-AN4
 
 - Kind: design choice.
@@ -971,8 +986,7 @@ Each row below is complete on its own, with the C place at the reference commit.
   read only the bits 0 and 1 (row D14 on the page of fixed defects), and a field with a
   blank value is empty when these two bits are 0.
 - Effect: A position is the same as in C. A caller of the library that reads the stored
-  digit sees the bits 2 and 3 that C removes. No program of this repository reads a
-  RINEX observation file into a result.
+  digit sees the bits 2 and 3 that C removes.
 
 ### KD-NW1
 
@@ -2692,9 +2706,39 @@ Each row below is complete on its own, with the C place at the reference commit.
   `SIGHUP` keeps its action.
 - Effect: A stopped run leaves whole lines. Read from the C source.
 
+### KD-RX7
+
+- Kind: design choice.
+- Defined in: program `rtklib2 rnx2rtkp` (file `crates/rtklib2-cli/src/rnx2rtkp/mod.rs`).
+- C place: `src/postpos.c`: function `setpcv`, lines 943-984; function `openses`, lines
+  909-913.
+- C does: An antenna type with no entry in the antenna file gives no message (only a trace
+  line). An antenna file that cannot be opened ends the program, also when no type is
+  named.
+- rtklib2 does: Names the type on standard error for the rover or the base and goes on
+  with the antenna delta only. Reads the file only for a relative run that names a type,
+  and names each entry that it leaves out.
+- Effect: A wrong antenna name is seen. The solutions are those of C.
+
 ## Kept as in C
 
 These behaviors of the C code are kept on purpose.
+
+### Antenna corrections
+
+- Kind: kept as in C.
+- Defined in: `rtklib2_core::rtk` (file `crates/rtklib2-core/src/rtk.rs`) and
+  `rtklib2_formats::antex` (file `crates/rtklib2-formats/src/antex.rs`).
+- C place: `src/postpos.c`: function `setpcv`, lines 943-984; `src/rtkpos.c`: function
+  `zdres`, lines 1067-1069; `src/pntpos.c`: function `rescode`, lines 277-369.
+- C does: An antenna that is not in the file keeps its antenna delta. The single point
+  position has no antenna term, so it is that of the antenna phase center. With the type
+  `*` the delta of the option file is dropped for that of the header, also when it is zero.
+- rtklib2 does: Does the same.
+- Effect: With a delta, the relative solution is that of the station mark when the base
+  position is that of the mark of the base. The single point positions, among them the lines
+  of `out-outsingle` and the base position of `ant2-postype=single`, are those of the antenna
+  phase center.
 
 ### Doubtful lines of an option file
 
@@ -2732,8 +2776,8 @@ These behaviors of the C code are kept on purpose.
 - C place: `src/rtkpos.c`: function `rtkoutstat`, lines 217-323; function `rtkpos`,
   lines 2412-2415; function `relpos`, lines 2000-2007 and 2031-2034; `src/pntpos.c`:
   function `pntpos`, lines 670-676 and 699-711.
-- C does: The position, ionosphere and troposphere lines, and with dynamics the velocity
-  line, print the states of the filter also when the status of the epoch is single
+- C does: The position, ionosphere, troposphere and receiver bias lines, and with dynamics the
+  velocity line, print the states of the filter also when the status of the epoch is single
   point. The fields of the fixed states keep the last fix in the float epochs after it.
   The ambiguity number of a satellite stays until the next integer search. In an epoch
   with the status single point, the satellite lines can keep the slip, lock, outage and

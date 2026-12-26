@@ -15,7 +15,7 @@
 //! deviations must equal the text of the C file, so one step in the last digit of
 //! a position fails. The deviations are held within their bound.
 //!
-//! Errors, messages and exit codes follow the known differences KD-RX1 to KD-RX6
+//! Errors, messages and exit codes follow the known differences KD-RX1 to KD-RX7
 //! of `../src/rnx2rtkp/mod.rs`.
 
 #[path = "../../rtklib2-formats/tests/common/mod.rs"]
@@ -901,4 +901,58 @@ fn an_output_that_cannot_be_looked_up_is_named() {
     let stderr = refused_in(&folder.0, &["-p", "0", "-o", "loop"], false);
     assert!(stderr.starts_with("output loop: "), "{stderr}");
     assert_eq!(std::fs::read_dir(&folder.0).unwrap().count(), 1);
+}
+
+/// Antenna types of an option file: the files of RTKLIB-EX.
+#[test]
+fn runs_with_antennas_give_the_files_of_c() {
+    for (name, inputs) in [
+        ("ant_offset", &MULTI),
+        ("ant_pcv", &MULTI),
+        ("ant_star", &MULTI),
+        ("ant_ngs", &GPS),
+    ] {
+        let conf = format!("testdata/reference/post_{name}.conf");
+        check(
+            name,
+            &join(&[&["-k", &conf], inputs]),
+            &format!("post_{name}.pos"),
+        );
+    }
+}
+
+/// A type with no entry in the antenna file is named for each receiver (known
+/// difference KD-RX7), with a control character of the name escaped. The run
+/// goes on with the delta. A file that cannot be read ends it.
+#[test]
+fn an_antenna_that_is_not_in_the_file_is_named() {
+    let folder = TempDir::new("no-antenna");
+    let conf = utf8(&folder.file("o.conf"));
+    let stored = common::read_reference_text("post_ant_offset.conf");
+    let change = |from: &str, to: &str| {
+        let text = stored.replace(from, to);
+        assert_ne!(text, stored, "{from}");
+        std::fs::write(&conf, text).unwrap();
+    };
+    let run = |base: bool| {
+        let output = utf8(&folder.file("out.pos"));
+        let args = join(&[&["-o", &output, "-k", &conf], &MULTI]);
+        let (code, _, stderr) = run_in(&workspace(), &args);
+        assert_eq!(code, Some(i32::from(!base)), "{stderr}");
+        stderr
+    };
+    change("=*", "=NO\u{1b}SUCH");
+    let stderr = run(true);
+    for receiver in ["rover", "base"] {
+        let line = format!(
+            "{receiver}: no calibration of NO\\u{{1b}}SUCH: only the antenna delta is used\n"
+        );
+        assert!(stderr.contains(&line), "{stderr}");
+    }
+    change("igs14_cut.atx", "no_such.atx");
+    let stderr = run(false);
+    assert!(
+        stderr.starts_with("file open error: testdata/antenna/no_such.atx: "),
+        "{stderr}"
+    );
 }

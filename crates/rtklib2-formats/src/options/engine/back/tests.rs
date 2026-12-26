@@ -3,7 +3,7 @@
 
 use super::degrees;
 use crate::options::OptionSet;
-use rtklib2_core::coord::EcefPosition;
+use rtklib2_core::coord::{EcefPosition, EnuVector};
 use rtklib2_core::rtk::{AmbiguityMode, BaselineConstraint, RtkOptions};
 use rtklib2_core::sat::Satellite;
 use rtklib2_core::spp::{SppIonosphere, SppOptions};
@@ -43,18 +43,12 @@ fn default_options_change_the_keys_of_the_integer_search_only() {
 
 /// Keys with no field that decide what an engine can do, each with a value that no
 /// engine does.
-const WITHOUT_FIELD: [(&str, &str); 14] = [
+const WITHOUT_FIELD: [(&str, &str); 8] = [
     ("pos1-soltype", "combined"),
     ("pos1-sateph", "precise"),
     ("pos1-tidecorr", "1"),
     ("ant1-anttype", "A"),
-    ("ant1-antdele", "1"),
-    ("ant1-antdeln", "1"),
-    ("ant1-antdelu", "1"),
     ("ant2-anttype", "A"),
-    ("ant2-antdele", "1"),
-    ("ant2-antdeln", "1"),
-    ("ant2-antdelu", "1"),
     ("misc-rnxopt1", "-X"),
     ("misc-rnxopt2", "-X"),
     ("file-dcbfile", "a.dcb"),
@@ -211,4 +205,18 @@ fn base_position_is_written_as_xyz() {
     assert_eq!(text(&set, "ant2-postype"), "xyz");
     assert_eq!(text(&set, "ant2-pos1"), "-3978242.4371");
     assert_eq!(set.base_position(), Some(position));
+}
+
+/// The deltas and the variation switch come back; a type key stays empty, because a
+/// file cannot hold phase centers.
+#[test]
+fn the_antennas_come_back_as_deltas_and_a_switch() {
+    let mut options = RtkOptions::default();
+    options.antenna_variation = true;
+    options.antenna_rover.delta = EnuVector::from_raw([0.01, -0.02, 1.5]);
+    options.antenna_base.delta = EnuVector::from_raw([0.03, 0.04, 0.1]);
+    let mut set = set_of(&[("ant1-anttype", "A")]);
+    set.set_rtk_options(&options);
+    assert_eq!(text(&set, "ant1-anttype"), "");
+    assert_eq!(set.rtk_options(), (options, Vec::new()));
 }

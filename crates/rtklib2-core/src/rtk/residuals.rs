@@ -9,9 +9,10 @@
 //! double differences).
 //!
 //! The baseline length constraint is a row and a group of its own after the double
-//! differences: see [`double_differences`]. Not implemented here: the antenna correction (it
-//! is 0 without antenna data) and the earth tide. The satellites excluded by the options are
-//! dropped by the caller before the records come here.
+//! differences: see [`double_differences`]. Each range gets the antenna correction of its
+//! receiver ([`RtkOptions::antenna_rover`], [`RtkOptions::antenna_base`]). Not implemented
+//! here: the earth tide. The satellites excluded by the options are dropped by the caller
+//! before the records come here.
 //!
 //! # Look angles
 //!
@@ -54,9 +55,6 @@ const D2R: f64 = PI / 180.0;
 const ZENITH_ELEVATION: f64 = 90.0 * D2R;
 /// The humidity for the hydrostatic delay.
 const DRY_HUMIDITY: f64 = 0.0;
-/// The antenna correction: 0 without antenna data (the real correction is not
-/// implemented).
-const NO_ANTENNA_CORRECTION: f64 = 0.0;
 /// The frequency that is written for the ionosphere-free combination. RTKLIB-EX value.
 const IONO_FREE_FREQUENCY: f64 = 1.0;
 /// The variance factor of a satellite without the ionosphere-free combination (not read).
@@ -130,9 +128,12 @@ pub(super) fn nonzero(value: f64) -> Option<f64> {
 /// With [`RtkIonosphere::IonoFree`] a record gets one combined phase residual and one combined
 /// code residual in slot 0, from slot 0 and the second slot of the combination: see
 /// [`IonoFreeCombination`]. A record with no carrier frequency in one of the two slots gets
-/// no residual and no `frequency`; a phase or a pseudorange of one of the two slots
-/// that is missing or 0.0 leaves that residual out, and `frequency[0]` is 1.0. The antenna
-/// term is not implemented; it is 0.0.
+/// no residual and no `frequency`; a phase or a pseudorange of one of the two slots that is
+/// missing or 0.0 leaves that residual out, and `frequency[0]` is 1.0. The antenna term
+/// `dant` of a slot is that of
+/// [`ReceiverAntenna::range_corrections`](crate::antenna::ReceiverAntenna::range_corrections)
+/// for the antenna of `receiver`; the combined residuals take the combination of the two
+/// slot values.
 ///
 /// `states[i]` is the satellite state of `records[i]` (`None` when the satellite has none);
 /// `position` is the receiver position (ECEF, m); `receiver` names the receiver in the
@@ -249,7 +250,11 @@ fn record_difference(
     r += -CLIGHT * state.clock_bias;
     let (mapfh, _) = niell_mapping(record.time, site.geodetic, elevation);
     r += mapfh * site.zhd;
-    let dant = NO_ANTENNA_CORRECTION;
+    let antenna = match site.receiver {
+        Receiver::Rover => &options.antenna_rover,
+        Receiver::Base => &options.antenna_base,
+    };
+    let dant = antenna.range_corrections(azimuth, elevation, options.antenna_variation);
     if options.ionosphere == RtkIonosphere::IonoFree {
         // One combined phase and code residual in slot 0.
         let Some(combination) = IonoFreeCombination::for_record(record, options, nav) else {
@@ -262,7 +267,7 @@ fn record_difference(
         {
             return out;
         }
-        let dant_if = combination.combine(dant, dant);
+        let dant_if = combination.combine(dant[0], dant[slot]);
         // Both values of the two slots, not 0.0.
         let both = |values: &[Option<f64>; MAX_FREQUENCIES]| match (values[0], values[slot]) {
             (Some(a), Some(b)) if a != 0.0 && b != 0.0 => Some((a, b)),
@@ -289,10 +294,10 @@ fn record_difference(
         }
         if let Some(l) = phase.filter(|l| *l != 0.0) {
             // Order of the operations: L*CLIGHT/freq-r-dant
-            out.phase[slot] = nonzero(l * CLIGHT / frequency - r - dant);
+            out.phase[slot] = nonzero(l * CLIGHT / frequency - r - dant[slot]);
         }
         if let Some(p) = pseudorange.filter(|p| *p != 0.0) {
-            out.code[slot] = nonzero(p - r - dant);
+            out.code[slot] = nonzero(p - r - dant[slot]);
         }
     }
     out

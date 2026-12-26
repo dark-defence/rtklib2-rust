@@ -134,6 +134,10 @@ println!("{} solutions", report.solutions);
 - `PostOutput::status` asks for the status file `<name>.stat` of an RTK or single point run.
 - `run_to_writer` writes the `.pos` text into a writer and makes no file.
 - `read_data` gives the data in memory, for a run with `rtklib2::post::process`.
+- `run_to_files` writes no file of time marks. To get the position at each mark (epoch flag
+  5 of the rover file), give `RinexObs::marks` to `PostInput::marks`, run
+  `rtklib2::post::process` and write `PostSolution::marks` with `PosWriter::write_mark`
+  into a second writer.
 - No file is made or changed before all inputs are read, the options are checked and the
   base position is found. An output that names an input is refused (on Windows not through
   a hard link).
@@ -183,8 +187,9 @@ for epoch in &epochs {
 The [documentation of the module](../crates/rtklib2-formats/src/status.rs) lists each
 line with its fields and units.
 
-The file has no receiver bias lines (`$HWBIAS`) and writes 0 as the channel bias of each
-satellite, also with the GLONASS modes auto calibration and fix-and-hold.
+With the GLONASS mode auto calibration the file has the receiver bias lines (`$HWBIAS`),
+and with the mode fix-and-hold each satellite line has the channel bias that the holds
+learned.
 
 ## Fixed ambiguities
 
@@ -255,7 +260,47 @@ you convert them to an integer type. The ratio test on the two best norms is the
 caller. The RTK engine uses this module for its own search. Its full documentation is the
 rustdoc of `rtklib2::lambda`.
 
+## Correct receiver antennas
+
+The RTK engine applies the antenna of each receiver to its ranges: the offset of the phase
+center, the delta from the station mark and, when `antenna_variation` is on, the phase
+center variation. The calibration comes from an antenna file (ANTEX or NGS). The name `*`
+takes the antenna type and the delta from the observation header.
+
+```rust
+use rtklib2::antex::{read_antenna_file, set_up_antenna};
+use rtklib2::coord::EnuVector;
+use rtklib2::rinex::read_obs_file;
+use rtklib2::rtk::RtkOptions;
+
+let file = read_antenna_file("igs14.atx")?;
+let rover = read_obs_file("rover.obs")?.station;
+let base = read_obs_file("base.obs")?.station;
+let delta = EnuVector::try_new(0.0, 0.0, 0.0)?;
+let setups = [rover, base].map(|station| set_up_antenna("*", delta, &station, &file));
+for setup in &setups {
+    if setup.matched.is_none() {
+        println!("no calibration of {}: only the antenna delta is used", setup.asked);
+    }
+}
+let mut options = RtkOptions::default();
+options.antenna_variation = true;
+[options.antenna_rover, options.antenna_base] = setups.map(|setup| setup.antenna);
+```
+
+- With a delta, the solution is that of the station mark, and the base position must be
+  that of the mark of the base. The single point positions, also those of `out-outsingle`
+  and the base position of `ant2-postype=single`, have no antenna term: they are positions
+  of the antenna phase center.
+- A frequency with no calibration gets the delta only. So does an antenna that is not in
+  the file: the library prints nothing, and `matched` is `None`.
+- For an option set, `rtk_options_with_antennas` does both set-ups from
+  `ant1-anttype`, `ant2-anttype`, the antenna deltas and the two headers.
+
 ## What the libraries read and write
+
+Antenna files: read ANTEX (`.atx`) and NGS files for receiver antennas. Satellite antennas
+and values that depend on the azimuth are not read.
 
 RINEX files:
 
@@ -519,7 +564,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 - There is no method that takes `PosOptions` back into a set. Set those keys with `set`,
   for example `set("out-solformat", "xyz")`.
 - A key with no field that decides what an engine can do is set to what the engine
-  does: for example `pos1-soltype` `forward` and empty antenna types. Change
+  does: for example `pos1-soltype` `forward` and empty antenna types (a file cannot hold
+  phase centers; the antenna deltas are written). Change
   `pos1-soltype` with `set` for a backward run.
 - `set_spp_options` sets `pos1-posmode` to `single`.
 - The way back keeps what the engines do, not each detail of the values; the
@@ -536,7 +582,9 @@ below; the methods that give options list them.
   `PostOptions::direction` for a combined run. `rtk_options` also lists `backward`,
   because the engine alone runs forward; `post_options` runs backward.
 - `out-solstatic` `single` in a static run.
-- Antenna types and antenna offsets (`ant1-` and `ant2-`).
+- Antenna types (`ant1-anttype`, `ant2-anttype`) for `rtk_options` and `post_options`: a
+  type needs an antenna file. `rtk_options_with_antennas` takes it; the antenna deltas and
+  `pos1-posopt2` are in the options of each method.
 - A base position from RTCM (`ant2-postype` `rtcm`). For the engine alone
   (`rtk_options`), each `ant2-postype` but `llh` and `xyz`: it takes no position from
   data.
@@ -652,8 +700,12 @@ at 0 for them.
 - `PosWriter::with_options` writes the further forms of a solution file from
   `PosOptions`. `PosWriter::new` writes the same text as before.
 - The new module `rtklib2::antenna` corrects ranges for a receiver antenna, and the new
-  module `rtklib2::antex` reads antenna calibration files (ANTEX and NGS). The engines do
-  not use them.
+  module `rtklib2::antex` reads antenna calibration files (ANTEX and NGS). The RTK engine
+  uses them through the new fields `antenna_rover`, `antenna_base` and `antenna_variation`
+  of `RtkOptions`; results change only when they are set.
+- `OptionSet::rtk_options_with_antennas` gives the engine options with both antennas set
+  up. The antenna deltas and `pos1-posopt2` of an option file are no longer listed as not
+  supported.
 - `AntennaFile::find` gives the entry of an antenna type and radome, and
   `set_up_antenna` gives the antenna of one receiver from a name, a delta, the header of
   the observation file and an antenna file. The name `*` takes the type and the delta of
@@ -671,6 +723,9 @@ at 0 for them.
   `rtklib2::status` writes the solution status file of an RTK run or a single point run.
   The new method `Spp::solve_with_satellites` gives the satellites of an epoch with its
   solution.
+- `PostInput` has the new field `marks` and `PostSolution` the new field `marks`
+  (`MarkSolution`: the position at a time mark), and `PosWriter::write_mark` writes its
+  line.
 - `read_obs_with` reads an observation file with a time span, a step or only the signals
   of the engines, and `join_obs` joins the files of one receiver.
 - The new module `rtklib2::stream::post_files` runs post-processing over files and writes

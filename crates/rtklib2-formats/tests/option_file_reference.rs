@@ -343,12 +343,9 @@ const FILE_LISTS: [FileLists; 15] = [
         "pos1-soltype",
         "pos1-soltype out-outopt"),
     ("reference/post_ant_name.conf",
-        "ant1-anttype ant1-antdele ant1-antdeln ant1-antdelu \
-         ant2-anttype ant2-antdele ant2-antdeln ant2-antdelu",
-        "ant1-anttype ant1-antdele ant1-antdeln ant1-antdelu \
-         ant2-anttype ant2-antdele ant2-antdeln ant2-antdelu",
-        "out-outopt ant1-anttype ant1-antdele ant1-antdeln ant1-antdelu \
-         ant2-anttype ant2-antdele ant2-antdeln ant2-antdelu"),
+        "ant1-anttype ant2-anttype",
+        "ant1-anttype ant2-anttype",
+        "out-outopt ant1-anttype ant2-anttype"),
     ("reference/post_base_file.conf", "ant2-postype", "", ""),
     ("reference/post_form_dgps.conf", "pos1-posmode", "pos1-posmode",
         "pos1-posmode out-outopt"),
