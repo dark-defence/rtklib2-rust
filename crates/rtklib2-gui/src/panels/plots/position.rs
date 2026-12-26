@@ -332,11 +332,13 @@ impl Position {
         }
     }
 
-    /// Takes the known point; what was computed about another one is forgotten.
+    /// Takes the known point; what was computed about another one is forgotten, and
+    /// work that runs for another one is dropped.
     pub(crate) fn set_point(&mut self, point: Option<TypedPlace>) {
-        let old = self.outcome.as_ref().map(|(key, _)| key.origin);
-        if self.point != point && matches!(old, Some(Origin::Typed(_))) {
-            self.outcome = None;
+        if self.point != point {
+            let about_a_point = |key: &Key| matches!(key.origin, Origin::Typed(_));
+            self.outcome.take_if(|(key, _)| about_a_point(key));
+            self.job.take_if(|(key, _)| about_a_point(key));
         }
         self.point = point;
     }

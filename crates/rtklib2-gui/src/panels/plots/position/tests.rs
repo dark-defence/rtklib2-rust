@@ -237,6 +237,29 @@ fn without_a_known_point_the_note_says_so_and_a_new_point_computes_again() {
     assert!(position.values(number, shown[0].file.series()).is_none());
 }
 
+// The view was left while the work about one point ran, and the point changed: its
+// result is never taken.
+#[test]
+fn work_about_an_old_point_is_dropped_with_it() {
+    let files = opened(&["pos_form_llh"]);
+    let shown = plotted(&files);
+    let number = shown[0].file.number();
+    let mut position = Position {
+        relative: Relative::Known,
+        ..Position::default()
+    };
+    position.set_point(point(Some(70.0)));
+    position.update(&egui::Context::default(), &shown);
+    assert!(position.computing(), "the work runs");
+    position.set_point(point(Some(70.0)));
+    assert!(position.computing(), "for the same point it goes on");
+    position.set_point(point(Some(71.0)));
+    assert!(!position.computing(), "for another one it is dropped");
+    assert!(position.values(number, shown[0].file.series()).is_none());
+    settle(&mut position, &shown);
+    assert!(position.values(number, shown[0].file.series()).is_some());
+}
+
 #[test]
 fn a_hidden_reference_file_gives_way_to_the_first_shown_one() {
     let files = opened(&["rtk_gps_age", "rtk_gps_ar_cont"]);
