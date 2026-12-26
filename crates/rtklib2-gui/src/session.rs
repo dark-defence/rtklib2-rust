@@ -824,9 +824,9 @@ impl EventSink {
     }
 
     /// Sends an event; when the channel is full or older events still wait, drops it and
-    /// counts it, and returns `false`. It does not tell whether the user interface is gone: the loop ends when
-    /// the command channel closes, and only `Session::start` checks the result of
-    /// `send_reliable`.
+    /// counts it, and returns `false`. It does not tell whether the user interface is
+    /// gone: the loop ends when the command channel closes, and only `Session::start`
+    /// checks the result of `send_reliable`.
     pub(crate) fn send_lossy(&mut self, event: Event) -> bool {
         self.flush_pending();
         if !self.pending.is_empty() {
