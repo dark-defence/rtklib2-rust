@@ -18,6 +18,7 @@ use super::*;
 use crate::common::{read_bytes, read_rtcm3_frames};
 use crate::live_spp::tests::{live, pvt};
 use crate::message::Latest;
+use crate::session::{Event, EventSink, Flow, Session};
 use loopback::{accept_before, read_request, read_until, repeat_connect};
 
 /// The bounded peers of the loopback tests of `rtklib2-stream`.
@@ -626,6 +627,73 @@ fn without_a_time_there_are_no_satellites_and_the_rest_works() {
     );
     let messages: usize = steps.iter().map(|data| data.messages.len()).sum();
     assert_eq!(messages, 18);
+}
+
+/// A port thread over a fake port.
+struct PortRig {
+    session: Session<FakeCaster>,
+    commands: Sender<Command>,
+    written: Arc<Mutex<Vec<u8>>>,
+    /// Kept, so that the port thread can send its events.
+    _events: Receiver<Event>,
+}
+
+fn port() -> PortRig {
+    let link = FakeCaster::default();
+    let written = Arc::clone(&link.written);
+    let (commands, command_receiver) = mpsc::channel();
+    let (sender, events) = mpsc::sync_channel(EVENT_CHANNEL_SIZE);
+    let sink = EventSink::new(sender, Box::new(|| {}));
+    // A read that gives nothing is never too fast for a timeout of zero.
+    let session = Session::new(link, sink, command_receiver, Duration::ZERO, Vec::new());
+    PortRig {
+        session,
+        commands,
+        written,
+        _events: events,
+    }
+}
+
+// The switch is off at the start: the port gets nothing. With it on, the port gets the
+// good messages of the file, in order: 57,873 bytes, those of the stored list. A message
+// with one changed byte of its payload does not come.
+#[test]
+fn the_receiver_gets_the_good_messages_only_while_the_switch_is_on() {
+    let file = read_bytes("rtcm/testglo.rtcm3");
+    let messages = messages_of("rtcm/testglo.rtcm3");
+    let mut changed = file.clone();
+    // Byte 5 of the first message is in its payload.
+    let first = file
+        .windows(messages[0].len())
+        .position(|window| window == messages[0])
+        .expect("the first message");
+    changed[first + 5] ^= 0xff;
+    for (stream, on, expected) in [
+        (&file, false, Vec::new()),
+        (&file, true, messages.concat()),
+        (&changed, true, messages[1..].concat()),
+    ] {
+        let pieces: Vec<Vec<u8>> = stream.chunks(1000).map(<[u8]>::to_vec).collect();
+        let steps = pieces.len();
+        let mut rig = rig(pieces, 8);
+        let mut port = port();
+        rig.commands
+            .send(CasterCommand::Port(Some(port.commands.clone())))
+            .unwrap();
+        if on {
+            rig.commands.send(CasterCommand::Forward(true)).unwrap();
+        }
+        // One step of the port for each read of the caster: nothing waits too long.
+        for _ in 0..steps {
+            assert_eq!(rig.session.step(Instant::now()), CasterFlow::Continue);
+            assert_eq!(port.session.step(), Flow::Continue);
+        }
+        for _ in 0..4 {
+            assert_eq!(port.session.step(), Flow::Continue);
+        }
+        assert_eq!(*port.written.lock().unwrap(), expected, "{on}");
+    }
+    assert_eq!(messages.concat().len(), 57_873);
 }
 
 /// Time limit of each wait of a thread test.

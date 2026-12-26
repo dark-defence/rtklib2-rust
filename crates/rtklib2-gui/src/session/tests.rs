@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use super::*;
 use crate::recorder::{Recorder, test_support::SharedSink};
+use rtklib2_formats::rtcm3::Rtcm3Frame;
 use rtklib2_formats::ubx::ack::AckAck;
 use rtklib2_formats::ubx::cfg::MAX_ITEMS;
 use rtklib2_formats::ubx::rawx::Rawx;
@@ -2168,8 +2169,10 @@ fn a_silent_window_stops_neither_reads_nor_recording_and_loses_no_report() {
             commands
                 .send(Command::Queue(Tag(tag), Request::VersionPoll))
                 .unwrap();
+            commands.send(messages_of_caster(&[message(0)])).unwrap();
             assert_eq!(session.step(), Flow::Continue);
         }
+        assert_eq!(session.forward.written, STEPS);
         let recorded = sink.0.lock().unwrap().clone();
         let mut reports = Vec::new();
         loop {
@@ -2444,4 +2447,145 @@ fn a_failed_recording_closes_the_file_of_the_caster() {
             bytes: 3
         })
     );
+}
+
+/// A message of 1,000 bytes: 3 of header, 994 of payload and 3 of check sum (RTCM
+/// 10403.3, 4: frame structure). `id` stands in the third byte of the payload.
+fn message(id: u8) -> Rtcm3Frame {
+    let mut payload = vec![0u8; 994];
+    payload[2] = id;
+    Rtcm3Frame::from_payload(&payload).unwrap()
+}
+
+/// What a caster gave: these messages, for the receiver.
+fn messages_of_caster(messages: &[Rtcm3Frame]) -> Command {
+    Command::Corrections(Corrections {
+        bytes: Vec::new(),
+        frames: messages.to_vec(),
+        forward: true,
+    })
+}
+
+/// A port that notes each call and keeps what each write gave.
+#[derive(Default)]
+struct LoggedLink {
+    /// `None` for a read, the bytes for a write.
+    calls: Arc<Mutex<Vec<Option<Vec<u8>>>>>,
+}
+
+impl ByteLink for LoggedLink {
+    fn read(&mut self, _: &mut [u8]) -> Result<usize, Error> {
+        self.calls.lock().unwrap().push(None);
+        Ok(0)
+    }
+
+    fn write_all(&mut self, bytes: &[u8]) -> Result<(), Error> {
+        self.calls.lock().unwrap().push(Some(bytes.to_vec()));
+        Ok(())
+    }
+}
+
+// 100 messages of 1,000 bytes at once: 16 fit into 16,384 bytes, so the 84 oldest are
+// dropped. Each step writes until 2,048 bytes are written: 3 messages, after one read.
+#[test]
+fn too_much_drops_the_oldest_messages_and_each_step_reads_between() {
+    let link = LoggedLink::default();
+    let calls = Arc::clone(&link.calls);
+    let (sender, events) = mpsc::sync_channel(64);
+    let (commands, command_receiver) = mpsc::channel();
+    let sink = EventSink::new(sender, Box::new(|| {}));
+    let mut session = Session::new(link, sink, command_receiver, Duration::ZERO, Vec::new());
+    let messages: Vec<Rtcm3Frame> = (0..100).map(message).collect();
+    commands.send(messages_of_caster(&messages)).unwrap();
+    let mut counts = Vec::new();
+    for _ in 0..8 {
+        assert_eq!(session.step(), Flow::Continue);
+        for event in drain(&events) {
+            if let Event::Corrections(PortCorrections::Counts(told)) = event {
+                assert_eq!(told.written + told.left_out + told.waiting, 100);
+                assert!(session.forward.bytes <= FORWARD_BACKLOG_BYTES);
+                counts.push((told.written, told.left_out, told.waiting));
+            }
+        }
+    }
+    // Nothing changes after the sixth step, so nothing more is told.
+    assert_eq!(
+        counts,
+        [
+            (3, 84, 13),
+            (6, 84, 10),
+            (9, 84, 7),
+            (12, 84, 4),
+            (15, 84, 1),
+            (16, 84, 0)
+        ]
+    );
+    let calls = calls.lock().unwrap();
+    let written: Vec<Vec<u8>> = calls.iter().flatten().cloned().collect();
+    let newest: Vec<Vec<u8>> = messages[84..].iter().map(Rtcm3Frame::to_bytes).collect();
+    assert_eq!(written, newest);
+    let pattern: String = calls
+        .iter()
+        .map(|call| if call.is_some() { 'w' } else { 'r' })
+        .collect();
+    assert_eq!(pattern, "rwwwrwwwrwwwrwwwrwwwrwrr");
+}
+
+#[test]
+fn a_request_stands_whole_between_the_messages() {
+    let (link, written) = FakeLink::new(vec![]);
+    let (mut session, _events, commands) = make_session(link, 64);
+    let messages: Vec<Rtcm3Frame> = (0..6).map(message).collect();
+    commands.send(messages_of_caster(&messages)).unwrap();
+    session.step();
+    commands
+        .send(Command::Queue(Tag(0), Request::VersionPoll))
+        .unwrap();
+    session.step();
+    let bytes = |range: std::ops::Range<usize>| -> Vec<u8> {
+        messages[range]
+            .iter()
+            .flat_map(Rtcm3Frame::to_bytes)
+            .collect()
+    };
+    let mut expected = bytes(0..3);
+    expected.extend_from_slice(&MON_VER_BYTES);
+    expected.extend(bytes(3..6));
+    assert_eq!(*written.lock().unwrap(), expected);
+}
+
+#[test]
+fn the_switch_off_forgets_the_waiting_messages_without_a_count() {
+    let (link, written) = FakeLink::new(vec![]);
+    let (mut session, _events, commands) = make_session(link, 64);
+    let messages: Vec<Rtcm3Frame> = (0..8).map(message).collect();
+    commands.send(messages_of_caster(&messages)).unwrap();
+    session.step();
+    commands
+        .send(Command::Corrections(Corrections {
+            bytes: Vec::new(),
+            frames: messages.clone(),
+            forward: false,
+        }))
+        .unwrap();
+    session.step();
+    session.step();
+    assert_eq!(written.lock().unwrap().len(), 3000);
+    assert_eq!((session.forward.written, session.forward.left_out), (3, 0));
+    assert!(session.forward.frames.is_empty());
+}
+
+#[test]
+fn a_failed_write_of_a_message_ends_the_connection() {
+    let (mut link, _) = FakeLink::new(vec![]);
+    link.fail_writes = true;
+    let (mut session, _events, commands) = make_session(link, 64);
+    commands.send(messages_of_caster(&[message(0)])).unwrap();
+    match session.step() {
+        Flow::Stop(text) => assert!(
+            text.starts_with("Disconnected: the write failed: "),
+            "{text}"
+        ),
+        Flow::Continue => panic!("the failed write must end the session"),
+    }
 }
