@@ -15,12 +15,12 @@ use rtklib2_formats::ubx::Frame;
 
 use crate::intake::Intake;
 use crate::job::{Job, Polled, Progress};
-use crate::live_spp::{SppRun, SppSwitch, SppUpdate, SwitchStep};
+use crate::live_spp::{SppRun, SppSwitch, SppUpdate, SwitchStep, WEIGHT_AT_START};
 use crate::message::Decoded;
 use crate::model::Model;
 use crate::open::OpenFile;
 use crate::receivers::ReceiverId;
-use crate::recording_clock::{RecordingClock, Step};
+use crate::recording_clock::{RecordingClock, Step, Tick};
 use crate::replay::{self, Replay, State as Kept, Wake};
 use crate::session::{Event, StreamStats};
 use crate::solution_file::{self, Failure};
@@ -192,18 +192,113 @@ impl Stretch {
     }
 }
 
+/// What a pass over a recording keeps of one stretch of time.
+pub(crate) trait Gather {
+    /// Takes the next tick of the log.
+    fn on(&mut self, tick: Tick) -> Step;
+    /// Takes one message and what rtklib2 says after it.
+    fn take(&mut self, decoded: Decoded, intake: &mut Intake);
+    /// The epochs of the stretch so far.
+    fn epochs(&self) -> usize;
+}
+
+/// The longest stretch of a recording, and what the pass read beside it.
+pub(crate) struct Longest<G> {
+    pub(crate) best: G,
+    /// The epochs of all stretches.
+    all_epochs: usize,
+    jumped: bool,
+}
+
+/// Reads `input` from its start as stretches of time: `intake` cuts and decodes its
+/// bytes and runs rtklib2 as `run`. The first stretch goes into `first`; `next` makes
+/// the one that begins with a frame. The longest stretch is given, of equal ones the
+/// first.
+pub(crate) fn longest_stretch<G: Gather>(
+    mut input: impl Read,
+    progress: &Progress,
+    intake: &mut Intake,
+    run: SppRun,
+    first: G,
+    mut next: impl FnMut(&Intake, &Frame) -> G,
+) -> Result<Longest<G>, Failure> {
+    let mut current = first;
+    let mut best = None;
+    let (mut all_epochs, mut jumped) = (0, false);
+    let mut block = vec![0u8; BLOCK_BYTES];
+    loop {
+        if progress.is_cancelled() {
+            return Err(Failure::Cancelled);
+        }
+        let read = match input.read(&mut block) {
+            Ok(0) => break,
+            Ok(read) => read,
+            Err(error) if error.kind() == ErrorKind::Interrupted => continue,
+            Err(error) => return Err(solution_file::unreadable(&error, progress)),
+        };
+        progress.add_done(read as u64);
+        intake.push(&block[..read]);
+        while let Some((frame, decoded)) = intake.next() {
+            let tick = RecordingClock::tick(&frame, &decoded);
+            if current.on(tick) == Step::NewStretch {
+                all_epochs += current.epochs();
+                jumped = true;
+                keep_longer(&mut best, current);
+                current = next(intake, &frame);
+                restart(intake, run, &frame);
+                // A new clock takes any tick as part of its stretch.
+                current.on(tick);
+            }
+            current.take(decoded, intake);
+        }
+    }
+    all_epochs += current.epochs();
+    keep_longer(&mut best, current);
+    let best = best.expect("the last stretch was kept or a longer one");
+    Ok(Longest {
+        best,
+        all_epochs,
+        jumped,
+    })
+}
+
 /// A stretch as the pass reads it, with its states for the moments.
 struct Reading {
     stretch: Stretch,
     states: Vec<Kept>,
     /// The place of the last kept state.
     kept_at: u64,
+    /// The instant that stands for the first time of the messages.
+    base: Instant,
+    /// The bytes between two kept states.
+    spacing: u64,
+}
+
+impl Gather for Reading {
+    fn on(&mut self, tick: Tick) -> Step {
+        self.stretch.clock.on(tick)
+    }
+
+    fn take(&mut self, decoded: Decoded, intake: &mut Intake) {
+        self.stretch.take(decoded, intake, self.base);
+        self.keep(intake);
+    }
+
+    fn epochs(&self) -> usize {
+        self.stretch.epochs()
+    }
 }
 
 impl Reading {
     /// The stretch that begins here: its first state goes on from `intake`, with
     /// `held` as its first frame.
-    fn new(stretch: Stretch, intake: Intake, held: Option<Frame>) -> Reading {
+    fn new(
+        stretch: Stretch,
+        intake: Intake,
+        held: Option<Frame>,
+        base: Instant,
+        spacing: u64,
+    ) -> Reading {
         let kept_at = intake.place();
         let mut first = Kept::kept(&stretch, &intake);
         first.held = held;
@@ -211,12 +306,14 @@ impl Reading {
             stretch,
             states: vec![first],
             kept_at,
+            base,
+            spacing,
         }
     }
 
-    /// Keeps a state when `spacing` bytes came since the last one.
-    fn keep(&mut self, intake: &Intake, spacing: u64) {
-        if intake.place() - self.kept_at >= spacing {
+    /// Keeps a state when the spacing of bytes came since the last one.
+    fn keep(&mut self, intake: &Intake) {
+        if intake.place() - self.kept_at >= self.spacing {
             self.kept_at = intake.place();
             self.states.push(Kept::kept(&self.stretch, intake));
         }
@@ -225,19 +322,22 @@ impl Reading {
 
 /// Keeps `next` when it has more epochs than the best one so far: of equal ones the
 /// earlier stays.
-fn keep_longer(best: &mut Option<Reading>, next: Reading) {
+fn keep_longer<G: Gather>(best: &mut Option<G>, next: G) {
     if best
         .as_ref()
-        .is_none_or(|best| next.stretch.epochs() > best.stretch.epochs())
+        .is_none_or(|best| next.epochs() > best.epochs())
     {
         *best = Some(next);
     }
 }
 
-/// The run of rtklib2 of a recording: with the options of the box as it is at the start
-/// of the program.
-fn first_run() -> SppRun {
-    let steps = SppSwitch::new().set(true, true);
+/// A run of rtklib2 of a recording, with the weight by signal strength as `weighted`
+/// says.
+pub(crate) fn run_of(weighted: bool) -> SppRun {
+    let mut switch = SppSwitch::new();
+    // A switch that is off keeps the weight and starts nothing.
+    switch.set_weight(weighted, false);
+    let steps = switch.set(true, true);
     let run = steps.into_iter().find_map(|step| match step {
         SwitchStep::Start(run) => Some(run),
         _ => None,
@@ -251,6 +351,11 @@ fn unread(failure: Failure) -> Unread {
         // Only an entry that is gone cancels the work, so nobody reads this.
         Failure::Cancelled => Unread::Text(String::new()),
     }
+}
+
+/// The run of the first pass: with the weight as the program starts.
+fn first_run() -> SppRun {
+    run_of(WEIGHT_AT_START)
 }
 
 /// Reads the recording at `path` for the entry `id`. `base` stands for the first time of
@@ -276,48 +381,25 @@ pub(crate) fn read_spaced(
     let changed = file.metadata().ok().and_then(|data| data.modified().ok());
     let spacing = spacing(progress.total());
     // The length at the start: a file that grows is read as it was.
-    let mut input = file.take(progress.total());
+    let input = file.take(progress.total());
     let run = first_run();
     let mut intake = Intake::new();
     intake.start_spp(run);
     let first = Stretch::new(id, run, base);
-    let mut current = Reading::new(first, intake.cut(), None);
-    let mut best = None;
-    let (mut all_epochs, mut jumped) = (0, false);
-    let mut block = vec![0u8; BLOCK_BYTES];
-    loop {
-        if progress.is_cancelled() {
-            return Err(unread(Failure::Cancelled));
-        }
-        let read = match input.read(&mut block) {
-            Ok(0) => break,
-            Ok(read) => read,
-            Err(error) if error.kind() == ErrorKind::Interrupted => continue,
-            Err(error) => return Err(unread(solution_file::unreadable(&error, progress))),
-        };
-        progress.add_done(read as u64);
-        intake.push(&block[..read]);
-        while let Some((frame, decoded)) = intake.next() {
-            let tick = RecordingClock::tick(&frame, &decoded);
-            if current.stretch.clock.on(tick) == Step::NewStretch {
-                all_epochs += current.stretch.epochs();
-                jumped = true;
-                keep_longer(&mut best, current);
-                let next = Stretch::new(id, run, base);
-                let mut here = intake.cut();
-                here.start_spp(run);
-                current = Reading::new(next, here, Some(frame.clone()));
-                restart(&mut intake, run, &frame);
-                // A new clock takes any tick as part of its stretch.
-                current.stretch.clock.on(tick);
-            }
-            current.stretch.take(decoded, &mut intake, base);
-            current.keep(&intake, spacing);
-        }
-    }
-    all_epochs += current.stretch.epochs();
-    keep_longer(&mut best, current);
-    let best = best.expect("the last stretch was kept or a longer one");
+    let first = Reading::new(first, intake.cut(), None, base, spacing);
+    let next = |intake: &Intake, frame: &Frame| {
+        let stretch = Stretch::new(id, run, base);
+        let mut here = intake.cut();
+        here.start_spp(run);
+        Reading::new(stretch, here, Some(frame.clone()), base, spacing)
+    };
+    let longest =
+        longest_stretch(input, progress, &mut intake, run, first, next).map_err(unread)?;
+    let Longest {
+        best,
+        all_epochs,
+        jumped,
+    } = longest;
     let Reading {
         stretch, states, ..
     } = best;
