@@ -393,7 +393,8 @@ jobs:
     name: coverage (line floors)
     if: github.event_name != 'workflow_dispatch' || inputs.fuzz_seconds == '0'
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # The runners differ in speed by more than two times: 30 to 65 minutes.
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
