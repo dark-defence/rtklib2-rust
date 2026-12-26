@@ -158,8 +158,8 @@ fn known(height: bool) -> KnownPoint {
     }
 }
 
-// The known point has every moment: each row is that of the mark of its track, and at a
-// held mark it says its age while the time stands. Up needs two ellipsoid heights.
+// The known point has every moment: each row is that of the mark of its track, and at
+// a held mark it says its age while the time stands. Up needs two ellipsoid heights.
 #[test]
 fn the_rows_of_a_known_point_are_those_of_the_marks() {
     let (fast, slow) = (fast(), slow());
