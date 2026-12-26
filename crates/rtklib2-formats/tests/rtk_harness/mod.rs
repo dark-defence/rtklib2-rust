@@ -1,7 +1,8 @@
 //! The one reader of a stored RTK run.
 //!
 //! A run is one of the 20 names of `RTK_RUNS` (`testdata/reference/commands.txt`, section
-//! 14), of `RTK_OPTION_RUNS` (section 37) or of `RTK_FIX_RUNS` (section 38). [`read_rtk_run`]
+//! 14), of `RTK_OPTION_RUNS` (section 37) or of `RTK_FIX_RUNS` (section 38), or one of
+//! [`RTK_MODE_RUNS`]. [`read_rtk_run`]
 //! reads its option file, its three input files, the base position and the base epoch that C
 //! gives to its RTK step with each rover epoch ([`base_pairs`]). The tests that compare
 //! the RTK engine with the stored C output use this module. It also has `engine_base` and the
@@ -40,7 +41,9 @@ use rtklib2_core::spp::{SnrMask, Solution, SolutionStatus};
 use rtklib2_core::time::Time;
 use rtklib2_formats::antex::{AntennaFile, AntennaSetup, read_antenna_file, set_up_antenna};
 use rtklib2_formats::pos::{PosHeader, PosWriter};
-use rtklib2_formats::rinex::{ObsStation, read_nav_file, read_obs_file};
+use rtklib2_formats::rinex::{
+    ObsReadOptions, ObsStation, read_nav_file, read_obs_file, read_obs_with,
+};
 use std::ops::ControlFlow;
 
 /// Tolerance of a time difference (s): the RTKLIB-EX value (0.005 only with a 100 Hz build
@@ -74,12 +77,17 @@ pub const RTK_MODE_RUNS: [(&str, Option<f64>); 6] = [
     ("multi_fixed_ar", Some(300.0)),
 ];
 
+/// Whether `run` is a name of [`RTK_MODE_RUNS`].
+fn is_mode_run(run: &str) -> bool {
+    RTK_MODE_RUNS.iter().any(|(name, _)| *name == run)
+}
+
 /// The three input files of a run, as paths below `testdata/` (the argument of
 /// `common::testdata`), in the order rover, base, navigation. Source: `commands.txt`,
 /// section 14.
 ///
-/// Panics when `run` is not a name of `RTK_RUNS`, `RTK_OPTION_RUNS` or `RTK_FIX_RUNS`, and is
-/// not `RTK_DYNAMICS_RUN`, `RTK_DEFAULT_RUN` or `RTK_MOVE_RUN`.
+/// Panics when `run` is not a name of `RTK_RUNS`, `RTK_OPTION_RUNS`, `RTK_FIX_RUNS` or
+/// `RTK_MODE_RUNS`, and is not `RTK_DYNAMICS_RUN`, `RTK_DEFAULT_RUN` or `RTK_MOVE_RUN`.
 pub fn rtk_run_inputs(run: &str) -> [&'static str; 3] {
     assert!(
         RTK_RUNS.contains(&run)
@@ -87,7 +95,8 @@ pub fn rtk_run_inputs(run: &str) -> [&'static str; 3] {
             || RTK_FIX_RUNS.contains(&run)
             || run == RTK_DYNAMICS_RUN
             || run == RTK_DEFAULT_RUN
-            || run == RTK_MOVE_RUN,
+            || run == RTK_MOVE_RUN
+            || is_mode_run(run),
         "not a stored RTK run: {run:?}"
     );
     if run == RTK_MOVE_RUN {
@@ -120,7 +129,10 @@ pub fn rtk_run_inputs(run: &str) -> [&'static str; 3] {
 /// The time step of the run `run` (s), the option `-ti` of its command: `gps_ar_gap` takes
 /// one epoch in 330 s. Source: `commands.txt`, section 38 (b).
 pub fn run_time_step(run: &str) -> Option<f64> {
-    (run == "gps_ar_gap").then_some(330.0)
+    let mode_step = RTK_MODE_RUNS.iter().find(|(name, _)| *name == run);
+    mode_step
+        .and_then(|(_, step)| *step)
+        .or_else(|| (run == "gps_ar_gap").then_some(330.0))
 }
 
 /// The epochs that C takes with the option `-ti step`: those whose time of the GPS week is
@@ -207,8 +219,8 @@ impl RtkRun {
     }
 }
 
-/// Reads a run of `RTK_RUNS`, `RTK_OPTION_RUNS`, `RTK_FIX_RUNS`, `RTK_DYNAMICS_RUN`,
-/// `RTK_DEFAULT_RUN` or `RTK_MOVE_RUN`: the option file, the files of [`rtk_run_inputs`], the
+/// Reads a run of `RTK_RUNS`, `RTK_OPTION_RUNS`, `RTK_FIX_RUNS`, `RTK_MODE_RUNS`,
+/// `RTK_DYNAMICS_RUN`, `RTK_DEFAULT_RUN` or `RTK_MOVE_RUN`: the option file, the files of [`rtk_run_inputs`], the
 /// base position, the systems and the pairs. It asserts `ant2-postype=xyz`. The pairs use the
 /// time interpolation rule when `misc-timeinterp` is `on`. A run with a time step
 /// ([`run_time_step`]) keeps only the epochs of that step, of both receivers.
@@ -235,16 +247,19 @@ pub fn read_rtk_run(run: &str) -> RtkRun {
         .parse()
         .unwrap_or_else(|_| panic!("pos1-navsys of {run} is not a number"));
     let [rover_path, base_path, nav_path] = rtk_run_inputs(run);
-    let rover = read_obs_file(testdata(rover_path))
-        .unwrap_or_else(|error| panic!("rover file of {run}: {error}"));
-    let base = read_obs_file(testdata(base_path))
-        .unwrap_or_else(|error| panic!("base file of {run}: {error}"));
+    // the reader takes the time step, so that a kept epoch gets the slip flags of the
+    // epochs that are left out, as in the C program
+    let mut read_options = ObsReadOptions::default();
+    read_options.interval = run_time_step(run);
+    let read = |path: &str| {
+        let file = std::fs::File::open(testdata(path))
+            .unwrap_or_else(|error| panic!("{path} of {run}: {error}"));
+        read_obs_with(std::io::BufReader::new(file), &read_options)
+            .unwrap_or_else(|error| panic!("{path} of {run}: {error}"))
+    };
+    let (rover, base) = (read(rover_path), read(base_path));
     let stations = [rover.station, base.station];
-    let (mut rover, mut base) = (rover.epochs, base.epochs);
-    if let Some(step) = run_time_step(run) {
-        take_time_step(&mut rover, step);
-        take_time_step(&mut base, step);
-    }
+    let (rover, base) = (rover.epochs, base.epochs);
     let nav = read_nav_file(testdata(nav_path))
         .unwrap_or_else(|error| panic!("navigation file of {run}: {error}"));
     let interpolate = conf_value(&conf, "misc-timeinterp").trim() == "on";
@@ -1359,6 +1374,8 @@ pub fn pair_options(run: &RtkRun) -> RtkOptions {
         "kinematic" => RtkMode::Kinematic,
         "static" => RtkMode::Static,
         "static-start" => RtkMode::StaticStart,
+        "dgps" => RtkMode::Dgps,
+        "fixed" => RtkMode::Fixed,
         other => panic!("pos1-posmode {other:?}"),
     };
     let troposphere = match conf("pos1-tropopt") {
@@ -1412,6 +1429,12 @@ pub fn pair_options(run: &RtkRun) -> RtkOptions {
     let mut options = RtkOptions::default();
     options.systems = run.systems.clone();
     options.mode = mode;
+    if mode == RtkMode::Fixed {
+        assert_eq!(conf("ant1-postype"), "xyz", "rover position");
+        options.rover_position = Some(EcefPosition::from_raw(
+            ["ant1-pos1", "ant1-pos2", "ant1-pos3"].map(number),
+        ));
+    }
     options.dynamics = flag("pos1-dynamics");
     options.frequencies = frequencies;
     options.troposphere = troposphere;
