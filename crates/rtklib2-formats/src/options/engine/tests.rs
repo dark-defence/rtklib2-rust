@@ -231,11 +231,7 @@ fn the_ionosphere_of_qzss_goes_into_the_single_point_options() {
 
 #[test]
 fn keys_of_the_solution_file_are_listed_for_a_whole_run_only() {
-    for (key, value) in [
-        ("out-solformat", "nmea"),
-        ("out-outopt", "on"),
-        ("out-height", "geodetic"),
-    ] {
+    for (key, value) in [("out-solformat", "nmea"), ("out-height", "geodetic")] {
         check(&[(&[(key, value)], ["", "", "", key])]);
         let single = ("pos1-posmode", "single");
         check(&[(&[(key, value), single], ["pos1-posmode", "", "", key])]);
@@ -257,6 +253,7 @@ fn values_of_the_writer_are_not_listed() {
         ("out-timeform", "tow"),
         ("out-timendec", "-1"),
         ("out-degform", "dms"),
+        ("out-outopt", "on"),
         ("out-fieldsep", ";"),
         ("out-outvel", "on"),
         ("out-maxsolstd", "-1"),

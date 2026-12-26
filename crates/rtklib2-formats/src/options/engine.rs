@@ -245,7 +245,7 @@ const STATES: [(&str, State); 128] = [
     ("pos2-basesig", Field),
     ("out-solformat", Output(|s| s.word("out-solformat") == "nmea")),
     ("out-outhead", Field),
-    ("out-outopt", Output(|s| s.word("out-outopt") != "off")),
+    ("out-outopt", Field),
     ("out-outvel", Field),
     ("out-timesys", Field),
     ("out-timeform", Field),
@@ -678,6 +678,7 @@ impl OptionSet {
 }
 
 mod back;
+mod lines;
 mod output;
 
 #[cfg(test)]
