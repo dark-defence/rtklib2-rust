@@ -314,7 +314,8 @@ right, a distance or words that stand in its place (see below). The distance say
 of the points are at most this far from the mean place of the track, in the horizontal
 plane. It says how much the points spread. It is not an error against a known place. Point
 at one of these rows to read the number of points, the times and the solution types. For a
-file with a place on the map, the distance shows when you point at its row.
+file with a place on the map, the distance shows when you point at its row. While
+**Compare** is on, the number is another one, see [Compare tracks](#compare-tracks).
 
 A recording can have the third row **No weight**, see [Recordings](#recordings).
 
@@ -529,10 +530,24 @@ gives no distances.
 **Ellipses** draws the own estimate around each large mark, dashed for a reported radius.
 An estimate that is too small to see under the mark is not drawn; the number stands in the
 card. **Lines: this moment** draws a line from the reference to each other track between
-the two positions that are compared; **Lines: off** draws none. On a narrow map the card
-has the columns **Horizontal**, **Up** and **Type**; move the pointer over a row for East,
-North and the own estimate, and over **Metres** for the notes. While the satellites are
-drawn there is no card.
+the two positions that are compared; **Lines: every N s** draws these and, thinner, one at
+every whole multiple of N seconds of GPS time, over the whole time of the reference. N is
+shown in the list: it is at least the usual time between two positions of the reference,
+and it grows when the view is farther away, so that the lines do not run together. A line
+longer than half of the smaller side of the map is not drawn, and the line of the moment
+stays. **Lines: off** draws none. On a narrow map the card has the columns **Horizontal**,
+**Up** and **Type**; move the pointer over a row for East, North and the own estimate, and
+over **Metres** for the notes. While the satellites are drawn there is no card.
+
+While the comparison is on, each shown track also has a number in its row in the left
+panel, and a note under the list says what it is: 95% of the horizontal distances of the
+track to the reference, over the whole of both at the moments that both have. So it stays
+while the time stands at a moment. The row of the reference says **reference**, and a
+track with no epoch at a time of the reference says **no common moment**. Move the pointer
+over a row for the number of moments, the mean East, North and Up, the root mean square
+and the longest time between the two epochs of a moment. A track that still grows gets a
+new number after some seconds; the old one stays until then. A track that is not shown has
+no number.
 
 ## Satellites
 
