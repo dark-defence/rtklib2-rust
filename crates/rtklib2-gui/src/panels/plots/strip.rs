@@ -92,7 +92,7 @@ impl Strips {
         self.prepare(files, origin, range, width as usize);
         let height = line_height(files.len());
         let dark = ui.visuals().dark_mode;
-        let text_color = ui.visuals().weak_text_color();
+        let text_color = ui.visuals().text_color();
         let names = egui::Rect::from_min_max(area.min, egui::pos2(x[0] - SPACING, area.bottom()));
         let painter = ui.painter();
         let mut top = area.top();

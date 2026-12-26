@@ -126,12 +126,13 @@ fn a_hidden_file_is_in_no_plot_no_ground_plot_and_no_table() {
         colors.contains(&color)
     };
     let (_, shown) = drawn(&both, true, SCREEN);
-    assert!(painted(&shown) && shown.text.contains("rtk_gps_ar_cont"));
+    // The end of the name, which a cut name keeps.
+    assert!(painted(&shown) && shown.text.contains("t.pos"));
     drop(both);
     list.hide(TrackOrigin::File(number));
     let (view, last) = drawn(&list.plot_files(&files, true), true, SCREEN);
     assert!(!painted(&last), "a shape has the colour of the hidden file");
-    assert!(!last.text.contains("rtk_gps_ar_cont"), "{}", last.text);
+    assert!(!last.text.contains("t.pos"), "{}", last.text);
     assert_eq!(row(&last, "Epochs").len(), 1);
     assert_eq!(view.kept.as_ref().expect("lines").files.len(), 1);
     let marks = &view.scatter.as_ref().expect("marks").1.marks;

@@ -1548,7 +1548,7 @@ fn map_with_two_tracks(width_m: f64) -> App {
 const RING_NAMES: &str = "Receiver 1, not connected";
 
 /// The shapes of one frame of `app`.
-fn map_shapes(app: &mut App) -> Vec<egui::Shape> {
+pub(super) fn map_shapes(app: &mut App) -> Vec<egui::Shape> {
     let ctx = app.ctx.clone();
     let input = egui::RawInput {
         screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, SCREEN)),
@@ -1560,7 +1560,7 @@ fn map_shapes(app: &mut App) -> Vec<egui::Shape> {
 }
 
 /// The number of rings on the map.
-fn rings(app: &mut App) -> usize {
+pub(super) fn rings(app: &mut App) -> usize {
     let ring = |shape: &egui::Shape| matches!(shape, egui::Shape::Circle(c) if c.radius == 9.0 && c.fill == egui::Color32::TRANSPARENT);
     map_shapes(app).iter().filter(|shape| ring(shape)).count()
 }
@@ -2931,6 +2931,8 @@ impl Bench {
             egui::CentralPanel::default().show(ui, |ui| {
                 let tracks = crate::panels::map::Tracks {
                     moment: None,
+                    playing: false,
+                    compared: Default::default(),
                     shows: None,
                     all: None,
                     shown: &[],
@@ -3445,17 +3447,26 @@ fn sharp_names_stay_where_the_pictures_under_them_are_gone() {
     assert!(drawn.has("No closer picture here."), "{}", drawn.text);
 }
 
-// The texts take the look of the chosen map, not of the theme of the program.
+// The texts take the look of the chosen map, not of the theme of the program; over
+// pictures they take the strong colour of that look.
 #[test]
 fn the_look_of_the_texts_goes_by_the_chosen_map() {
-    let dark = egui::Visuals::dark().text_color();
-    let light = egui::Visuals::light().text_color();
+    let dark = egui::Visuals::dark();
+    let light = egui::Visuals::light();
     for (theme, base, colour) in [
-        (egui::Theme::Light, Base::Satellite, dark),
-        (egui::Theme::Dark, Base::Streets, light),
-        (egui::Theme::Dark, Base::Topographic, light),
-        (egui::Theme::Light, Base::World, light),
-        (egui::Theme::Dark, Base::World, dark),
+        (
+            egui::Theme::Light,
+            Base::Satellite,
+            dark.strong_text_color(),
+        ),
+        (egui::Theme::Dark, Base::Streets, light.strong_text_color()),
+        (
+            egui::Theme::Dark,
+            Base::Topographic,
+            light.strong_text_color(),
+        ),
+        (egui::Theme::Light, Base::World, light.text_color()),
+        (egui::Theme::Dark, Base::World, dark.text_color()),
     ] {
         let mut bench = Bench::new(PARIS.0, PARIS.1, 2_000_000.0);
         bench.ctx.set_theme(theme);
@@ -3519,7 +3530,7 @@ fn fill_app(app: &mut App, size: egui::Vec2) {
 
 /// The middle of the widget that a screen reader calls `label` in a window of `size`,
 /// and a click on it.
-fn click_spoken(app: &mut App, size: egui::Vec2, label: &str) {
+pub(super) fn click_spoken(app: &mut App, size: egui::Vec2, label: &str) {
     app.ctx.enable_accesskit();
     let ctx = app.ctx.clone();
     let input = |events| egui::RawInput {

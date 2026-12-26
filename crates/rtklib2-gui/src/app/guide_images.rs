@@ -29,7 +29,7 @@ use rtklib2_formats::ubx::{Frame, FrameReader, Message, ReaderStats};
 use rtklib2_stream::session::SessionEvent;
 
 use rtklib2_core::consts::OMGE;
-use rtklib2_core::coord::{Geodetic, geodetic_to_ecef};
+use rtklib2_core::coord::{EcefPosition, Geodetic, ecef_to_geodetic, geodetic_to_ecef};
 use rtklib2_core::ephemeris::Navigation;
 
 use super::draw_tests::collect_text;
@@ -1624,6 +1624,192 @@ fn picture_recording_views() {
                 let shot = shoot(&state, &mut app, theme, size, 1.0);
                 assert!(!app.entry().has_session(), "{name}");
                 let file = format!("recording-{name}-{size_name}-{theme_name}.png");
+                write(&folder, &file, &shot.image);
+            }
+        }
+    }
+}
+
+/// Two made-up solution files: `fast` 1 m north each 0.1 s, `slow` once a second, 6 m
+/// east of it, with a large estimate.
+fn open_compared(app: &mut App) {
+    let folder = std::env::temp_dir().join(format!("rtklib2-compare-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).expect("make the folder");
+    let files = [("fast.pos", 10, 0.0, 1, 0.01), ("slow.pos", 1, 6.0, 5, 2.5)];
+    let paths = files.map(|(name, per_s, east, q, deviation)| {
+        let mut text = String::from(
+            "%  GPST  latitude(deg) longitude(deg)  height(m)   Q  ns  sdn(m)  sde(m)  sdu(m)  \
+             sdne(m)  sdeu(m)  sdun(m)\n",
+        );
+        for k in 0..=10 * per_s {
+            let second = f64::from(k) / f64::from(per_s);
+            let (lat, lon) = place(2.0 * second - 10.0, east);
+            text += &format!(
+                "{WEEK} {:.3} {lat:.9} {lon:.9} {HEIGHT_M:.4} {q} 9 {deviation} {:.4} {deviation} \
+                 {:.4} 0 0\n",
+                388_800.0 + second,
+                deviation * 0.6,
+                deviation * 0.5,
+            );
+        }
+        let path = folder.join(name);
+        std::fs::write(&path, text).expect("write the file");
+        path
+    });
+    open_and_read(app, paths.to_vec());
+    std::fs::remove_dir_all(&folder).expect("remove the folder");
+}
+
+// Pictures of the view Map with the card of the comparison, the ellipses, the lines and
+// the hollow mark of a slow track on a dark and on a light ground; the guide does not
+// show them.
+#[test]
+#[ignore = "draws pictures for the guide"]
+fn picture_compare() {
+    let folder = std::env::var_os(OUTPUT_VARIABLE)
+        .map(PathBuf::from)
+        .expect("RTKLIB2_GUIDE_IMAGES names the output folder");
+    assert!(
+        folder.is_absolute(),
+        "a relative folder is inside the crate"
+    );
+    std::fs::create_dir_all(&folder).expect("make the folder");
+    let state = renderer();
+    let grounds = [
+        ("dark-ground", Base::Satellite),
+        ("bright-ground", Base::Streets),
+    ];
+    for (theme, theme_name) in [(egui::Theme::Dark, "dark"), (egui::Theme::Light, "light")] {
+        for screen in [egui::vec2(1280.0, 800.0), egui::vec2(800.0, 500.0)] {
+            for (ground, base) in grounds {
+                let mut app = App::offline();
+                app.connection = ConnectionPanel::with_texts(PORT, RECORD_FILE);
+                open_compared(&mut app);
+                app.view = View::Map;
+                app.ground.base = base;
+                app.ground.roads = false;
+                app.map.compare.on = true;
+                let (lat, lon) = place(-4.0, 3.0);
+                app.map.camera = Some(Camera {
+                    lat: lat.to_radians(),
+                    lon: lon.to_radians(),
+                    width_m: 40.0,
+                });
+                app.map.stay();
+                let time = Time::from_gps_week(WEEK, 388_803.3).expect("a time");
+                app.cursor.keep(time);
+                let shot = shoot_frames(
+                    &state,
+                    &mut app,
+                    theme,
+                    screen,
+                    1.0,
+                    GROUND_FRAMES,
+                    |app, _| {
+                        while app.pictures.serve(Instant::now(), tile_answer).is_some() {}
+                        Vec::new()
+                    },
+                );
+                write(
+                    &folder,
+                    &format!(
+                        "compare-{ground}-{}x{}-{theme_name}.png",
+                        screen.x, screen.y
+                    ),
+                    &shot.image,
+                );
+            }
+        }
+    }
+}
+
+/// The views of a recording with its track without the weight, and the list while that
+/// track is computed.
+#[test]
+#[ignore = "draws pictures for the guide"]
+fn picture_compute_again() {
+    let folder = std::env::var_os(OUTPUT_VARIABLE)
+        .map(PathBuf::from)
+        .expect("RTKLIB2_GUIDE_IMAGES names the output folder");
+    assert!(
+        folder.is_absolute(),
+        "a relative folder is inside the crate"
+    );
+    std::fs::create_dir_all(&folder).expect("make the folder");
+    let state = renderer();
+    let log = LogFile::new("pictures-again", &mixed_dated());
+    for (theme, theme_name) in [(egui::Theme::Dark, "dark"), (egui::Theme::Light, "light")] {
+        for (size, size_name) in [
+            (egui::vec2(1280.0, 800.0), "1280"),
+            (egui::vec2(800.0, 500.0), "800"),
+        ] {
+            for (name, view) in [
+                ("running", View::Map),
+                ("map", View::Map),
+                ("far", View::Map),
+                ("alone", View::Map),
+                ("compare", View::Map),
+                ("plots", View::Plots),
+            ] {
+                let mut app = App::offline();
+                // The built-in map asks nobody.
+                app.ground.base = Base::World;
+                open_and_read(&mut app, vec![log.path()]);
+                app.view = view;
+                let id = app.entry().id();
+                app.receivers.compute_again(id);
+                let ctx = app.ctx.clone();
+                let end = Instant::now() + Duration::from_secs(60);
+                // One poll starts it; the pictures of the others wait for its end.
+                app.poll(&ctx);
+                while name != "running" && app.entry().plots().count() < 3 {
+                    assert!(Instant::now() < end, "a computation runs");
+                    std::thread::sleep(Duration::from_millis(1));
+                    app.poll(&ctx);
+                }
+                if name == "alone" {
+                    app.layers.hide(TrackOrigin::Raw(id));
+                    app.layers.hide(TrackOrigin::Processed(id));
+                }
+                app.map.compare.on = name == "compare";
+                if name == "far" {
+                    // Far enough for the tracks to be one ring.
+                    let tracks = app.entry().model.tracks.tracks();
+                    let newest = tracks[0].points().next_back().expect("a point").ecef();
+                    let place = ecef_to_geodetic(&EcefPosition::from_raw(newest));
+                    app.map.camera = Some(Camera {
+                        lat: place.latitude_rad(),
+                        lon: place.longitude_rad(),
+                        width_m: 2_000_000.0,
+                    });
+                    app.map.stay();
+                }
+                // **Show all**, so that the tracks fill the map.
+                let shot = shoot_frames(
+                    &state,
+                    &mut app,
+                    theme,
+                    size,
+                    1.0,
+                    FRAMES * 4,
+                    |_, frame| {
+                        let key = |pressed| egui::Event::Key {
+                            key: egui::Key::A,
+                            physical_key: None,
+                            pressed,
+                            repeat: false,
+                            modifiers: egui::Modifiers::NONE,
+                        };
+                        match frame {
+                            _ if name == "far" => Vec::new(),
+                            2 => vec![key(true)],
+                            3 => vec![key(false)],
+                            _ => Vec::new(),
+                        }
+                    },
+                );
+                assert!(!app.entry().has_session(), "{name}");
+                let file = format!("again-{name}-{size_name}-{theme_name}.png");
                 write(&folder, &file, &shot.image);
             }
         }

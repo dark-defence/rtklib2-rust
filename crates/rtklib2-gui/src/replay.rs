@@ -147,7 +147,7 @@ pub(crate) struct Source {
 
 impl Source {
     /// The file, when it can still be the one that was read.
-    fn open(&self, progress: &Progress) -> Option<File> {
+    pub(crate) fn open(&self, progress: &Progress) -> Option<File> {
         let file = solution_file::regular_file(&self.path, progress).ok()?;
         let now = file.metadata().ok()?;
         let same = now.len() >= self.len && now.modified().ok() == self.changed;
@@ -277,6 +277,11 @@ impl Replay {
             #[cfg(test)]
             started: Vec::new(),
         }
+    }
+
+    /// The file as it was when it was read.
+    pub(crate) fn source(&self) -> &Arc<Source> {
+        &self.source
     }
 
     pub(crate) fn timeline(&self) -> &Timeline {

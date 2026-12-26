@@ -50,6 +50,8 @@ pub(crate) enum TrackOrigin {
     Raw(ReceiverId),
     /// The position that rtklib2 computes from the measurements of this receiver.
     Processed(ReceiverId),
+    /// The same from a recording, without the weight by signal strength.
+    Unweighted(ReceiverId),
     /// The solution file with this number. The track is not in a [`TrackStore`].
     File(u64),
     /// A track with times of a KML file: the number of the file and the place of the
@@ -61,7 +63,9 @@ impl TrackOrigin {
     /// The receiver of the position; `None` for a track of a file.
     pub(crate) fn receiver(self) -> Option<ReceiverId> {
         match self {
-            TrackOrigin::Raw(id) | TrackOrigin::Processed(id) => Some(id),
+            TrackOrigin::Raw(id) | TrackOrigin::Processed(id) | TrackOrigin::Unweighted(id) => {
+                Some(id)
+            }
             TrackOrigin::File(_) | TrackOrigin::Part { .. } => None,
         }
     }
@@ -151,7 +155,6 @@ impl TrackPoint {
     }
 
     /// What the source of the point says about its error.
-    #[cfg_attr(not(test), expect(dead_code, reason = "no view draws an estimate"))]
     pub(crate) fn estimate(&self) -> Estimate {
         self.estimate
     }
@@ -714,12 +717,26 @@ impl TrackStore {
         }
     }
 
+    /// Takes the tracks of `other`, each in place of one of the same origin.
+    pub(crate) fn take_in(&mut self, other: TrackStore) {
+        for track in other.tracks {
+            self.clear(track.origin);
+            let at = self.tracks.partition_point(|one| one.origin < track.origin);
+            self.tracks.insert(at, track);
+        }
+    }
+
+    /// Whether there is a track of `origin`.
+    pub(crate) fn has(&self, origin: TrackOrigin) -> bool {
+        self.tracks.iter().any(|track| track.origin == origin)
+    }
+
     /// Removes the track of `origin`.
     pub(crate) fn clear(&mut self, origin: TrackOrigin) {
         self.tracks.retain(|track| track.origin != origin);
     }
 
-    /// The tracks: the receiver first, then rtklib2.
+    /// The tracks: the receiver first, then rtklib2, then that without the weight.
     pub(crate) fn tracks(&self) -> &[Track] {
         &self.tracks
     }

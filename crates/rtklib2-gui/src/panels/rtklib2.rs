@@ -431,8 +431,9 @@ fn difference_plot(history: &History, view_time: Instant) -> DifferencePlot {
 pub(crate) enum Feed {
     /// The port of a receiver, which may be open.
     Port { connected: bool },
-    /// A recording; `has_epochs`: rtklib2 had an epoch somewhere in it.
-    Recording { has_epochs: bool },
+    /// A recording; `has_epochs`: rtklib2 had an epoch somewhere in it; `unweighted`:
+    /// it has a track without the weight too.
+    Recording { has_epochs: bool, unweighted: bool },
 }
 
 /// Draws the view. Returns the check box that the user changed. The program does the
@@ -449,7 +450,7 @@ pub(crate) fn show(
     let recording = matches!(feed, Feed::Recording { .. });
     let view = match feed {
         Feed::Port { connected } => spp_view(spp, switch, connected, now),
-        Feed::Recording { has_epochs } => recorded_view(spp, switch, has_epochs, now),
+        Feed::Recording { has_epochs, .. } => recorded_view(spp, switch, has_epochs, now),
     };
     let mut change = None;
     // A low window scrolls the view: the plot lies below the rows.
@@ -458,6 +459,15 @@ pub(crate) fn show(
         .show(ui, |ui| {
             if recording {
                 ui.label(RECORDED_TEXT);
+                if matches!(
+                    feed,
+                    Feed::Recording {
+                        unweighted: true,
+                        ..
+                    }
+                ) {
+                    ui.label(UNWEIGHTED_TEXT);
+                }
             } else {
                 ui.horizontal_wrapped(|ui| {
                     let mut on = switch.is_on();
@@ -525,6 +535,9 @@ pub(crate) fn show(
 
 /// Said of a recording in place of the two boxes.
 const RECORDED_TEXT: &str = "Computed when the recording was opened, weight by signal strength on.";
+/// Said of a recording that also has a track without the weight.
+pub(crate) const UNWEIGHTED_TEXT: &str =
+    "The track without the weight is on the map and in the plots.";
 /// Said of a recording that gave rtklib2 no epoch.
 const NO_RAW_TEXT: &str = "No raw measurements in this recording. Turn on raw \
     measurements in RAM before you record.";

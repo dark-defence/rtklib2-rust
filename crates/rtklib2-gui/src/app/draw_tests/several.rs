@@ -355,6 +355,7 @@ fn map_order(app: &mut App) -> Vec<String> {
             connected: one.model.connected,
             id: one.id(),
             names: one.names(),
+            unweighted: "",
             tracks: &one.model.tracks,
             calculating: one.spp_switch.is_on(),
             selected: false,

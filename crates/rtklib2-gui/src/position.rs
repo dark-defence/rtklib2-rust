@@ -13,6 +13,33 @@ const MINUTES_FROM: Duration = Duration::from_secs(120);
 /// The seconds of a minute.
 const SECONDS_PER_MINUTE: u64 = 60;
 
+/// An age that says as this with one decimal is told as under a tenth of a second.
+const NO_TENTH: &str = "0.0";
+
+/// `name` with what the map says after it for a position of `age_s` seconds before the
+/// moment that is looked at; `None` for a position of that moment.
+pub(crate) fn with_age(name: String, age_s: Option<f64>) -> String {
+    match age_s {
+        Some(age) => format!("{name}, {}", before_text(age)),
+        None => name,
+    }
+}
+
+/// How long before the moment a position of `age_s` seconds before it is: from
+/// [`MINUTES_FROM`] on in whole minutes, as the words of a position without data.
+pub(crate) fn before_text(age_s: f64) -> String {
+    if age_s >= MINUTES_FROM.as_secs_f64() {
+        let minutes = Duration::from_secs_f64(age_s).as_secs() / SECONDS_PER_MINUTE;
+        return format!("{minutes} min before");
+    }
+    let tenths = format!("{age_s:.1}");
+    if tenths == NO_TENTH {
+        "under 0.1 s before".to_owned()
+    } else {
+        format!("{tenths} s before")
+    }
+}
+
 /// The name of a new receiver, before its number.
 pub(crate) const RECEIVER_NAME: &str = "Receiver";
 
@@ -308,5 +335,15 @@ mod tests {
         assert_eq!(after(base, "Receiver"), "Receiver, base point");
         assert_eq!(after(base, "Receiver, base point"), "Receiver, base point");
         assert!(base.is_current() && !PositionState::NoFix.is_current());
+    }
+
+    #[test]
+    fn the_age_of_a_held_mark_is_in_tenths_and_from_two_minutes_in_minutes() {
+        assert_eq!(before_text(0.02), "under 0.1 s before");
+        assert_eq!(before_text(0.3), "0.3 s before");
+        assert_eq!(before_text(29.0), "29.0 s before");
+        assert_eq!(before_text(300.0), "5 min before");
+        assert_eq!(with_age("a".to_owned(), None), "a");
+        assert_eq!(with_age("a".to_owned(), Some(0.3)), "a, 0.3 s before");
     }
 }
