@@ -16,17 +16,16 @@ use rtklib2_core::coord::EcefPosition;
 use rtklib2_core::spp::Solution;
 use rtklib2_formats::Error;
 use rtklib2_formats::pos::{
-    PosAngleForm, PosForm, PosHeader, PosOptions, PosReader, PosTimeForm, PosTimeSystem, PosWriter,
+    PosAngleForm, PosForm, PosHeader, PosHeight, PosOptions, PosReader, PosTimeForm, PosTimeSystem,
+    PosWriter,
 };
 use std::fs;
 use std::path::Path;
 
 /// Stored files that the writer cannot write again as a whole, with the reason.
-const EXCLUDED: [(&str, &str); 4] = [
-    (
-        "pos_form_geoid.pos",
-        "heights above the geoid are not written",
-    ),
+const EXCLUDED: [(&str, &str); 5] = [
+    ("pos_form_geoid.pos", "heights above the geoid: own test"),
+    ("spp_geoid_dms.pos", "heights above the geoid: own test"),
     ("pos_form_enu_nobase.pos", "the file does not hold the base"),
     ("pos_write_moving.pos", "the file does not hold the base"),
     ("pos_write_long_sep.pos", "the separator is cut: own test"),
@@ -43,6 +42,13 @@ const NO_BASE_RUN: &str = "pos_write_single_enu.pos";
 
 /// Names of the velocity columns. A file with them is written with the velocity on.
 const VELOCITY_NAMES: [&str; 3] = ["vn(m/s)", "ve(m/s)", "vx(m/s)"];
+
+/// Index of the height among the words of a solution line in degrees: week, time of
+/// week, latitude, longitude, height.
+const HEIGHT_WORD: usize = 4;
+
+/// One print step of a height column (m).
+const HEIGHT_STEP: f64 = 1e-4;
 
 /// Number of velocity fields of a line.
 const VELOCITY_FIELDS: usize = 9;
@@ -440,6 +446,41 @@ fn a_limit_of_the_deviation_leaves_out_the_lines_of_rtklib() {
         let count = ours.lines().filter(|line| !line.starts_with('%')).count();
         assert_eq!((solutions.len(), count), (12, lines), "{name}");
     }
+}
+
+/// The solutions of the run in degrees, written with heights above the geoid, give the
+/// file of the run with `out-height=geodetic`: header, `ref pos` line and every field of a
+/// line are equal but the height, which differs by at most one last digit. The height that
+/// is read from the file of the run in degrees has 4 decimals, hence the step.
+#[test]
+fn heights_above_the_geoid_are_those_of_c() {
+    let file = |name: &str| fs::read_to_string(testdata("reference").join(name)).unwrap();
+    let source = "pos_form_llh.pos";
+    let (solutions, base) = read(&testdata("reference").join(source), &file(source));
+    let text = file("pos_form_geoid.pos");
+    let mut options = PosOptions::default();
+    (options.base, options.height) = (base, PosHeight::Geodetic);
+    let ours = written(header_of(&text).as_ref(), &options, &solutions);
+    assert_eq!(ours.lines().count(), text.lines().count());
+    let words = |line: &str| -> Vec<String> { line.split_whitespace().map(String::from).collect() };
+    let steps = |word: &str| (word.parse::<f64>().unwrap() / HEIGHT_STEP).round();
+    let mut lines = 0;
+    for (ours, theirs) in ours.lines().zip(text.lines()) {
+        if theirs.starts_with('%') {
+            assert_eq!(ours, theirs, "pos_form_geoid.pos");
+            continue;
+        }
+        assert_eq!(ours.len(), theirs.len(), "{theirs}");
+        let (mut ours, mut theirs) = (words(ours), words(theirs));
+        let (got, wanted) = (ours.remove(HEIGHT_WORD), theirs.remove(HEIGHT_WORD));
+        assert_eq!(ours, theirs, "pos_form_geoid.pos");
+        assert!(
+            (steps(&got) - steps(&wanted)).abs() <= 1.0,
+            "pos_form_geoid.pos: height {got} against {wanted}"
+        );
+        lines += 1;
+    }
+    assert_eq!(lines, solutions.len());
 }
 
 #[test]

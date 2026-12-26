@@ -3,11 +3,12 @@
 //! The columns of a solution line after the time, and the base station line: their
 //! names, widths and texts for each position form.
 
-use super::{PosAngleForm, PosForm, PosOptions};
+use super::{PosAngleForm, PosForm, PosHeight, PosOptions};
 use crate::angle::{self, SEXAGESIMAL_STEP};
 use rtklib2_core::coord::{
     EcefPosition, EcefVector, covariance_roots, covariance_to_enu, ecef_to_enu, ecef_to_geodetic,
 };
+use rtklib2_core::geoid::geoid_height;
 use rtklib2_core::spp::Solution;
 
 /// Width and decimals of latitude and longitude in degrees.
@@ -129,9 +130,12 @@ const VELOCITY_DECIMALS: usize = 5;
 
 /// The word of the legend line that names the position form.
 /// RTKLIB-EX value.
-pub(super) fn legend_word(form: PosForm) -> &'static str {
+pub(super) fn legend_word(form: PosForm, height: PosHeight) -> &'static str {
     match form {
-        PosForm::Geodetic => "lat/lon/height=WGS84/ellipsoidal",
+        PosForm::Geodetic => match height {
+            PosHeight::Ellipsoidal => "lat/lon/height=WGS84/ellipsoidal",
+            PosHeight::Geodetic => "lat/lon/height=WGS84/geodetic",
+        },
         PosForm::Ecef => "x/y/z-ecef=WGS84",
         PosForm::Baseline => "e/n/u-baseline=WGS84",
     }
@@ -202,6 +206,7 @@ fn dms_fields(angle_deg: f64, degrees_width: usize) -> [String; 3] {
 fn geodetic_fields(
     position: &EcefPosition,
     angle_form: PosAngleForm,
+    height: PosHeight,
     widths: [usize; 2],
 ) -> Vec<String> {
     let position = ecef_to_geodetic(position);
@@ -217,7 +222,11 @@ fn geodetic_fields(
             }
         }
     }
-    fields.push(number(position.height_m(), HEIGHT_WIDTH, LENGTH_DECIMALS));
+    let height_m = match height {
+        PosHeight::Ellipsoidal => position.height_m(),
+        PosHeight::Geodetic => position.height_m() - geoid_height(&position),
+    };
+    fields.push(number(height_m, HEIGHT_WIDTH, LENGTH_DECIMALS));
     fields
 }
 
@@ -254,6 +263,7 @@ fn position_and_deviations(solution: &Solution, options: &PosOptions) -> (Vec<St
             let fields = geodetic_fields(
                 &solution.position,
                 options.angle_form,
+                options.height,
                 match options.angle_form {
                     PosAngleForm::Degrees => [ANGLE_WIDTH; 2],
                     PosAngleForm::DegreesMinutesSeconds => [DMS_DEGREES_WIDTH; 2],
@@ -330,5 +340,5 @@ pub(super) fn base_fields(base: &EcefPosition, options: &PosOptions) -> Vec<Stri
         PosAngleForm::Degrees => BASE_ANGLE_WIDTHS,
         PosAngleForm::DegreesMinutesSeconds => [BASE_DMS_LATITUDE_WIDTH, DMS_DEGREES_WIDTH],
     };
-    geodetic_fields(base, options.angle_form, widths)
+    geodetic_fields(base, options.angle_form, PosHeight::Ellipsoidal, widths)
 }
