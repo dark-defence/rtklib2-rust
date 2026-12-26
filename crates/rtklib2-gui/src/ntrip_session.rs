@@ -13,7 +13,9 @@ use std::collections::{BTreeMap, VecDeque};
 use std::sync::mpsc::{Receiver, Sender, SyncSender, TryRecvError, TrySendError};
 use std::time::{Duration, Instant};
 
+use rtklib2_core::sat::Satellite;
 use rtklib2_core::spp::SolutionStatus;
+use rtklib2_core::time::Time;
 use rtklib2_formats::nmea::{GgaFix, gga, gga_quality};
 use rtklib2_formats::rtcm3::{
     ReaderStats, Rtcm3Decoder, Rtcm3Frame, Rtcm3Output, Rtcm3Reader, StationInfo,
@@ -80,8 +82,18 @@ pub(crate) struct Older {
     pub(crate) last: Instant,
 }
 
+/// The satellites that the base station observed in one epoch.
 #[allow(dead_code, reason = "read by the window of the caster")]
+#[derive(Clone)]
+pub(crate) struct BaseSatellites {
+    /// The satellites with at least one signal.
+    pub(crate) satellites: Vec<Satellite>,
+    /// When the last message of the epoch arrived.
+    pub(crate) at: Instant,
+}
+
 /// What came from the caster since the event before that the window has taken.
+#[allow(dead_code, reason = "read by the window of the caster")]
 #[derive(Default)]
 pub(crate) struct CasterData {
     /// Time and size of each read that gave bytes, oldest first.
@@ -96,6 +108,8 @@ pub(crate) struct CasterData {
     pub(crate) reader: ReaderStats,
     /// The base station as its newest message left it; `None` without a new message.
     pub(crate) station: Option<StationInfo>,
+    /// The newest epoch of observations; `None` without a new one.
+    pub(crate) satellites: Option<BaseSatellites>,
 }
 
 impl CasterData {
@@ -115,6 +129,7 @@ impl CasterData {
         self.bytes = newer.bytes;
         self.reader = newer.reader;
         self.station = newer.station.or(self.station.take());
+        self.satellites = newer.satellites.or(self.satellites.take());
         let Some(&(newest, _)) = self.reads.back() else {
             return;
         };
@@ -260,17 +275,27 @@ pub(crate) struct CasterSession<L: ByteLink> {
     /// Takes the messages of the station only: the observations of a station with
     /// another id would reset its station again and again.
     station: Restarting,
+    /// Takes all other messages, for the observations.
+    observations: Restarting,
 }
 
 impl<L: ByteLink> CasterSession<L> {
     #[allow(dead_code, reason = "called by the thread of the caster")]
     /// A session over `link`; `repaint` wakes the window after an event.
+    ///
+    /// `time` is the time now in GPST. An observation message holds only a part of its
+    /// time, which is completed from this one; without it there are no satellites.
     pub(crate) fn new(
         link: L,
         commands: Receiver<CasterCommand>,
         events: SyncSender<CasterEvent>,
         repaint: Box<dyn Fn() + Send>,
+        time: Option<Time>,
     ) -> CasterSession<L> {
+        let mut observations = Restarting::default();
+        if let Some(time) = time {
+            observations.decoder.set_time(time);
+        }
         CasterSession {
             link,
             commands,
@@ -285,6 +310,7 @@ impl<L: ByteLink> CasterSession<L> {
             reader: Rtcm3Reader::new(),
             bytes: 0,
             station: Restarting::default(),
+            observations,
         }
     }
 
@@ -390,10 +416,21 @@ impl<L: ByteLink> CasterSession<L> {
         data.messages
             .extend(frames.iter().map(|frame| (now, frame.number())));
         for frame in &frames {
-            if STATION_MESSAGES.contains(&frame.number())
-                && let Some(Rtcm3Output::Station(station)) = self.station.decode(frame)
-            {
-                data.station = Some(station);
+            if STATION_MESSAGES.contains(&frame.number()) {
+                if let Some(Rtcm3Output::Station(station)) = self.station.decode(frame) {
+                    data.station = Some(station);
+                }
+            } else if let Some(Rtcm3Output::Epoch(epoch)) = self.observations.decode(frame) {
+                let satellites = epoch
+                    .satellites
+                    .iter()
+                    .filter(|observed| !observed.signals.is_empty())
+                    .map(|observed| observed.satellite)
+                    .collect();
+                data.satellites = Some(BaseSatellites {
+                    satellites,
+                    at: now,
+                });
             }
         }
         // The port thread first: a slow window delays no corrections.

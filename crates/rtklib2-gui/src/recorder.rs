@@ -33,11 +33,23 @@ pub(crate) fn time_from_unix_seconds(unix_seconds: u64) -> Option<Time> {
 /// The default file name for the system clock now (UTC, second resolution). It is
 /// [`FALLBACK_FILE_NAME`] when the clock gives no usable time.
 pub(crate) fn default_file_name_now() -> String {
+    utc_now().map_or_else(|| FALLBACK_FILE_NAME.to_owned(), default_file_name)
+}
+
+/// The time of the system clock in UTC, to the second; `None` when the clock gives no
+/// usable time.
+fn utc_now() -> Option<Time> {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .ok()
         .and_then(|elapsed| time_from_unix_seconds(elapsed.as_secs()))
-        .map_or_else(|| FALLBACK_FILE_NAME.to_owned(), default_file_name)
+}
+
+/// The time of the system clock in GPST, to the second; `None` when the clock gives no
+/// usable time.
+#[allow(dead_code, reason = "called when the window opens a caster connection")]
+pub(crate) fn gpst_now() -> Option<Time> {
+    utc_now().map(Time::utc_to_gps)
 }
 
 /// The default file name `ubx_YYYYMMDD_HHMMSS.ubx` for `time` (UTC).

@@ -176,7 +176,7 @@ struct Rig {
 fn rig_over(link: FakeCaster, slots: usize) -> Rig {
     let (commands, command_receiver) = mpsc::channel();
     let (event_sender, events) = mpsc::sync_channel(slots);
-    let session = CasterSession::new(link, command_receiver, event_sender, Box::new(|| {}));
+    let session = CasterSession::new(link, command_receiver, event_sender, Box::new(|| {}), None);
     Rig {
         session,
         commands,
