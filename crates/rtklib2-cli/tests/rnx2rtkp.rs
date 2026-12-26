@@ -1311,17 +1311,19 @@ fn a_status_file_that_names_an_input_is_refused() {
     let data = format!("{single}file-satantfile=data.pos.stat\n");
     std::fs::write(folder.file("data.conf"), data).unwrap();
     std::fs::write(folder.file("data.pos.stat"), "data").unwrap();
-    let mut cases = vec![
+    let cases = [
         ("o.conf", "navigation.pos", "navigation.pos.stat"),
         ("o.conf", "./navigation.pos", "navigation.pos.stat"),
         ("options.pos.stat", "options.pos", "nav.nav"),
         ("data.conf", "data.pos", "nav.nav"),
     ];
     #[cfg(unix)]
-    {
+    let cases = {
         std::os::unix::fs::symlink("rover.obs", folder.file("linked.pos.stat")).unwrap();
-        cases.push(("o.conf", "linked.pos", "nav.nav"));
-    }
+        cases
+            .into_iter()
+            .chain([("o.conf", "linked.pos", "nav.nav")])
+    };
     let before = contents(&folder.0);
     for (conf, output, navigation) in cases {
         let args = ["-k", conf, "-y", "1", "-o", output, "rover.obs", navigation];
