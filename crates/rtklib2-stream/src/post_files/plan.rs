@@ -518,7 +518,8 @@ fn skipped_marks(run: &PlannedRun) -> Result<Vec<MarkSolution>, PostError> {
 /// One run of a [`plan`] that writes the `.pos` text into `out`, as
 /// [`run_to_writer`](super::run_to_writer). No file is made or changed. A file of a span
 /// that is not there is left out and named in [`PostReport::missing_files`] when its
-/// argument has another one, as in [`run_all`]. [`PlannedRun::output`] is not used.
+/// argument has another one, as in [`run_all`]. [`PlannedRun::output`] is not used. Each
+/// run writes its own header; sessions are not joined.
 ///
 /// # Errors
 ///
@@ -622,8 +623,8 @@ fn by_output(runs: &[PlannedRun], status: bool) -> Result<Vec<Vec<&PlannedRun>>,
     Ok(groups)
 }
 
-/// Does the runs of a [`plan`] and gives one result for each `.pos` file, in order. `runs` are the
-/// runs of one plan, in its order; runs of another plan need another call.
+/// Does the runs of a [`plan`] and gives one result for each `.pos` file, in order. `runs`
+/// are the runs of one plan, in its order; runs of another plan need another call.
 ///
 /// Each run is as [`run_to_files`](super::run_to_files): `prepare` is called for each, with
 /// a new copy of the form of [`PostOutput::pos`], and each starts a new filter. The header
@@ -635,14 +636,16 @@ fn by_output(runs: &[PlannedRun], status: bool) -> Result<Vec<Vec<&PlannedRun>>,
 /// file. A mark that two sessions of one events file share has one line there, with a
 /// position when one of them has it. The marks of a session with no data have lines without
 /// a position when its rover file can be read. Sessions with a file each are not compared.
+/// With a backward run the lines of a session fall in time, and those of a session with no
+/// data rise.
 ///
 /// Before any output is made, the inputs of all runs that can be listed are listed, also
 /// those of runs that will fail, so no output can be one of them, and the output names of
-/// different stations are compared. Two names that are one
-/// file under two texts (`out` and `./out`, or another letter case where the system
-/// ignores it) are refused only at the second run; the result of the first is written by
-/// then. After a run that the observer stopped no further run and no further file is
-/// started; the files after it have no result.
+/// different stations are compared. Two names that are one file under two texts (`out` and
+/// `./out`, or another letter case where the system ignores it) are refused only at the
+/// second run; the result of the first is written by then. After a run that the observer
+/// stopped no further run and no further file is started; the files after it have no
+/// result.
 ///
 /// An error ends the runs of its `.pos` file only: the next file is done. A file of several
 /// sessions leaves out a session with no data (no epoch, no navigation record or no file)

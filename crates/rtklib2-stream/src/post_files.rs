@@ -38,11 +38,11 @@
 //! gives over a span, one that is not there is left out and named in
 //! [`PostReport::missing_files`]; when none is there, the run gives an error.
 //!
-//! Two sessions share the time from 0.025 s before the start of the later one to the end of
-//! the earlier one. An epoch there is solved in both, so one file has two lines for it, as
-//! with RTKLIB-EX. With epochs on the full second this happens for example with sessions of
-//! 10 minutes or 24 hours, not with sessions of 1 hour. A time mark there has one line in
-//! the events file: a position when one of the two sessions has one.
+//! A session ends 0.025 s before the next one starts, and each takes epochs up to 0.025 s
+//! outside its span. An epoch less than 0.025 s before the start of a session is solved in
+//! both, and for some lengths (for example 10 minutes or 24 hours, not 1 hour) one exactly
+//! at the start too. One file then has two lines for it, as with RTKLIB-EX. A time mark
+//! there has one line in the events file: a position when one of the two sessions has one.
 //!
 //! # Events file
 //!
