@@ -1,6 +1,7 @@
 //! The second computation of a recording, without the weight by signal strength. It
-//! reads the file once more, as the first pass does, and keeps the positions of rtklib2
-//! alone. The file is only read, nothing goes to a receiver, and it has no drawing code.
+//! reads the file once more, as the first pass does, and keeps the positions of
+//! rtklib2 alone. The file is only read, nothing goes to a receiver, and it has no
+//! drawing code.
 
 use std::io::Read;
 use std::sync::Arc;
