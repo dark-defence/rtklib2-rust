@@ -1106,3 +1106,27 @@ fn a_writer_leaves_out_a_missing_hour_and_names_it() {
         text_of(&temp, "out.pos")
     );
 }
+
+/// `prepare` can end the whole call: no further station is run and no file is made.
+#[test]
+fn a_stop_of_prepare_starts_no_further_station() {
+    at_root();
+    let temp = Temp::new("plan-prepare-stops");
+    let key = two_rovers("3040", "testdata/rinex/%r%n0.%yo", &temp.name("%r.pos"));
+    let mut asked = 0;
+    let results = run_all(
+        &plan(&key).expect("plan"),
+        &BasePosition::Header,
+        &output(),
+        &mut |_, _| {
+            asked += 1;
+            Err(PostError::Stopped("by hand".to_owned()))
+        },
+        &mut |_| ControlFlow::Continue(()),
+    )
+    .expect("results");
+    assert_eq!((asked, results.len()), (1, 1));
+    let error = results[0].result.as_ref().expect_err("stopped");
+    assert_eq!(error.to_string(), "by hand");
+    assert!(folder(&temp).is_empty());
+}

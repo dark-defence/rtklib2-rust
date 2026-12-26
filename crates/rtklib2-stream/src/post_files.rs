@@ -373,6 +373,9 @@ pub enum PostError {
     },
     /// `prepare` does not want this run. The text is that of the caller.
     Refused(String),
+    /// `prepare` wants this run and all later ones of a call of [`run_all`] not to be
+    /// done. The text is that of the caller.
+    Stopped(String),
     /// The engine does not take the options.
     Engine(rtklib2_core::Error),
     /// An output cannot be made, or names an input or the other output.
@@ -456,7 +459,7 @@ impl fmt::Display for PostError {
                 "outputs {first} and {second} would both write {name}: put the keyword \
                  (for example %r) before the extension"
             ),
-            PostError::Refused(text) => f.write_str(text),
+            PostError::Refused(text) | PostError::Stopped(text) => f.write_str(text),
             PostError::Engine(error) => write!(f, "{error}"),
             PostError::Output { name, error } => {
                 if !matches!(error.failure, OutputFailure::InputAlias { .. }) {

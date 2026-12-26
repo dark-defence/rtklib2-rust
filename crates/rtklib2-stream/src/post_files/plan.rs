@@ -643,7 +643,8 @@ fn by_output(runs: &[PlannedRun], status: bool) -> Result<Vec<Vec<&PlannedRun>>,
 /// then. After a run that the observer stopped no further run and no further file is
 /// started; the files after it have no result.
 ///
-/// An error ends the runs of its `.pos` file only: the next file is done. A file of several
+/// An error ends the runs of its `.pos` file only: the next file is done, but not after
+/// [`PostError::Stopped`] of `prepare`. A file of several
 /// sessions leaves out a session with no data (no epoch, no navigation record or no file)
 /// and names it in [`PostReport::skipped`]; when no session of the file ran, its result is
 /// the error of the first and no file is made. Another error in a session is the result of
@@ -740,7 +741,10 @@ pub fn run_all(
                         first_skip.get_or_insert(error);
                         continue;
                     }
-                    Err(error) => return Err(error),
+                    Err(error) => {
+                        stopped = matches!(error, PostError::Stopped(_));
+                        return Err(error);
+                    }
                 };
                 stopped = sink.add(&prepared, output.status, &kept, observer)?;
                 ran = true;
