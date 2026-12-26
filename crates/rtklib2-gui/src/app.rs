@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use eframe::egui;
 use rtklib2_formats::ubx::cfg::{KeyId, Layer};
 
+use crate::against::{self, Against};
 use crate::compare::Reference;
 #[cfg(all(test, debug_assertions))]
 use crate::config_model::ConfigModel;
@@ -29,7 +30,7 @@ use crate::panels::config::{self, ConfigButton};
 use crate::panels::connection::{Action, ConnectionPanel, ConnectionView};
 use crate::panels::dashboard::{self, START_REFERENCE};
 use crate::panels::left::{self, Asked, LeftPanel};
-use crate::panels::map::{Compared, GroundMap, MapView, MarkClick, Tracks};
+use crate::panels::map::{Compared, GroundMap, MapView, MarkClick, Tracks, reference_of};
 use crate::panels::plots::{PlotFile, PlotsView};
 use crate::panels::receivers::{
     self, EntryAction, ReceiversPanel, copy_origin, go_to_origin, is_listed,
@@ -320,6 +321,8 @@ pub(crate) struct App {
     map: MapView,
     /// The layer of the satellites of the view Map.
     satellites: SatelliteView,
+    /// The numbers of the comparison for the list of the layers.
+    against: Against,
     /// The pictures of the map service. Those used last are kept, in memory only.
     pictures: Pictures,
     /// Every receiver: its data, its connection and its calculation.
@@ -361,6 +364,7 @@ impl App {
             ground: Ground::default(),
             map: MapView::default(),
             satellites: SatelliteView::default(),
+            against: Against::default(),
             pictures,
             receivers: Receivers::new(),
             rinex: RinexWindow::default(),
@@ -599,6 +603,8 @@ impl App {
             busy: self.rinex.busy(),
         };
         let (view_before, selected_before) = (self.view, self.receivers.selected().id());
+        // Before the left panel, which shows them.
+        self.list_numbers(ui.ctx(), now);
         let barred = self.time_bar(ui, now);
         // After the bar, which moves the cursor, and before the views are drawn.
         self.follow_moment(ui.ctx());
@@ -809,6 +815,37 @@ impl App {
         }
     }
 
+    /// Gives the rows of the left panel the numbers of the comparison: how far each
+    /// shown track is from the reference of the card, while the comparison is on.
+    fn list_numbers(&mut self, ctx: &egui::Context, now: Instant) {
+        if !self.map.compare.on {
+            self.against.clear();
+            self.layers.note_numbers(None);
+            return;
+        }
+        let (sources, _) = self.receivers.for_map();
+        let shown = self.layers.shown_all(&sources, &self.files, false);
+        let reference = reference_of(&shown, self.map.compare.reference);
+        let tracks: Vec<against::Of<'_>> = shown
+            .iter()
+            .filter_map(|one| {
+                let origin = one.track.origin();
+                Some(against::Of {
+                    origin,
+                    name: one.name,
+                    id: one.track.id(),
+                    revision: one.track.revision(),
+                    points: one.track.weak_points().upgrade()?,
+                    heights: heights_of(origin, &self.files),
+                })
+            })
+            .collect();
+        // A track that is left out would move the place of the reference.
+        debug_assert_eq!(tracks.len(), shown.len());
+        let listed = self.against.update(&tracks, reference, now, ctx);
+        self.layers.note_numbers(Some(listed));
+    }
+
     /// Whether the view is one that holds the time bar: Map and Plots, and while a
     /// recording is selected, every view but that of the start.
     fn holds_bar(&self) -> bool {
@@ -970,7 +1007,12 @@ impl App {
             receiver: receiver.and_then(|one| receiver_position(one.tracks, moment)),
             recording,
         };
+        let compared = (self.map.compare.on, self.map.compare.reference);
         let asked = self.map.show(ui, tracks, map, Some(sky));
+        // The left panel is drawn before this view.
+        if compared != (self.map.compare.on, self.map.compare.reference) {
+            ui.ctx().request_repaint();
+        }
         let changed = match self.map.click.take() {
             Some(MarkClick::One(mark)) => self.cursor.click(mark),
             Some(MarkClick::Double) => self.cursor.take_back(),

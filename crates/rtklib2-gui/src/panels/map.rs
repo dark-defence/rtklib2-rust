@@ -16,7 +16,7 @@ use rtklib2_core::time::Time;
 
 #[cfg(all(test, debug_assertions))]
 pub(crate) use self::compare::Distance;
-pub(crate) use self::compare::{Compare, Compared, reference_of};
+pub(crate) use self::compare::{Compare, Compared, number_text, reference_of};
 use self::compare::{card, draw};
 pub(crate) use self::legend::Colouring;
 

@@ -185,7 +185,7 @@ impl ReceiversPanel {
             }
         }
         if any_rows {
-            LayerList::notes(ui);
+            layers.notes(ui);
         }
         asked.sort_by_key(|action| !matches!(action, EntryAction::Rename(..)));
         asked
