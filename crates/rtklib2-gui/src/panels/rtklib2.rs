@@ -23,6 +23,7 @@ use super::fix::{PVT_DEGREE_DECIMALS, PVT_METRE_DECIMALS, fix_type_text};
 use super::{STALE_COLOR, none_text, place_text, system_name, yes_no};
 use crate::app::OUTPUTS_STAY_TEXT;
 use crate::compare::Difference;
+use crate::history::HISTORY_WINDOW;
 use crate::history::History;
 use crate::live_spp::{
     Newest, PAIR_GAP, SppModel, SppRun, SppState, SppSwitch, WEIGHT_SNR_ERROR, spp_options,
@@ -521,6 +522,8 @@ pub(crate) fn show(
                         empty_text: &no_pair,
                         marks: &plot.marks,
                         recorded: recording,
+                        window: HISTORY_WINDOW,
+                        axis_width: None,
                     },
                     &[
                         (HORIZONTAL_NAME, &plot.horizontal, HORIZONTAL_COLOR),

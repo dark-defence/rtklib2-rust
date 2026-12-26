@@ -1,7 +1,7 @@
 //! The dashboard: plots of the live data over the last minutes, and the scatter of the
 //! horizontal positions with their numbers.
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use eframe::egui;
 use egui_plot::{AxisHints, Legend, Line, LineStyle, PlotTransform, Points, VLine};
@@ -21,7 +21,7 @@ const PLOT_HEIGHT: f32 = 130.0;
 /// Height of the scatter in points (start value, `untested`).
 const SCATTER_HEIGHT: f32 = 300.0;
 /// The colour of the first line of a plot (start value, `untested`).
-const LINE_COLOR: egui::Color32 = egui::Color32::from_rgb(66, 133, 244);
+pub(crate) const LINE_COLOR: egui::Color32 = egui::Color32::from_rgb(66, 133, 244);
 /// The colour of the second accuracy line (start value, `untested`).
 const SECOND_LINE_COLOR: egui::Color32 = egui::Color32::from_rgb(244, 160, 0);
 /// The colour of the scatter points (start value, `untested`).
@@ -211,6 +211,10 @@ pub(crate) struct PlotSpec<'a> {
     pub(crate) marks: &'a [Mark],
     /// The data is that of a recording.
     pub(crate) recorded: bool,
+    /// The time that the plot shows before now.
+    pub(crate) window: Duration,
+    /// The least width of the value axis, for plots whose frames stand in line.
+    pub(crate) axis_width: Option<f32>,
 }
 
 /// The text of the newest value of one line: the value, with the name of the line before
@@ -328,6 +332,8 @@ pub(crate) fn time_plot(
         empty_text,
         marks,
         recorded,
+        window,
+        axis_width,
     } = *spec;
     let grey = lines_are_grey(lines.iter().map(|(_, data, _)| *data), now);
     let values: Vec<String> = lines
@@ -360,13 +366,17 @@ pub(crate) fn time_plot(
     let stroke = egui::Stroke::new(MARK_WIDTH, ui.visuals().text_color());
     let plot = fixed_plot(id.to_owned()).height(PLOT_HEIGHT);
     // A value with no decimals is a count.
-    let mut plot = value_axis(plot, AxisHints::new_y(), decimals == 0);
+    let mut axis = AxisHints::new_y();
+    if let Some(width) = axis_width {
+        axis = axis.min_thickness(width);
+    }
+    let mut plot = value_axis(plot, axis, decimals == 0);
     // A plot with several named lines needs a legend to tell them apart.
     if lines.len() > 1 {
         plot = plot.legend(Legend::default());
     }
     let response = plot
-        .include_x(-HISTORY_WINDOW.as_secs_f64())
+        .include_x(-window.as_secs_f64())
         .include_x(0.0)
         .include_y(0.0)
         .x_axis_label(if recorded {
@@ -506,6 +516,8 @@ pub(crate) fn show(
                         empty_text: &no_pvt,
                         marks: &[],
                         recorded: recording,
+                        window: HISTORY_WINDOW,
+                        axis_width: None,
                     },
                     &[("", &lines.satellites, LINE_COLOR)],
                     now,
@@ -520,6 +532,8 @@ pub(crate) fn show(
                         empty_text: &no_signal,
                         marks: &[],
                         recorded: recording,
+                        window: HISTORY_WINDOW,
+                        axis_width: None,
                     },
                     &[("", &lines.strength, LINE_COLOR)],
                     now,
@@ -534,6 +548,8 @@ pub(crate) fn show(
                         empty_text: &no_fix,
                         marks: &[],
                         recorded: recording,
+                        window: HISTORY_WINDOW,
+                        axis_width: None,
                     },
                     &[
                         ("horizontal", &lines.horizontal, LINE_COLOR),
@@ -551,6 +567,8 @@ pub(crate) fn show(
                         empty_text: &no_fix,
                         marks: &[],
                         recorded: recording,
+                        window: HISTORY_WINDOW,
+                        axis_width: None,
                     },
                     &[("", &lines.pdop, LINE_COLOR)],
                     now,
@@ -756,6 +774,8 @@ mod tests {
             empty_text: "none",
             marks: &[],
             recorded: false,
+            window: HISTORY_WINDOW,
+            axis_width: None,
         };
         let ctx = egui::Context::default();
         let mut found = Vec::new();

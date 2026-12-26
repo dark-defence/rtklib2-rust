@@ -246,6 +246,7 @@ mod draw {
         app.entry_mut().corrections.set_forward(true);
         let drawn = view(&mut app);
         assert!(drawn.has("Connected, waiting for data"), "{}", drawn.text);
+        assert!(drawn.has("Data rate (5 s): no data yet"));
         assert!(drawn.has("No position is sent: the receiver has no fix."));
         assert!(drawn.has("Nothing is sent: the receiver is not connected."));
 
@@ -253,6 +254,8 @@ mod draw {
         app.entry_mut().corrections.take(data_at(now));
         let drawn = view(&mut app);
         assert!(drawn.has("Connected") && drawn.has("Last data 0.0 s ago"));
+        assert!(drawn.has("Show the last") && drawn.has("10 min"));
+        assert!(drawn.has("Data rate (5 s): "), "{}", drawn.text);
         app.set_now = Some(now + Duration::from_secs(4));
         let drawn = view(&mut app);
         assert!(drawn.has("Connected, no new data"), "{}", drawn.text);

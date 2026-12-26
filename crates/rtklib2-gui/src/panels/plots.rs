@@ -80,7 +80,7 @@ const COLUMNS_PER_MARK: usize = 2;
 const MARK_RADIUS: f32 = 1.5;
 
 /// Width left of each plot for its axis, so that the three time axes are in line.
-const Y_AXIS_WIDTH: f32 = 84.0;
+pub(crate) const Y_AXIS_WIDTH: f32 = 84.0;
 
 /// Radius of a mark in the ground plot, in points.
 fn marker_radius() -> f32 {

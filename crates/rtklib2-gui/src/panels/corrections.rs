@@ -4,16 +4,19 @@
 //! Every text that comes from a caster or a station goes through
 //! [`shown_text`](super::shown_text).
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use eframe::egui;
 use rtklib2_core::coord::{EcefPosition, ecef_to_geodetic};
 use rtklib2_formats::ntrip::SourceTableEntry;
 
+use super::dashboard::{LINE_COLOR, LineData, PlotSpec, time_plot};
+use super::plots::Y_AXIS_WIDTH;
 use super::{
     STALE_COLOR, distance_text, kind_color, number_text, place_text, shown_text, value_label,
 };
 use crate::corrections::{Corrections, FileState, State, Table, distance_m, station_position};
+use crate::history::HISTORY_WINDOW;
 use crate::layers::{Mark, paint_mark};
 use crate::message::{LiveData, RATE_WINDOW, STALE_LIMIT, is_stale};
 use crate::ntrip_session::{GGA_PERIOD, gga_fix};
@@ -79,6 +82,9 @@ const HEIGHT_DECIMALS: usize = 3;
 /// Said of a value of the base station that no message gave.
 const NOT_SENT_YET: &str = "not sent yet";
 
+/// The shorter time of the plots; the longer one is [`HISTORY_WINDOW`].
+const SHORT_RANGE: Duration = Duration::from_secs(120);
+
 /// What the user asks for in the view.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Ask {
@@ -121,6 +127,9 @@ pub(crate) fn show(
             file_line(ui, &corrections.file);
             ui.separator();
             received(ui, corrections, seen.now);
+            ui.separator();
+            let range = range_choice(ui, corrections);
+            data_rate(ui, corrections, range, seen.now);
             ui.separator();
             messages(ui, corrections, seen.now);
             ui.separator();
@@ -551,4 +560,60 @@ fn base_station(
                 ui.end_row();
             }
         });
+}
+
+/// The choice of the time that the plots show, and that time.
+fn range_choice(ui: &mut egui::Ui, corrections: &mut Corrections) -> Duration {
+    ui.horizontal(|ui| {
+        ui.label("Show the last");
+        let long = &mut corrections.long_range;
+        ui.selectable_value(long, false, "2 min");
+        ui.selectable_value(long, true, "10 min");
+    });
+    if corrections.long_range {
+        HISTORY_WINDOW
+    } else {
+        SHORT_RANGE
+    }
+}
+
+/// What a screen reader calls a plot of `range` with the heading `heading`.
+fn plot_name(heading: &str, range: Duration) -> String {
+    format!("{heading}, the last {} minutes", range.as_secs() / 60)
+}
+
+/// The line of the data rate over `range`, seen at `now`; without data it is empty.
+fn rate_line(corrections: &Corrections, range: Duration, now: Instant) -> LineData {
+    let received = &corrections.received;
+    let (Some(history), Some(at)) = (&received.history, received.last_data) else {
+        return LineData::default();
+    };
+    let points = history.rate(now, range);
+    let newest = points.last().map(|point| (at, point[1]));
+    LineData {
+        points,
+        newest,
+        last_at: Some(at),
+    }
+}
+
+/// The plot of the bytes that came each second.
+fn data_rate(ui: &mut egui::Ui, corrections: &Corrections, range: Duration, now: Instant) {
+    let line = rate_line(corrections, range, now);
+    let title = format!("Data rate ({} s)", RATE_WINDOW.as_secs());
+    let spec = PlotSpec {
+        id: "corrections_rate",
+        title: &title,
+        decimals: 0,
+        unit: "bytes/s",
+        empty_text: "no data yet",
+        marks: &[],
+        recorded: false,
+        window: range,
+        axis_width: Some(Y_AXIS_WIDTH),
+    };
+    let plot = ui.scope(|ui| time_plot(ui, &spec, &[("", &line, LINE_COLOR)], now));
+    let name = plot_name(&title, range);
+    plot.response
+        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, name.as_str()));
 }

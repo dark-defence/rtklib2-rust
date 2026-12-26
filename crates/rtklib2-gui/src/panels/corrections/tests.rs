@@ -7,6 +7,7 @@ use crate::corrections::tests::fed;
 use crate::live_spp::tests::live;
 use crate::ntrip_session::CasterEvent;
 use crate::ntrip_session::tests::noon_pvt;
+use crate::panels::dashboard::lines_are_grey;
 use crate::session::{PortCorrections, PortCounts};
 
 fn connected() -> Corrections {
@@ -145,4 +146,44 @@ fn the_base_station_shows_what_came_and_names_what_did_not() {
     assert_eq!(value(5), "RECEIVER B");
     let rows = base_rows(&corrections, None).expect("a station");
     assert_eq!(rows[3].1, "no receiver position");
+}
+
+/// A connection that started at `start` and got 500 bytes 0.2 s after each of the
+/// first 30 whole seconds.
+fn thirty_seconds(start: Instant) -> Corrections {
+    let mut corrections = Corrections::default();
+    corrections.open(fed().0);
+    corrections.take(CasterEvent::Connected(start));
+    for second in 0..30u64 {
+        let mut data = crate::ntrip_session::CasterData::default();
+        let at = start + Duration::from_millis(second * 1000 + 200);
+        data.reads.push_back((at, 500));
+        corrections.take(CasterEvent::Data(Box::new(data)));
+    }
+    corrections
+}
+
+// 500 bytes each second are 500 bytes/s. The last data came at 29.2 s; 4 s later the
+// line is grey.
+#[test]
+fn the_rate_line_gives_its_newest_value_and_stands_after_the_end() {
+    let start = Instant::now();
+    let at = |ms: u64| start + Duration::from_millis(ms);
+    let mut corrections = thirty_seconds(start);
+    for range in [SHORT_RANGE, HISTORY_WINDOW] {
+        let line = rate_line(&corrections, range, at(30_000));
+        assert_eq!(line.newest, Some((at(29_200), 500.0)));
+        assert!(!lines_are_grey([&line], at(30_000)));
+        assert!(lines_are_grey([&line], at(33_201)));
+    }
+    corrections.take(CasterEvent::Ended {
+        reason: "made-up".to_owned(),
+        at: at(30_000),
+    });
+    let ended = rate_line(&corrections, SHORT_RANGE, at(30_000));
+    assert_eq!(rate_line(&corrections, SHORT_RANGE, at(90_000)), ended);
+    assert_eq!(
+        rate_line(&connected(), SHORT_RANGE, at(90_000)),
+        LineData::default()
+    );
 }
