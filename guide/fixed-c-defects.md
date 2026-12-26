@@ -599,12 +599,15 @@ Programs (8).
   `crates/rtklib2-stream/src/post_files.rs`).
 - C place: `src/postpos.c`: function `postpos`, lines 1415-1462; `src/rtkcmn.c`: function
   `screent`, lines 3145-3150.
-- C does: A session ends 0.025 s before the next one starts, and both take an epoch near
-  the border. With one output file it gets two lines of one time, the second from a filter
-  that has just started. Read from the C source; the program `rnx2rtkp` has no sessions of
-  a given length.
-- rtklib2 does: Writes one line, that of the session that ends; the line of the new session
-  stays when the one before has none for the epoch. A file for each session keeps its own.
+- C does: A session ends 0.025 s before the next one starts, and both take an epoch less
+  than 0.025 s before that start, for some session lengths also one exactly at it. When
+  both solve it, one output file gets two lines of one time. In a relative run in one
+  direction one of them is from a filter that has just started: the second one in a forward
+  run, the first one in a backward run. Read from the C source; the program `rnx2rtkp` has
+  no sessions of a given length.
+- rtklib2 does: Writes one line, that of the session that ends, also in a backward run. The
+  line of the new session stays when the one before has none for the epoch. The one line of
+  a static run stays for each session. A file for each session keeps its own line.
 - Effect: A file has one line for an epoch.
 
 ## Solution and text formats

@@ -281,7 +281,8 @@ pub struct PostReport {
     pub rover_epochs: usize,
     /// Solutions of the run. With several sessions in one file, the solution of an epoch
     /// that has its line from the session before (KD-PP20) is not counted;
-    /// [`PostReport::rover_epochs`] counts that epoch in both sessions.
+    /// [`PostReport::rover_epochs`] counts that epoch in both sessions. A solution above
+    /// [`PosOptions::max_deviation`] is counted and has no line.
     pub solutions: usize,
     /// Whether the observer stopped the run.
     pub stopped: bool,
