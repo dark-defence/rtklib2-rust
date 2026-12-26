@@ -36,8 +36,8 @@ pub(crate) fn default_file_name_now() -> String {
     utc_now().map_or_else(|| FALLBACK_FILE_NAME.to_owned(), default_file_name)
 }
 
-/// The time of the system clock in UTC, to the second; `None` when the clock gives no
-/// usable time.
+/// The time of the system clock in UTC, to the second; `None` when the clock
+/// gives no usable time.
 fn utc_now() -> Option<Time> {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -45,8 +45,8 @@ fn utc_now() -> Option<Time> {
         .and_then(|elapsed| time_from_unix_seconds(elapsed.as_secs()))
 }
 
-/// The time of the system clock in GPST, to the second; `None` when the clock gives no
-/// usable time.
+/// The time of the system clock in GPST, to the second; `None` when the clock
+/// gives no usable time.
 pub(crate) fn gpst_now() -> Option<Time> {
     utc_now().map(Time::utc_to_gps)
 }
@@ -92,8 +92,8 @@ const CORRECTIONS_NAME_PREFIX: &str = "rtcm_";
 const CORRECTIONS_EXTENSION: &str = ".rtcm3";
 
 /// The file of the corrections that belongs to the recording `path`, in the same
-/// folder: a leading `ubx_` of the name becomes `rtcm_` and the ending `.ubx` becomes
-/// `.rtcm3`; a name with another ending gets `.rtcm3` behind it.
+/// folder: a leading `ubx_` of the name becomes `rtcm_` and the ending `.ubx`
+/// becomes `.rtcm3`; a name with another ending gets `.rtcm3` behind it.
 pub(crate) fn corrections_name(path: &Path) -> PathBuf {
     let Some(name) = path.file_name() else {
         return path.to_path_buf();
@@ -234,8 +234,8 @@ mod tests {
         }
     }
 
-    // Names written by hand: with the name of a receiver, a name of the user, no ending,
-    // another ending.
+    // Names written by hand: with the name of a receiver, a name of the user, no
+    // ending, another ending.
     #[test]
     fn the_file_of_the_corrections_stands_beside_the_recording() {
         for (given, expected) in [
