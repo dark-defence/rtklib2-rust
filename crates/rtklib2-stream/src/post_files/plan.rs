@@ -687,11 +687,11 @@ fn by_output(runs: &[PlannedRun], status: bool) -> Result<Vec<Vec<&PlannedRun>>,
 ///
 /// All names of all runs are listed once, before any output is made; a file that appears
 /// later is not read. Also the inputs of runs that will fail are listed, so no output can
-/// be one of them, and the output names of different stations are compared. Two names that are one file under two texts (`out` and
-/// `./out`, or another letter case where the system ignores it) are refused only at the
-/// second run; the result of the first is written by then. After a run that the observer
-/// stopped no further run and no further file is started; the files after it have no
-/// result.
+/// be one of them, and the output names of different stations are compared. Two names that
+/// are one file under two texts (`out` and `./out`, or another letter case where the system
+/// ignores it) are refused only at the second run; the result of the first is written by
+/// then. After a run that the observer stopped no further run and no further file is
+/// started; the files after it have no result.
 ///
 /// An error ends the runs of its `.pos` file only: the next file is done. A file of several
 /// sessions leaves out a session with no data and names it in [`PlannedResult::skipped`];

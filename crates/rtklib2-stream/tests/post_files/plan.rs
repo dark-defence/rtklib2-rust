@@ -1186,8 +1186,8 @@ fn marks_that_wait_for_a_session_with_data_are_written() {
     assert!(event_lines(&events)[0].contains("not valid"));
 }
 
-/// Only the last session has a mark, and it is left out: the events file is made at the end,
-/// and not over an input.
+/// Only the last session has a mark, and it is left out: the events file is made at the
+/// end, and not over an input.
 #[test]
 fn marks_of_a_last_session_without_data_make_the_events_file_at_the_end() {
     let temp = Temp::new("plan-last-skipped");
