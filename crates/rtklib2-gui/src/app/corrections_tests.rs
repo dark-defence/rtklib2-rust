@@ -178,19 +178,19 @@ fn a_port_that_is_attached_gets_the_corrections() {
 #[test]
 fn a_fix_of_the_receiver_goes_to_its_caster() {
     let mut app = App::offline();
+    // The thread of the caster takes the time of the clock, so the program does too.
+    app.set_now = None;
     let (handle, _feed, written) = fed();
     app.entry_mut().corrections.open(handle);
     app.entry_mut().corrections.set_gga(true);
-    let at = app.now();
-    app.entry_mut().model.live.pvt = Some(Latest {
-        value: noon_pvt(),
-        at,
-    });
     let start = Instant::now();
     loop {
         assert!(start.elapsed() < WAIT, "no position");
+        app.entry_mut().model.live.pvt = Some(Latest {
+            value: noon_pvt(),
+            at: app.now(),
+        });
         poll(&mut app);
-        app.entry_mut().model.live.pvt.as_mut().expect("a fix").at = app.now();
         if let Ok(sentence) = written.recv_timeout(RETRY) {
             assert!(sentence.starts_with(b"$GPGGA,115959.75,"));
             break;
