@@ -163,9 +163,8 @@ With two receivers or more, the views **Fix and sky**, **Signals**, **Dashboard*
 **Device**, **Corrections**, **Configuration**, **Messages** and **rtklib2** start with
 the line **Receiver** that names the one shown and lets you choose another. The status
 bar and the dialogs of **Configuration** name the receiver too. The view **Map** shows all
-receivers;
-the view **Plots** shows solution files and [recordings](#recordings), not a connected
-receiver. The map shows each receiver with its own name and at most two tracks: **Raw**,
+receivers; the view **Plots** shows solution files and [recordings](#recordings), not a
+connected receiver. The map shows each receiver with its own name and at most two tracks: **Raw**,
 the position that the receiver reports, and **Processed**, the position that rtklib2
 computes from its measurements. A [recording](#recordings) can have a third one, **No
 weight**. **Go to receiver** and **Follow** take the selected receiver. The order of the
@@ -423,9 +422,9 @@ six rows grey.
 ## Views
 
 The views are **Map**, **Plots**, **Fix and sky**, **Signals**, **Dashboard**, **Device**,
-**Corrections**, **Configuration**, **Messages** and **rtklib2**. After the cards of the start, **Connect**
-shows **Fix and sky**, and opening a solution file shows **Plots** unless **Map** is
-shown. Opening a file whose name ends in `.kml` or `.kmz` shows **Map**.
+**Corrections**, **Configuration**, **Messages** and **rtklib2**. After the cards of the
+start, **Connect** shows **Fix and sky**, and opening a solution file shows **Plots**
+unless **Map** is shown. Opening a file whose name ends in `.kml` or `.kmz` shows **Map**.
 
 - **Fix and sky**, **Signals**, **Dashboard**, **Device** and **Messages** show what the
   receiver sends.
@@ -499,8 +498,9 @@ correct.
 Fill **Caster** (the name or address of the server), **Port** (2101 at the start),
 **User** and **Password** (the password is shown masked). **Get the list** reads the
 mountpoints of the caster. The list shows the mountpoint, format, systems and country of
-each, its **Distance** from the receiver, and whether it **Wants position**. With a position of the receiver the nearest
-stand first and those without a place last; without one the order is that of the caster.
+each, its **Distance** from the receiver, and whether it **Wants position**. With a
+position of the receiver the nearest stand first and those without a place last; without
+one the order is that of the caster.
 Point at a row for its further texts. A click on a row takes its **Mountpoint** and sets
 the box for the position as the row says; you can change both. You can also type the
 mountpoint. **Connect** asks for it, **Disconnect** ends the connection or the reading of
@@ -532,9 +532,10 @@ and the pictures and tables:
 
 - **Data rate (5 s)**: bytes per second over the last 5 seconds. A break of less than
   5 seconds is only a dip here.
-- **Messages over time**: one row for each message number and one tick for each message,
-  so a single lost message shows as a hole. Numbers beyond the rows of the picture are
-  counted in the table only.
+- **Messages over time**: one row for each message number and a tick where a message
+  came (messages less than 0.1 s apart can share one), so a single lost message shows as
+  a hole in the short range. Numbers beyond the rows of the picture are counted in the
+  table only.
 - A table of the message numbers with count, rate and time since the last one.
 - **Base station**: station id, place, height above the ellipsoid, distance to the
   receiver, antenna and receiver, as far as the station sends them.
