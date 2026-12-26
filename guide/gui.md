@@ -413,6 +413,60 @@ shown. Opening a file whose name ends in `.kml` or `.kmz` shows **Map**.
   messages, next to the NAV-PVT solution of the receiver. It compares the two. It does
   no RTK.
 
+Most live values and plots turn grey when their newest data is more than 3 seconds old. With a
+recording, the views show the moment of the time bar.
+
+### Fix and sky
+
+**Fix** is a table of the newest position of the receiver: fix type, carrier solution,
+satellites used, latitude and longitude in degrees, the heights above the ellipsoid and
+above mean sea level and the accuracy estimates **hAcc** and **vAcc** in metres, the DOP
+values, UTC time, ground speed in m/s and km/h, and heading in degrees. **Sky view** shows
+the satellites with north up: the centre is straight overhead, the outer ring is the
+horizon and the inner rings are 30 and 60 degrees of elevation. A filled dot is a
+satellite that the receiver uses, an open ring one that it does not use; the colour is the
+system. Point at a dot for elevation, azimuth, C/N0 in dB-Hz and quality. A click chooses
+the satellite, also in **Signals** and on the map; a second click ends that.
+
+### Signals
+
+The chart has one bar for each signal: C/N0 in dB-Hz in the colour of the system, pale
+when the pseudorange of the signal is not used. A click on a bar or a table row chooses
+the satellite. Table columns:
+
+| Column | Meaning |
+| --- | --- |
+| Sat, Signal, freqId | Satellite, observation code, frequency channel field of the receiver (used by GLONASS) |
+| C/N0 (dB-Hz), Quality | Signal strength and tracking state |
+| Health, prRes (m) | Health of the signal, pseudorange residual in metres |
+| Used (pr/cr/do) | Pseudorange, carrier phase and Doppler used in the solution |
+| Corrections | Corrections used for pseudorange, carrier phase and Doppler |
+| Corr. source, Iono model, Smoothed | Where corrections come from, ionosphere model, pseudorange smoothed |
+
+### Dashboard
+
+Four plots over the last 10 minutes: satellites used, mean C/N0 of the used signals
+(dB-Hz), horizontal and vertical accuracy (m) and PDOP. **Horizontal position** draws each
+position as a point, east and north in metres from a reference: **first fix** is the first
+position of the connection or recording, **window mean** is the mean of the points shown.
+Below it are the number of points **n** and, for east, north and up, the mean and the
+standard deviation in metres.
+
+### Device
+
+**Version** lists the software, hardware and extension texts of the receiver. **RF** has a
+column for each RF block, with band, jamming state, antenna status and power, noise per
+ms, AGC count (0 to 8191), CW suppression (0 none, 255 strong), the offsets and magnitudes
+of I and Q, and the POST status word in hex. The receiver gives the jamming state only
+when its interference monitor is on.
+
+### Messages
+
+The first line counts bytes, frames, skipped bytes, bad checksums, frames that claim to be
+too long, and events that the program dropped because it could not keep up. The table has
+one row for each message type: class and id in hex, name, count, rate per second over the
+last 5 seconds and the time since the last one in seconds.
+
 ## Map
 
 The view **Map** shows the Earth as a globe. Drag to turn it. North is always up, so a drag
@@ -928,6 +982,10 @@ connection and the recording go on.
 To start a new calculation run, turn the switch **rtklib2 SPP** off and then on. Turning
 it on requests the raw USB outputs in RAM again. An ordinary positioning error is not a
 stop.
+
+The plot **rtklib2 minus receiver** shows the last 10 minutes of the difference between the
+two solutions of the same epoch, in metres: **H** is the horizontal distance, **U** is the
+height of rtklib2 minus the height of the receiver. The title gives the newest values.
 
 The box **Weight by signal strength** gives weak signals less weight. It adds a term to the
 part of the variance of a pseudorange that depends on the elevation, before the ratio of
