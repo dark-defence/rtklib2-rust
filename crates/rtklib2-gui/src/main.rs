@@ -8,6 +8,7 @@ mod compare;
 mod config_base;
 mod config_model;
 mod config_text;
+mod corrections;
 mod cursor;
 mod estimate;
 mod history;
