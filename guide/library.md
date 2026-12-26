@@ -419,9 +419,9 @@ Solution files:
 
 `PosWriter::new` gives the default form of `rnx2rtkp`. `PosWriter::with_options` takes
 `PosOptions` for the others. `PosOptions::height` chooses heights above the ellipsoid or
-above the geoid, as `out-height` does. A baseline needs the base station; an error tells when it is
-missing. A separator that holds a digit, a sign, a point, `/`, `:`, a letter or a line
-end can give a file that no reader can read back.
+above the geoid, as `out-height` does. A baseline needs the base station; an error tells
+when it is missing. A separator that holds a digit, a sign, a point, `/`, `:`, a letter or
+a line end can give a file that no reader can read back.
 
 This program writes an XYZ file and a file of east, north and up from a base station.
 

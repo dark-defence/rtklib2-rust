@@ -46,7 +46,7 @@ changes do not prove that the current version agrees on those targets.
 - The single point solution uses the broadcast ionosphere model with the values of GPS
   or QZSS, the broadcast ephemeris and the Saastamoinen troposphere, with no other
   choice. It has no code bias files.
-- The position writer has no NMEA sentences and no heights above the geoid.
+- The position writer has no NMEA sentences.
 - The solution status file is written for RTK and single point runs: it has no lines of
   PPP, and there is no reader of it.
 - Positioning from files takes no packed input files (`.gz`, `.Z`, `.zip`, `.tar`,
@@ -99,9 +99,9 @@ changed branch has a stored comparison on real data.
 
 ## Differences in files and messages
 
-- **GGA input.** The caller supplies the UTC calendar fields and the geoid separation.
-  Without a separation, the GGA altitude is the ellipsoidal height and the separation is
-  zero. GGA keeps its own rules for second rounding and the final digit.
+- **GGA input.** The caller supplies the UTC calendar fields. Without an own geoid
+  separation, the built-in geoid model gives it, as in RTKLIB-EX. GGA keeps its own rules
+  for second rounding and the final digit.
 - **GLONASS channels.** Without an ephemeris, the channel of an observation header
   cannot supply the G1 and G2 frequency here. With an elevation mask at or below zero, C
   can still create a phase-bias state with that channel. Without the ionosphere-free
@@ -775,19 +775,6 @@ Each row below is complete on its own, with the C place at the reference commit.
   no valid keyword in the path, -1 no valid time.
 - rtklib2 does: Returns the text, and the error `Error::PathKeyword` for the case -1.
 - Effect: The post-processing runs compare the output names instead.
-
-### KD-R37-1
-
-- Kind: design choice.
-- Defined in: `rtklib2_formats::nmea` (file `crates/rtklib2-formats/src/nmea.rs`).
-- C place: `src/geoid.c`: function `geoidh`, line 240.
-- C place: `src/solution.c`: function `outnmea_gga`, lines 1368 and 1375.
-- C does: C takes the geoid separation of the GGA sentence from its geoid model.
-- rtklib2 does: Has no geoid model: the caller gives the separation in
-  `GgaFix::geoid_separation`, and `None` means 0. The altitude is `height - separation`,
-  as in C.
-- Effect: With `None` the altitude is the ellipsoidal height and the separation field is
-  0.000.
 
 ### KD-R37-2
 
