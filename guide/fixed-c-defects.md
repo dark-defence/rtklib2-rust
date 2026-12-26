@@ -605,10 +605,12 @@ Programs (8).
   direction one of them is from a filter that has just started: the second one in a forward
   run, the first one in a backward run. Read from the C source; the program `rnx2rtkp` has
   no sessions of a given length.
-- rtklib2 does: Writes one line, that of the session that ends, also in a backward run. The
-  line of the new session stays when the one before has none for the epoch. The one line of
-  a static run stays for each session. A file for each session keeps its own line.
-- Effect: A file has one line for an epoch.
+- rtklib2 does: Writes one line, from the filter that has run longer: that of the session
+  that ends, and in a backward run that of the new session. When the preferred session has
+  no line for the epoch, the line of the other one stays. The one line of a static run stays
+  for each session. A file for each session keeps its own line.
+- Effect: A file has one line for an epoch. In a test with two borders the line left out of a
+  backward run was a float solution 0.27 m and 0.47 m off; the one that stays is fixed, 2 mm.
 
 ## Solution and text formats
 

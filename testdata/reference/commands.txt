@@ -12195,3 +12195,33 @@ file of section 44. SHA-256, bytes and name of the files of these runs:
   9a8239cec12c19a75e20458ab7fe4ee3f74951860bb49f85942e57f09e9241d6   1655 long_sep.pos
 
 Tests: crates/rtklib2-cli/tests/rnx2rtkp_forms/mod.rs.
+
+
+65. Lines of rnx2rtkp at the borders of backward sessions
+
+Date of the runs: 2026-12-26. Platform: as section 3. Program: the changed program of
+section 45; the four lines that follow are of this program. The working folder is the
+repository root; <bin> is the folder of the program and <out> a new folder. Run the commands
+with sh, not zsh: the variables must be split into words.
+
+  r=testdata/rinex
+  STR="$r/STR100AUS_R_20263000000_01H_30S_MO.rnx $r/STR200AUS_R_20263000000_01H_30S_MO.rnx $r/STR100AUS_R_20263000000_01D_MN.rnx"
+  sed 's/^\(pos1-soltype *=\)forward/\1backward/' testdata/reference/rtk_multi_ar_kin.conf > <out>/back.conf
+  "<bin>/rnx2rtkp" -k <out>/back.conf -ts 2026/10/27 00:10:00 -te 2026/10/27 00:19:59.975 -o <out>/s1.pos $STR
+  "<bin>/rnx2rtkp" -k <out>/back.conf -ts 2026/10/27 00:20:00 -te 2026/10/27 00:29:59.975 -o <out>/s2.pos $STR
+  "<bin>/rnx2rtkp" -k <out>/back.conf -ts 2026/10/27 00:30:00 -te 2026/10/27 00:39:59 -o <out>/s3.pos $STR
+
+Each command ends with exit code 0. The epochs 174000 and 174600 are in two of the files.
+The line of the session that starts there is fixed (s2.pos, then s3.pos):
+
+  2442 174000.000  -35.315525860  149.010055463   799.8484   1  35   0.0028   0.0027   0.0069   0.0004  -0.0005   0.0010   0.00   11.7
+  2442 174600.000  -35.315525866  149.010055470   799.8489   1  36   0.0026   0.0026   0.0070  -0.0002  -0.0007  -0.0006   0.00   12.6
+
+The line of the session that ends there is a float solution (s1.pos, then s2.pos):
+
+  2442 174000.000  -35.315527987  149.010052082   799.5783   2  35   0.7538   0.7274   1.8441   0.0548  -0.1573   0.2765   0.00    0.0
+  2442 174600.000  -35.315528211  149.010055894   799.9099   2  36   0.7196   0.6980   1.8615  -0.0995  -0.1613   0.1280   0.00    0.0
+
+No file of these runs is stored.
+
+Tests: crates/rtklib2-stream/tests/post_files/plan.rs.
