@@ -180,6 +180,48 @@ pub(crate) fn distance_text(m: f64) -> String {
     format!("{m} m")
 }
 
+/// What follows a text that [`shown_text`] has cut.
+const CUT_MARK: &str = "...";
+
+/// True for a character that changes how the text around it looks and is not seen
+/// itself: a control character, a mark of the writing direction, a character of no
+/// width or a line or paragraph separator (Unicode, general category Cf and the
+/// separators U+2028 and U+2029).
+fn is_hidden(c: char) -> bool {
+    c.is_control()
+        || matches!(
+            c,
+            '\u{061c}'
+                | '\u{200b}'..='\u{200f}'
+                | '\u{2028}'..='\u{202e}'
+                | '\u{2066}'..='\u{2069}'
+                | '\u{feff}'
+        )
+}
+
+/// A text of a caster or a station as the program shows it: each hidden character is
+/// written as its escape, for example `\u{202e}`, and the text is cut after at most
+/// `most` characters, with `...` behind it. An escape is never cut.
+#[allow(dead_code, reason = "used by the view of the caster")]
+pub(crate) fn shown_text(text: &str, most: usize) -> String {
+    let mut shown = String::new();
+    let mut length = 0;
+    for c in text.chars() {
+        let part = if is_hidden(c) {
+            c.escape_unicode().to_string()
+        } else {
+            c.to_string()
+        };
+        length += part.chars().count();
+        if length > most {
+            shown.push_str(CUT_MARK);
+            break;
+        }
+        shown.push_str(&part);
+    }
+    shown
+}
+
 /// The label of a satellite: the id of the library (`G05`), or the raw `gnssId` and
 /// `svId` when the library has no satellite for them.
 pub(crate) fn satellite_label(satellite: Option<Satellite>, gnss_id: u8, sv_id: u8) -> String {
@@ -371,6 +413,37 @@ mod tests {
         ] {
             assert_eq!(distance_text(m), text, "{m}");
         }
+    }
+
+    // Both ends of each range of hidden characters, and the neighbours of the ends.
+    // The ranges are written here by hand from the Unicode code charts.
+    #[test]
+    fn hidden_characters_are_shown_as_escapes() {
+        for c in [
+            '\u{0}', '\t', '\n', '\u{1f}', '\u{7f}', '\u{9f}', '\u{061c}', '\u{200b}', '\u{200f}',
+            '\u{2028}', '\u{202e}', '\u{2066}', '\u{2069}', '\u{feff}',
+        ] {
+            let expected = format!("a\\u{{{:x}}}b", u32::from(c));
+            assert_eq!(shown_text(&format!("a{c}b"), 64), expected, "{c:?}");
+        }
+        for c in [
+            ' ', '~', '\u{a0}', '\u{061b}', '\u{061d}', '\u{200a}', '\u{2010}', '\u{2027}',
+            '\u{202f}', '\u{2065}', '\u{206a}', '\u{fefe}', '\u{ff00}', '\u{e9}',
+        ] {
+            assert_eq!(shown_text(&c.to_string(), 64), c.to_string(), "{c:?}");
+        }
+        assert_eq!(shown_text("\u{202e}", 64), r"\u{202e}");
+    }
+
+    // `\u{202e}` has 8 characters.
+    #[test]
+    fn a_long_text_is_cut_and_an_escape_stays_whole() {
+        assert_eq!(shown_text("abcd", 4), "abcd");
+        assert_eq!(shown_text("abcde", 4), "abcd...");
+        assert_eq!(shown_text("\u{e9}\u{e9}\u{e9}", 2), "\u{e9}\u{e9}...");
+        assert_eq!(shown_text("ab\u{202e}c", 10), r"ab\u{202e}...");
+        assert_eq!(shown_text("ab\u{202e}c", 9), "ab...");
+        assert_eq!(shown_text("", 0), "");
     }
 
     // A connection can still send it; a recording cannot.
