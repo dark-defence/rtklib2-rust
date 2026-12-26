@@ -1,7 +1,7 @@
 // Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu.
 // BSD 2-Clause license, see LICENSE.
 
-//! NMEA 0183 text: the sentences GGA, RMC and GST of a position fix, and GSA of the
+//! NMEA 0183 text: the sentences GGA, RMC and GST of a position fix, and GSA and GSV of the
 //! satellites of an epoch.
 //!
 //! Writes the sentences as RTKLIB-EX does, with the angles in degrees and arc minutes.
@@ -14,7 +14,7 @@
 //!
 //! A fix from a solution of an engine comes from [`GgaFix::from_solution`].
 //!
-//! GGA ([`gga`]) and GSA ([`gsa`]) use only `core` and `alloc` items; RMC
+//! GGA ([`gga`]), GSA ([`gsa`]) and GSV ([`gsv`]) use only `core` and `alloc` items; RMC
 //! ([`RmcWriter`]) and GST ([`gst`]) also need the float functions of `std`. The module
 //! reads no clock.
 //!
@@ -53,7 +53,7 @@ mod satellites;
 
 pub use gst::gst;
 pub use rmc::{RmcWriter, rmc_empty};
-pub use satellites::{NmeaSatellite, gsa};
+pub use satellites::{NmeaSatellite, gsa, gsv};
 
 use crate::angle::{self, Angle, SEXAGESIMAL_STEP as ARC_STEP};
 use alloc::format;

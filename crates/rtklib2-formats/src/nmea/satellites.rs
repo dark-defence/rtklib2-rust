@@ -1,4 +1,4 @@
-//! The GSA sentences: the satellites of one epoch.
+//! The GSA and GSV sentences: the satellites of one epoch.
 
 use alloc::{format, string::String, vec::Vec};
 
@@ -27,6 +27,12 @@ const MIXED_TALKER: &str = "GN";
 
 /// Satellite places of one GSA sentence, and the most used satellites of a group.
 const GSA_PLACES: usize = 12;
+
+/// Most satellites in view of a group in GSV. RTKLIB-EX value.
+const GSV_MOST: usize = 36;
+
+/// Satellite places of one GSV sentence.
+const GSV_PLACES: usize = 4;
 
 /// Subtracted from a SBAS PRN to get the satellite id of NMEA 0183 (33 to 64).
 const SBAS_OFFSET: i16 = 87;
@@ -177,6 +183,67 @@ pub fn gsa(fix: bool, satellites: &[NmeaSatellite]) -> String {
         }
         body.push_str(&format!(",{pdop:.1},{hdop:.1},{vdop:.1},{system_id}"));
         text.push_str(&finish(&body));
+    }
+    text
+}
+
+/// The text of one satellite of GSV: id, elevation, azimuth from 0 to 359 and signal
+/// strength.
+fn view(one: &NmeaSatellite) -> String {
+    let elevation = one.elevation.unwrap_or(0.0).to_degrees();
+    let mut azimuth = one.azimuth.unwrap_or(0.0).to_degrees();
+    if azimuth < 0.0 {
+        azimuth += 360.0;
+    }
+    let mut azimuth = format!("{azimuth:03.0}");
+    // Known difference KD-NM2.
+    if azimuth == "360" {
+        azimuth = String::from("000");
+    }
+    let snr = one.snr.unwrap_or(0.0);
+    format!(
+        ",{:02},{elevation:02.0},{azimuth},{snr:02.0}",
+        id(one.satellite)
+    )
+}
+
+/// The GSV sentences of the satellites above the horizon, used or not, with `\r\n` after
+/// each. A satellite without elevation is not in view. No satellite in view gives the empty
+/// text.
+///
+/// Each group of systems of [`gsa`] has its own sentences with its own talker, never `GN`,
+/// with up to 4 satellites for each sentence and the first 36 satellites of the group. The
+/// fields are: number of sentences of the group; number of this sentence; satellites in
+/// view; 4 places with id, elevation (deg), azimuth (deg) and signal strength (dB-Hz, `00`
+/// when unknown); signal id `0` (all signals).
+///
+/// ```
+/// use rtklib2_core::sat::{Satellite, System};
+/// use rtklib2_formats::nmea::{NmeaSatellite, gsv};
+///
+/// let gps = Satellite::new(System::Gps, 5).expect("a GPS satellite");
+/// let one = NmeaSatellite::new(gps, Some(1.0), Some(0.5), Some(44.0), false);
+/// assert_eq!(gsv(&[one]), "$GPGSV,1,1,01,05,29,057,44,,,,,,,,,,,,,0*58\r\n");
+/// ```
+pub fn gsv(satellites: &[NmeaSatellite]) -> String {
+    let visible = selected(satellites, |one| one.elevation.is_some_and(|el| el > 0.0));
+    let mut text = String::new();
+    for (group, talker, _) in GROUPS {
+        let members: Vec<String> = visible
+            .iter()
+            .filter(|one| group.contains(&one.satellite.system()))
+            .take(GSV_MOST)
+            .map(|one| view(one))
+            .collect();
+        let sentences = members.len().div_ceil(GSV_PLACES);
+        for (index, four) in members.chunks(GSV_PLACES).enumerate() {
+            let mut body = format!("{talker}GSV,{sentences},{},{:02}", index + 1, members.len());
+            for place in 0..GSV_PLACES {
+                body.push_str(four.get(place).map_or(",,,,", String::as_str));
+            }
+            body.push_str(",0");
+            text.push_str(&finish(&body));
+        }
     }
     text
 }
