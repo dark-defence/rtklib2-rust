@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, VecDeque};
-use std::io::ErrorKind;
+use std::io::{ErrorKind, Write};
+use std::net::TcpListener;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 
@@ -11,11 +12,18 @@ use rtklib2_formats::ubx::nav::{
 
 use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::time::{CalendarFields, Time};
+use rtklib2_stream::ntrip::NtripSettings;
 
 use super::*;
 use crate::common::{read_bytes, read_rtcm3_frames};
 use crate::live_spp::tests::{live, pvt};
 use crate::message::Latest;
+use loopback::{accept_before, read_request, read_until, repeat_connect};
+
+/// The bounded peers of the loopback tests of `rtklib2-stream`.
+#[allow(dead_code, reason = "this file uses only some of the helpers")]
+#[path = "../../../rtklib2-stream/tests/loopback/mod.rs"]
+mod loopback;
 
 /// A NAV-PVT of 2026-10-27, a Tuesday, with a position. The UTC time is 12:00:00 less a
 /// quarter of a second, so GPST is 18 s more: 12:00:17.75, which is 216,017.75 s of its
@@ -618,4 +626,180 @@ fn without_a_time_there_are_no_satellites_and_the_rest_works() {
     );
     let messages: usize = steps.iter().map(|data| data.messages.len()).sum();
     assert_eq!(messages, 18);
+}
+
+/// Time limit of each wait of a thread test.
+const WAIT: Duration = Duration::from_secs(10);
+
+/// A fake caster that says when it is dropped, which is when its thread ends.
+struct Watched(FakeCaster, Sender<()>);
+
+impl ByteLink for Watched {
+    fn read(&mut self, buffer: &mut [u8]) -> Result<usize, Error> {
+        self.0.read(buffer)
+    }
+
+    fn write_all(&mut self, bytes: &[u8]) -> Result<(), Error> {
+        self.0.write_all(bytes)
+    }
+}
+
+impl Drop for Watched {
+    fn drop(&mut self) {
+        let _ = self.1.send(());
+    }
+}
+
+// The connect ends after the program has dropped the connection: nothing is read and
+// the port thread gets nothing. The events have no reader left.
+#[test]
+fn a_connection_that_is_made_late_sends_nothing() {
+    let caster = FakeCaster {
+        reads: VecDeque::from([Ok(vec![1])]),
+        ..FakeCaster::default()
+    };
+    let read_calls = Arc::clone(&caster.read_calls);
+    let written = Arc::clone(&caster.written);
+    let (release, wait) = mpsc::channel::<()>();
+    let (ended, end) = mpsc::channel();
+    let handle = CasterHandle::spawn_with(
+        move || {
+            let _ = wait.recv_timeout(WAIT);
+            Ok(Watched(caster, ended))
+        },
+        None,
+        Box::new(|| {}),
+    )
+    .expect("a thread");
+    let (port, port_receiver) = mpsc::channel();
+    assert!(handle.send(CasterCommand::Port(Some(port))));
+    assert!(handle.send(CasterCommand::Gga(true)));
+    drop(handle);
+    release.send(()).expect("the thread waits");
+    end.recv_timeout(WAIT).expect("the thread ends");
+    assert_eq!(*read_calls.lock().unwrap(), 0);
+    assert!(written.lock().unwrap().is_empty());
+    assert!(port_receiver.try_recv().is_err());
+}
+
+#[test]
+fn dropping_the_handle_ends_the_thread_of_a_quiet_caster() {
+    let (ended, end) = mpsc::channel();
+    let handle = CasterHandle::spawn_with(
+        move || Ok(Watched(FakeCaster::default(), ended)),
+        None,
+        Box::new(|| {}),
+    )
+    .expect("a thread");
+    assert!(matches!(
+        handle.recv_timeout(WAIT),
+        Ok(CasterEvent::Connected(_))
+    ));
+    drop(handle);
+    end.recv_timeout(WAIT).expect("the thread ends");
+}
+
+/// The settings of a caster on this computer with the made-up user `user`, password
+/// `pw`.
+fn local_caster(port: u16) -> NtripSettings {
+    let mut settings = NtripSettings::new("127.0.0.1", "MOUNT");
+    settings.port = port;
+    settings.user = "user".to_owned();
+    settings.password = "pw".to_owned();
+    settings
+}
+
+/// A handle that connects to the caster of `settings` over loopback.
+fn connect(settings: NtripSettings) -> CasterHandle {
+    CasterHandle::spawn_with(
+        move || repeat_connect(|| NtripClient::connect(&settings, CONNECT_TIMEOUT)),
+        None,
+        Box::new(|| {}),
+    )
+    .expect("a thread")
+}
+
+/// The events up to the last one.
+fn events_to_end(handle: &CasterHandle) -> Vec<CasterEvent> {
+    let mut events = Vec::new();
+    loop {
+        let event = handle.recv_timeout(WAIT).expect("an event before the end");
+        let last = matches!(event, CasterEvent::Ended { .. });
+        events.push(event);
+        if last {
+            return events;
+        }
+    }
+}
+
+// The request holds the mountpoint and `user:pw` in base64 (`dXNlcjpwdw==`, RFC 4648);
+// data and the GGA sentence arrive; the close of the caster ends with a reason.
+#[test]
+fn a_local_caster_gets_the_request_and_the_position_and_gives_data() {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("a listener");
+    let port = listener.local_addr().expect("address").port();
+    let message = messages_of("rtcm/station_handover.rtcm3").swap_remove(0);
+    let sent = message.clone();
+    let caster = std::thread::spawn(move || {
+        let mut stream = accept_before(&listener);
+        let request = read_request(&mut stream);
+        stream.write_all(b"ICY 200 OK\r\n").expect("answer");
+        stream.write_all(&sent).expect("data");
+        let line = read_until(&mut stream, b"\n", 256);
+        (request, line)
+    });
+    let handle = connect(local_caster(port));
+    let start = Instant::now();
+    let fix = gga_fix(&live(noon_pvt(), start), start).expect("a fix");
+    assert!(handle.send(CasterCommand::Gga(true)));
+    assert!(handle.send(CasterCommand::Fix(fix.clone(), start)));
+    let events = events_to_end(&handle);
+    let (request, line) = caster.join().expect("the caster");
+    let request = String::from_utf8(request).expect("text");
+    assert!(request.starts_with("GET /MOUNT HTTP/1.0\r\n"), "{request}");
+    assert!(request.contains("\r\nAuthorization: Basic dXNlcjpwdw==\r\n"));
+    assert_eq!(line, gga(&fix).into_bytes());
+
+    assert!(matches!(events[0], CasterEvent::Connected(_)));
+    let mut total = CasterData::default();
+    let mut positions = 0;
+    for event in events {
+        match event {
+            CasterEvent::Data(data) => total.join(*data),
+            CasterEvent::GgaSent(_) => positions += 1,
+            CasterEvent::Ended { reason, .. } => {
+                assert_eq!(reason, "input or output error: disconnected");
+            }
+            CasterEvent::Connected(_) => (),
+        }
+    }
+    assert_eq!(positions, 1);
+    assert_eq!(total.bytes, message.len() as u64);
+    assert_eq!(numbers(&total), BTreeMap::from([(1005, 1)]));
+}
+
+// The reason of a refusal holds neither the user nor the password.
+#[test]
+fn a_refusal_ends_with_a_reason_without_the_password() {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("a listener");
+    let port = listener.local_addr().expect("address").port();
+    let caster = std::thread::spawn(move || {
+        let mut stream = accept_before(&listener);
+        read_request(&mut stream);
+        stream
+            .write_all(b"HTTP/1.0 401 Unauthorized\r\n\r\n")
+            .expect("answer");
+        stream
+    });
+    let handle = connect(local_caster(port));
+    let events = events_to_end(&handle);
+    drop(caster.join().expect("the caster"));
+    let [CasterEvent::Ended { reason, .. }] = events.as_slice() else {
+        panic!("only the end");
+    };
+    assert!(reason.starts_with("NTRIP caster refused: "), "{reason}");
+    assert!(
+        !reason.contains("pw") && !reason.contains("dXNl"),
+        "{reason}"
+    );
 }

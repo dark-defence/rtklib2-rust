@@ -509,6 +509,15 @@ impl CasterHandle {
     pub(crate) fn try_recv(&self) -> Result<CasterEvent, TryRecvError> {
         self.events.try_recv()
     }
+
+    /// Takes the next event and waits at most `timeout` for it.
+    #[cfg(test)]
+    pub(crate) fn recv_timeout(
+        &self,
+        timeout: Duration,
+    ) -> Result<CasterEvent, mpsc::RecvTimeoutError> {
+        self.events.recv_timeout(timeout)
+    }
 }
 
 /// The values of the GGA sentence of the newest UBX-NAV-PVT, with the HDOP of
