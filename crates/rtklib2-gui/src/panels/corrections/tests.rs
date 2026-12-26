@@ -2,6 +2,7 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use super::*;
+use crate::common::{read_bytes, read_rtcm3_frames};
 use crate::corrections::tests::fed;
 use crate::live_spp::tests::live;
 use crate::ntrip_session::CasterEvent;
@@ -105,4 +106,43 @@ fn the_line_of_the_receiver_counts_or_says_that_there_is_none() {
         forward_text(&corrections),
         "Sent 4 messages, waiting 2, left out 1."
     );
+}
+
+/// A connection that got the frames of the stored stream `name`.
+fn with_station(name: &str) -> Corrections {
+    let mut corrections = connected();
+    let mut decoder = rtklib2_formats::rtcm3::Rtcm3Decoder::new();
+    let frames = read_rtcm3_frames(&read_bytes(name), 4096).0;
+    let mut data = crate::ntrip_session::CasterData::default();
+    for frame in &frames {
+        if let Ok(rtklib2_formats::rtcm3::Rtcm3Output::Station(station)) =
+            decoder.decode_frame(frame)
+        {
+            data.station = Some(station);
+        }
+    }
+    corrections.take(CasterEvent::Data(Box::new(data)));
+    corrections
+}
+
+// The values of `station_in_b.rtcm3` by the stored list of the C program: id 4095,
+// x 3404918.7259, y -4272660.6400, z 3277500.0000 m, receiver type `RECEIVER B`. The
+// latitude is checked by its sign and size only: the place is near 31 degrees north and
+// 51 degrees west.
+#[test]
+fn the_base_station_shows_what_came_and_names_what_did_not() {
+    let empty = Corrections::default();
+    assert_eq!(base_rows(&empty, None), None);
+    let base = [3_404_918.725_9, -4_272_660.64, 3_277_500.0];
+    let corrections = with_station("rtcm/station_in_b.rtcm3");
+    let receiver = Some([base[0] + 3.0, base[1] + 4.0, base[2]]);
+    let rows = base_rows(&corrections, receiver).expect("a station");
+    let value = |i: usize| rows[i].1.as_str();
+    assert_eq!(value(0), "4095");
+    assert!(value(1).starts_with("lat 31."), "{}", value(1));
+    assert!(value(1).contains("lon -51."), "{}", value(1));
+    assert_eq!(value(3), "5.00 m");
+    assert_eq!(value(5), "RECEIVER B");
+    let rows = base_rows(&corrections, None).expect("a station");
+    assert_eq!(rows[3].1, "no receiver position");
 }

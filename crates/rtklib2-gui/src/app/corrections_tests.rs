@@ -159,6 +159,7 @@ fn the_end_of_the_program_waits_for_no_caster_thread() {
 mod draw {
     use eframe::egui;
     use rtklib2_formats::ntrip::{SourceTableEntry, parse_source_table};
+    use rtklib2_formats::rtcm3::StationInfo;
 
     use super::super::View;
     use super::super::draw_tests::{Drawn, SCREEN, click, frame_of, spoken};
@@ -364,6 +365,20 @@ mod draw {
         let drawn = view(&mut app);
         assert!(!drawn.text.contains('\u{202e}'), "{}", drawn.text);
         // The station texts and the end of a connection are escaped too.
+        let mut station = StationInfo::default();
+        station.antenna_descriptor = "ANT\u{200b}A".to_owned();
+        station.receiver_type = "REC\u{2066}B".to_owned();
+        let data = CasterData {
+            station: Some(station),
+            ..CasterData::default()
+        };
+        let event = CasterEvent::Data(Box::new(data));
+        app.entry_mut().corrections.take(event);
+        let drawn = view(&mut app);
+        assert!(drawn.has("Base station") && drawn.has("Received"));
+        assert!(drawn.has("not sent yet"), "{}", drawn.text);
+        assert!(drawn.has(r"ANT\u{200b}A") && drawn.has(r"REC\u{2066}B"));
+        assert!(!drawn.text.contains(['\u{200b}', '\u{2066}']));
         app.entry_mut().corrections.take(CasterEvent::Ended {
             reason: "no\u{2028}more".to_owned(),
             at: Instant::now(),

@@ -41,6 +41,13 @@ const LIST_THREAD_NAME: &str = "rtklib2-ntrip-list";
 /// Said when the thread of a connection ends with no reason.
 const THREAD_ENDED_TEXT: &str = "the connection thread ended";
 
+/// The position of a base station in ECEF (m); `None` while no message gave one.
+pub(crate) fn station_position(station: &StationInfo) -> Option<[f64; 3]> {
+    let position = station.position.into_array();
+    let given = position != [0.0; 3] && position.iter().all(|value| value.is_finite());
+    given.then_some(position)
+}
+
 /// The order of the list is made again when the receiver has moved this far (m).
 const ORDER_STEP_M: f64 = 100.0;
 

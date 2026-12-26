@@ -7,12 +7,15 @@
 use std::time::Instant;
 
 use eframe::egui;
+use rtklib2_core::coord::{EcefPosition, ecef_to_geodetic};
 use rtklib2_formats::ntrip::SourceTableEntry;
 
-use super::{STALE_COLOR, distance_text, kind_color, shown_text, value_label};
-use crate::corrections::{Corrections, FileState, State, Table};
+use super::{
+    STALE_COLOR, distance_text, kind_color, number_text, place_text, shown_text, value_label,
+};
+use crate::corrections::{Corrections, FileState, State, Table, distance_m, station_position};
 use crate::layers::{Mark, paint_mark};
-use crate::message::{LiveData, STALE_LIMIT, is_stale};
+use crate::message::{LiveData, RATE_WINDOW, STALE_LIMIT, is_stale};
 use crate::ntrip_session::{GGA_PERIOD, gga_fix};
 use crate::track::SolutionKind;
 
@@ -68,6 +71,14 @@ const COLUMN_GAP: f32 = 6.0;
 /// The height of the list, points; more rows scroll.
 const TABLE_HEIGHT: f32 = 200.0;
 
+/// The decimals of the place of a base station in degrees, under 2 cm on the ground,
+/// and of its height (m).
+const PLACE_DECIMALS: usize = 7;
+const HEIGHT_DECIMALS: usize = 3;
+
+/// Said of a value of the base station that no message gave.
+const NOT_SENT_YET: &str = "not sent yet";
+
 /// What the user asks for in the view.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Ask {
@@ -108,6 +119,12 @@ pub(crate) fn show(
             boxes(ui, corrections, seen);
             ui.separator();
             file_line(ui, &corrections.file);
+            ui.separator();
+            received(ui, corrections, seen.now);
+            ui.separator();
+            messages(ui, corrections, seen.now);
+            ui.separator();
+            base_station(ui, corrections, seen.receiver, seen.now);
         });
     asked
 }
@@ -412,4 +429,126 @@ fn file_line(ui: &mut egui::Ui, file: &FileState) {
         STALE_COLOR
     };
     ui.add(egui::Label::new(text.color(color)).wrap());
+}
+
+/// True when the values that came are grey: the newest data is old, or the connection
+/// has ended.
+fn grey(corrections: &Corrections, now: Instant) -> bool {
+    let received = &corrections.received;
+    received.ended_at.is_some()
+        || received
+            .last_data
+            .is_some_and(|at| is_stale(at, now, STALE_LIMIT))
+}
+
+/// What came in all.
+fn received(ui: &mut egui::Ui, corrections: &Corrections, now: Instant) {
+    ui.strong("Received");
+    let grey = grey(corrections, now);
+    let received = &corrections.received;
+    egui::Grid::new("corrections_received")
+        .num_columns(2)
+        .show(ui, |ui| {
+            for (name, value) in [
+                ("Bytes", received.bytes),
+                ("Bad checksums", received.reader.bad_crc),
+                ("Skipped bytes", received.reader.skipped_bytes),
+            ] {
+                ui.label(name);
+                value_label(ui, value.to_string(), grey);
+                ui.end_row();
+            }
+        });
+}
+
+/// The table of the messages by their number, seen at the end of the connection.
+fn messages(ui: &mut egui::Ui, corrections: &Corrections, now: Instant) {
+    let grey = grey(corrections, now);
+    let at = corrections.received.seen_at(now);
+    egui::Grid::new("corrections_messages")
+        .striped(true)
+        .num_columns(4)
+        .show(ui, |ui| {
+            ui.strong("Message");
+            ui.strong("Count");
+            ui.strong(format!("Rate /s ({} s)", RATE_WINDOW.as_secs()));
+            ui.strong("Since last");
+            ui.end_row();
+            for row in corrections.received.counts.rows(at) {
+                value_label(ui, row.key.to_string(), grey);
+                value_label(ui, row.count.to_string(), grey);
+                value_label(ui, format!("{:.1}", row.rate), grey);
+                value_label(ui, format!("{:.1} s", row.since_last.as_secs_f64()), grey);
+                ui.end_row();
+            }
+        });
+}
+
+/// The rows of the base station: a name and a value.
+fn base_rows(
+    corrections: &Corrections,
+    receiver: Option<[f64; 3]>,
+) -> Option<[(&'static str, String); 6]> {
+    let station = corrections.received.station.as_ref()?;
+    let missing = || NOT_SENT_YET.to_owned();
+    let text = |text: &str| {
+        if text.is_empty() {
+            NOT_SENT_YET.to_owned()
+        } else {
+            shown_text(text, CELL_CHARS)
+        }
+    };
+    let position = station_position(station);
+    let place = position.map(|at| ecef_to_geodetic(&EcefPosition::from_raw(at)));
+    let distance = match (position, receiver) {
+        (Some(base), Some(receiver)) => distance_text(distance_m(base, receiver)),
+        (Some(_), None) => "no receiver position".to_owned(),
+        (None, _) => missing(),
+    };
+    Some([
+        (
+            "Station id",
+            station.station_id.map_or_else(missing, |id| id.to_string()),
+        ),
+        (
+            "Latitude, longitude",
+            place.map_or_else(missing, |place| {
+                let lat = place.latitude_rad().to_degrees();
+                let lon = place.longitude_rad().to_degrees();
+                place_text(lat, lon, PLACE_DECIMALS)
+            }),
+        ),
+        (
+            "Height above ellipsoid (m)",
+            place.map_or_else(missing, |place| {
+                number_text(place.height_m(), HEIGHT_DECIMALS)
+            }),
+        ),
+        ("Distance to the receiver", distance),
+        ("Antenna", text(&station.antenna_descriptor)),
+        ("Receiver", text(&station.receiver_type)),
+    ])
+}
+
+fn base_station(
+    ui: &mut egui::Ui,
+    corrections: &Corrections,
+    receiver: Option<[f64; 3]>,
+    now: Instant,
+) {
+    ui.strong("Base station");
+    let Some(rows) = base_rows(corrections, receiver) else {
+        ui.label("No base station yet");
+        return;
+    };
+    let grey = grey(corrections, now);
+    egui::Grid::new("corrections_base")
+        .num_columns(2)
+        .show(ui, |ui| {
+            for (name, value) in rows {
+                ui.label(name);
+                value_label(ui, value, grey);
+                ui.end_row();
+            }
+        });
 }
