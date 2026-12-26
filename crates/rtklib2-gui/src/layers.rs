@@ -1681,8 +1681,11 @@ fn open_row(ui: &mut egui::Ui, open: &OpenFile, look: &RowLook) -> Option<RowCha
             distance_text(spread)
         )
     });
-    let told = look.told.as_ref().map_or("", |told| &told.hover);
-    let hover = hover_with(told, spread.as_deref().unwrap_or_default());
+    let mut hover = spread.unwrap_or_default();
+    if let Some(told) = &look.told {
+        // The number takes room of the types, which the row then cuts.
+        hover = hover_with(&told.hover, &hover_with(open.kinds(), &hover));
+    }
     if !hover.is_empty() {
         response.on_hover_text(hover);
     }
