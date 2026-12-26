@@ -2,13 +2,13 @@
 //!
 //! A run is one of the 20 names of `RTK_RUNS` (`testdata/reference/commands.txt`, section
 //! 14), of `RTK_OPTION_RUNS` (section 37) or of `RTK_FIX_RUNS` (section 38), or one of
-//! [`RTK_MODE_RUNS`]. [`read_rtk_run`]
-//! reads its option file, its three input files, the base position and the base epoch that C
-//! gives to its RTK step with each rover epoch ([`base_pairs`]). The tests that compare
-//! the RTK engine with the stored C output use this module. It also has `engine_base` and the
-//! helper `assert_baseline_residuals`, and the rules of the loss-of-lock and Doppler slips of
-//! the four multi-system runs in `assert_events`. A test file uses it as `mod common; mod
-//! rtk_harness;` and reaches the shared helpers as `crate::common`.
+//! [`RTK_MODE_RUNS`]. [`read_rtk_run`] reads its option file, its three input files, the base
+//! position and the base epoch that C gives to its RTK step with each rover epoch
+//! ([`base_pairs`]). The tests that compare the RTK engine with the stored C output use this
+//! module. It also has `engine_base` and the helper `assert_baseline_residuals`, and the
+//! rules of the loss-of-lock and Doppler slips of the four multi-system runs in
+//! `assert_events`. A test file uses it as `mod common; mod rtk_harness;` and reaches the
+//! shared helpers as `crate::common`.
 
 #![allow(dead_code, reason = "each test crate uses a part of this module")]
 
@@ -223,8 +223,8 @@ impl RtkRun {
 /// `RTK_DYNAMICS_RUN`, `RTK_DEFAULT_RUN` or `RTK_MOVE_RUN`: the option file, the files of
 /// [`rtk_run_inputs`], the base position, the systems and the pairs. It asserts
 /// `ant2-postype=xyz`. The pairs use the time interpolation rule when `misc-timeinterp` is
-/// `on`. A run with a time step
-/// ([`run_time_step`]) keeps only the epochs of that step, of both receivers.
+/// `on`. A run with a time step ([`run_time_step`]) keeps only the epochs of that step, of
+/// both receivers.
 pub fn read_rtk_run(run: &str) -> RtkRun {
     let conf = conf_entries(&read_rtk_run_file(run, ".conf"));
     assert_eq!(

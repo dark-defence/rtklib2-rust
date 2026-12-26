@@ -534,13 +534,12 @@ impl Rtk {
     /// Returns `Ok` with [`SolutionStatus::Float`], with [`SolutionStatus::Fix`] when the
     /// integer search passes (see [`RtkOptions::ambiguity`]), or [`SolutionStatus::Dgps`]
     /// when fewer than 4 satellites have a valid phase and always in the mode
-    /// [`RtkMode::Dgps`]. The [always-on differences] can
-    /// change success or failure relative to RTKLIB-EX. With
-    /// [`RtkOptions::output_single`] it can also be [`SolutionStatus::Single`]: RTKLIB-EX
-    /// then keeps the status of the single point position when the relative step ends
-    /// early or its iteration fails; on these paths, when the single point position was
-    /// skipped, the status is the one that an earlier call left. The values of the
-    /// solution depend on how far the call came:
+    /// [`RtkMode::Dgps`]. The [always-on differences] can change success or failure relative
+    /// to RTKLIB-EX. With [`RtkOptions::output_single`] it can also be
+    /// [`SolutionStatus::Single`]: RTKLIB-EX then keeps the status of the single point
+    /// position when the relative step ends early or its iteration fails; on these paths,
+    /// when the single point position was skipped, the status is the one that an earlier
+    /// call left. The values of the solution depend on how far the call came:
     ///
     /// * The relative step reached the float solution (also after
     ///   a failed iteration): `position` and `covariance` are those of the states

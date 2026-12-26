@@ -170,10 +170,10 @@ fn static_mode_returns_after_the_first_set() {
     assert!(events.is_empty());
 }
 
-/// In the fixed mode each call sets the three position states to the given rover position
-/// with the variance (1e-4 m)^2, also when the single point position is far away, and no
-/// velocity or acceleration state, also with dynamics.
-/// Source: the RTKLIB-EX rule (source read).
+/// In the fixed mode each call sets the three position states to the given rover
+/// position with the variance (1e-4 m)^2, also when the single point position is far
+/// away, and no velocity or acceleration state, also with dynamics. Source: the
+/// RTKLIB-EX rule (source read).
 #[test]
 fn the_fixed_mode_sets_the_given_position_at_every_call() {
     let known = [4.0e6 + 5.0, 3.0e6 + 6.0, 2.0e6 + 7.0];
@@ -203,7 +203,8 @@ fn the_fixed_mode_sets_the_given_position_at_every_call() {
                 );
             }
             assert_eq!(states.covariance(pos(0), pos(1)), 0.0);
-            // the filter moves the position and its variance: the next call sets both again
+            // the filter moves the position and its variance: the next call sets both
+            // again
             states.init(pos(0), 1.0, 4.0);
             states.set_covariance(pos(0), pos(1), 3.0);
         }

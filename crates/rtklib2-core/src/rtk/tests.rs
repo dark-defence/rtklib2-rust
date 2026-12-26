@@ -852,9 +852,9 @@ fn one_frequency(mode: RtkMode, dynamics: bool) -> Rtk {
     Rtk::new(options).expect("options")
 }
 
-/// The `Dgps` mode, with the integer search on (the default): status `Dgps`, no ratio and no
-/// search, no phase row and no bias state, and no lock or outage count.
-/// Source: the RTKLIB-EX rule (source read).
+/// The `Dgps` mode, with the integer search on (the default): status `Dgps`, no ratio
+/// and no search, no phase row and no bias state, and no lock or outage count. Source:
+/// the RTKLIB-EX rule (source read).
 #[test]
 fn dgps_solves_with_codes_only() {
     let (rover, base, nav) = orbit_epochs(&[0, 1, 2, 3, 4, 5, 6, 7]);
@@ -904,8 +904,9 @@ fn dgps_needs_four_code_double_differences() {
     }
 }
 
-/// The fixed mode needs a rover position: `None` and three zeros are not known. A value that
-/// is not finite is not valid in any mode, as every other number of the options (K15).
+/// The fixed mode needs a rover position: `None` and three zeros are not known. A value
+/// that is not finite is not valid in any mode, as every other number of the options
+/// (known difference K15 of the module documentation of `rtklib2_core::rtk`).
 #[test]
 fn the_fixed_mode_needs_a_rover_position() {
     let new = |mode, position: Option<[f64; 3]>| {
