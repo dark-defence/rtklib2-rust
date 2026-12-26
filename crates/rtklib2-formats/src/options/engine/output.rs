@@ -3,7 +3,7 @@
 //! The values of an option set as options of the writer of solution files.
 
 use super::{OptionSet, State, UnsupportedOption};
-use crate::pos::{PosAngleForm, PosForm, PosOptions, PosTimeForm, PosTimeSystem};
+use crate::pos::{PosAngleForm, PosForm, PosHeight, PosOptions, PosTimeForm, PosTimeSystem};
 
 impl OptionSet {
     /// Options of [`PosWriter`](crate::pos::PosWriter) from the `out-` keys, and the
@@ -40,6 +40,10 @@ impl OptionSet {
         let options = PosOptions {
             form,
             velocity: self.on("out-outvel"),
+            height: match self.word("out-height") {
+                "geodetic" => PosHeight::Geodetic,
+                _ => PosHeight::Ellipsoidal,
+            },
             max_deviation: (limit > 0.0).then_some(limit),
             angle_form: match self.word("out-degform") {
                 "dms" => PosAngleForm::DegreesMinutesSeconds,

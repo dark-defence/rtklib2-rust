@@ -149,9 +149,14 @@ pub fn gga_fields(line: &[u8]) -> Vec<String> {
     );
     let fields: Vec<_> = body.split(',').map(str::to_owned).collect();
     assert_eq!(fields.len(), 15);
+    // The position of the test is on the ellipsoid: the altitude is the height minus
+    // the geoid height at latitude 0 and longitude 0, which the stored run of
+    // RTKLIB-EX gives as 17.162 (`testdata/reference/str2str_gga_points.txt`, line 5).
     assert_eq!(
         &fields[6..],
-        &["1", "10", "1.0", "0.000", "M", "0.000", "M", "0.0", "0000"]
+        &[
+            "1", "10", "1.0", "-17.162", "M", "17.162", "M", "0.0", "0000"
+        ]
     );
     assert_eq!(fields[1].len(), 9);
     let time = &fields[1];

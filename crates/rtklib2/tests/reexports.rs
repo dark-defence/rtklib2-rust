@@ -577,3 +577,10 @@ fn post_processing_over_files() -> std::io::Result<()> {
     assert_eq!(rtklib2::rinex::read_file_type(&b""[..])?, None);
     Ok(())
 }
+
+#[test]
+fn geoid_height_signature() {
+    use rtklib2::coord::Geodetic;
+
+    let _: fn(&Geodetic) -> f64 = rtklib2::geoid::geoid_height;
+}

@@ -37,7 +37,7 @@ use rtklib2_formats::options::{
     OptionNoteKind as Kind, OptionSet, UnsupportedOption, read_options, read_options_file,
 };
 use rtklib2_formats::pos::{
-    PosAngleForm, PosForm, PosOptions, PosTimeForm, PosTimeSystem, PosWriter,
+    PosAngleForm, PosForm, PosHeight, PosOptions, PosTimeForm, PosTimeSystem, PosWriter,
 };
 use rtklib2_formats::rinex::{read_nav_file, read_obs_file};
 use std::collections::BTreeSet;
@@ -421,7 +421,7 @@ fn velocity(options: &mut PosOptions) {
 
 #[rustfmt::skip]
 const WRITER_CASES: [WriterCase; 26] = [
-    ("pos_form_geoid", unchanged, "out-height"),
+    ("pos_form_geoid", |o| o.height = PosHeight::Geodetic, ""),
     ("pos_form_jst", |o| o.time_system = PosTimeSystem::Jst, ""),
     ("pos_write_dms_south", |o| { dms(o); velocity(o); o.separator = ";".into(); }, ""),
     ("pos_write_enu_dms", |o| {

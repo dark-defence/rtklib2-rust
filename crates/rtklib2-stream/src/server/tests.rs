@@ -1428,9 +1428,16 @@ fn nmea_schedule_follows_c_ticks() {
 
 #[test]
 fn nmea_request_has_c_fields_through_start_streams() {
-    // Composition with the separately C-checked writer; no independent C vector.
-    let clock = nmea_clock(42);
-    let position = [-31.8f64.to_radians(), -130.4f64.to_radians(), 123.5];
+    // Line 4 of the stored run of `str2str -p -35.27 -70.37 100` of RTKLIB-EX
+    // (`testdata/reference/commands.txt`, section 66), sent at UTC 18:53:39.69.
+    const C_LINES: &str = include_str!("../../../../testdata/reference/str2str_gga_points.txt");
+    let expected = C_LINES.split_inclusive("\r\n").nth(3).expect("line 4");
+    let start = Time::from_calendar(CalendarFields::from_raw([
+        2026.0, 12.0, 26.0, 18.0, 53.0, 39.69,
+    ]))
+    .unwrap();
+    let clock = Clock::manual(start, 42);
+    let position = [-35.27f64.to_radians(), -70.37f64.to_radians(), 100.0];
     let ecef = rtklib2_core::coord::geodetic_to_ecef(&Geodetic::from_raw(position));
     let (input, probe) = test_stream();
     let (output, out_probe) = test_stream();
@@ -1443,23 +1450,14 @@ fn nmea_request_has_c_fields_through_start_streams() {
     let server =
         StreamServer::start_streams(config, boxed(input), vec![boxed(output)], vec![None, None])
             .unwrap();
-    let derived = ecef_to_geodetic(&ecef).into_array();
-    let expected = gga(&GgaFix::new(
-        clock.now().to_calendar(),
-        derived[0].to_degrees(),
-        derived[1].to_degrees(),
-        derived[2],
-        1,
-        10,
-    ));
-    wait_until("first GGA", || probe.written_len() >= expected.len());
-    assert_eq!(probe.write_calls.load(Ordering::SeqCst), 1);
+    // No panic at the time limit: the comparison with the C line reports a lost
+    // sentence.
+    let waiting = Instant::now();
+    while probe.written_len() < expected.len() && waiting.elapsed() < TIMEOUT {
+        std::thread::sleep(Duration::from_millis(1));
+    }
     assert_eq!(probe.written(), expected.as_bytes());
-    assert!(expected.starts_with("$GPGGA,123456.00,"));
-    assert!(
-        expected.contains(",S,") && expected.contains(",W,1,10,1.0,123.500,M,0.000,M,0.0,0000*")
-    );
-    assert_eq!(expected.matches("\r\n").count(), 1);
+    assert_eq!(probe.write_calls.load(Ordering::SeqCst), 1);
     clock.advance(1000);
     wait_until("second GGA", || probe.written_len() > expected.len());
     let status = server.stop();
@@ -1468,7 +1466,7 @@ fn nmea_request_has_c_fields_through_start_streams() {
         probe
             .written()
             .windows(17)
-            .any(|s| s == b"$GPGGA,123457.00,")
+            .any(|s| s == b"$GPGGA,185340.69,")
     );
     assert_eq!(
         status.streams[0].command_bytes_written,

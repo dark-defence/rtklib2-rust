@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 /// tests compare the `pos_form_*` files with the same run in degrees and GPS time; the
 /// three `post_flags*` files, the `pos_write_*` files and `options_lists.pos` (separator
 /// `;`, UTC) have no such second file.
-const OTHER_FORMS: [&str; 20] = [
+const OTHER_FORMS: [&str; 21] = [
     "pos_form_hms.pos",
     "pos_form_utc.pos",
     "pos_form_utc_hms.pos",
@@ -33,6 +33,7 @@ const OTHER_FORMS: [&str; 20] = [
     "pos_form_comma.pos",
     "pos_form_tab.pos",
     "pos_form_geoid.pos",
+    "spp_geoid_dms.pos",
     "pos_form_enu_dms.pos",
     "pos_form_vel_dms.pos",
     "post_flags.pos",
