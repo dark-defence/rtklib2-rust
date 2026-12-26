@@ -22,6 +22,7 @@ pub(crate) use self::compare::{Chosen, Compare, Compared, Referred, metres_text,
 use self::compare::{card, draw};
 pub(crate) use self::legend::Colouring;
 
+use crate::corrections::distance_m;
 use crate::cursor::Held;
 use crate::known_point::{KnownPoint, Source as PointSource};
 use crate::layers::{AllBox, AllBoxes, KmlShown, Position, Shown, kind_name, paint_mark};
@@ -70,6 +71,12 @@ const KNOWN_ARM: f32 = 13.0;
 /// The width of the sides of the mark of a base station (points, start value,
 /// `untested`).
 const BASE_MARK_WIDTH: f32 = 2.0;
+
+/// The width of the line to a base station, its dashes and the gaps between them
+/// (points, start values, `untested`).
+const BASE_LINE_WIDTH: f32 = 1.5;
+const BASE_DASH: f32 = 6.0;
+const BASE_GAP: f32 = 4.0;
 
 /// What the top of the map says while a pick waits.
 const PICK_TEXT: &str = "Click the map to set the known point. Esc stops.";
@@ -442,22 +449,65 @@ pub(crate) struct Tracks<'a> {
 pub(crate) struct Base {
     /// The place of the station in ECEF (m).
     pub(crate) station: [f64; 3],
+    /// The position of the receiver in ECEF (m), when it has one.
+    pub(crate) receiver: Option<[f64; 3]>,
     /// The name of the receiver.
     pub(crate) name: String,
+}
+
+/// Longitude and latitude of the ECEF point `p` in degrees.
+fn lon_lat_deg(p: [f64; 3]) -> [f64; 2] {
+    let place = on_ground(p);
+    [place.longitude_rad(), place.latitude_rad()].map(f64::to_degrees)
 }
 
 impl Base {
     /// The point on the ellipsoid below the station.
     fn ground(&self) -> [f64; 3] {
-        let place = on_ground(self.station);
-        let lat_lon = [place.longitude_rad(), place.latitude_rad()];
-        path::on_ellipsoid(lat_lon.map(f64::to_degrees))
+        path::on_ellipsoid(lon_lat_deg(self.station))
     }
 
-    /// The name of the mark on the map.
+    /// The name of the mark on the map, with the straight distance to the receiver.
     fn label(&self) -> String {
-        format!("Base of {}", self.name)
+        let name = format!("Base of {}", self.name);
+        match self.receiver {
+            Some(receiver) => {
+                let away = distance_text(distance_m(self.station, receiver));
+                format!("{name}, {away}")
+            }
+            None => name,
+        }
     }
+}
+
+/// The dashed line on the ground from the receiver to its base station, with a rim: the
+/// parts of the great circle that the view shows, so a base behind the horizon or out
+/// of view has a line to the edge.
+pub(crate) fn base_line(
+    projection: &Projection,
+    base: &Base,
+    color: egui::Color32,
+    rim: egui::Color32,
+) -> Vec<egui::Shape> {
+    let Some(receiver) = base.receiver else {
+        return Vec::new();
+    };
+    let ends = [lon_lat_deg(receiver), lon_lat_deg(base.station)];
+    let step = f64::from(LINE_STEP_POINTS);
+    let parts: Vec<Vec<egui::Pos2>> = path::line(&ends, path::PIECE_M)
+        .iter()
+        .flat_map(|part| path::visible(projection, part, false, step))
+        .map(|part| part.into_iter().map(|at| projection.screen(at)).collect())
+        .collect();
+    let strokes = [
+        egui::Stroke::new(BASE_LINE_WIDTH + 2.0 * TRACK_EDGE, rim),
+        egui::Stroke::new(BASE_LINE_WIDTH, color),
+    ];
+    let dashed = |stroke| {
+        let parts = parts.iter();
+        parts.flat_map(move |part| egui::Shape::dashed_line(part, stroke, BASE_DASH, BASE_GAP))
+    };
+    strokes.into_iter().flat_map(dashed).collect()
 }
 
 /// The point of `one` that gets the large mark: with a moment, that of `mark`, else the
@@ -1144,6 +1194,8 @@ impl MapView {
         }
         let mut bases = Vec::new();
         for base in tracks.bases.iter().filter(|_| marks) {
+            let rim = edge_colour(dark);
+            over_lines.extend(base_line(&projection, base, color, rim));
             if let Some(at) = seen_inside(&projection, base.ground()) {
                 over_lines.extend(base_mark(at, color, edge_colour(dark)));
                 bases.push((at, base.label()));

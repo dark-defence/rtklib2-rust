@@ -1013,6 +1013,7 @@ impl App {
             .filter_map(|one| {
                 Some(Base {
                     station: one.corrections.base()?,
+                    receiver: receiver_position(&one.model.tracks, self.cursor.at()),
                     name: one.name().to_owned(),
                 })
             })

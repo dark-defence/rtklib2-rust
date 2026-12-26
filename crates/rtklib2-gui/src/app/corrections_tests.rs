@@ -170,7 +170,8 @@ mod draw {
     use crate::corrections::Secret;
     use crate::job::Job;
     use crate::map::path::on_ellipsoid;
-    use crate::map::projection::Camera;
+    use crate::map::projection::{Camera, Projection};
+    use crate::panels::map::{Base, base_line};
 
     /// Draws the view Corrections for two frames in a window of `size` points.
     pub(super) fn view_of(app: &mut App, size: egui::Vec2) -> Drawn {
@@ -476,5 +477,50 @@ mod draw {
             "{}",
             drawn.text
         );
+    }
+
+    /// The line of a base 20 km east of the receiver, in a view of 800 x 600 points that
+    /// is `width_m` wide at the receiver.
+    fn line_of(width_m: f64, receiver: bool) -> (egui::Rect, Vec<egui::Shape>) {
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0));
+        let camera = Camera {
+            lat: 0.0,
+            lon: 0.0,
+            width_m,
+        };
+        let base = Base {
+            station: on_ellipsoid([0.179_663, 0.0]),
+            receiver: receiver.then(|| on_ellipsoid([0.0, 0.0])),
+            name: "Receiver 1".to_owned(),
+        };
+        let projection = Projection::new(camera, rect);
+        let (color, rim) = (egui::Color32::RED, egui::Color32::WHITE);
+        (rect, base_line(&projection, &base, color, rim))
+    }
+
+    // The base is 20 km away: in a view of 100 km the whole line shows, in one of
+    // 100 m the line runs from the middle to the edge. Each dash is 6 points long and
+    // lies in the view, so their number is bounded by the view.
+    #[test]
+    fn the_line_to_the_base_runs_to_the_edge_of_a_near_view() {
+        for (width_m, reach) in [(100_000.0, 160.0), (100.0, 400.0)] {
+            let (rect, shapes) = line_of(width_m, true);
+            assert!(!shapes.is_empty(), "{width_m}");
+            assert!(shapes.len() <= 2 * 400 / 10 + 4, "{}", shapes.len());
+            let right = shapes
+                .iter()
+                .map(|shape| shape.visual_bounding_rect().right())
+                .fold(0.0, f32::max);
+            let far = right - rect.center().x;
+            assert!((far - reach).abs() < 15.0, "{width_m}: {far}");
+        }
+        assert!(line_of(100_000.0, false).1.is_empty());
+    }
+
+    #[test]
+    fn the_mark_of_the_base_says_how_far_it_is() {
+        let mut app = map_with_base(60_000.0);
+        let drawn = map_drawn(&mut app);
+        assert!(drawn.has("Base of Receiver 1, 20.0 km"), "{}", drawn.text);
     }
 }
