@@ -13,7 +13,9 @@ use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::time::{Duration, Instant};
 
 use rtklib2_core::rtk::RtkOptions;
@@ -1136,6 +1138,60 @@ fn judge_base(data: &[u8], rover: &[Time]) -> (String, Vec<String>) {
 }
 
 // ---------------------------------------------------------------------------------
+// The rover and the base over the same span.
+// ---------------------------------------------------------------------------------
+
+/// Runs `base` on its own thread and, after its first observation, `rover` here. The
+/// base stops `tail` after a good rover step and at once after a failed one. An `Err`
+/// says that `rover` was not called. The thread is not scoped: a name lookup of the
+/// base has no time limit, and a scope would wait for it.
+fn run_pair<T>(
+    base: impl FnOnce(&Sender<()>, &Receiver<()>) -> BaseLog + Send + 'static,
+    rover: impl FnOnce() -> Result<T, String>,
+    start_limit: Duration,
+    tail: Duration,
+) -> Result<(Result<T, String>, BaseLog), String> {
+    let (live, live_receiver) = mpsc::channel();
+    let (stop, stop_receiver) = mpsc::channel();
+    let thread = std::thread::spawn(move || base(&live, &stop_receiver));
+    match live_receiver.recv_timeout(start_limit) {
+        Ok(()) => {}
+        Err(RecvTimeoutError::Timeout) => {
+            return Err(format!(
+                "no MSM4 to MSM7 observation of the base in {start_limit:?}; \
+                 the receiver was not touched"
+            ));
+        }
+        // The base is over, so the join does not wait.
+        Err(RecvTimeoutError::Disconnected) => {
+            let end = thread.join().ok().and_then(|log| log.end);
+            let end = end.unwrap_or_else(|| "the base ended with no observation".into());
+            return Err(format!("{end}; the receiver was not touched"));
+        }
+    }
+    let result = rover();
+    if result.is_ok() {
+        std::thread::sleep(tail);
+    }
+    // The base may have ended by itself.
+    let _ = stop.send(());
+    let log = thread.join().unwrap_or_else(|_| BaseLog {
+        data: Vec::new(),
+        end: Some("the base thread had a panic".into()),
+    });
+    Ok((result, log))
+}
+
+/// All problems of one recording. The problems of the rover come first: they may say
+/// that the outputs of the receiver are still on.
+fn all_problems(rover: Vec<String>, base_end: Option<&str>, base: Vec<String>) -> Vec<String> {
+    let mut problems = rover;
+    problems.extend(base_end.map(|end| format!("the base ended early: {end}")));
+    problems.extend(base);
+    problems
+}
+
+// ---------------------------------------------------------------------------------
 // Tests of the recorder with bytes in memory. They run in CI and touch no port.
 // ---------------------------------------------------------------------------------
 
@@ -2207,4 +2263,117 @@ fn base_judgement_uses_the_epochs_of_both_logs() {
         "{line}"
     );
     assert_eq!(problems, ["the rover log has no epoch"]);
+}
+
+/// A base that gives nothing but one observation at its read number `at`.
+fn quiet_base(at: usize) -> impl FnOnce(&Sender<()>, &Receiver<()>) -> BaseLog + Send {
+    move |live: &Sender<()>, stop: &Receiver<()>| {
+        let mut reads = 0;
+        let read = move |buffer: &mut [u8]| {
+            std::thread::sleep(Duration::from_millis(1));
+            reads += 1;
+            let piece = if reads == at { rtcm(1077) } else { Vec::new() };
+            buffer[..piece.len()].copy_from_slice(&piece);
+            Ok(piece.len())
+        };
+        read_base(read, live, stop)
+    }
+}
+
+/// A base whose connection ends after its first observation.
+fn closing_base(live: &Sender<()>, stop: &Receiver<()>) -> BaseLog {
+    let mut first = Some(rtcm(1077));
+    let read = move |buffer: &mut [u8]| {
+        let piece = first.take().ok_or("closed by the test")?;
+        buffer[..piece.len()].copy_from_slice(&piece);
+        Ok(piece.len())
+    };
+    read_base(read, live, stop)
+}
+
+#[test]
+fn pair_leaves_the_receiver_alone_without_a_base_observation() {
+    let rover = || -> Result<(), String> { panic!("the rover step was called") };
+    let limit = Duration::from_millis(30);
+    let error = run_pair(quiet_base(0), rover, limit, limit).err().unwrap();
+    assert!(error.contains("the receiver was not touched"), "{error}");
+    let refused = |live: &Sender<()>, stop: &Receiver<()>| {
+        let error = std::io::Error::other("refused by the test");
+        record_base(|| Err(error.into()), live, stop)
+    };
+    let error = run_pair(refused, rover, loopback::TIMEOUT, limit)
+        .err()
+        .unwrap();
+    assert!(error.contains("refused by the test"), "{error}");
+    assert!(error.contains("the receiver was not touched"), "{error}");
+}
+
+#[test]
+fn pair_restores_the_receiver_when_the_base_ends_early() {
+    let mut receiver = FakeReceiver::new([2, 5]);
+    let rover = || record(&mut receiver, &mut Vec::new(), &test_config());
+    let (result, log) = run_pair(closing_base, rover, loopback::TIMEOUT, Duration::ZERO).unwrap();
+    assert!(result.is_ok());
+    assert_eq!(log.end.as_deref(), Some("closed by the test"));
+    assert_eq!(log.data, rtcm(1077));
+    assert_eq!(
+        receiver.written,
+        [expected_poll(), expected_set(1, 1), expected_set(2, 5)]
+    );
+}
+
+#[test]
+fn pair_stops_the_base_when_the_rover_fails_and_names_the_rover_first() {
+    let mut receiver = FakeReceiver::new([2, 0]);
+    receiver.break_while_streaming = true;
+    let rover = || record(&mut receiver, &mut Vec::new(), &event_config());
+    // A tail after a failed rover step would hold this test.
+    let tail = Duration::from_secs(3600);
+    let (result, log) = run_pair(quiet_base(1), rover, loopback::TIMEOUT, tail).unwrap();
+    assert!(log.end.is_none());
+    assert_eq!(log.data, rtcm(1077));
+    let rover_problem = result.err().unwrap();
+    let problems = all_problems(vec![rover_problem], Some("closed"), vec!["bad".into()]);
+    assert!(problems[0].contains(RAM_NOTE), "{problems:?}");
+    assert_eq!(problems[1..], ["the base ended early: closed", "bad"]);
+}
+
+// The base starts before the rover and also keeps what it reads after the rover ended.
+#[test]
+fn pair_holds_the_base_over_the_whole_rover_span() {
+    let reads = Arc::new(AtomicUsize::new(0));
+    let rover_ended = Arc::new(AtomicBool::new(false));
+    let (base_reads, base_sees_end) = (reads.clone(), rover_ended.clone());
+    let base = move |live: &Sender<()>, stop: &Receiver<()>| {
+        let mut late = Some(rtcm(1230));
+        let read = move |buffer: &mut [u8]| {
+            std::thread::sleep(Duration::from_millis(1));
+            // The third read gives the first observation.
+            let piece = match base_reads.fetch_add(1, Ordering::SeqCst) {
+                2 => Some(rtcm(1077)),
+                _ if base_sees_end.load(Ordering::SeqCst) => late.take(),
+                _ => None,
+            };
+            let piece = piece.unwrap_or_default();
+            buffer[..piece.len()].copy_from_slice(&piece);
+            Ok(piece.len())
+        };
+        read_base(read, live, stop)
+    };
+    let rover = || {
+        let at_start = reads.load(Ordering::SeqCst);
+        assert!(at_start >= 3, "the rover started before the base");
+        let start = Instant::now();
+        while reads.load(Ordering::SeqCst) < at_start + 3 {
+            assert!(
+                start.elapsed() < loopback::TIMEOUT,
+                "the base does not read"
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        rover_ended.store(true, Ordering::SeqCst);
+        Ok(())
+    };
+    let (_, log) = run_pair(base, rover, loopback::TIMEOUT, Duration::ZERO).unwrap();
+    assert_eq!(log.data, [rtcm(1077), rtcm(1230)].concat());
 }
