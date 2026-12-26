@@ -204,6 +204,8 @@ impl DifferenceTab {
         if held || has(self.failed) {
             self.job = None;
         } else if !has(self.job.as_ref().map(|(of, _)| *of)) {
+            // The text of a run that failed is about other choices.
+            self.failed = None;
             let of = |number| files.iter().find(|f| f.file.number() == number);
             let ([first, second], about_mean) = key;
             let (Some(first), Some(second)) = (of(first), of(second)) else {
