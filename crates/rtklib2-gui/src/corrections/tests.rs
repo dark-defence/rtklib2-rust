@@ -9,7 +9,9 @@ use rtklib2_stream::Error;
 
 use super::*;
 use crate::live_spp::tests::live;
-use crate::ntrip_session::tests::loopback::{accept_before, repeat_connect};
+use crate::ntrip_session::tests::loopback::{
+    NO_BUFFER_SPACE, accept_before, read_request, repeat_connect, try_accept_before,
+};
 use crate::ntrip_session::tests::{messages_of, noon_pvt};
 use crate::session::{ByteLink, EventSink, Flow, Session};
 
@@ -183,6 +185,46 @@ fn a_local_caster_gives_its_list_or_a_reason() {
         assert!(text.starts_with("No list: "), "{text}");
         assert!(!text.contains("pw") && !text.contains("dXNlcjpwdw"));
     }
+}
+
+// `get_list` itself, with its own connect: it asks for the table of the caster, with no
+// mountpoint (NTRIP: `GET /`), and takes the rows.
+#[test]
+fn get_list_asks_a_local_caster_for_its_table() {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("a listener");
+    let port = listener.local_addr().expect("address").port();
+    let caster = std::thread::spawn(move || {
+        let mut stream = try_accept_before(&listener)?;
+        let request = read_request(&mut stream);
+        let answer = b"SOURCETABLE 200 OK\r\n\r\n\
+            STR;MOUNT;City;RTCM 3.2;1004;2;GPS;NET;XXX;10.00;20.00;1;0;gen;none;B;N;9600;\r\n\
+            ENDSOURCETABLE\r\n";
+        stream.write_all(answer).expect("answer");
+        Some(request)
+    });
+    let mut corrections = filled();
+    corrections.form.caster = "127.0.0.1".to_owned();
+    corrections.form.port = port.to_string();
+    // A system that has no room for the connect gives its number in the text.
+    let no_room = format!("os error {NO_BUFFER_SPACE}");
+    repeat_connect(|| {
+        corrections.get_list(|| {});
+        poll_until(&mut corrections, |c| !c.is_busy());
+        match &corrections.table {
+            Table::Failed(text) if text.contains(&no_room) => {
+                Err(std::io::Error::from_raw_os_error(NO_BUFFER_SPACE))
+            }
+            _ => Ok(()),
+        }
+    })
+    .expect("room for a connect");
+    let Table::Rows(rows) = &corrections.table else {
+        panic!("a list");
+    };
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].mountpoint, "MOUNT");
+    let request = caster.join().expect("the caster").expect("a connect");
+    assert!(request.starts_with(b"GET / HTTP/"), "{request:?}");
 }
 
 #[test]
