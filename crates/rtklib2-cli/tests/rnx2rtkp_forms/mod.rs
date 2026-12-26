@@ -204,8 +204,8 @@ const GUIDE_HEADING: &str = "### Option values that are not supported";
 /// The count of entries of that list.
 const GUIDE_ENTRIES: usize = 8;
 
-/// The names in the list that no case below holds: values that other tests refuse, and the
-/// keys, values and methods that the list names to say what is taken.
+/// The names in the list that no case below holds: values that other tests refuse, and
+/// the keys, values and methods that the list names to say what is taken.
 const GUIDE_OTHERS: &[&str] = &[
     // The modes, the solution types and antenna types, `rtcm` and `nmea`.
     "pos1-posmode",
