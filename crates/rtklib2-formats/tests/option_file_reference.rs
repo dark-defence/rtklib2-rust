@@ -28,8 +28,8 @@ use common::{
     read_bytes, read_reference_text, str1_epochs, str1_nav, testdata,
 };
 use rtk_harness::{
-    WHOLE_C_TEXT_RULE, pair_options, pos_solution_lines, pos_solution_text_lines, read_rtk_run,
-    rtk_run_inputs, take_time_step,
+    RTK_MODE_RUNS, WHOLE_C_TEXT_RULE, pair_options, pos_solution_lines, pos_solution_text_lines,
+    read_rtk_run, rtk_run_inputs, take_time_step,
 };
 use rtklib2_core::rtk::Rtk;
 use rtklib2_core::spp::{Solution, Spp, SppOptions};
@@ -309,7 +309,9 @@ fn rtk_options_and_base_of_each_stored_rtk_run_are_those_of_the_harness() {
         .iter()
         .filter(|name| name.starts_with("reference/rtk_"))
         .count();
-    assert_eq!(stored, runs.len(), "stored rtk_*.conf");
+    // the option files of the modes `dgps` and `fixed` are read by the harness only
+    let expected = runs.len() + RTK_MODE_RUNS.len();
+    assert_eq!(stored, expected, "stored rtk_*.conf");
 }
 
 /// The way back: the options of each stored RTK run that the library can do, set in

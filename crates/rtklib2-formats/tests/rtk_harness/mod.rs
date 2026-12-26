@@ -61,6 +61,19 @@ const NAVSYS_BITS: [(u32, System); 7] = [
     (0x40, System::Navic),
 ];
 
+/// The runs of the modes `dgps` and `fixed` with their time step (s), the option `-ti` of
+/// their commands. Their files are `rtk_<name>.conf`, `.pos` and `.pos.stat`, the output of
+/// the C program built from the reference commit for the option file and the input files
+/// that [`rtk_run_inputs`] gives.
+pub const RTK_MODE_RUNS: [(&str, Option<f64>); 6] = [
+    ("gps_dgps", None),
+    ("gps_dgps_reject", None),
+    ("multi_dgps_iono", Some(300.0)),
+    ("gps_fixed_iono", None),
+    ("gps_fixed_dyn", None),
+    ("multi_fixed_ar", Some(300.0)),
+];
+
 /// The three input files of a run, as paths below `testdata/` (the argument of
 /// `common::testdata`), in the order rover, base, navigation. Source: `commands.txt`,
 /// section 14.
