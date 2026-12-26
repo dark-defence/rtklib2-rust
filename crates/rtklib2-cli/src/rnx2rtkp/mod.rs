@@ -46,10 +46,12 @@
 //!   is named.
 //! - KD-RX8: a status level above 0, from `-y` or from `out-outstat`, with no `-o`
 //!   is an error. RTKLIB-EX writes a file `.stat` in the working folder.
-//! - KD-ST6: the status file has the name of the solution file plus `.stat`.
-//!   RTKLIB-EX replaces time key words of that name with the time of the computer
-//!   clock and starts a new file at midnight; when the new name is the same, the
-//!   earlier lines are lost. This command refuses time key words in `-o`.
+//! - KD-ST6: the status file has the name of the solution file plus `.stat`. This
+//!   command refuses time key words in `-o`. RTKLIB-EX replaces such words in the
+//!   name of the status file with the time of the computer clock and then starts
+//!   a new file at midnight; when the new name is the same, the earlier lines are
+//!   lost. A status file that cannot be opened is an error here, and no output is
+//!   made or changed. RTKLIB-EX goes on without it, with no message.
 //!
 //! An output that names an input, and the other inputs that the run refuses, have
 //! their labels in `rtklib2_stream::post_files`.

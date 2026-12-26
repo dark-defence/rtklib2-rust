@@ -613,7 +613,7 @@ below; the methods that give options list them.
 The list does not name `out-outstat`, and no method takes it into options. A program that
 wants a status file reads the key with `get` and writes the file with
 `rtklib2::status::StatusWriter` (see [solution status files](#solution-status-files)).
-The command `rtklib2 rnx2rtkp` reads the key for its option `-y`.
+The command `rtklib2 rnx2rtkp` reads the key; its option `-y` sets it.
 
 ## Choose weights and satellites
 

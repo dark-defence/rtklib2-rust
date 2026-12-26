@@ -150,15 +150,16 @@ type with no entry in the file is named on standard error, and the delta alone i
   example `/dev/null` or a named pipe. A run without time marks leaves an events file of an
   earlier run as it is and says so. After a stop the file has the marks whose next epoch
   the run took up; after a stop of a combined run it has the header only.
-- With `-y 1` or `out-outstat` `state` the program writes a third file, the solution status
-  file: the states of each epoch that has a solution. With `-y 2` or `residual` it also has
-  one line for each satellite and frequency. Its name is that of `-o` plus `.stat`: `-o
-  out.pos` gives `out.pos.stat`. It replaces an old one and follows the same rules for
+- With `-y 1` or `out-outstat` `state` the program also writes the solution status file:
+  the states of each epoch that has a solution. With `-y 2` or `residual` it also has one
+  line for each satellite and frequency. Its name is that of `-o` plus `.stat`:
+  `-o out.pos` gives `out.pos.stat`. It replaces an old one and follows the same rules for
   inputs. `-y` stands over `out-outstat`; 0 writes no status file and leaves an old one.
   Without `-o` a level above 0 is an error. The status file is made also when `-o` is no
-  regular file: beside a named pipe or a link to a device, and for `-o /dev/null` it is
-  `/dev/null.stat`, which the run cannot make without the right to write in `/dev`. A
-  combined run writes the lines of the forward pass and then those of the backward pass.
+  regular file, for example beside a named pipe or a link to a device. For `-o /dev/null`
+  its name is `/dev/null.stat`; without the right to write in `/dev` the run ends with an
+  error. A combined run writes the lines of the forward pass and then those of the
+  backward pass.
 
 ## Exit codes and stop
 
@@ -176,8 +177,8 @@ epochs before the stop are written, the last line is `stopped: <n> of <m> epochs
 exit code is 1. A combined run that is stopped has no solution line, only the header; it
 solves each epoch twice, so `<m>` is twice the count of rover epochs. The status file holds
 the epochs that were solved before the stop, also in a combined run, whose solution file
-has only the header then. Before the inputs are
-read, the signal ends the program and nothing is written.
+has only the header then. Before the inputs are read, the signal ends the program and
+nothing is written.
 
 ## Examples
 
