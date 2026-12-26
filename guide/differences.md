@@ -681,15 +681,17 @@ Each row below is complete on its own, with the C place at the reference commit.
   With names and station lists it does the following, with no message: a `%r` or `%b`
   keyword with an empty list gives no run; a list is not used when no input has its
   keyword, so the output name keeps the keyword; a time keyword with no start stays as
-  written; without sessions a station with no data is passed over; with no session length,
+  written; with no session length,
   or one above 100 days, the span is split at 100 days; names above 1,000 files are cut.
 - rtklib2 does: Ends the run with an error that names the file, before any output is made.
   The same holds for a file that is not a RINEX file of the kind of its list. A receiver
   with no epoch in the span is an error too. With names and station lists: an empty list
   for a keyword, several names that no input takes and a time keyword with no start are
   errors (one name of a list fills the output name also when no input takes it); without
-  sessions a station with no file ends the call; the span is not split at 100 days; more
-  than 100,000 names are an error.
+  sessions the span is not split at 100 days; more
+  than 100,000 names are an error. In a
+  call with several `.pos` files the error is the result of that file, and the others are
+  done, as with RTKLIB-EX.
 - Effect: A run over a wrong file name gives an error where C gives a solution from fewer
   files.
 

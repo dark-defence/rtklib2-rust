@@ -92,10 +92,10 @@
 //!   In a [`plan`], also unlike RTKLIB-EX: a keyword of an empty station list, a list of
 //!   several names that no input takes and a time keyword with no start are errors
 //!   (RTKLIB-EX does no run, keeps the keyword or takes the name as written, with no
-//!   message); without sessions a station with no file ends the call (RTKLIB-EX goes on
-//!   with the next one); with no session length, or one above 100 days, the span is not
+//!   message); with no session length, or one above 100 days, the span is not
 //!   split (RTKLIB-EX splits at 100 days); more than 100,000 names are an error
-//!   (RTKLIB-EX cuts at 1,000 files).
+//!   (RTKLIB-EX cuts at 1,000 files). In [`run_all`] the error of a station is that of its
+//!   `.pos` file, and the other files are done, as with RTKLIB-EX.
 //! - KD-PP9: an output that names an input is refused (on Windows not through a hard
 //!   link). RTKLIB-EX empties the input and writes the solution over it.
 //! - KD-PP14: RTKLIB-EX names the events file by cutting the output name at the last dot of
@@ -145,7 +145,9 @@ use crate::file::{OutputError, OutputFailure, create_distinct_outputs_together};
 
 mod plan;
 
-pub use plan::{PlanTemplate, PlannedRun, SkippedRun, plan, run_all};
+pub use plan::{
+    PlanTemplate, PlannedResult, PlannedRun, SkippedRun, plan, run_all, run_planned_to_writer,
+};
 
 /// What gives the options of a run: it gets the data that was read and may change the form
 /// of the `.pos` file.
@@ -270,7 +272,7 @@ pub struct PostReport {
     /// Names of input files that are not there and were left out, as another name of the
     /// same argument was there.
     pub missing_files: Vec<String>,
-    /// Sessions of a call of [`run_all`] that had no data.
+    /// Sessions of this file in a [`run_all`] that had no data.
     pub skipped: Vec<SkippedRun>,
 }
 
@@ -977,7 +979,7 @@ pub fn run_to_files(
     .collect();
     let mut sink = Sink::new(name);
     sink.add(&run, output.status, &inputs, observer)?;
-    Ok(sink.finish(&inputs)?.0)
+    sink.finish(&inputs)
 }
 
 /// The files of one `.pos` name while the runs that write it are done.
@@ -1215,8 +1217,8 @@ impl Sink {
             .map_err(|error| failed(error.into()))
     }
 
-    /// Ends the files: the report and the names of the files that were written.
-    fn finish(mut self, inputs: &[String]) -> Result<(PostReport, Vec<String>), PostError> {
+    /// Ends the files and gives the report.
+    fn finish(mut self, inputs: &[String]) -> Result<PostReport, PostError> {
         self.write_events(inputs)?;
         self.report.marks = self.marks.len();
         if self.pos.is_some() {
@@ -1234,8 +1236,7 @@ impl Sink {
                 self.report.earlier_events_file = Some(self.events_name);
             }
         }
-        let written = self.report.files.clone();
-        Ok((self.report, written))
+        Ok(self.report)
     }
 }
 

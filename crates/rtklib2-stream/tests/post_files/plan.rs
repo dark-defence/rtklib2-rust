@@ -4,7 +4,9 @@
 //! What C cannot give (sessions in one file, the refused calls) follows from the rules in
 //! the module documentation of `rtklib2_stream::post_files`; the marks are made up.
 
-use rtklib2_stream::post_files::{PlanTemplate, PlannedRun, plan, run_all};
+use rtklib2_stream::post_files::{
+    PlanTemplate, PlannedResult, PlannedRun, plan, run_all, run_planned_to_writer,
+};
 
 use super::*;
 use rtklib2_core::rtk::RtkOptions;
@@ -27,29 +29,34 @@ fn template(rover: &[&str], base: &[&str], nav: &[&str], output: &str) -> PlanTe
     template
 }
 
+/// The reports, or the first error of a file.
+fn reports(results: Vec<PlannedResult>) -> Result<Vec<PostReport>, PostError> {
+    results.into_iter().map(|one| one.result).collect()
+}
+
 /// Does a plan with the options of `conf`.
 fn call(template: &PlanTemplate, conf: &str) -> Result<Vec<PostReport>, PostError> {
     at_root();
     let (options, conf) = options(conf);
-    run_all(
+    reports(run_all(
         &plan(template)?,
         &source(&conf),
         &output(),
         &mut |_, _| Ok(options.clone()),
         &mut |_| ControlFlow::Continue(()),
-    )
+    )?)
 }
 
 /// The reports of a single point run of a plan.
 fn single(template: &PlanTemplate) -> Result<Vec<PostReport>, PostError> {
     at_root();
-    run_all(
+    reports(run_all(
         &plan(template)?,
         &BasePosition::Header,
         &output(),
         &mut |_, _| Ok(PostOptions::single(SppOptions::default())),
         &mut |_| ControlFlow::Continue(()),
-    )
+    )?)
 }
 
 fn text(name: &str) -> String {
@@ -166,12 +173,13 @@ fn an_output_with_a_time_key_word_gives_a_file_for_each_session() {
             &mut |_, _| Ok(options.clone()),
             &mut |_| ControlFlow::Continue(()),
         )
+        .and_then(reports)
         .expect("run")
     };
-    let reports = call("s_%h%M.pos");
+    let each = call("s_%h%M.pos");
     let names = ["s_0010.pos", "s_0020.pos"].map(|file| temp.name(file));
     let status = ["s_0010.pos.stat", "s_0020.pos.stat"].map(|file| temp.name(file));
-    let files: Vec<&String> = reports.iter().flat_map(|report| &report.files).collect();
+    let files: Vec<&String> = each.iter().flat_map(|report| &report.files).collect();
     assert_eq!(files, [&names[0], &status[0], &names[1], &status[1]]);
     assert_file(
         "second session",
@@ -214,6 +222,7 @@ fn a_stop_starts_no_further_session_and_each_run_asks_for_its_options() {
                 }
             },
         )
+        .and_then(reports)
         .expect("run");
         assert_eq!(prepared, asked);
         assert_eq!(reports[0].stopped, stop.is_some());
@@ -400,21 +409,6 @@ fn runs_of_two_plans_with_one_output_name_are_refused() {
     )
     .expect_err("one name");
     assert_eq!(error.to_string(), one_name(&name));
-    assert!(folder(&temp).is_empty());
-}
-
-#[test]
-fn a_file_missing_for_a_later_station_is_an_error_before_the_first_output() {
-    let temp = Temp::new("plan-later-missing");
-    let mut key = template(
-        &["testdata/rinex/%r0920.05o"],
-        &[],
-        &[NAV],
-        &temp.name("%r.pos"),
-    );
-    key.rovers = texts(&["0759", "9999"]);
-    let error = single(&key).expect_err("no file");
-    assert!(matches!(error, PostError::Open { .. }), "{error}");
     assert!(folder(&temp).is_empty());
 }
 
@@ -814,6 +808,7 @@ fn sessions_without_a_base_keep_a_line_for_each_mark() {
         &mut |_, _| Ok(PostOptions::relative(RtkOptions::default())),
         &mut |_| ControlFlow::Continue(()),
     )
+    .and_then(reports)
     .expect("run");
     assert_eq!(reports[0].skipped.len(), 2);
     assert_eq!(reports[0].marks, 3);
@@ -932,4 +927,182 @@ fn an_epoch_that_two_sessions_share_has_two_lines() {
     let expected = part(173_400.0, 174_000.0) + &part(174_000.0, 174_570.0);
     assert_eq!(expected.lines().count(), 41);
     assert_file("shared epoch", &body(&text(&name)), &expected);
+}
+
+/// The plan of the two rovers against the base station, with `first` as name of the first.
+fn two_rovers(first: &str, rover_files: &str, output: &str) -> PlanTemplate {
+    let mut key = template(
+        &[rover_files],
+        &["testdata/rinex/%b%n0.%yo"],
+        &[NAV],
+        output,
+    );
+    key.rovers = texts(&[first, "0759"]);
+    key.bases = texts(&["3040"]);
+    key.span = span(Some(time(0.0, 0.0, 0.0)), Some(time(1.0, 0.0, 0.0)), 900.0);
+    key
+}
+
+/// The results of a plan with the options of the C files of two rovers.
+fn results(template: &PlanTemplate) -> Vec<PlannedResult> {
+    at_root();
+    let (options, conf) = options("post_base_llh.conf");
+    run_all(
+        &plan(template).expect("plan"),
+        &source(&conf),
+        &output(),
+        &mut |_, _| Ok(options.clone()),
+        &mut |_| ControlFlow::Continue(()),
+    )
+    .expect("results")
+}
+
+/// The rover file of the first station: not there, with no epoch in the span, or no RINEX.
+#[test]
+fn a_station_that_fails_does_not_end_the_call() {
+    at_root();
+    let rover = std::fs::read_to_string(ROVER).expect("rover");
+    let header = &rover[..rover.find("END OF HEADER").expect("header")];
+    let header = format!("{header}END OF HEADER\n");
+    let cases = [
+        ("missing", None),
+        ("no epoch", Some(header.as_str())),
+        ("garbage", Some("x")),
+    ];
+    for (index, (case, text)) in cases.into_iter().enumerate() {
+        let temp = Temp::new(&format!("plan-fails-{index}"));
+        std::fs::copy(ROVER, temp.name("r_0759.obs")).expect("copy");
+        if let Some(text) = text {
+            std::fs::write(temp.name("r_9999.obs"), text).expect("made file");
+        }
+        let key = two_rovers("9999", &temp.name("r_%r.obs"), &temp.name("%r.pos"));
+        let results = results(&key);
+        let outputs: Vec<&str> = results.iter().map(|one| one.output.as_str()).collect();
+        assert_eq!(
+            outputs,
+            [temp.name("9999.pos"), temp.name("0759.pos")],
+            "{case}"
+        );
+        let error = results[0].result.as_ref().expect_err(case);
+        let expected = match case {
+            "missing" => matches!(error, PostError::Open { .. }),
+            "no epoch" => matches!(error, PostError::NoRoverData),
+            _ => matches!(error, PostError::Read { .. } | PostError::FileKind { .. }),
+        };
+        assert!(expected, "{case}: {error}");
+        assert!(
+            !std::path::Path::new(&temp.name("9999.pos")).exists(),
+            "{case}"
+        );
+        let report = results[1].result.as_ref().expect(case);
+        assert_eq!(report.files, [temp.name("0759.pos")], "{case}");
+        // The header names another rover file: the solution lines are those of C.
+        let c = read_stable_or_original_text("post_key_0759_3040_2005040200.pos");
+        assert_file(case, &body(&text_of(&temp, "0759.pos")), &body(&c));
+    }
+}
+
+fn text_of(temp: &Temp, file: &str) -> String {
+    text(&temp.name(file))
+}
+
+#[test]
+fn a_missing_rover_file_gives_the_whole_file_of_c_for_the_other_station() {
+    let temp = Temp::new("plan-first-missing");
+    let key = two_rovers(
+        "9999",
+        "testdata/rinex/%r%n0.%yo",
+        &temp.name("post_key_%r_%b_%Y%m%d%h.pos"),
+    );
+    let results = results(&key);
+    assert!(results[0].result.is_err());
+    let file = "post_key_0759_3040_2005040200.pos";
+    assert_file(
+        file,
+        &text_of(&temp, file),
+        &read_stable_or_original_text(file),
+    );
+}
+
+#[test]
+fn every_station_that_fails_has_its_error() {
+    let temp = Temp::new("plan-all-fail");
+    let mut key = two_rovers("9999", "testdata/rinex/%r%n0.%yo", &temp.name("%r.pos"));
+    key.rovers = texts(&["9999", "8888"]);
+    let results = results(&key);
+    assert_eq!(results.len(), 2);
+    assert!(results.iter().all(|one| one.result.is_err()));
+    assert!(folder(&temp).is_empty());
+}
+
+#[test]
+fn a_later_station_that_fails_has_its_error_after_the_report_of_the_first() {
+    let temp = Temp::new("plan-second-fails");
+    std::fs::write(temp.name("r_9999.obs"), "x").expect("made file");
+    at_root();
+    std::fs::copy(ROVER, temp.name("r_0759.obs")).expect("copy");
+    let mut key = two_rovers("9999", &temp.name("r_%r.obs"), &temp.name("%r.pos"));
+    key.rovers = texts(&["0759", "9999"]);
+    let results = results(&key);
+    assert!(results[0].result.is_ok());
+    assert!(results[1].result.is_err());
+}
+
+/// The first station has no navigation file, and its rover file has the name of the output
+/// of the second one.
+#[test]
+fn an_output_that_is_an_input_of_a_failed_station_is_refused() {
+    let temp = Temp::new("plan-failed-input");
+    at_root();
+    let [rover, output] = ["r.obs", "r.obs.out"].map(|file| temp.name(file));
+    std::fs::copy(ROVER, &rover).expect("copy");
+    std::fs::copy(ROVER, &output).expect("copy");
+    std::fs::copy(NAV, temp.name("r.obs.nav")).expect("copy");
+    let mut key = template(&["%r"], &[], &["%r.nav"], "%r.out");
+    key.rovers = vec![output.clone(), rover];
+    let before = std::fs::read(&output).expect("input");
+    let results = run_all(
+        &plan(&key).expect("plan"),
+        &BasePosition::Header,
+        &super::output(),
+        &mut |_, _| Ok(PostOptions::single(SppOptions::default())),
+        &mut |_| ControlFlow::Continue(()),
+    )
+    .expect("results");
+    assert!(matches!(results[0].result, Err(PostError::Open { .. })));
+    let error = results[1].result.as_ref().expect_err("input");
+    assert!(matches!(error, PostError::Output { .. }), "{error}");
+    assert_eq!(std::fs::read(&output).expect("input"), before);
+}
+
+#[test]
+fn a_writer_leaves_out_a_missing_hour_and_names_it() {
+    let temp = Temp::new("plan-writer-hours");
+    at_root();
+    for hour in ["a", "c"] {
+        std::fs::copy(ROVER, temp.name(&format!("r_{hour}.obs"))).expect("copy");
+    }
+    let mut hours = template(&[&temp.name("r_%H.obs")], &[], &[NAV], "");
+    hours.span = span(Some(time(0.0, 0.0, 0.0)), Some(time(2.0, 0.0, 0.0)), 900.0);
+    let runs = plan(&hours).expect("plan");
+    let mut out = Vec::new();
+    let report = run_planned_to_writer(
+        &runs[0],
+        &BasePosition::Header,
+        &output(),
+        &mut out,
+        &mut |_, _| Ok(PostOptions::single(SppOptions::default())),
+        &mut |_| ControlFlow::Continue(()),
+    )
+    .expect("run");
+    assert_eq!(report.missing_files, [temp.name("r_b.obs")]);
+    assert_eq!(report.rover_epochs, 4);
+    // The lines are those of the run of a `.pos` file over the same plan.
+    let mut file = hours.clone();
+    file.output = temp.name("out.pos");
+    single(&file).expect("run");
+    assert_eq!(
+        String::from_utf8(out).expect("text"),
+        text_of(&temp, "out.pos")
+    );
 }

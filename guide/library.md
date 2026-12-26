@@ -173,11 +173,12 @@ template.span.start = Some(start);
 template.span.end = Some(end);
 template.session = Some(3600.0);
 template.output = "%r_%Y%m%d%h.pos".to_owned();
-let reports = run_all(&plan(&template)?, &BasePosition::Header, &output, prepare, observer)?;
+let results = run_all(&plan(&template)?, &BasePosition::Header, &output, prepare, observer)?;
 ```
 
-`plan` gives the names of all runs before a file is read. `run_all` gives one report for
-each `.pos` file. An output name without time keywords gets all sessions in one file.
+`plan` gives the names of all runs before a file is read. `run_all` gives one result for
+each `.pos` file: the report, or the error of that file. An error of one file does not end
+the others. `run_planned_to_writer` does one run of the plan into a writer. An output name without time keywords gets all sessions in one file.
 `PostReport::missing_files` names the files of a span that are not there, and
 `PostReport::skipped` the sessions that had no data.
 

@@ -4,7 +4,7 @@
 //! Plan of a call with names that hold `*` and keywords, station lists and sessions.
 
 use std::collections::HashMap;
-use std::io;
+use std::io::{self, Write};
 use std::ops::ControlFlow;
 use std::path::Path;
 
@@ -18,7 +18,7 @@ use rtklib2_formats::keywords::{
 
 use super::{
     BasePosition, Observer, PostError, PostFiles, PostOutput, PostReport, PostSpan, Prepare,
-    STATUS_SUFFIX, Sink, events_name, obs_options, prepare_run, read_receiver,
+    STATUS_SUFFIX, Sink, Text, events_name, obs_options, prepare_run, read_receiver,
 };
 use crate::patterns::expand;
 
@@ -105,7 +105,8 @@ impl PlannedRun {
     /// The inputs: names with keywords replaced, patterns as given. A name may be of a
     /// file that is not there. [`run_to_writer`](super::run_to_writer) and
     /// [`run_to_files`](super::run_to_files) take each name by itself, so for them such a
-    /// name is an error; [`run_all`] leaves it out when its argument has another file.
+    /// name is an error; [`run_all`] and [`run_planned_to_writer`] leave it out when its
+    /// argument has another file.
     pub fn files(&self) -> &PostFiles {
         &self.files
     }
@@ -133,6 +134,16 @@ pub struct SkippedRun {
     pub output: String,
     /// Why, as the text of the [`PostError`].
     pub reason: String,
+}
+
+/// What became of one `.pos` file of a [`run_all`].
+#[non_exhaustive]
+#[derive(Debug)]
+pub struct PlannedResult {
+    /// The name of the `.pos` file.
+    pub output: String,
+    /// The report, or the error that ended the runs of this file.
+    pub result: Result<PostReport, PostError>,
 }
 
 /// The values of the keywords of one run.
@@ -504,6 +515,59 @@ fn skipped_marks(run: &PlannedRun) -> Result<Vec<MarkSolution>, PostError> {
     Ok(result.map_err(PostError::Engine)?.marks)
 }
 
+/// One run of a [`plan`] that writes the `.pos` text into `out`, as
+/// [`run_to_writer`](super::run_to_writer). No file is made or changed. A file of a span
+/// that is not there is left out and named in [`PostReport::missing_files`] when its
+/// argument has another one, as in [`run_all`]. [`PlannedRun::output`] is not used.
+///
+/// # Errors
+///
+/// As [`run_to_writer`](super::run_to_writer).
+///
+/// ```no_run
+/// use std::ops::ControlFlow;
+/// use rtklib2_core::post::PostOptions;
+/// use rtklib2_core::spp::SppOptions;
+/// use rtklib2_stream::post_files::{
+///     BasePosition, PlanTemplate, PostOutput, plan, run_planned_to_writer,
+/// };
+///
+/// let mut template = PlanTemplate::default();
+/// template.files.rover = vec!["rover.obs".to_owned()];
+/// template.files.navigation = vec!["brdc.nav".to_owned()];
+///
+/// let mut text = Vec::new();
+/// for run in plan(&template)? {
+///     run_planned_to_writer(
+///         &run,
+///         &BasePosition::Header,
+///         &PostOutput::default(),
+///         &mut text,
+///         &mut |_, _| Ok(PostOptions::single(SppOptions::default())),
+///         &mut |_| ControlFlow::Continue(()),
+///     )?;
+/// }
+/// # Ok::<(), rtklib2_stream::post_files::PostError>(())
+/// ```
+pub fn run_planned_to_writer(
+    run: &PlannedRun,
+    base: &BasePosition,
+    output: &PostOutput,
+    out: &mut dyn Write,
+    prepare: &mut Prepare<'_>,
+    observer: &mut Observer<'_>,
+) -> Result<PostReport, PostError> {
+    if output.status.is_some() {
+        return Err(PostError::StatusWithoutName);
+    }
+    let found = sources(&run.files, &run.groups)?;
+    let prepared = prepare_run(&run.files, &found.files, &run.span, base, output, prepare)?;
+    let text = Text { out, head: true };
+    let (mut report, _) = prepared.solve(text, None, None, observer)?;
+    report.missing_files = found.missing;
+    Ok(report)
+}
+
 /// The names of the outputs of the runs that write into `name`.
 fn outputs_of(name: &str, status: bool) -> Vec<String> {
     let mut names = vec![name.to_owned(), events_name(name)];
@@ -558,7 +622,7 @@ fn by_output(runs: &[PlannedRun], status: bool) -> Result<Vec<Vec<&PlannedRun>>,
     Ok(groups)
 }
 
-/// Does the runs of a [`plan`] and gives one report for each `.pos` file. `runs` are the
+/// Does the runs of a [`plan`] and gives one result for each `.pos` file, in order. `runs` are the
 /// runs of one plan, in its order; runs of another plan need another call.
 ///
 /// Each run is as [`run_to_files`](super::run_to_files): `prepare` is called for each, with
@@ -572,22 +636,25 @@ fn by_output(runs: &[PlannedRun], status: bool) -> Result<Vec<Vec<&PlannedRun>>,
 /// position when one of them has it. The marks of a session with no data have lines without
 /// a position when its rover file can be read. Sessions with a file each are not compared.
 ///
-/// Before any output is made, all inputs of all runs are listed, so no output can be one
-/// of them, and the output names of different stations are compared. Two names that are one
+/// Before any output is made, the inputs of all runs that can be listed are listed, also
+/// those of runs that will fail, so no output can be one of them, and the output names of different stations are compared. Two names that are one
 /// file under two texts (`out` and `./out`, or another letter case where the system
 /// ignores it) are refused only at the second run; the result of the first is written by
-/// then. After a run that the observer stopped no further run is started.
+/// then. After a run that the observer stopped no further run and no further file is
+/// started; the files after it have no result.
 ///
-/// In a call of several sessions, a session with no data (no epoch, no navigation record or
-/// no file) is left out and named in [`PostReport::skipped`]; a `.pos` file with no session
-/// left is not made. When no session of the call has data, the call gives the error of the
-/// first.
+/// An error ends the runs of its `.pos` file only: the next file is done. A file of several
+/// sessions leaves out a session with no data (no epoch, no navigation record or no file)
+/// and names it in [`PostReport::skipped`]; when no session of the file ran, its result is
+/// the error of the first and no file is made. Another error in a session is the result of
+/// the file: the text of the sessions before it stays, and the files can be incomplete.
 ///
 /// # Errors
 ///
-/// [`PostError::SameOutput`] and the errors of [`run_to_files`](super::run_to_files). The
-/// first run that fails ends the call: files of runs before it stay, their reports are not
-/// given, and the files of the run that failed can be incomplete.
+/// What concerns the whole plan, before anything is read or made:
+/// [`PostError::SameOutput`], [`PostError::NoOutputName`] and [`PostError::NoRoverData`]
+/// for no run at all. The other errors of [`run_to_files`](super::run_to_files) are in the
+/// results.
 ///
 /// ```no_run
 /// use std::ops::ControlFlow;
@@ -600,14 +667,16 @@ fn by_output(runs: &[PlannedRun], status: bool) -> Result<Vec<Vec<&PlannedRun>>,
 /// template.files.navigation = vec!["brdc.nav".to_owned()];
 /// template.output = "rover.pos".to_owned();
 ///
-/// let reports = run_all(
+/// let results = run_all(
 ///     &plan(&template)?,
 ///     &BasePosition::Header,
 ///     &PostOutput::default(),
 ///     &mut |_, _| Ok(PostOptions::single(SppOptions::default())),
 ///     &mut |_| ControlFlow::Continue(()),
 /// )?;
-/// println!("{} files", reports.len());
+/// for result in results {
+///     println!("{}: {} solutions", result.output, result.result?.solutions);
+/// }
 /// # Ok::<(), rtklib2_stream::post_files::PostError>(())
 /// ```
 pub fn run_all(
@@ -616,45 +685,40 @@ pub fn run_all(
     output: &PostOutput,
     prepare: &mut Prepare<'_>,
     observer: &mut Observer<'_>,
-) -> Result<Vec<PostReport>, PostError> {
+) -> Result<Vec<PlannedResult>, PostError> {
     // A span in the last moments of a session has no run.
     if runs.is_empty() {
         return Err(PostError::NoRoverData);
     }
     let groups = by_output(runs, output.status.is_some())?;
-    let several = runs.windows(2).any(|pair| pair[0].span != pair[1].span);
-    // A file that is missing for a later run ends the call before the first output, unless
-    // its session is only left out.
-    let mut listed = Vec::with_capacity(groups.len());
-    for group in &groups {
-        let mut found = Vec::with_capacity(group.len());
-        for run in group {
-            match sources(&run.files, &run.groups) {
-                Err(error) if !(several && has_no_data(&error)) => return Err(error),
-                one => found.push(one),
-            }
-        }
-        listed.push(found);
-    }
-    // Every input of the call, also of runs that will fail, and then every output: no run
-    // writes over them.
+    let listed: Vec<Vec<Result<Sources, PostError>>> = groups
+        .iter()
+        .map(|group| {
+            let list = |run: &&PlannedRun| sources(&run.files, &run.groups);
+            group.iter().map(list).collect()
+        })
+        .collect();
+    // Every input of the call that can be listed, also of runs that will fail, and then
+    // every output: no run writes over them.
     let mut kept: Vec<String> = Vec::new();
     for run in runs {
         let files = &run.files;
         let lists = [&files.rover, &files.base, &files.navigation];
         for name in lists.into_iter().flatten() {
-            kept.extend(one_argument(name)?);
+            // A name that cannot be listed gives its error to its run.
+            kept.extend(one_argument(name).into_iter().flatten());
         }
         kept.extend(files.protected.iter().cloned());
     }
     kept.sort();
     kept.dedup();
 
-    let mut reports = Vec::new();
-    let (mut ran, mut stopped, mut first_skip) = (false, false, None);
+    let mut results = Vec::with_capacity(groups.len());
+    let mut stopped = false;
     for (group, listed) in groups.iter().zip(listed) {
         let Some(first) = group.first() else { continue };
         let mut sink = Sink::new(&first.output);
+        let (mut ran, mut first_skip) = (false, None);
         let sessions = || -> Result<(), PostError> {
             for (run, found) in group.iter().zip(listed) {
                 if stopped {
@@ -666,7 +730,7 @@ pub fn run_all(
                 });
                 let prepared = match prepared {
                     Ok(prepared) => prepared,
-                    Err(error) if several && has_no_data(&error) => {
+                    Err(error) if group.len() > 1 && has_no_data(&error) => {
                         sink.add_marks(skipped_marks(run)?);
                         sink.report.skipped.push(SkippedRun {
                             span: run.span,
@@ -683,20 +747,28 @@ pub fn run_all(
             }
             Ok(())
         };
-        if let Err(error) = sessions() {
-            // The lines that there are so far; the error of the run goes out.
-            let _ = sink.finish(&kept);
-            return Err(error);
+        let done = sessions();
+        let made = sink.pos.is_some();
+        let result = match (done, first_skip) {
+            (Ok(()), Some(error)) if !ran => Err(error),
+            (Ok(()), _) => sink.finish(&kept),
+            (Err(error), _) => {
+                // The lines that there are so far; the error of the run goes out.
+                let _ = sink.finish(&kept);
+                Err(error)
+            }
+        };
+        if made {
+            let names = outputs_of(&first.output, output.status.is_some());
+            kept.extend(names.into_iter().filter(|name| Path::new(name).is_file()));
         }
-        let (report, written) = sink.finish(&kept)?;
-        kept.extend(written);
-        reports.push(report);
+        results.push(PlannedResult {
+            output: first.output.clone(),
+            result,
+        });
         if stopped {
             break;
         }
     }
-    match first_skip {
-        Some(error) if !ran => Err(error),
-        _ => Ok(reports),
-    }
+    Ok(results)
 }
