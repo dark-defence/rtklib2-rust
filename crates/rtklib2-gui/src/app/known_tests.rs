@@ -678,9 +678,7 @@ fn asks_after_click(app: &mut App, wanted: &str) -> bool {
         causes = ui.ctx().repaint_causes();
     });
     output.textures_delta.clear();
-    causes
-        .iter()
-        .any(|cause| cause.file.ends_with("src/app.rs"))
+    causes.iter().any(|cause| cause.file.ends_with("app.rs"))
 }
 
 // The views are drawn before the window: a change of it, of the point or of a pick
@@ -697,4 +695,42 @@ fn a_change_of_the_window_the_point_or_the_pick_asks_for_a_frame() {
     app.known.open();
     assert!(asks_after_click(&mut app, "Pick on the map"), "the pick");
     assert!(app.known.picking());
+}
+
+/// One frame of `app`: its texts.
+fn one_frame(app: &mut App) -> String {
+    words(&frame_sized(app, HIGH, Vec::new()).1)
+}
+
+/// Frames until the view Plots shows the ground plot.
+fn until_ground(app: &mut App) {
+    for _ in 0..1_000 {
+        if one_frame(app).contains("Ground, grid") {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    panic!("no ground plot");
+}
+
+// A file is hidden and the point changes while the view Plots is not there: back in it,
+// no mark of before is painted, which were of files that are not all there.
+#[test]
+fn a_new_point_and_a_hidden_file_leave_no_old_ground_plot() {
+    let mut app = stored(&["spp_multi_str1", "rtk_multi_ar_cont"]);
+    app.view = View::Plots;
+    app.plots.relative_to_known_point();
+    give(&mut app, V3);
+    until_ground(&mut app);
+    assert!(app.plots.ground_files().contains(&1), "marks of both files");
+    app.view = View::Map;
+    let second = app.files.rows().nth(1).expect("a file").number();
+    app.layers.hide(TrackOrigin::File(second));
+    give(&mut app, ["-35.3145258", V3[1], V3[2]]);
+    app.view = View::Plots;
+    let first = one_frame(&mut app);
+    assert!(!first.contains("Ground, grid"), "{first}");
+    until_ground(&mut app);
+    let marks = app.plots.ground_files();
+    assert!(!marks.is_empty() && marks.iter().all(|&file| file == 0));
 }

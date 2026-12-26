@@ -512,6 +512,13 @@ impl PlotsView {
         self.edges
     }
 
+    /// The place of the file of each mark of the ground plot.
+    #[cfg(all(test, debug_assertions))]
+    pub(crate) fn ground_files(&self) -> Vec<usize> {
+        let marks = self.scatter.iter().flat_map(|(_, drawn)| &drawn.marks);
+        marks.map(|&(file, ..)| file).collect()
+    }
+
     /// Gives the tab Position the known point of the program.
     pub(crate) fn set_known(&mut self, place: Option<TypedPlace>) {
         self.position.set_point(place);
@@ -662,6 +669,10 @@ impl PlotsView {
             let extent = outcome.extent[usize::from(all)];
             let half = scatter::half_of(extent);
             self.prepare_scatter(files, range, side, half);
+        } else {
+            // Marks of a result that is gone are of another point, and maybe of other
+            // files.
+            self.scatter = None;
         }
         let at: Vec<(usize, [f64; 2])> = pointed.map_or_else(Vec::new, |pointed| {
             let places = pointed.epochs.iter().zip(files).enumerate();

@@ -1087,3 +1087,69 @@ mod recording;
 mod rows;
 mod values_axis;
 mod view;
+
+/// The made-up point of the checks, `north` thousandths of a degree north of it.
+fn near(north: f64) -> TypedPlace {
+    TypedPlace {
+        latitude_deg: -35.315_525_8 + north / 1000.0,
+        longitude_deg: 149.010_055_5,
+        height_m: Some(799.84),
+    }
+}
+
+/// A view about the point [`near`] 0, computed.
+fn about_near(ctx: &egui::Context, files: &[PlotFile<'_>]) -> (PlotsView, Frame) {
+    let (mut view, _) = about(ctx, Relative::Known, files, SCREEN);
+    view.set_known(Some(near(0.0)));
+    let last = settled(ctx, &mut view, files, true, SCREEN);
+    (view, last)
+}
+
+/// Half of the width of the ground plot (m).
+fn half(view: &PlotsView) -> f64 {
+    view.scatter.as_ref().expect("a ground plot").0.half
+}
+
+// The ground plot is of the result on screen: while the numbers about another point are
+// computed there is none, not the marks about the old one.
+#[test]
+fn the_ground_plot_of_an_old_point_goes_with_its_numbers() {
+    let files = opened(&["spp_multi_str1"]);
+    let all = plotted(&files);
+    let ctx = egui::Context::default();
+    let (mut view, last) = about_near(&ctx, &all);
+    assert!(last.text.contains("Ground, grid"), "{}", last.text);
+    assert!(half(&view) < 10.0, "{}", half(&view));
+    view.set_known(Some(near(1.0)));
+    let first = frame(&ctx, &mut view, &all, true, SCREEN, Vec::new());
+    assert!(view.position.computing() && view.scatter.is_none());
+    assert!(!first.text.contains("Ground, grid"), "{}", first.text);
+    assert!(!first.text.contains("outside"), "{}", first.text);
+    settled(&ctx, &mut view, &all, true, SCREEN);
+    assert!(half(&view) > 100.0, "{}", half(&view));
+    view.set_known(None);
+    let gone = frame(&ctx, &mut view, &all, true, SCREEN, Vec::new());
+    assert!(!gone.text.contains("Ground, grid"), "{}", gone.text);
+}
+
+// Work that failed leaves no ground plot of the old point, and its text goes with the
+// next point.
+#[test]
+fn failed_work_leaves_no_ground_plot_and_its_text_goes_with_the_next_point() {
+    let files = opened(&["spp_multi_str1"]);
+    let all = plotted(&files);
+    let ctx = egui::Context::default();
+    let (mut view, _) = about_near(&ctx, &all);
+    let failed = "The numbers were not computed: an error in the program.";
+    view.set_known(Some(near(1.0)));
+    frame(&ctx, &mut view, &all, true, SCREEN, Vec::new());
+    view.position.fail_job();
+    frame(&ctx, &mut view, &all, true, SCREEN, Vec::new());
+    let after = frame(&ctx, &mut view, &all, true, SCREEN, Vec::new());
+    assert!(!view.position.computing(), "no work is started again");
+    assert!(!after.text.contains("Ground, grid"), "{}", after.text);
+    assert!(after.text.contains(failed), "{}", after.text);
+    view.set_known(Some(near(2.0)));
+    let next = frame(&ctx, &mut view, &all, true, SCREEN, Vec::new());
+    assert!(!next.text.contains(failed), "{}", next.text);
+}
