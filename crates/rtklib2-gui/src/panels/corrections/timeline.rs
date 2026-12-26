@@ -13,7 +13,7 @@ use crate::panels::plots::Y_AXIS_WIDTH;
 use crate::panels::{STALE_COLOR, fixed_plot};
 
 /// The heading of the timeline.
-pub(super) const HEADING: &str = "Messages over time";
+const HEADING: &str = "Messages over time";
 
 /// The height of one row, points: enough for the number of the row beside it.
 const ROW_HEIGHT: f32 = 20.0;

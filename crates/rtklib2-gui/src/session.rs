@@ -854,11 +854,13 @@ impl EventSink {
         self.pending.retain(|event| !matches!(event, Event::Spp(_)));
     }
 
-    /// Sends the waiting events while there is room. Never waits.
-    fn flush_pending(&mut self) {
+    /// Sends the waiting events while there is room. Never waits. Returns `false` when
+    /// the user interface is gone.
+    fn flush_pending(&mut self) -> bool {
         if self.pending.is_empty() {
-            return;
+            return true;
         }
+        let mut open = true;
         while let Some(event) = self.pending.pop_front() {
             match self.sender.try_send(event) {
                 Ok(()) => (),
@@ -867,32 +869,21 @@ impl EventSink {
                     break;
                 }
                 // Nobody will read: nothing is worth keeping.
-                Err(TrySendError::Disconnected(_)) => self.pending.clear(),
+                Err(TrySendError::Disconnected(_)) => {
+                    self.pending.clear();
+                    open = false;
+                }
             }
         }
         (self.repaint)();
+        open
     }
 
     /// Sends an event that must arrive, in order and without a wait: it stays in a queue
     /// until there is room. Returns `false` when the user interface is gone.
     pub(crate) fn send_reliable(&mut self, event: Event) -> bool {
         self.pending.push_back(event);
-        while let Some(event) = self.pending.pop_front() {
-            match self.sender.try_send(event) {
-                Ok(()) => (),
-                Err(TrySendError::Full(event)) => {
-                    self.pending.push_front(event);
-                    break;
-                }
-                Err(TrySendError::Disconnected(_)) => {
-                    self.pending.clear();
-                    (self.repaint)();
-                    return false;
-                }
-            }
-        }
-        (self.repaint)();
-        true
+        self.flush_pending()
     }
 
     /// Sends the waiting events and then `last`, and waits while the channel is full.

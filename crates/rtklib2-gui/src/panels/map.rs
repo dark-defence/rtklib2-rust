@@ -22,7 +22,7 @@ pub(crate) use self::compare::{Chosen, Compare, Compared, Referred, metres_text,
 use self::compare::{card, draw};
 pub(crate) use self::legend::Colouring;
 
-use crate::corrections::distance_m;
+use crate::corrections::{distance_m, on_ground_below};
 use crate::cursor::Held;
 use crate::known_point::{KnownPoint, Source as PointSource};
 use crate::layers::{AllBox, AllBoxes, KmlShown, Position, Shown, kind_name, paint_mark};
@@ -462,11 +462,6 @@ fn lon_lat_deg(p: [f64; 3]) -> [f64; 2] {
 }
 
 impl Base {
-    /// The point on the ellipsoid below the station.
-    fn ground(&self) -> [f64; 3] {
-        path::on_ellipsoid(lon_lat_deg(self.station))
-    }
-
     /// The name of the mark on the map, with the straight distance to the receiver.
     fn label(&self) -> String {
         let name = format!("Base of {}", self.name);
@@ -1196,7 +1191,7 @@ impl MapView {
         for base in tracks.bases.iter().filter(|_| marks) {
             let rim = edge_colour(dark);
             over_lines.extend(base_line(&projection, base, color, rim));
-            if let Some(at) = seen_inside(&projection, base.ground()) {
+            if let Some(at) = seen_inside(&projection, on_ground_below(base.station)) {
                 over_lines.extend(base_mark(at, color, edge_colour(dark)));
                 bases.push((at, base.label()));
             }

@@ -10,13 +10,13 @@ use std::path::PathBuf;
 use std::sync::mpsc::{Sender, TryRecvError};
 use std::time::Instant;
 
-use rtklib2_core::coord::{EcefPosition, Geodetic, ecef_to_geodetic, geodetic_to_ecef};
 use rtklib2_formats::ntrip::SourceTableEntry;
 use rtklib2_formats::rtcm3::{ReaderStats, StationInfo};
 use rtklib2_stream::ntrip::{NtripSettings, source_table};
 
 use crate::job::{Job, Polled};
 use crate::map::path::on_ellipsoid;
+use crate::map::projection::on_ground;
 use crate::message::{Counts, LiveData, STALE_LIMIT, is_stale};
 use crate::ntrip_session::{
     BaseSatellites, CONNECT_TIMEOUT, CasterCommand, CasterData, CasterEvent, CasterHandle, gga_fix,
@@ -61,10 +61,9 @@ pub(crate) fn distance_m(a: [f64; 3], b: [f64; 3]) -> f64 {
 }
 
 /// The point on the ellipsoid below `ecef`.
-fn on_ground_below(ecef: [f64; 3]) -> [f64; 3] {
-    let place = ecef_to_geodetic(&EcefPosition::from_raw(ecef));
-    let ground = Geodetic::from_raw([place.latitude_rad(), place.longitude_rad(), 0.0]);
-    geodetic_to_ecef(&ground).into_array()
+pub(crate) fn on_ground_below(ecef: [f64; 3]) -> [f64; 3] {
+    let place = on_ground(ecef);
+    on_ellipsoid([place.longitude_rad(), place.latitude_rad()].map(f64::to_degrees))
 }
 
 /// The place of a station of the list on the ground; `None` without a usable one.

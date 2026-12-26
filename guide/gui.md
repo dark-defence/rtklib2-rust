@@ -160,9 +160,10 @@ its own fields and its own connection in the view [Corrections](#corrections), o
 at a time. A receiver with such a connection cannot be removed: disconnect it first.
 
 With two receivers or more, the views **Fix and sky**, **Signals**, **Dashboard**,
-**Device**, **Corrections**, **Configuration**, **Messages** and **rtklib2** start with the line
-**Receiver** that names the one shown and lets you choose another. The status bar and the
-dialogs of **Configuration** name the receiver too. The view **Map** shows all receivers;
+**Device**, **Corrections**, **Configuration**, **Messages** and **rtklib2** start with
+the line **Receiver** that names the one shown and lets you choose another. The status
+bar and the dialogs of **Configuration** name the receiver too. The view **Map** shows all
+receivers;
 the view **Plots** shows solution files and [recordings](#recordings), not a connected
 receiver. The map shows each receiver with its own name and at most two tracks: **Raw**,
 the position that the receiver reports, and **Processed**, the position that rtklib2
