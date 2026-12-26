@@ -35,7 +35,7 @@ use common::{
 };
 use rtk_harness::{
     WHOLE_C_TEXT_RULE, check_post_lines, pair_options, pos_solution_text_lines, read_post_run,
-    read_rtk_run, run_engine, solve_post_run, take_time_step,
+    read_post_run_step, read_rtk_run, run_engine, solve_post_run,
 };
 
 const GPS: [&str; 3] = [
@@ -138,12 +138,7 @@ fn check_case(case: &PostCase, solutions: &[Solution]) {
 /// The solutions of `case` with the options and the direction that `post_options` takes
 /// from its option file, and the base position of that file.
 fn solve_from_option_set(case: &PostCase) -> Vec<Solution> {
-    let (mut run, _) = read_post_run(case.name, case.inputs, case.end);
-    if let Some(step) = case.step {
-        for epochs in [&mut run.rover, &mut run.base] {
-            take_time_step(epochs, step);
-        }
-    }
+    let (run, _) = read_post_run_step(case.name, case.inputs, case.end, case.step);
     let set = option_set(case.name);
     let (options, unsupported) = set.post_options();
     assert_eq!(unsupported, [], "{}", case.name);

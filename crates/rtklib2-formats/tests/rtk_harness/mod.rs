@@ -41,15 +41,8 @@ use rtklib2_core::spp::{SnrMask, Solution, SolutionStatus};
 use rtklib2_core::time::Time;
 use rtklib2_formats::antex::{AntennaFile, AntennaSetup, read_antenna_file, set_up_antenna};
 use rtklib2_formats::pos::{PosHeader, PosWriter};
-use rtklib2_formats::rinex::{
-    ObsReadOptions, ObsStation, read_nav_file, read_obs_file, read_obs_with,
-};
+use rtklib2_formats::rinex::{ObsReadOptions, ObsStation, RinexObs, read_nav_file, read_obs_with};
 use std::ops::ControlFlow;
-
-/// Tolerance of a time difference (s): the RTKLIB-EX value (0.005 only with a 100 Hz build
-/// option of RTKLIB-EX; the stored runs do not use it). The same value as `DTTOL` in
-/// `rtk/slip.rs`, which is crate-private.
-const DTTOL: f64 = 0.025;
 
 /// The system bits of `pos1-navsys`, in the order of the bits of the system mask of C. C also
 /// has a bit 0x80 for LEO: no stored run uses it and `System` has no such system, so the bit
@@ -135,10 +128,16 @@ pub fn run_time_step(run: &str) -> Option<f64> {
         .or_else(|| (run == "gps_ar_gap").then_some(330.0))
 }
 
-/// The epochs that C takes with the option `-ti step`: those whose time of the GPS week is
-/// within 0.025 s of a multiple of `step`.
-pub fn take_time_step(epochs: &mut Vec<ObsEpoch>, step: f64) {
-    epochs.retain(|epoch| (epoch.time.to_gps_week().1 + DTTOL) % step <= 2.0 * DTTOL);
+/// The observation file `path` below `testdata/`, with the epochs of the step `step` (s) of
+/// the option `-ti`, if one. The reader takes the step, so that a kept epoch gets the slip
+/// flags of the epochs that are left out, as in the C program.
+pub fn read_obs_step(path: &str, step: Option<f64>) -> RinexObs {
+    let mut options = ObsReadOptions::default();
+    options.interval = step;
+    let file =
+        std::fs::File::open(testdata(path)).unwrap_or_else(|error| panic!("{path}: {error}"));
+    read_obs_with(std::io::BufReader::new(file), &options)
+        .unwrap_or_else(|error| panic!("{path}: {error}"))
 }
 
 /// The systems of the bit mask `pos1-navsys`, in the order of the bits (see `NAVSYS_BITS`).
@@ -248,17 +247,11 @@ pub fn read_rtk_run(run: &str) -> RtkRun {
         .parse()
         .unwrap_or_else(|_| panic!("pos1-navsys of {run} is not a number"));
     let [rover_path, base_path, nav_path] = rtk_run_inputs(run);
-    // the reader takes the time step, so that a kept epoch gets the slip flags of the
-    // epochs that are left out, as in the C program
-    let mut read_options = ObsReadOptions::default();
-    read_options.interval = run_time_step(run);
-    let read = |path: &str| {
-        let file = std::fs::File::open(testdata(path))
-            .unwrap_or_else(|error| panic!("{path} of {run}: {error}"));
-        read_obs_with(std::io::BufReader::new(file), &read_options)
-            .unwrap_or_else(|error| panic!("{path} of {run}: {error}"))
-    };
-    let (rover, base) = (read(rover_path), read(base_path));
+    let step = run_time_step(run);
+    let (rover, base) = (
+        read_obs_step(rover_path, step),
+        read_obs_step(base_path, step),
+    );
     let stations = [rover.station, base.station];
     let (rover, base) = (rover.epochs, base.epochs);
     let nav = read_nav_file(testdata(nav_path))
@@ -1721,6 +1714,17 @@ pub fn read_post_run(
     inputs: [&str; 3],
     end: Option<(i32, f64)>,
 ) -> (RtkRun, Direction) {
+    read_post_run_step(name, inputs, end, None)
+}
+
+/// [`read_post_run`] with the epochs of the step `step` (s) of the option `-ti`
+/// ([`read_obs_step`]).
+pub fn read_post_run_step(
+    name: &str,
+    inputs: [&str; 3],
+    end: Option<(i32, f64)>,
+    step: Option<f64>,
+) -> (RtkRun, Direction) {
     let mut conf = conf_entries(&read_stable_or_original_text(&format!("post_{name}.conf")));
     let mut direction = Direction::Forward;
     // `pair_options` of the harness takes forward option files only.
@@ -1747,8 +1751,8 @@ pub fn read_post_run(
         .parse()
         .expect("a mask");
     let [rover, base, nav] = inputs;
-    let rover = read_obs_file(testdata(rover)).expect("rover file");
-    let base = read_obs_file(testdata(base)).expect("base file");
+    let rover = read_obs_step(rover, step);
+    let base = read_obs_step(base, step);
     let stations = [rover.station, base.station];
     let (mut rover, mut base) = (rover.epochs, base.epochs);
     if let Some((week, tow)) = end {
