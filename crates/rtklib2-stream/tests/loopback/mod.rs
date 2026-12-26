@@ -38,8 +38,9 @@ impl SystemError for rtklib2_stream::Error {
     }
 }
 
-/// Runs `connect` and runs it again while it ends with [`NO_BUFFER_SPACE`], for at
-/// most `TIMEOUT` in all. See [`repeat_within`].
+/// Runs `connect` and runs it again while it ends with [`NO_BUFFER_SPACE`]. No new try
+/// starts after `TIMEOUT`; the last one can take its own time limit more. See
+/// [`repeat_within`].
 #[allow(dead_code, reason = "not every test file connects by itself")]
 pub fn repeat_connect<T, E: SystemError>(connect: impl FnMut() -> Result<T, E>) -> Result<T, E> {
     repeat_within(TIMEOUT, connect)

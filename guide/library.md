@@ -767,6 +767,9 @@ at 0 for them.
 - `OptionSet::rtk_options_with_antennas` gives the engine options with both antennas set
   up. The antenna deltas and `pos1-posopt2` of an option file are no longer listed as not
   supported.
+- `OptionSet::option_lines` gives the lines of the processing options for
+  `PosOptions::option_lines`. `out-outopt` `on` is no longer listed as not supported: look
+  at `OptionSet::writes_option_lines` and set the lines yourself.
 - `AntennaFile::find` gives the entry of an antenna type and radome, and
   `set_up_antenna` gives the antenna of one receiver from a name, a delta, the header of
   the observation file and an antenna file. The name `*` takes the type and the delta of
