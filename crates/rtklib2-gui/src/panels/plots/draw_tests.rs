@@ -741,7 +741,9 @@ fn the_plots_and_the_table_take_the_looks_of_the_list() {
         for plotted in &all {
             assert!(stroked.contains(&plotted.color), "a line, dark {dark}");
             assert!(filled.contains(&plotted.color), "a mark, dark {dark}");
-            assert!(last.text.contains(plotted.file.name()));
+            // The table cuts a long name in its middle; its end stays.
+            let name = plotted.file.name();
+            assert!(last.text.contains(&name[name.len() - 5..]), "{name}");
         }
     }
 }

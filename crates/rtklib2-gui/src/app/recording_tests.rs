@@ -448,10 +448,11 @@ fn the_events_of_a_receiver_do_not_reach_a_recording() {
 fn the_plots_take_the_two_tracks_of_a_recording() {
     let (mut app, _file) = opened("plots", &mixed_dated());
     app.view = View::Plots;
-    has(&all(&mut app), &["log.ubx, raw", "log.ubx, processed"]);
+    // The head of the table breaks a name before the word of its track.
+    has(&all(&mut app), &["log.ubx, raw", "log.ubx,\nprocessed"]);
     let id = app.entry().id();
     app.receivers.rename(id, "Walk");
-    has(&all(&mut app), &["Walk, raw", "Walk, processed"]);
+    has(&all(&mut app), &["Walk, raw", "Walk,\nprocessed"]);
     app.receivers.remove(id);
     let text = all(&mut app);
     assert!(!text.contains("Walk, raw"), "{text}");

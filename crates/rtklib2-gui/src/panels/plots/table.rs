@@ -4,8 +4,9 @@ use eframe::egui;
 
 use super::PlotFile;
 use super::position::{Numbers, Position};
-use crate::layers::paint_mark;
+use crate::layers::{cut_middle, paint_mark};
 use crate::panels::number_text;
+use crate::recording::TRACK_TAILS;
 
 const NONE_TEXT: &str = "none";
 
@@ -17,6 +18,9 @@ const FILES_IN_VIEW: usize = 4;
 
 /// The room of the mark left of a name, in points.
 const MARK_WIDTH: f32 = 24.0;
+
+/// The half size of the mark in the head of a column, in points.
+const MARK_RADIUS: f32 = 5.0;
 
 const WHOLE_TEXT: &str = "Whole file, not only the times on screen.";
 
@@ -107,6 +111,68 @@ pub(super) fn show_difference(ui: &mut egui::Ui, numbers: &Numbers) {
     });
 }
 
+/// The lines of the name in the head of a column, each as wide as `fits` allows. A name
+/// breaks at blanks only. The word of [`TRACK_TAILS`] at its end stays whole on the lines
+/// below what is before it; that part, or a word that is too wide, is cut in its middle.
+fn head_lines(name: &str, fits: impl Fn(&str) -> bool) -> Vec<String> {
+    if fits(name) {
+        return vec![name.to_owned()];
+    }
+    let parts = TRACK_TAILS
+        .iter()
+        .find_map(|&tail| Some((name.strip_suffix(tail)?, tail)));
+    let (mut lines, words, cut) = match parts {
+        Some((head, tail)) => {
+            let head = cut_middle(&format!("{head},"), &fits);
+            (vec![head, String::new()], &tail[", ".len()..], false)
+        }
+        None => (vec![String::new()], name, true),
+    };
+    for word in words.split(' ') {
+        let line = lines.last_mut().expect("a line");
+        let joined = format!("{line} {word}");
+        let word = if cut {
+            cut_middle(word, &fits)
+        } else {
+            word.to_owned()
+        };
+        if line.is_empty() {
+            *line = word;
+        } else if fits(&joined) {
+            *line = joined;
+        } else {
+            lines.push(word);
+        }
+    }
+    lines
+}
+
+/// The head of the column of a file: its mark and its name, whose first line stands beside
+/// the mark. The whole name shows on the pointer.
+fn head_cell(ui: &mut egui::Ui, plotted: &PlotFile<'_>, name_width: f32) {
+    let name = plotted.file.name();
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let color = ui.visuals().text_color();
+    let painter = ui.painter().clone();
+    let layout = |text: String| painter.layout(text, font.clone(), color, f32::INFINITY);
+    let lines = head_lines(name, |text| layout(text.to_owned()).size().x <= name_width);
+    let first = layout(lines[0].clone());
+    let rest = (lines.len() > 1).then(|| layout(lines[1..].join("\n")));
+    let indent = 2.0 * MARK_RADIUS + ui.spacing().item_spacing.x;
+    let below = rest.as_ref().map_or(egui::Vec2::ZERO, |rest| rest.size());
+    let width = (indent + first.size().x).max(below.x);
+    let size = egui::vec2(width, first.size().y + below.y);
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::hover());
+    let middle = rect.left_top() + egui::vec2(MARK_RADIUS, first.size().y / 2.0);
+    paint_mark(&painter, middle, MARK_RADIUS, plotted.mark, plotted.color);
+    let under = rect.left_top() + egui::vec2(0.0, first.size().y);
+    painter.galley(rect.left_top() + egui::vec2(indent, 0.0), first, color);
+    if let Some(rest) = rest {
+        painter.galley(under, rest, color);
+    }
+    response.on_hover_text(name);
+}
+
 /// Draws the table; it scrolls sideways when the files do not fit.
 pub(super) fn show(ui: &mut egui::Ui, files: &[PlotFile<'_>], position: &Position) {
     let columns: Vec<Option<[String; ROWS.len()]>> = files
@@ -125,17 +191,7 @@ pub(super) fn show(ui: &mut egui::Ui, files: &[PlotFile<'_>], position: &Positio
             egui::Grid::new("plots_numbers").show(ui, |ui| {
                 ui.weak("metres");
                 for plotted in files {
-                    ui.horizontal(|ui| {
-                        let size = egui::Vec2::splat(10.0);
-                        let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
-                        let painter = ui.painter();
-                        paint_mark(painter, rect.center(), 5.0, plotted.mark, plotted.color);
-                        ui.scope(|ui| {
-                            ui.set_max_width(name_width);
-                            let name = plotted.file.name();
-                            ui.add(egui::Label::new(name).wrap());
-                        });
-                    });
+                    head_cell(ui, plotted, name_width);
                 }
                 ui.end_row();
                 for (row, (name, rule)) in ROWS.iter().enumerate() {
@@ -149,4 +205,27 @@ pub(super) fn show(ui: &mut egui::Ui, files: &[PlotFile<'_>], position: &Positio
             });
         });
     ui.weak(WHOLE_TEXT);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::head_lines;
+
+    #[test]
+    fn a_name_breaks_at_blanks_and_keeps_its_tail() {
+        let lines = |name: &str| head_lines(name, |text| text.chars().count() <= 9);
+        assert_eq!(lines("short.pos"), ["short.pos"]);
+        assert_eq!(lines("a b c d e f"), ["a b c d e", "f"]);
+        assert_eq!(lines("log.ubx, processed"), ["log.ubx,", "processed"]);
+        assert_eq!(lines("log.ubx, no weight"), ["log.ubx,", "no weight"]);
+        let long = lines("station_on_the_roof.ubx, processed");
+        assert_eq!(long[1..], ["processed"]);
+        assert!(
+            long[0].chars().count() <= 9 && long[0].ends_with("bx,"),
+            "{long:?}"
+        );
+        // A word of a tail is never cut, however narrow the column.
+        let narrow = head_lines("log.ubx, processed", |text| text.chars().count() <= 5);
+        assert_eq!(narrow[1..], ["processed"]);
+    }
 }
