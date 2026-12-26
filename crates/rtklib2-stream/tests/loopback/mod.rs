@@ -46,8 +46,9 @@ pub fn repeat_connect<T, E: SystemError>(connect: impl FnMut() -> Result<T, E>) 
 }
 
 /// Runs `connect` again, after a short wait, while it ends with [`NO_BUFFER_SPACE`]
-/// and `limit` is not over; prints one line for each repeat. Gives every other
-/// result to the caller at once, and at the end of `limit` the last error.
+/// and `limit` is not over. Prints one line for each repeat, also when the test
+/// passes. Gives every other result to the caller at once, and at the end of `limit`
+/// the last error.
 ///
 /// A test peer takes one connection. When the error comes after the peer took it,
 /// the next try gets no answer: it ends by its own time limit, and a test that
@@ -57,6 +58,7 @@ pub fn repeat_within<T, E: SystemError>(
     limit: Duration,
     mut connect: impl FnMut() -> Result<T, E>,
 ) -> Result<T, E> {
+    use std::io::Write;
     let start = Instant::now();
     let mut repeats = 0;
     loop {
@@ -65,7 +67,8 @@ pub fn repeat_within<T, E: SystemError>(
                 if error.system_error() == Some(NO_BUFFER_SPACE) && start.elapsed() < limit =>
             {
                 repeats += 1;
-                eprintln!("connect repeated, {repeats}: {error}");
+                // Not `eprintln!`: its text is hidden when the test passes.
+                let _ = writeln!(std::io::stderr(), "connect repeated, {repeats}: {error}");
                 std::thread::sleep(REPEAT_PAUSE);
             }
             result => return result,
