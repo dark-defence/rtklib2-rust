@@ -1133,11 +1133,12 @@ fn an_output_that_is_a_device_gets_no_events_file() {
 }
 
 /// Runs `args` with the output `out.pos`, compares it with the C file `c_pos` and
-/// gives the text of the status file `out.pos.stat`.
+/// gives the text of the status file `out.pos.stat`. A file that is not there
+/// gives an empty text, so the compare with C fails.
 fn status_of(test: &str, args: &[&str], c_pos: &str) -> String {
     let folder = TempDir::new(test);
     check_in(&folder, test, args, c_pos);
-    text(&folder.file("out.pos.stat"))
+    std::fs::read_to_string(folder.file("out.pos.stat")).unwrap_or_default()
 }
 
 /// The status file of each level and run is that of RTKLIB-EX, with the rules of
@@ -1168,19 +1169,11 @@ fn a_status_file_is_that_of_c() {
         (status, read_reference_text(&format!("{name}.pos.stat")))
     };
     let (status, c) = run("post_stat_single", "600", &MULTI);
-    if WHOLE_C_TEXT_RULE {
-        assert_single_status(&status, &c);
-    } else {
-        assert_eq!(status_keys(&status), status_keys(&c));
-    }
+    check_status_text("post_stat_single", &status, &c, &[], &VELOCITY_FIELDS);
     assert_eq!(status.lines().count(), 230);
 
     let (status, c) = run("post_stat_comb", "300", &GPS);
-    if WHOLE_C_TEXT_RULE {
-        assert_eq!(status, c);
-    } else {
-        assert_eq!(status_keys(&status), status_keys(&c));
-    }
+    check_status_text("post_stat_comb", &status, &c, &[], &[]);
     assert_eq!(status.lines().count(), 376);
 
     let (status, c) = run("post_stat_state", "300", &MULTI);
@@ -1354,5 +1347,6 @@ fn an_output_that_is_a_device_gets_a_status_file() {
     assert_eq!(code, Some(0), "{stderr}");
     assert_eq!(stderr.lines().last(), Some("time marks: 6"));
     assert!(text(&status).starts_with("$POS,"));
+    assert!(!text(&status).contains("$SAT,"));
     assert_eq!(names(), ["link.pos", "link.pos.stat"]);
 }
