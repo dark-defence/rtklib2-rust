@@ -494,9 +494,9 @@ fn values_that_the_library_cannot_do_are_listed_and_change_nothing() {
     );
 }
 
-/// The runs whose option file asks for the lines of the processing options: the whole
-/// header is that of C. The run `post_ant_name` takes the names and deltas of its
-/// antenna file.
+/// The runs whose option file asks for the lines of the processing options: the
+/// whole header is that of C. The run `post_ant_name` takes the names and deltas of
+/// its antenna file.
 #[test]
 fn runs_with_option_lines_give_the_files_of_c() {
     let runs: [(&str, &[&str], &[&str]); 5] = [
@@ -513,8 +513,8 @@ fn runs_with_option_lines_give_the_files_of_c() {
     }
 }
 
-/// The ionosphere-free combination weighs the phases in another way than RTKLIB-EX, so
-/// only the header of its run is compared.
+/// The ionosphere-free combination weighs the phases in another way than
+/// RTKLIB-EX, so only the header of its run is compared.
 #[test]
 fn a_run_with_the_ionosphere_free_combination_has_the_header_of_c() {
     let folder = TempDir::new("lc-header");

@@ -10,10 +10,11 @@ impl OptionSet {
     /// values of the solution file that the writer cannot do.
     ///
     /// [`PosOptions::base`] stays `None` and [`PosOptions::option_lines`] stays empty:
-    /// the caller sets them, the lines from [`OptionSet::option_lines`]. A baseline form needs the base station. Whether the file
-    /// has a header is [`OptionSet::writes_header`]. An `out-timendec` below 0 counts as
-    /// 0, and an `out-maxsolstd` of 0 or below is no limit. A key in the list leaves its
-    /// field, if it has one, at the default of the writer.
+    /// the caller sets them, the lines from [`OptionSet::option_lines`]. A baseline
+    /// form needs the base station. Whether the file has a header is
+    /// [`OptionSet::writes_header`]. An `out-timendec` below 0 counts as 0, and an
+    /// `out-maxsolstd` of 0 or below is no limit. A key in the list leaves its field, if
+    /// it has one, at the default of the writer.
     ///
     /// The list is not the whole list of the file: `out-outsingle` and `out-solstatic`
     /// belong to the run (see [`OptionSet::post_options`]).
