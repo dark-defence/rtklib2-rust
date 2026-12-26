@@ -1,3 +1,8 @@
+use std::collections::{BTreeMap, VecDeque};
+use std::io::ErrorKind;
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex};
+
 use rtklib2_formats::nmea::gga;
 use rtklib2_formats::ubx::Message;
 use rtklib2_formats::ubx::nav::{
@@ -5,6 +10,7 @@ use rtklib2_formats::ubx::nav::{
 };
 
 use super::*;
+use crate::common::{read_bytes, read_rtcm3_frames};
 use crate::live_spp::tests::{live, pvt};
 use crate::message::Latest;
 
@@ -130,4 +136,243 @@ fn the_timer_sends_each_ten_seconds_while_the_fix_is_fresh() {
     timer.set_on(true);
     timer.set_fix(fix, at(47_000));
     assert!(timer.take_due(at(50_001)).is_none(), "older than 3 s");
+}
+
+/// A fake caster: a list of read results and the bytes written to it.
+#[derive(Default)]
+struct FakeCaster {
+    reads: VecDeque<Result<Vec<u8>, ErrorKind>>,
+    written: Arc<Mutex<Vec<u8>>>,
+    /// Counts the calls of `read`.
+    read_calls: Arc<Mutex<u32>>,
+}
+
+impl ByteLink for FakeCaster {
+    fn read(&mut self, buffer: &mut [u8]) -> Result<usize, Error> {
+        *self.read_calls.lock().unwrap() += 1;
+        match self.reads.pop_front() {
+            Some(Ok(bytes)) => {
+                buffer[..bytes.len()].copy_from_slice(&bytes);
+                Ok(bytes.len())
+            }
+            Some(Err(kind)) => Err(Error::Io(std::io::Error::from(kind))),
+            None => Ok(0),
+        }
+    }
+
+    fn write_all(&mut self, bytes: &[u8]) -> Result<(), Error> {
+        self.written.lock().unwrap().extend_from_slice(bytes);
+        Ok(())
+    }
+}
+
+/// A session over a fake caster that gives `pieces`, with its two channels.
+struct Rig {
+    session: CasterSession<FakeCaster>,
+    commands: Sender<CasterCommand>,
+    events: Receiver<CasterEvent>,
+}
+
+fn rig_over(link: FakeCaster, slots: usize) -> Rig {
+    let (commands, command_receiver) = mpsc::channel();
+    let (event_sender, events) = mpsc::sync_channel(slots);
+    let session = CasterSession::new(link, command_receiver, event_sender, Box::new(|| {}));
+    Rig {
+        session,
+        commands,
+        events,
+    }
+}
+
+fn rig(pieces: Vec<Vec<u8>>, slots: usize) -> Rig {
+    let link = FakeCaster {
+        reads: pieces.into_iter().map(Ok).collect(),
+        ..FakeCaster::default()
+    };
+    rig_over(link, slots)
+}
+
+/// Adds all data that waits in the channel to `total`.
+fn take_data(events: &Receiver<CasterEvent>, total: &mut CasterData) {
+    while let Ok(event) = events.try_recv() {
+        if let CasterEvent::Data(data) = event {
+            total.join(*data);
+        }
+    }
+}
+
+/// Steps once for each piece at `start` and gives all data.
+fn run_all(rig: &mut Rig, steps: usize, start: Instant) -> CasterData {
+    let mut total = CasterData::default();
+    for _ in 0..steps {
+        assert_eq!(rig.session.step(start), CasterFlow::Continue);
+        take_data(&rig.events, &mut total);
+    }
+    total
+}
+
+/// The number of messages of each number.
+fn numbers(data: &CasterData) -> BTreeMap<u16, u64> {
+    let mut numbers = BTreeMap::new();
+    for &(_, number) in &data.messages {
+        *numbers.entry(number).or_insert(0) += 1;
+    }
+    for (&number, older) in &data.older {
+        *numbers.entry(number).or_insert(0) += older.count;
+    }
+    numbers
+}
+
+/// The corrections that reached the port thread.
+fn handed_over(port: &Receiver<Command>) -> Vec<Corrections> {
+    std::iter::from_fn(|| port.try_recv().ok())
+        .map(|command| match command {
+            Command::Corrections(corrections) => corrections,
+            other => panic!("unexpected {other:?}"),
+        })
+        .collect()
+}
+
+// The stored list of the messages of the file (number, bytes of header and payload) and
+// the counts of the reader of RTKLIB-EX on it: 429 messages of 57,873 bytes with their
+// check sums, 58 other bytes, no bad check sum.
+#[test]
+fn a_stored_stream_gives_its_messages_in_pieces_of_any_size() {
+    let bytes = read_bytes("rtcm/testglo.rtcm3");
+    let list: Vec<(u16, usize)> =
+        String::from_utf8(read_bytes("reference/testglo_rtcm3_frames.txt"))
+            .expect("text")
+            .lines()
+            .map(|line| {
+                let (number, length) = line.split_once(' ').expect("two fields");
+                (number.parse().unwrap(), length.parse().unwrap())
+            })
+            .collect();
+    for piece in [1, 700, 4096] {
+        let pieces: Vec<Vec<u8>> = bytes.chunks(piece).map(<[u8]>::to_vec).collect();
+        let steps = pieces.len();
+        let mut rig = rig(pieces, 8);
+        let (port, port_receiver) = mpsc::channel();
+        rig.commands.send(CasterCommand::Port(Some(port))).unwrap();
+        let data = run_all(&mut rig, steps, Instant::now());
+
+        assert_eq!(
+            numbers(&data),
+            BTreeMap::from([(1004, 186), (1005, 19), (1012, 186), (1019, 19), (1020, 19)]),
+            "{piece}"
+        );
+        assert_eq!(data.reader.frames, 429);
+        assert_eq!(data.reader.bad_crc, 0);
+        assert_eq!(data.reader.skipped_bytes, 58);
+        assert_eq!(data.bytes, 57_873 + 58);
+
+        let handed = handed_over(&port_receiver);
+        assert!(handed.iter().all(|corrections| !corrections.forward));
+        let raw: Vec<u8> = handed.iter().flat_map(|c| c.bytes.clone()).collect();
+        assert_eq!(raw, bytes, "{piece}");
+        let frames: Vec<&Rtcm3Frame> = handed.iter().flat_map(|c| &c.frames).collect();
+        // The 3 bytes of the check sum are not in the list.
+        assert_eq!(
+            frames
+                .iter()
+                .map(|f| (f.number(), f.to_bytes().len() - 3))
+                .collect::<Vec<_>>(),
+            list
+        );
+        assert_eq!(
+            frames.iter().map(|f| f.to_bytes().len()).sum::<usize>(),
+            57_873
+        );
+    }
+}
+
+/// The station that the newest message of one read left.
+fn station_after(rig: &mut Rig) -> Option<StationInfo> {
+    assert_eq!(rig.session.step(Instant::now()), CasterFlow::Continue);
+    let mut total = CasterData::default();
+    take_data(&rig.events, &mut total);
+    total.station
+}
+
+/// The messages of a stored file, one in each piece.
+fn messages_of(name: &str) -> Vec<Vec<u8>> {
+    let (frames, _) = read_rtcm3_frames(&read_bytes(name), 4096);
+    frames.iter().map(Rtcm3Frame::to_bytes).collect()
+}
+
+// Values of the made-up file as its description in `testdata/reference/commands.txt`
+// gives them (lengths in 0.1 mm): 1006, 1033 and 1230 of station 4095.
+#[test]
+fn the_station_messages_give_place_and_texts() {
+    let pieces = messages_of("rtcm/station_in_b.rtcm3");
+    let steps = pieces.len();
+    let mut rig = rig(pieces, 8);
+    let data = run_all(&mut rig, steps, Instant::now());
+    let station = data.station.expect("a station");
+    assert_eq!(station.station_id, Some(4095));
+    let [x, y, z] = station.position.into_array();
+    assert!((x - 3_404_918.725_9).abs() < 1e-6);
+    assert!((y + 4_272_660.64).abs() < 1e-6);
+    assert!((z - 3_277_500.0).abs() < 1e-6);
+    assert!((station.antenna_height - 1.234_5).abs() < 1e-9);
+    assert_eq!(station.receiver_type, "RECEIVER B");
+    assert_eq!(
+        station.antenna_descriptor,
+        "ANTENNA TYPE TEXT OF 31 BYTES.."
+    );
+    assert_eq!(station.antenna_serial, "A1");
+}
+
+// Stations 1, 2 and 1 again at three places; each place is that of the messages 1005,
+// whose fields (ECEF, 0.0001 m) were read from the file apart from the decoder.
+#[test]
+fn a_new_station_is_shown_from_its_first_message() {
+    let a = (1, -3_869_297.513_8, 3_436_571.334_5);
+    let b = (2, -3_869_296.513_8, 3_436_571.334_5);
+    let c = (1, -3_869_297.513_8, 3_436_573.334_5);
+    let mut rig = rig(messages_of("rtcm/station_handover.rtcm3"), 8);
+    let mut seen = Vec::new();
+    for _ in 0..18 {
+        if let Some(station) = station_after(&mut rig) {
+            let [x, y, _] = station.position.into_array();
+            seen.push((station.station_id.unwrap(), x, y));
+        }
+    }
+    let expected = [a, a, b, b, c, c];
+    assert_eq!(seen.len(), expected.len());
+    for ((id, x, y), (want_id, want_x, want_y)) in seen.into_iter().zip(expected) {
+        assert_eq!(id, want_id);
+        assert!(
+            (x - want_x).abs() < 1e-6 && (y - want_y).abs() < 1e-6,
+            "{x} {y}"
+        );
+    }
+}
+
+// The texts of the first station do not stand at the second one.
+#[test]
+fn a_new_station_keeps_no_text_of_the_old_one() {
+    let mut pieces = messages_of("rtcm/station_in_b.rtcm3");
+    let steps = pieces.len() + 1;
+    pieces.push(messages_of("rtcm/station_handover.rtcm3").swap_remove(0));
+    let mut rig = rig(pieces, 8);
+    let data = run_all(&mut rig, steps, Instant::now());
+    let station = data.station.expect("a station");
+    assert_eq!(station.station_id, Some(1));
+    assert_eq!(station.receiver_type, "");
+    assert_eq!(station.antenna_descriptor, "");
+}
+
+// The file has no message 1005 or 1006: its station has an id and no place.
+#[test]
+fn a_station_without_a_place_message_has_no_place() {
+    let bytes = read_bytes("rtcm/GMSD7_20121014_bdt.rtcm3");
+    let pieces: Vec<Vec<u8>> = bytes.chunks(4096).map(<[u8]>::to_vec).collect();
+    let steps = pieces.len();
+    let mut rig = rig(pieces, 8);
+    let station = run_all(&mut rig, steps, Instant::now())
+        .station
+        .expect("a station");
+    assert_eq!(station.station_id, Some(611));
+    assert_eq!(station.position.into_array(), [0.0; 3]);
 }
