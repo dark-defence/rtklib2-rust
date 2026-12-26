@@ -29,7 +29,7 @@ use rtklib2_formats::ubx::{Frame, FrameReader, Message, ReaderStats};
 use rtklib2_stream::session::SessionEvent;
 
 use rtklib2_core::consts::OMGE;
-use rtklib2_core::coord::{Geodetic, geodetic_to_ecef};
+use rtklib2_core::coord::{EcefPosition, Geodetic, ecef_to_geodetic, geodetic_to_ecef};
 use rtklib2_core::ephemeris::Navigation;
 
 use super::draw_tests::collect_text;
@@ -1746,6 +1746,7 @@ fn picture_compute_again() {
             for (name, view) in [
                 ("running", View::Map),
                 ("map", View::Map),
+                ("far", View::Map),
                 ("alone", View::Map),
                 ("compare", View::Map),
                 ("plots", View::Plots),
@@ -1771,6 +1772,18 @@ fn picture_compute_again() {
                     app.layers.hide(TrackOrigin::Processed(id));
                 }
                 app.map.compare.on = name == "compare";
+                if name == "far" {
+                    // Far enough for the tracks to be one ring.
+                    let tracks = app.entry().model.tracks.tracks();
+                    let newest = tracks[0].points().next_back().expect("a point").ecef();
+                    let place = ecef_to_geodetic(&EcefPosition::from_raw(newest));
+                    app.map.camera = Some(Camera {
+                        lat: place.latitude_rad(),
+                        lon: place.longitude_rad(),
+                        width_m: 2_000_000.0,
+                    });
+                    app.map.stay();
+                }
                 // **Show all**, so that the tracks fill the map.
                 let shot = shoot_frames(
                     &state,
@@ -1788,6 +1801,7 @@ fn picture_compute_again() {
                             modifiers: egui::Modifiers::NONE,
                         };
                         match frame {
+                            _ if name == "far" => Vec::new(),
                             2 => vec![key(true)],
                             3 => vec![key(false)],
                             _ => Vec::new(),
