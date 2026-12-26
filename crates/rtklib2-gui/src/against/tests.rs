@@ -40,7 +40,7 @@ fn of<'a>(id: u64, name: &'a str, revision: u64, points: &Arc<Points>) -> Of<'a>
 fn settle(against: &mut Against, tracks: &[Of<'_>], reference: usize, now: Instant) -> Listed {
     let ctx = egui::Context::default();
     for _ in 0..1_000 {
-        let listed = against.update(tracks, Some(reference), now, &ctx);
+        let listed = against.update(tracks, Some(With::Track(reference)), now, &ctx);
         if against.job.is_none() {
             return listed;
         }
@@ -104,10 +104,10 @@ fn a_change_of_the_reference_never_shows_a_number_of_the_old_one() {
     let ctx = egui::Context::default();
     let now = Instant::now();
     // The work against the second track is done but not taken.
-    against.update(&tracks, Some(1), now, &ctx);
+    against.update(&tracks, Some(With::Track(1)), now, &ctx);
     std::thread::sleep(Duration::from_millis(200));
     for _ in 0..3 {
-        let listed = against.update(&tracks, Some(2), now, &ctx);
+        let listed = against.update(&tracks, Some(With::Track(2)), now, &ctx);
         let got = number(&listed, 1);
         assert!(matches!(got, Some("computing" | "3.00 m")), "{got:?}");
         std::thread::sleep(Duration::from_millis(100));
@@ -133,7 +133,12 @@ fn a_new_track_of_an_origin_starts_without_a_number() {
     let mut new = of(5, "b", 0, &second);
     new.origin = TrackOrigin::File(2);
     let tracks = [of(1, "a", 0, &reference), new];
-    let listed = against.update(&tracks, Some(0), now, &egui::Context::default());
+    let listed = against.update(
+        &tracks,
+        Some(With::Track(0)),
+        now,
+        &egui::Context::default(),
+    );
     assert_eq!(number(&listed, 2), Some("computing"), "a new track");
 }
 

@@ -10,12 +10,12 @@ use std::time::{Duration, Instant};
 use eframe::egui;
 use rtklib2_core::time::Time;
 
-use crate::compare::Summary;
+use crate::compare::{Summary, summary};
 use crate::job::{Job, Polled, Progress};
 use crate::panels::distance_text;
 use crate::panels::map::number_text;
 use crate::series::difference::{difference, no_up};
-use crate::series::origin::Input;
+use crate::series::origin::{Input, TypedPlace};
 use crate::solution_file::{Heights, Places, grouped};
 use crate::track::{Points, TrackOrigin};
 
@@ -34,6 +34,8 @@ const REFERENCE_TEXT: &str = "reference";
 const NO_MOMENT_TEXT: &str = "no common moment";
 const REFERENCE_HOVER: &str = "The other tracks are compared with this one.";
 const NONE_TEXT: &str = "none";
+const NO_POSITION_TEXT: &str = "no position";
+const POINT_NOTE_TEXT: &str = "Numbers: 95% of the horizontal distances to the known point.";
 const WHOLE_TEXT: &str = "These numbers are of the whole track, also while the time \
                           stands at a moment.";
 
@@ -48,6 +50,15 @@ pub(crate) struct Of<'a> {
     pub(crate) points: Arc<Points>,
     /// What the heights are measured from; `None` when the source does not say.
     pub(crate) heights: Option<Heights>,
+}
+
+/// What the rows are compared with.
+#[derive(Clone, Copy)]
+pub(crate) enum With {
+    /// The track at this place among the tracks.
+    Track(usize),
+    /// The known point. `revision` is another one for each new point.
+    Point { place: TypedPlace, revision: u64 },
 }
 
 /// What the row of one track says.
@@ -77,6 +88,14 @@ struct Outcome {
     up: bool,
 }
 
+/// What the results were computed against: the number of the reference track, or the
+/// revision of the known point.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Reference {
+    Track(u64),
+    Point(u64),
+}
+
 /// The revisions of the track and of the reference.
 type Revisions = [u64; 2];
 
@@ -95,11 +114,20 @@ struct Running {
     job: Job<(Outcome, Duration)>,
 }
 
+/// What the work of one track is against, with whether Up counts.
+enum Target {
+    Track(Arc<Points>, bool),
+    Point(TypedPlace, bool),
+}
+
+/// The points after which the work for a point looks whether it shall stop.
+const CANCEL_STEP: usize = 4_096;
+
 /// The work and the results, kept by the numbers of the tracks.
 #[derive(Default)]
 pub(crate) struct Against {
-    /// The number of the reference of the results.
-    reference: Option<u64>,
+    /// The reference of the results.
+    reference: Option<Reference>,
     entries: BTreeMap<u64, Entry>,
     job: Option<Running>,
     /// How often work was started.
@@ -157,20 +185,65 @@ fn compute([track, reference]: [Arc<Points>; 2], up: bool, progress: &Progress) 
     }
 }
 
+/// The numbers of the points of `track` against the known `place`: all of them, each
+/// by itself. `up` says that Up counts.
+fn compute_to(track: &Points, place: TypedPlace, up: bool, progress: &Progress) -> Outcome {
+    let mut offsets = Vec::new();
+    for (at, point) in track.points().enumerate() {
+        if at % CANCEL_STEP == 0 && progress.is_cancelled() {
+            break;
+        }
+        let found = place.difference(&point.ecef());
+        offsets.push([found.east, found.north, found.up]);
+    }
+    Outcome {
+        moments: offsets.len(),
+        apart_s: 0.0,
+        summary: summary(&offsets),
+        up,
+    }
+}
+
+/// The hover text of a row with numbers against the known point.
+fn point_hover(outcome: &Outcome) -> String {
+    let Some(found) = &outcome.summary else {
+        return NO_POSITION_TEXT.to_owned();
+    };
+    let points = if outcome.moments == 1 {
+        "point"
+    } else {
+        "points"
+    };
+    [
+        format!(
+            "95% of the horizontal distances to the known point, over all points of the \
+             track: {}",
+            distance_text(found.horizontal_95)
+        ),
+        format!("{} {points}", grouped(outcome.moments)),
+        format!("Mean: {}", three(found.mean, outcome.up)),
+        format!("RMS: {}", three(found.rms, outcome.up)),
+        WHOLE_TEXT.to_owned(),
+    ]
+    .join("\n")
+}
+
+/// East, North and Up as a hover text says them.
+fn three([east, north, up]: [f64; 3], counts: bool) -> String {
+    let metres = |value: f64| format!("{} m", number_text(value));
+    let up = match counts {
+        true => metres(up),
+        false => NONE_TEXT.to_owned(),
+    };
+    format!("East {}, North {}, Up {up}", metres(east), metres(north))
+}
+
 /// The hover text of a row with numbers against the reference `name`.
 fn numbers_hover(name: &str, outcome: &Outcome) -> String {
     let Some(summary) = &outcome.summary else {
         return format!(
             "{NO_MOMENT_TEXT}: no epoch of this track is at the time of an epoch of {name}."
         );
-    };
-    let metres = |value: f64| format!("{} m", number_text(value));
-    let three = |[east, north, up]: [f64; 3]| {
-        let up = match outcome.up {
-            true => metres(up),
-            false => NONE_TEXT.to_owned(),
-        };
-        format!("East {}, North {}, Up {up}", metres(east), metres(north))
     };
     let moments = if outcome.moments == 1 {
         "moment"
@@ -183,8 +256,8 @@ fn numbers_hover(name: &str, outcome: &Outcome) -> String {
             distance_text(summary.horizontal_95)
         ),
         format!("{} {moments}", grouped(outcome.moments)),
-        format!("Mean: {}", three(summary.mean)),
-        format!("RMS: {}", three(summary.rms)),
+        format!("Mean: {}", three(summary.mean, outcome.up)),
+        format!("RMS: {}", three(summary.rms, outcome.up)),
         format!(
             "Longest time between the two epochs of a moment: {:.3} s",
             outcome.apart_s
@@ -211,32 +284,37 @@ impl Against {
     }
 
     /// Takes the result of the work that is done, starts the work of the next track
-    /// that is due and gives the texts of the list. `reference` is the place of the
-    /// reference among `tracks`. A change of the reference takes every number away. A
+    /// that is due and gives the texts of the list. `with` is what the tracks are
+    /// compared with, `None` for nothing. A change of it takes every number away. A
     /// track that grows is computed again after a wait; its old number stays until the
     /// new one is there. `ctx` is painted again when work ends and when a wait does.
     pub(crate) fn update(
         &mut self,
         tracks: &[Of<'_>],
-        reference: Option<usize>,
+        with: Option<With>,
         now: Instant,
         ctx: &egui::Context,
     ) -> Listed {
-        let Some(reference) = reference.and_then(|at| tracks.get(at)) else {
+        let found = with.and_then(|with| match with {
+            With::Track(at) => tracks.get(at).map(|of| (Reference::Track(of.id), Some(of))),
+            With::Point { revision, .. } => Some((Reference::Point(revision), None)),
+        });
+        let Some(((identity, reference), with)) = found.zip(with) else {
             self.clear();
             return Listed::default();
         };
-        if self.reference != Some(reference.id) {
+        if self.reference != Some(identity) {
             self.clear();
-            self.reference = Some(reference.id);
+            self.reference = Some(identity);
         }
-        let others = || tracks.iter().filter(|one| one.id != reference.id);
+        let own = reference.map(|of| of.id);
+        let others = || tracks.iter().filter(|one| Some(one.id) != own);
         let shown = |id: u64| others().any(|one| one.id == id);
         self.entries.retain(|&id, _| shown(id));
         self.job.take_if(|running| !shown(running.id));
         self.take(now);
         if self.job.is_none() {
-            self.start(reference, others(), now, ctx);
+            self.start(reference, with, others(), now, ctx);
         }
         self.texts(tracks, reference)
     }
@@ -267,15 +345,17 @@ impl Against {
     /// number first, else the one whose number is the oldest.
     fn start<'a>(
         &mut self,
-        reference: &Of<'_>,
+        reference: Option<&Of<'_>>,
+        with: With,
         others: impl Iterator<Item = &'a Of<'a>>,
         now: Instant,
         ctx: &egui::Context,
     ) {
         let mut next: Option<(Option<Instant>, &Of<'_>)> = None;
         let mut wait: Option<Duration> = None;
+        let of_reference = reference.map_or(0, |of| of.revision);
         for one in others {
-            let revisions = [one.revision, reference.revision];
+            let revisions = [one.revision, of_reference];
             let done_at = match self.entries.get(&one.id) {
                 None => None,
                 Some(entry) if entry.revisions == revisions => continue,
@@ -300,15 +380,30 @@ impl Against {
             }
             return;
         };
-        let points = [Arc::clone(&one.points), Arc::clone(&reference.points)];
-        let both = one.heights.is_some() && reference.heights.is_some();
-        let up = both && no_up(one.heights, reference.heights).is_none();
+        let track = Arc::clone(&one.points);
+        let to = match with {
+            With::Point { place, .. } => {
+                let up = place.height_m.is_some() && one.heights == Some(Heights::Ellipsoid);
+                Target::Point(place, up)
+            }
+            With::Track(_) => {
+                let Some(of) = reference else {
+                    return;
+                };
+                let both = one.heights.is_some() && of.heights.is_some();
+                let up = both && no_up(one.heights, of.heights).is_none();
+                Target::Track(Arc::clone(&of.points), up)
+            }
+        };
         let wake = ctx.clone();
         let job = Job::start(
             "list-numbers",
             move |progress| {
                 let start = Instant::now();
-                let outcome = compute(points, up, progress);
+                let outcome = match to {
+                    Target::Track(of, up) => compute([track, of], up, progress),
+                    Target::Point(place, up) => compute_to(&track, place, up, progress),
+                };
                 (outcome, start.elapsed())
             },
             move || wake.request_repaint(),
@@ -319,14 +414,14 @@ impl Against {
         }
         self.job = Some(Running {
             id: one.id,
-            revisions: [one.revision, reference.revision],
+            revisions: [one.revision, of_reference],
             job,
         });
     }
 
-    fn texts(&self, tracks: &[Of<'_>], reference: &Of<'_>) -> Listed {
+    fn texts(&self, tracks: &[Of<'_>], reference: Option<&Of<'_>>) -> Listed {
         let told = |one: &Of<'_>| {
-            if one.id == reference.id {
+            if reference.is_some_and(|of| of.id == one.id) {
                 return Told {
                     number: Some(REFERENCE_TEXT.to_owned()),
                     hover: REFERENCE_HOVER.to_owned(),
@@ -336,10 +431,16 @@ impl Against {
             match outcome {
                 Some(Some(outcome)) => Told {
                     number: Some(outcome.summary.map_or_else(
-                        || NO_MOMENT_TEXT.to_owned(),
+                        || match reference {
+                            Some(_) => NO_MOMENT_TEXT.to_owned(),
+                            None => NO_POSITION_TEXT.to_owned(),
+                        },
                         |summary| distance_text(summary.horizontal_95),
                     )),
-                    hover: numbers_hover(reference.name, &outcome),
+                    hover: match reference {
+                        Some(of) => numbers_hover(of.name, &outcome),
+                        None => point_hover(&outcome),
+                    },
                 },
                 Some(None) => Told {
                     number: None,
@@ -353,10 +454,13 @@ impl Against {
         };
         Listed {
             rows: tracks.iter().map(|one| (one.origin, told(one))).collect(),
-            note: format!(
-                "Numbers: 95% of the horizontal distances to {}, at the same moments.",
-                reference.name
-            ),
+            note: match reference {
+                Some(of) => format!(
+                    "Numbers: 95% of the horizontal distances to {}, at the same moments.",
+                    of.name
+                ),
+                None => POINT_NOTE_TEXT.to_owned(),
+            },
         }
     }
 }

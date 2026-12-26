@@ -22,7 +22,7 @@ use super::*;
 use crate::estimate::Estimate;
 use crate::map::projection::Camera;
 use crate::open::tests::settle;
-use crate::panels::map::{Colouring, Distance, Lines};
+use crate::panels::map::{Chosen, Colouring, Distance, Lines};
 use crate::track::{SolutionKind, TrackPoint};
 
 /// 35 deg north, 139 deg east, 60 m: where the made-up tracks start.
@@ -302,13 +302,17 @@ fn the_reference_of_the_user_holds_while_it_is_shown() {
     assert_eq!(row(&app, &shapes, "fast.pos")[0], "reference", "K7 default");
     let number = app.files.rows().nth(1).expect("a row").number();
     let slow = TrackOrigin::File(number);
-    app.map.compare.reference = Some(slow);
+    app.map.compare.reference = Some(Chosen::Track(slow));
     let (_, shapes) = shown(&mut app, HIGH);
     assert_eq!(row(&app, &shapes, "slow.pos")[0], "reference", "K7 choice");
     app.layers.hide(slow);
     let (_, shapes) = shown(&mut app, HIGH);
     assert_eq!(row(&app, &shapes, "fast.pos")[0], "reference", "K7 hidden");
-    assert_eq!(app.map.compare.reference, Some(slow), "K7 kept");
+    assert_eq!(
+        app.map.compare.reference,
+        Some(Chosen::Track(slow)),
+        "K7 kept"
+    );
     // The box of its row in the left panel shows it again. The window is high, so that
     // the row stands above the box of the ground map.
     let tall = egui::vec2(1280.0, 1000.0);
@@ -340,7 +344,10 @@ fn one_track_gives_the_text_of_one_track_and_no_line() {
     keep(&mut app, 3.0);
     let (_, shapes) = shown(&mut app, HIGH);
     let words = card_words(&app, &shapes);
-    assert_eq!(words, "Show two tracks to compare them.", "K12");
+    assert_eq!(
+        words, "Show two tracks to compare them.\nKnown point...",
+        "K12"
+    );
     assert!(lines(&shapes).is_empty(), "K12");
 }
 

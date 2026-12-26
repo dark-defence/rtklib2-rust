@@ -18,11 +18,12 @@ use rtklib2_core::time::Time;
 pub(crate) use self::compare::Distance;
 #[cfg(all(test, debug_assertions))]
 pub(crate) use self::compare::Lines;
-pub(crate) use self::compare::{Compare, Compared, number_text, reference_of};
+pub(crate) use self::compare::{Chosen, Compare, Compared, Referred, number_text, reference_of};
 use self::compare::{card, draw};
 pub(crate) use self::legend::Colouring;
 
 use crate::cursor::Held;
+use crate::known_point::{KnownPoint, Source as PointSource};
 use crate::layers::{AllBox, AllBoxes, KmlShown, Position, Shown, kind_name, paint_mark};
 use crate::map::ground::{self, Closer, Ground, Sheets};
 use crate::map::labels::{self, Newest, Wish};
@@ -56,6 +57,17 @@ const WHEEL_DOUBLING_POINTS: f64 = 240.0;
 
 /// A double click this near to the newest mark of a track goes to that position (points).
 const MARK_REACH_POINTS: f32 = 12.0;
+
+/// A pick this near to the dot of a place of a KML file takes that place (points).
+const PICK_REACH_POINTS: f32 = 12.0;
+
+/// The ring of the known point and the arms of its cross from its middle (points, start
+/// values, `untested`).
+const KNOWN_RING: f32 = 9.0;
+const KNOWN_ARM: f32 = 13.0;
+
+/// What the top of the map says while a pick waits.
+const PICK_TEXT: &str = "Click the map to set the known point. Esc stops.";
 
 /// A click or the pointer this near to a mark of a track means that mark (points, start
 /// value, `untested`).
@@ -327,6 +339,14 @@ pub(crate) struct MapView {
     /// The large mark at the last single click, as the marks stood then: a double click
     /// goes there, though the first click may have moved the marks.
     first_click: Option<Option<LargeHit>>,
+    /// The next click picks the known point; the caller sets it.
+    pub(crate) picking: bool,
+    /// The point that the click of this frame picked; the caller takes it.
+    pub(crate) picked: Option<KnownPoint>,
+    /// The button of the known point was pressed; the caller takes it.
+    pub(crate) wants_point: bool,
+    /// The satellites were drawn in the last frame, so a click is theirs.
+    pub(crate) sky_drawn: bool,
     /// Where the large mark of each shown track was drawn in the last frame.
     #[cfg(all(test, debug_assertions))]
     pub(crate) large: Vec<Option<egui::Pos2>>,
@@ -696,6 +716,43 @@ fn buttons(
     .inner
 }
 
+/// The point that a pick at `pos` gives: the place of a KML file whose dot is within
+/// [`PICK_REACH_POINTS`], of two as near that of the file that is first in the list,
+/// else the ground there. `None` beside the globe.
+fn pick_at(projection: &Projection, kml: &[KmlShown<'_>], pos: egui::Pos2) -> Option<KnownPoint> {
+    let parts = kml.iter().flat_map(|file| &file.parts);
+    let near = parts
+        .flat_map(|shapes| shapes.places())
+        .filter_map(|(place, name)| {
+            let away = seen_inside(projection, place)?.distance(pos);
+            (away <= PICK_REACH_POINTS).then_some((away, place, name))
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0));
+    if let Some((_, place, name)) = near {
+        let source = PointSource::Place(name.cloned());
+        return Some(KnownPoint::on_ground(place, source));
+    }
+    let ground = geodetic_to_ecef(&projection.ground_at(pos)?).into_array();
+    Some(KnownPoint::on_ground(ground, PointSource::Picked))
+}
+
+/// The ring with a cross at the known point, over its rim.
+fn known_ring(at: egui::Pos2, color: egui::Color32, rim: egui::Color32) -> Vec<egui::Shape> {
+    let width = draw::LINE_WIDTH;
+    let strokes = [
+        egui::Stroke::new(width + 2.0 * TRACK_EDGE, rim),
+        egui::Stroke::new(width, color),
+    ];
+    let mut out = Vec::new();
+    for stroke in strokes {
+        out.push(egui::Shape::circle_stroke(at, KNOWN_RING, stroke));
+        for arm in [egui::vec2(KNOWN_ARM, 0.0), egui::vec2(0.0, KNOWN_ARM)] {
+            out.push(egui::Shape::line_segment([at - arm, at + arm], stroke));
+        }
+    }
+    out
+}
+
 /// The position that **Go to receiver** looks at: that of the selected receiver, else
 /// that of rtklib2; with a moment its epoch, else its newest point.
 fn receiver_place(tracks: Tracks<'_>) -> Option<(TrackOrigin, [f64; 3])> {
@@ -931,8 +988,15 @@ impl MapView {
             on_satellite = choose_at(&seen, &objects, &mut sky.view.chosen, pos, again);
         }
         self.click = None;
+        self.sky_drawn = sky_drawn;
+        self.picked = None;
         if let Some(pos) = clicked.flatten() {
-            if response.double_clicked() {
+            if self.picking && !sky_drawn {
+                self.picked = pick_at(&seen, tracks.kml, pos);
+                // A pick takes no moment, and a double click after it takes back none.
+                self.click = self.picked.is_some().then_some(MarkClick::One(None));
+                self.first_click = Some(None);
+            } else if response.double_clicked() {
                 self.click = (!sky_drawn).then_some(MarkClick::Double);
             } else {
                 let mark = (!sky_drawn).then(|| self.mark_at(&seen, tracks, pos));
@@ -943,6 +1007,7 @@ impl MapView {
         }
         if response.double_clicked()
             && !on_satellite
+            && self.picked.is_none()
             && let Some(pos) = response.interact_pointer_pos()
         {
             camera = self.double_click(camera, rect, pos, tracks, around);
@@ -1012,18 +1077,28 @@ impl MapView {
             (self.compare.on && marks).then(|| compare::table(tracks, self.compare.reference));
         let table = table.flatten();
         let (every_s, ends) = self.links_of(tracks, table.as_ref(), &projection);
+        let known = tracks.compared.point.filter(|_| marks);
+        let known = known.and_then(|point| {
+            let at = seen_inside(&projection, point.ground())?;
+            Some((at, point.label()))
+        });
+        let mut over_lines = Vec::new();
+        let color = Ink::new(dark, false).colour;
         if self.compare.on && marks {
             let ink = draw::LineInk {
-                color: Ink::new(dark, false).colour,
+                color,
                 rim: edge_colour(dark),
                 rim_width: TRACK_EDGE,
             };
             let around = estimates_of(tracks, self.colour, dark);
             let every = links::shapes(&projection, &ends, ink.color, ink.rim);
             let table = table.as_ref();
-            let shapes = draw::under(&projection, &self.compare, table, &around, every, ink);
-            painter.set(under, egui::Shape::Vec(shapes));
+            over_lines = draw::under(&projection, &self.compare, table, &around, every, ink);
         }
+        if let Some((at, _)) = known {
+            over_lines.extend(known_ring(at, color, edge_colour(dark)));
+        }
+        painter.set(under, egui::Shape::Vec(over_lines));
         #[cfg(all(test, debug_assertions))]
         {
             self.large.clone_from(&newest);
@@ -1040,10 +1115,11 @@ impl MapView {
         let mut taken = vec![scale.area];
         // Names and the lines at the top have their plate without pictures too.
         let named = Ink::plated(dark, over_pictures);
+        let pick = self.picking.then(|| PICK_TEXT.to_owned());
         let top = top_texts(
             &painter,
             &projection,
-            [tracks.shows.map(str::to_owned), state],
+            [pick, tracks.shows.map(str::to_owned), state],
             notice,
             named,
             ink,
@@ -1066,7 +1142,8 @@ impl MapView {
                 dark,
                 every_s,
             };
-            let area = card::show(ui, rect, corner, &card, &mut self.compare);
+            let (area, wanted) = card::show(ui, rect, corner, &card, &mut self.compare);
+            self.wants_point |= wanted;
             taken.push(area);
             #[cfg(all(test, debug_assertions))]
             {
@@ -1099,7 +1176,7 @@ impl MapView {
             let shapes = layer.shapes(&painter, &projection, tracks, &mut taken, named);
             painter.set(over_tracks, egui::Shape::Vec(shapes));
         }
-        let used = names(&painter, &projection, tracks, &newest, taken, named);
+        let used = names(&painter, &projection, tracks, &newest, known, taken, named);
         let used = place_names(&painter, &projection, &places, used, named);
         if !over_pictures && layer.is_none() {
             cities(&painter, &projection, &used, ink.colour);
@@ -1147,14 +1224,18 @@ impl MapView {
         let Some(table) = table else {
             return (None, Vec::new());
         };
-        let Some(reference) = tracks.shown.get(table.reference) else {
+        // Lines at every N seconds are about a track alone.
+        let compare::Referred::Track(of_reference) = table.reference else {
+            return (None, Vec::new());
+        };
+        let Some(reference) = tracks.shown.get(of_reference) else {
             return (None, Vec::new());
         };
         let Some(newest) = reference.track.points().next_back() else {
             return (None, Vec::new());
         };
         let others = tracks.shown.iter().enumerate();
-        let others = others.filter(|&(index, _)| index != table.reference);
+        let others = others.filter(|&(index, _)| index != of_reference);
         let others: Vec<_> = others.map(|(_, one)| links_layer(one.track)).collect();
         let mpp = projection.metres_per_point_at(newest.ground());
         let every_s = self
@@ -1894,6 +1975,7 @@ fn names(
     projection: &Projection,
     tracks: Tracks<'_>,
     newest: &[Option<egui::Pos2>],
+    known: Option<(egui::Pos2, &str)>,
     mut taken: Vec<egui::Rect>,
     ink: Ink,
 ) -> Vec<egui::Rect> {
@@ -1906,6 +1988,10 @@ fn names(
     let mut rings: Vec<(egui::Pos2, String)> = Vec::new();
     // The names at points, each with its point.
     let mut texts: Vec<(egui::Pos2, String)> = Vec::new();
+    if let Some((at, label)) = known {
+        taken.push(square(at, KNOWN_ARM));
+        texts.push((at, label.to_owned()));
+    }
     // The selected receiver first, the others in the order of their tracks, each with
     // its own ring or names.
     let mut ids: Vec<_> = shown
@@ -2714,7 +2800,7 @@ fn scale_bar(
 fn top_texts(
     painter: &egui::Painter,
     projection: &Projection,
-    states: [Option<String>; 2],
+    states: [Option<String>; 3],
     notice: Option<&str>,
     state_ink: Ink,
     ink: Ink,

@@ -21,6 +21,7 @@ use crate::map::projection::Camera;
 use crate::message::Decoded;
 use crate::panels::config::tests::contrast;
 use crate::panels::map::Distance;
+use crate::panels::map::{Chosen, Referred};
 use crate::panels::receivers::AGAIN_TEXT;
 use crate::panels::rtklib2::UNWEIGHTED_TEXT;
 use crate::receivers::RECEIVERS_MAX;
@@ -437,7 +438,7 @@ fn compare_takes_the_track_without_the_weight() {
         TrackOrigin::Processed(entry),
         TrackOrigin::Unweighted(entry),
     ] {
-        app.map.compare.reference = Some(reference);
+        app.map.compare.reference = Some(Chosen::Track(reference));
         let words = all(&mut app);
         assert!(words.contains("log.ubx, no weight"), "{words}");
         let table = app.map.card.as_ref().and_then(|card| card.1.clone());
@@ -445,10 +446,13 @@ fn compare_takes_the_track_without_the_weight() {
         assert_eq!(table.rows.len(), 3, "{reference:?}");
         let (sources, _) = app.receivers.for_map();
         let shown = app.layers.shown_all(&sources, &app.files, true);
-        assert_eq!(shown[table.reference].track.origin(), reference);
+        let Referred::Track(at) = table.reference else {
+            panic!("{:?}", table.reference);
+        };
+        assert_eq!(shown[at].track.origin(), reference);
         for row in &table.rows {
             let measured = matches!(row.distance, Distance::Of { .. });
-            assert_eq!(measured, row.index != table.reference, "{row:?}");
+            assert_eq!(measured, row.index != at, "{row:?}");
             // A line leads from the reference to each other track.
             assert_eq!(row.ends.is_some(), measured, "{row:?}");
             // Each has an estimate to draw an ellipse of.

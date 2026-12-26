@@ -7,7 +7,9 @@ use std::time::Instant;
 use rtklib2_core::coord::{EnuVector, Geodetic, enu_to_ecef, geodetic_to_ecef};
 
 use super::*;
+use crate::known_point::{KnownPoint, Source};
 use crate::layers::{Mark, Shown};
+use crate::series::origin::TypedPlace;
 use crate::track::{Points, Track};
 
 fn midnight() -> Time {
@@ -70,6 +72,18 @@ fn slow() -> Track {
 
 /// The table of `tracks` at `at` seconds, with or without Play.
 fn rows(tracks: &[&Track], at: Option<f64>, playing: bool, choice: Option<usize>) -> Table {
+    let choice = choice.map(|one| Chosen::Track(tracks[one].origin()));
+    let heights = vec![Some(Heights::Ellipsoid); tracks.len()];
+    rows_with(tracks, at, playing, (choice, None, &heights))
+}
+
+/// [`rows`] with the known point `point` and the heights of the tracks.
+fn rows_with(
+    tracks: &[&Track],
+    at: Option<f64>,
+    playing: bool,
+    (choice, point, heights): (Option<Chosen>, Option<&KnownPoint>, &[Option<Heights>]),
+) -> Table {
     let shown: Vec<Shown<'_>> = tracks
         .iter()
         .map(|track| Shown {
@@ -85,7 +99,6 @@ fn rows(tracks: &[&Track], at: Option<f64>, playing: bool, choice: Option<usize>
     let layers: Vec<&dyn Epochs> = tracks.iter().map(|one| one.epochs() as _).collect();
     let at = at.map(|at| midnight() + at);
     let marks = at.map(|at| cursor::marks(&layers, at));
-    let heights = vec![Some(Heights::Ellipsoid); tracks.len()];
     let tracks_of = Tracks {
         shown: &shown,
         kml: &[],
@@ -98,10 +111,10 @@ fn rows(tracks: &[&Track], at: Option<f64>, playing: bool, choice: Option<usize>
         compared: Compared {
             at,
             end: None,
-            heights: &heights,
+            heights,
+            point,
         },
     };
-    let choice = choice.map(|one| tracks[one].origin());
     table(tracks_of, choice).expect("a table")
 }
 
@@ -131,6 +144,65 @@ fn a_held_mark_is_measured_at_the_moment_that_both_have() {
     let playing = rows(&[&fast, &slow], Some(3.3), true, None);
     assert_eq!(offset(&playing, 1), [5.0, 2.0, 1.0], "K15");
     assert_eq!(playing.rows[1].age_s, None, "K15");
+}
+
+/// A known point under the start of [`run`], with or without the height of [`base`].
+fn known(height: bool) -> KnownPoint {
+    KnownPoint {
+        place: TypedPlace {
+            latitude_deg: 35.0,
+            longitude_deg: 139.0,
+            height_m: height.then_some(60.0),
+        },
+        source: Source::Typed,
+    }
+}
+
+// The known point has every moment: each row is that of the mark of its track, and at a
+// held mark it says its age while the time stands. Up needs two ellipsoid heights.
+#[test]
+fn the_rows_of_a_known_point_are_those_of_the_marks() {
+    let (fast, slow) = (fast(), slow());
+    let point = known(true);
+    let heights = [Some(Heights::Ellipsoid), Some(Heights::Geoid)];
+    let chosen = (Some(Chosen::Point), Some(&point), &heights[..]);
+    let got = rows_with(&[&fast, &slow], Some(3.3), false, chosen);
+    assert_eq!(got.reference, Referred::Point);
+    assert!(got.found);
+    assert_eq!(offset(&got, 0)[..2], [0.0, 33.0]);
+    assert_eq!(offset(&got, 1)[..2], [5.0, 32.0]);
+    let age = got.rows[1]
+        .age_s
+        .expect("the mark of the slow track is held");
+    assert!((age - 0.3).abs() < 1e-9, "{age}");
+    assert_eq!(got.rows[0].age_s, None);
+    for (row, up) in got.rows.iter().zip([true, false]) {
+        let Distance::Of { up: has, .. } = row.distance else {
+            panic!("{row:?}");
+        };
+        assert_eq!(has, up, "{row:?}");
+        assert_eq!(row.ends.expect("a line")[0], point.ground());
+    }
+    let playing = rows_with(&[&fast, &slow], Some(3.3), true, chosen);
+    assert_eq!(playing.rows[1].age_s, None);
+    let flat = known(false);
+    let chosen = (Some(Chosen::Point), Some(&flat), &heights[..]);
+    let got = rows_with(&[&fast, &slow], Some(3.3), false, chosen);
+    assert!(
+        got.rows
+            .iter()
+            .all(|row| matches!(row.distance, Distance::Of { up: false, .. }))
+    );
+}
+
+// The point chosen and then removed gives the default reference back.
+#[test]
+fn a_choice_of_no_known_point_is_the_default() {
+    let (fast, slow) = (fast(), slow());
+    let heights = [Some(Heights::Ellipsoid); 2];
+    let chosen = (Some(Chosen::Point), None, &heights[..]);
+    let got = rows_with(&[&fast, &slow], Some(3.0), false, chosen);
+    assert_eq!(got.reference, Referred::Track(0));
 }
 
 // The age is that of the pair: the mark of the fast track is of the moment itself.
@@ -182,7 +254,7 @@ fn the_step_of_a_third_track_does_not_decide_the_pair() {
     let b = fast();
     let c = track(3, &shifted, 1.0, run);
     let got = rows(&[&b, &c, &a], Some(5.2), false, Some(1));
-    assert_eq!(got.reference, 1, "K18");
+    assert_eq!(got.reference, Referred::Track(1), "K18");
     let [east, north, up] = offset(&got, 2);
     // A at 4.0 minus C at 4.4.
     assert_eq!([east, north, up], [5.0, -2.0, 1.0], "K18");
