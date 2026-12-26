@@ -45,6 +45,7 @@ use crate::map::projection::{Camera, Projection, on_ground};
 use crate::map::source::{Source, TileId};
 use crate::message::Decoded;
 use crate::net::Answer;
+use crate::panels::map::Chosen;
 use crate::panels::map::Lines;
 use crate::panels::satellites::receiver_position;
 use crate::recording::tests::{LogFile, mixed_dated};
@@ -1958,6 +1959,74 @@ fn picture_compute_again() {
                 assert!(!app.entry().has_session(), "{name}");
                 let file = format!("again-{name}-{size_name}-{theme_name}.png");
                 write(&folder, &file, &shot.image);
+            }
+        }
+    }
+}
+
+// Pictures of the known point: its window, a pick that waits, the card and the list with
+// it, and the view Plots; the guide does not show them.
+#[test]
+#[ignore = "draws pictures for the guide"]
+fn picture_known_point() {
+    let folder = std::env::var_os(OUTPUT_VARIABLE)
+        .map(PathBuf::from)
+        .expect("RTKLIB2_GUIDE_IMAGES names the output folder");
+    assert!(
+        folder.is_absolute(),
+        "a relative folder is inside the crate"
+    );
+    std::fs::create_dir_all(&folder).expect("make the folder");
+    let state = renderer();
+    let (lat, lon) = place(0.0, 0.0);
+    let typed = [
+        format!("{lat:.9}"),
+        format!("{lon:.9}"),
+        format!("{HEIGHT_M:.3}"),
+    ];
+    for (theme, theme_name) in [(egui::Theme::Dark, "dark"), (egui::Theme::Light, "light")] {
+        for screen in [egui::vec2(1280.0, 800.0), egui::vec2(800.0, 500.0)] {
+            for name in ["window", "pick", "card", "plots"] {
+                let mut app = App::offline();
+                app.connection = ConnectionPanel::with_texts(PORT, RECORD_FILE);
+                open_compared(&mut app);
+                app.view = View::Map;
+                app.ground.base = Base::Satellite;
+                app.ground.roads = false;
+                app.map.compare.on = true;
+                let (lat, lon) = place(-4.0, 3.0);
+                app.map.camera = Some(Camera {
+                    lat: lat.to_radians(),
+                    lon: lon.to_radians(),
+                    width_m: 40.0,
+                });
+                app.map.stay();
+                let time = Time::from_gps_week(WEEK, 388_803.3).expect("a time");
+                app.cursor.keep(time);
+                app.known.open();
+                app.known.fill(typed.each_ref().map(String::as_str));
+                app.known.use_fields_of_window();
+                app.map.compare.reference = Some(Chosen::Point);
+                match name {
+                    "window" => app.known.open(),
+                    "pick" => app.known.start_pick(),
+                    "plots" => {
+                        app.view = View::Plots;
+                        app.plots.relative_to_known_point();
+                    }
+                    _ => (),
+                }
+                let answer = |app: &mut App, _: u32| {
+                    while app.pictures.serve(Instant::now(), tile_answer).is_some() {}
+                    Vec::new()
+                };
+                let shot =
+                    shoot_frames(&state, &mut app, theme, screen, 1.0, GROUND_FRAMES, answer);
+                write(
+                    &folder,
+                    &format!("known-{name}-{}x{}-{theme_name}.png", screen.x, screen.y),
+                    &shot.image,
+                );
             }
         }
     }
