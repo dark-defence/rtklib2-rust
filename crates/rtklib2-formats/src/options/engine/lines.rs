@@ -61,9 +61,11 @@ const GLONASS_AMBIGUITIES: [&str; 4] = ["OFF", "ON", "AutoCal", "Fix and Hold"];
 /// Words of the bits of `pos1-tidecorr`.
 const TIDES: [(i32, &str); 3] = [(1, "solid"), (2, "otl"), (4, "spole")];
 
-/// Numbers of `pos1-posmode` that decide which lines there are.
+/// The number of `single` in `pos1-posmode`: the run has no base and no filter.
 const SINGLE: i32 = 0;
+/// The number of `kinematic` in `pos1-posmode`, the first mode with ambiguity lines.
 const KINEMATIC: i32 = 2;
+/// The number of `movingbase` in `pos1-posmode`, the mode with a `baseline` line.
 const MOVING_BASE: i32 = 5;
 /// The last mode that is not a precise point positioning mode.
 const FIXED: i32 = 6;

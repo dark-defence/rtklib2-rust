@@ -665,6 +665,10 @@ impl OptionSet {
     /// [`OptionSet::post_options`] and [`OptionSet::pos_options`], in the order of an
     /// option file.
     ///
+    /// Nor does it name `out-outopt`: [`OptionSet::pos_options`] leaves these lines out.
+    /// When [`OptionSet::writes_option_lines`] is true, put [`OptionSet::option_lines`]
+    /// into [`PosOptions::option_lines`](crate::pos::PosOptions::option_lines).
+    ///
     /// The list does not name `out-outstat`: no method takes it into options. A program
     /// that wants a status file reads the key with [`OptionSet::get`] and writes the
     /// file with [`StatusWriter`](crate::status::StatusWriter).
