@@ -35,7 +35,7 @@ use rtklib2_formats::rtcm3::{Rtcm3Decoder, Rtcm3Frame, Rtcm3Reader};
 use rtklib2_formats::ubx::cfg::{AckOutcome, DEFAULT_ACK_TIMEOUT};
 use rtklib2_formats::ubx::decoder::UbxDecoder;
 use rtklib2_formats::ubx::{Frame, FrameReader};
-use rtklib2_stream::ntrip::{NtripClient, NtripSettings};
+use rtklib2_stream::ntrip::{NtripClient, NtripSettings, Refusal};
 use rtklib2_stream::serial::{SerialPort, SerialSettings};
 
 // The helpers of the local test data folder (receiver logs stay local).
@@ -1033,8 +1033,27 @@ fn connect_base(settings: &NtripSettings) -> Result<NtripClient, rtklib2_stream:
     NtripClient::connect(settings, CONNECT_LIMIT)
 }
 
-/// Connects once and reads the base. The error texts come from `Display` only: the
-/// `Debug` text of the settings or of the client would show private values.
+/// The text of a connect error. A caster chooses the text of some refusals and may send
+/// back the mountpoint, host or user in it: a fixed text stands for it. Of an HTTP
+/// status line only a status code of three digits stays.
+fn connect_error_text(error: &rtklib2_stream::Error) -> String {
+    use rtklib2_stream::Error::NtripRefused;
+    match error {
+        NtripRefused(Refusal::Http(line)) => {
+            let code = line.split_ascii_whitespace().nth(1);
+            match code.filter(|c| c.len() == 3 && c.bytes().all(|b| b.is_ascii_digit())) {
+                Some(code) => format!("NTRIP caster refused with HTTP status {code}"),
+                None => "NTRIP caster refused with an HTTP status line".into(),
+            }
+        }
+        NtripRefused(Refusal::Error(_)) => "NTRIP caster refused with an ERROR line".into(),
+        // The other errors hold fixed texts and texts of the system.
+        error => error.to_string(),
+    }
+}
+
+/// Connects once and reads the base. No error text comes from `Debug`, which would show
+/// private values of the settings or of the client.
 fn record_base(
     connect: impl FnOnce() -> Result<NtripClient, rtklib2_stream::Error>,
     live: &Sender<()>,
@@ -1052,7 +1071,10 @@ fn record_base(
         ),
         Err(error) => BaseLog {
             data: Vec::new(),
-            end: Some(format!("connect to the caster: {error}")),
+            end: Some(format!(
+                "connect to the caster: {}",
+                connect_error_text(&error)
+            )),
         },
     }
 }
@@ -2254,17 +2276,18 @@ fn base_settings_name_the_variable_and_hold_no_value() {
     }
 }
 
-#[test]
-fn base_refusal_text_holds_no_private_value() {
+/// The end text of the base after a caster on `127.0.0.1` gave `answer` to the request
+/// and closed.
+fn refused_end(variables: &mut BTreeMap<&'static str, String>, answer: &str) -> String {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port().to_string();
+    let answer = answer.to_string();
     let caster = std::thread::spawn(move || {
         if let Some(mut stream) = loopback::try_accept_before(&listener) {
             loopback::read_request(&mut stream);
-            let _ = stream.write_all(b"HTTP/1.0 401 Unauthorized\r\n\r\n");
+            let _ = stream.write_all(answer.as_bytes());
         }
     });
-    let mut variables = base_variables();
     variables.insert(CASTER_PORT_VARIABLE, port);
     let settings = base_settings(&|name| variables.get(name).cloned()).unwrap();
     let (live, _live_receiver) = mpsc::channel();
@@ -2272,14 +2295,49 @@ fn base_refusal_text_holds_no_private_value() {
     let connect = || loopback::repeat_connect(|| connect_base(&settings));
     let end = record_base(connect, &live, &stop_receiver).end.unwrap();
     caster.join().unwrap();
-    assert!(end.contains("401 Unauthorized"), "{end}");
-    for name in [
-        HOST_VARIABLE,
-        MOUNTPOINT_VARIABLE,
-        USER_VARIABLE,
-        PASSWORD_VARIABLE,
-    ] {
-        assert!(!end.contains(&variables[name]), "{name} is in the text");
+    end
+}
+
+// A caster may send the request back in its answer.
+#[test]
+fn base_refusal_text_holds_no_private_value() {
+    let mut variables = base_variables();
+    let private = [HOST_VARIABLE, MOUNTPOINT_VARIABLE, USER_VARIABLE].map(|n| &variables[n]);
+    let echo = private.map(String::as_str).join(" ");
+    let mountpoint = variables[MOUNTPOINT_VARIABLE].clone();
+    // (answer of the caster, a part that the text must hold)
+    let cases = [
+        ("HTTP/1.0 401 Unauthorized\r\n".into(), "401 Unauthorized"),
+        (format!("HTTP/1.0 403 {echo}\r\n"), "HTTP status 403"),
+        (format!("HTTP/1.1 {echo}\r\n"), "an HTTP status line"),
+        (
+            format!("HTTP/1.1 4040 {mountpoint}\r\n"),
+            "an HTTP status line",
+        ),
+        // A client request has no `ERROR` answer: the close ends it.
+        (format!("ERROR - {echo}\r\n"), "connect to the caster"),
+    ];
+    let mut ends = Vec::new();
+    for (answer, expected) in cases {
+        ends.push((refused_end(&mut variables, &answer), expected));
+    }
+    // The refusal of an `ERROR` line comes from a server request only.
+    let (live, _live_receiver) = mpsc::channel();
+    let (_stop, stop_receiver) = mpsc::channel();
+    let refusal = Refusal::Error(format!("ERROR - {echo}"));
+    let connect = || Err(rtklib2_stream::Error::NtripRefused(refusal));
+    let end = record_base(connect, &live, &stop_receiver).end.unwrap();
+    ends.push((end, "an ERROR line"));
+    for (end, expected) in ends {
+        assert!(end.contains(expected), "{end}");
+        for name in [
+            HOST_VARIABLE,
+            MOUNTPOINT_VARIABLE,
+            USER_VARIABLE,
+            PASSWORD_VARIABLE,
+        ] {
+            assert!(!end.contains(&variables[name]), "{name} is in the text");
+        }
     }
 }
 
