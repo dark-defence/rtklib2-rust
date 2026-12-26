@@ -545,6 +545,28 @@ mod draw {
     }
 
     #[test]
+    fn the_pointer_on_a_row_shows_its_texts_with_escapes() {
+        let mut app = with_table(vec![hidden_entry("ONE", "1")]);
+        app.ctx.enable_accesskit();
+        app.ctx.all_styles_mut(|style| {
+            style.interaction.tooltip_delay = 0.0;
+            style.interaction.show_tooltips_only_when_still = false;
+        });
+        app.view = View::Corrections;
+        view(&mut app);
+        let at = spoken(&mut app, r"ONE\u{202e}");
+        let ctx = app.ctx.clone();
+        let mut drawn = view(&mut app);
+        for _ in 0..3 {
+            let events = vec![egui::Event::PointerMoved(at)];
+            drawn = frame_of(&ctx, SCREEN, events, |ui| app.draw(ui));
+        }
+        let hover = "\\u{202e}City\n\\u{202e}1004\n\\u{202e}NET";
+        assert!(drawn.has(hover), "{}", drawn.text);
+        assert!(!drawn.text.contains('\u{202e}'));
+    }
+
+    #[test]
     fn only_the_rows_in_view_of_a_long_list_are_drawn() {
         let rows = (0..5000)
             .map(|i| hidden_entry(&format!("M{i:04}"), "0"))
