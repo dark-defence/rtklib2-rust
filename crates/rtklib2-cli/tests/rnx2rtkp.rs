@@ -20,6 +20,8 @@
 
 #[path = "../../rtklib2-formats/tests/common/mod.rs"]
 mod common;
+#[path = "rnx2rtkp_names/mod.rs"]
+mod names;
 #[path = "../../rtklib2-formats/tests/rtk_harness/mod.rs"]
 mod rtk_harness;
 mod shared;
@@ -694,8 +696,8 @@ fn a_key_word_with_no_value_in_the_output_name_is_an_error() {
     let folder = TempDir::new("key-words");
     for (name, text) in [
         ("out_%Y.pos", "a key word of time needs -ts"),
-        ("out_%r.pos", "no name for %r"),
-        ("out_%b.pos", "no name for %b"),
+        ("out_%r.pos", "no name for %r (--rover)"),
+        ("out_%b.pos", "no name for %b (--base)"),
     ] {
         let stderr = refused_in(&folder.0, &["-p", "0", "-o", name], false);
         assert_eq!(stderr, format!("{name}: {text}\n"));
