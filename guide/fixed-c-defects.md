@@ -32,7 +32,7 @@ row is complete on its own. Unless a row says so, it makes no claim that the cas
 happens in real data. A row says when a stored run of the tests reaches the case.
 
 Areas of this page, in order: Time and coordinates (1); Navigation data (2); RTK (23);
-Post-processing (5); Solution and text formats (20); Option files (6); RINEX (12);
+Post-processing (7); Solution and text formats (20); Option files (6); RINEX (12);
 RTCM 3 (17); UBX (11); Converter (5); Streams and stream server (9); NTRIP (5);
 Programs (8).
 
@@ -554,6 +554,35 @@ Programs (8).
   `Q=0, Time mark is not valid`.
 - Effect: No time of an event is lost. The marks of the tests are made up, not from a
   receiver.
+
+### KD-PP12
+
+- Kind: data loss or damage of a file.
+- Defined in: `rtklib2_stream::post_files` (file
+  `crates/rtklib2-stream/src/post_files.rs`).
+- C place: `src/postpos.c`: function `execses_r`, lines 1229-1278.
+- C does: With several rovers and an output name without `%r`, each rover writes the same
+  file, and the result of the last one stays. The run ends with no message.
+- rtklib2 does: Ends with an error before any file is read, when two stations of a call
+  would write one `.pos` file, status file or events file.
+- Effect: No result is written over. Seen in a run of the C program.
+
+### KD-PP13
+
+- Kind: data loss or damage of a file.
+- Defined in: `rtklib2_stream::post_files` (file
+  `crates/rtklib2-stream/src/post_files.rs`).
+- C place: `src/postpos.c`: function `execses`, lines 1153-1155; function `postpos`, lines
+  1401-1470.
+- C does: With sessions and one output file, the events file is started new in each
+  session, so the marks of earlier sessions are lost. A second rover with no marks gets a
+  line of the first. An output name whose time keyword gives one name for several sessions
+  (a name of the year) keeps the result of the last session only.
+- rtklib2 does: One events file has the marks of all sessions of its `.pos` file, each mark
+  once, and one `.pos` file has all sessions that have its name.
+- Effect: No mark and no session is lost. The part about the events file was seen in a run
+  of the C program for the second rover and read in the source for the sessions; marks of
+  the tests are made up.
 
 ## Solution and text formats
 

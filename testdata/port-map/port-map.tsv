@@ -289,9 +289,9 @@ src/postpos.c	996	outhead	Post-processing (rnx2rtkp)	Done	crates/rtklib2-stream/
 src/postpos.c	1019	openfile	Post-processing (rnx2rtkp)	Out			replaced by Rust means: a run keeps its output open, so no file is opened again to append	
 src/postpos.c	1026	namefiletm	Post-processing (rnx2rtkp)	Done	crates/rtklib2-stream/src/post_files.rs::events_name	crates/rtklib2-stream/tests/post_files.rs::the_events_file_is_named_after_the_file_name_of_the_output	only the file name is cut	
 src/postpos.c	1043	execses	Post-processing (rnx2rtkp)	Partly	crates/rtklib2-stream/src/post_files.rs::run_to_files	crates/rtklib2-stream/tests/post_files.rs::a_run_with_a_step_and_a_span_gives_the_files_of_c	one run over given files; missing: IONEX, ERP and bias files, ocean loading	
-src/postpos.c	1229	execses_r	Post-processing (rnx2rtkp)	New				
-src/postpos.c	1280	execses_b	Post-processing (rnx2rtkp)	New				
-src/postpos.c	1381	postpos	Post-processing (rnx2rtkp)	New				yes
+src/postpos.c	1229	execses_r	Post-processing (rnx2rtkp)	Done	crates/rtklib2-stream/src/post_files/plan.rs::run_all	crates/rtklib2-stream/tests/post_files/plan.rs::two_rovers_of_a_key_word_give_the_two_files_of_c	two rovers with one output name are refused (KD-PP12, rustdoc of post_files.rs)	
+src/postpos.c	1280	execses_b	Post-processing (rnx2rtkp)	Done	crates/rtklib2-stream/src/post_files/plan.rs::plan	crates/rtklib2-stream/tests/post_files/plan.rs::two_rovers_of_a_key_word_give_the_two_files_of_c	a list of base stations; SP3 and SBAS log inputs are those of other rows	
+src/postpos.c	1381	postpos	Post-processing (rnx2rtkp)	Done	crates/rtklib2-stream/src/post_files/plan.rs::plan crates/rtklib2-stream/src/post_files/plan.rs::run_all	crates/rtklib2-stream/tests/post_files/plan.rs::a_pattern_gives_the_file_of_c_and_its_name_in_the_header crates/rtklib2-stream/tests/post_files/plan.rs::sessions_of_one_file_have_the_lines_of_the_two_c_runs	SSR and precise files are those of other rows; no C check for: sessions in one file; difference KD-PP13 (rustdoc of post_files.rs)	yes
 src/ppp.c	121	STD	PPP	Planned				
 src/ppp.c	127	pppoutstat	PPP	Planned				yes
 src/ppp.c	207	testeclipse	PPP	Planned				
@@ -1250,7 +1250,7 @@ src/rtkcmn.c	3224	savenav	Real-time server, rtkrcv	New			navigation data file of
 src/rtkcmn.c	3279	freeobs	Common utilities	Out			replaced by Rust means: Drop frees the memory	yes
 src/rtkcmn.c	3293	freenav	Common utilities	Out			replaced by Rust means: Drop frees the memory	yes
 src/rtkcmn.c	3309	execcmd	Common utilities	New			starts outside programs; execcmd is also used by the FTP stream	yes
-src/rtkcmn.c	3342	expath	Common utilities	Partly	crates/rtklib2-cli/src/convbin/paths.rs::expand	crates/rtklib2-cli/tests/convbin.rs::wildcard_inputs_equal_c crates/rtklib2-cli/tests/convbin.rs::default_names_equal_c	missing: the rule of C on Windows (KD-CB4 of crates/rtklib2-cli/src/convbin/mod.rs)	yes
+src/rtkcmn.c	3342	expath	Common utilities	Partly	crates/rtklib2-stream/src/patterns.rs::expand	crates/rtklib2-cli/tests/convbin.rs::wildcard_inputs_equal_c crates/rtklib2-cli/tests/convbin.rs::default_names_equal_c	missing: the rule of C on Windows (KD-CB4 of crates/rtklib2-cli/src/convbin/mod.rs)	yes
 src/rtkcmn.c	3407	mkdir_r	Common utilities	Out			replaced by Rust means: std::fs::create_dir_all; the callers must create the folder	
 src/rtkcmn.c	3453	createdir	Common utilities	Out			replaced by Rust means: std::fs::create_dir_all; the callers must create the folder	yes
 src/rtkcmn.c	3466	repstr	Common utilities	Done	crates/rtklib2-formats/src/keywords.rs::replace_keywords	crates/rtklib2-formats/src/keywords.rs::utest2_reppath	the text replacement is inside replace_keywords; no C check for: a replacement text that holds its own pattern (unit tests only)	

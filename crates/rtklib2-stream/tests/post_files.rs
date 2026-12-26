@@ -10,6 +10,8 @@
 
 #[path = "../../rtklib2-formats/tests/common/mod.rs"]
 mod common;
+#[path = "post_files/plan.rs"]
+mod plan_runs;
 #[path = "../../rtklib2-formats/tests/rtk_harness/mod.rs"]
 mod rtk_harness;
 #[path = "../../rtklib2-formats/tests/status_text/mod.rs"]
