@@ -1,9 +1,11 @@
 //! The one rule that compares a sentence of `rtklib2_formats::nmea` with a sentence of the
 //! C program. A test file uses it as `mod common; mod nmea_text;`.
 //!
-//! Text fields are equal. Latitude and longitude are compared by the bound of the position,
-//! as `nmea_reference.rs` explains, and the altitude by half a print step of each side plus
-//! that bound. Speed and course are compared by one print step (0.01 knot, 0.01 deg), the
+//! Text fields are equal. Latitude, longitude and altitude pass through `sin`, `cos`,
+//! `atan2` (engine) and a power function (C), so they are compared by a bound on every host
+//! and build, never as text. All bounds there are print rounding: latitude and longitude
+//! have the position bound of the single point check (`common::POSITION_BOUND`) plus half a
+//! print step of `%010.7f`; the altitude has half a print step of each side plus that bound. Speed and course are compared by one print step (0.01 knot, 0.01 deg), the
 //! angle of the error ellipse by one print step (0.001 deg), and the deviations and axes by
 //! `DEVIATION_BOUND`. One step is right for the angle: the C program and the library differ
 //! by the single precision of the covariance in C, at most 0.00008 deg in the stored runs,
@@ -100,7 +102,7 @@ fn assert_near(context: &str, ours: &[&str], c: &[&str], places: &[usize], bound
     for &field in places {
         let difference = (number(context, ours[field]) - number(context, c[field])).abs();
         assert!(
-            difference <= bound + FLOAT_MARGIN,
+            difference <= bound,
             "{context}: field {field}: {} against {}",
             ours[field],
             c[field]
@@ -252,7 +254,7 @@ pub fn assert_sentence(context: &str, ours: &str, c_line: &str) {
         "$GPRMC" => {
             assert_equal(context, &ours, &c, &[1, 2, 4, 6, 9, 10, 11, 12, 13]);
             assert_place(context, &ours, &c, 3);
-            assert_near(context, &ours, &c, &[7, 8], SPEED_STEP);
+            assert_near(context, &ours, &c, &[7, 8], SPEED_STEP + FLOAT_MARGIN);
         }
         "$GPGGA" => {
             assert_equal(context, &ours, &c, &[1, 3, 5, 6, 7, 8, 10, 11, 12, 13, 14]);
@@ -262,7 +264,7 @@ pub fn assert_sentence(context: &str, ours: &str, c_line: &str) {
         "$GPGST" => {
             assert_equal(context, &ours, &c, &[1, 2]);
             assert_near(context, &ours, &c, &[3, 4, 6, 7, 8], DEVIATION_BOUND);
-            assert_near(context, &ours, &c, &[5], ANGLE_STEP);
+            assert_near(context, &ours, &c, &[5], ANGLE_STEP + FLOAT_MARGIN);
         }
         other => panic!("{context}: no rule for {other}"),
     }
