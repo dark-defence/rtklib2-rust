@@ -59,6 +59,7 @@ mod setup;
 #[cfg(test)]
 mod tests;
 
+use std::cell::Cell;
 use std::io::{self, BufWriter, Write};
 use std::ops::ControlFlow;
 use std::process::ExitCode;
@@ -67,12 +68,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use args::{Command, Config, HELP_TEXT};
 use rtklib2_core::post::{Direction, PostMethod, PostStep};
-use rtklib2_formats::keywords::has_time_keyword;
 use rtklib2_formats::options::{OptionSet, read_options_file};
 use rtklib2_formats::pos::PosForm;
 use rtklib2_stream::file::OutputFailure;
 use rtklib2_stream::post_files::{
-    PostData, PostError, PostFiles, PostReport, PostSpan, run_to_files, run_to_writer,
+    PlanTemplate, PostData, PostError, PostReport, PostSpan, plan, run_all, run_to_writer,
 };
 
 use crate::options::OptionError;
@@ -81,9 +81,6 @@ use crate::{EXIT_USAGE, version_text};
 
 /// Exit code of an error that is not one of the command line.
 const EXIT_FAILURE: u8 = 1;
-
-/// The names of the receivers in a file name, which this command does not replace.
-const RECEIVER_KEYWORDS: [&str; 2] = ["%r", "%b"];
 
 /// Reads the arguments after the command name. Gives the arguments of a run, or
 /// the exit code of a program that is done: the help, the version or an error,
@@ -137,6 +134,9 @@ fn option_set(config: &Config, messages: &mut dyn Write) -> Result<OptionSet, Op
 /// The text of an error of the run.
 fn error_text(error: &PostError) -> String {
     match error {
+        PostError::NoTimeForKeyword { name } => {
+            format!("{name}: a key word of time needs -ts")
+        }
         PostError::Output { name, error } => match &error.failure {
             OutputFailure::InputAlias { .. } => format!("output names an input file: {name}"),
             OutputFailure::Open { error, .. } => format!("file open error: {name}: {error}"),
@@ -149,10 +149,35 @@ fn error_text(error: &PostError) -> String {
     }
 }
 
-/// Runs the parsed command: the options, the checks of the options and the run
-/// over the files. The `.pos` text goes to `out` when `-o` names no file. Gives
-/// the count of epochs that the observer saw, the count of passes of the run over
-/// the rover epochs and the report.
+/// What the runs of a call did.
+struct Done {
+    /// The epochs that the observer saw in the last run.
+    seen: usize,
+    /// The passes of a run over the rover epochs.
+    passes: usize,
+    /// Whether the names gave more than one run.
+    several: bool,
+    /// One report for each `.pos` file that was written; one for standard output.
+    reports: Vec<PostReport>,
+}
+
+/// The names of the runs of the arguments: the inputs, which may hold `*` and key
+/// words, sorted into rover, base and navigation files.
+fn template(config: &Config, set: &OptionSet) -> Result<PlanTemplate, PostError> {
+    let mut span = PostSpan::default();
+    span.start = config.start;
+    span.end = config.end;
+    span.interval = (config.interval > 0.0).then_some(config.interval);
+    let mut template = PlanTemplate::default();
+    template.files.protected = setup::protected(config, set);
+    template.span = span;
+    template.output = config.output.clone().unwrap_or_default();
+    template.sort_arguments(&config.inputs)?;
+    Ok(template)
+}
+
+/// Runs the parsed command: the options, the checks of the options and the runs
+/// over the files. The `.pos` text goes to `out` when `-o` names no file.
 ///
 /// # Errors
 ///
@@ -162,7 +187,7 @@ fn attempt(
     out: &mut dyn Write,
     messages: &mut dyn Write,
     stop: Stop<'_>,
-) -> Result<(usize, usize, PostReport), String> {
+) -> Result<Done, String> {
     let set = option_set(config, messages).map_err(|error| error.to_string())?;
     // The antenna types are not refused here: `setup::set_antennas` takes them.
     let refused: Vec<String> = set
@@ -188,23 +213,14 @@ fn attempt(
     if single && set.pos_options().0.form == PosForm::Baseline {
         return Err("east, north, up needs a base station".to_owned());
     }
-    if let Some(name) = &config.output
-        && (has_time_keyword(name) || RECEIVER_KEYWORDS.iter().any(|key| name.contains(key)))
-    {
-        return Err(format!("key words in names are not supported: {name}"));
-    }
     let base = setup::base_position(&set, single)?;
     let antennas = match single {
         true => None,
         false => setup::antenna_file(&set, messages)?,
     };
-    let mut files =
-        PostFiles::from_arguments(&config.inputs).map_err(|error| error_text(&error))?;
-    files.protected = setup::protected(config, &set);
-    let mut span = PostSpan::default();
-    span.start = config.start;
-    span.end = config.end;
-    span.interval = (config.interval > 0.0).then_some(config.interval);
+    let runs = template(config, &set)
+        .and_then(|template| plan(&template))
+        .map_err(|error| error_text(&error))?;
     let output = setup::output(&set, config.separator.as_deref());
 
     let Stop {
@@ -212,76 +228,103 @@ fn attempt(
         listen,
         epoch,
     } = stop;
+    let mut listening = false;
+    let seen = Cell::new(0);
+    // Called once for each run; the handlers are set at the first one.
     let mut prepare = |data: &PostData, _: &mut _| {
-        listen(&flag)
-            .map_err(|error| PostError::Refused(format!("signal handler error: {error}")))?;
+        if !listening {
+            listen(&flag)
+                .map_err(|error| PostError::Refused(format!("signal handler error: {error}")))?;
+            listening = true;
+        }
+        seen.set(0);
         let mut options = options.clone();
         if let Some(file) = &antennas {
             setup::set_antennas(&set, data, file, &mut options, messages);
         }
         Ok(options)
     };
-    let mut seen = 0;
     let mut observer = |_: &PostStep<'_>| {
-        seen += 1;
-        epoch(seen);
+        seen.set(seen.get() + 1);
+        epoch(seen.get());
         if flag.load(Ordering::SeqCst) {
             ControlFlow::Break(())
         } else {
             ControlFlow::Continue(())
         }
     };
-    let report = match &config.output {
-        Some(name) => run_to_files(
-            &files,
-            &span,
-            &base,
-            &output,
-            name,
-            &mut prepare,
-            &mut observer,
-        ),
-        None => run_to_writer(
-            &files,
-            &span,
+    let reports = match (&config.output, runs.as_slice()) {
+        (Some(_), _) => run_all(&runs, &base, &output, &mut prepare, &mut observer),
+        (None, [run]) => run_to_writer(
+            run.files(),
+            &run.span(),
             &base,
             &output,
             &mut BufWriter::new(out),
             &mut prepare,
             &mut observer,
-        ),
+        )
+        .map(|report| vec![report]),
+        (None, _) => return Err("several runs need an output file (-o)".to_owned()),
     }
     .map_err(|error| error_text(&error))?;
+    Ok(Done {
+        seen: seen.get(),
+        passes,
+        several: runs.len() > 1,
+        reports,
+    })
+}
+
+/// Writes the last lines of one output to `messages`. With several runs each line
+/// that counts starts with the name of the output. Gives whether the run was
+/// stopped.
+fn report_lines(report: &PostReport, done: &Done, messages: &mut dyn Write) -> bool {
+    for name in &report.missing_files {
+        let _ = writeln!(messages, "file not found, left out: {name}");
+    }
     if let Some(name) = &report.earlier_events_file {
         let _ = writeln!(
             messages,
             "events file of an earlier run, not changed: {name}"
         );
     }
-    Ok((seen, passes, report))
+    let output = match report.files.first() {
+        Some(name) if done.several => format!("{name}: "),
+        _ => String::new(),
+    };
+    if report.stopped {
+        let (seen, epochs) = (done.seen, done.passes * report.rover_epochs);
+        let _ = writeln!(messages, "{output}stopped: {seen} of {epochs} epochs");
+        return true;
+    }
+    let _ = writeln!(
+        messages,
+        "{output}solutions: {} of {} epochs",
+        report.solutions, report.rover_epochs
+    );
+    if report.marks > 0 {
+        let _ = writeln!(messages, "{output}time marks: {}", report.marks);
+    }
+    false
 }
 
 /// Runs the parsed command and gives the exit code; the last lines go to
 /// `messages`.
 fn execute(config: &Config, out: &mut dyn Write, messages: &mut dyn Write, stop: Stop<'_>) -> u8 {
-    let (text, code) = match attempt(config, out, messages, stop) {
-        Ok((seen, passes, report)) if report.stopped => (
-            format!("stopped: {seen} of {} epochs", passes * report.rover_epochs),
-            EXIT_FAILURE,
-        ),
-        Ok((_, _, report)) => {
-            let mut text = format!(
-                "solutions: {} of {} epochs",
-                report.solutions, report.rover_epochs
-            );
-            if report.marks > 0 {
-                text.push_str(&format!("\ntime marks: {}", report.marks));
-            }
-            (text, 0)
+    let done = match attempt(config, out, messages, stop) {
+        Ok(done) => done,
+        Err(text) => {
+            let _ = writeln!(messages, "{text}");
+            return EXIT_FAILURE;
         }
-        Err(text) => (text, EXIT_FAILURE),
     };
-    let _ = writeln!(messages, "{text}");
+    let mut code = 0;
+    for report in &done.reports {
+        if report_lines(report, &done, messages) {
+            code = EXIT_FAILURE;
+        }
+    }
     code
 }
 

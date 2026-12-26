@@ -687,15 +687,18 @@ fn refused_in(folder: &Path, args: &[&str], base: bool) -> String {
     stderr
 }
 
+/// A key word that the arguments give no value for is an error, and no file is
+/// made. RTKLIB-EX writes a file with the key word in its name.
 #[test]
-fn key_words_in_the_output_name_are_refused() {
+fn a_key_word_with_no_value_in_the_output_name_is_an_error() {
     let folder = TempDir::new("key-words");
-    for name in ["out_%Y.pos", "out_%r.pos", "out_%b.pos"] {
+    for (name, text) in [
+        ("out_%Y.pos", "a key word of time needs -ts"),
+        ("out_%r.pos", "no name for %r"),
+        ("out_%b.pos", "no name for %b"),
+    ] {
         let stderr = refused_in(&folder.0, &["-p", "0", "-o", name], false);
-        assert_eq!(
-            stderr,
-            format!("key words in names are not supported: {name}\n")
-        );
+        assert_eq!(stderr, format!("{name}: {text}\n"));
         assert!(contents(&folder.0).is_empty(), "{name}");
     }
 }
