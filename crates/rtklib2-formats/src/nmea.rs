@@ -45,6 +45,8 @@
 //!   or `18000.0000000`.
 
 mod rmc;
+#[cfg(test)]
+mod test_solution;
 
 pub use rmc::{RmcWriter, rmc_empty};
 

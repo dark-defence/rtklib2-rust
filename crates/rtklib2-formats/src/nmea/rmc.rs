@@ -137,3 +137,128 @@ fn mode_letter(status: SolutionStatus) -> &'static str {
         _ => "A",
     }
 }
+
+#[cfg(test)]
+mod tests {
+    // Source of the expected values: the RMC writer of RTKLIB-EX (source, read), worked by
+    // hand. A test of a known difference takes its values from the rule of rtklib2.
+    use super::super::test_solution::solution;
+    use super::*;
+
+    /// Fields of a sentence.
+    fn fields(text: &str) -> Vec<&str> {
+        text.trim_end().split(['*', ',']).collect()
+    }
+
+    /// The course of a velocity of 5 m/s in the north, east, south and west direction. At
+    /// latitude 0 and longitude 0 east is ECEF y, north ECEF z. By hand: 5 m/s is
+    /// 9.7192 knots.
+    #[test]
+    fn course_of_four_directions() {
+        for (east, north, course) in [
+            (0.0, 5.0, "0.00"),
+            (5.0, 0.0, "90.00"),
+            (0.0, -5.0, "180.00"),
+            (-5.0, 0.0, "270.00"),
+        ] {
+            let mut solution = solution();
+            solution.set_velocity(east, north, 0.0);
+            let text = RmcWriter::new().sentence(&solution.0);
+            assert_eq!(&fields(&text)[7..9], ["9.72", course]);
+        }
+    }
+
+    /// The speed is the length of the whole velocity: 3, 4 and 12 m/s give 13 m/s,
+    /// 25.27 knots. A course is held below 1 m/s; a new writer holds 0; a writer keeps the
+    /// course of its start.
+    #[test]
+    fn course_is_held_below_one_metre_a_second() {
+        let mut writer = RmcWriter::new();
+        let mut moving = solution();
+        moving.set_velocity(3.0, 4.0, 12.0);
+        let text = writer.sentence(&moving.0);
+        assert_eq!(&fields(&text)[7..9], ["25.27", "36.87"]);
+        let mut slow = solution();
+        slow.set_velocity(-0.6, 0.7, 0.0);
+        let text = writer.sentence(&slow.0);
+        assert_eq!(fields(&text)[8], "36.87");
+        assert_eq!(fields(&RmcWriter::new().sentence(&slow.0))[8], "0.00");
+        let copy = RmcWriter::with_course(writer.course()).sentence(&slow.0);
+        assert_eq!(fields(&copy)[8], "36.87");
+        // A speed of exactly 1 m/s gives a new course.
+        let mut edge = solution();
+        edge.set_velocity(1.0, 0.0, 0.0);
+        assert_eq!(fields(&writer.sentence(&edge.0))[8], "90.00");
+    }
+
+    /// A solution without velocity has speed 0 and keeps the course.
+    #[test]
+    fn missing_velocity_counts_as_zero() {
+        let mut writer = RmcWriter::with_course(12.5);
+        let text = writer.sentence(&solution().0);
+        assert_eq!(&fields(&text)[7..9], ["0.00", "12.50"]);
+    }
+
+    /// Known difference KD-NM2: a course from 359.995 deg prints as 0.00.
+    #[test]
+    fn course_that_rounds_to_360_prints_as_zero() {
+        let held = RmcWriter::with_course(359.996).sentence(&solution().0);
+        assert_eq!(fields(&held)[8], "0.00");
+        let held = RmcWriter::with_course(359.994).sentence(&solution().0);
+        assert_eq!(fields(&held)[8], "359.99");
+    }
+
+    /// A second fraction of 0.995 goes to the next second before the date is made: the
+    /// date and the year roll. By hand: GPS time is 18 s ahead of UTC in 2026.
+    #[test]
+    fn the_carry_rolls_the_date() {
+        for (gps, wanted_time, wanted_date) in [
+            ([2026.0, 4.0, 2.0, 0.0, 0.0, 17.995], "000000.00", "020426"),
+            ([2027.0, 1.0, 1.0, 0.0, 0.0, 17.995], "000000.00", "010127"),
+            ([2026.0, 4.0, 2.0, 0.0, 0.0, 17.994], "235959.99", "010426"),
+        ] {
+            let mut at = solution();
+            at.set_calendar(gps);
+            let text = RmcWriter::new().sentence(&at.0);
+            assert_eq!(fields(&text)[1], wanted_time);
+            assert_eq!(fields(&text)[9], wanted_date);
+        }
+    }
+
+    /// South and west print absolute values with `S` and `W`.
+    #[test]
+    fn southern_and_western_position() {
+        let mut at = solution();
+        at.set_position(-35.5, -139.25);
+        let text = RmcWriter::new().sentence(&at.0);
+        assert_eq!(
+            &fields(&text)[3..7],
+            ["3530.0000000", "S", "13915.0000000", "W"]
+        );
+    }
+
+    /// The mode letter of each status, and the two fixed letters around it.
+    #[test]
+    fn mode_letter_of_each_status() {
+        for (status, letter) in [
+            (SolutionStatus::Single, "A"),
+            (SolutionStatus::Dgps, "D"),
+            (SolutionStatus::Sbas, "D"),
+            (SolutionStatus::Float, "R"),
+            (SolutionStatus::Fix, "R"),
+            (SolutionStatus::Ppp, "P"),
+        ] {
+            let mut at = solution();
+            at.0.status = status;
+            let text = RmcWriter::new().sentence(&at.0);
+            assert_eq!(&fields(&text)[10..14], ["0.0", "E", letter, "V"]);
+        }
+    }
+
+    /// The text of the empty sentence: 13 commas after the id, check sum 0x67 (XOR of
+    /// `GPRMC` is 0x4B, and the 13 commas leave one 0x2C).
+    #[test]
+    fn empty_sentence_has_c_text() {
+        assert_eq!(rmc_empty(), "$GPRMC,,,,,,,,,,,,,*67\r\n");
+    }
+}
