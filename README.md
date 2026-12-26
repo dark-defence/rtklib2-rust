@@ -98,7 +98,7 @@ The desktop program `rtklib2-gui` shows and records the data of a u-blox receive
 
 | Area | Highlights |
 | --- | --- |
-| Positions | Single point from code, velocity from Doppler. RTK with a fixed base, forward, backward or combined over stored epochs, static, kinematic or static start, one to three frequencies. Integer ambiguity search in each epoch, continuous, instantaneous or fix-and-hold (the default, as in RTKLIB; BeiDou left float unless switched on). GLONASS: on, off, auto calibration or fix-and-hold (the default of the library; `rtklib2 rnx2rtkp` starts with `on`, as RTKLIB). |
+| Positions | Single point from code, velocity from Doppler. RTK with a fixed base, forward, backward or combined over stored epochs, static, kinematic or static start, one to three frequencies. Integer ambiguity search in each epoch, continuous, instantaneous or fix-and-hold (the default, as in RTKLIB; BeiDou left float unless switched on). GLONASS: on, off, auto calibration or fix-and-hold (the default of the library; `rtklib2 rnx2rtkp` without an option file takes `on`, as RTKLIB). |
 | Satellites | Single point checks against C cover GPS, GLONASS, Galileo, BeiDou and QZSS. SBAS type 9 orbits. NavIC follows the C rules, no stored data checks it. |
 | RINEX | Reads 2.00 to 2.99 and 3.00 to 3.05. Writes 2.10 to 2.12 and 3.00 to 3.05, also from UBX and RTCM 3 logs (`rtklib2 convbin`). |
 | Receiver data | Decodes UBX and RTCM 3. Encodes RTCM 3. |

@@ -2716,7 +2716,8 @@ Each row below is complete on its own, with the C place at the reference commit.
   standard error as `<file>: <note>`, and one line at the end says how many epochs have a
   solution. A run with time marks adds the line `time marks: <n>`. With several runs each
   last line starts with the name of its output. A file of a name over a span that is not
-  there is named as `file not found, left out: <name>`.
+  there is named as `file not found, left out: <name>`, but not when a run without `-o`
+  fails.
 - Effect: The text on the screen differs. The files are not affected.
 
 ### KD-RX5

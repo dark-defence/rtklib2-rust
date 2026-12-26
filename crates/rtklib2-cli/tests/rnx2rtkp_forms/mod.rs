@@ -37,10 +37,14 @@ const RELATIVE: [&str; 10] = [
 /// covariance.
 const VELOCITY_WORDS: usize = 9;
 
-/// Velocity in the `xyz` form and in degrees, minutes and seconds. A velocity word
+/// The first of these words that belongs to the covariance.
+const FIRST_COVARIANCE_WORD: usize = 3;
+
+/// Velocity in the `xyz` form and in degrees, minutes and seconds. A velocity value
 /// may differ by one unit of its last digit (known difference K8 of
-/// `rtklib2_formats::rinex::obs`: the reader of the Doppler); every other word is
-/// held by the rule of a whole file.
+/// `rtklib2_formats::rinex::obs`: the reader of the Doppler). The six words of its
+/// covariance may do so only outside a release build on macOS ARM64. Every other word
+/// is held by the rule of a whole file.
 #[test]
 fn velocity_forms_give_the_files_of_c() {
     for (form, name) in [("-e", "xyz"), ("-g", "dms")] {
@@ -58,6 +62,11 @@ fn velocity_forms_give_the_files_of_c() {
         for (line, (port, c)) in rest.iter().zip(&c_rest).enumerate() {
             let near = port.iter().zip(c).all(|(a, b)| (a - b).abs() <= 1);
             assert!(near, "{name}: velocity of line {line}: {port:?} {c:?}");
+            // The Doppler reaches the three velocity values only.
+            if STORED_OUTPUT_HOST && !cfg!(debug_assertions) {
+                let [port, c] = [port, c].map(|words| &words[FIRST_COVARIANCE_WORD..]);
+                assert_eq!(port, c, "{name}: velocity covariance of line {line}");
+            }
         }
     }
 }
@@ -95,16 +104,17 @@ fn a_limit_of_the_deviation_gives_the_file_of_c() {
 /// 1800 s between epochs, where the covariance update of the unchanged program loses
 /// its digits (known difference KD-RK18 of `rtklib2_core::rtk`). The stored file of
 /// the unchanged program stays as the base line; the second solution line comes from
-/// the program with that one function changed. Every other line is that of the stored
-/// file. In a release build on macOS ARM64 the whole text must be equal.
+/// the program with that one function changed. The program of section 45 has one more
+/// changed line, for the GLONASS mode auto calibration; these runs have GPS only and do
+/// not reach it. Every other line is that of the stored file. In a release build on macOS
+/// ARM64 the whole text must be equal.
 const XYZ_UTC_LINE: &str = "2005/04/02 00:29:47.00, -3976219.6677,  3382372.5405,  3652513.0578,  1,  6,  0.0090,  0.0086,  0.0105, -0.0078,  0.0070, -0.0079,  0.00,  55.3";
 const ENU_JST_LINE: &str = "1316\t552587\t     -953.3329\t     3196.2379\t       -6.3967\t  1\t  6\t  0.0042\t  0.0067\t  0.0143\t  0.0024\t  0.0037\t -0.0018\t  0.00\t  55.3";
 const DEC20_LINE: &str = "1316 520199.99974519427632912993   35.160875035  139.613838609    70.2807   1   6   0.0067   0.0042   0.0143   0.0024  -0.0018   0.0037   0.00   55.3";
 const LONG_SEP_LINE: &str = "1316ABCDEFGHIJKLMNOP520200.000ABCDEFGHIJKLMNOPQRST  35.160875035ABCDEFGHIJKLMNOPQRST 139.613838609ABCDEFGHIJKLMNOPQRST   70.2807ABCDEFGHIJKLMNOPQRST  1ABCDEFGHIJKLMNOPQRST  6ABCDEFGHIJKLMNOPQRST  0.0067ABCDEFGHIJKLMNOPQRST  0.0042ABCDEFGHIJKLMNOPQRST  0.0143ABCDEFGHIJKLMNOPQRST  0.0024ABCDEFGHIJKLMNOPQRST -0.0018ABCDEFGHIJKLMNOPQRST  0.0037ABCDEFGHIJKLMNOPQRST  0.00ABCDEFGHIJKLMNOPQRST  55.3";
 
 /// The separator of the run `long_sep`, and the part of it that the program of C
-/// writes after the week (the difference is in the rustdoc of
-/// `rtklib2_formats::pos`).
+/// writes after the week (known difference KD-PS14 of `rtklib2_formats::pos`).
 const LONG_SEPARATOR: &str = "ABCDEFGHIJKLMNOPQRST";
 const CUT_PART: &str = "ABCDEFGHIJKLMNOP";
 
@@ -186,10 +196,11 @@ fn a_hand_written_option_file_gives_the_file_of_c() {
     check("unusual", &join(&[&conf, &GPS]), "post_opt_unusual.pos");
 }
 
-/// Each value that `guide/library.md` names as not supported is refused by the
-/// command; the modes and `ant2-postype=rtcm` have their own tests.
+/// One value of each entry of the list in `guide/library.md` is refused by the command;
+/// the modes, `nmea` and `ant2-postype=rtcm` are in other tests. All values of the list
+/// are held by the unit tests of `rtklib2_formats::options`.
 #[test]
-fn each_value_that_the_guide_lists_is_refused() {
+fn a_value_of_each_entry_of_the_guide_list_is_refused() {
     let folder = TempDir::new("guide-list");
     let conf = utf8(&folder.file("o.conf"));
     for (mode, lines, refused_line) in [
