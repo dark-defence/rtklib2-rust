@@ -434,3 +434,32 @@ fn missing_files_are_named_for_a_failed_output() {
         "file not found, left out: rover_01.obs\ngone.obs: no position in the header\n"
     );
 }
+
+/// The status file of each output is that of a call with its rover alone; the
+/// old one of a rover with no data stays.
+#[test]
+fn each_output_has_the_status_file_of_its_rover_alone() {
+    let together = TempDir::new("status-together");
+    let alone = TempDir::new("status-alone");
+    let conf = utf8(&alone.file("o.conf"));
+    std::fs::write(&conf, "out-outopt=on\n").unwrap();
+    std::fs::write(together.file("9999.pos.stat"), "old").unwrap();
+    let run = |folder: &TempDir, rovers: &str| {
+        let output = utf8(&folder.file("%r.pos"));
+        let options = ["-k", &conf, "-y", "1", "-o", &output, "--rover", rovers];
+        let inputs = ["testdata/rinex/%r0920.05o", "testdata/rinex/07590920.05n"];
+        run_in(&workspace(), &join(&[&SINGLE, &options, &inputs]))
+    };
+    let (code, _, stderr) = run(&together, "0759 9999 3040");
+    assert_eq!(code, Some(1), "{stderr}");
+    for rover in ["0759", "3040"] {
+        assert_eq!(run(&alone, rover).0, Some(0), "{rover}");
+        for name in [format!("{rover}.pos"), format!("{rover}.pos.stat")] {
+            let expected = text(&alone.file(&name));
+            assert!(!expected.is_empty(), "{name}");
+            assert_eq!(text(&together.file(&name)), expected, "{name}");
+        }
+    }
+    assert_eq!(text(&together.file("9999.pos.stat")), "old");
+    assert!(!together.file("9999.pos").exists());
+}
