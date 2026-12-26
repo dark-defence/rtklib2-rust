@@ -506,7 +506,8 @@ there is no legend.
 track from one of them, the reference. **Distances between tracks, not errors: the
 reference can be wrong too. Own estimate: what each solution says of itself.**
 
-**Relative to** chooses the reference among the shown tracks. At the start it is the first
+**Relative to** chooses the reference among the shown tracks, or the [known
+point](#known-point). At the start it is the first
 shown solution file, else the first shown track. Your choice holds while that track is
 shown, and comes back with it. **East**, **North**, **Up** and **Horizontal** are the
 track minus the reference, in metres, in the local frame at the reference. **Up** says
@@ -548,6 +549,37 @@ over a row for the number of moments, the mean East, North and Up, the root mean
 and the longest time between the two epochs of a moment. A track that still grows gets a
 new number after some seconds; the old one stays until then. A track that is not shown has
 no number.
+
+### Known point
+
+A known point is a place that you know, such as a survey mark. With it the card measures
+the distances of the tracks from it. **Known point...** in the card opens its window, and so
+does the same button of the view **Plots**.
+
+There are three ways to give the point:
+
+- Type **Latitude (deg)**, **Longitude (deg)** and **Height (m)**, the height above the
+  ellipsoid, and press **Use**. The height can stay empty, and then there is no **Up**.
+  **Use** is off while a field is wrong, and a line says which.
+- **Pick on the map**, then click the map. A click within 12 points of the dot of a place of a
+  KML file takes the place and its name. Elsewhere the point is where you clicked, and it
+  can be metres off. A picked point has no height. **Esc** stops the pick, and so does
+  another view. While the satellites are drawn there is no pick.
+- **Base station of a file...** takes the base station that the header of a solution file
+  names. That is the place of the base station, not of the rover.
+
+**The program does not check the point and does not change reference frames. The point and
+the tracks must have the same frame and the same antenna point, or every distance is off by
+that much.** The point stands on the map as a ring with a cross and its name. The program
+keeps it in memory only: it is gone when the program ends, and it is written into no file.
+
+With the point as **Relative to**, the card has a row for every track, also for one track
+alone, and each row is of the large mark of its track. **Up** says **none** when the point has
+no height, or the heights of the track are not above the ellipsoid. **Lines: this moment**
+draws a line from the point to each mark; there are no lines at every N seconds. The number
+in the row of the left panel is 95% of the horizontal distances of all positions of the
+track from the point. **Remove** takes the point away, and the reference of the card is
+again the one of the start.
 
 ## Satellites
 
@@ -670,10 +702,8 @@ from that reference.
 - **straight line of reference file**: a least squares line over time through its points,
   all with the same weight. The reference moves with time.
 - **base station of reference file**: the base station that its header names.
-- **typed point**: latitude and longitude in degrees and height above the ellipsoid in
-  metres. The fields start with the mean of the reference file, without a height when its
-  heights are above the geoid. The program does not keep the point and writes it into no
-  file.
+- **known point**: the [known point](#known-point) of the program. The button **Known
+  point...** opens its window. Without a height of the point there is no Up.
 
 The program does not change reference frames. It takes the positions as the files give
 them.
