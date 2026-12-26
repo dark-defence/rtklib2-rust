@@ -1100,7 +1100,7 @@ fn epoch_times(decoder: &mut dyn RawDecoder, data: &[u8]) -> Vec<Time> {
 /// back to the last base epoch at or before it.
 fn oldest_base_age(rover: &[Time], base: &[Time]) -> Result<f64, String> {
     if rover.is_empty() {
-        return Err("the rover log has no epoch".into());
+        return Err("no rover epoch to compare with".into());
     }
     let mut oldest = 0.0_f64;
     for &epoch in rover {
@@ -2168,7 +2168,8 @@ fn rover_check_names_each_problem_and_the_ram_state_first() {
 }
 
 // ---------------------------------------------------------------------------------
-// Tests of the base recorder. They run in CI, with no port and no caster.
+// Tests of the base recorder. They run in CI, with no serial port and no host but
+// 127.0.0.1.
 // ---------------------------------------------------------------------------------
 
 /// A made-up RTCM 3 frame: the message number in the first 12 bits, then 4 more bytes.
@@ -2222,11 +2223,19 @@ fn base_keeps_the_end_reason_and_the_bytes_and_stops_with_its_sender() {
     assert_eq!(log.end.as_deref(), Some("closed by the test"));
     assert_eq!(log.data, rtcm(1077));
     // A sender that is gone stops the base, so that a panic cannot leave it running.
+    // One read follows the stop; a second one would get the error.
     let (live, _live_receiver) = mpsc::channel();
     let (stop, stop_receiver) = mpsc::channel::<()>();
     drop(stop);
-    let log = read_base(|_| Ok(0), &live, &stop_receiver);
-    assert!(log.end.is_none() && log.data.is_empty());
+    let mut last = Some(rtcm(1077));
+    let read = |buffer: &mut [u8]| {
+        let piece = last.take().ok_or("read after the stop")?;
+        buffer[..piece.len()].copy_from_slice(&piece);
+        Ok(piece.len())
+    };
+    let log = read_base(read, &live, &stop_receiver);
+    assert!(log.end.is_none(), "{:?}", log.end);
+    assert_eq!(log.data, rtcm(1077));
 }
 
 /// Made-up variables of the base, joined at run time. The user has the form of an
@@ -2412,7 +2421,7 @@ fn base_judgement_uses_the_epochs_of_both_logs() {
         line.ends_with("epochs=0 rover_epochs=0 oldest_base_age_s=none"),
         "{line}"
     );
-    assert_eq!(problems, ["the rover log has no epoch"]);
+    assert_eq!(problems, ["no rover epoch to compare with"]);
 }
 
 /// A base that gives nothing but one observation at its read number `at`.
@@ -2486,6 +2495,20 @@ fn pair_stops_the_base_when_the_rover_fails_and_names_the_rover_first() {
     let problems = all_problems(vec![rover_problem], Some("closed"), vec!["bad".into()]);
     assert!(problems[0].contains(RAM_NOTE), "{problems:?}");
     assert_eq!(problems[1..], ["the base ended early: closed", "bad"]);
+}
+
+// The tail gives the bytes on the way from the caster time to arrive.
+#[test]
+fn pair_waits_for_the_tail_after_a_good_rover_step() {
+    let tail = Duration::from_millis(50);
+    let mut rover_end = None;
+    let rover = || {
+        rover_end = Some(Instant::now());
+        Ok(())
+    };
+    let (result, _) = run_pair(quiet_base(1), rover, loopback::TIMEOUT, tail).unwrap();
+    assert_eq!(result, Ok(()));
+    assert!(rover_end.unwrap().elapsed() >= tail);
 }
 
 // The base starts before the rover and also keeps what it reads after the rover ended.
