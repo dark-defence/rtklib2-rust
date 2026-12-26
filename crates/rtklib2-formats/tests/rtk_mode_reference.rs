@@ -1,8 +1,10 @@
 //! The RTK modes `dgps` and `fixed` against the output of the C program.
 //!
-//! The six runs of `RTK_MODE_RUNS` use stored public data: `rtk_<name>.conf`, `.pos` and
+//! The eight runs of `RTK_MODE_RUNS` use stored public data: `rtk_<name>.conf`, `.pos` and
 //! `.pos.stat` of `testdata/reference` are the option file and the output of the C program
-//! built from the reference commit, for the input files of `rtk_run_inputs`. In the mode
+//! built from the reference commit, for the input files of `rtk_run_inputs`; where `stable/`
+//! has a file of the changed program (`commands.txt`, section 67), that file is used. The
+//! run `multi_dgps_auto` has no status file. In the mode
 //! `fixed` a solution line shows the given position, so the status file (residuals,
 //! ionosphere, biases) is the main proof there.
 
@@ -30,47 +32,60 @@ struct Counts {
     run: &'static str,
     lines: usize,
     q: [usize; 3],
-    status_lines: usize,
+    /// `None`: the run has no status file.
+    status_lines: Option<usize>,
 }
 
 /// The counts of the files of the C program, by `grep -vc '^%'` on `.pos` (the Q column by
 /// hand) and `wc -l` on `.pos.stat`.
-const COUNTS: [Counts; 6] = [
+const COUNTS: [Counts; 8] = [
     Counts {
         run: "gps_dgps",
         lines: 115,
         q: [0, 0, 115],
-        status_lines: 1795,
+        status_lines: Some(1795),
     },
     Counts {
         run: "gps_dgps_reject",
         lines: 115,
         q: [0, 0, 115],
-        status_lines: 1795,
+        status_lines: Some(1795),
     },
     Counts {
         run: "multi_dgps_iono",
         lines: 12,
         q: [0, 0, 12],
-        status_lines: 1329,
+        status_lines: Some(1329),
     },
     Counts {
         run: "gps_fixed_iono",
         lines: 115,
         q: [115, 0, 0],
-        status_lines: 2520,
+        status_lines: Some(2520),
     },
     Counts {
         run: "gps_fixed_dyn",
         lines: 120,
         q: [120, 0, 0],
-        status_lines: 1860,
+        status_lines: Some(1860),
     },
     Counts {
         run: "multi_fixed_ar",
         lines: 12,
         q: [5, 7, 0],
-        status_lines: 882,
+        status_lines: Some(882),
+    },
+    Counts {
+        run: "gps_dgps_dyn",
+        lines: 120,
+        q: [0, 0, 120],
+        status_lines: Some(1860),
+    },
+    Counts {
+        run: "multi_dgps_auto",
+        lines: 120,
+        q: [0, 0, 120],
+        status_lines: None,
     },
 ];
 
@@ -161,8 +176,10 @@ fn the_dgps_and_fixed_runs_agree_with_the_c_program() {
             round_covariances(&mut solutions);
         }
         check_whole_c_text(name, &solutions.iter().collect::<Vec<_>>());
-        assert!(information_of(name).is_empty(), "{name}: information");
-        let status_lines = check_writers(name, writers, &[]);
-        assert_eq!(status_lines, counts.status_lines, "{name}: status lines");
+        if let Some(expected) = counts.status_lines {
+            assert!(information_of(name).is_empty(), "{name}: information");
+            let status_lines = check_writers(name, writers, &[]);
+            assert_eq!(status_lines, expected, "{name}: status lines");
+        }
     }
 }

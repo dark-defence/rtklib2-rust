@@ -61,13 +61,15 @@ const NAVSYS_BITS: [(u32, System); 7] = [
 /// their commands. Their files are `rtk_<name>.conf`, `.pos` and `.pos.stat`, the output of
 /// the C program built from the reference commit for the option file and the input files
 /// that [`rtk_run_inputs`] gives.
-pub const RTK_MODE_RUNS: [(&str, Option<f64>); 6] = [
+pub const RTK_MODE_RUNS: [(&str, Option<f64>); 8] = [
     ("gps_dgps", None),
     ("gps_dgps_reject", None),
     ("multi_dgps_iono", Some(300.0)),
     ("gps_fixed_iono", None),
     ("gps_fixed_dyn", None),
     ("multi_fixed_ar", Some(300.0)),
+    ("gps_dgps_dyn", None),
+    ("multi_dgps_auto", None),
 ];
 
 /// Whether `run` is a name of [`RTK_MODE_RUNS`].

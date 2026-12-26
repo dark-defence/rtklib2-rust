@@ -38,8 +38,9 @@ use rtklib2_stream::post_files::{
 
 use common::{
     BASE_LINE_DEVIATION_BOUND, DEVIATION_BOUND, Largest, POSITION_BOUND, RTK_RATIO_BOUND,
-    assert_pos_values, assert_printed_position, conf_entries, conf_value, parse_pos_lines,
-    read_reference_text, read_stable_or_original_text, testdata,
+    ZERO_SIGN_FILES, assert_pos_values, assert_printed_position, assert_zero_sign_text,
+    conf_entries, conf_value, parse_pos_lines, read_reference_text, read_stable_or_original_text,
+    testdata,
 };
 use rtk_harness::{
     RtkRun, WHOLE_C_TEXT_RULE, navsys_systems, pair_options, solution_from_pos_line,
@@ -113,9 +114,25 @@ fn options(name: &str) -> (PostOptions, Vec<(String, String)>) {
         .trim()
         .parse()
         .expect("a mask");
+    // `pair_options` of the harness takes a rover position of `xyz` only. A rover
+    // position from data is set per run (`rover_source`), and stands over these zeros.
+    let mut harness_conf = conf.clone();
+    let types = harness_conf
+        .iter_mut()
+        .filter(|(key, value)| key == "ant1-postype" && value.trim() != "xyz");
+    let mut from_data = false;
+    for (_, value) in types {
+        *value = "xyz".to_string();
+        from_data = true;
+    }
+    if from_data {
+        for axis in 1..=3 {
+            harness_conf.push((format!("ant1-pos{axis}"), "0".to_string()));
+        }
+    }
     let run = RtkRun {
         systems: navsys_systems(mask),
-        conf: conf.clone(),
+        conf: harness_conf,
         rover: Vec::new(),
         base: Vec::new(),
         nav: Navigation::new(Vec::new(), None),
@@ -155,6 +172,18 @@ fn source(conf: &[(String, String)]) -> BasePosition {
         }
         "rinexhead" => BasePosition::Header,
         _ => BasePosition::Given(base_position(conf)),
+    }
+}
+
+/// Where the option file `conf` takes the rover position of the mode `fixed` from.
+fn rover_source(conf: &[(String, String)]) -> BasePosition {
+    match conf_value(conf, "ant1-postype").trim() {
+        "single" => BasePosition::MeanOfSinglePoints,
+        "posfile" => {
+            BasePosition::StationFile(conf_value(conf, "file-staposfile").trim().to_string())
+        }
+        "rinexhead" => BasePosition::Header,
+        other => panic!("ant1-postype {other:?}"),
     }
 }
 
@@ -1385,6 +1414,49 @@ fn the_mean_position_leaves_out_epochs_between_whole_seconds() {
     let again = mean_position(&doubled, &data.navigation, &spp).expect("a mean");
     let bits = |position: EcefPosition| position.into_array().map(f64::to_bits);
     assert_eq!(bits(mean), bits(again));
+}
+
+/// The mode `fixed` with a rover position from the data: the mean of its single point
+/// solutions, a station file and the header of its observation file.
+#[test]
+fn a_rover_position_from_the_data_gives_the_files_of_c() {
+    at_root();
+    let temp = Temp::new("rover-files");
+    for (name, inputs) in [
+        ("rover_single", GPS),
+        ("rover_sinex", MULTI),
+        ("rover_header", MULTI),
+    ] {
+        let (options, conf) = options(&format!("post_{name}.conf"));
+        let rover = rover_source(&conf);
+        let files = files(&inputs);
+        let out = temp.name(&format!("{name}.pos"));
+        run_to_files(
+            &files,
+            &span(None, None, 900.0),
+            &source(&conf),
+            &output(),
+            &out,
+            &mut |data, _| {
+                let mut options = options.clone();
+                let PostMethod::Relative(rtk) = &mut options.method else {
+                    panic!("a relative run")
+                };
+                rtk.rover_position = Some(rover_position(&rover, &files, data, rtk)?);
+                Ok(options)
+            },
+            &mut |_| ControlFlow::Continue(()),
+        )
+        .expect("run");
+        let text = std::fs::read_to_string(&out).expect("output file");
+        let c = read_stable_or_original_text(&format!("post_{name}.pos"));
+        let file = format!("post_{name}.pos");
+        if WHOLE_C_TEXT_RULE && ZERO_SIGN_FILES.contains(&file.as_str()) {
+            assert_zero_sign_text(name, &text, &c);
+        } else {
+            assert_file(name, &text, &c);
+        }
+    }
 }
 
 /// A rover position of the mode `fixed` that cannot be found stops the run before any

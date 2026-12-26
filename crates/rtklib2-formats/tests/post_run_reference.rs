@@ -755,3 +755,34 @@ fn one_solution_keeps_the_marks() {
         );
     }
 }
+
+#[test]
+fn combined_dgps_run_is_that_of_c() {
+    let solutions = check_run(&case("dgps_comb", GPS, 120));
+    assert_eq!(count_status(&solutions, 4), 120);
+}
+
+#[test]
+fn combined_fixed_run_is_that_of_c() {
+    let solutions = check_run(&case("fixed_comb", GPS, 115));
+    assert_eq!(count_status(&solutions, 1), 115);
+}
+
+/// KD-PP3 (`rtklib2_core::post::combine`): in the mode `fixed` with dynamics the velocity
+/// covariance is zero, so RTKLIB-EX writes no solution line in a combined run. rtklib2 gives
+/// the forward solution of each epoch: the lines of the forward run `gps_fixed_dyn`.
+#[test]
+fn combined_fixed_run_with_dynamics_gives_the_forward_solutions() {
+    let run = case("fixed_comb_dyn", GPS, 0);
+    let c = read_stable_or_original_text("post_fixed_comb_dyn.pos");
+    assert_eq!(parse_pos_lines(&c).len(), run.lines);
+    let solutions = solve_from_option_set(&run);
+    let forward = read_stable_or_original_text("rtk_gps_fixed_dyn.pos");
+    assert_eq!(parse_pos_lines(&forward).len(), 120);
+    check_post_lines(
+        "fixed_comb_dyn",
+        &forward,
+        &solutions,
+        BASE_LINE_DEVIATION_BOUND,
+    );
+}
