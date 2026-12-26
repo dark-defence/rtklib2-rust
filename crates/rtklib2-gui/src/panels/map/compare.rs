@@ -56,6 +56,7 @@ pub(crate) struct Compare {
     pub(crate) ellipses: bool,
 }
 
+/// The card is off at the start; lines and ellipses are on (start values, `untested`).
 impl Default for Compare {
     fn default() -> Compare {
         Compare {
@@ -152,11 +153,12 @@ pub(crate) fn table(tracks: Tracks<'_>, choice: Option<TrackOrigin>) -> Option<T
         };
         if index == reference {
             row.distance = Distance::Reference;
-        } else if let Some(of_reference) = of_reference {
-            match mark {
-                Some(mark) => measure(tracks, reference, [of_reference, mark], &mut row),
-                None => row.distance = Distance::NoPosition,
+        } else if let Some(mark) = mark {
+            if let Some(of_reference) = of_reference {
+                measure(tracks, reference, [of_reference, mark], &mut row);
             }
+        } else {
+            row.distance = Distance::NoPosition;
         }
         row
     });
@@ -177,6 +179,11 @@ fn measure(tracks: Tracks<'_>, reference: usize, marks: [Held; 2], row: &mut Row
         marks[0].time
     };
     let found = cursor::moment(&[from, to], time);
+    // Two marks of the moment that are the pair are of the moment: no age to say.
+    let of_moment = found.as_ref().is_some_and(|found| {
+        let mut both = marks.iter().zip(&found.epochs);
+        both.all(|(mark, &epoch)| mark.age_s.is_none() && epoch == Some(mark.index))
+    });
     let pair = found.and_then(|found| {
         let origin = from.get(found.epochs[0]?)?;
         let place = to.get(found.epochs[1]?)?;
@@ -194,7 +201,7 @@ fn measure(tracks: Tracks<'_>, reference: usize, marks: [Held; 2], row: &mut Row
     row.kind = Some(place.kind());
     row.estimate = place.estimate();
     row.ends = Some([origin.ground(), place.ground()]);
-    let stands = tracks.compared.at.filter(|_| !tracks.playing);
+    let stands = tracks.compared.at.filter(|_| !tracks.playing && !of_moment);
     row.age_s = stands
         .zip(place.time())
         .map(|(at, of_place)| at - of_place)

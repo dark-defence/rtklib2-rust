@@ -14,12 +14,16 @@ use rtklib2_core::coord::{
 };
 use rtklib2_core::time::Time;
 
-use super::time_tests::{HIGH, LOW, click_at, frame_sized, hit, midnight, pass, shown};
+use super::time_tests::{
+    HIGH, LOW, click_at, frame_sized, hit, midnight, pass, pointer_button, seen, shown,
+    texts_on_map,
+};
 use super::*;
-use crate::map::moves::seen_at;
-use crate::map::projection::Projection;
+use crate::estimate::Estimate;
+use crate::map::projection::Camera;
 use crate::open::tests::settle;
-use crate::panels::map::Distance;
+use crate::panels::map::{Colouring, Distance};
+use crate::track::{SolutionKind, TrackPoint};
 
 /// 35 deg north, 139 deg east, 60 m: where the made-up tracks start.
 fn start() -> Geodetic {
@@ -31,18 +35,25 @@ fn start() -> Geodetic {
 type Made<'a> = (&'a str, bool, Vec<(f64, [f64; 3])>);
 
 fn open_made(app: &mut App, made: &[Made<'_>]) {
+    open_with(app, made, "", |_| "1 9".to_owned());
+}
+
+/// [`open_made`] with the names of more columns in `head` and, for the file at a place,
+/// what follows the position in each of its lines.
+fn open_with(app: &mut App, made: &[Made<'_>], head: &str, fields: impl Fn(usize) -> String) {
     static MADE: AtomicUsize = AtomicUsize::new(0);
     let count = MADE.fetch_add(1, Ordering::Relaxed);
     let folder = std::env::temp_dir().join(format!("compare-{}-{count}", std::process::id()));
     std::fs::create_dir_all(&folder).expect("a folder");
     let paths = made
         .iter()
-        .map(|(name, geoid, epochs)| {
+        .enumerate()
+        .map(|(number, (name, geoid, epochs))| {
             let height = if *geoid { "geodetic" } else { "ellipsoidal" };
             let mut text = format!(
                 "% (lat/lon/height=WGS84/{height},Q=1:fix,2:float,3:sbas,4:dgps,5:single,\
                  6:ppp,ns=# of satellites)\n\
-                 %  GPST          latitude(deg) longitude(deg)  height(m)   Q  ns\n"
+                 %  GPST          latitude(deg) longitude(deg)  height(m)   Q  ns{head}\n"
             );
             for &(second, enu) in epochs {
                 let from = geodetic_to_ecef(&start()).into_array();
@@ -51,7 +62,12 @@ fn open_made(app: &mut App, made: &[Made<'_>]) {
                 let place = ecef_to_geodetic(&EcefPosition::from_raw(at));
                 let (tow, lat) = (518_400.0 + second, place.latitude_rad().to_degrees());
                 let (lon, height) = (place.longitude_rad().to_degrees(), place.height_m());
-                writeln!(text, "1316 {tow:.3} {lat:.9} {lon:.9} {height:.4} 1 9").expect("a line");
+                writeln!(
+                    text,
+                    "1316 {tow:.3} {lat:.9} {lon:.9} {height:.4} {}",
+                    fields(number)
+                )
+                .expect("a line");
             }
             let path = folder.join(format!("{name}.pos"));
             std::fs::write(&path, text).expect("a file");
@@ -90,19 +106,8 @@ fn compared(made: &[Made<'_>]) -> App {
 
 /// Each text of the card with its box.
 fn card_texts(app: &App, shapes: &[egui::Shape]) -> Vec<(String, egui::Rect)> {
-    fn walk(shape: &egui::Shape, out: &mut Vec<(String, egui::Rect)>) {
-        match shape {
-            egui::Shape::Text(text) => out.push((
-                text.galley.text().to_owned(),
-                text.galley.rect.translate(text.pos.to_vec2()),
-            )),
-            egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| walk(shape, out)),
-            _ => (),
-        }
-    }
     let area = app.map.card.as_ref().expect("a card").0;
-    let mut out = Vec::new();
-    shapes.iter().for_each(|shape| walk(shape, &mut out));
+    let mut out = texts_on_map(shapes);
     out.retain(|(_, rect)| area.contains(rect.center()));
     out
 }
@@ -170,18 +175,9 @@ fn a_row_of_a_slow_track_is_of_the_moment_that_both_have() {
     assert!(words.contains("Metres at this moment"), "K14 {words}");
     let reference = row(&app, &shapes, "fast.pos");
     assert_eq!(reference, ["reference", "fix", "none"], "K14");
-    let camera = app.map.camera.expect("a camera");
-    let projection = Projection::new(camera, app.map.rect().expect("a map"));
-    let seen = |file: usize, index: usize| {
-        let number = app.files.rows().nth(file).expect("a row").number();
-        let file = app.files.open_file(number).expect("open");
-        let points = file.track().expect("a track").epochs();
-        let point = points.get(index).expect("an epoch");
-        seen_at(&projection, point.ground()).expect("seen")
-    };
     let ends = lines(&shapes);
     assert_eq!(ends.len(), 1, "K14 {ends:?}");
-    for (end, wanted) in ends[0].iter().zip([seen(0, 30), seen(1, 3)]) {
+    for (end, wanted) in ends[0].iter().zip([seen(&app, 0, 30), seen(&app, 1, 3)]) {
         assert!(end.distance(wanted) < 0.1, "K14 {end:?} {wanted:?}");
     }
 }
@@ -283,6 +279,7 @@ fn a_reference_without_a_position_and_heights_of_other_kinds_say_so() {
         "K4 {words}"
     );
     assert_eq!(row(&app, &shapes, "slow.pos"), ["fix", "none"], "K4");
+    assert_eq!(row(&app, &shapes, "other.pos"), ["reference"], "K4");
     assert!(lines(&shapes).is_empty(), "K4");
     let geoid = ("geoid", true, slow().2);
     let mut app = compared(&[fast(), geoid]);
@@ -312,6 +309,23 @@ fn the_reference_of_the_user_holds_while_it_is_shown() {
     let (_, shapes) = shown(&mut app, HIGH);
     assert_eq!(row(&app, &shapes, "fast.pos")[0], "reference", "K7 hidden");
     assert_eq!(app.map.compare.reference, Some(slow), "K7 kept");
+    // The box of its row in the left panel shows it again. The window is high, so that
+    // the row stands above the box of the ground map.
+    let tall = egui::vec2(1280.0, 1000.0);
+    let (_, shapes) = shown(&mut app, tall);
+    let name = painted(&shapes).into_iter().find_map(|shape| match shape {
+        egui::Shape::Text(text) if text.pos.x < 250.0 && text.galley.text() == "slow.pos" => {
+            Some(text.visual_bounding_rect().center())
+        }
+        _ => None,
+    });
+    let at = egui::pos2(18.0, name.expect("K7 the name of the row").y + 21.0);
+    frame_sized(&mut app, tall, vec![egui::Event::PointerMoved(at)]);
+    frame_sized(&mut app, tall, vec![pointer_button(at, true)]);
+    frame_sized(&mut app, tall, vec![pointer_button(at, false)]);
+    let (_, shapes) = shown(&mut app, HIGH);
+    assert!(app.layers.is_shown(slow), "K7 shown");
+    assert_eq!(row(&app, &shapes, "slow.pos")[0], "reference", "K7 again");
 }
 
 /// A raw position of a receiver at the first moments.
@@ -426,4 +440,180 @@ fn compare_off_leaves_the_map_as_it_was() {
     let (_, after) = shown(&mut app, HIGH);
     assert!(app.map.card.is_none(), "K13 off");
     assert_eq!(after.len(), before.len(), "K13");
+}
+
+// Without a moment the head names the last common epoch.
+#[test]
+fn without_a_moment_the_head_names_the_last_common_epoch() {
+    let mut app = compared(&[fast(), slow()]);
+    let (_, shapes) = shown(&mut app, HIGH);
+    let words = card_words(&app, &shapes);
+    assert!(
+        words.contains("Metres at the last common epoch"),
+        "K5 {words}"
+    );
+}
+
+/// The shapes in the order in which they are painted.
+fn painted(shapes: &[egui::Shape]) -> Vec<&egui::Shape> {
+    fn walk<'a>(shape: &'a egui::Shape, out: &mut Vec<&'a egui::Shape>) {
+        match shape {
+            egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| walk(shape, out)),
+            _ => out.push(shape),
+        }
+    }
+    let mut out = Vec::new();
+    shapes.iter().for_each(|shape| walk(shape, &mut out));
+    out
+}
+
+/// The filled ellipses: place in the order of painting, middle, half width and the width
+/// of the edge.
+fn ellipses(shapes: &[egui::Shape]) -> Vec<(usize, egui::Pos2, f32, f32)> {
+    let all = painted(shapes).into_iter().enumerate();
+    all.filter_map(|(order, shape)| match shape {
+        egui::Shape::Path(path) if path.closed && path.points.len() == 64 => {
+            let bounds = egui::Rect::from_points(&path.points);
+            let half = bounds.width() / 2.0;
+            Some((order, bounds.center(), half, path.stroke.width))
+        }
+        _ => None,
+    })
+    .collect()
+}
+
+/// The dashes of the circle of the radius `radius` around `middle`.
+fn dashes(shapes: &[egui::Shape], middle: egui::Pos2, radius: f32) -> usize {
+    let on_circle = |shape: &&&egui::Shape| match shape {
+        egui::Shape::LineSegment { points, stroke } => {
+            stroke.width == 1.5 && (points[0].distance(middle) - radius).abs() < 1.0
+        }
+        _ => false,
+    };
+    painted(shapes).iter().filter(on_circle).count()
+}
+
+// A file with deviations has a filled ellipse with an edge around its large mark, a
+// receiver with a reported radius a dashed circle; both lie under the marks. The boxes
+// take the ellipses and the lines away.
+#[test]
+fn the_estimates_are_drawn_around_the_large_marks() {
+    let mut app = App::offline();
+    let head = "  sdn(m)  sde(m)  sdu(m)  sdne(m)  sdeu(m)  sdun(m)";
+    let file = (
+        "file",
+        false,
+        vec![(2.0, [0.0; 3]), (3.0, [0.0; 3]), (4.0, [0.0; 3])],
+    );
+    open_with(&mut app, &[file], head, |_| {
+        "1 9 2.5 2.5 2.5 0 0 0".to_owned()
+    });
+    app.entry_mut().model.connected = true;
+    let id = app.receivers.selected().id();
+    let now = app.now();
+    for second in [2.0, 3.0, 4.0] {
+        let offset = EnuVector::from_raw([-15.0, 0.0, 0.0]);
+        let from = geodetic_to_ecef(&start()).into_array();
+        let offset = enu_to_ecef(&start(), &offset).into_array();
+        let at = std::array::from_fn(|i| from[i] + offset[i]);
+        let point = TrackPoint::new(Some(midnight() + second), at, SolutionKind::Single)
+            .with_estimate(Estimate::Reported(4.0));
+        let tracks = &mut app.entry_mut().model.tracks;
+        tracks.push(TrackOrigin::Raw(id), point, now);
+    }
+    app.map.compare.on = true;
+    app.map.camera = Some(Camera {
+        lat: start().latitude_rad(),
+        lon: start().longitude_rad(),
+        width_m: 80.0,
+    });
+    app.map.stay();
+    keep(&mut app, 3.0);
+    let (_, shapes) = shown(&mut app, HIGH);
+    let marks: Vec<egui::Pos2> = app.map.large.iter().copied().flatten().collect();
+    assert_eq!(marks.len(), 2, "T1 {marks:?}");
+    let drawn = ellipses(&shapes);
+    assert_eq!(drawn.len(), 2, "T1 {drawn:?}");
+    let all = painted(&shapes);
+    let mut edged = Vec::new();
+    for mark in &marks {
+        let found = drawn.iter().find(|one| one.1.distance(*mark) < 1.0);
+        let &(order, middle, radius, edge) = found.expect("T1 an ellipse at each mark");
+        let above = all.iter().skip(order + 1).any(|shape| {
+            let bounds = shape.visual_bounding_rect();
+            bounds.width() < 24.0 && bounds.center().distance(*mark) < 1.0
+        });
+        assert!(above, "T1 under the mark {mark:?}");
+        let dashed = dashes(&shapes, middle, radius) > 4;
+        assert_ne!(edge > 0.0, dashed, "T1 edge {edge}");
+        edged.push(edge > 0.0);
+    }
+    edged.sort_unstable();
+    assert_eq!(edged, [false, true], "T1 one of each kind");
+    assert_eq!(lines(&shapes).len(), 1, "T1 lines");
+    let receiver = app.files.rows().count();
+    assert_eq!(receiver, 1, "T1");
+    let words = card_words(&app, &shapes);
+    app.map.compare.ellipses = false;
+    let (_, off) = shown(&mut app, HIGH);
+    assert!(ellipses(&off).is_empty(), "T1 ellipses off");
+    assert_eq!(lines(&off).len(), 1, "T1 ellipses off");
+    app.map.compare.ellipses = true;
+    app.map.compare.lines = false;
+    let (_, off) = shown(&mut app, HIGH);
+    assert_eq!(ellipses(&off).len(), 2, "T1 lines off");
+    assert!(lines(&off).is_empty(), "T1 lines off");
+    // From far away the ellipses are under the marks; the card says the same.
+    app.map.camera.as_mut().expect("a camera").width_m = 100_000.0;
+    app.map.compare.lines = true;
+    let (_, far) = shown(&mut app, HIGH);
+    assert!(ellipses(&far).is_empty(), "K9 far");
+    assert_eq!(card_words(&app, &far), words, "K9 same text");
+}
+
+// On a narrow map East, North and the own estimate stand in the hover of the whole row,
+// also with the pointer on a number.
+#[test]
+fn the_row_of_a_narrow_card_tells_the_rest_in_its_hover() {
+    let mut app = compared(&[fast(), slow()]);
+    app.ctx.global_style_mut(|style| {
+        style.interaction.tooltip_delay = 0.0;
+    });
+    keep(&mut app, 3.0);
+    let (_, shapes) = shown(&mut app, LOW);
+    let texts = card_texts(&app, &shapes);
+    let number = texts.iter().find(|(text, _)| text == "5.385");
+    let at = number.expect("L2 a number").1.center();
+    frame_sized(&mut app, LOW, vec![egui::Event::PointerMoved(at)]);
+    let (_, shapes) = shown(&mut app, LOW);
+    let words: Vec<String> = texts_on_map(&shapes).into_iter().map(|one| one.0).collect();
+    let words = words.join("\n");
+    assert!(words.contains("East 5.000, North 2.000"), "L2 {words}");
+    assert!(words.contains("Own estimate none"), "L2 {words}");
+}
+
+// Colour by solution type, five types and eight rows on a small map with a line at the
+// top: the card reaches the place of the legend, and the legend stays inside of the map.
+#[test]
+fn the_legend_stays_inside_the_map_under_a_high_card() {
+    let mut made = eight();
+    made[0].0 = "a_reference_file_with_a_very_long_name";
+    let mut app = App::offline();
+    let types = [1, 2, 4, 5, 0];
+    open_with(&mut app, &made, "", |i| {
+        format!("{} 9", types[i % types.len()])
+    });
+    // A live receiver at an older moment puts a line at the top, so the card is lower.
+    live_one(&mut app);
+    app.map.compare.on = true;
+    app.map.colour = Colouring::Kind;
+    keep(&mut app, 3.0);
+    let (_, _) = shown(&mut app, LOW);
+    let legend = app.map.legend.expect("L4 a legend");
+    let card = app.map.card.as_ref().expect("a card").0;
+    let map = app.map.rect().expect("a map");
+    // The legend has five rows.
+    assert!(legend.height() > 5.0 * 14.0, "L4 five types {legend:?}");
+    assert!(card.intersects(legend), "L4 the case {legend:?} {card:?}");
+    assert!(map.contains_rect(legend), "L4 {legend:?} {map:?}");
 }

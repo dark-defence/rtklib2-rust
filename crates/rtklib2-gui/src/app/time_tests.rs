@@ -143,7 +143,7 @@ fn moment(app: &App) -> Option<f64> {
 }
 
 /// The texts right of the left panel, each with its box.
-fn texts_on_map(shapes: &[egui::Shape]) -> Vec<(String, egui::Rect)> {
+pub(super) fn texts_on_map(shapes: &[egui::Shape]) -> Vec<(String, egui::Rect)> {
     fn walk(shape: &egui::Shape, out: &mut Vec<(String, egui::Rect)>) {
         match shape {
             egui::Shape::Text(text) if text.pos.x > 250.0 => out.push((
@@ -1106,7 +1106,7 @@ fn slow_names(shapes: &[egui::Shape]) -> Vec<String> {
 }
 
 /// Where the point of epoch `index` of the file at `row` is seen.
-fn seen(app: &App, row: usize, index: usize) -> egui::Pos2 {
+pub(super) fn seen(app: &App, row: usize, index: usize) -> egui::Pos2 {
     let number = app.files.rows().nth(row).expect("a row").number();
     let file = app.files.open_file(number).expect("open");
     let point = file

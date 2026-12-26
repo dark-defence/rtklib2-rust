@@ -158,6 +158,21 @@ fn tracks_without_a_moment_that_both_have_are_not_measured() {
     assert_eq!(got.rows[1].distance, Distance::NoMoment, "K17 gap");
 }
 
+// Two computed positions of one epoch can differ by a part of a millisecond: both are
+// of the moment, and no row says an age, whichever of the two is the reference.
+#[test]
+fn positions_a_part_of_a_millisecond_apart_have_no_age() {
+    let early: Vec<f64> = seconds().iter().map(|s| s - 0.0004).collect();
+    let one = slow();
+    let other = track(3, &early, 1.0, run);
+    for choice in [0, 1] {
+        let got = rows(&[&one, &other], Some(3.0), false, Some(choice));
+        let row = got.rows[1 - choice];
+        assert!(matches!(row.distance, Distance::Of { .. }), "L1 {row:?}");
+        assert_eq!(row.age_s, None, "L1 reference {choice}");
+    }
+}
+
 // Layers of the check of the cursor: A each second from 0, B each 0.1 s, C each second
 // from 0.4. The pair of C and A is 4.4 and 4.0, whatever B does.
 #[test]
@@ -191,6 +206,10 @@ fn a_track_of_another_day_has_no_position() {
         assert_eq!(row.ends, None, "K4");
         assert_eq!(row.kind, Some(SolutionKind::Fix), "K4 types stay");
     }
+    let away = track(4, &later, 1.0, beside);
+    let got = rows(&[&fast(), &other, &away], Some(3.3), false, Some(1));
+    assert_eq!(got.rows[2].distance, Distance::NoPosition, "K4 no mark");
+    assert_eq!(got.rows[2].kind, None, "K4 no mark");
 }
 
 // Without a moment the rows are of the newest moment that the tracks have in common.

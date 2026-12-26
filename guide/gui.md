@@ -518,11 +518,11 @@ tested against a known place.
 A row compares two epochs of one moment. The moment is that of the time bar (see **Time
 bar**), and without one the newest moment that the tracks have in common, or with a
 selected recording its end. When a track is slower, the row is of the last moment that
-both have, and it says how old that is, such as **slow.pos, 0.3 s before**. So the
-numbers can differ from the place of its large mark. A row says **no position at this
-moment** when its track has none, and **no common moment** when both have a position but
-none of the same moment. When the reference has none, the card says so and gives no
-distances.
+both have. While the time stands, it says how old that is, such as **slow.pos, 0.3 s
+before**. So the numbers can differ from the place of its large mark. A row says **no
+position at this moment** when its track has none, and **no common moment** when both have
+a position but none of the same moment. When the reference has none, the card says so and
+gives no distances.
 
 **Ellipses** draws the own estimate around each large mark, dashed for a reported radius.
 An estimate that is too small to see under the mark is not drawn; the number stands in the
