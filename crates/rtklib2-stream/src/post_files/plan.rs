@@ -688,7 +688,8 @@ fn by_output(runs: &[PlannedRun], status: bool) -> Result<Vec<Vec<&PlannedRun>>,
 }
 
 /// Does the runs of a [`plan`] and gives one result for each `.pos` file, in order. `runs`
-/// are the runs of one plan, in its order; runs of another plan need another call.
+/// are the runs of one plan, in its order; runs of another plan need another call. The files
+/// are done one after the other, each with all its sessions.
 ///
 /// Each run is as [`run_to_files`](super::run_to_files): `prepare` is called for each, with
 /// a new copy of the form of [`PostOutput::pos`], and each starts a new filter. The header

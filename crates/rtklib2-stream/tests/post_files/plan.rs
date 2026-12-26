@@ -713,7 +713,7 @@ fn changed_rover(temp: &Temp, mark: &str, before: &str, drop: &dyn Fn(&str) -> b
             skip -= 1;
             continue;
         }
-        if line.starts_with(before) {
+        if !mark.is_empty() && line.starts_with(before) {
             made += &format!("{mark}\n");
         }
         // An epoch line of flag 0 has the count of its satellite lines.
