@@ -667,6 +667,10 @@ fn arguments_with_patterns_and_key_words_are_sorted_by_their_files() {
 const C_MARK_40: &str = "1481 107980.000   35.872925666  138.389813445   993.2264   5   8   \
 3.5549   3.4110   9.2570   1.7451   1.8077   3.0485   0.00    0.0";
 
+/// The same for the mark at 05:59:59.9995 of the second hour (made up).
+const C_MARK_HOUR: &str = "1481 108000.000   35.872922019  138.389822358   992.8815   5   8   \
+3.5574   3.4091   9.2645   1.7403   1.8266   3.0625   0.00    0.0";
+
 fn assert_line(context: &str, port: &str, c: &str) {
     assert_file(context, &format!("{port}\n"), &format!("{c}\n"));
 }
@@ -854,7 +858,7 @@ fn a_mark_in_the_file_of_the_later_session_only_has_its_line() {
         .filter(|line| line.starts_with("1481 108000.000"))
         .collect();
     assert_eq!(shared.len(), 1, "{lines:?}");
-    assert!(!shared[0].contains("not valid"), "{lines:?}");
+    assert_line("mark of the second file", shared[0], C_MARK_HOUR);
 }
 
 #[test]
@@ -877,6 +881,11 @@ fn a_later_session_that_fails_keeps_the_lines_so_far() {
         .iter()
         .filter(|line| line.starts_with("1481 107998.500"));
     assert_eq!(made.count(), 1, "{lines:?}");
+    // The `.pos` file has the lines of the first session, up to its epoch 05:59:58.999.
+    let pos = text(&temp.name("out.pos"));
+    let solutions = body(&pos);
+    let last = solutions.lines().last().expect("lines of session 1");
+    assert!(last.starts_with("1481 107999.000"), "{last}");
 }
 
 #[test]
@@ -1105,4 +1114,65 @@ fn a_writer_leaves_out_a_missing_hour_and_names_it() {
         String::from_utf8(out).expect("text"),
         text_of(&temp, "out.pos")
     );
+}
+
+#[test]
+fn a_stop_starts_no_further_file() {
+    at_root();
+    let temp = Temp::new("plan-stop-files");
+    let key = two_rovers("3040", "testdata/rinex/%r%n0.%yo", &temp.name("%r.pos"));
+    let (options, conf) = options("post_base_llh.conf");
+    let results = run_all(
+        &plan(&key).expect("plan"),
+        &source(&conf),
+        &output(),
+        &mut |_, _| Ok(options.clone()),
+        &mut |_| ControlFlow::Break(()),
+    )
+    .expect("results");
+    assert_eq!(results.len(), 1);
+    assert!(results[0].result.as_ref().expect("report").stopped);
+    assert!(!std::path::Path::new(&temp.name("0759.pos")).exists());
+}
+
+/// The first session is left out with its mark, the second has data and no mark.
+#[test]
+fn marks_that_wait_for_a_session_with_data_are_written() {
+    let temp = Temp::new("plan-first-skipped");
+    let gone = |line: &str| {
+        (29..35).any(|second| line.starts_with(&format!("> 2008 05 26 05 59 {second}.999")))
+    };
+    let rover = changed_rover(&temp, "", "> 2008 05 26 05 59 40.999", &gone);
+    let reports = single(&mark_sessions(&rover, &temp.name("out.pos"), 36.0, 5.0)).expect("run");
+    assert_eq!(reports[0].skipped.len(), 1);
+    let events = temp.name("out_events.pos");
+    assert_eq!(mark_seconds(&events), ["30.40"]);
+    assert!(event_lines(&events)[0].contains("not valid"));
+}
+
+/// Only the last session has a mark, and it is left out: the events file is made at the end,
+/// and not over an input.
+#[test]
+fn marks_of_a_last_session_without_data_make_the_events_file_at_the_end() {
+    let temp = Temp::new("plan-last-skipped");
+    let gone = |line: &str| {
+        (34..40).any(|second| line.starts_with(&format!("> 2008 05 26 05 59 {second}.999")))
+    };
+    let rover = changed_rover(&temp, "", "> 2008 05 26 05 59 40.999", &gone);
+    let mut sessions = mark_sessions(&rover, &temp.name("out.pos"), 39.0, 5.0);
+    sessions.span.start = Some(made_time(31.0));
+    let reports = single(&sessions).expect("run");
+    assert_eq!(reports[0].skipped.len(), 1);
+    let events = temp.name("out_events.pos");
+    assert_eq!(reports[0].files, [temp.name("out.pos"), events.clone()]);
+    assert!(event_lines(&events)[0].contains("not valid"));
+
+    // The same with the rover file under the name of the events file.
+    std::fs::remove_file(&events).expect("remove");
+    std::fs::rename(&rover, &events).expect("rename");
+    sessions.files.rover = vec![events.clone()];
+    let before = std::fs::read(&events).expect("rover");
+    let error = single(&sessions).expect_err("input");
+    assert!(matches!(error, PostError::Output { .. }), "{error}");
+    assert_eq!(std::fs::read(&events).expect("rover"), before);
 }
