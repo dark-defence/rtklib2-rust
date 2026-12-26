@@ -321,7 +321,7 @@ impl ReceiversPanel {
                 REMOVE_TEXT
             };
             let remove = item(ui, edges.removable, remove);
-            let remove = if one.has_session() {
+            let remove = if one.has_session() || one.corrections.is_open() {
                 remove.on_disabled_hover_text(CONNECTED_HOVER)
             } else {
                 remove

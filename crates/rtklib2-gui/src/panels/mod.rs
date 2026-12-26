@@ -202,7 +202,6 @@ fn is_hidden(c: char) -> bool {
 /// A text of a caster or a station as the program shows it: each hidden character is
 /// written as its escape, for example `\u{202e}`, and the text is cut after at most
 /// `most` characters, with `...` behind it. An escape is never cut.
-#[allow(dead_code, reason = "used by the view of the caster")]
 pub(crate) fn shown_text(text: &str, most: usize) -> String {
     let mut shown = String::new();
     let mut length = 0;

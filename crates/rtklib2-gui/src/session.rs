@@ -385,7 +385,6 @@ pub(crate) struct RequestReport {
 }
 
 /// What the port thread tells about the corrections of a caster.
-#[allow(dead_code, reason = "read by the window of the caster")]
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum PortCorrections {
     /// The first bytes of a caster went to this file.
@@ -1441,6 +1440,12 @@ impl SessionHandle {
     /// Sends a command. Returns `false` when the thread has ended.
     pub(crate) fn send(&self, command: Command) -> bool {
         self.commands.send(command).is_ok()
+    }
+
+    /// A sender of commands for the thread of a caster. It does not keep the port
+    /// thread alive: that one ends at [`Command::Disconnect`].
+    pub(crate) fn commands(&self) -> Sender<Command> {
+        self.commands.clone()
     }
 
     /// Takes the next event, if there is one. Does not block.

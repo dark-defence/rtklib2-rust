@@ -19,7 +19,6 @@ pub(crate) const TIMELINE_ROWS: usize = 16;
 const ARRIVAL_STEP: Duration = Duration::from_millis(100);
 
 /// The bytes and message arrivals of one connection.
-#[allow(dead_code, reason = "used by the plots of the caster")]
 pub(crate) struct StreamHistory {
     /// The time of the connect: seconds and steps count from here.
     start: Instant,
@@ -36,7 +35,6 @@ pub(crate) struct StreamHistory {
     last_data: Option<Instant>,
 }
 
-#[allow(dead_code, reason = "used by the plots of the caster")]
 impl StreamHistory {
     /// An empty history of a connection that was made at `start`.
     pub(crate) fn new(start: Instant) -> StreamHistory {

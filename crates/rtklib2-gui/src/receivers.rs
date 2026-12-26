@@ -9,6 +9,7 @@ use rtklib2_core::time::Time;
 use rtklib2_formats::ubx::nav_sat::NavSat;
 
 use crate::app::{DeviceOptions, request_after_event, wants_idle_repaint};
+use crate::corrections::Corrections;
 use crate::layers::Source;
 use crate::live_spp::{SppSwitch, SwitchStep, spp_outputs_request};
 use crate::message::Latest;
@@ -186,6 +187,8 @@ pub(crate) struct Receiver {
     pub(crate) spp_switch: SppSwitch,
     /// The newest recording that has ended with bytes. It stays across connections.
     last_recording: Option<Recorded>,
+    /// The connection to a caster and its data. It stays across connections.
+    pub(crate) corrections: Corrections,
 }
 
 impl Receiver {
@@ -200,6 +203,7 @@ impl Receiver {
             model: Model::of(id),
             spp_switch: SppSwitch::new(),
             last_recording: None,
+            corrections: Corrections::default(),
         }
     }
 
@@ -326,6 +330,7 @@ impl Receiver {
     /// its switch is on.
     pub(crate) fn attach(&mut self, session: SessionHandle, path: &str) {
         let path = path.to_owned();
+        self.corrections.set_port(Some(session.commands()));
         self.link = Link::Port { session, path };
         self.error = None;
         let steps = self.spp_switch.on_connect();
@@ -342,6 +347,7 @@ impl Receiver {
     #[cfg(test)]
     pub(crate) fn set_session(&mut self, session: SessionHandle) {
         let path = String::new();
+        self.corrections.set_port(Some(session.commands()));
         self.link = Link::Port { session, path };
     }
 
@@ -461,6 +467,9 @@ impl Receiver {
                 self.error = Some(reason.clone());
             }
             self.note_recording(&event);
+            if let Event::Corrections(corrections) = &event {
+                self.corrections.port_event(corrections);
+            }
             ended |= self.model.apply(event);
             if let Some(request) = automatic {
                 self.queue_automatic(request);
@@ -481,6 +490,7 @@ impl Receiver {
         if ended {
             self.model.mark_ended(now);
             self.link = Link::None;
+            self.corrections.set_port(None);
         }
     }
 
@@ -520,8 +530,13 @@ impl Receiver {
         let (events, thread_gone) = self.drain();
         let more = events.len() == EVENT_CHANNEL_SIZE;
         self.take(events, thread_gone, options, now);
+        if let Some(status) = self.corrections.poll(now) {
+            self.model.status = status;
+        }
+        self.corrections.follow_fix(&self.model.live, now);
         let idle = wants_idle_repaint(self.has_session(), &self.model.live, now)
-            || self.model.spp.any_fresh(now);
+            || self.model.spp.any_fresh(now)
+            || self.corrections.wants_repaint(now);
         Polled { idle, more }
     }
 }
@@ -655,11 +670,11 @@ impl Receivers {
     }
 
     /// True when the entry `id` can go: a recording always, a receiver when it has no
-    /// connection and is not the last one.
+    /// connection, to a port or to a caster, and is not the last one.
     pub(crate) fn can_remove(&self, id: ReceiverId) -> bool {
         self.get(id).is_some_and(|one| match one.link {
             Link::Port { .. } => false,
-            Link::None => self.list.len() > 1,
+            Link::None => self.list.len() > 1 && !one.corrections.is_open(),
             Link::Recording(_) => true,
         })
     }

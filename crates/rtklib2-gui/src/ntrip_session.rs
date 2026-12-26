@@ -48,7 +48,6 @@ const STATION_MESSAGES: [u16; 6] = [1005, 1006, 1007, 1008, 1033, 1230];
 
 /// What the program tells the thread of a caster. It can hold the position of the
 /// antenna, so it has no `Debug` text.
-#[allow(dead_code, reason = "sent by the window of the caster")]
 pub(crate) enum CasterCommand {
     /// The port thread of the receiver, or `None` while there is none.
     Port(Option<Sender<Command>>),
@@ -62,7 +61,6 @@ pub(crate) enum CasterCommand {
 
 /// What the thread of a caster tells the window. It can hold the position of a base
 /// station, so it has no `Debug` text.
-#[allow(dead_code, reason = "read by the window of the caster")]
 pub(crate) enum CasterEvent {
     /// The caster took the request.
     Connected(Instant),
@@ -80,7 +78,6 @@ pub(crate) enum CasterEvent {
 }
 
 /// The messages of one number whose arrival times are gone.
-#[allow(dead_code, reason = "read by the window of the caster")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Older {
     /// How many.
@@ -90,8 +87,8 @@ pub(crate) struct Older {
 }
 
 /// The satellites that the base station observed in one epoch.
-#[allow(dead_code, reason = "read by the window of the caster")]
 #[derive(Clone)]
+#[allow(dead_code, reason = "the view comes next")]
 pub(crate) struct BaseSatellites {
     /// The satellites with at least one signal.
     pub(crate) satellites: Vec<Satellite>,
@@ -100,7 +97,6 @@ pub(crate) struct BaseSatellites {
 }
 
 /// What came from the caster since the event before that the window has taken.
-#[allow(dead_code, reason = "read by the window of the caster")]
 #[derive(Default)]
 pub(crate) struct CasterData {
     /// Time and size of each read that gave bytes, oldest first.
@@ -456,7 +452,6 @@ pub(crate) struct CasterHandle {
 impl CasterHandle {
     /// Starts the thread, which connects to the caster of `settings`; the caller does
     /// not wait. `time` is the time now in GPST and `repaint` wakes the window.
-    #[allow(dead_code, reason = "called by the window of the caster")]
     pub(crate) fn spawn(
         settings: NtripSettings,
         time: Option<Time>,
@@ -499,13 +494,11 @@ impl CasterHandle {
     }
 
     /// Sends a command. Returns `false` when the thread has ended.
-    #[allow(dead_code, reason = "called by the window of the caster")]
     pub(crate) fn send(&self, command: CasterCommand) -> bool {
         self.commands.send(command).is_ok()
     }
 
     /// Takes the next event, if there is one. Does not block.
-    #[allow(dead_code, reason = "called by the window of the caster")]
     pub(crate) fn try_recv(&self) -> Result<CasterEvent, TryRecvError> {
         self.events.try_recv()
     }
@@ -523,7 +516,6 @@ impl CasterHandle {
 /// The values of the GGA sentence of the newest UBX-NAV-PVT, with the HDOP of
 /// UBX-NAV-DOP when that is not stale at `now`. `None` when there is no position, no
 /// date and time, or no valid fix of the antenna.
-#[allow(dead_code, reason = "used by the window of the caster")]
 pub(crate) fn gga_fix(live: &LiveData, now: Instant) -> Option<GgaFix> {
     let pvt = &live.pvt.as_ref()?.value;
     let position = pvt.position?;
@@ -593,4 +585,4 @@ impl GgaTimer {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

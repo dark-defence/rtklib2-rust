@@ -255,6 +255,18 @@ impl<K: Copy + Ord> Counts<K> {
         }
     }
 
+    /// Notes `count` messages of kind `key` whose arrival times are gone, the last of
+    /// them at `last`. They count, but they are not in the rate.
+    pub(crate) fn add_earlier(&mut self, key: K, count: u64, last: Instant) {
+        let counter = self.counters.entry(key).or_insert_with(|| Counter {
+            total: 0,
+            recent: VecDeque::new(),
+            last,
+        });
+        counter.total += count;
+        counter.last = counter.last.max(last);
+    }
+
     /// The rows, sorted by key, as seen at `now`.
     ///
     /// The rate is the number of messages that arrived in the window
@@ -550,5 +562,18 @@ mod tests {
         assert_eq!(second.rate, 0.0);
         assert_eq!(second.since_last, Duration::from_secs_f64(9.5));
         assert_eq!(counts.total(), 10);
+    }
+
+    // Three messages without a time and one that arrived at 0 s, seen at 1 s: four in
+    // all, one in the window of 5 s.
+    #[test]
+    fn messages_without_a_time_count_but_have_no_rate() {
+        let start = Instant::now();
+        let mut counts = Counts::default();
+        counts.add_earlier(1004u16, 3, start);
+        counts.record(1004, start);
+        let row = counts.rows(start + Duration::from_secs(1))[0];
+        assert_eq!((row.count, row.rate), (4, 0.2));
+        assert_eq!(row.since_last, Duration::from_secs(1));
     }
 }
