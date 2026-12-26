@@ -610,7 +610,9 @@ keys of the bar work as well. These views and the satellites of the map show the
 at the moment: the values, counts and states as they were then, and the plots over time up
 to there. A new moment can take a short while, and the views keep the one before until it
 is there. A recording is not live, so **Play** stops at its last epoch. The times are GPS
-time. A recording of one epoch has no bar of its own.
+time. A recording of one epoch has no bar of its own. On the map, the distance in the card
+of a satellite, the signal lines and the start of the view **Satellites** use the last
+position of the recording, not that of the moment.
 
 | What is shown | What the time bar does |
 | --- | --- |

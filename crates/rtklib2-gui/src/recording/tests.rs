@@ -143,16 +143,10 @@ fn point_of(point: &TrackPoint) -> (Option<Time>, [u64; 3], crate::track::Soluti
     (point.time(), point.ecef().map(f64::to_bits), point.kind())
 }
 
-/// What the plots over time take, without the instants.
+/// What the plots over time take, without the instants: every sample, also one that a
+/// window does not show.
 pub(crate) fn history(model: &Model) -> String {
-    let history = &model.history;
-    let view = Instant::now() + Duration::from_secs(1);
-    let view = model.view_time(view);
-    let epochs: Vec<_> = history.epochs(view).map(|s| s.1).collect();
-    let strengths: Vec<_> = history.strengths(view).map(|s| s.1).collect();
-    let positions: Vec<_> = history.positions(view).map(|s| s.1).collect();
-    let differences: Vec<_> = history.differences(view).map(|s| s.1).collect();
-    format!("{epochs:?}\n{strengths:?}\n{positions:?}\n{differences:?}")
+    model.history.every_sample()
 }
 
 /// The places of the GPS satellites at five times, from the records of the model.

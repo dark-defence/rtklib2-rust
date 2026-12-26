@@ -13,6 +13,7 @@ use rtklib2_formats::ubx::{FrameReader, Message};
 use rtklib2_stream::session::{LiveNavigationError, SessionEvent};
 
 use super::*;
+use crate::history::HISTORY_WINDOW;
 use crate::live_spp::tests::update;
 use crate::live_spp::{SppModel, SppRun};
 use crate::receivers::ReceiverId;
@@ -426,6 +427,15 @@ fn broken_rules(folder: &Path) -> (usize, Vec<(usize, &'static str)>) {
 #[test]
 fn the_rules_of_local_recordings_hold_for_the_public_log() {
     let file = LogFile::new("folder", &mixed());
+    assert_eq!(broken_rules(&file.0), (1, Vec::new()));
+}
+
+// A log that is longer than the window of the views over time: every sample counts, not
+// those of the last window only.
+#[test]
+fn the_rules_of_local_recordings_hold_for_a_log_longer_than_the_window() {
+    let seconds = 100 + u32::try_from(HISTORY_WINDOW.as_secs()).expect("short");
+    let file = LogFile::new("long", &stretch(100, seconds));
     assert_eq!(broken_rules(&file.0), (1, Vec::new()));
 }
 
