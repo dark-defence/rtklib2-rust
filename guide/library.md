@@ -134,6 +134,8 @@ println!("{} solutions", report.solutions);
 
 - `prepare` (the first closure) gets the data that was read, for example the antenna values
   of the headers. It gives the options and can change the form of the `.pos` file.
+  `prepare` can also set `PosOptions::option_lines`; a run writes no option lines by
+  itself.
 - The observer sees each rover epoch and can stop the run.
 - `PostOutput::status` asks for the status file `<name>.stat` of an RTK or single point run.
 - `run_to_writer` writes the `.pos` text into a writer and makes no file.
@@ -369,10 +371,10 @@ Receiver data:
 
 - Observation and navigation input from UBX covers RXM-RAWX, RXM-RAW, RXM-SFRBX,
   RXM-SFRB, NAV-SOL, NAV-TIMEGPS and TIM-TM2. The module `rtklib2::ubx` also decodes
-  other messages, among them NAV-PVT, NAV-HPPOSLLH, NAV-DOP, NAV-SAT, NAV-SIG, MON-VER,
-  MON-RF, CFG-VALGET answers and ACK. Navigation messages cover GPS and QZSS LNAV,
-  GLONASS, Galileo I/NAV, BeiDou D1 and D2, and SBAS type 9. Galileo F/NAV comes through
-  RTCM 1045, not through UBX.
+  other messages, among them NAV-PVT, NAV-HPPOSLLH, NAV-DOP, NAV-SAT, NAV-SIG, NAV-SVIN,
+  MON-VER, MON-RF, CFG-VALGET answers and ACK. Navigation messages cover GPS and QZSS
+  LNAV, GLONASS, Galileo I/NAV, BeiDou D1 and D2, and SBAS type 9. Galileo F/NAV comes
+  through RTCM 1045, not through UBX.
 - RTCM 3 decoding and encoding cover different message sets.
 
 | Data | Decode | Encode |
@@ -539,6 +541,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let (mut solution_options, _) = set.pos_options();
     solution_options.base = Some(base_position);
+    if set.writes_option_lines() {
+        solution_options.option_lines = set.option_lines(None);
+    }
     let (first, last) = rover.first().zip(rover.last()).ok_or("no rover epoch")?;
     let header = set.writes_header().then(|| PosHeader {
         program: "my program".to_owned(),
@@ -562,7 +567,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 - `unsupported` is the list of a whole file: that of `post_options` and that of
   `pos_options`.
 - `pos_options` leaves the base station and the option lines empty: the program sets
-  them. A file of east, north and up needs the base station. RTKLIB writes the `ref pos`
+  them. With `out-outopt` `on` (`writes_option_lines`), `option_lines` gives the lines
+  of the processing options of RTKLIB; it takes the two antenna set-ups of
+  `rtk_options_with_antennas`, or `None` when no antenna type is named. The lines say
+  what the set holds, also a value that the engines cannot do.
+- A file of east, north and up needs the base station. RTKLIB writes the `ref pos`
   line for relative runs with a fixed base only, so leave the base empty for a single
   point file.
 - What is in the list is under [option values that are not
@@ -636,13 +645,17 @@ below; the methods that give options list them.
 - For the single point solution: an ionosphere other than `brdc` and `qzs-brdc`, and
   the troposphere `off` and `sbas`.
 - A latitude or longitude out of range in a position, and a negative count.
-- Keys of the solution file: `out-solformat` `nmea`, `out-outopt` `on` and
-  `out-height` `geodetic`. `pos_options` and `unsupported` list them.
+- Keys of the solution file: `out-solformat` `nmea` and `out-height` `geodetic`.
+  `pos_options` and `unsupported` list them.
 
 The list does not name `out-outstat`, and no method takes it into options. A program that
 wants a status file reads the key with `get` and writes the file with
 `rtklib2::status::StatusWriter` (see [solution status files](#solution-status-files)).
-The command `rtklib2 rnx2rtkp` reads the key for its option `-y`.
+The command `rtklib2 rnx2rtkp` reads the key; its option `-y` sets it.
+
+Nor does the list name `out-outopt`: `pos_options` leaves the lines of the processing
+options out. When `writes_option_lines` is true, put `option_lines` into
+`PosOptions::option_lines`.
 
 ## Choose weights and satellites
 

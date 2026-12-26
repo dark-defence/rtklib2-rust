@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://raw.githubusercontent.com/dark-defence/rtklib2-rust/b8d26c207e941244176d5069f1d0e176ec01f16e/guide/images/logo.svg" width="120" alt="Logo of rtklib2-rust: a satellite sends its signal to a receiver">
+  <img src="https://raw.githubusercontent.com/dark-defence/rtklib2-rust/7501fc6e69d8d52b449b36edd11bbefa0d5b0fed/guide/images/logo.svg" width="120" alt="Logo of rtklib2-rust: a satellite sends its signal to a receiver">
 </p>
 
 <h1 align="center">rtklib2-rust</h1>
@@ -27,7 +27,7 @@ Tests compare the results with the C program RTKLIB-EX.
 </p>
 
 <p align="center">
-<a href="https://github.com/dark-defence/rtklib2-rust/blob/main/guide/gui.md"><img src="https://raw.githubusercontent.com/dark-defence/rtklib2-rust/b8d26c207e941244176d5069f1d0e176ec01f16e/guide/images/gui-fix-and-sky.png" width="880" alt="Window of rtklib2-gui with position values and a sky plot"></a><br>
+<a href="https://github.com/dark-defence/rtklib2-rust/blob/main/guide/gui.md"><img src="https://raw.githubusercontent.com/dark-defence/rtklib2-rust/7501fc6e69d8d52b449b36edd11bbefa0d5b0fed/guide/images/gui-fix-and-sky.png" width="880" alt="Window of rtklib2-gui with position values and a sky plot"></a><br>
 The desktop program <code>rtklib2-gui</code>.
 </p>
 
@@ -64,31 +64,31 @@ The desktop program `rtklib2-gui` shows and records the data of a u-blox receive
 <table>
 <tr>
 <td width="420" valign="top">
-<img src="https://raw.githubusercontent.com/dark-defence/rtklib2-rust/b8d26c207e941244176d5069f1d0e176ec01f16e/guide/images/gui-dashboard.png" width="420" alt="Plots of satellites, signal strength, accuracy, PDOP and position scatter"><br>
+<img src="https://raw.githubusercontent.com/dark-defence/rtklib2-rust/7501fc6e69d8d52b449b36edd11bbefa0d5b0fed/guide/images/gui-dashboard.png" width="420" alt="Plots of satellites, signal strength, accuracy, PDOP and position scatter"><br>
 <b>Dashboard.</b> Ten minutes of the fix as plots.
 </td>
 <td width="420" valign="top">
-<img src="https://raw.githubusercontent.com/dark-defence/rtklib2-rust/b8d26c207e941244176d5069f1d0e176ec01f16e/guide/images/gui-signals.png" width="420" alt="Bars of signal strength for each satellite and signal"><br>
+<img src="https://raw.githubusercontent.com/dark-defence/rtklib2-rust/7501fc6e69d8d52b449b36edd11bbefa0d5b0fed/guide/images/gui-signals.png" width="420" alt="Bars of signal strength for each satellite and signal"><br>
 <b>Signals.</b> Strength of every signal.
 </td>
 </tr>
 <tr>
 <td width="420" valign="top">
-<img src="https://raw.githubusercontent.com/dark-defence/rtklib2-rust/b8d26c207e941244176d5069f1d0e176ec01f16e/guide/images/gui-messages.png" width="420" alt="Table of UBX messages with count and rate"><br>
+<img src="https://raw.githubusercontent.com/dark-defence/rtklib2-rust/7501fc6e69d8d52b449b36edd11bbefa0d5b0fed/guide/images/gui-messages.png" width="420" alt="Table of UBX messages with count and rate"><br>
 <b>Messages.</b> What the receiver sends, and how often.
 </td>
 <td width="420" valign="top">
-<img src="https://raw.githubusercontent.com/dark-defence/rtklib2-rust/b8d26c207e941244176d5069f1d0e176ec01f16e/guide/images/gui-device.png" width="420" alt="Version strings and radio state of a receiver"><br>
+<img src="https://raw.githubusercontent.com/dark-defence/rtklib2-rust/7501fc6e69d8d52b449b36edd11bbefa0d5b0fed/guide/images/gui-device.png" width="420" alt="Version strings and radio state of a receiver"><br>
 <b>Device.</b> Version and radio state.
 </td>
 </tr>
 <tr>
 <td width="420" valign="top">
-<img src="https://raw.githubusercontent.com/dark-defence/rtklib2-rust/b8d26c207e941244176d5069f1d0e176ec01f16e/guide/images/gui-configuration.png" width="420" alt="Receiver settings in the layers RAM, BBR, Flash and Default"><br>
-<b>Configuration.</b> Settings in each memory layer.
+<img src="https://raw.githubusercontent.com/dark-defence/rtklib2-rust/7501fc6e69d8d52b449b36edd11bbefa0d5b0fed/guide/images/gui-configuration.png" width="420" alt="Receiver settings by name, with a button for rover or base"><br>
+<b>Configuration.</b> Settings by name, rover or base.
 </td>
 <td width="420" valign="top">
-<img src="https://raw.githubusercontent.com/dark-defence/rtklib2-rust/b8d26c207e941244176d5069f1d0e176ec01f16e/guide/images/gui-rtklib2.png" width="420" alt="Position of rtklib2 next to the position of the receiver"><br>
+<img src="https://raw.githubusercontent.com/dark-defence/rtklib2-rust/7501fc6e69d8d52b449b36edd11bbefa0d5b0fed/guide/images/gui-rtklib2.png" width="420" alt="Position of rtklib2 next to the position of the receiver"><br>
 <b>rtklib2.</b> The library computes its own position, live.
 </td>
 </tr>
@@ -103,7 +103,7 @@ The desktop program `rtklib2-gui` shows and records the data of a u-blox receive
 | RINEX | Reads 2.00 to 2.99 and 3.00 to 3.05. Writes 2.10 to 2.12 and 3.00 to 3.05, also from UBX and RTCM 3 logs (`rtklib2 convbin`). |
 | Receiver data | Decodes UBX and RTCM 3. Encodes RTCM 3. |
 | Streams | Serial, files, TCP, UDP and NTRIP. One input, up to four outputs, relayed or converted (`rtklib2 str2str`). |
-| Results | Writes `.pos` text of RTKLIB (degrees, XYZ, baseline, degrees-minutes-seconds, GPST, UTC, JST), with velocity columns. Writes the solution status file of RTK and single point runs. Reads `.pos` text, with velocity columns, and GSI daily coordinates. Reads and writes option files (`.conf`). Computes `.pos` files from RINEX files (`rtklib2 rnx2rtkp`). |
+| Results | Writes `.pos` text of RTKLIB (degrees, XYZ, baseline, degrees-minutes-seconds, GPST, UTC, JST), with velocity columns and the lines of the processing options. Writes the solution status file of RTK and single point runs. Reads `.pos` text, with velocity columns, and GSI daily coordinates. Reads and writes option files (`.conf`). Computes `.pos` files from RINEX files (`rtklib2 rnx2rtkp`). |
 | Small targets | `rtklib2-core` builds without `std` (with `alloc`, feature `libm`). |
 | Desktop program | Shows fix, sky, signals and plots of a u-blox receiver, records its bytes, reads and changes its settings. |
 
@@ -223,7 +223,7 @@ Table counts public C API of RTKLIB-EX v2.5.1 (commit 62d4677): 295 of 334 funct
 `src/rtklib.h`. Left out 39: Rust or its standard library replaces them, or they are
 dead code or stubs in C. All 1729 C functions: `testdata/port-map/port-map.tsv`.
 
-🟩🟩🟩🟨🟨⬜⬜⬜⬜⬜ 97 ported, 62 partly, 136 not yet.
+🟩🟩🟩🟨🟨⬜⬜⬜⬜⬜ 99 ported, 62 partly, 134 not yet.
 
 <details>
 <summary>Table by area</summary>
@@ -232,7 +232,7 @@ dead code or stubs in C. All 1729 C functions: `testdata/port-map/port-map.tsv`.
 
 | Area | Status | ported | partly | not yet | total |
 |:---|:---|---:|---:|---:|---:|
-| **All** | 🟩🟩🟩🟨🟨⬜⬜⬜⬜⬜ | 97 | 62 | 136 | 295 |
+| **All** | 🟩🟩🟩🟨🟨⬜⬜⬜⬜⬜ | 99 | 62 | 134 | 295 |
 | Atmosphere models | 🟩🟩🟩🟩🟩🟩🟩🟩⬜⬜ | 4 | 0 | 1 | 5 |
 | Broadcast orbits, almanac, TLE | 🟩🟩🟩🟩🟨🟨🟨⬜⬜⬜ | 4 | 4 | 4 | 12 |
 | Common utilities | 🟩🟩🟩🟨🟨⬜⬜⬜⬜⬜ | 13 | 8 | 22 | 43 |
@@ -257,7 +257,7 @@ dead code or stubs in C. All 1729 C functions: `testdata/port-map/port-map.tsv`.
 | SBAS | 🟩🟩🟩🟩🟨🟨⬜⬜⬜⬜ | 5 | 2 | 5 | 12 |
 | Satellites, signals, obs data | 🟩🟩🟩🟩🟩🟩🟩🟨🟨⬜ | 12 | 3 | 1 | 16 |
 | Single point positioning | 🟨🟨🟨🟨🟨🟨🟨🟨🟨🟨 | 0 | 3 | 0 | 3 |
-| Solution output | 🟩🟨🟨🟨🟨⬜⬜⬜⬜⬜ | 1 | 6 | 7 | 14 |
+| Solution output | 🟩🟩🟨🟨🟨🟨⬜⬜⬜⬜ | 3 | 6 | 5 | 14 |
 | Solution reading and export | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 12 | 12 |
 | Stream server (str2str) | 🟩🟩🟩🟩🟨🟨🟨🟨🟨🟨 | 2 | 3 | 0 | 5 |
 | Streams, NTRIP, downloads | 🟩🟨🟨🟨🟨🟨⬜⬜⬜⬜ | 1 | 8 | 7 | 16 |
@@ -274,10 +274,10 @@ them, all but the left-out ones (last item below), and shows the 29 of 30 areas 
 have a counted function. Squares split by largest remainder; status above 0 gets one
 square at least. A test makes table and this text from the data file.
 
-Whole data file: 1729 C function definitions in 69 files, 30 areas: `Done` 380, `Partly`
-226, `Planned` 90, `New` 779, `Out` 254.
+Whole data file: 1729 C function definitions in 69 files, 30 areas: `Done` 382, `Partly`
+226, `Planned` 90, `New` 777, `Out` 254.
 
-- Ported (97, `Done` in data file): Rust code in a library crate does the work of the C
+- Ported (99, `Done` in data file): Rust code in a library crate does the work of the C
   function. Named test (column `check`) checks result against output of C program built
   from reference commit, C unit test (`test/utest`), or cited standard. Some tests need
   receiver logs not in repo; their names start with `local_`. Port differs from C on
@@ -285,7 +285,7 @@ Whole data file: 1729 C function definitions in 69 files, 30 areas: `Done` 380, 
   rustdoc in the file of the Rust item (column `rust`) names the known difference.
 - Partly ported (62, `Partly`): Rust code does part of the work, or all of it without
   named check. Column `note`: what is missing.
-- Not ported yet (136, `Planned`, `New` or `Out`): data file does not count the work as
+- Not ported yet (134, `Planned`, `New` or `Out`): data file does not count the work as
   ported. Rust code for a part can exist without check; column `note` says so where
   known. Its `Out` rows (16) wait for a decision whether the port needs them.
 - Left out (39, `Out`): port needs no Rust function of its own. Column `note` starts

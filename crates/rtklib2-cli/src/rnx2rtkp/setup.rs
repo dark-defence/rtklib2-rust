@@ -7,7 +7,7 @@ use std::io::Write;
 use std::path::Path;
 
 use rtklib2_core::post::{PostMethod, PostOptions};
-use rtklib2_formats::antex::{AntennaFile, read_antenna_file};
+use rtklib2_formats::antex::{AntennaFile, AntennaSetup, read_antenna_file};
 use rtklib2_formats::options::{OptionSet, OptionValue};
 use rtklib2_formats::status::StatusLevel;
 use rtklib2_stream::post_files::{BasePosition, PostData, PostOutput};
@@ -123,22 +123,22 @@ pub(super) fn antenna_file(
 
 /// Puts the antennas of the types into the options of a relative run, with the
 /// headers of the observation files for the type `*`, and says which type has no
-/// calibration.
+/// calibration. Gives the set-ups of a relative run, rover then base.
 pub(super) fn set_antennas(
     set: &OptionSet,
     data: &PostData,
     file: &AntennaFile,
     options: &mut PostOptions,
     messages: &mut dyn Write,
-) {
+) -> Option<[AntennaSetup; 2]> {
     let PostMethod::Relative(rtk) = &mut options.method else {
-        return;
+        return None;
     };
     let (with, setups, _) =
         set.rtk_options_with_antennas(&data.rover_station, &data.base_station, file);
     rtk.antenna_rover = with.antenna_rover;
     rtk.antenna_base = with.antenna_base;
-    for (key, setup) in ANTENNA_TYPE_KEYS.iter().zip(setups) {
+    for (key, setup) in ANTENNA_TYPE_KEYS.iter().zip(&setups) {
         if setup.matched.is_some() || word(set, key).is_empty() {
             continue;
         }
@@ -157,4 +157,5 @@ pub(super) fn set_antennas(
             asked.escape_debug()
         );
     }
+    Some(setups)
 }

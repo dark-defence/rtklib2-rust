@@ -11,7 +11,7 @@ use rtklib2_formats::ubx::nav_sat::NavSig;
 
 use super::fix::{HP_METRE_DECIMALS, PVT_METRE_DECIMALS};
 use super::plots::{square_axes, value_axis};
-use super::{STALE_COLOR, fixed_plot, number_text, value_label};
+use super::{STALE_COLOR, fixed_plot, none_text, number_text, value_label};
 use crate::compare::{Reference, local_points, statistics};
 use crate::history::{EpochSample, HISTORY_WINDOW, History};
 use crate::message::{STALE_LIMIT, is_stale};
@@ -38,13 +38,10 @@ const SCATTER_DATA_ASPECT: f32 = 1.0;
 const PDOP_DECIMALS: usize = 2;
 /// The label of the time axis.
 const TIME_AXIS_LABEL: &str = "s before now";
+/// The same for a recording, which is seen at the shown time.
+const RECORDED_AXIS_LABEL: &str = "s before the shown time";
 /// The start reference of the scatter (start value, `untested`).
 pub(crate) const START_REFERENCE: Reference = Reference::FirstFix;
-/// Text of the line that says that no fix epoch has come.
-const NO_FIX_TEXT: &str = "No fix yet";
-/// Text of the line that says that no signal is used.
-const NO_USED_SIGNAL_TEXT: &str = "No used signal yet";
-
 /// The x value of a sample on the time axis: the seconds before the view time, so it
 /// is 0 or less. The view time is the time of the disconnect after a disconnect, so the
 /// plots stop moving then.
@@ -212,6 +209,8 @@ pub(crate) struct PlotSpec<'a> {
     pub(crate) empty_text: &'a str,
     /// The marks of the plot, oldest first. Each line is cut at each mark.
     pub(crate) marks: &'a [Mark],
+    /// The data is that of a recording.
+    pub(crate) recorded: bool,
 }
 
 /// The text of the newest value of one line: the value, with the name of the line before
@@ -328,6 +327,7 @@ pub(crate) fn time_plot(
         unit,
         empty_text,
         marks,
+        recorded,
     } = *spec;
     let grey = lines_are_grey(lines.iter().map(|(_, data, _)| *data), now);
     let values: Vec<String> = lines
@@ -369,7 +369,11 @@ pub(crate) fn time_plot(
         .include_x(-HISTORY_WINDOW.as_secs_f64())
         .include_x(0.0)
         .include_y(0.0)
-        .x_axis_label(TIME_AXIS_LABEL)
+        .x_axis_label(if recorded {
+            RECORDED_AXIS_LABEL
+        } else {
+            TIME_AXIS_LABEL
+        })
         .show(ui, |plot_ui| {
             // A line with no name has no legend entry.
             for mark in marks {
@@ -411,6 +415,7 @@ fn scatter(
     reference: &mut Reference,
     view_time: Instant,
     now: Instant,
+    recording: bool,
 ) {
     ui.heading("Horizontal position");
     ui.horizontal(|ui| {
@@ -422,7 +427,7 @@ fn scatter(
     let grey = plot_is_grey(newest, now);
     let local = local_view(history, view_time, *reference);
     if local.is_empty() {
-        ui.label(NO_FIX_TEXT);
+        ui.label(none_text("fix", recording));
     }
     let color = if grey { STALE_COLOR } else { POINT_COLOR };
     let points: Vec<[f64; 2]> = local.iter().map(|p| [p[0], p[1]]).collect();
@@ -480,10 +485,12 @@ pub(crate) fn show(
     reference: &mut Reference,
     view_time: Instant,
     now: Instant,
+    recording: bool,
 ) {
     let lines = plot_lines(history, view_time);
-    let no_pvt = format!("No {} yet", NavPvt::NAME);
-    let no_signal = format!("{NO_USED_SIGNAL_TEXT} ({})", NavSig::NAME);
+    let no_pvt = none_text(NavPvt::NAME, recording);
+    let no_fix = none_text("fix", recording);
+    let no_signal = format!("{} ({})", none_text("used signal", recording), NavSig::NAME);
     egui::ScrollArea::vertical()
         .auto_shrink([false, false])
         .show(ui, |ui| {
@@ -498,6 +505,7 @@ pub(crate) fn show(
                         unit: "",
                         empty_text: &no_pvt,
                         marks: &[],
+                        recorded: recording,
                     },
                     &[("", &lines.satellites, LINE_COLOR)],
                     now,
@@ -511,6 +519,7 @@ pub(crate) fn show(
                         unit: "dB-Hz",
                         empty_text: &no_signal,
                         marks: &[],
+                        recorded: recording,
                     },
                     &[("", &lines.strength, LINE_COLOR)],
                     now,
@@ -522,8 +531,9 @@ pub(crate) fn show(
                         title: "Accuracy",
                         decimals: PVT_METRE_DECIMALS,
                         unit: "m",
-                        empty_text: NO_FIX_TEXT,
+                        empty_text: &no_fix,
                         marks: &[],
+                        recorded: recording,
                     },
                     &[
                         ("horizontal", &lines.horizontal, LINE_COLOR),
@@ -538,13 +548,21 @@ pub(crate) fn show(
                         title: "PDOP",
                         decimals: PDOP_DECIMALS,
                         unit: "",
-                        empty_text: NO_FIX_TEXT,
+                        empty_text: &no_fix,
                         marks: &[],
+                        recorded: recording,
                     },
                     &[("", &lines.pdop, LINE_COLOR)],
                     now,
                 );
-                scatter(&mut columns[1], history, reference, view_time, now);
+                scatter(
+                    &mut columns[1],
+                    history,
+                    reference,
+                    view_time,
+                    now,
+                    recording,
+                );
             });
         });
 }
@@ -737,6 +755,7 @@ mod tests {
             unit: "m",
             empty_text: "none",
             marks: &[],
+            recorded: false,
         };
         let ctx = egui::Context::default();
         let mut found = Vec::new();
@@ -798,7 +817,7 @@ mod tests {
                 ..Default::default()
             };
             let mut output = ctx.run_ui(input, |ui| {
-                show(ui, &model.history, &mut reference, now, now);
+                show(ui, &model.history, &mut reference, now, now, false);
             });
             output.textures_delta.clear();
             texts = output

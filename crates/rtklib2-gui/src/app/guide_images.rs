@@ -25,7 +25,7 @@ use rtklib2_formats::ubx::nav::{
     CarrierSolution, FixType, HpPosition, NavDop, NavHpPosLlh, NavPvt, UtcDate, UtcTime,
 };
 use rtklib2_formats::ubx::nav_sat::{NavSat, NavSig};
-use rtklib2_formats::ubx::{Message, ReaderStats};
+use rtklib2_formats::ubx::{Frame, FrameReader, Message, ReaderStats};
 use rtklib2_stream::session::SessionEvent;
 
 use rtklib2_core::consts::OMGE;
@@ -34,6 +34,7 @@ use rtklib2_core::ephemeris::Navigation;
 
 use super::draw_tests::collect_text;
 use super::draw_tests::names::open_places;
+use super::file_tests::open_and_read;
 use super::*;
 use crate::config_model::tests::loaded_with;
 use crate::live_spp::tests::{ecef, pvt as test_pvt, solution, update};
@@ -45,6 +46,8 @@ use crate::map::source::{Source, TileId};
 use crate::message::Decoded;
 use crate::net::Answer;
 use crate::panels::satellites::receiver_position;
+use crate::recording::tests::{LogFile, mixed_dated};
+use crate::replay::Replay;
 use crate::satellites::tests::{day_records, ray_point};
 use crate::satellites::{SatelliteKey, entries, mean_radius};
 use crate::session::{StreamStats, TagIssuer};
@@ -222,6 +225,10 @@ fn dop() -> NavDop {
 }
 
 fn sat(itow: u32) -> NavSat {
+    NavSat::from_payload(&sat_payload(itow)).expect("the payload decodes")
+}
+
+fn sat_payload(itow: u32) -> Vec<u8> {
     // 3.15.16: header of 8 bytes, 12 bytes for each satellite.
     let mut payload = itow.to_le_bytes().to_vec();
     payload.extend([1, SATELLITES.len() as u8, 0, 0]);
@@ -233,10 +240,14 @@ fn sat(itow: u32) -> NavSat {
         let flags: u32 = 7 | (u32::from(used) << 3) | (1 << 4);
         payload.extend(flags.to_le_bytes());
     }
-    NavSat::from_payload(&payload).expect("the payload decodes")
+    payload
 }
 
 fn sig(k: u32, itow: u32) -> NavSig {
+    NavSig::from_payload(&sig_payload(k, itow)).expect("the payload decodes")
+}
+
+fn sig_payload(k: u32, itow: u32) -> Vec<u8> {
     // 3.15.18: header of 8 bytes, 16 bytes for each signal.
     let count = SIGNAL_SATELLITES.len() * 2;
     let mut payload = itow.to_le_bytes().to_vec();
@@ -262,7 +273,7 @@ fn sig(k: u32, itow: u32) -> NavSig {
             payload.extend([0; 4]);
         }
     }
-    NavSig::from_payload(&payload).expect("the payload decodes")
+    payload
 }
 
 fn rf() -> MonRf {
@@ -302,12 +313,12 @@ fn version() -> Decoded {
     for (index, text) in extensions.iter().enumerate() {
         payload[40 + 30 * index..][..text.len()].copy_from_slice(text.as_bytes());
     }
-    let frame = rtklib2_formats::ubx::Frame::new(0x0a, 0x04, payload).expect("a frame");
+    let frame = Frame::new(0x0a, 0x04, payload).expect("a frame");
     Decoded::from_frame(&frame)
 }
 
 /// The value of a key in one layer. RAM turns on the message outputs that the program
-/// turns on; the other keys equal their default.
+/// turns on; no correction message is on, and the other keys equal their default.
 fn value(info: &KeyInfo, layer: Layer) -> RawValue {
     let bits = if info.id == keys::RATE_MEAS.id {
         1000
@@ -322,6 +333,9 @@ fn value(info: &KeyInfo, layer: Layer) -> RawValue {
     } else if info.id == keys::NAVSPG_DYNMODEL.id
         || info.id == keys::TMODE_MODE.id
         || info.id == keys::ITFM_ENABLE.id
+        || crate::config_base::CORRECTIONS
+            .iter()
+            .any(|key| key.id == info.id)
     {
         0
     } else if info.kind != ValueKind::L && info.name.starts_with("CFG-MSGOUT-") {
@@ -1499,6 +1513,118 @@ fn picture_satellites() {
                     &format!("satellites-{name}-{window}-{theme_name}.png"),
                     &shot.image,
                 );
+            }
+        }
+    }
+}
+
+/// The recording of [`mixed_dated`] with the satellites and signals of each epoch.
+fn sky_recording() -> Vec<u8> {
+    let mut reader = FrameReader::new();
+    reader.push(&mixed_dated());
+    let (mut bytes, mut k) = (Vec::new(), 0);
+    while let Some(frame) = reader.next_frame() {
+        bytes.extend(frame.to_bytes());
+        // The position is the last message of each epoch.
+        let Some(position) = frame.decode::<NavHpPosLlh>() else {
+            continue;
+        };
+        let itow = position.expect("a position").itow_ms;
+        k += 1;
+        let made = [
+            (NavSat::CLASS, NavSat::ID, sat_payload(itow)),
+            (NavSig::CLASS, NavSig::ID, sig_payload(k, itow)),
+        ];
+        for (class, id, payload) in made {
+            bytes.extend(Frame::new(class, id, payload).expect("a frame").to_bytes());
+        }
+    }
+    bytes
+}
+
+/// Draws the views of a recording at a moment in the middle of it.
+fn picture_moment(state: &RenderState, folder: &Path) {
+    let log = LogFile::new("pictures-moment", &sky_recording());
+    let views = [
+        ("map", View::Map),
+        ("sky", View::Receiver),
+        ("signals", View::Signals),
+        ("rtklib2", View::Rtklib2),
+    ];
+    for (theme, theme_name) in [(egui::Theme::Dark, "dark"), (egui::Theme::Light, "light")] {
+        for (size, size_name) in [
+            (egui::vec2(1280.0, 800.0), "1280"),
+            (egui::vec2(800.0, 500.0), "800"),
+        ] {
+            for (name, view) in views {
+                let mut app = App::offline();
+                app.ground.base = Base::World;
+                open_and_read(&mut app, vec![log.path()]);
+                app.view = view;
+                let timeline = app.entry().timeline().expect("epochs");
+                let layer = timeline.layer();
+                let moment = layer.midnight + layer.times[layer.times.len() / 2];
+                app.cursor.keep(moment);
+                // The moment comes from a thread.
+                app.entry_mut()
+                    .show_moment(Some(moment), std::sync::Arc::new(|| {}));
+                let end = Instant::now() + Duration::from_secs(60);
+                while app.entry().replay().is_some_and(Replay::is_running) {
+                    assert!(Instant::now() < end, "a moment is worked out");
+                    std::thread::sleep(Duration::from_millis(1));
+                    let ctx = app.ctx.clone();
+                    app.poll(&ctx);
+                }
+                let shot = shoot(state, &mut app, theme, size, 1.0);
+                let file = format!("moment-{name}-{size_name}-{theme_name}.png");
+                write(folder, &file, &shot.image);
+            }
+        }
+    }
+}
+
+// Pictures of an open recording for a look at it; the guide does not show them.
+#[test]
+#[ignore = "draws pictures for the guide"]
+fn picture_recording_views() {
+    let folder = std::env::var_os(OUTPUT_VARIABLE)
+        .map(PathBuf::from)
+        .expect("RTKLIB2_GUIDE_IMAGES names the output folder");
+    assert!(
+        folder.is_absolute(),
+        "a relative folder is inside the crate"
+    );
+    std::fs::create_dir_all(&folder).expect("make the folder");
+    let state = renderer();
+    picture_moment(&state, &folder);
+    let log = LogFile::new("pictures", &mixed_dated());
+    let poll = Frame::poll(0x0a, 0x04).to_bytes();
+    let no_time = LogFile::new("picturesfail", &poll);
+    let sizes = [
+        (egui::vec2(1280.0, 800.0), "1280"),
+        (egui::vec2(800.0, 500.0), "800"),
+    ];
+    let views = [
+        ("map", View::Map),
+        ("plots", View::Plots),
+        ("receiver", View::Receiver),
+        ("device", View::Device),
+        ("rtklib2", View::Rtklib2),
+        ("failed", View::Dashboard),
+    ];
+    for (theme, theme_name) in [(egui::Theme::Dark, "dark"), (egui::Theme::Light, "light")] {
+        for (size, size_name) in sizes {
+            for (name, view) in views {
+                let mut app = App::offline();
+                // The built-in map asks nobody.
+                app.ground.base = Base::World;
+                let file = if name == "failed" { &no_time } else { &log };
+                open_and_read(&mut app, vec![file.path()]);
+                app.view = view;
+                let shot = shoot(&state, &mut app, theme, size, 1.0);
+                assert!(!app.entry().has_session(), "{name}");
+                let file = format!("recording-{name}-{size_name}-{theme_name}.png");
+                write(&folder, &file, &shot.image);
             }
         }
     }

@@ -50,15 +50,19 @@
 //!   is named.
 //! - KD-RX8: a status level above 0, from `-y` or from `out-outstat`, with no `-o`
 //!   is an error. RTKLIB-EX writes a file `.stat` in the working folder.
-//! - KD-RX9: a `%r` or `%b` with no name in `--rover` or `--base`, and a key word
-//!   of time without `-ts`, are errors. RTKLIB-EX keeps such a key word in the
-//!   name of the output and writes a file with that name, and with `%r` or `%b`
+//! - KD-RX9: a `%r` or `%b` with no name in `--rover` or `--base`, a key word of
+//!   time without `-ts`, and a list of several names that no input takes are
+//!   errors. RTKLIB-EX keeps such a key word in the name of the output and writes
+//!   a file with that name, takes no note of such a list, and with `%r` or `%b`
 //!   in an input and no name it does nothing and exits 0. One name of a list
 //!   takes the place of its key word in `-o` also when no input has it;
-//!   RTKLIB-EX keeps the key word then. The first run that fails ends the call
-//!   with exit code 1, and the files of the runs before it stay; RTKLIB-EX goes
-//!   on with the next rover or base station. Without `-o` the names must give one
-//!   run; RTKLIB-EX writes the texts of all runs one after another.
+//!   RTKLIB-EX keeps the key word then. An error of one output, for example a
+//!   rover with no data or a base with no position, is named on a line of that
+//!   output; the other outputs are done, the exit code is 1 and a file of an
+//!   earlier call at its name stays. RTKLIB-EX goes on too and gives the exit
+//!   code of the last run, which is 0 for a run with no data. Without `-o` the
+//!   names must give one run; RTKLIB-EX writes the texts of all runs one after
+//!   another.
 //!
 //! An output that names an input, two stations that would write one file, the
 //! other inputs that a run refuses and the status file have their labels in
@@ -72,6 +76,7 @@ mod tests;
 use std::cell::Cell;
 use std::io::{self, BufWriter, Write};
 use std::ops::ControlFlow;
+use std::path::Path;
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -79,10 +84,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use args::{Command, Config, HELP_TEXT};
 use rtklib2_core::post::{Direction, PostMethod, PostStep};
 use rtklib2_formats::options::{OptionSet, read_options_file};
-use rtklib2_formats::pos::PosForm;
+use rtklib2_formats::pos::{PosForm, PosOptions};
 use rtklib2_stream::file::OutputFailure;
 use rtklib2_stream::post_files::{
-    PlanTemplate, PostData, PostError, PostReport, PostSpan, plan, run_all, run_to_writer,
+    PlanTemplate, PostData, PostError, PostReport, PostSpan, plan, run_all, run_planned_to_writer,
 };
 
 use crate::options::OptionError;
@@ -171,7 +176,7 @@ fn same_output(name: &str, config: &Config) -> String {
 }
 
 /// The text of an error of the run.
-fn error_text(error: &PostError) -> String {
+fn error_text(error: &PostError, several: bool) -> String {
     match error {
         PostError::NoValueForKeyword { name, keyword } => {
             format!("{name}: no name for {keyword} ({})", list_option(keyword))
@@ -184,6 +189,9 @@ fn error_text(error: &PostError) -> String {
             format!("{name}: a key word of time needs -ts")
         }
         PostError::Output { name, error } => match &error.failure {
+            OutputFailure::InputAlias { .. } if several => {
+                format!("output names an input file or an output of an earlier run: {name}")
+            }
             OutputFailure::InputAlias { .. } => format!("output names an input file: {name}"),
             OutputFailure::Open { error, .. } => format!("file open error: {name}: {error}"),
             _ => format!("output {name}: {error}"),
@@ -203,8 +211,9 @@ struct Done {
     passes: usize,
     /// Whether the names gave more than one run.
     several: bool,
-    /// One report for each `.pos` file that was written; one for standard output.
-    reports: Vec<PostReport>,
+    /// For each `.pos` file its name and its report or error, in the order of the
+    /// runs; one with no name for standard output.
+    results: Vec<(String, Result<PostReport, PostError>)>,
 }
 
 /// The names of the runs of the arguments: the inputs, which may hold `*` and key
@@ -268,10 +277,10 @@ fn attempt(
     };
     let runs = template(config, &set)
         .and_then(|template| plan(&template))
-        .map_err(|error| error_text(&error))?;
+        .map_err(|error| error_text(&error, false))?;
     let failed = |error| match error {
-        PostError::SameOutput { name } => same_output(&name, config),
-        error => error_text(&error),
+        PostError::SameOutput { name, .. } => same_output(&name, config),
+        error => error_text(&error, false),
     };
     let output = setup::output(&set, config.separator.as_deref());
 
@@ -283,7 +292,7 @@ fn attempt(
     let mut listening = false;
     let seen = Cell::new(0);
     // Called once for each run; the handlers are set at the first one.
-    let mut prepare = |data: &PostData, _: &mut _| {
+    let mut prepare = |data: &PostData, pos: &mut PosOptions| {
         if !listening {
             listen(&flag)
                 .map_err(|error| PostError::Refused(format!("signal handler error: {error}")))?;
@@ -291,8 +300,11 @@ fn attempt(
         }
         seen.set(0);
         let mut options = options.clone();
-        if let Some(file) = &antennas {
-            setup::set_antennas(&set, data, file, &mut options, messages);
+        let setups = antennas
+            .as_ref()
+            .and_then(|file| setup::set_antennas(&set, data, file, &mut options, messages));
+        if set.writes_option_lines() {
+            pos.option_lines = set.option_lines(setups.as_ref());
         }
         Ok(options)
     };
@@ -305,33 +317,44 @@ fn attempt(
             ControlFlow::Continue(())
         }
     };
-    let reports = match (&config.output, runs.as_slice()) {
-        (Some(_), _) => run_all(&runs, &base, &output, &mut prepare, &mut observer),
-        (None, [run]) => run_to_writer(
-            run.files(),
-            &run.span(),
-            &base,
-            &output,
-            &mut BufWriter::new(out),
-            &mut prepare,
-            &mut observer,
-        )
-        .map(|report| vec![report]),
+    let several = runs.len() > 1;
+    let results = match (&config.output, runs.as_slice()) {
+        (Some(_), _) => run_all(&runs, &base, &output, &mut prepare, &mut observer)
+            .map_err(failed)?
+            .into_iter()
+            .map(|run| (run.output, run.result))
+            .collect(),
+        (None, [run]) => {
+            let mut text = BufWriter::new(out);
+            let report =
+                run_planned_to_writer(run, &base, &output, &mut text, &mut prepare, &mut observer)
+                    .map_err(failed)?;
+            vec![(String::new(), Ok(report))]
+        }
         (None, _) => return Err("several runs need an output file (-o)".to_owned()),
-    }
-    .map_err(failed)?;
+    };
     Ok(Done {
         seen: seen.get(),
         passes,
-        several: runs.len() > 1,
-        reports,
+        several,
+        results,
     })
 }
 
-/// Writes the last lines of one output to `messages`. With several runs each line
-/// that counts starts with the name of the output. Gives whether the run was
-/// stopped.
-fn report_lines(report: &PostReport, done: &Done, messages: &mut dyn Write) -> bool {
+/// Whether the file at `output` is still that of an earlier call: the error came
+/// before the outputs of the run were made or emptied.
+fn old_file_stays(output: &str, error: &PostError) -> bool {
+    let untouched = match error {
+        PostError::Write { .. } | PostError::Engine(_) => false,
+        PostError::Output { error, .. } => matches!(error.failure, OutputFailure::Open { .. }),
+        _ => true,
+    };
+    untouched && Path::new(output).is_file()
+}
+
+/// Writes the last lines of one output to `messages`; `output` is the start of
+/// the lines that count. Gives whether the run was stopped.
+fn report_lines(report: &PostReport, output: &str, done: &Done, messages: &mut dyn Write) -> bool {
     for name in &report.missing_files {
         let _ = writeln!(messages, "file not found, left out: {name}");
     }
@@ -341,10 +364,6 @@ fn report_lines(report: &PostReport, done: &Done, messages: &mut dyn Write) -> b
             "events file of an earlier run, not changed: {name}"
         );
     }
-    let output = match report.files.first() {
-        Some(name) if done.several => format!("{name}: "),
-        _ => String::new(),
-    };
     if report.stopped {
         let (seen, epochs) = (done.seen, done.passes * report.rover_epochs);
         let _ = writeln!(messages, "{output}stopped: {seen} of {epochs} epochs");
@@ -372,9 +391,26 @@ fn execute(config: &Config, out: &mut dyn Write, messages: &mut dyn Write, stop:
         }
     };
     let mut code = 0;
-    for report in &done.reports {
-        if report_lines(report, &done, messages) {
-            code = EXIT_FAILURE;
+    for (name, result) in &done.results {
+        let output = match done.several {
+            true => format!("{name}: "),
+            false => String::new(),
+        };
+        match result {
+            Ok(report) => {
+                if report_lines(report, &output, &done, messages) {
+                    code = EXIT_FAILURE;
+                }
+            }
+            Err(error) => {
+                let stays = match done.several && old_file_stays(name, error) {
+                    true => "; the file of an earlier call stays",
+                    false => "",
+                };
+                let text = error_text(error, done.several);
+                let _ = writeln!(messages, "{output}{text}{stays}");
+                code = EXIT_FAILURE;
+            }
         }
     }
     code

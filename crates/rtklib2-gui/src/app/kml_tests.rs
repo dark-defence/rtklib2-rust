@@ -7,6 +7,7 @@ use eframe::egui::epaint::{ColorMode, Shape};
 use eframe::egui::{Color32, Pos2};
 
 mod states;
+mod tracks;
 
 use super::draw_tests::{SCREEN, click, frame, map_window, place_of, spoken};
 use super::*;
@@ -106,6 +107,11 @@ pub(super) fn add(app: &mut App, case: &str, files: &[(&str, String)]) {
 
 /// The shapes of one frame of the window, in their order.
 pub(super) fn shapes(app: &mut App) -> Vec<Shape> {
+    shapes_in(app, SCREEN)
+}
+
+/// The shapes of one frame in a window of `size` points, in their order.
+pub(super) fn shapes_in(app: &mut App, size: egui::Vec2) -> Vec<Shape> {
     fn walk(shape: Shape, out: &mut Vec<Shape>) {
         match shape {
             Shape::Vec(shapes) => shapes.into_iter().for_each(|one| walk(one, out)),
@@ -114,7 +120,7 @@ pub(super) fn shapes(app: &mut App) -> Vec<Shape> {
     }
     let ctx = app.ctx.clone();
     let input = egui::RawInput {
-        screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, SCREEN)),
+        screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, size)),
         ..egui::RawInput::default()
     };
     let mut output = ctx.run_ui(input, |ui| app.draw(ui));
@@ -316,7 +322,7 @@ fn folders_past_thirty_are_on_the_map_and_go_with_their_one_box() {
 /// A window that holds all rows of a long list.
 const TALL: egui::Vec2 = egui::vec2(SCREEN.x, 2_000.0);
 
-fn tall_frame(app: &mut App, events: Vec<egui::Event>) -> egui::FullOutput {
+pub(super) fn tall_frame(app: &mut App, events: Vec<egui::Event>) -> egui::FullOutput {
     let ctx = app.ctx.clone();
     let input = egui::RawInput {
         screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, TALL)),
@@ -329,7 +335,7 @@ fn tall_frame(app: &mut App, events: Vec<egui::Event>) -> egui::FullOutput {
 }
 
 /// The centre of the widget that says `label` in the tall window.
-fn spoken_tall(app: &mut App, label: &str) -> Pos2 {
+pub(super) fn spoken_tall(app: &mut App, label: &str) -> Pos2 {
     app.ctx.enable_accesskit();
     tall_frame(app, Vec::new());
     let output = tall_frame(app, Vec::new());
@@ -347,7 +353,7 @@ fn spoken_tall(app: &mut App, label: &str) -> Pos2 {
     )
 }
 
-fn click_tall(app: &mut App, at: Pos2) {
+pub(super) fn click_tall(app: &mut App, at: Pos2) {
     let button = |pressed| egui::Event::PointerButton {
         pos: at,
         button: egui::PointerButton::Primary,
@@ -366,16 +372,16 @@ pub(super) fn window_text(app: &mut App) -> String {
 }
 
 /// The latitude and longitude of the middle of the view (degrees).
-fn middle(app: &App) -> (f64, f64) {
+pub(super) fn middle(app: &App) -> (f64, f64) {
     let camera = app.map.camera.expect("a camera");
     (camera.lat.to_degrees(), camera.lon.to_degrees())
 }
 
-fn near((lat, lon): (f64, f64), (other_lat, other_lon): (f64, f64)) -> bool {
+pub(super) fn near((lat, lon): (f64, f64), (other_lat, other_lon): (f64, f64)) -> bool {
     (lat - other_lat).abs() < 0.001 && (lon - other_lon).abs() < 0.001
 }
 
-fn move_away(app: &mut App) {
+pub(super) fn move_away(app: &mut App) {
     app.map.camera = map_window(10.0, 20.0, 50_000.0).map.camera;
 }
 
@@ -422,7 +428,7 @@ fn a_file_with_no_shape_left_on_has_nothing_to_go_to() {
     assert!(app.view == View::Plots);
 }
 
-fn double_click(app: &mut App, text: &str) {
+pub(super) fn double_click(app: &mut App, text: &str) {
     // A click soon after another one would count with it.
     for _ in 0..30 {
         shapes(app);
@@ -449,7 +455,7 @@ fn the_first_view_show_all_and_back_count_kml_files() {
 }
 
 /// The rings of the map: a circle of radius 9 with no filling.
-fn rings(app: &mut App) -> usize {
+pub(super) fn rings(app: &mut App) -> usize {
     let ringed = |shape: &&Shape| matches!(shape, Shape::Circle(c) if c.radius == 9.0 && c.fill == Color32::TRANSPARENT);
     shapes(app).iter().filter(ringed).count()
 }
@@ -711,7 +717,7 @@ fn the_start_view_names_the_kml_files() {
 }
 
 /// Gives the receiver a track of one point in the middle of the view.
-fn with_receiver(app: &mut App) {
+pub(super) fn with_receiver(app: &mut App) {
     let place = Geodetic::from_raw([LAT.to_radians(), LON.to_radians(), 0.0]);
     let place = geodetic_to_ecef(&place).into_array();
     let point = TrackPoint::new(None, place, SolutionKind::Single);

@@ -231,16 +231,26 @@ fn a_stop_keeps_the_status_lines_of_the_solved_epochs() {
             std::fs::read_to_string(format!("{output}.stat")).expect("status file")
         };
         let whole = status(usize::MAX);
-        let stopped = status(EPOCHS_BEFORE_STOP);
-        assert!(whole.starts_with(&stopped), "{name}");
-        assert_eq!(status_times(&stopped).len(), EPOCHS_BEFORE_STOP, "{name}");
-        let solutions = std::fs::read_to_string(&output).expect("solution file");
-        let lines = if name == "comb" {
-            0
-        } else {
-            EPOCHS_BEFORE_STOP
+        // The epochs after which the run is stopped. The rover file has 120
+        // epochs, so 130 is in the second pass of a combined run.
+        let stops: &[usize] = match name {
+            "comb" => &[EPOCHS_BEFORE_STOP, 130],
+            _ => &[EPOCHS_BEFORE_STOP],
         };
-        assert_eq!(solution_lines(&solutions).len(), lines, "{name}");
+        for &calls in stops {
+            let stopped = status(calls);
+            assert!(whole.starts_with(&stopped), "{name}");
+            assert_eq!(status_times(&stopped).len(), calls, "{name}");
+            let solutions = std::fs::read_to_string(&output).expect("solution file");
+            let times: Vec<&str> = solution_lines(&solutions)
+                .into_iter()
+                .map(|line| time_and_quality(line)[1])
+                .collect();
+            match name {
+                "comb" => assert_eq!(times, Vec::<&str>::new(), "{name}"),
+                _ => assert_eq!(status_times(&stopped), times, "{name}"),
+            }
+        }
     }
 }
 

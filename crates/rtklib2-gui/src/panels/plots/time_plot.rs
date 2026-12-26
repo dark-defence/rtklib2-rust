@@ -50,6 +50,8 @@ pub(super) struct Shown {
     pub(super) range: Option<Option<[f64; 2]>>,
     /// The time of the axis under the pointer.
     pub(super) pointer: Option<f64>,
+    /// The user clicked into the plot.
+    pub(super) clicked: bool,
 }
 
 pub(super) fn show<'a>(
@@ -154,5 +156,6 @@ pub(super) fn show<'a>(
         y_seen: [bounds.min()[1], bounds.max()[1]],
         range: asked,
         pointer: response.inner,
+        clicked: response.response.clicked(),
     }
 }

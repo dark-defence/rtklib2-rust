@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 #[allow(dead_code, reason = "GET peers drive caster directly")]
 mod loopback;
-use loopback::{TIMEOUT, caster_client};
+use loopback::{TIMEOUT, caster_client, repeat_connect};
 const REQUEST: &[u8] = include_bytes!("../../../testdata/reference/str2str_ntrip_request_a.txt");
 const ICY: &[u8] = b"ICY 200 OK\r\n";
 const DATA: &[u8] = include_bytes!("../../../testdata/raw/ubx_20080526.ubx");
@@ -313,7 +313,7 @@ fn ntripc_existing_get_client() {
         settings.port = path.port.expect("explicit caster port");
         settings.user = path.user;
         settings.password = path.password;
-        let mut client = NtripClient::connect(&settings, TIMEOUT).unwrap();
+        let mut client = repeat_connect(|| NtripClient::connect(&settings, TIMEOUT)).unwrap();
         let mut bytes = Vec::new();
         wait(|| {
             let mut buffer = [0; 127];

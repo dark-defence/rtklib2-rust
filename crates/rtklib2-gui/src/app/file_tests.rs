@@ -16,6 +16,7 @@ use crate::map::ground::Base;
 use crate::map::projection::Camera;
 use crate::open::Row;
 use crate::open::tests::{settle, stored, waiting_reader};
+use crate::panels::rinex::RinexWindow;
 
 /// Right of this lies the central panel, not the left one (points).
 const LEFT_PANEL_RIGHT: f32 = 236.0;
@@ -150,7 +151,7 @@ fn a_tab_leaves_the_start_view() {
     let at = place_of(&mut app, "Plots");
     click(&mut app, at);
     assert_eq!(app.view, View::Plots);
-    assert!(all_text(&mut app).contains("Open a solution file to see its plots."));
+    assert!(all_text(&mut app).contains("Open a solution file or a recording to see its plots."));
 }
 
 #[test]
@@ -454,6 +455,9 @@ fn rows_of_files_that_are_not_open_stop_and_remove() {
     assert_eq!(app.files.rows().count(), 0);
 }
 
+// The tabs stand in the window. The button of the files stands whole in it,
+// in a low window at latest after the wheel has moved the left panel, which
+// gives room to the time bar.
 #[test]
 fn the_plots_and_the_tabs_fit_a_low_window() {
     for size in [SCREEN, egui::vec2(800.0, 500.0)] {
@@ -463,22 +467,37 @@ fn the_plots_and_the_tabs_fit_a_low_window() {
         let output = window_frame(&mut app, egui::RawInput::default(), size);
         assert!(app.plots.heights().iter().all(|&h| h >= 90.0), "{size:?}");
         let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
-        let labels = View::ALL.map(|(_, title)| title);
-        let mut found = Vec::new();
-        for clipped in &output.shapes {
-            if let Shape::Text(text) = &clipped.shape
-                && (labels.contains(&text.galley.text()) || text.galley.text() == "Open files...")
-            {
-                assert!(
-                    screen.contains_rect(text.visual_bounding_rect()),
-                    "{size:?}"
-                );
-                found.push(text.galley.text().to_owned());
+        let whole = |output: &egui::FullOutput, label: &str| {
+            output.shapes.iter().any(|clipped| {
+                matches!(&clipped.shape, Shape::Text(text) if text.galley.text() == label
+                    && screen.contains_rect(text.visual_bounding_rect())
+                    && clipped.clip_rect.contains_rect(text.visual_bounding_rect()))
+            })
+        };
+        for (_, label) in View::ALL {
+            assert!(whole(&output, label), "{size:?}: {label}");
+        }
+        let pointer = egui::Event::PointerMoved(egui::pos2(100.0, 150.0));
+        let wheel = egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, -2000.0),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Wheel,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let mut input = egui::RawInput {
+            events: vec![pointer, wheel],
+            ..Default::default()
+        };
+        let mut last = output;
+        // The scroll is smoothed over several frames.
+        for _ in 0..60 {
+            if whole(&last, "Open files...") {
+                break;
             }
+            last = window_frame(&mut app, std::mem::take(&mut input), size);
         }
-        for label in labels.iter().chain(&["Open files..."]) {
-            assert!(found.iter().any(|f| f == label), "{size:?}: {label}");
-        }
+        assert!(whole(&last, "Open files..."), "{size:?}");
     }
 }
 
@@ -594,4 +613,171 @@ fn the_buttons_of_the_start_card_and_of_the_plots_are_off_while_the_dialog_is_op
             assert!(!app.dialog_wish, "{view:?} {at:?}");
         }
     }
+}
+
+/// Opens `paths`, polls and draws frames until every file and recording is read.
+pub(super) fn open_and_read(app: &mut App, paths: Vec<PathBuf>) {
+    app.open(paths);
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    loop {
+        let ctx = app.ctx.clone();
+        app.poll(&ctx);
+        window_frame(app, egui::RawInput::default(), SCREEN);
+        let files = app
+            .files
+            .rows()
+            .any(|row| matches!(row, Row::Waiting { .. } | Row::Reading { .. }));
+        let recordings = app.receivers.iter().any(|one| {
+            let recording = one.recording();
+            recording.is_some_and(|r| r.is_waiting() || r.is_reading())
+        });
+        if !files && !recordings {
+            return;
+        }
+        assert!(std::time::Instant::now() < end, "a file is still read");
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+}
+
+/// A recording in a folder of its own, with a made-up message of a receiver.
+struct Recorded(PathBuf);
+
+impl Recorded {
+    fn new(test: &str) -> Recorded {
+        let folder = format!("rtklib2-gui-{test}-{}", std::process::id());
+        let folder = std::env::temp_dir().join(folder);
+        std::fs::create_dir_all(&folder).expect("a folder");
+        let message = rtklib2_formats::ubx::Frame::poll(0x0a, 0x04);
+        let bytes = message.to_bytes().repeat(100_000);
+        std::fs::write(folder.join("log.ubx"), bytes).expect("a recording");
+        Recorded(folder)
+    }
+
+    fn path(&self) -> PathBuf {
+        self.0.join("log.ubx")
+    }
+}
+
+impl Drop for Recorded {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn the_card_of_files_names_recordings() {
+    let mut app = App::offline();
+    let text = all_text(&mut app);
+    for part in [
+        ".ubx",
+        "Recording of a u-blox receiver: map, plots, all views, RINEX",
+    ] {
+        assert!(text.contains(part), "{part}: {text}");
+    }
+}
+
+// The last recording of a receiver has a line and the button in the left panel. While
+// its files are made, every button of the window is grey, and the receiver gets no
+// request.
+#[test]
+fn the_last_recording_of_a_receiver_has_the_button_and_sends_it_nothing() {
+    let recording = Recorded::new("last");
+    let mut app = App::offline();
+    let (end, ended) = std::sync::mpsc::channel::<()>();
+    let ended = std::sync::Mutex::new(ended);
+    let started = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = std::sync::Arc::clone(&started);
+    app.rinex = RinexWindow::with_work(move |_, _| {
+        count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        ended
+            .lock()
+            .expect("lock")
+            .recv()
+            .expect("the test ends it");
+        Err(crate::rinex::Failure::Cancelled)
+    });
+    let (session, commands, events) = SessionHandle::fed();
+    app.entry_mut().set_session(session);
+    app.connected("/dev/x", TagIssuer::default(), &[]);
+    let path = recording.path();
+    let bytes = 3_900_000;
+    let stopped = Event::RecordingStopped { path, bytes };
+    events.send(stopped).expect("room");
+    app.receivers.poll(app.options, test_now());
+    // The recording turned on nothing, and nothing was asked for yet.
+    assert!(commands.try_recv().is_err());
+
+    app.view = View::Dashboard;
+    open_and_read(&mut app, vec![recording.path()]);
+    // The recording is selected; the connection of the receiver has the line.
+    app.receivers.select(ReceiverId::FIRST);
+    app.view = View::Dashboard;
+    let text = all_text(&mut app);
+    assert!(text.contains("Last recording: log.ubx, 3.9 MB"), "{text}");
+    let at = place_of(&mut app, "Make RINEX...");
+    click(&mut app, at);
+    all_text(&mut app);
+    let at = place_of(&mut app, "Make RINEX");
+    click(&mut app, at);
+    assert!(app.rinex.busy().is_some());
+
+    app.ctx.all_styles_mut(|style| {
+        style.interaction.tooltip_delay = 0.0;
+        style.interaction.show_tooltips_only_when_still = false;
+    });
+    // Tall enough for the whole left panel, so that both buttons are seen.
+    let tall = egui::vec2(SCREEN.x, 1600.0);
+    let drawn = |app: &mut App, events: Vec<egui::Event>| {
+        let input = egui::RawInput {
+            events,
+            ..egui::RawInput::default()
+        };
+        window_frame(app, input, tall)
+    };
+    drawn(&mut app, Vec::new());
+    let output = drawn(&mut app, Vec::new());
+    let found: Vec<egui::Pos2> = output
+        .shapes
+        .iter()
+        .filter_map(|clipped| match &clipped.shape {
+            Shape::Text(text) if text.galley.text() == "Make RINEX..." => {
+                Some(text.visual_bounding_rect().center())
+            }
+            _ => None,
+        })
+        .collect();
+    // The one of the last recording.
+    assert_eq!(found.len(), 1, "{found:?}");
+    // egui shows no tooltip right after a click: some frames pass before the pointer
+    // moves on.
+    for _ in 0..20 {
+        drawn(&mut app, Vec::new());
+    }
+    for at in found {
+        let beside = at + egui::vec2(1.0, 1.0);
+        drawn(&mut app, vec![egui::Event::PointerMoved(beside)]);
+        drawn(&mut app, vec![egui::Event::PointerMoved(at)]);
+        drawn(&mut app, Vec::new());
+        let mut shown = String::new();
+        for clipped in &drawn(&mut app, Vec::new()).shapes {
+            super::draw_tests::collect_text(&clipped.shape, &mut shown);
+        }
+        assert!(
+            shown.contains("RINEX files are being made."),
+            "{at:?}: {shown}"
+        );
+    }
+    // The thread of the work may start late on a busy computer.
+    let limit = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while started.load(std::sync::atomic::Ordering::SeqCst) == 0 {
+        assert!(std::time::Instant::now() < limit, "the work did not start");
+        std::thread::yield_now();
+    }
+    assert_eq!(started.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert!(
+        commands.try_recv().is_err(),
+        "a request went to the receiver"
+    );
+    assert!(app.entry_mut().model.take_outbox().is_empty());
+    end.send(()).expect("the work waits");
 }

@@ -230,6 +230,28 @@ pub(crate) fn file_id(path: &str) -> Option<FileId> {
     resolve_path(path).ok()?.id
 }
 
+/// Whether the two paths name one regular file, with symbolic links followed. Nothing
+/// on disk changes. A program that puts a file in place by a rename asks this about its
+/// input first.
+///
+/// Two names with no file yet match when the folder that exists on their way is the
+/// same one and the names below it are equal as text: names there that differ in case
+/// only do not match, also on a file system that ignores case. A symbolic link to a
+/// file that does not exist yet counts as the name of that file. A name with a file and
+/// one without do not match.
+///
+/// On Unix the file is compared by device and inode, so a hard link counts; on other
+/// systems by the canonical path, so a hard link does not. `false` for a folder or a
+/// device and when the system cannot look a path up (KD-SV1 of [`crate::server`]).
+///
+/// ```
+/// assert!(rtklib2_stream::file::names_one_file("new.obs", "./new.obs"));
+/// assert!(!rtklib2_stream::file::names_one_file("new.obs", "new.nav"));
+/// ```
+pub fn names_one_file(first: &str, second: &str) -> bool {
+    same_id(file_id(first).as_ref(), file_id(second).as_ref())
+}
+
 /// Shared identity and target text. `None` means a known non-regular target;
 /// lookup failures stay errors. Target keeps missing `..` and dangling-link paths,
 /// because the open still needs each parent on the way.
@@ -1312,8 +1334,7 @@ mod tests {
         std::fs::write(dir.0.join("x"), b"x").unwrap();
         std::fs::write(dir.0.join("y2"), b"y").unwrap();
         let at = |name: &str| dir.0.join(name).to_str().expect("path text").to_string();
-        let same_file =
-            |first: &str, second: &str| same_id(file_id(first).as_ref(), file_id(second).as_ref());
+        let same_file = names_one_file;
         // An existing file by two names.
         assert!(same_file(&at("x"), &at("./x")));
         // A file that does not exist yet, by two names.

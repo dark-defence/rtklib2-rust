@@ -9,7 +9,7 @@ Pages: [library](library.md), [convbin](convbin.md), [rnx2rtkp](rnx2rtkp.md),
 The rows of this page are listed by area, in this order: Time and coordinates (4);
 Navigation data (18); Positioning (3); RTK (9); Post-processing (7); Solution and text
 formats (12); Option files (2); RINEX (14); RTCM 3 (12); UBX (11); Converter (8);
-Streams and stream server (58); NTRIP (20); Programs (11). The group "Kept as in C"
+Streams and stream server (58); NTRIP (20); Programs (14). The group "Kept as in C"
 follows them.
 
 ## Reference and what "match" means
@@ -46,13 +46,13 @@ changes do not prove that the current version agrees on those targets.
 - The single point solution uses the broadcast ionosphere model with the values of GPS
   or QZSS, the broadcast ephemeris and the Saastamoinen troposphere, with no other
   choice. It has no code bias files.
-- The position writer has no NMEA sentences and no heights above the geoid. It does not
-  make the lines of options of `out-outopt`; a program can give its own lines.
+- The position writer has no NMEA sentences and no heights above the geoid.
 - The solution status file is written for RTK and single point runs: it has no lines of
   PPP, and there is no reader of it.
 - The command `rtklib2 rnx2rtkp` does not do every run of the program `rnx2rtkp`: it
-  refuses the values named in this list that the engines cannot do, NMEA output, packed input files (`.gz`, `.Z`, `.zip`, `.tar`, Hatanaka) and the
-  trace file (`-x`). A single point run is always forward, as in RTKLIB-EX.
+  refuses the values named in this list that the engines cannot do, NMEA output, packed
+  input files (`.gz`, `.Z`, `.zip`, `.tar`, Hatanaka) and the trace file (`-x`). A single
+  point run is always forward, as in RTKLIB-EX.
 - An option file is read whole, but not every value of it works: the engines and the
   position writer cannot do some (see [option values that are not
   supported](library.md#option-values-that-are-not-supported)).
@@ -2715,7 +2715,9 @@ Each row below is complete on its own, with the C place at the reference commit.
 - C does: Prints a status line for each epoch.
 - rtklib2 does: Prints no status lines. Each note of the option file reader goes to
   standard error as `<file>: <note>`, and one line at the end says how many epochs have a
-  solution. A run with time marks adds the line `time marks: <n>`.
+  solution. A run with time marks adds the line `time marks: <n>`. With several runs each
+  last line starts with the name of its output. A file of a name over a span that is not
+  there is named as `file not found, left out: <name>`.
 - Effect: The text on the screen differs. The files are not affected.
 
 ### KD-RX5
@@ -2749,8 +2751,8 @@ Each row below is complete on its own, with the C place at the reference commit.
 
 - Kind: design choice.
 - Defined in: program `rtklib2 rnx2rtkp` (file `crates/rtklib2-cli/src/rnx2rtkp/mod.rs`).
-- C place: `src/postpos.c`: function `execses`, line 1142, the call of `rtkopenstat`; `src/rtkpos.c`:
-  function `rtkopenstat`, lines 182-201.
+- C place: `src/postpos.c`: function `execses`, lines 1138-1143; `src/rtkpos.c`: function
+  `rtkopenstat`, lines 182-201.
 - C does: With a status level above 0 and no output file name, the program writes a file
   `.stat` in the working folder.
 - rtklib2 does: The run is an error before the inputs are read, with exit code 1.
@@ -2762,17 +2764,21 @@ Each row below is complete on its own, with the C place at the reference commit.
 - Kind: design choice.
 - Defined in: program `rtklib2 rnx2rtkp` (file `crates/rtklib2-cli/src/rnx2rtkp/mod.rs`).
 - C place: `src/rtkcmn.c`: function `reppath`, lines 3510-3551; `src/postpos.c`: functions
-  `execses_r`, lines 1229-1278, and `execses_b`, lines 1280-1340.
+  `execses_r`, lines 1229-1278, `execses_b`, lines 1280-1337, and `postpos`, lines
+  1482-1488.
 - C does: A key word with no value stays in the name of the output, which is written under
   that name. An input with `%r` or `%b` and no list runs nothing, with exit code 0. A list
-  replaces its key word in the output name only when an input has it. After a rover or a
-  base station with no data the next one is run. Without an output name the texts of all
-  runs go to standard output.
-- rtklib2 does: A key word with no value is an error. One name of a list replaces its key
-  word in the output name in every case. The first run that fails ends the call with exit
-  code 1; the files of earlier runs stay. Without `-o` the names must give one run.
+  whose key word is in no input is ignored, and a list replaces its key word in the output
+  name only when an input has it. After a run with no data the next one is run, and the
+  exit code is that of the last run, 0 for a run with no data. Without an output name the
+  texts of all runs go to standard output.
+- rtklib2 does: A key word with no value is an error, and so is a list of several names
+  that no input takes. One name of a list replaces its key word in the output name in
+  every case. An error of one output is named on its own line; the other outputs are done,
+  the exit code is 1 and a file of an earlier call at that name stays. Without `-o` the
+  names must give one run.
 - Effect: No file with a key word in its name, and no call that does nothing without a
-  word. Read from the C source.
+  word. A script sees 0 only when every output was made. Read from the C source.
 
 ### KD-ST6
 
@@ -2780,14 +2786,16 @@ Each row below is complete on its own, with the C place at the reference commit.
 - Defined in: `rtklib2_stream::post_files` (file
   `crates/rtklib2-stream/src/post_files.rs`).
 - C place: `src/rtkpos.c`: function `rtkopenstat`, lines 182-201; function `swapsolstat`,
-  lines 325-346; `src/postpos.c`: function `execses`, line 1142.
-- C does: Time key words in the name of the status file are replaced with the time of the
-  computer clock, and a new file is started at midnight. When the new name is the same, the
-  earlier lines are lost. A run goes on when the file cannot be opened.
-- rtklib2 does: One file for each `.pos` file, with its name plus `.stat`; time key words
-  of `-o` are replaced from the time span, as in the `.pos` name. A status file that cannot
-  be opened is an error.
-- Effect: No difference for a name with no key word. Read from the C source.
+  lines 325-346; `src/postpos.c`: function `execses`, lines 1138-1143.
+- C does: Time key words that are left in the name of the status file (a run without
+  `-ts`) are replaced with the time of the computer clock, and then a new file is started
+  at midnight. When the new name is the same, the earlier lines are lost. A status file
+  that cannot be opened gives only a trace line, and the run goes on without it.
+- rtklib2 does: One file for each `.pos` file, with its name plus `.stat`. The command
+  refuses a time key word in `-o` without `-ts`. A status file that cannot be opened is
+  an error with exit code 1, and no output of that run is made or changed.
+- Effect: No difference for a run with `-ts` or a name with no key word, and a file that
+  can be opened. Read from the C source.
 
 ## Kept as in C
 

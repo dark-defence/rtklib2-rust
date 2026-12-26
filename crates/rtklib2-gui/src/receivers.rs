@@ -1,9 +1,11 @@
 //! The receivers of the program. Data, connection and calculation of one receiver are
 //! one value; the program holds a list of them, and one of them is selected.
 
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::TryRecvError;
 use std::time::Instant;
 
+use rtklib2_core::time::Time;
 use rtklib2_formats::ubx::nav_sat::NavSat;
 
 use crate::app::{DeviceOptions, request_after_event, wants_idle_repaint};
@@ -11,13 +13,17 @@ use crate::layers::Source;
 use crate::live_spp::{SppSwitch, SwitchStep, spp_outputs_request};
 use crate::message::Latest;
 use crate::model::Model;
+use crate::open::OpenFile;
 use crate::panels::config::ConfigButton;
 use crate::position::{Names, RECEIVER_NAME};
+use crate::recording::{self, NOTHING_SENT_TEXT, Plot, Recording};
+use crate::replay::{Replay, Timeline, Wake};
 use crate::satellites::Satellites;
 use crate::session::{
     Command, DISCONNECTED_TEXT, EVENT_CHANNEL_SIZE, Event, Request, SessionHandle, Tag,
 };
-use crate::track::{LIVE_POINTS_ALL, live_limit};
+use crate::solution_file;
+use crate::track::{LIVE_POINTS_ALL, TrackOrigin, live_limit};
 
 /// The number of an entry of the list. A counter gives it, so that it is never used
 /// twice.
@@ -37,8 +43,15 @@ impl ReceiverId {
     }
 }
 
-/// At most this many receivers are in the list (start value, `untested`).
+/// At most this many receivers and recordings are in the list (start value,
+/// `untested`).
 pub(crate) const RECEIVERS_MAX: usize = 8;
+
+/// Said when a recording finds no room in the list.
+pub(crate) const FULL_TEXT: &str = "8 receivers and recordings are open. Close one first.";
+
+/// Said when something shall be sent to the entry of a recording.
+const NOT_SENT_TEXT: &str = "Not sent: a recording has no receiver.";
 
 /// The most characters of a name that the user types.
 const NAME_CHARS_MAX: usize = 24;
@@ -114,21 +127,57 @@ impl PortSystem {
     }
 }
 
+/// A recording that has ended.
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct Recorded {
+    /// The absolute path of the file.
+    pub(crate) path: PathBuf,
+    pub(crate) bytes: u64,
+}
+
+impl Recorded {
+    /// The recording at `path`; `None` for a file with no bytes. The path is made
+    /// absolute now, so that a later change of the working folder does not matter.
+    fn of(path: &Path, bytes: u64) -> Option<Recorded> {
+        let path = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
+        (bytes > 0).then_some(Recorded { path, bytes })
+    }
+
+    /// The recording at `path` that ended with no count of its bytes: the file
+    /// system says how large it is.
+    fn on_disk(path: &Path) -> Option<Recorded> {
+        Recorded::of(path, std::fs::metadata(path).ok()?.len())
+    }
+}
+
+/// Where the data of an entry comes from. Only a port can be written to.
+enum Link {
+    None,
+    /// The open port: the connection, and its path.
+    Port {
+        session: SessionHandle,
+        path: String,
+    },
+    /// A file that is only read.
+    Recording(Recording),
+}
+
 /// One receiver: what the program knows of it and the connection to it.
 pub(crate) struct Receiver {
     id: ReceiverId,
     names: Names,
     /// The text of the failure that ended the last connection, until the next one.
     error: Option<String>,
-    /// The port of the connection; `None` without one.
-    port: Option<String>,
-    /// The data of the connection.
+    /// The connection or the recording. Only [`Receiver::send`] writes to a connection.
+    link: Link,
+    /// The tracks of a recording as the plots take them.
+    plots: Vec<Plot>,
+    /// The data of the connection or of the recording.
     pub(crate) model: Model,
-    /// The connection; `None` while no port is open. Only [`Receiver::send`] writes
-    /// to it.
-    session: Option<SessionHandle>,
     /// The switch "rtklib2 SPP". It stays across connections.
     pub(crate) spp_switch: SppSwitch,
+    /// The newest recording that has ended with bytes. It stays across connections.
+    last_recording: Option<Recorded>,
 }
 
 impl Receiver {
@@ -137,10 +186,11 @@ impl Receiver {
             id,
             names: Names::new(name),
             error: None,
-            port: None,
+            link: Link::None,
+            plots: Vec::new(),
             model: Model::of(id),
-            session: None,
             spp_switch: SppSwitch::new(),
+            last_recording: None,
         }
     }
 
@@ -161,16 +211,96 @@ impl Receiver {
         self.error.as_deref()
     }
 
+    /// The newest recording of the receiver that has ended with bytes.
+    pub(crate) fn last_recording(&self) -> Option<&Recorded> {
+        self.last_recording.as_ref()
+    }
+
+    /// Takes the recording that `event` ends, when the file holds bytes. Call it before
+    /// the model takes the event: a failure names no file, and the model forgets it.
+    fn note_recording(&mut self, event: &Event) {
+        let ended = match event {
+            Event::RecordingStopped { path, bytes } => Recorded::of(path, *bytes),
+            Event::RecordingFailed(_) => self.cut_recording(),
+            _ => None,
+        };
+        if ended.is_some() {
+            self.last_recording = ended;
+        }
+    }
+
+    /// The recording that is written now, as far as it got.
+    fn cut_recording(&self) -> Option<Recorded> {
+        Recorded::on_disk(self.model.recording.as_deref()?)
+    }
+
+    /// The recording of the entry; `None` for a receiver.
+    pub(crate) fn recording(&self) -> Option<&Recording> {
+        match &self.link {
+            Link::Recording(recording) => Some(recording),
+            Link::None | Link::Port { .. } => None,
+        }
+    }
+
+    /// The time of the values that the views show, and the time at which they
+    /// are seen, at `now` of the program. A recording is seen at its moment, or at its
+    /// end, so that nothing of it is old only because it was recorded long ago.
+    pub(crate) fn times(&self, now: Instant) -> (Instant, Instant) {
+        let view_time = self.model.view_time(now);
+        match self.link {
+            Link::Recording(_) => {
+                let shown = self.replay().and_then(Replay::shown);
+                let at = shown.map_or(view_time, |(_, at)| at);
+                (at, at)
+            }
+            Link::None | Link::Port { .. } => (view_time, now),
+        }
+    }
+
+    /// The moments of a recording that was read.
+    pub(crate) fn replay(&self) -> Option<&Replay> {
+        self.recording()?.replay.as_deref()
+    }
+
+    /// The epochs over which the time bar goes while this entry is selected; `None`
+    /// for a receiver, for a recording that was not read and for one that has no two
+    /// epochs to choose from.
+    pub(crate) fn timeline(&self) -> Option<Timeline> {
+        let timeline = self.replay().map(Replay::timeline);
+        timeline.filter(|timeline| timeline.has_choice()).cloned()
+    }
+
+    /// Wishes the views of a recording to show it at `to`; `None`: at its end.
+    pub(crate) fn show_moment(&mut self, to: Option<Time>, wake: Wake) {
+        // Without a bar of its own a recording is shown at its end.
+        let to = to.filter(|_| self.timeline().is_some());
+        if let Link::Recording(recording) = &mut self.link {
+            recording.wish(to, &mut self.model, wake);
+        }
+    }
+
+    /// The tracks of a recording for the plots; a receiver has none.
+    pub(crate) fn plots(&self) -> impl Iterator<Item = (TrackOrigin, &OpenFile)> {
+        self.plots.iter().map(|plot| (plot.origin, &plot.file))
+    }
+
+    fn follow_plots(&mut self) {
+        if self.recording().is_some() {
+            let name = &self.names.head;
+            recording::follow_plots(&mut self.plots, &self.model.tracks, self.id, name);
+        }
+    }
+
     /// True while a connection thread is kept.
     pub(crate) fn has_session(&self) -> bool {
-        self.session.is_some()
+        matches!(self.link, Link::Port { .. })
     }
 
     /// Takes the connection whose thread has started, and starts the calculation when
     /// its switch is on.
     pub(crate) fn attach(&mut self, session: SessionHandle, path: &str) {
-        self.session = Some(session);
-        self.port = Some(path.to_owned());
+        let path = path.to_owned();
+        self.link = Link::Port { session, path };
         self.error = None;
         let steps = self.spp_switch.on_connect();
         self.do_spp_steps(steps);
@@ -185,15 +315,20 @@ impl Receiver {
     /// Takes `session` as the connection, with no step of its own.
     #[cfg(test)]
     pub(crate) fn set_session(&mut self, session: SessionHandle) {
-        self.session = Some(session);
+        let path = String::new();
+        self.link = Link::Port { session, path };
     }
 
     /// Sends a command. Without a session nothing is sent.
     pub(crate) fn send(&mut self, command: Command) {
-        if let Some(session) = &self.session
-            && !session.send(command)
-        {
-            self.model.status = "The connection thread has ended".to_owned();
+        match &self.link {
+            Link::Port { session, .. } => {
+                if !session.send(command) {
+                    self.model.status = "The connection thread has ended".to_owned();
+                }
+            }
+            Link::None => {}
+            Link::Recording(_) => NOT_SENT_TEXT.clone_into(&mut self.model.status),
         }
     }
 
@@ -207,7 +342,7 @@ impl Receiver {
     /// Queues a request of the program itself (not of a user action) and notes what it
     /// is for.
     fn queue_automatic(&mut self, request: Request) {
-        if self.session.is_some() {
+        if self.has_session() {
             let tag = self.model.issue_tag();
             self.model.note_request(tag, &request);
             self.send(Command::Queue(tag, request));
@@ -222,6 +357,12 @@ impl Receiver {
 
     /// [`Receiver::do_spp_steps`] at the time `now` of the program.
     pub(crate) fn do_spp_steps_at(&mut self, steps: Vec<SwitchStep>, now: Instant) {
+        // The position of a recording was computed when it was read; a step would
+        // clear it.
+        match self.link {
+            Link::None | Link::Port { .. } => {}
+            Link::Recording(_) => return,
+        }
         for step in steps {
             match step {
                 SwitchStep::Start(run) => {
@@ -244,7 +385,7 @@ impl Receiver {
     /// A button of the configuration screen that needs tags. The model builds the
     /// requests; only these three buttons can, with the confirm of a dialog.
     pub(crate) fn do_config_button(&mut self, button: ConfigButton) {
-        if self.session.is_none() {
+        if !self.has_session() {
             return;
         }
         let model = &mut self.model;
@@ -260,14 +401,17 @@ impl Receiver {
     /// connection does not hold back the others, and whether the thread has ended.
     fn drain(&self) -> (Vec<Event>, bool) {
         let mut events = Vec::new();
-        if let Some(session) = &self.session {
-            while events.len() < EVENT_CHANNEL_SIZE {
-                match session.try_recv() {
-                    Ok(event) => events.push(event),
-                    Err(TryRecvError::Empty) => break,
-                    Err(TryRecvError::Disconnected) => return (events, true),
+        match &self.link {
+            Link::Port { session, .. } => {
+                while events.len() < EVENT_CHANNEL_SIZE {
+                    match session.try_recv() {
+                        Ok(event) => events.push(event),
+                        Err(TryRecvError::Empty) => break,
+                        Err(TryRecvError::Disconnected) => return (events, true),
+                    }
                 }
             }
+            Link::None | Link::Recording(_) => {}
         }
         (events, false)
     }
@@ -290,6 +434,7 @@ impl Receiver {
             {
                 self.error = Some(reason.clone());
             }
+            self.note_recording(&event);
             ended |= self.model.apply(event);
             if let Some(request) = automatic {
                 self.queue_automatic(request);
@@ -298,6 +443,9 @@ impl Receiver {
             self.queue_all(follow_up);
         }
         if thread_gone {
+            if let Some(cut) = self.cut_recording() {
+                self.last_recording = Some(cut);
+            }
             if self.model.connected {
                 self.model.thread_ended();
                 self.error = Some(self.model.status.clone());
@@ -306,17 +454,40 @@ impl Receiver {
         }
         if ended {
             self.model.mark_ended(now);
-            self.session = None;
-            self.port = None;
+            self.link = Link::None;
         }
     }
 
-    /// Takes what the connection has to give.
+    /// Takes what the connection or the reading of the recording has to give.
     pub(crate) fn poll(&mut self, options: DeviceOptions, now: Instant) -> Polled {
+        if let Link::Recording(recording) = &mut self.link {
+            let read = recording.poll();
+            let new = read.is_some();
+            if let Some((model, plots)) = read {
+                self.model = *model;
+                self.plots = plots;
+            }
+            if let Some(replay) = &mut recording.replay {
+                replay.poll(&mut self.model);
+            }
+            if new {
+                self.follow_plots();
+            }
+            // Only the progress of a reading moves; the job of a moment wakes the
+            // window by itself.
+            let idle = self
+                .recording()
+                .is_some_and(|recording| recording.is_waiting() || recording.is_reading());
+            return Polled { idle, more: false };
+        }
+        // The card of a survey was drawn, or not, since the last call. Before the
+        // events, so that an answer counts for the card of now.
+        let survey = self.model.follow_survey_card();
+        self.queue_all(survey.into_iter().collect());
         let (events, thread_gone) = self.drain();
         let more = events.len() == EVENT_CHANNEL_SIZE;
         self.take(events, thread_gone, options, now);
-        let idle = wants_idle_repaint(self.session.is_some(), &self.model.live, now)
+        let idle = wants_idle_repaint(self.has_session(), &self.model.live, now)
             || self.model.spp.any_fresh(now);
         Polled { idle, more }
     }
@@ -342,6 +513,8 @@ pub(crate) struct Receivers {
     list: Vec<Receiver>,
     selected: ReceiverId,
     next: u64,
+    /// The receivers that got a name with a number.
+    named: u64,
     /// The most points of the tracks of all entries together.
     points_all: usize,
 }
@@ -353,21 +526,46 @@ impl Receivers {
             list: Vec::new(),
             selected: ReceiverId::FIRST,
             next: 0,
+            named: 0,
             points_all: LIVE_POINTS_ALL,
         };
         receivers.selected = receivers.add();
         receivers
     }
 
-    /// Adds an entry at the end and gives its id. The selection stays. The name has
-    /// the next number; a number is not used again.
+    /// Adds an entry of a receiver at the end and gives its id. The selection stays.
+    /// The name has the next number; a number is not used again.
     fn add(&mut self) -> ReceiverId {
+        self.named += 1;
+        let name = format!("{RECEIVER_NAME} {}", self.named);
+        self.push(name)
+    }
+
+    /// Adds an entry with `name`, or with a number behind it, at the end.
+    fn push(&mut self, name: String) -> ReceiverId {
         let id = ReceiverId(self.next);
         self.next += 1;
-        let name = format!("{RECEIVER_NAME} {}", self.next);
         let name = unused_name(name, &self.names_but(id));
         self.list.push(Receiver::new(id, name));
         id
+    }
+
+    /// Adds an entry for the recording at `path`, selects it and gives its id;
+    /// `base` stands for the first time of its messages. It is read in
+    /// [`Receivers::poll`], one recording at a time. `None` when the list is
+    /// full. An entry of a receiver is never used, also not an empty one.
+    pub(crate) fn open_recording(&mut self, path: PathBuf, base: Instant) -> Option<ReceiverId> {
+        if self.list.len() >= RECEIVERS_MAX {
+            return None;
+        }
+        let id = self.push(solution_file::file_name(&path));
+        self.select(id);
+        let one = self.selected_mut();
+        one.link = Link::Recording(Recording::new(path, base));
+        NOTHING_SENT_TEXT.clone_into(&mut one.model.status);
+        // The rows of its computed position are there.
+        let _ = one.spp_switch.set(true, false);
+        Some(id)
     }
 
     /// Adds an entry, selects it and gives its id. It takes the boxes of rtklib2 of
@@ -376,18 +574,28 @@ impl Receivers {
         if self.list.len() >= RECEIVERS_MAX {
             return self.selected;
         }
-        let old = &self.selected().spp_switch;
-        let (on, weighted) = (old.is_on(), old.is_weighted());
+        // A recording has no boxes to take.
+        let old = self.selected();
+        let boxes = old.recording().is_none().then(|| {
+            let switch = &old.spp_switch;
+            (switch.is_on(), switch.is_weighted())
+        });
+        self.selected_mut().model.config.forget_keep();
         self.selected = self.add();
         // Without a connection a box makes no step.
-        let switch = &mut self.selected_mut().spp_switch;
-        let _ = switch.set(on, false);
-        let _ = switch.set_weight(weighted, false);
+        if let Some((on, weighted)) = boxes {
+            let switch = &mut self.selected_mut().spp_switch;
+            let _ = switch.set(on, false);
+            let _ = switch.set_weight(weighted, false);
+        }
         self.selected
     }
 
     pub(crate) fn select(&mut self, id: ReceiverId) {
         if self.get(id).is_some() {
+            if id != self.selected {
+                self.selected_mut().model.config.forget_keep();
+            }
             self.selected = id;
         }
     }
@@ -407,19 +615,29 @@ impl Receivers {
         let name = unused_name(name, &self.names_but(id));
         if let Some(one) = self.list.iter_mut().find(|one| one.id == id) {
             one.names = Names::new(name);
+            one.follow_plots();
         }
     }
 
-    /// True when the entry `id` can go: it has no connection and is not the last one.
+    /// True when the entry `id` can go: a recording always, a receiver when it has no
+    /// connection and is not the last one.
     pub(crate) fn can_remove(&self, id: ReceiverId) -> bool {
-        self.list.len() > 1 && self.get(id).is_some_and(|one| !one.has_session())
+        self.get(id).is_some_and(|one| match one.link {
+            Link::Port { .. } => false,
+            Link::None => self.list.len() > 1,
+            Link::Recording(_) => true,
+        })
     }
 
     /// Takes the entry `id` out with its data, when [`Receivers::can_remove`] says so.
-    /// When it was selected, the one below is selected, else the one above.
+    /// When it was selected, the one below is selected, else the one above. The reading
+    /// of a recording stops. After the last entry an empty receiver is there.
     pub(crate) fn remove(&mut self, id: ReceiverId) {
         if !self.can_remove(id) {
             return;
+        }
+        if self.list.len() == 1 {
+            self.add();
         }
         let Some(place) = self.list.iter().position(|one| one.id == id) else {
             return;
@@ -444,18 +662,18 @@ impl Receivers {
 
     /// The name of the entry whose connection has the port at `path`.
     pub(crate) fn port_user(&self, path: &str, system: PortSystem) -> Option<&str> {
-        let user = self.list.iter().find(|one| {
-            let port = one.port.as_deref();
-            port.is_some_and(|port| system.same_port(port, path))
+        let user = self.list.iter().find(|one| match &one.link {
+            Link::Port { path: port, .. } => system.same_port(port, path),
+            Link::None | Link::Recording(_) => false,
         });
         user.map(Receiver::name)
     }
 
     /// The ports that have a connection, each with the name of its receiver.
     pub(crate) fn ports_in_use(&self) -> Vec<(String, String)> {
-        let used = self.list.iter().filter_map(|one| {
-            let port = one.port.clone()?;
-            Some((port, one.name().to_owned()))
+        let used = self.list.iter().filter_map(|one| match &one.link {
+            Link::Port { path, .. } => Some((path.clone(), one.name().to_owned())),
+            Link::None | Link::Recording(_) => None,
         });
         used.collect()
     }
@@ -519,7 +737,9 @@ impl Receivers {
 
     /// Starts the calculation of rtklib2 of the entry `id`, as its box does.
     pub(crate) fn start_calculation(&mut self, id: ReceiverId) {
-        if let Some(one) = self.list.iter_mut().find(|one| one.id == id) {
+        let found = self.list.iter_mut().find(|one| one.id == id);
+        // The position of a recording is computed already.
+        if let Some(one) = found.filter(|one| one.recording().is_none()) {
             let steps = one.spp_switch.set(true, one.has_session());
             one.do_spp_steps(steps);
         }
@@ -533,7 +753,28 @@ impl Receivers {
             more: all.more | one.more,
         });
         self.share_points();
+        self.start_reading();
         all
+    }
+
+    /// Starts to read the first recording that waits, when none is read.
+    fn start_reading(&mut self) {
+        let recordings = self.list.iter_mut().filter_map(|one| match &mut one.link {
+            Link::Recording(recording) => Some((one.id, recording)),
+            Link::None | Link::Port { .. } => None,
+        });
+        let mut waiting = None;
+        for (id, recording) in recordings {
+            if recording.is_reading() {
+                return;
+            }
+            if waiting.is_none() && recording.is_waiting() {
+                waiting = Some((id, recording));
+            }
+        }
+        if let Some((id, recording)) = waiting {
+            recording.start(id);
+        }
     }
 
     /// Gives every live track its share of [`Receivers::points_all`].
@@ -542,6 +783,7 @@ impl Receivers {
         let limit = live_limit(self.points_all, stores.sum());
         for one in &mut self.list {
             one.model.tracks.limit_to(limit);
+            one.follow_plots();
         }
     }
 }
@@ -552,7 +794,9 @@ impl Drop for Receivers {
     /// thread closes its recording and its port.
     fn drop(&mut self) {
         for one in &mut self.list {
-            one.send(Command::Disconnect);
+            if one.has_session() {
+                one.send(Command::Disconnect);
+            }
         }
     }
 }
@@ -566,18 +810,22 @@ mod tests {
     use std::time::Duration;
 
     use rtklib2_formats::ubx::Frame;
-    use rtklib2_formats::ubx::cfg::{AckOutcome, ValGetResult};
+    use rtklib2_formats::ubx::cfg::{AckOutcome, Layer, RawValue, ValGet, ValGetResult, keys};
     use rtklib2_formats::ubx::nav::{UtcDate, UtcTime};
     use rtklib2_stream::Error;
 
     use super::*;
+    use crate::config_base::{KNOWN, ROVER, SURVEY};
+    use crate::config_model::tests::read_with_mode;
     use crate::live_spp::tests::{ecef, pvt, solved, update};
     use crate::live_spp::{RecordsCopy, SppRun};
     use crate::message::Decoded;
     use crate::model::tests::{hp, track_lengths, ver_decoded};
     use crate::satellites::tests::{at_clock, day_records};
     use crate::satellites::{Entry, SatelliteKey};
-    use crate::session::{ByteLink, RequestOutcome, RequestReport, TagIssuer};
+    use crate::session::{
+        ByteLink, MessageSet, ReadRequest, RequestOutcome, RequestReport, TagIssuer,
+    };
     use crate::track::{SolutionKind, TrackOrigin, TrackPoint};
 
     /// A list with the two entries A and B, and their ids; B is selected.
@@ -1011,6 +1259,159 @@ mod tests {
         );
     }
 
+    /// Gives `receiver` a connection whose RAM was read: the time mode `mode`.
+    fn connect_with_mode(receiver: &mut Receiver, mode: u64) -> Ends {
+        let ends = connect(receiver);
+        receiver.model.config = read_with_mode(mode);
+        ends
+    }
+
+    /// The requests that were queued since the last call.
+    fn queued(ends: &Ends) -> Vec<(Tag, Request)> {
+        std::iter::from_fn(|| ends.0.try_recv().ok())
+            .filter_map(|command| match command {
+                Command::Queue(tag, request) => Some((tag, request)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The read of the survey output answers with `value`.
+    fn answer_survey_read(ends: &Ends, tag: Tag, value: u64) {
+        let key = keys::MSGOUT_UBX_NAV_SVIN_USB;
+        let raw = RawValue::new(key.kind.size(), value).expect("fits");
+        let report = RequestReport {
+            tag,
+            class_id: None,
+            outcome: RequestOutcome::Read(ValGetResult {
+                answer: Some(ValGet {
+                    layer: Layer::Ram,
+                    position: 0,
+                    items: vec![(key.id, raw)],
+                }),
+                outcome: AckOutcome::Acked,
+            }),
+            uncertain: false,
+        };
+        ends.1.send(Event::Report(report)).expect("room");
+    }
+
+    /// One frame of the view Configuration and the look of the program after it.
+    fn frame_and_poll(receivers: &mut Receivers, now: Instant) {
+        receivers.selected_mut().model.note_configuration_drawn();
+        receivers.poll(DeviceOptions::default(), now);
+    }
+
+    fn read_of_the_output() -> Request {
+        Request::Read(ReadRequest {
+            layer: Layer::Ram,
+            keys: vec![keys::MSGOUT_UBX_NAV_SVIN_USB.id],
+        })
+    }
+
+    #[test]
+    fn the_survey_message_is_on_only_while_the_card_of_a_survey_is_shown() {
+        let now = Instant::now();
+        let mut receivers = Receivers::new();
+        let ends = connect_with_mode(receivers.selected_mut(), SURVEY);
+        frame_and_poll(&mut receivers, now);
+        let asked = queued(&ends);
+        assert_eq!(asked.len(), 1);
+        assert_eq!(asked[0].1, read_of_the_output());
+        frame_and_poll(&mut receivers, now);
+        assert!(queued(&ends).is_empty(), "asked once");
+        answer_survey_read(&ends, asked[0].0, 0);
+        frame_and_poll(&mut receivers, now);
+        let on: Vec<Request> = queued(&ends).into_iter().map(|one| one.1).collect();
+        assert_eq!(on, [Request::MessagesOn(MessageSet::Survey)]);
+        // A poll with no frame of the view: the card went.
+        receivers.poll(DeviceOptions::default(), now);
+        let off: Vec<Request> = queued(&ends).into_iter().map(|one| one.1).collect();
+        assert_eq!(off, [Request::MessagesOff(MessageSet::Survey)]);
+        receivers.poll(DeviceOptions::default(), now);
+        assert!(queued(&ends).is_empty(), "off once");
+    }
+
+    #[test]
+    fn a_recording_selected_over_the_card_of_a_survey_turns_the_output_off() {
+        let now = Instant::now();
+        let mut receivers = Receivers::new();
+        let ends = connect_with_mode(receivers.selected_mut(), SURVEY);
+        frame_and_poll(&mut receivers, now);
+        let tag = queued(&ends)[0].0;
+        answer_survey_read(&ends, tag, 0);
+        frame_and_poll(&mut receivers, now);
+        let on: Vec<Request> = queued(&ends).into_iter().map(|one| one.1).collect();
+        assert_eq!(on, [Request::MessagesOn(MessageSet::Survey)]);
+        // The view Configuration goes on to be drawn, now for the recording.
+        let id = receivers.open_recording(PathBuf::from("none.ubx"), now);
+        assert_eq!(id, Some(receivers.selected().id()));
+        frame_and_poll(&mut receivers, now);
+        frame_and_poll(&mut receivers, now);
+        let off: Vec<Request> = queued(&ends).into_iter().map(|one| one.1).collect();
+        assert_eq!(off, [Request::MessagesOff(MessageSet::Survey)]);
+        let recording = receivers.selected();
+        assert!(!recording.has_session());
+        assert_ne!(recording.model.status, NOT_SENT_TEXT, "nothing was tried");
+    }
+
+    #[test]
+    fn an_output_that_was_on_or_did_not_answer_stays_as_it_is() {
+        let now = Instant::now();
+        for value in [Some(1), None] {
+            let mut receivers = Receivers::new();
+            let ends = connect_with_mode(receivers.selected_mut(), SURVEY);
+            frame_and_poll(&mut receivers, now);
+            let tag = queued(&ends)[0].0;
+            match value {
+                Some(value) => answer_survey_read(&ends, tag, value),
+                None => {
+                    let report = RequestReport {
+                        tag,
+                        class_id: None,
+                        outcome: RequestOutcome::Read(ValGetResult {
+                            answer: None,
+                            outcome: AckOutcome::NoAnswer,
+                        }),
+                        uncertain: false,
+                    };
+                    ends.1.send(Event::Report(report)).expect("room");
+                }
+            }
+            frame_and_poll(&mut receivers, now);
+            receivers.poll(DeviceOptions::default(), now);
+            assert!(queued(&ends).is_empty(), "{value:?}");
+        }
+    }
+
+    #[test]
+    fn a_card_gone_before_the_answer_turns_nothing_on() {
+        let now = Instant::now();
+        let mut receivers = Receivers::new();
+        let ends = connect_with_mode(receivers.selected_mut(), SURVEY);
+        frame_and_poll(&mut receivers, now);
+        let tag = queued(&ends)[0].0;
+        answer_survey_read(&ends, tag, 0);
+        receivers.poll(DeviceOptions::default(), now);
+        assert!(queued(&ends).is_empty());
+    }
+
+    #[test]
+    fn a_card_with_no_survey_and_no_connection_ask_nothing() {
+        let now = Instant::now();
+        for mode in [ROVER, KNOWN] {
+            let mut receivers = Receivers::new();
+            let ends = connect_with_mode(receivers.selected_mut(), mode);
+            frame_and_poll(&mut receivers, now);
+            assert!(queued(&ends).is_empty(), "mode {mode}");
+        }
+        let mut receivers = Receivers::new();
+        let ends = connect_with_mode(receivers.selected_mut(), SURVEY);
+        receivers.selected_mut().model.connected = false;
+        frame_and_poll(&mut receivers, now);
+        assert!(queued(&ends).is_empty(), "not connected");
+    }
+
     #[test]
     fn a_receiver_without_a_connection_sends_nothing() {
         let mut receivers = Receivers::new();
@@ -1193,5 +1594,77 @@ mod tests {
         let second = link(&mut receivers, b, "/dev/b", usize::MAX, slow);
         run_until(&mut receivers, &[&first, &second], |_| done(&first));
         assert_eq!(messages(&receivers, a), alone);
+    }
+
+    /// Gives `receiver` the events and looks at its connection once.
+    fn take(receiver: &mut Receiver, events: Vec<Event>) {
+        receiver.take(events, false, DeviceOptions::default(), Instant::now());
+    }
+
+    /// The name and the size of the last recording of `receiver`.
+    fn last(receiver: &Receiver) -> Option<(String, u64)> {
+        let last = receiver.last_recording()?;
+        assert!(last.path.is_absolute(), "the path is absolute");
+        let name = last.path.file_name()?.to_string_lossy().into_owned();
+        Some((name, last.bytes))
+    }
+
+    fn stopped(path: &str, bytes: u64) -> Event {
+        let path = PathBuf::from(path);
+        Event::RecordingStopped { path, bytes }
+    }
+
+    fn named(name: &str, bytes: u64) -> Option<(String, u64)> {
+        Some((name.to_owned(), bytes))
+    }
+
+    #[test]
+    fn the_last_recording_stays_until_the_next_one_ends_with_bytes() {
+        let (mut receivers, a, b) = two();
+        let ends = connect(entry(&mut receivers, a));
+        let one = entry(&mut receivers, a);
+        take(one, vec![stopped("first.ubx", 10)]);
+        assert_eq!(last(one), named("first.ubx", 10), "stopped");
+        let started = Event::RecordingStarted(PathBuf::from("second.ubx"));
+        take(one, vec![started.clone()]);
+        assert_eq!(last(one), named("first.ubx", 10), "a new one runs");
+        take(one, vec![stopped("second.ubx", 0)]);
+        assert_eq!(last(one), named("first.ubx", 10), "no bytes");
+        let gone = Event::Disconnected("Disconnected: gone".to_owned());
+        // The handle of a connection that ended waits for the end of its events.
+        drop(ends);
+        take(one, vec![gone]);
+        let (_of_a, _events) = connect(one);
+        assert_eq!(last(one), named("first.ubx", 10), "a new connection");
+        // A failure before a recording has begun changes nothing.
+        take(one, vec![Event::RecordingFailed("no".to_owned())]);
+        assert_eq!(last(one), named("first.ubx", 10), "never began");
+        assert_eq!(last(entry(&mut receivers, b)), None, "the other one");
+    }
+
+    #[test]
+    fn a_recording_that_fails_or_loses_its_thread_counts_what_the_disk_holds() {
+        let folder = format!("rtklib2-gui-cut-{}", std::process::id());
+        let folder = std::env::temp_dir().join(folder);
+        std::fs::create_dir_all(&folder).expect("a folder");
+        let start = |name: &str, bytes: usize| {
+            let path = folder.join(name);
+            std::fs::write(&path, vec![0; bytes]).expect("a file");
+            Event::RecordingStarted(path)
+        };
+        let (mut receivers, a, _) = two();
+        let ends = connect(entry(&mut receivers, a));
+        let one = entry(&mut receivers, a);
+        let failed = Event::RecordingFailed("full".to_owned());
+        take(one, vec![start("cut.ubx", 7), failed.clone()]);
+        assert_eq!(last(one), named("cut.ubx", 7), "failed");
+        take(one, vec![start("empty.ubx", 0), failed]);
+        assert_eq!(last(one), named("cut.ubx", 7), "failed with no bytes");
+        take(one, vec![start("lost.ubx", 3)]);
+        // The handle of a thread that is gone waits for the end of its events.
+        drop(ends);
+        one.take(Vec::new(), true, DeviceOptions::default(), Instant::now());
+        assert_eq!(last(one), named("lost.ubx", 3), "thread gone");
+        std::fs::remove_dir_all(&folder).expect("removed");
     }
 }

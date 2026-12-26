@@ -17,7 +17,7 @@ does.
 rtklib2 rnx2rtkp --help
 ```
 
-The synopsis is `rtklib2 rnx2rtkp [option ...] file file [...]`. Three runs that work:
+The synopsis is `rtklib2 rnx2rtkp [option ...] file file [...]`. Four calls that work:
 
 ```sh
 # Single point positions of one receiver
@@ -48,7 +48,7 @@ integer ambiguities with `fix-and-hold`, GLONASS on.
   Hatanaka). Unpack a file first.
 - All files are used, in any number.
 - A name may hold `*` and key words, see [Names](#names).
-- A missing or unreadable file is an error, and so are no rover epoch in the time span,
+- A missing or unreadable file is an error (for names over a time span see [Names](#names)), and so are no rover epoch in the time span,
   no base epoch there in a relative run, and navigation files with no record. No output
   is made then. Navigation files are read whole: records of another time are no error,
   and the epochs they do not fit have no solution.
@@ -99,7 +99,7 @@ a whole is an error.
   matches no file is an error. A `*` in a folder name is not expanded.
 - Input names and `-o` may hold `%r` (rover), `%b` (base station) and key words of time:
   `%Y` year, `%y` two digits of it, `%m` month, `%d` day, `%h` hour, `%M` minute, `%S`
-  second, `%n` day of the year, `%W` GPS week, `%D` day of the week, `%H` hour as a letter
+  second, `%n` day of the year, `%W` GPS week, `%D` day of the GPS week (0 to 6, 0 is Sunday), `%H` hour as a letter
   from `a`, `%t` quarter of an hour, `%ha`, `%hb` and `%hc` hour in steps of 3, 6 and 12.
 - Key words of time need `-ts`. With `-ts` and `-te` an input name gives the files of the
   whole span (a name with `brdc` two more hours); `-o` takes the time of the start. A file
@@ -168,10 +168,13 @@ type with no entry in the file is named on standard error, and the delta alone i
   refused, also when the name is written another way. No byte of it changes. On Windows a
   hard link to an input is not seen as the same file.
 - The header of the file is as RTKLIB-EX writes it; the program line is
-  `rtklib2 <version>`.
+  `rtklib2 <version>`. With `out-outopt` `on` in an option file it has the lines of the
+  processing options, with the names and deltas of the antennas that the run uses.
 - Without `-o` the names must give one run.
-- Each run writes its own files. The first run that fails ends the call; the files of the
-  runs before it stay. A stop ends the call too.
+- Each run writes its own files. An error of one output, for example a rover with no data
+  or a base with no position, is a line `<output>: <error>`; the other outputs are done and
+  the exit code is 1. A file of an earlier call at that name stays, and the line says so:
+  `; the file of an earlier call stays`. Only a stop ends the call.
 - When the rover data has time marks (epoch flag 5) in the time span, the program writes a
   second file, the events file, with one line for each mark: the position at the time of
   the mark, or `Q=0, Time mark is not valid`. Its name is that of `-o` with the last
@@ -182,15 +185,16 @@ type with no entry in the file is named on standard error, and the delta alone i
   example `/dev/null` or a named pipe. A run without time marks leaves an events file of an
   earlier run as it is and says so. After a stop the file has the marks whose next epoch
   the run took up; after a stop of a combined run it has the header only.
-- With `-y 1` or `out-outstat` `state` the program writes a third file, the solution status
-  file: the states of each epoch that has a solution. With `-y 2` or `residual` it also has
-  one line for each satellite and frequency. Its name is that of `-o` plus `.stat`: `-o
-  out.pos` gives `out.pos.stat`. It replaces an old one and follows the same rules for
+- With `-y 1` or `out-outstat` `state` the program also writes the solution status file:
+  the states of each epoch that has a solution. With `-y 2` or `residual` it also has one
+  line for each satellite and frequency. Its name is that of `-o` plus `.stat`:
+  `-o out.pos` gives `out.pos.stat`. It replaces an old one and follows the same rules for
   inputs. `-y` stands over `out-outstat`; 0 writes no status file and leaves an old one.
   Without `-o` a level above 0 is an error. The status file is made also when `-o` is no
-  regular file: beside a named pipe or a link to a device, and for `-o /dev/null` it is
-  `/dev/null.stat`, which the run cannot make without the right to write in `/dev`. A
-  combined run writes the lines of the forward pass and then those of the backward pass.
+  regular file, for example beside a named pipe or a link to a device. For `-o /dev/null`
+  its name is `/dev/null.stat`; without the right to write in `/dev` the run ends with an
+  error. A combined run writes the lines of the forward pass and then those of the
+  backward pass.
 
 ## Exit codes and stop
 
@@ -209,8 +213,9 @@ epochs before the stop are written, the last line is `stopped: <n> of <m> epochs
 exit code is 1. A combined run that is stopped has no solution line, only the header; it
 solves each epoch twice, so `<m>` is twice the count of rover epochs. The status file holds
 the epochs that were solved before the stop, also in a combined run, whose solution file
-has only the header then. Before the inputs are
-read, the signal ends the program and nothing is written.
+has only the header then. Before the inputs of the first run are read, the signal ends the
+program and nothing is written. While a later run reads its inputs, the call ends after the
+reading, and the files of that run are not made or changed.
 
 ## Examples
 

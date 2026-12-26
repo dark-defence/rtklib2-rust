@@ -2,6 +2,8 @@
 //! connection. It has no thread and no port and reads no clock: times come with the
 //! events or as an argument.
 
+mod survey;
+
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::Instant;
@@ -30,6 +32,9 @@ const PURPOSE_GUI_MESSAGES: &str = "GUI messages in RAM";
 
 /// What the status bar calls the write of the raw measurements.
 const PURPOSE_RAW_MEASUREMENTS: &str = "Raw measurements in RAM";
+
+/// What the status bar calls the write of the output of the survey progress.
+const PURPOSE_SURVEY_PROGRESS: &str = "Survey progress in RAM";
 
 /// What the status bar calls the poll of the version. It has no status text of its own.
 const PURPOSE_VERSION_POLL: &str = "Version poll";
@@ -78,6 +83,8 @@ pub(crate) struct Model {
     pub(crate) config: ConfigModel,
     /// Requests that a report asked for (the read-backs); the program queues them.
     outbox: Vec<(Tag, Request)>,
+    /// The output of the survey progress.
+    survey: survey::SurveyOutput,
 }
 
 impl Model {
@@ -108,7 +115,30 @@ impl Model {
             purposes: HashMap::new(),
             config: ConfigModel::new(),
             outbox: Vec::new(),
+            survey: survey::SurveyOutput::default(),
         }
+    }
+
+    /// What the views of one moment of a recording read, besides the tracks and the
+    /// history: a model of the same entry with only that.
+    pub(crate) fn seen(&self) -> Model {
+        Model {
+            counts: self.counts.clone(),
+            stats: self.stats,
+            live: self.live.clone(),
+            spp: self.spp.clone(),
+            satellites: self.satellites.clone(),
+            ..Model::of(self.id)
+        }
+    }
+
+    /// Takes what [`Model::seen`] gave in place of its own.
+    pub(crate) fn see(&mut self, seen: Model) {
+        self.counts = seen.counts;
+        self.stats = seen.stats;
+        self.live = seen.live;
+        self.spp = seen.spp;
+        self.satellites.replace(seen.satellites);
     }
 
     /// Notes what a request of the program itself is for. It does not take a read: the
@@ -124,6 +154,9 @@ impl Model {
             }
             Request::MessagesOn(MessageSet::Raw) => {
                 self.purposes.insert(tag, PURPOSE_RAW_MEASUREMENTS);
+            }
+            Request::MessagesOn(MessageSet::Survey) | Request::MessagesOff(_) => {
+                self.purposes.insert(tag, PURPOSE_SURVEY_PROGRESS);
             }
             // A read is the read at connect only through `begin_connect`: a later read
             // of the program or the screen has its own owner and is never taken for it.
@@ -144,6 +177,9 @@ impl Model {
     /// Takes the report of a request: the status text, and the data of the
     /// configuration screen.
     fn on_report(&mut self, report: &RequestReport) {
+        if self.on_survey_read(report) {
+            return;
+        }
         if let Some(effect) = self.config.on_report(&mut self.tags, report) {
             self.outbox.extend(effect.follow_up);
             self.status = report_status(&effect.what, report);
@@ -933,7 +969,10 @@ pub(crate) mod tests {
         };
         // The screen's RAM answer first: it is not the connect read.
         model.apply(report(ram_tag, answer(Layer::Ram, pairs.clone())));
-        assert_eq!(model.status, "Read of RAM: acknowledged by the receiver");
+        assert_eq!(
+            model.status,
+            "Reading the settings: acknowledged by the receiver"
+        );
         assert!(model.config.has_ram_read());
         assert!(
             !model

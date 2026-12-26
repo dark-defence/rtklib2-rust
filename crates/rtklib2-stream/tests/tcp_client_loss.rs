@@ -20,7 +20,7 @@ use rtklib2_stream::tcp::TcpClientStream;
 #[allow(dead_code, reason = "each block sender needs only part of the helpers")]
 mod loopback;
 
-use loopback::{accept_before, read_request};
+use loopback::{accept_before, read_request, repeat_connect};
 
 /// Connections of one reader at the same time.
 const CONNECTIONS: u64 = 24;
@@ -273,8 +273,8 @@ fn ntrip_client_gets_every_byte_once_and_in_order() {
             let mut settings = NtripSettings::new("127.0.0.1", "MOUNT");
             settings.port = address.port();
             settings.read_timeout = READ_WAIT;
-            let client =
-                NtripClient::connect(&settings, STALL_LIMIT).map_err(|error| error.to_string())?;
+            let client = repeat_connect(|| NtripClient::connect(&settings, STALL_LIMIT))
+                .map_err(|error| error.to_string())?;
             Ok(Box::new(client))
         },
         |listener| {

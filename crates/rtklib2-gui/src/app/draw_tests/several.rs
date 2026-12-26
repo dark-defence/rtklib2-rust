@@ -10,12 +10,14 @@ use rtklib2_formats::ubx::cfg::{AckOutcome, ValGet, ValGetResult};
 
 use super::names::open_places;
 use super::*;
-use crate::config_model::Group;
+use crate::config_model::Keep;
+use crate::config_text::Group;
 use crate::layers::Source as ListSource;
 use crate::panels::connection::{Action, ConnectionPanel};
 use crate::panels::map::starts_text;
 use crate::receivers::{PortSystem, RECEIVERS_MAX, ReceiverId};
-use crate::session::{Request, RequestOutcome, RequestReport, SessionHandle};
+use crate::session::{Request, RequestOutcome, RequestReport, ResetKind, SessionHandle};
+use rtklib2_formats::ubx::cfg::keys;
 
 /// The ends of a connection with no thread, as the test holds them.
 type Ends = (mpsc::Receiver<Command>, mpsc::SyncSender<Event>);
@@ -258,7 +260,6 @@ fn an_answer_goes_to_the_receiver_that_asked() {
     let ends = connect(&mut app, MADE_UP_PORT);
     app.view = View::Configuration;
     map_frame(&mut app, Vec::new());
-    press(&mut app, "Read all layers");
     app.receivers.select(first);
     map_frame(&mut app, Vec::new());
     assert!(answer_reads(&ends) > 0);
@@ -283,11 +284,11 @@ fn the_dialog_names_its_receiver_and_ok_goes_to_it() {
     app.view = View::Configuration;
     app.entry_mut().model.config.ask_reset(ResetKind::Restart);
     map_frame(&mut app, Vec::new());
-    let title = format!("{}: Rover", reset_name(ResetKind::Restart));
+    let title = "Rover: restart the receiver?".to_owned();
     assert!(says(&mut app, &title));
     while first_ends.0.try_recv().is_ok() {}
     while second_ends.0.try_recv().is_ok() {}
-    press(&mut app, "OK");
+    press(&mut app, "Restart");
     assert!(second_ends.0.try_recv().is_ok());
     assert!(first_ends.0.try_recv().is_err());
     drop((first_ends, second_ends));
@@ -425,9 +426,14 @@ fn every_count_of_receivers_draws_in_every_view_theme_and_size() {
 fn views_of_two_receivers_keep_their_own_scroll() {
     let mut app = with_receivers(2);
     let [first, second] = [ids(&app)[0], ids(&app)[1]];
+    for id in [first, second] {
+        app.receivers.select(id);
+        app.entry_mut().model.config = loaded().0;
+    }
+    app.receivers.select(first);
     app.view = View::Configuration;
     let size = egui::vec2(800.0, 500.0);
-    let group = Group::ALL[0].title();
+    let group = Group::Receiver.title();
     let top = |app: &mut App| {
         let texts = texts_of(app, size);
         let found = texts.iter().find(|(t, _)| t == group);
@@ -466,7 +472,7 @@ fn one_receiver_is_not_named_at_the_views_and_the_status() {
     assert!(says(&mut app, "Connected"));
     app.entry_mut().model.config.ask_reset(ResetKind::Restart);
     map_frame(&mut app, Vec::new());
-    assert!(says(&mut app, reset_name(ResetKind::Restart)));
+    assert!(says(&mut app, "Restart the receiver?"));
     drop(ends);
 }
 
@@ -1135,6 +1141,71 @@ fn the_box_of_rtklib2_of_another_receiver_starts_its_calculation() {
     assert!(of_second.0.try_recv().is_err());
 }
 
+#[test]
+fn a_typed_value_of_one_receiver_never_goes_to_another() {
+    let mut app = with_receivers(2);
+    let [first, second] = [ids(&app)[0], ids(&app)[1]];
+    let mut ends = Vec::new();
+    for (id, path) in [(first, "/dev/a"), (second, "/dev/b")] {
+        app.receivers.select(id);
+        ends.push(connect(&mut app, path));
+        app.entry_mut().model.config = loaded().0;
+    }
+    app.view = View::Configuration;
+    app.receivers.select(first);
+    // The lowest satellite angle stands in a group that is open; the fixture holds 10.
+    let field = texts_of(&mut app, SCREEN).into_iter();
+    let field = field.filter(|(text, _)| text == "10").map(|(_, rect)| rect);
+    let field = field
+        .collect::<Vec<_>>()
+        .pop()
+        .expect("the field of the angle")
+        .center();
+    click(&mut app, field);
+    let all = egui::Event::Key {
+        key: egui::Key::A,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::COMMAND,
+    };
+    map_frame(&mut app, vec![all, egui::Event::Text("95x".to_owned())]);
+    map_frame(&mut app, Vec::new());
+    let angle = keys::NAVSPG_INFIL_MINELEV.id;
+    assert!(app.entry().model.config.refused(angle).is_some());
+    assert!(says(&mut app, "95x"));
+    app.receivers.select(second);
+    for _ in 0..3 {
+        map_frame(&mut app, Vec::new());
+    }
+    assert!(!says(&mut app, "95x"));
+    let config = &app.entry().model.config;
+    assert!(config.changes().is_empty());
+    assert_eq!(config.refused(angle), None);
+    assert_eq!(config.edit_text(&keys::NAVSPG_INFIL_MINELEV), "10");
+    drop(ends);
+}
+
+#[test]
+fn a_change_of_the_receiver_sets_keep_back() {
+    let mut app = with_receivers(2);
+    let [first, second] = [ids(&app)[0], ids(&app)[1]];
+    let choose = |app: &mut App| {
+        app.entry_mut().model.config = loaded().0;
+        app.entry_mut().model.config.set_keep(Keep::ForGood);
+    };
+    choose(&mut app);
+    app.receivers.select(first);
+    assert_eq!(app.entry().model.config.keep(), Keep::ForGood);
+    app.receivers.select(second);
+    app.receivers.select(first);
+    assert_eq!(app.entry().model.config.keep(), Keep::PowerOff);
+    choose(&mut app);
+    app.receivers.add_selected();
+    app.receivers.select(first);
+    assert_eq!(app.entry().model.config.keep(), Keep::PowerOff);
+}
+
 /// An empty frame of `ctx`: what it says of the repaints of the frame before.
 fn next_frame(ctx: &egui::Context) -> (Vec<egui::RepaintCause>, Duration) {
     let mut causes = Vec::new();
@@ -1193,3 +1264,5 @@ fn events_that_still_wait_ask_for_a_frame_at_once() {
     // The sender goes first: the end of a connection reads until its channel closes.
     drop(events);
 }
+
+mod dialogs;

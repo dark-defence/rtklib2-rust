@@ -12,6 +12,13 @@ use rtklib2_formats::rinex::read_nav_file;
 use rtklib2_formats::ubx::Message;
 
 use super::*;
+use crate::model::Model;
+use crate::receivers::ReceiverId;
+
+thread_local! {
+    /// How many paths were made in this thread.
+    pub(crate) static PATHS_MADE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 
 /// The speed of light (m/s).
 const CLIGHT_M_S: f64 = 299_792_458.0;
@@ -532,4 +539,35 @@ fn a12_a_path_is_made_again_for_a_new_store_and_a_new_minute() {
         "A12 own"
     );
     assert_ne!(other, next_minute, "A12 other satellite");
+}
+
+// Each moment of a recording gives the satellites anew: a path of the same minute and
+// records is not made again.
+#[test]
+fn a_moment_of_the_same_minute_keeps_the_paths() {
+    let records = day_records();
+    let first = &records.ephemerides()[0];
+    let (time, satellite) = (first.toe, first.satellite);
+    let made = || {
+        let mut model = Model::of(ReceiverId::FIRST);
+        model.satellites.on_time(time, Instant::now());
+        model.satellites.on_records(day_records());
+        model
+    };
+    let entry = Entry {
+        key: SatelliteKey {
+            gnss_id: 0,
+            sv_id: 1,
+        },
+        satellite: Some(satellite),
+        cno_dbhz: 40,
+        used: true,
+        angles: None,
+    };
+    let mut model = made();
+    let before = PATHS_MADE.get();
+    model.satellites.path(&entry, time);
+    model.see(made().seen());
+    model.satellites.path(&entry, time);
+    assert_eq!(PATHS_MADE.get() - before, 1, "A14 paths");
 }

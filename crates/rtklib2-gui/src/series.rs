@@ -223,7 +223,7 @@ pub(crate) fn columns(
 }
 
 /// How bad a kind of solution is: the smaller, the worse.
-fn rank(kind: SolutionKind) -> u8 {
+pub(crate) fn rank(kind: SolutionKind) -> u8 {
     match kind {
         SolutionKind::Other => 0,
         SolutionKind::Single => 1,

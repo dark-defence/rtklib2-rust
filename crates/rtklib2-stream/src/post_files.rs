@@ -928,6 +928,8 @@ pub fn run_to_writer(
 /// `prepare` is called once, after the inputs are read: it gets the data (for example the
 /// antenna values of the headers), may change the form of the `.pos` file and gives the
 /// options of the run. It can refuse the run with [`PostError::Refused`].
+/// `prepare` can also set [`PosOptions::option_lines`]; a run writes no option lines by
+/// itself.
 ///
 /// `observer` sees each rover epoch as that of [`process`] does, and can stop the run. The
 /// `.pos` file then holds the solutions up to that epoch, or none in a combined run, and

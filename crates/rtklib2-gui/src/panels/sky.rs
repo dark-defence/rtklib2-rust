@@ -11,7 +11,9 @@ use rtklib2_formats::ubx::Message;
 use rtklib2_formats::ubx::nav_sat::{NavSat, SatInfo};
 
 use super::satellites::{Choice, chosen_colour};
-use super::{STALE_COLOR, quality_text, satellite_label, system_color, system_name, system_of};
+use super::{
+    STALE_COLOR, none_text, quality_text, satellite_label, system_color, system_name, system_of,
+};
 use crate::message::Latest;
 use crate::satellites::SatelliteKey;
 
@@ -137,10 +139,11 @@ pub(crate) fn show(
     sat: Option<&Latest<NavSat>>,
     now: Instant,
     choice: &mut Choice,
+    recording: bool,
 ) {
     ui.heading("Sky view");
     let Some(sat) = sat else {
-        ui.label(format!("No {} yet", NavSat::NAME));
+        ui.label(none_text(NavSat::NAME, recording));
         return;
     };
     let stale = sat.is_stale(now);

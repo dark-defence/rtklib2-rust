@@ -77,6 +77,7 @@ const KINDS: [Kind; 4] = [
         places: &[
             "crates/rtklib2-formats/tests/",
             "crates/rtklib2-stream/tests/",
+            "crates/rtklib2-gui/src/",
         ],
         variable: "RTKLIB2_LOCAL_TESTDATA",
         needs: "receiver logs and C output in a local folder that is not in Git, named by \

@@ -35,9 +35,8 @@ use common::{
     BASE_LINE_DEVIATION_BOUND, DEVIATION_BOUND, RTK_RATIO_BOUND, STORED_OUTPUT_HOST,
     assert_printed_position, read_reference_text, read_stable_or_original_text,
 };
-use rtk_harness::WHOLE_C_TEXT_RULE;
 use shared::{TempDir, program};
-use status_text::{VELOCITY_FIELDS, assert_single_status, check_status_text, status_keys};
+use status_text::{VELOCITY_FIELDS, check_status_text};
 
 /// The files of the GPS pair and its navigation file.
 const GPS: [&str; 3] = [
@@ -494,12 +493,58 @@ fn values_that_the_library_cannot_do_are_listed_and_change_nothing() {
     ] {
         assert_eq!(refused(name, &join(&[options, fixed])), lines, "{name}");
     }
-    let f9p = join(&[&["-k", "testdata/options/f9p_ppk.conf"], &GPS]);
-    let expected = ["out-outopt=on"];
-    let expected: String = expected
-        .map(|key| format!("option not supported: {key}\n"))
-        .concat();
-    assert_eq!(refused("f9p", &f9p), expected);
+}
+
+/// The runs whose option file asks for the lines of the processing options: the
+/// whole header is that of C. The run `post_ant_name` takes the names and deltas
+/// of its antenna file.
+#[test]
+fn runs_with_option_lines_give_the_files_of_c() {
+    let runs: [(&str, &[&str], &[&str]); 5] = [
+        ("form_rtk", &["-ti", "1800"], &MULTI),
+        ("form_single", &["-ti", "1800"], &MULTI),
+        ("form_ztd", &["-ti", "1800"], &MULTI),
+        ("form_only_opts", &["-ti", "1800"], &GPS),
+        ("ant_name", &[], &MULTI),
+    ];
+    for (name, extra, files) in runs {
+        let conf = format!("testdata/reference/post_{name}.conf");
+        let args = join(&[&["-k", &conf], extra, files]);
+        check(name, &args, &format!("post_{name}.pos"));
+    }
+}
+
+/// The option file of `rtkpost` asks for the option lines: the solution file and
+/// the events file have the header of C, and the solution file its lines.
+#[test]
+fn a_combined_run_with_option_lines_gives_both_files_of_c() {
+    let folder = TempDir::new("opt-ppk");
+    let output = utf8(&folder.file("out.pos"));
+    let conf = "testdata/options/f9p_ppk.conf";
+    let args = join(&[&["-o", &output, "-k", conf, "-y", "0"], &GPS_BASE, &MARKED]);
+    let (code, _, stderr) = run_in(&workspace(), &args);
+    assert_eq!(code, Some(0), "{stderr}");
+    let c = read_stable_or_original_text("post_opt_ppk.pos");
+    let port = as_c_program(&text(&folder.file("out.pos")), &c);
+    assert_c_file("opt-ppk", &port, &c, true);
+    let c = read_stable_or_original_text("post_opt_ppk_events.pos");
+    let port = as_c_program(&text(&folder.file("out_events.pos")), &c);
+    assert_eq!(lines_of(&port, true), lines_of(&c, true));
+}
+
+/// The ionosphere-free combination weighs the phases in another way than
+/// RTKLIB-EX, so only the header of its run is compared.
+#[test]
+fn a_run_with_the_ionosphere_free_combination_has_the_header_of_c() {
+    let folder = TempDir::new("lc-header");
+    let output = utf8(&folder.file("out.pos"));
+    let conf = ["-k", "testdata/reference/post_form_lc.conf", "-ti", "1800"];
+    let args = join(&[&["-o", &output], &conf, &GPS]);
+    let (code, _, stderr) = run_in(&workspace(), &args);
+    assert_eq!(code, Some(0), "{stderr}");
+    let c = read_stable_or_original_text("post_form_lc.pos");
+    let port = as_c_program(&text(&folder.file("out.pos")), &c);
+    assert_eq!(lines_of(&port, true), lines_of(&c, true));
 }
 
 #[test]
@@ -1138,15 +1183,17 @@ fn an_output_that_is_a_device_gets_no_events_file() {
 }
 
 /// Runs `args` with the output `out.pos`, compares it with the C file `c_pos` and
-/// gives the text of the status file `out.pos.stat`.
+/// gives the text of the status file `out.pos.stat`. A file that is not there
+/// gives an empty text, so the compare with C fails.
 fn status_of(test: &str, args: &[&str], c_pos: &str) -> String {
     let folder = TempDir::new(test);
     check_in(&folder, test, args, c_pos);
-    text(&folder.file("out.pos.stat"))
+    std::fs::read_to_string(folder.file("out.pos.stat")).unwrap_or_default()
 }
 
-/// The status file of each level and run is that of RTKLIB-EX, with the rules of
-/// the library tests of the same run.
+/// The status file of each level and run is that of RTKLIB-EX. A number with a
+/// point may differ by one unit of its last digit. In a release build on macOS
+/// ARM64 only the velocity of `post_flags` and `post_stat_single` may differ so.
 #[test]
 fn a_status_file_is_that_of_c() {
     // Level 1, a combined run by options only. The Doppler of the reader can
@@ -1173,19 +1220,11 @@ fn a_status_file_is_that_of_c() {
         (status, read_reference_text(&format!("{name}.pos.stat")))
     };
     let (status, c) = run("post_stat_single", "600", &MULTI);
-    if WHOLE_C_TEXT_RULE {
-        assert_single_status(&status, &c);
-    } else {
-        assert_eq!(status_keys(&status), status_keys(&c));
-    }
+    check_status_text("post_stat_single", &status, &c, &[], &VELOCITY_FIELDS);
     assert_eq!(status.lines().count(), 230);
 
     let (status, c) = run("post_stat_comb", "300", &GPS);
-    if WHOLE_C_TEXT_RULE {
-        assert_eq!(status, c);
-    } else {
-        assert_eq!(status_keys(&status), status_keys(&c));
-    }
+    check_status_text("post_stat_comb", &status, &c, &[], &[]);
     assert_eq!(status.lines().count(), 376);
 
     let (status, c) = run("post_stat_state", "300", &MULTI);
@@ -1347,11 +1386,7 @@ fn an_output_that_is_a_device_gets_a_status_file() {
     let (code, _, stderr) = run_in(&workspace(), &join(&[&conf, &options, &MULTI]));
     assert_eq!(code, Some(0), "{stderr}");
     let c = read_reference_text("post_stat_single.pos.stat");
-    if WHOLE_C_TEXT_RULE {
-        assert_single_status(&text(&status), &c);
-    } else {
-        assert_eq!(status_keys(&text(&status)), status_keys(&c));
-    }
+    check_status_text("device", &text(&status), &c, &[], &VELOCITY_FIELDS);
     assert_eq!(names(), ["link.pos", "link.pos.stat"]);
 
     let args = join(&[&["-y", "1", "-o", link.as_str()], &MARKED]);
@@ -1359,5 +1394,6 @@ fn an_output_that_is_a_device_gets_a_status_file() {
     assert_eq!(code, Some(0), "{stderr}");
     assert_eq!(stderr.lines().last(), Some("time marks: 6"));
     assert!(text(&status).starts_with("$POS,"));
+    assert!(!text(&status).contains("$SAT,"));
     assert_eq!(names(), ["link.pos", "link.pos.stat"]);
 }

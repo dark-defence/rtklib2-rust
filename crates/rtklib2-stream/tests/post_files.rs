@@ -1,8 +1,8 @@
 //! Runs over files (`rtklib2_stream::post_files`) against the files of the C program.
 //!
 //! Source of every expected file: the C program `rnx2rtkp` built from the reference commit,
-//! run as `testdata/reference/commands.txt` says (sections 42, 38, 49 and 59). The option files
-//! of those runs give the options of the port.
+//! run as `testdata/reference/commands.txt` says (sections 42, 38, 44, 49 and 59). The
+//! option files of those runs give the options of the port.
 //!
 //! In a release build on macOS ARM64 a file must equal the C file byte for byte. In every
 //! other build the header must be equal and every solution line within the bounds of the
@@ -293,6 +293,50 @@ fn a_run_with_a_step_and_a_span_gives_the_files_of_c() {
     check_base_llh("start", &from, "post_start.pos", 4, 3);
     let to = span(None, Some(time(0.0, 10.0, 0.0)), 150.0);
     check_base_llh("end", &to, "post_end.pos", 5, 5);
+}
+
+/// The header of a run that puts the option lines of its set into the writer, as
+/// `prepare` can do, is that of C: program, inputs, times, option lines, base line.
+/// The second run asks for a solid tide, which the engine does not model, so only the
+/// header is compared.
+#[test]
+fn the_option_lines_of_a_run_give_the_header_of_c() {
+    at_root();
+    for (name, conf, inputs) in [
+        ("lines-rtk", "post_form_rtk", &MULTI),
+        ("lines-opts", "pos_write_opts", &GPS),
+    ] {
+        let set = read_options_file(testdata("reference").join(format!("{conf}.conf")))
+            .expect("option file")
+            .0;
+        let folder = Temp::new(name);
+        let out = folder.name("out.pos");
+        let mut output = output();
+        output.pos = set.pos_options().0;
+        output.header = set.writes_header();
+        let base = BasePosition::Given(set.base_position().expect("a base position"));
+        run_to_files(
+            &files(inputs),
+            &span(None, None, 1800.0),
+            &base,
+            &output,
+            &out,
+            &mut |_, pos| {
+                pos.option_lines = set.option_lines(None);
+                Ok(set.post_options().0)
+            },
+            &mut |_| ControlFlow::Continue(()),
+        )
+        .expect("a run");
+        let header = |text: &str| -> String {
+            text.split_inclusive('\n')
+                .filter(|line| line.starts_with('%'))
+                .collect()
+        };
+        let c = read_stable_or_original_text(&format!("{conf}.pos"));
+        let text = std::fs::read_to_string(&out).expect("output");
+        assert_eq!(header(&text), header(&c), "{conf}");
+    }
 }
 
 #[test]

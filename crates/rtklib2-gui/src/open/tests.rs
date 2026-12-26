@@ -659,6 +659,87 @@ fn a_kml_file_that_is_too_large_is_refused_before_it_is_read() {
     std::fs::remove_dir_all(&folder).expect("remove the folder");
 }
 
+/// A made-up message of a receiver.
+fn message_bytes() -> Vec<u8> {
+    rtklib2_formats::ubx::Frame::poll(0x0a, 0x04).to_bytes()
+}
+
+// The content says what a file is, not its name: a message of a receiver makes it a
+// recording, also behind other text and in a file that starts like XML.
+#[test]
+fn a_file_with_a_message_of_a_receiver_is_a_recording() {
+    let folder = std::env::temp_dir().join(format!("rtklib2-gui-kinds-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).expect("a folder");
+    let log = std::fs::read(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata/raw/ubx_20080526.ubx"),
+    )
+    .expect("the public log");
+    let lines = "$GNGGA,,,,,,0,00,,,M,,M,,*66\r\n".repeat(400);
+    assert!(lines.len() > 10_000);
+    let late = [lines.into_bytes(), message_bytes()].concat();
+    let cut = [b"<".to_vec(), message_bytes()].concat();
+    let solution = std::fs::read(stored("rtk_gps_age")).expect("a file");
+    let text = b"no message and no solution\n".to_vec();
+    for (name, bytes) in [
+        ("x.pos", &log),
+        ("late.ubx", &late),
+        ("cut.bin", &cut),
+        ("x.ubx", &solution),
+        ("empty.ubx", &Vec::new()),
+        ("text.UBX", &text),
+        ("text.pos", &text),
+    ] {
+        std::fs::write(folder.join(name), bytes).expect("a test file");
+    }
+    let names = [
+        "x.pos",
+        "late.ubx",
+        "cut.bin",
+        "x.ubx",
+        "empty.ubx",
+        "text.UBX",
+        "text.pos",
+    ];
+    let mut files = Files::default();
+    files.add(names.map(|name| folder.join(name)).into());
+    settle(&mut files, &egui::Context::default());
+    assert_eq!(
+        rows(&files),
+        [
+            row("open", "x.ubx", "115"),
+            row("failed", "empty.ubx", NO_FRAME_TEXT),
+            row("failed", "text.UBX", NO_FRAME_TEXT),
+            row(
+                "failed",
+                "text.pos",
+                "Not a solution file. Line 1: week and time of week do not parse",
+            ),
+        ]
+    );
+    // A recording is no open file of the map or of the plots.
+    assert_eq!((files.open_count(), files.points()), (1, 115));
+    // The recordings leave the list, in its order and with whole paths.
+    let recordings = files.take_recordings();
+    let expected = ["x.pos", "late.ubx", "cut.bin"].map(|name| folder.join(name));
+    assert_eq!(recordings, expected);
+    assert!(recordings.iter().all(|path| path.is_absolute()));
+    assert!(files.take_recordings().is_empty());
+    std::fs::remove_dir_all(&folder).expect("removed");
+}
+
+#[test]
+fn the_names_of_the_added_files_say_which_view_fits() {
+    let added = |names: &[&str]| {
+        let mut files = Files::default();
+        files.add(names.iter().map(PathBuf::from).collect());
+        files.added()
+    };
+    assert_eq!(added(&["a.ubx", "b.UBX"]), Added::Recordings);
+    assert_eq!(added(&["a.ubx", "b.pos"]), Added::Other);
+    assert_eq!(added(&["b.pos"]), Added::Other);
+    assert_eq!(added(&["a.ubx", "b.kmz"]), Added::Kml);
+}
+
 /// Each file of other programs under `testdata/kml/` in the order of the names,
 /// with its coordinates or the reason for its refusal.
 #[test]
