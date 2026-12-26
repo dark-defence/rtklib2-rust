@@ -19,13 +19,14 @@
 //! form; its solutions are read from the C text, so the check covers the sentences only.
 //! The bounds are those of the module `nmea_text`.
 //!
-//! In a release build on the host of the stored output the test also compares whole text,
-//! when it gives the engine the Doppler and the sentence the covariance in single
-//! precision, as C holds them: RMC of `spp_gps_0759`, `rtk_gps_ar_inst` and
-//! `rtk_multi_ar_inst`, GST of `spp_gps_0759` and `spp_move`. The other lines are compared
-//! by the bounds only. In `rtk_multi_ar_inst` the angle of a line that the C program
-//! computed by the full formula is not compared with the C text: its axes are nearly equal,
-//! so that the low digits of the covariance move the angle.
+//! The library has the filter of the C program with one changed function (known difference
+//! KD-RK18 of `rtklib2_core::rtk`), so the files of the two RTK runs are those of the folder
+//! `stable`. The files of the unchanged program stay as the base line: a test counts the
+//! lines in which the two differ.
+//!
+//! In a release build on the host of the stored output the test also compares the whole text
+//! of RMC, GGA and GST of all four runs, when it gives the engine the Doppler and the
+//! sentence the covariance in single precision, as C holds them.
 
 mod common;
 
@@ -45,7 +46,7 @@ use float_doppler::cast_dopplers;
 use nmea_text::{
     HALF_DEVIATION_STEP, KNOT, SDE, SDN, SDNE, VELOCITY, assert_sentence, c_lines,
     closed_form_ellipse, ellipse_of, fields, horizontal_knots, in_ellipse_range, is_short_way,
-    mode_letter, pos_columns, with_fields,
+    mode_letter, original_c_lines, original_pos_columns, pos_columns, with_fields,
 };
 use rtk_harness::{pair_options, read_rtk_run, run_engine};
 use rtklib2_core::obs::ObsEpoch;
@@ -211,22 +212,26 @@ fn expected(run: &str, epochs: usize, decimals: usize) -> [Vec<String>; 3] {
     lines
 }
 
+/// Puts the ellipse of ours into each C line of the short way, after a check of it.
+fn replace_short_way(run: &str, ours: &[String], c_lines: &mut [String]) {
+    let pos = deviations(run);
+    assert_eq!(pos.len(), c_lines.len(), "{run}: .pos lines");
+    for (index, c_line) in c_lines.iter_mut().enumerate() {
+        if is_short_way(run, c_line) {
+            *c_line = with_checked_ellipse(run, &ours[index], c_line, pos[index]);
+        }
+    }
+}
+
 /// Checks each sentence of `run` against the C line, with the rules of `nmea_text`.
 fn check_run(run: &str, epochs: usize) -> ([Vec<String>; 3], [Vec<String>; 3]) {
     let mut c = expected(run, epochs, 6);
     let ours = sentences(&solutions_of(run, false));
-    let pos = deviations(run);
-    assert_eq!(pos.len(), epochs, "{run}: .pos lines");
-    for (index, c_line) in c[2].iter_mut().enumerate() {
-        if is_short_way(run, c_line) {
-            *c_line = with_checked_ellipse(run, &ours[2][index], c_line, pos[index]);
-        }
-    }
+    replace_short_way(run, &ours[2], &mut c[2]);
     for ((id, our), c_of_id) in IDS.iter().zip(&ours).zip(&c) {
         assert_eq!(our.len(), epochs, "{run}: {id} lines");
         for (index, (line, c_line)) in our.iter().zip(c_of_id).enumerate() {
-            let angle = run != "rtk_multi_ar_inst";
-            assert_sentence(&format!("{run}: epoch {index}"), line, c_line, angle);
+            assert_sentence(&format!("{run}: epoch {index}"), line, c_line);
         }
     }
     (ours, c)
@@ -311,23 +316,72 @@ fn whole_text_equals_the_c_program_in_release() {
     if !WHOLE_TEXT {
         return;
     }
-    // The places in `IDS` of the sentences that are compared as text.
-    for (run, epochs, sentences_as_text) in [
-        ("spp_gps_0759", 115, &[0, 2][..]),
-        ("spp_move", 300, &[0, 1, 2][..]),
-        ("rtk_gps_ar_inst", 115, &[0][..]),
-        ("rtk_multi_ar_inst", 120, &[0][..]),
+    for (run, epochs) in [
+        ("spp_gps_0759", 115),
+        ("spp_move", 300),
+        ("rtk_gps_ar_inst", 115),
+        ("rtk_multi_ar_inst", 120),
     ] {
-        let (ours, c) = c_like(run, epochs);
-        for &id in sentences_as_text {
-            assert_eq!(ours[id], c[id], "{run}: {} text", IDS[id]);
+        let (ours, mut c) = c_like(run, epochs);
+        replace_short_way(run, &ours[2], &mut c[2]);
+        for ((id, ours), c) in IDS.iter().zip(&ours).zip(&c) {
+            assert_eq!((ours.len(), c.len()), (epochs, epochs), "{run}: {id}");
+            let differing: Vec<(usize, &String, &String)> = ours
+                .iter()
+                .zip(c)
+                .enumerate()
+                .filter(|(_, (ours, c))| ours != c)
+                .map(|(index, (ours, c))| (index + 1, ours, c))
+                .collect();
+            assert!(differing.is_empty(), "{run}: {id}: {differing:?}");
         }
+    }
+}
+
+/// The GST lines of the unchanged C program against those of the changed filter: the number
+/// of differing lines, of lines that differ in the angle and in the deviation up, and of
+/// lines whose angle differs by more than one print step. RMC and GGA are equal. So the
+/// whole text rule and the bound of the angle refuse the files of the unchanged filter.
+#[test]
+fn the_unchanged_filter_gives_other_gst_lines() {
+    for (run, lines, angles, ups, far) in [
+        ("rtk_gps_ar_inst", 10, 10, 0, 0),
+        ("rtk_multi_ar_inst", 25, 24, 1, 10),
+    ] {
+        let name = format!("{run}.nmea");
+        for id in ["RMC", "GGA"] {
+            assert_eq!(
+                original_c_lines(&name, id),
+                c_lines(&name, id),
+                "{run}: {id}"
+            );
+        }
+        let (original, stable) = (original_c_lines(&name, "GST"), c_lines(&name, "GST"));
+        assert_eq!(original.len(), stable.len(), "{run}");
+        let mut counts = (0, 0, 0, 0);
+        for (original, stable) in original.iter().zip(&stable) {
+            if original == stable {
+                continue;
+            }
+            let (a, b) = (fields(run, original), fields(run, stable));
+            let others = (0..a.len()).filter(|field| ![5, 8].contains(field));
+            for field in others {
+                assert_eq!(a[field], b[field], "{run}: field {field}");
+            }
+            let angle = ellipse_of(run, original)[2] - ellipse_of(run, stable)[2];
+            counts.0 += 1;
+            counts.1 += usize::from(a[5] != b[5]);
+            counts.2 += usize::from(a[8] != b[8]);
+            counts.3 += usize::from(angle.abs() > 0.001 + 1e-9);
+        }
+        assert_eq!(counts, (lines, angles, ups, far), "{run}");
     }
 }
 
 /// The C program takes the short way in 48 lines of `rtk_multi_ar_inst` and in no line of
 /// the other runs. Its angle there does not lie in the range of the closed form, with both
-/// half widths; its text of every other line lies in the range.
+/// half widths; its text of every other line lies in the range. This holds for the files of
+/// the changed filter and of the unchanged one.
 #[test]
 fn closed_form_holds_for_the_c_program_except_the_short_way() {
     for (run, epochs, short_way) in [
@@ -336,24 +390,32 @@ fn closed_form_holds_for_the_c_program_except_the_short_way() {
         ("rtk_gps_ar_inst", 115, 0),
         ("rtk_multi_ar_inst", 120, 48),
     ] {
-        let c = c_lines(&format!("{run}.nmea"), "GST");
-        let pos = deviations(run);
-        assert_eq!((c.len(), pos.len()), (epochs, epochs), "{run}");
-        let mut count = 0;
-        for (index, (line, pos)) in c.iter().zip(pos).enumerate() {
-            let context = format!("{run}: epoch {index}");
-            let values = ellipse_of(&context, line);
-            for width in [HALF_DEVIATION_STEP, DEVIATION_BOUND] {
-                let inside = in_ellipse_range(values, pos, width);
-                if is_short_way(&context, line) {
-                    assert!(!inside[2], "{context}: the C angle lies in the range");
-                } else {
-                    assert_eq!(inside, [true; 3], "{context}: {values:?} of {pos:?}");
+        let name = format!("{run}.nmea");
+        let unchanged: Vec<[f64; 3]> = original_pos_columns(&pos_file(run))
+            .iter()
+            .map(|values| [values[SDN], values[SDE], values[SDNE]])
+            .collect();
+        for (c, pos) in [
+            (c_lines(&name, "GST"), deviations(run)),
+            (original_c_lines(&name, "GST"), unchanged),
+        ] {
+            assert_eq!((c.len(), pos.len()), (epochs, epochs), "{run}");
+            let mut count = 0;
+            for (index, (line, pos)) in c.iter().zip(pos).enumerate() {
+                let context = format!("{run}: epoch {index}");
+                let values = ellipse_of(&context, line);
+                for width in [HALF_DEVIATION_STEP, DEVIATION_BOUND] {
+                    let inside = in_ellipse_range(values, pos, width);
+                    if is_short_way(&context, line) {
+                        assert!(!inside[2], "{context}: the C angle lies in the range");
+                    } else {
+                        assert_eq!(inside, [true; 3], "{context}: {values:?} of {pos:?}");
+                    }
                 }
+                count += usize::from(is_short_way(&context, line));
             }
-            count += usize::from(is_short_way(&context, line));
+            assert_eq!(count, short_way, "{run}: lines of the short way");
         }
-        assert_eq!(count, short_way, "{run}: lines of the short way");
     }
 }
 
@@ -361,7 +423,7 @@ fn closed_form_holds_for_the_c_program_except_the_short_way() {
 /// form of the same text, within one unit of the last digit, on every host.
 #[test]
 fn ellipse_of_read_solutions_equals_the_closed_form() {
-    let path = testdata("reference").join("rtk_multi_ar_inst.pos");
+    let path = testdata("reference").join("stable/rtk_multi_ar_inst.pos");
     let pos = deviations("rtk_multi_ar_inst");
     let solutions = PosReader::open(path)
         .expect("stored solution file")

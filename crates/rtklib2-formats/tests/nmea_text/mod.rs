@@ -5,11 +5,18 @@
 //! as `nmea_reference.rs` explains, and the altitude by half a print step of each side plus
 //! that bound. Speed and course are compared by one print step (0.01 knot, 0.01 deg), the
 //! angle of the error ellipse by one print step (0.001 deg), and the deviations and axes by
-//! `DEVIATION_BOUND`.
+//! `DEVIATION_BOUND`. One step is right for the angle: the C program and the library differ
+//! by the single precision of the covariance in C, at most 0.00008 deg in the stored runs,
+//! so that two prints differ by one step at most.
+//!
+//! The files of a run are those of the C program with one changed function where the folder
+//! `stable` has them ([`read_stable_or_original_text`]).
 
 #![allow(dead_code, reason = "each test crate uses a part of this module")]
 
-use crate::common::{DEVIATION_BOUND, POSITION_BOUND, read_reference_text};
+use crate::common::{
+    DEVIATION_BOUND, POSITION_BOUND, read_reference_text, read_stable_or_original_text,
+};
 use rtklib2_core::consts::RE_WGS84;
 
 /// One print step of the speed and of the course, `%4.2f`.
@@ -29,9 +36,17 @@ const FLOAT_MARGIN: f64 = 1e-9;
 
 /// The lines of the stored file `name` that start with `$GP<id>,`, each with its CR LF.
 pub fn c_lines(name: &str, id: &str) -> Vec<String> {
+    lines_of(&read_stable_or_original_text(name), id)
+}
+
+/// The same lines of the file of the unchanged C program.
+pub fn original_c_lines(name: &str, id: &str) -> Vec<String> {
+    lines_of(&read_reference_text(name), id)
+}
+
+fn lines_of(text: &str, id: &str) -> Vec<String> {
     let start = format!("$GP{id},");
-    read_reference_text(name)
-        .split_inclusive("\r\n")
+    text.split_inclusive("\r\n")
         .filter(|line| line.starts_with(&start))
         .map(str::to_string)
         .collect()
@@ -133,8 +148,16 @@ pub const VELOCITY: usize = 13;
 
 /// The numbers of the solution lines of a stored `.pos` file, without the two time fields.
 pub fn pos_columns(name: &str) -> Vec<Vec<f64>> {
-    read_reference_text(name)
-        .lines()
+    columns_of(name, &read_stable_or_original_text(name))
+}
+
+/// The same numbers of the file of the unchanged C program.
+pub fn original_pos_columns(name: &str) -> Vec<Vec<f64>> {
+    columns_of(name, &read_reference_text(name))
+}
+
+fn columns_of(name: &str, text: &str) -> Vec<Vec<f64>> {
+    text.lines()
         .filter(|line| !line.starts_with('%'))
         .map(|line| {
             line.split_whitespace()
@@ -219,9 +242,8 @@ pub fn with_fields(line: &str, changes: &[(usize, String)]) -> String {
     format!("{body}*{sum:02X}\r\n")
 }
 
-/// Compares our sentence with the sentence of the C program, both RMC, GGA or GST. With
-/// `angle` false the angle of the error ellipse of GST is not compared.
-pub fn assert_sentence(context: &str, ours: &str, c_line: &str, angle: bool) {
+/// Compares our sentence with the sentence of the C program, both RMC, GGA or GST.
+pub fn assert_sentence(context: &str, ours: &str, c_line: &str) {
     let ours = fields(context, ours);
     let c = fields(context, c_line);
     assert_eq!(ours.len(), c.len(), "{context}: field count of {c_line}");
@@ -240,9 +262,7 @@ pub fn assert_sentence(context: &str, ours: &str, c_line: &str, angle: bool) {
         "$GPGST" => {
             assert_equal(context, &ours, &c, &[1, 2]);
             assert_near(context, &ours, &c, &[3, 4, 6, 7, 8], DEVIATION_BOUND);
-            if angle {
-                assert_near(context, &ours, &c, &[5], ANGLE_STEP);
-            }
+            assert_near(context, &ours, &c, &[5], ANGLE_STEP);
         }
         other => panic!("{context}: no rule for {other}"),
     }
