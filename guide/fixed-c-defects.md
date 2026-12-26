@@ -560,11 +560,13 @@ Programs (8).
 - Kind: data loss or damage of a file.
 - Defined in: `rtklib2_stream::post_files` (file
   `crates/rtklib2-stream/src/post_files.rs`).
-- C place: `src/postpos.c`: function `execses_r`, lines 1229-1278.
+- C place: `src/postpos.c`: function `execses_r`, lines 1229-1278; function `execses_b`,
+  lines 1280-1337.
 - C does: With several rovers and an output name without `%r`, each rover writes the same
-  file, and the result of the last one stays. The run ends with no message.
-- rtklib2 does: Ends with an error before any file is read, when two stations of a call
-  would write one `.pos` file, status file or events file.
+  file, and the result of the last one stays. The run ends with no message. The same
+  holds for several base stations and no `%b`.
+- rtklib2 does: Ends with an error before any file is read, when two stations, or two
+  outputs of one station, would write one `.pos` file, status file or events file.
 - Effect: No result is written over. Seen in a run of the C program.
 
 ### KD-PP13
@@ -572,17 +574,21 @@ Programs (8).
 - Kind: data loss or damage of a file.
 - Defined in: `rtklib2_stream::post_files` (file
   `crates/rtklib2-stream/src/post_files.rs`).
-- C place: `src/postpos.c`: function `execses`, lines 1153-1155; function `postpos`, lines
-  1401-1470.
+- C place: `src/postpos.c`: function `execses`, lines 1086-1091, 1138-1155; function
+  `postpos`, lines 1415-1462.
 - C does: With sessions and one output file, the events file is started new in each
   session, so the marks of earlier sessions are lost. A second rover with no marks gets a
   line of the first. An output name whose time keyword gives one name for several sessions
-  (a name of the year) keeps the result of the last session only.
+  (a name of the year) keeps the result of the last session only. When the first session
+  has no data, the later ones are written with no header, also behind the text of an
+  earlier run. With several rovers or base stations, a file for each and a status file,
+  the status lines of all later sessions go into the status file of the last station.
 - rtklib2 does: One events file has the marks of all sessions of its `.pos` file, each mark
-  once, and one `.pos` file has all sessions that have its name.
+  once, and one `.pos` file has all sessions that have its name. The header is that of the
+  first session that ran, and each station has its own status file.
 - Effect: No mark and no session is lost. The part about the events file was seen in a run
-  of the C program for the second rover and read in the source for the sessions; marks of
-  the tests are made up.
+  of the C program for the second rover and read in the source for the sessions, as are the
+  parts about the header and the status file; marks of the tests are made up.
 
 ## Solution and text formats
 

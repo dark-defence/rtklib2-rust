@@ -156,8 +156,8 @@ span.
 `BasePosition` says where the base position of a relative run comes from: your own
 (`Given`), the header of the base file (`Header`), a station position file
 (`StationFile`) or the mean of the single point solutions of the base
-(`MeanOfSinglePoints`). The
-[documentation of the module](../crates/rtklib2-stream/src/post_files.rs) has the rules.
+(`MeanOfSinglePoints`). The [documentation of the module](../crates/rtklib2-stream/src/post_files.rs)
+has the rules.
 
 A file name may hold `*`. For names with time keywords (`%Y`, `%n`, `%h` and the others of
 `rtklib2::keywords`), with `%r` and `%b` for lists of rovers and base stations, or for
