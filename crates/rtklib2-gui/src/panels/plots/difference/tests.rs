@@ -70,6 +70,26 @@ fn the_numbers_about_the_mean_of_each_file() {
 }
 
 #[test]
+fn new_work_takes_the_text_of_a_failed_run_of_other_choices_away() {
+    let files = opened(&["pos_form_llh", "pos_form_geoid"]);
+    let plotted: Vec<PlotFile<'_>> = files
+        .open_files()
+        .map(|file| PlotFile {
+            file,
+            mark: crate::layers::Mark::Circle,
+            color: egui::Color32::RED,
+        })
+        .collect();
+    let numbers = [plotted[0].file.number(), plotted[1].file.number()];
+    let mut tab = DifferenceTab {
+        failed: Some((numbers, true)),
+        ..DifferenceTab::default()
+    };
+    tab.update(&egui::Context::default(), &plotted, (numbers, false));
+    assert!(tab.job.is_some() && tab.failed.is_none());
+}
+
+#[test]
 fn a_return_to_a_held_result_takes_the_text_of_a_failed_run_away() {
     let files = opened(&["pos_form_llh", "pos_form_geoid"]);
     let plotted: Vec<PlotFile<'_>> = files

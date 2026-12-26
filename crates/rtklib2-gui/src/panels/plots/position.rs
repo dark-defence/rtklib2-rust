@@ -241,7 +241,7 @@ impl Position {
 
     /// East, north and up of the file `number` as they are drawn, with a number that
     /// changes when they do; `None` for nothing to draw. While the work goes on, the old
-    /// values stay.
+    /// values stay, but not those about another known point.
     pub(crate) fn values<'a>(
         &'a self,
         number: u64,
@@ -321,6 +321,8 @@ impl Position {
         if held || has(self.failed.as_ref()) {
             self.job = None;
         } else if !has(self.job.as_ref().map(|(of, _)| of)) {
+            // The text of a run that failed is about other choices.
+            self.failed = None;
             let requests = Self::requests(files);
             let (origin, wake) = (key.origin, ctx.clone());
             let job = Job::start(
@@ -339,8 +341,15 @@ impl Position {
             let about_a_point = |key: &Key| matches!(key.origin, Origin::Typed(_));
             self.outcome.take_if(|(key, _)| about_a_point(key));
             self.job.take_if(|(key, _)| about_a_point(key));
+            self.failed.take_if(|key| about_a_point(key));
         }
         self.point = point;
+    }
+
+    /// Ends the running work as one that failed.
+    #[cfg(all(test, debug_assertions))]
+    pub(super) fn fail_job(&mut self) {
+        self.failed = self.job.take().map(|(key, _)| key);
     }
 
     /// Forgets the files; the choices stay.

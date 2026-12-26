@@ -261,6 +261,18 @@ fn work_about_an_old_point_is_dropped_with_it() {
 }
 
 #[test]
+fn new_work_takes_the_text_of_a_failed_run_of_other_choices_away() {
+    let files = opened(&["pos_form_llh"]);
+    let mut position = Position::default();
+    settled(&mut position, &files);
+    position.failed = Some(position.outcome().expect("a result").0.clone());
+    position.relative = Relative::FirstPoint;
+    position.update(&egui::Context::default(), &plotted(&files));
+    assert!(position.computing());
+    assert!(position.failed.is_none());
+}
+
+#[test]
 fn a_hidden_reference_file_gives_way_to_the_first_shown_one() {
     let files = opened(&["rtk_gps_age", "rtk_gps_ar_cont"]);
     let shown = plotted(&files);
