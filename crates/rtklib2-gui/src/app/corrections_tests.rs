@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 use super::App;
 use crate::corrections::State;
 use crate::corrections::tests::{Fed, WAIT, fed};
+use crate::ntrip_session::CasterHandle;
 use crate::ntrip_session::tests::messages_of;
-use crate::ntrip_session::{CasterData, CasterEvent, CasterHandle};
 use crate::panels::corrections::Ask;
 use crate::receivers::ReceiverId;
 use crate::session::{Command, Event, SessionHandle};
@@ -208,6 +208,7 @@ mod draw {
     use crate::job::Job;
     use crate::map::path::on_ellipsoid;
     use crate::map::projection::{Camera, Projection};
+    use crate::ntrip_session::{CasterData, CasterEvent};
     use crate::panels::map::{Base, base_line};
 
     /// Draws the view Corrections for two frames in a window of `size` points.
