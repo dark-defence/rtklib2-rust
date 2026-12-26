@@ -848,6 +848,121 @@ fn view_pictures(state: &RenderState, folder: &Path) {
     }
 }
 
+/// The window of the wide pictures in points, at one pixel a point.
+const WIDE_SCREEN: egui::Vec2 = egui::vec2(1280.0, 800.0);
+
+/// Draws a whole window after its threads are done.
+fn settled(state: &RenderState, app: &mut App) -> Shot {
+    let theme = egui::Theme::Dark;
+    let wait = |app: &mut App, _: u32| {
+        while app.pictures.serve(Instant::now(), tile_answer).is_some() {}
+        // Numbers of a comparison and of a list come from threads.
+        std::thread::sleep(Duration::from_millis(2));
+        Vec::new()
+    };
+    let shot = shoot_frames(state, app, theme, WIDE_SCREEN, 1.0, GROUND_FRAMES, wait);
+    assert!(!app.entry().has_session(), "drawing opened a session");
+    shot
+}
+
+/// The epochs of a walk and the metres between two of them.
+const WALK_EPOCHS: u32 = 120;
+const WALK_STEP_M: f64 = 1.0;
+
+/// The track of a walk that starts `east` metres from the place, and, with `processed`,
+/// that of the library beside it.
+fn walk(app: &mut App, origin: TrackOrigin, east: f64, processed: bool) {
+    let start = test_now()
+        .checked_sub(Duration::from_secs(u64::from(WALK_EPOCHS)))
+        .expect("a clock");
+    for k in 0..WALK_EPOCHS {
+        let along = f64::from(k) * WALK_STEP_M;
+        let mut north = along - f64::from(WALK_EPOCHS) * WALK_STEP_M / 2.0;
+        let mut side = east + 12.0 * (along / 25.0).sin();
+        if processed {
+            north += 1.0 + 0.9 * wave(k, 11.0);
+            side += -2.0 + 0.9 * wave(k, 12.0);
+        }
+        let (lat, lon) = place(north, side);
+        let position = ecef(lat, lon, HEIGHT_M);
+        let tow = f64::from(LAST_ITOW_MS - 1000 * (WALK_EPOCHS - 1 - k)) / 1000.0;
+        let time = Time::from_gps_week(WEEK, tow).expect("a time");
+        let point = TrackPoint::new(Some(time), position, SolutionKind::Single);
+        let at = start + Duration::from_secs(u64::from(k + 1));
+        app.entry_mut().model.tracks.push(origin, point, at);
+    }
+}
+
+/// The view Map with two receivers that walk, each with both of its positions.
+fn map_picture(state: &RenderState) -> Shot {
+    let mut app = window_for(View::Map);
+    app.ground.base = Base::World;
+    let first = app.entry().id();
+    let second = app.receivers.add_selected();
+    connect(&mut app);
+    let solved = spp_event(EPOCHS - 1, LAST_ITOW_MS, test_now());
+    app.entry_mut().model.apply(solved);
+    for (id, east) in [(second, 25.0), (first, -25.0)] {
+        app.receivers.select(id);
+        app.entry_mut().model.tracks = TrackStore::default();
+        walk(&mut app, TrackOrigin::Raw(id), east, false);
+        walk(&mut app, TrackOrigin::Processed(id), east, true);
+    }
+    let (lat, lon) = place(0.0, 0.0);
+    app.map.camera = Some(Camera {
+        lat: lat.to_radians(),
+        lon: lon.to_radians(),
+        width_m: 260.0,
+    });
+    app.map.stay();
+    settled(state, &mut app)
+}
+
+/// The systems of the picture of the satellites: those that [`sky_orbits`] gives orbits.
+const ORBIT_SYSTEMS: [(u8, u8); 2] = [(0, 16), (2, 14)];
+
+/// The satellites of [`ORBIT_SYSTEMS`] that have an orbit, so that each has its path.
+fn sky_with_orbits() -> NavSat {
+    let all = sky_of(&ORBIT_SYSTEMS);
+    let app = window_for(View::Map);
+    let model = &app.entry().model;
+    let receiver = receiver_position(&model.tracks, None).expect("a position");
+    let time = model.satellites.time(test_now()).expect("a time");
+    let records = sky_orbits(&all, receiver, time);
+    let has_orbit = |key: SatelliteKey| {
+        let one = entries(&all).into_iter().find(|one| one.key == key);
+        let satellite = one.and_then(|one| one.satellite);
+        records
+            .ephemerides()
+            .iter()
+            .any(|r| Some(r.satellite) == satellite)
+    };
+    let mut kept = all.clone();
+    kept.satellites.retain(|one| {
+        has_orbit(SatelliteKey {
+            gnss_id: one.gnss_id,
+            sv_id: one.sv_id,
+        })
+    });
+    kept
+}
+
+/// The view Map over the whole Earth with the satellites around it, one of them chosen.
+fn satellites_picture(state: &RenderState) -> Shot {
+    let mut app = sky_window_of(sky_with_orbits(), Base::World, 0);
+    // The first shot gives the size of the view.
+    settled(state, &mut app);
+    let size = app.map.rect().expect("a map").size();
+    app.map.camera = Some(sky_camera(&app, size));
+    let sat = app.entry().model.live.sat.as_ref().expect("a NAV-SAT");
+    let chosen = sat.value.satellites.get(1).expect("two satellites");
+    app.satellites.chosen.set(SatelliteKey {
+        gnss_id: chosen.gnss_id,
+        sv_id: chosen.sv_id,
+    });
+    settled(state, &mut app)
+}
+
 #[test]
 #[ignore = "draws pictures for the guide"]
 fn picture_views_of_the_window() {
@@ -861,6 +976,13 @@ fn picture_views_of_the_window() {
     std::fs::create_dir_all(&folder).expect("make the folder");
     let state = renderer();
     view_pictures(&state, &folder);
+    let wide = [
+        ("gui-map.png", map_picture(&state)),
+        ("gui-satellites.png", satellites_picture(&state)),
+    ];
+    for (name, shot) in wide {
+        publish(&folder, name, &shot, &shot.image);
+    }
 }
 
 /// The states of the view Map that [`picture_map_views`] draws: a name, the target in
