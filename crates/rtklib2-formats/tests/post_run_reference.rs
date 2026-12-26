@@ -722,16 +722,19 @@ fn each_solution_names_its_rover_epoch() {
         let falls = options.direction == Direction::Backward;
         assert!(result.epochs.is_sorted_by(|a, b| (a > b) == falls));
     }
-    let mut options = relative(Direction::Forward);
     let RtkMode::Kinematic = pair_options(&run).mode else {
         panic!("kinematic run")
     };
-    if let PostMethod::Relative(rtk) = &mut options.method {
-        rtk.mode = RtkMode::Static;
+    for direction in [Direction::Forward, Direction::Combined] {
+        let mut options = relative(direction);
+        if let PostMethod::Relative(rtk) = &mut options.method {
+            rtk.mode = RtkMode::Static;
+        }
+        options.one_solution = true;
+        let result = process(&input, &options, &mut |_| ControlFlow::Continue(())).expect("run");
+        let counts = (result.solutions.len(), result.epochs.len());
+        assert_eq!(counts, (1, 0), "{direction:?}");
     }
-    options.one_solution = true;
-    let result = process(&input, &options, &mut |_| ControlFlow::Continue(())).expect("run");
-    assert_eq!((result.solutions.len(), result.epochs.len()), (1, 0));
 }
 
 /// Marks take their positions from the solutions of the epochs, with one line or all.
