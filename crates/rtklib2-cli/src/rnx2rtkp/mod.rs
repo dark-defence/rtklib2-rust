@@ -68,7 +68,8 @@
 //!
 //! An output that names an input, two stations that would write one file, the
 //! other inputs that a run refuses and the status file have their labels in
-//! `rtklib2_stream::post_files`; that of the status file is KD-ST6.
+//! `rtklib2_stream::post_files`; that of the status file is KD-ST6 of
+//! `rtklib2_stream::post_files`.
 
 mod args;
 mod setup;
