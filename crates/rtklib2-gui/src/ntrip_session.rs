@@ -1,19 +1,350 @@
-//! The connection to an NTRIP caster: the position that is sent to it.
+//! The connection to an NTRIP caster.
+//!
+//! [`CasterSession`] is one step after another over any [`ByteLink`], with the time
+//! handed in: it takes commands, sends the position, reads once, hands what came to the
+//! port thread of the receiver and tells the window. The window gets [`CasterEvent`]s
+//! and never stops the step: while nobody reads, the events are joined.
 //!
 //! A caster that makes corrections for the place of the rover needs a GGA sentence of
 //! that place. [`gga_fix`] makes its values from the newest UBX-NAV-PVT, and
-//! [`GgaTimer`] says when to send them. Both have no thread and no clock of their own.
+//! [`GgaTimer`] says when to send them.
 
+use std::collections::{BTreeMap, VecDeque};
+use std::sync::mpsc::{Receiver, Sender, SyncSender, TryRecvError, TrySendError};
 use std::time::{Duration, Instant};
 
 use rtklib2_core::spp::SolutionStatus;
-use rtklib2_formats::nmea::{GgaFix, gga_quality};
+use rtklib2_formats::nmea::{GgaFix, gga, gga_quality};
+use rtklib2_formats::rtcm3::{ReaderStats, Rtcm3Frame, Rtcm3Reader};
+use rtklib2_stream::Error;
+use rtklib2_stream::ntrip::NtripClient;
 
+use crate::history::HISTORY_WINDOW;
 use crate::message::{LiveData, STALE_LIMIT, is_stale};
+use crate::session::{ByteLink, Command, Corrections};
 use crate::track::{SolutionKind, receiver_kind, receiver_time};
 
 /// Time between two GGA sentences to the caster (start value, `untested`).
 pub(crate) const GGA_PERIOD: Duration = Duration::from_secs(10);
+
+/// Size of the buffer of one read of the caster.
+const READ_BUFFER_SIZE: usize = 4096;
+
+/// What the program tells the thread of a caster. It can hold the position of the
+/// antenna, so it has no `Debug` text.
+#[allow(dead_code, reason = "sent by the window of the caster")]
+pub(crate) enum CasterCommand {
+    /// The port thread of the receiver, or `None` while there is none.
+    Port(Option<Sender<Command>>),
+    /// Send the corrections to the receiver.
+    Forward(bool),
+    /// Send the position of the receiver to the caster.
+    Gga(bool),
+    /// The newest fix and when its message arrived.
+    Fix(GgaFix, Instant),
+}
+
+/// What the thread of a caster tells the window. It can hold the position of a base
+/// station, so it has no `Debug` text.
+#[allow(dead_code, reason = "read by the window of the caster")]
+pub(crate) enum CasterEvent {
+    /// The caster took the request.
+    Connected(Instant),
+    /// What came from the caster.
+    Data(CasterData),
+    /// A GGA sentence went to the caster.
+    GgaSent(Instant),
+    /// The connection is gone. This is the last event.
+    Ended {
+        /// Why.
+        reason: String,
+        /// When.
+        at: Instant,
+    },
+}
+
+#[allow(dead_code, reason = "read by the window of the caster")]
+/// The messages of one number whose arrival times are gone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Older {
+    /// How many.
+    pub(crate) count: u64,
+    /// When the last of them arrived.
+    pub(crate) last: Instant,
+}
+
+#[allow(dead_code, reason = "read by the window of the caster")]
+/// What came from the caster since the event before that the window has taken.
+#[derive(Default)]
+pub(crate) struct CasterData {
+    /// Time and size of each read that gave bytes, oldest first.
+    pub(crate) reads: VecDeque<(Instant, usize)>,
+    /// Arrival time and number of each good message, oldest first.
+    pub(crate) messages: VecDeque<(Instant, u16)>,
+    /// Messages older than [`HISTORY_WINDOW`] that waited too long for the window.
+    pub(crate) older: BTreeMap<u16, Older>,
+    /// All bytes of the connection so far.
+    pub(crate) bytes: u64,
+    /// Counters of all messages of the connection so far.
+    pub(crate) reader: ReaderStats,
+}
+
+impl CasterData {
+    /// Adds the data that came after this one. Counts and totals stay exact; an arrival
+    /// time older than [`HISTORY_WINDOW`] before the newest read goes.
+    fn join(&mut self, newer: CasterData) {
+        self.reads.extend(newer.reads);
+        self.messages.extend(newer.messages);
+        self.bytes = newer.bytes;
+        self.reader = newer.reader;
+        let Some(&(newest, _)) = self.reads.back() else {
+            return;
+        };
+        let gone = |at: Instant| newest.saturating_duration_since(at) > HISTORY_WINDOW;
+        while self.reads.front().is_some_and(|&(at, _)| gone(at)) {
+            self.reads.pop_front();
+        }
+        while let Some(&(at, number)) = self.messages.front() {
+            if !gone(at) {
+                break;
+            }
+            self.messages.pop_front();
+            let older = self
+                .older
+                .entry(number)
+                .or_insert(Older { count: 0, last: at });
+            older.count += 1;
+            older.last = at;
+        }
+    }
+}
+
+/// Sends the events to the window and never waits, except for the last one.
+struct CasterSink {
+    sender: SyncSender<CasterEvent>,
+    repaint: Box<dyn Fn() + Send>,
+    /// Events that found no room, oldest first: at most one of each kind.
+    waiting: VecDeque<CasterEvent>,
+}
+
+impl CasterSink {
+    /// Sends an event, or keeps it until there is room: new data joins the data that
+    /// waits, and a newer time of a GGA sentence replaces the older one.
+    fn send(&mut self, event: CasterEvent) {
+        match event {
+            CasterEvent::Data(newer) => {
+                let waiting = self.waiting.iter_mut().find_map(|event| match event {
+                    CasterEvent::Data(data) => Some(data),
+                    _ => None,
+                });
+                match waiting {
+                    Some(data) => data.join(newer),
+                    None => self.waiting.push_back(CasterEvent::Data(newer)),
+                }
+            }
+            CasterEvent::GgaSent(at) => {
+                self.waiting
+                    .retain(|event| !matches!(event, CasterEvent::GgaSent(_)));
+                self.waiting.push_back(CasterEvent::GgaSent(at));
+            }
+            event => self.waiting.push_back(event),
+        }
+        self.flush();
+    }
+
+    /// Sends what waits while there is room.
+    fn flush(&mut self) {
+        while let Some(event) = self.waiting.pop_front() {
+            match self.sender.try_send(event) {
+                Ok(()) => (self.repaint)(),
+                Err(TrySendError::Full(event)) => {
+                    self.waiting.push_front(event);
+                    (self.repaint)();
+                    return;
+                }
+                Err(TrySendError::Disconnected(_)) => self.waiting.clear(),
+            }
+        }
+    }
+
+    /// Sends what waits and then `last`, and waits while the channel is full. It ends
+    /// when the window takes the events or drops its end.
+    fn send_last(mut self, last: CasterEvent) {
+        self.waiting.push_back(last);
+        while let Some(event) = self.waiting.pop_front() {
+            (self.repaint)();
+            if self.sender.send(event).is_err() {
+                return;
+            }
+            (self.repaint)();
+        }
+    }
+}
+
+impl ByteLink for NtripClient {
+    fn read(&mut self, buffer: &mut [u8]) -> Result<usize, Error> {
+        NtripClient::read(self, buffer)
+    }
+
+    fn write_all(&mut self, bytes: &[u8]) -> Result<(), Error> {
+        NtripClient::write_all(self, bytes)
+    }
+}
+
+/// How one step of a caster connection ended.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum CasterFlow {
+    /// Go on.
+    Continue,
+    /// The connection is gone, for this reason.
+    Ended(String),
+    /// The program dropped the connection: nothing is sent any more.
+    Dropped,
+}
+
+/// One connection to a caster, after the answer of the caster.
+pub(crate) struct CasterSession<L: ByteLink> {
+    link: L,
+    commands: Receiver<CasterCommand>,
+    sink: CasterSink,
+    port: Option<Sender<Command>>,
+    forward: bool,
+    gga: GgaTimer,
+    reader: Rtcm3Reader,
+    bytes: u64,
+}
+
+impl<L: ByteLink> CasterSession<L> {
+    #[allow(dead_code, reason = "called by the thread of the caster")]
+    /// A session over `link`; `repaint` wakes the window after an event.
+    pub(crate) fn new(
+        link: L,
+        commands: Receiver<CasterCommand>,
+        events: SyncSender<CasterEvent>,
+        repaint: Box<dyn Fn() + Send>,
+    ) -> CasterSession<L> {
+        CasterSession {
+            link,
+            commands,
+            sink: CasterSink {
+                sender: events,
+                repaint,
+                waiting: VecDeque::new(),
+            },
+            port: None,
+            forward: false,
+            gga: GgaTimer::default(),
+            reader: Rtcm3Reader::new(),
+            bytes: 0,
+        }
+    }
+
+    /// Tells the window that the caster is connected, unless the program has dropped
+    /// the connection while it was made.
+    pub(crate) fn start(&mut self, now: Instant) -> CasterFlow {
+        if self.take_commands() == CasterFlow::Dropped {
+            return CasterFlow::Dropped;
+        }
+        self.sink.send(CasterEvent::Connected(now));
+        CasterFlow::Continue
+    }
+
+    /// One step at `now`: the commands, the GGA sentence when it is due, one read, the
+    /// hand-over to the port thread and the events.
+    pub(crate) fn step(&mut self, now: Instant) -> CasterFlow {
+        if self.take_commands() == CasterFlow::Dropped {
+            return CasterFlow::Dropped;
+        }
+        self.sink.flush();
+        if let Some(fix) = self.gga.take_due(now) {
+            let sentence = gga(fix);
+            if let Err(error) = self.link.write_all(sentence.as_bytes()) {
+                return CasterFlow::Ended(error.to_string());
+            }
+            self.sink.send(CasterEvent::GgaSent(now));
+        }
+        let mut buffer = [0u8; READ_BUFFER_SIZE];
+        match self.link.read(&mut buffer) {
+            Ok(0) => CasterFlow::Continue,
+            Ok(count) => {
+                self.take_bytes(&buffer[..count], now);
+                CasterFlow::Continue
+            }
+            Err(error) => CasterFlow::Ended(error.to_string()),
+        }
+    }
+
+    #[allow(dead_code, reason = "called by the thread of the caster")]
+    /// Runs until the connection ends. The link is closed before the last event.
+    pub(crate) fn run(mut self) {
+        let mut flow = self.start(Instant::now());
+        while flow == CasterFlow::Continue {
+            flow = self.step(Instant::now());
+        }
+        if let CasterFlow::Ended(reason) = flow {
+            let CasterSession { link, sink, .. } = self;
+            drop(link);
+            sink.send_last(CasterEvent::Ended {
+                reason,
+                at: Instant::now(),
+            });
+        }
+    }
+
+    fn take_commands(&mut self) -> CasterFlow {
+        loop {
+            match self.commands.try_recv() {
+                Ok(CasterCommand::Port(port)) => self.port = port,
+                Ok(CasterCommand::Forward(forward)) => {
+                    self.forward = forward;
+                    // The port thread empties its queue at once, also without data.
+                    if !forward {
+                        self.hand_over(Vec::new(), Vec::new());
+                    }
+                }
+                Ok(CasterCommand::Gga(on)) => self.gga.set_on(on),
+                Ok(CasterCommand::Fix(fix, at)) => self.gga.set_fix(fix, at),
+                Err(TryRecvError::Empty) => return CasterFlow::Continue,
+                Err(TryRecvError::Disconnected) => return CasterFlow::Dropped,
+            }
+        }
+    }
+
+    /// Gives the bytes and their messages to the port thread; a port thread that has
+    /// ended is forgotten.
+    fn hand_over(&mut self, bytes: Vec<u8>, frames: Vec<Rtcm3Frame>) {
+        let Some(port) = &self.port else {
+            return;
+        };
+        let corrections = Corrections {
+            bytes,
+            frames,
+            forward: self.forward,
+        };
+        if port.send(Command::Corrections(corrections)).is_err() {
+            self.port = None;
+        }
+    }
+
+    /// Cuts the messages out of the bytes of one read, hands them over and tells the
+    /// window.
+    fn take_bytes(&mut self, bytes: &[u8], now: Instant) {
+        self.reader.push(bytes);
+        let frames: Vec<Rtcm3Frame> = std::iter::from_fn(|| self.reader.next_frame()).collect();
+        self.bytes += bytes.len() as u64;
+        let mut data = CasterData {
+            bytes: self.bytes,
+            reader: self.reader.stats(),
+            ..CasterData::default()
+        };
+        data.reads.push_back((now, bytes.len()));
+        data.messages
+            .extend(frames.iter().map(|frame| (now, frame.number())));
+        // The port thread first: a slow window delays no corrections.
+        self.hand_over(bytes.to_vec(), frames);
+        self.sink.send(CasterEvent::Data(data));
+    }
+}
 
 /// The values of the GGA sentence of the newest UBX-NAV-PVT, with the HDOP of
 /// UBX-NAV-DOP when that is not stale at `now`. `None` when there is no position, no
@@ -53,7 +384,6 @@ pub(crate) fn gga_fix(live: &LiveData, now: Instant) -> Option<GgaFix> {
 }
 
 /// Says when a GGA sentence goes to the caster.
-#[allow(dead_code, reason = "used by the thread of the caster")]
 #[derive(Default)]
 pub(crate) struct GgaTimer {
     on: bool,
@@ -62,7 +392,6 @@ pub(crate) struct GgaTimer {
     last_sent: Option<Instant>,
 }
 
-#[allow(dead_code, reason = "used by the thread of the caster")]
 impl GgaTimer {
     /// Switches the sending on or off.
     pub(crate) fn set_on(&mut self, on: bool) {

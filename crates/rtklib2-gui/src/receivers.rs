@@ -1020,6 +1020,7 @@ mod tests {
             Command::StartSpp(_) => "start",
             Command::StopSpp => "stop",
             Command::ChangeSpp(_) => "weight",
+            Command::Corrections(_) => "corrections",
             Command::Disconnect => "disconnect",
         }
     }

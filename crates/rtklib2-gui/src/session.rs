@@ -24,11 +24,13 @@
 //! builds only from a button or a confirm dialog.
 
 use std::collections::VecDeque;
+use std::fmt;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender, TryRecvError, TrySendError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use rtklib2_formats::rtcm3::Rtcm3Frame;
 use rtklib2_formats::ubx::cfg::{
     self, AckOutcome, AckWaiter, DEFAULT_ACK_TIMEOUT, KeyId, KeyInfo, Layer, Layers, RawValue,
     ResetMode, ValGetPoll, ValGetResult, keys,
@@ -406,8 +408,30 @@ pub(crate) enum Event {
     Disconnected(String),
 }
 
-/// What the user interface tells the I/O thread. No command carries a frame or bytes:
-/// [`request_frame`] makes every frame.
+/// What one read of a caster gave, on its way to the port thread.
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct Corrections {
+    /// The bytes as read. They go only to a file, never to the port.
+    pub(crate) bytes: Vec<u8>,
+    /// The good messages that are complete with these bytes.
+    pub(crate) frames: Vec<Rtcm3Frame>,
+    /// Write the messages to the receiver.
+    pub(crate) forward: bool,
+}
+
+/// Sizes only: the bytes hold the position of a base station.
+impl fmt::Debug for Corrections {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Corrections")
+            .field("bytes", &self.bytes.len())
+            .field("frames", &self.frames.len())
+            .field("forward", &self.forward)
+            .finish()
+    }
+}
+
+/// What the program tells the I/O thread. The port gets only the frames of
+/// [`request_frame`] and, of a caster, [`Rtcm3Frame::to_bytes`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Command {
     /// Put this request at the end of the send queue.
@@ -424,6 +448,8 @@ pub(crate) enum Command {
     /// The live SPP session goes on as this run, with its options; it keeps its
     /// navigation data. Without a session, or with a stopped one, a new session starts.
     ChangeSpp(SppRun),
+    /// What a caster sent.
+    Corrections(Corrections),
     /// End the connection.
     Disconnect,
 }
@@ -1049,6 +1075,7 @@ impl<L: ByteLink> Session<L> {
                 self.sink.forget_spp();
                 self.core.change_spp(run);
             }
+            Command::Corrections(_) => (),
             Command::Disconnect => return Flow::Stop(DISCONNECTED_TEXT.to_owned()),
         }
         Flow::Continue
