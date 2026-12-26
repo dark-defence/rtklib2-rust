@@ -1,7 +1,7 @@
 // Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu.
 // BSD 2-Clause license, see LICENSE.
 
-//! NMEA 0183 text: the sentences GGA, RMC and GST of a position fix.
+//! NMEA 0183 text: the sentences GGA and RMC of a position fix.
 //!
 //! Writes the sentences as RTKLIB-EX does, with the angles in degrees and arc minutes.
 //! Many NTRIP casters need a GGA sentence of the rover position, for example for virtual
@@ -13,8 +13,7 @@
 //!
 //! A fix from a solution of an engine comes from [`GgaFix::from_solution`].
 //!
-//! GGA ([`gga`]) uses only `core` and `alloc` items; RMC ([`RmcWriter`]) and GST ([`gst`])
-//! also need the float functions of `std`. The module reads no clock.
+//! GGA ([`gga`]) uses only `core` and `alloc` items; RMC ([`RmcWriter`]) also needs the float functions of `std`. The module reads no clock.
 //!
 //! Known differences from C:
 //!
@@ -44,6 +43,10 @@
 //!   deg gives `4860.0000000`. The port carries minutes that print as 60 into the degree
 //!   and gives `4900.0000000`. A degree of 90 or 180 after the carry prints `9000.0000000`
 //!   or `18000.0000000`.
+
+mod rmc;
+
+pub use rmc::{RmcWriter, rmc_empty};
 
 use crate::angle::{self, Angle, SEXAGESIMAL_STEP as ARC_STEP};
 use alloc::format;
