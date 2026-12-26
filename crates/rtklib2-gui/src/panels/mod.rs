@@ -184,10 +184,10 @@ pub(crate) fn distance_text(m: f64) -> String {
 /// What follows a text that [`shown_text`] has cut.
 const CUT_MARK: &str = "...";
 
-/// True for a character that changes how the text around it looks and is not seen
-/// itself: a control character, a mark of the writing direction, a character of no
-/// width or a line or paragraph separator (Unicode, general category Cf and the
-/// separators U+2028 and U+2029).
+/// True for a character that the program shows as its escape: a control character, a
+/// mark of the writing direction, U+200B to U+200F, U+FEFF, and the separators U+2028
+/// and U+2029. Other characters that are not seen, for example U+2060, stay as they
+/// are.
 fn is_hidden(c: char) -> bool {
     c.is_control()
         || matches!(
