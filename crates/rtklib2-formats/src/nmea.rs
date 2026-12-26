@@ -7,14 +7,14 @@
 //! Many NTRIP casters need a GGA sentence of the rover position, for example for virtual
 //! reference stations.
 //!
+//! The altitude of the sentence is the height above the geoid. When the caller gives no
+//! geoid separation, the writer takes it from the built-in model of RTKLIB-EX
+//! ([`rtklib2_core::geoid::geoid_height`]) at the position of the fix, as RTKLIB-EX does.
+//!
 //! The module uses only `core` and `alloc` items and reads no clock.
 //!
 //! Known differences from C:
 //!
-//! - KD-R37-1, geoid. C gives the geoid separation from its geoid model. This module has no
-//!   geoid model: the caller gives the separation in [`GgaFix::geoid_separation`], and
-//!   `None` means 0. The altitude of the sentence is `height - separation`, so with `None`
-//!   it is the ellipsoidal height and the separation field is `0.000`.
 //! - KD-R37-2, UTC. C converts GPS time to UTC inside the writer. Here the caller gives
 //!   UTC as [`CalendarFields`] ([`GgaFix::utc`]). With `rtklib2-core` use
 //!   `Time::gps_to_utc` and `Time::to_calendar`.
@@ -40,6 +40,8 @@
 use crate::angle::{self, Angle, SEXAGESIMAL_STEP as ARC_STEP};
 use alloc::format;
 use alloc::string::String;
+use rtklib2_core::coord::Geodetic;
+use rtklib2_core::geoid::geoid_height;
 use rtklib2_core::spp::SolutionStatus;
 use rtklib2_core::time::CalendarFields;
 
@@ -97,8 +99,10 @@ pub struct GgaFix {
     pub longitude: f64,
     /// Height above the ellipsoid (m).
     pub height: f64,
-    /// Geoid separation (m): height of the geoid above the ellipsoid. `None` means 0
-    /// (known difference KD-R37-1).
+    /// Geoid separation (m): height of the geoid above the ellipsoid. `None` takes it from
+    /// the built-in geoid model at [`GgaFix::latitude`] and [`GgaFix::longitude`]. `Some`
+    /// gives an own separation, for example one that the receiver reports; `Some(0.0)`
+    /// writes the ellipsoidal height as altitude.
     pub geoid_separation: Option<f64>,
     /// GPS quality indicator of the sentence, see [`gga_quality`].
     pub quality: u8,
@@ -232,7 +236,7 @@ fn finish(body: &str) -> String {
 /// with 4 digits. The hemisphere letters come from the sign of the angles, and the numbers
 /// are the absolute values.
 ///
-/// Known differences KD-R37-1 to KD-R37-6: see the module text.
+/// Known differences KD-R37-2 to KD-R37-6: see the module text.
 ///
 /// ```
 /// use rtklib2_formats::nmea::{GgaFix, gga};
@@ -249,7 +253,13 @@ pub fn gga(fix: &GgaFix) -> String {
     let (hour, minute, second) = clock(&fix.utc);
     let (lat_degrees, lat_minutes) = degrees_minutes(fix.latitude.abs());
     let (lon_degrees, lon_minutes) = degrees_minutes(fix.longitude.abs());
-    let separation = fix.geoid_separation.unwrap_or(0.0);
+    let separation = fix.geoid_separation.unwrap_or_else(|| {
+        geoid_height(&Geodetic::from_raw([
+            fix.latitude.to_radians(),
+            fix.longitude.to_radians(),
+            fix.height,
+        ]))
+    });
     let north = if fix.latitude >= 0.0 { "N" } else { "S" };
     let east = if fix.longitude >= 0.0 { "E" } else { "W" };
     let body = format!(
@@ -337,14 +347,14 @@ mod tests {
 
     /// Southern and western angles print as absolute values with the letters `S` and `W`.
     /// By hand: 35.5 deg is 35 deg 30 min, 139.25 deg is 139 deg 15 min. Check sum by the
-    /// XOR rule, written out here with an independent fold. The separation field 0.000
-    /// is known difference KD-R37-1 of the module documentation (no geoid model, the
-    /// separation is 0); those values follow the rule of rtklib2.
+    /// XOR rule, written out here with an independent fold. The fix sets the separation
+    /// to 0, so the altitude is the height and no geoid model takes part.
     #[test]
     fn southern_and_western_values() {
         let mut south_west = fix(0.0);
         south_west.latitude = -35.5;
         south_west.longitude = -139.25;
+        south_west.geoid_separation = Some(0.0);
         let text = gga(&south_west);
         assert!(
             text.starts_with(concat!(
@@ -436,9 +446,8 @@ mod tests {
 
     /// Altitude is height minus separation; the separation field is the separation;
     /// `hdop`, `age` and `station` print as set. Made by hand. The separation comes from
-    /// the caller (known difference KD-R37-1) and `hdop` and `age` print as set (known
-    /// difference KD-R37-4) of the module documentation; expected values follow the rule
-    /// of rtklib2.
+    /// the caller, and `hdop` and `age` print as set (known difference KD-R37-4 of the
+    /// module documentation); expected values follow the rule of rtklib2.
     #[test]
     fn optional_fields_print() {
         let mut full = fix(0.0);

@@ -230,8 +230,8 @@
 //!   position for a positive cycle. RTKLIB-EX accepts unchecked values. Request and
 //!   command bytes have separate control counts; request short/zero writes count loss
 //!   without failure. Native control errors stay visible and the CLI exits 1 after
-//!   clean shutdown. RTKLIB-EX ignores the result. Geoid-free GGA height has KD-R37-1
-//!   of [`rtklib2_formats::nmea`].
+//!   clean shutdown. RTKLIB-EX ignores the result. The altitude of the request is above the
+//!   geoid, as [`rtklib2_formats::nmea`] writes it.
 
 use crate::command::{self, Command, CommandFile, CommandReport};
 use rtklib2_core::coord::EcefPosition;

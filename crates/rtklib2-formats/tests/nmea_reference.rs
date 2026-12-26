@@ -3,25 +3,29 @@
 //!
 //! Source of the expected values: `testdata/reference/spp_gps_0759.nmea` (the GGA lines; run
 //! `spp_gps_0759_nmea`, `testdata/reference/commands.txt`, section 18). The positions come
-//! from the single point positioning that `spp_reference.rs` checks.
+//! from the single point positioning that `spp_reference.rs` checks. The second source is
+//! `testdata/reference/str2str_gga_points.txt` (13 GGA lines that the C program `str2str`
+//! sends at fixed positions, section 66), compared byte for byte.
 //!
 //! The latitude, the longitude and the altitude pass through `sin`, `cos`, `atan2` (engine,
 //! `ecef_to_geodetic`) and a power function (C), so they are compared by a bound on every
 //! target and build, never as text. Bounds, all print rounding: an angle field has the
 //! position bound of the single point check (`common::POSITION_BOUND`) plus half a print step
-//! of `%010.7f`. The altitude has 0.001 m plus half a print step: C prints the altitude and
-//! the separation with `%.3f` (at most 0.5 mm each, 0.001 m together) and the writer prints
-//! its altitude with `%.3f` (at most 0.5 mm more). That the height of the engine agrees with C
-//! is checked in `spp_reference.rs` with `POSITION_BOUND`. Time, letters, quality, satellites,
-//! HDOP, age, station and line end come from exact values and are compared as text.
+//! of `%010.7f`. The altitude has half a print step for the `%.3f` of C, half a print step
+//! for that of the writer, and the position bound. That the height of the engine agrees with
+//! C is checked in `spp_reference.rs` with `POSITION_BOUND`. The separation is the value of
+//! the built-in geoid model at the position, as C, and is compared as text. Time, letters,
+//! quality, satellites, HDOP, age, station and line end come from exact values and are
+//! compared as text.
 
 mod common;
 mod convbin;
 
 use common::{POSITION_BOUND, spp_gps_0759_epochs, spp_gps_0759_nav, testdata, written_solutions};
 use rtklib2_core::consts::RE_WGS84;
-use rtklib2_core::coord::ecef_to_geodetic;
-use rtklib2_core::spp::{Solution, SppOptions};
+use rtklib2_core::coord::{Geodetic, ecef_to_geodetic, geodetic_to_ecef};
+use rtklib2_core::spp::{Solution, SolutionStatus, SppOptions};
+use rtklib2_core::time::CalendarFields;
 use rtklib2_formats::nmea::{GgaFix, gga, gga_quality};
 
 /// Number of solutions of the run: one GGA line each (the `.pos` file of the same run has 115
@@ -45,9 +49,9 @@ fn angle_bound() -> f64 {
     POSITION_BOUND + 0.5 * MINUTE_STEP * metres_per_minute()
 }
 
-/// Bound of the altitude (m): the two `%.3f` prints of C (altitude and separation) give 0.001
-/// together, and our `%.3f` print gives half a print step more.
-const ALTITUDE_BOUND: f64 = 0.001 + 0.5 * HEIGHT_STEP;
+/// Bound of the altitude (m): half a print step for the `%.3f` of C, half a print step for
+/// ours, and the bound of the position.
+const ALTITUDE_BOUND: f64 = HEIGHT_STEP + POSITION_BOUND;
 
 /// The check sum of a line: XOR of the bytes between `$` and `*`, and the two hex digits after
 /// `*`. Returns (computed, printed).
@@ -86,7 +90,7 @@ fn c_gga_lines() -> Vec<String> {
 }
 
 /// The GGA fix of a solution as a caller builds it: UTC from `Time::gps_to_utc`, the geodetic
-/// position of `ecef_to_geodetic`, no geoid separation. The fix comes from `new` and the age
+/// position of `ecef_to_geodetic`, no own geoid separation. The fix comes from `new` and the age
 /// is set by assignment.
 fn fix_of(solution: &Solution) -> GgaFix {
     let utc = solution.time.gps_to_utc().to_calendar();
@@ -135,10 +139,9 @@ fn gga_lines_agree_with_the_c_program() {
         let c: Vec<&str> = c_line.trim_end().split(',').collect();
         assert_eq!(ours.len(), c.len(), "epoch {index}: field count");
         // Text fields: talker, time, hemisphere letters, quality, satellites, HDOP, the
-        // letters M and age. The check sums differ: altitude and separation differ (no
-        // geoid) and the angle texts can differ in the last digit. So only the id before `*`
-        // is compared.
-        for field in [0, 1, 3, 5, 6, 7, 8, 10, 12, 13] {
+        // letters M, separation and age. The check sums can differ: the altitude and the
+        // angle texts can differ in the last digit. So only the id before `*` is compared.
+        for field in [0, 1, 3, 5, 6, 7, 8, 10, 11, 12, 13] {
             assert_eq!(ours[field], c[field], "epoch {index}: field {field}");
         }
         assert_eq!(
@@ -164,15 +167,12 @@ fn gga_lines_agree_with_the_c_program() {
             c[4]
         );
 
-        // Altitude: C altitude plus C separation is the height; ours has separation 0.
         let our_altitude = ours[9].parse::<f64>().expect("our altitude");
-        let c_height =
-            c[9].parse::<f64>().expect("C altitude") + c[11].parse::<f64>().expect("C separation");
-        assert_eq!(ours[11], "0.000", "epoch {index}: our separation");
-        let altitude_difference = (our_altitude - c_height).abs();
+        let c_altitude = c[9].parse::<f64>().expect("C altitude");
+        let altitude_difference = (our_altitude - c_altitude).abs();
         assert!(
             altitude_difference <= ALTITUDE_BOUND,
-            "epoch {index}: altitude {our_altitude} against {c_height}"
+            "epoch {index}: altitude {our_altitude} against {c_altitude}"
         );
 
         largest_latitude = largest_latitude.max(latitude_difference);
@@ -186,4 +186,67 @@ fn gga_lines_agree_with_the_c_program() {
         "bounds: angle {:.3e} m, altitude {ALTITUDE_BOUND:.3e} m",
         angle_bound()
     );
+}
+
+/// Positions of the stored run of `str2str` (latitude, longitude in degrees, height 100 m),
+/// in the order of the lines: both sides of the equator and of Greenwich, longitude 180,
+/// both poles and one position within a degree of each pole.
+const POINTS: [[f64; 2]; 13] = [
+    [35.27, 139.63],
+    [35.27, -120.37],
+    [-35.27, 149.13],
+    [-35.27, -70.37],
+    [0.0, 0.0],
+    [51.48, -0.37],
+    [-17.23, 179.63],
+    [-17.23, -179.63],
+    [-17.23, 180.0],
+    [90.0, 0.0],
+    [-90.0, 0.0],
+    [89.63, -45.37],
+    [-89.63, 45.37],
+];
+
+/// Height of every position of that run (m).
+const POINT_HEIGHT: f64 = 100.0;
+
+/// Satellites of the GGA request of `str2str`.
+const POINT_SATELLITES: usize = 10;
+
+/// Source: the 13 GGA lines of the stored C file, byte for byte. The time field of each C
+/// line is the clock of the run; its date is not printed.
+#[test]
+fn gga_lines_of_points_equal_those_of_c() {
+    let path = testdata("reference").join("str2str_gga_points.txt");
+    let text = std::fs::read_to_string(&path)
+        .unwrap_or_else(|error| panic!("cannot read {}: {error}", path.display()));
+    let c_lines: Vec<&str> = text.split_inclusive("\r\n").collect();
+    assert_eq!(c_lines.len(), POINTS.len());
+    for ([latitude, longitude], c_line) in POINTS.into_iter().zip(c_lines) {
+        let time = c_line.split(',').nth(1).expect("time field");
+        let part = |from: usize, to: usize| time[from..to].parse::<f64>().expect("time");
+        let utc = CalendarFields::from_raw([
+            2026.0,
+            12.0,
+            26.0,
+            part(0, 2),
+            part(2, 4),
+            part(4, time.len()),
+        ]);
+        let ecef = geodetic_to_ecef(&Geodetic::from_raw([
+            latitude.to_radians(),
+            longitude.to_radians(),
+            POINT_HEIGHT,
+        ]));
+        let position = ecef_to_geodetic(&ecef);
+        let fix = GgaFix::new(
+            utc,
+            position.latitude_rad().to_degrees(),
+            position.longitude_rad().to_degrees(),
+            position.height_m(),
+            gga_quality(SolutionStatus::Single),
+            POINT_SATELLITES,
+        );
+        assert_eq!(gga(&fix), c_line, "position {latitude} {longitude}");
+    }
 }
