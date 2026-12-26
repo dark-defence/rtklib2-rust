@@ -309,6 +309,11 @@ fn the_timeline_has_a_hole_and_stands_in_line_with_the_rate() {
             .filter(|&i| steps[i] > 1.5 * step)
             .collect();
         assert_eq!(long, [59], "{step}");
+        // The number of the row stands at the timeline and in the table.
+        let numbers = flat(&shapes).into_iter().filter(
+            |shape| matches!(shape, egui::Shape::Text(text) if text.galley.text() == "1004"),
+        );
+        assert_eq!(numbers.count(), 2);
     }
 }
 

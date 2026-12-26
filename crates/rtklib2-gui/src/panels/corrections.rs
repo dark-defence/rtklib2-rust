@@ -62,12 +62,12 @@ const HOVER_CHARS: usize = 300;
 
 /// The columns of the list and the part of the width that each takes.
 const COLUMNS: [(&str, f32); 6] = [
-    ("Mountpoint", 0.24),
-    ("Format", 0.17),
+    ("Mountpoint", 0.23),
+    ("Format", 0.16),
     ("Systems", 0.21),
-    ("Country", 0.11),
+    ("Country", 0.10),
     ("Distance", 0.12),
-    ("Wants position", 0.15),
+    ("Wants position", 0.18),
 ];
 
 /// The space between two columns, points.

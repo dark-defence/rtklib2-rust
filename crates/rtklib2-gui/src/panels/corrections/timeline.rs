@@ -15,8 +15,8 @@ use crate::panels::{STALE_COLOR, fixed_plot};
 /// The heading of the timeline.
 pub(super) const HEADING: &str = "Messages over time";
 
-/// The height of one row, points (start value, `untested`).
-const ROW_HEIGHT: f32 = 14.0;
+/// The height of one row, points: enough for the number of the row beside it.
+const ROW_HEIGHT: f32 = 20.0;
 
 /// The height of the labels below the plot, points.
 const LABELS_HEIGHT: f32 = 34.0;
