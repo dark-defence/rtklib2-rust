@@ -21,6 +21,9 @@ use rtklib2_stream::serial::{SerialPort, SerialSettings};
 // The helpers of the local test data folder (receiver logs stay local).
 #[path = "../../rtklib2-formats/tests/common/mod.rs"]
 mod common;
+// The time limit of the tests.
+#[allow(dead_code, reason = "this test file uses a part of the helpers")]
+mod loopback;
 
 /// Name of the environment variable with the path of the receiver port.
 const PORT_VARIABLE: &str = "RTKLIB2_RECEIVER_PORT";
@@ -1228,6 +1231,16 @@ fn test_config() -> RecordConfig {
     }
 }
 
+/// For a test that ends by an event of the fake receiver: it must reach neither limit.
+/// A test on a hosted machine has stalled for more than 6 s, so each limit is the long
+/// one of the loopback tests. The event comes at once, so the test is not slower.
+fn event_config() -> RecordConfig {
+    RecordConfig {
+        span: loopback::TIMEOUT,
+        ack_timeout: loopback::TIMEOUT,
+    }
+}
+
 #[test]
 fn recorder_run_sends_poll_enable_restore_and_writes_the_stream() {
     // The receiver starts with RAWX off and SFRBX at rate 3, to check the values.
@@ -1262,7 +1275,12 @@ fn recorder_takes_the_valget_answer_before_or_after_the_ack() {
         let mut receiver = FakeReceiver::new([2, 7]);
         receiver.get_mode = mode;
         let mut out = Vec::new();
-        let report = record(&mut receiver, &mut out, &test_config()).expect("record");
+        // The answer may need a second read, inside the ACK wait. The span runs out.
+        let config = RecordConfig {
+            ack_timeout: loopback::TIMEOUT,
+            ..test_config()
+        };
+        let report = record(&mut receiver, &mut out, &config).expect("record");
         assert_eq!(report.kept, [2, 7]);
         assert_eq!(
             receiver.written,
@@ -1332,7 +1350,7 @@ fn recorder_sends_no_restore_after_a_port_error_and_says_the_ram_state() {
     let mut receiver = FakeReceiver::new([2, 0]);
     receiver.break_while_streaming = true;
     let mut out = Vec::new();
-    let error = record(&mut receiver, &mut out, &test_config()).unwrap_err();
+    let error = record(&mut receiver, &mut out, &event_config()).unwrap_err();
     assert!(error.contains("device removed"), "{error}");
     assert!(error.contains("RAM layer"), "{error}");
     assert!(error.contains("power cycle"), "{error}");
@@ -1358,7 +1376,7 @@ fn recorder_sends_no_restore_when_the_wait_for_the_enable_ack_fails() {
 #[test]
 fn recorder_gives_the_values_back_after_a_log_file_error() {
     let mut receiver = FakeReceiver::new([2, 5]);
-    let error = record(&mut receiver, &mut FailingWriter, &test_config()).unwrap_err();
+    let error = record(&mut receiver, &mut FailingWriter, &event_config()).unwrap_err();
     assert!(error.contains("write of the log file"), "{error}");
     assert!(error.contains("disk full"), "{error}");
     // The real restore path: the VALSET with the kept values, and its ACK.
@@ -1444,7 +1462,7 @@ fn recorder_poll_write_error_says_no_setting_was_written() {
 fn recorder_read_error_after_the_poll_ack_names_the_outcome() {
     let mut receiver = FakeReceiver::new([0, 0]);
     receiver.get_mode = GetMode::AckThenBreak;
-    let error = record(&mut receiver, &mut Vec::new(), &test_config()).unwrap_err();
+    let error = record(&mut receiver, &mut Vec::new(), &event_config()).unwrap_err();
     assert!(error.contains("valget_ack=Acked"), "{error}");
     assert!(error.contains("device removed"), "{error}");
     assert!(error.contains("no setting was written"), "{error}");
@@ -1456,19 +1474,25 @@ fn recorder_read_error_after_the_poll_ack_names_the_outcome() {
 #[test]
 fn recorder_log_file_error_names_the_ram_state_unless_the_restore_is_acked() {
     let mut receiver = FakeReceiver::new([2, 5]);
-    let error = record(&mut receiver, &mut FailingWriter, &test_config()).unwrap_err();
+    let error = record(&mut receiver, &mut FailingWriter, &event_config()).unwrap_err();
     assert!(error.contains("restore_ack=Acked"), "{error}");
     assert!(!error.contains(RAM_NOTE), "{error}");
 
     let mut receiver = FakeReceiver::new([2, 5]);
     receiver.silent_restore = true;
-    let error = record(&mut receiver, &mut FailingWriter, &test_config()).unwrap_err();
+    // This case must reach the ACK wait of the restore. The other answers wait in the
+    // first read, which is taken before the clock is looked at.
+    let silent = RecordConfig {
+        ack_timeout: test_config().ack_timeout,
+        ..event_config()
+    };
+    let error = record(&mut receiver, &mut FailingWriter, &silent).unwrap_err();
     assert!(error.contains("restore_ack=NoAnswer"), "{error}");
     assert!(error.contains(RAM_NOTE), "{error}");
 
     let mut receiver = FakeReceiver::new([2, 5]);
     receiver.reject_restore = true;
-    let error = record(&mut receiver, &mut FailingWriter, &test_config()).unwrap_err();
+    let error = record(&mut receiver, &mut FailingWriter, &event_config()).unwrap_err();
     assert!(error.contains("restore_ack=Rejected"), "{error}");
     assert!(error.contains(RAM_NOTE), "{error}");
 }
