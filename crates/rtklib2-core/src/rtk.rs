@@ -488,11 +488,11 @@ impl Rtk {
     /// Gives [`Error::InvalidOptions`] when an option is not valid (the number of frequencies is
     /// not 1 to 4, the number of iterations is 0, a number is not finite or is negative where
     /// it must not be). Gives [`Error::RoverPositionUnknown`] in the mode [`RtkMode::Fixed`]
-    /// when [`RtkOptions::rover_position`] is `None` or three zeros. The ionosphere options [`RtkIonosphere::Estimate`] and
-    /// [`RtkIonosphere::IonoFree`], the troposphere options [`RtkTroposphere::Estimate`] and
-    /// [`RtkTroposphere::EstimateGradient`], the baseline length constraint
-    /// ([`RtkOptions::baseline`]) and the base interpolation ([`RtkOptions::interpolate_base`])
-    /// are accepted.
+    /// when [`RtkOptions::rover_position`] is `None` or three zeros. The ionosphere options
+    /// [`RtkIonosphere::Estimate`] and [`RtkIonosphere::IonoFree`], the troposphere options
+    /// [`RtkTroposphere::Estimate`] and [`RtkTroposphere::EstimateGradient`], the baseline
+    /// length constraint ([`RtkOptions::baseline`]) and the base interpolation
+    /// ([`RtkOptions::interpolate_base`]) are accepted.
     pub fn new(options: RtkOptions) -> Result<Rtk, Error> {
         options.validate()?;
         // three zeros are a position that is not set

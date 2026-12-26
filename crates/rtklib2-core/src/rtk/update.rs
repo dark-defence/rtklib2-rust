@@ -213,9 +213,10 @@ fn transition_row(key: StateKey, tt: f64, acceleration_term: Option<f64>) -> Vec
 /// In the mode `Fixed` each call sets the three position states to
 /// [`RtkOptions::rover_position`](super::RtkOptions::rover_position) with the variance
 /// `VAR_POS_FIX` and does nothing else; the engine refuses that mode without the position.
-/// In the other modes, with the first call (the norm of the position state is at most half of the earth radius)
-/// the position is set from `solution` with the variance `VAR_POS`, and with dynamics
-/// the velocity and the acceleration too. A static solution (also the static phase of a
+/// In the other modes, with the first call (the norm of the position state is at most half
+/// of the earth radius) the position is set from `solution` with the variance `VAR_POS`,
+/// and with dynamics the velocity and the acceleration too. A static solution (also the
+/// static phase of a
 /// static start: `mode` is the mode in use) returns then; a kinematic one without
 /// dynamics sets the position again at every call. With dynamics the states are reset when
 /// the mean variance of the position is above `VAR_POS` (event `PositionReset`), else the
