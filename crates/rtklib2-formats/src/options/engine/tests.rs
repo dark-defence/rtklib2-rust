@@ -67,21 +67,16 @@ fn values_of_the_engines_are_listed() {
     let both = |key| [key, key, key, key];
     check_values(
         "pos1-posmode",
-        &[
-            "dgps",
-            "movingbase",
-            "fixed",
-            "ppp-kine",
-            "ppp-static",
-            "ppp-fixed",
-        ],
+        &["movingbase", "ppp-kine", "ppp-static", "ppp-fixed"],
         relative("pos1-posmode"),
     );
     check_values(
         "pos1-posmode",
-        &["static", "static-start"],
+        &["dgps", "static", "static-start"],
         ["", "", "", ""],
     );
+    // With the default `llh` and no position the value is in no list; the engine refuses it.
+    check_values("pos1-posmode", &["fixed"], ["", "", "", ""]);
     check_values("pos1-posmode", &["single"], ["pos1-posmode", "", "", ""]);
     check_values("pos1-soltype", &["backward"], ["pos1-soltype", "", "", ""]);
     check_values(
@@ -631,7 +626,7 @@ fn values_without_a_field_keep_the_default_of_the_engine() {
     ]);
     let (options, _) = set.rtk_options();
     let default = RtkOptions::default();
-    assert_eq!(options.mode, RtkMode::Kinematic);
+    assert_eq!(options.mode, RtkMode::Dgps);
     assert_eq!(options.max_outage, default.max_outage);
     assert_eq!(options.iterations, default.iterations);
     assert_eq!(options.ambiguity, default.ambiguity);
@@ -690,6 +685,62 @@ fn a_value_that_cannot_be_printed_is_escaped() {
         assert_eq!(list[0].value, value);
         assert_eq!(list[0].to_string(), format!("misc-rnxopt1={printed}"));
     }
+}
+
+/// `ant1-postype` is read in the mode `fixed` only. There the engine alone takes `llh`
+/// and `xyz`, a run over whole files each word but `rtcm`.
+#[test]
+fn the_rover_position_type_is_listed_in_the_fixed_mode_only() {
+    let fixed = ("pos1-posmode", "fixed");
+    let key = "ant1-postype";
+    for word in ["single", "posfile", "rinexhead"] {
+        check(&[(&[fixed, (key, word)], [key, "", "", ""])]);
+    }
+    check(&[(&[fixed, (key, "rtcm")], [key, "", key, key])]);
+    check(&[(&[fixed, (key, "xyz")], ["", "", "", ""])]);
+    for mode in ["kinematic", "dgps", "static", "static-start"] {
+        for word in ["single", "posfile", "rinexhead", "rtcm"] {
+            check(&[(&[("pos1-posmode", mode), (key, word)], ["", "", "", ""])]);
+        }
+    }
+}
+
+/// The rover position goes into the engine options in the mode `fixed`, and into no
+/// other mode. The back way writes it as `xyz` and each bit comes back.
+#[test]
+fn the_rover_position_goes_into_the_options_of_the_fixed_mode_and_back() {
+    let numbers = [-3_976_219.663_4, 3_382_372.540_1, 3_652_513.050_4];
+    for mode in ["kinematic", "dgps", "static"] {
+        let set = set_of(&[
+            ("pos1-posmode", mode),
+            ("ant1-postype", "xyz"),
+            ("ant1-pos1", "1"),
+        ]);
+        assert_eq!(set.rtk_options().0.rover_position, None, "{mode}");
+    }
+    let mut set = set_of(&[("pos2-armode", "off"), ("ant1-postype", "llh")]);
+    let mut options = RtkOptions::default();
+    options.ambiguity.mode = AmbiguityMode::Off;
+    options.mode = RtkMode::Fixed;
+    options.rover_position = Some(EcefPosition::from_raw(numbers));
+    set.set_rtk_options(&options);
+    let (read, unsupported) = set.rtk_options();
+    assert_eq!(unsupported, []);
+    let bits = |position: Option<EcefPosition>| {
+        position.map(|position| position.into_array().map(f64::to_bits))
+    };
+    assert_eq!(bits(read.rover_position), bits(options.rover_position));
+    assert_eq!(read, options);
+    assert_eq!(
+        set.get("ant1-postype").map(ToString::to_string),
+        Some("xyz".into())
+    );
+    options.rover_position = None;
+    set.set_rtk_options(&options);
+    assert_eq!(set.rtk_options().0, options);
+    options.mode = RtkMode::Dgps;
+    set.set_rtk_options(&options);
+    assert_eq!(set.rtk_options().0.mode, RtkMode::Dgps);
 }
 
 /// Without an antenna file the options take the deltas and the variation switch; the

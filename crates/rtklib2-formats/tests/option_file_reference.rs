@@ -292,6 +292,7 @@ fn rtk_options_and_base_of_each_stored_rtk_run_are_those_of_the_harness() {
         .chain(&RTK_FIX_RUNS)
         .chain([&RTK_DYNAMICS_RUN, &RTK_DEFAULT_RUN, &RTK_MOVE_RUN])
         .copied()
+        .chain(RTK_MODE_RUNS.iter().map(|&(name, _)| name))
         .collect();
     for name in &runs {
         let set = read_set(&reference_conf(&format!("rtk_{name}.conf")));
@@ -309,9 +310,7 @@ fn rtk_options_and_base_of_each_stored_rtk_run_are_those_of_the_harness() {
         .iter()
         .filter(|name| name.starts_with("reference/rtk_"))
         .count();
-    // the option files of the modes `dgps` and `fixed` are read by the harness only
-    let expected = runs.len() + RTK_MODE_RUNS.len();
-    assert_eq!(stored, expected, "stored rtk_*.conf");
+    assert_eq!(stored, runs.len(), "stored rtk_*.conf");
 }
 
 /// The way back: the options of each stored RTK run that the library can do, set in
@@ -322,7 +321,9 @@ fn rtk_options_of_each_stored_run_come_back_from_a_written_set() {
         .iter()
         .chain(&RTK_OPTION_RUNS)
         .chain(&RTK_FIX_RUNS)
-        .chain([&RTK_DYNAMICS_RUN, &RTK_DEFAULT_RUN, &RTK_MOVE_RUN]);
+        .chain([&RTK_DYNAMICS_RUN, &RTK_DEFAULT_RUN, &RTK_MOVE_RUN])
+        .copied()
+        .chain(RTK_MODE_RUNS.iter().map(|&(name, _)| name));
     for name in runs {
         let options = pair_options(&read_rtk_run(name));
         let mut set = OptionSet::default();
@@ -349,8 +350,7 @@ const FILE_LISTS: [FileLists; 15] = [
         "ant1-anttype ant2-anttype",
         "ant1-anttype ant2-anttype"),
     ("reference/post_base_file.conf", "ant2-postype", "", ""),
-    ("reference/post_form_dgps.conf", "pos1-posmode", "pos1-posmode",
-        "pos1-posmode"),
+    ("reference/post_form_dgps.conf", "", "", ""),
     ("reference/post_form_lc.conf", "pos1-soltype", "", ""),
     ("reference/post_form_single.conf", "", "", ""),
     ("options/lists.conf", "", "", ""),
