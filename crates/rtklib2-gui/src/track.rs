@@ -50,6 +50,8 @@ pub(crate) enum TrackOrigin {
     Raw(ReceiverId),
     /// The position that rtklib2 computes from the measurements of this receiver.
     Processed(ReceiverId),
+    /// The same from a recording, without the weight by signal strength.
+    Unweighted(ReceiverId),
     /// The solution file with this number. The track is not in a [`TrackStore`].
     File(u64),
     /// A track with times of a KML file: the number of the file and the place of the
@@ -61,7 +63,9 @@ impl TrackOrigin {
     /// The receiver of the position; `None` for a track of a file.
     pub(crate) fn receiver(self) -> Option<ReceiverId> {
         match self {
-            TrackOrigin::Raw(id) | TrackOrigin::Processed(id) => Some(id),
+            TrackOrigin::Raw(id) | TrackOrigin::Processed(id) | TrackOrigin::Unweighted(id) => {
+                Some(id)
+            }
             TrackOrigin::File(_) | TrackOrigin::Part { .. } => None,
         }
     }

@@ -60,6 +60,11 @@ const WORDS_NOTE: &str = "Raw: position that the receiver reports. Processed: po
 const RAW_HOVER: &str = "The position that the receiver itself computes and reports. These are \
                          not the raw measurements.";
 
+/// The name of the row of the track without the weight, and its hover text.
+pub(crate) const UNWEIGHTED_WORD: &str = "No weight";
+const UNWEIGHTED_HOVER: &str = "The position that rtklib2 computes from the recording without \
+                                the weight by signal strength.";
+
 /// What the row and the map say of a point that the receiver holds as a base.
 const BASE_NUMBER: &str = "base point";
 const BASE_NOTE: &str = "stored in the receiver, not measured";
@@ -198,6 +203,7 @@ fn word_of(origin: TrackOrigin) -> &'static str {
     match origin {
         TrackOrigin::Raw(_) => "Raw",
         TrackOrigin::Processed(_) => "Processed",
+        TrackOrigin::Unweighted(_) => UNWEIGHTED_WORD,
         TrackOrigin::File(_) | TrackOrigin::Part { .. } => "",
     }
 }
@@ -360,9 +366,11 @@ fn is_base(track: &Track) -> bool {
     track.points().next_back().is_some_and(TrackPoint::is_base)
 }
 
-/// The name of the track on the map, with what its newest point is.
-fn map_name<'a>(track: &Track, names: &'a Names) -> &'a str {
+/// The name of the track on the map, with what its newest point is; `unweighted` is that
+/// of the track without the weight.
+fn map_name<'a>(track: &Track, names: &'a Names, unweighted: &'a str) -> &'a str {
     let of_origin = match track.origin() {
+        TrackOrigin::Unweighted(_) => return unweighted,
         TrackOrigin::Processed(_) => &names.processed,
         TrackOrigin::Raw(_) | TrackOrigin::File(_) | TrackOrigin::Part { .. } => &names.raw,
     };
@@ -378,6 +386,8 @@ fn map_name<'a>(track: &Track, names: &'a Names) -> &'a str {
 pub(crate) struct Source<'a> {
     pub(crate) id: ReceiverId,
     pub(crate) names: &'a Names,
+    /// The name of the track without the weight by signal strength.
+    pub(crate) unweighted: &'a str,
     pub(crate) tracks: &'a TrackStore,
     /// The calculation of rtklib2 is on.
     pub(crate) calculating: bool,
@@ -477,6 +487,9 @@ fn row_of(
                 texts.note = note;
             }
         }
+        TrackOrigin::Unweighted(_) => {
+            texts.hover = [UNWEIGHTED_HOVER, &texts.hover].join("\n");
+        }
         TrackOrigin::File(_) | TrackOrigin::Part { .. } => (),
     }
     texts
@@ -554,6 +567,8 @@ pub(crate) enum LayerAction {
     Remove(u64),
     /// Open the dialog of the system.
     OpenFiles,
+    /// Take the track without the weight of the recording away.
+    DropUnweighted(ReceiverId),
 }
 
 /// What the user did with a row.
@@ -568,14 +583,19 @@ enum RowChange {
     Remove,
 }
 
+/// The most tracks of one receiver: the one that it reports, that of rtklib2 and that
+/// without the weight.
+const RECEIVER_ORIGINS: usize = 3;
+
 /// The place of the spread of a track of a receiver, by its origin; `None` for a file.
 fn receiver_index(origin: TrackOrigin) -> Option<usize> {
     let variant = match origin {
         TrackOrigin::Raw(_) => 0,
         TrackOrigin::Processed(_) => 1,
+        TrackOrigin::Unweighted(_) => 2,
         TrackOrigin::File(_) | TrackOrigin::Part { .. } => return None,
     };
-    Some(2 * origin.receiver()?.number() + variant)
+    Some(RECEIVER_ORIGINS * origin.receiver()?.number() + variant)
 }
 
 /// The state of the rows. It stays when a connection starts or ends; it is not stored.
@@ -605,7 +625,7 @@ pub(crate) struct LayerList {
 impl Default for LayerList {
     fn default() -> LayerList {
         let mut list = LayerList {
-            spreads: vec![None; 2],
+            spreads: vec![None; RECEIVER_ORIGINS],
             waiting: BTreeMap::new(),
             spread_frame: None,
             #[cfg(test)]
@@ -699,7 +719,7 @@ impl LayerList {
             TrackOrigin::File(number) | TrackOrigin::Part { file: number, .. } => {
                 numbers.contains(&number)
             }
-            TrackOrigin::Raw(_) | TrackOrigin::Processed(_) => true,
+            TrackOrigin::Raw(_) | TrackOrigin::Processed(_) | TrackOrigin::Unweighted(_) => true,
         });
         self.kml.retain(|number, _| numbers.contains(number));
         for open in files.kml_files() {
@@ -756,6 +776,36 @@ impl LayerList {
                     state.look = Some(free);
                 }
             }
+        }
+    }
+
+    /// Adds the row of the track without the weight of the entry `id` when `present`,
+    /// else takes it away.
+    pub(crate) fn note_unweighted(&mut self, id: ReceiverId, present: bool) {
+        let origin = TrackOrigin::Unweighted(id);
+        if !present {
+            self.rows.retain(|&(of, _)| of != origin);
+        } else if self.state(origin).is_none() {
+            let look = Some(self.unweighted_look(id));
+            self.rows.push((origin, RowState { shown: true, look }));
+        }
+    }
+
+    /// The look of the row without the weight of the entry `id`: the first free one,
+    /// but never with the mark of another row of that entry.
+    fn unweighted_look(&self, id: ReceiverId) -> Look {
+        let rows = [TrackOrigin::Raw(id), TrackOrigin::Processed(id)];
+        let own: Vec<Mark> = rows
+            .into_iter()
+            .filter_map(|origin| self.state(origin)?.look)
+            .map(|look| look_style(look, true).0)
+            .collect();
+        let new = |slot: usize| !own.contains(&SLOTS[slot].mark);
+        match self.free_look(TrackOrigin::Unweighted(id)) {
+            Look::Slot(slot) if new(slot) => Look::Slot(slot),
+            free => (0..SLOTS.len())
+                .find(|&slot| new(slot))
+                .map_or(free, Look::Slot),
         }
     }
 
@@ -966,6 +1016,7 @@ impl LayerList {
         let first = Source {
             id: ReceiverId::FIRST,
             names: &NAMES,
+            unweighted: "Receiver 1, no weight",
             tracks,
             calculating,
             connected: true,
@@ -1000,7 +1051,7 @@ impl LayerList {
                 let (mark, color) = look(&state);
                 shown.push(Shown {
                     track,
-                    name: map_name(track, source.names),
+                    name: map_name(track, source.names, source.unweighted),
                     head: &source.names.head,
                     selected: source.selected,
                     mark,
@@ -1104,6 +1155,9 @@ impl LayerList {
                 if let TrackOrigin::File(number) = origin {
                     return Some(LayerAction::Remove(number));
                 }
+                if let TrackOrigin::Unweighted(id) = origin {
+                    return Some(LayerAction::DropUnweighted(id));
+                }
             }
             RowChange::Up => self.move_row(origin, -1),
             RowChange::Down => self.move_row(origin, 1),
@@ -1157,6 +1211,7 @@ impl LayerList {
             off,
             has_point: false,
             file: false,
+            removable: matches!(origin, TrackOrigin::Unweighted(_)),
             kml: false,
             part: false,
             bare: false,
@@ -1593,6 +1648,8 @@ struct RowLook {
     off: bool,
     /// The row of a file.
     file: bool,
+    /// The row can be removed.
+    removable: bool,
     /// The row of a KML file: it has no mark and no colour of its own.
     kml: bool,
     /// The row of a track of a KML file: its menu goes to it and changes its look.
@@ -1716,7 +1773,7 @@ fn row_menu(ui: &mut egui::Ui, name: &str, look: &RowLook) -> Option<RowChange> 
         if !look.part && item(ui, !look.last, "Move down") {
             change = Some(RowChange::Down);
         }
-        if look.file && item(ui, true, REMOVE_TEXT) {
+        if (look.file || look.removable) && item(ui, true, REMOVE_TEXT) {
             change = Some(RowChange::Remove);
         }
     });

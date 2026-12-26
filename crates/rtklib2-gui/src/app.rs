@@ -221,7 +221,11 @@ fn strip_of<'a>(
         });
     }
     let selected = shown.iter().filter(|one| one.selected);
-    let one = selected.max_by_key(|one| one.track.origin())?;
+    // The track without the weight is beside that of rtklib2, never in its place.
+    let one = selected.max_by_key(|one| {
+        let origin = one.track.origin();
+        (!matches!(origin, TrackOrigin::Unweighted(_)), origin)
+    })?;
     Some(StripSource::Track {
         name: one.name,
         track: one.track,
@@ -612,7 +616,12 @@ impl App {
             Some(LayerAction::Remove(number)) => self.files.stop(number),
             Some(LayerAction::OpenFiles) => self.dialog_wish = true,
             // A row of a file starts no calculation and copies no place.
-            Some(LayerAction::StartCalculation | LayerAction::Copy(_)) | None => {}
+            Some(
+                LayerAction::StartCalculation
+                | LayerAction::Copy(_)
+                | LayerAction::DropUnweighted(_),
+            )
+            | None => {}
         }
         // The connection part asks for the receiver that it showed.
         if let Some(action) = asked.connection {
@@ -736,6 +745,11 @@ impl App {
             .collect();
         self.layers.follow(&self.files, &listed);
         for one in self.receivers.iter() {
+            let tracks = one.model.tracks.tracks().iter();
+            let unweighted = tracks
+                .map(crate::track::Track::origin)
+                .any(|origin| origin == TrackOrigin::Unweighted(one.id()));
+            self.layers.note_unweighted(one.id(), unweighted);
             if one.recording().is_some() {
                 self.layers.note_recording(one.id());
             } else {
@@ -1042,7 +1056,10 @@ impl App {
             }
             LayerAction::StartCalculation => self.receivers.start_calculation(id),
             LayerAction::Copy(origin) => self.copy_place(ctx, origin),
-            LayerAction::GoToKml(..) | LayerAction::Remove(_) | LayerAction::OpenFiles => {}
+            LayerAction::GoToKml(..)
+            | LayerAction::Remove(_)
+            | LayerAction::OpenFiles
+            | LayerAction::DropUnweighted(_) => {}
         }
     }
 

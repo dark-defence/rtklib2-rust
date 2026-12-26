@@ -100,15 +100,17 @@ pub(crate) struct Plot {
 
 /// The ends of the names that the plots give to the tracks of a recording: a name that
 /// is cut keeps them whole.
-pub(crate) const TRACK_TAILS: [&str; 2] = [RAW_TAIL, PROCESSED_TAIL];
+pub(crate) const TRACK_TAILS: [&str; 3] = [RAW_TAIL, PROCESSED_TAIL, UNWEIGHTED_TAIL];
 const RAW_TAIL: &str = ", raw";
 const PROCESSED_TAIL: &str = ", processed";
+pub(crate) const UNWEIGHTED_TAIL: &str = ", no weight";
 
 /// What the plots call the track of `origin` of the entry `name`.
 fn plot_name(name: &str, origin: TrackOrigin) -> String {
     let tail = match origin {
         TrackOrigin::Raw(_) => RAW_TAIL,
         TrackOrigin::Processed(_) => PROCESSED_TAIL,
+        TrackOrigin::Unweighted(_) => UNWEIGHTED_TAIL,
         // A track of a file is already called by the name of its file.
         TrackOrigin::File(_) | TrackOrigin::Part { .. } => "",
     };
@@ -119,8 +121,13 @@ fn plot_name(name: &str, origin: TrackOrigin) -> String {
 /// made again only when its track changed.
 pub(crate) fn follow_plots(plots: &mut Vec<Plot>, tracks: &TrackStore, id: ReceiverId, name: &str) {
     let mut old = std::mem::take(plots);
-    let numbers = (PLOT_NUMBER_FIRST + 2 * id.number() as u64)..;
-    for (number, origin) in numbers.zip([TrackOrigin::Raw(id), TrackOrigin::Processed(id)]) {
+    let origins = [
+        TrackOrigin::Raw(id),
+        TrackOrigin::Processed(id),
+        TrackOrigin::Unweighted(id),
+    ];
+    let numbers = (PLOT_NUMBER_FIRST + origins.len() as u64 * id.number() as u64)..;
+    for (number, origin) in numbers.zip(origins) {
         let Some(track) = tracks.tracks().iter().find(|t| t.origin() == origin) else {
             continue;
         };

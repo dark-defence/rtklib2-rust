@@ -16,7 +16,7 @@ use crate::model::Model;
 use crate::open::OpenFile;
 use crate::panels::config::ConfigButton;
 use crate::position::{Names, RECEIVER_NAME};
-use crate::recording::{self, NOTHING_SENT_TEXT, Plot, Recording};
+use crate::recording::{self, NOTHING_SENT_TEXT, Plot, Recording, UNWEIGHTED_TAIL};
 use crate::replay::{Replay, Timeline, Wake};
 use crate::satellites::Satellites;
 use crate::session::{
@@ -127,6 +127,11 @@ impl PortSystem {
     }
 }
 
+/// The name of the track without the weight of the receiver `head`.
+fn unweighted_name(head: &str) -> String {
+    format!("{head}{UNWEIGHTED_TAIL}")
+}
+
 /// A recording that has ended.
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct Recorded {
@@ -166,6 +171,8 @@ enum Link {
 pub(crate) struct Receiver {
     id: ReceiverId,
     names: Names,
+    /// The name of the track without the weight by signal strength.
+    unweighted_name: String,
     /// The text of the failure that ended the last connection, until the next one.
     error: Option<String>,
     /// The connection or the recording. Only [`Receiver::send`] writes to a connection.
@@ -184,6 +191,7 @@ impl Receiver {
     fn new(id: ReceiverId, name: String) -> Receiver {
         Receiver {
             id,
+            unweighted_name: unweighted_name(&name),
             names: Names::new(name),
             error: None,
             link: Link::None,
@@ -614,6 +622,7 @@ impl Receivers {
         };
         let name = unused_name(name, &self.names_but(id));
         if let Some(one) = self.list.iter_mut().find(|one| one.id == id) {
+            one.unweighted_name = unweighted_name(&name);
             one.names = Names::new(name);
             one.follow_plots();
         }
@@ -719,6 +728,7 @@ impl Receivers {
             sources.push(Source {
                 id: one.id,
                 names: &one.names,
+                unweighted: &one.unweighted_name,
                 tracks: &one.model.tracks,
                 calculating: one.spp_switch.is_on(),
                 connected: one.model.connected,
