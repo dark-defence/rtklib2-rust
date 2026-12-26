@@ -18,9 +18,9 @@ image = { version = "0.25.10", default-features = false, features = ["jpeg", "pn
 # The "open file" dialog of the system.
 rfd = "0.18.0"
 roxmltree = "0.21.2"
-rtklib2-core = { path = "../rtklib2-core", version = "0.1.1" }
-rtklib2-formats = { path = "../rtklib2-formats", version = "0.1.1" }
-rtklib2-stream = { path = "../rtklib2-stream", version = "0.1.1" }
+rtklib2-core = { path = "../rtklib2-core", version = "0.2.0" }
+rtklib2-formats = { path = "../rtklib2-formats", version = "0.2.0" }
+rtklib2-stream = { path = "../rtklib2-stream", version = "0.2.0" }
 # Named only to set the "ring" provider of ureq. Feature "rustls" of ureq would
 # pull in a second provider, aws-lc-rs, which is a much larger C library.
 rustls = { version = "0.23.49", default-features = false, features = ["ring"] }

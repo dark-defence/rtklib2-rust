@@ -62,7 +62,7 @@
 //! and epoch. Caller must supply compatible data. [`antenna`] corrects ranges for the
 //! antenna of a receiver.
 //!
-#![doc(html_root_url = "https://docs.rs/rtklib2-core/0.1.1")]
+#![doc(html_root_url = "https://docs.rs/rtklib2-core/0.2.0")]
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 // Library code outside tests does not call unwrap, expect, panic! or a print macro:
