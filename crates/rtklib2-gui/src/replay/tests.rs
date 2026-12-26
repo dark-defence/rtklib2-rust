@@ -574,3 +574,17 @@ fn a_moment_after_a_week_change_is_one_run_up_to_it() {
         assert_eq!(model.counts.total(), seen.counts.total());
     }
 }
+
+#[test]
+fn the_kept_states_of_a_recording_keep_no_list_of_satellites() {
+    let opened = opened("no-lists", NEAR);
+    let states = &opened.replay.states;
+    assert!(states.len() > 20, "bench");
+    for state in states {
+        assert_eq!(state.copy().stretch.model.past.len(), 0, "a copy");
+        assert_eq!(state.stretch.model.past.len(), 0, "a kept state");
+        // Orbit records of a recording stay 8 hours.
+        let age_s = state.stretch.model.satellites.record_age_s();
+        assert_eq!(age_s, 8.0 * 3600.0, "age of the records");
+    }
+}

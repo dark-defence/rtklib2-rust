@@ -17,7 +17,9 @@ use crate::live_spp::{NewPair, SppModel, SppRun};
 use crate::message::{Decoded, LiveData, MessageCounts};
 use crate::position::{Calculation, States, processed_state, raw_state};
 use crate::receivers::ReceiverId;
+use crate::recording_clock::time_of_week;
 use crate::satellites::Satellites;
+use crate::satellites::past::Past;
 use crate::session::{
     Event, MessageSet, Request, RequestOutcome, RequestReport, StreamStats, Tag, TagIssuer,
     UNCERTAIN_CLAUSE,
@@ -72,6 +74,8 @@ pub(crate) struct Model {
     /// The time of the receiver and the broadcast records of the session, for the
     /// places of the satellites.
     pub(crate) satellites: Satellites,
+    /// The satellites that a live receiver saw during the last day.
+    pub(crate) past: Past,
     /// When the connection ended; `None` while it lives or before the first one.
     ended_at: Option<Instant>,
     /// The tags of this connection.
@@ -110,6 +114,7 @@ impl Model {
             tracks: TrackStore::default(),
             spp: SppModel::new(),
             satellites: Satellites::new(),
+            past: Past::new(),
             ended_at: None,
             tags: TagIssuer::default(),
             purposes: HashMap::new(),
@@ -128,6 +133,7 @@ impl Model {
             live: self.live.clone(),
             spp: self.spp.clone(),
             satellites: self.satellites.clone(),
+            past: self.past.emptied(),
             ..Model::of(self.id)
         }
     }
@@ -329,6 +335,15 @@ impl Model {
                 {
                     self.satellites.on_time(time, at);
                 }
+                // A list is taken only while the newest NAV-PVT has a valid date and time:
+                // else the `iTOW` of the satellites is not to be trusted either.
+                if let Decoded::NavSat(sat) = &decoded
+                    && let Some(pvt) = &self.live.pvt
+                    && let Some(near) = receiver_time(&pvt.value)
+                    && let Some(time) = time_of_week(sat.itow_ms, near)
+                {
+                    self.past.add(time, sat);
+                }
                 let Some(decoded) = self.live.take(decoded, at) else {
                     self.observe(at);
                     let pairs = self.spp.observe_fix(&self.live);
@@ -434,7 +449,7 @@ pub(crate) mod tests {
     use crate::map::projection::{Camera, Projection};
     use crate::map::thin::{Drawing, Kept, Limits};
     use crate::message::version_text;
-    use crate::satellites::tests::{at_clock, day_records};
+    use crate::satellites::tests::{at_clock, day_records, nav_sat};
     use crate::satellites::{Entry, SatelliteKey};
     use crate::session::ReadRequest;
     use crate::track::{SolutionKind, Track, TrackPoint};
@@ -515,8 +530,8 @@ pub(crate) mod tests {
         Event::Spp(update)
     }
 
-    // Records that are more than 8 h older than the time of the receiver go when the next
-    // records come; no run of rtklib2 is needed for either.
+    // Records that are more than 32 h older than the time of the receiver go when the
+    // next records come; no run of rtklib2 is needed for either. A recording keeps 8 h.
     #[test]
     fn the_time_of_the_receiver_lets_old_records_go() {
         let now = Instant::now();
@@ -527,10 +542,7 @@ pub(crate) mod tests {
             .ephemerides()
             .iter()
             .find(|r| r.satellite != first.satellite);
-        let mut young = other.expect("two satellites").clone();
-        let mut old = first;
-        old.toe = noon - (8.0 * 3600.0 + 60.0);
-        young.toe = noon - (8.0 * 3600.0 - 60.0);
+        let other = other.expect("two satellites").clone();
         let holds = |model: &Model, record: &Ephemeris| {
             let satellite = Entry {
                 key: SatelliteKey {
@@ -545,18 +557,100 @@ pub(crate) mod tests {
             let place = model.satellites.place(&satellite, None, Some(record.toe));
             place.is_some()
         };
+        for (hours, recording) in [(32.0, false), (8.0, true)] {
+            let (mut old, mut young) = (first.clone(), other.clone());
+            old.toe = noon - (hours * 3600.0 + 60.0);
+            young.toe = noon - (hours * 3600.0 - 60.0);
+            let mut model = Model::new();
+            if recording {
+                model.satellites.keep_records_of_a_recording();
+            }
+            model.apply(records_event(vec![old.clone(), young.clone()]));
+            assert!(
+                holds(&model, &old) && holds(&model, &young),
+                "before a time {hours}"
+            );
+            let fix = Decoded::NavPvt(Box::new(pvt_of_noon()));
+            model.apply(Event::Message(fix, now));
+            model.apply(records_event(Vec::new()));
+            assert!(!holds(&model, &old), "the old record {hours}");
+            assert!(holds(&model, &young), "the younger record {hours}");
+            assert_eq!(model.satellites.time(now), Some(noon), "the time");
+        }
+    }
+
+    // A message of satellites before the first valid time starts no list.
+    #[test]
+    fn satellites_before_the_first_time_are_not_kept() {
+        let now = Instant::now();
+        let sat = || {
+            let mut sat = nav_sat(&[(0, 5, 40, true)]);
+            sat.itow_ms = 216_000_000;
+            Event::Message(Decoded::NavSat(sat), now)
+        };
+        let held = |model: &Model| model.past.len() > 0;
         let mut model = Model::new();
-        model.apply(records_event(vec![old.clone(), young.clone()]));
-        assert!(
-            holds(&model, &old) && holds(&model, &young),
-            "before a time"
-        );
+        model.apply(sat());
+        assert!(!held(&model), "before a time");
         let fix = Decoded::NavPvt(Box::new(pvt_of_noon()));
         model.apply(Event::Message(fix, now));
-        model.apply(records_event(Vec::new()));
-        assert!(!holds(&model, &old), "the old record");
-        assert!(holds(&model, &young), "the younger record");
-        assert_eq!(model.satellites.time(now), Some(noon), "the time");
+        model.apply(sat());
+        assert!(held(&model), "after a time");
+        assert!(!held(&model.seen()), "a copy for a recording");
+    }
+
+    // While the newest NAV-PVT has no valid time, no list comes and none goes.
+    #[test]
+    fn a_nav_pvt_without_a_valid_time_leaves_the_lists() {
+        const ITOW_MS: u32 = 216_000_000;
+        let now = Instant::now();
+        let sat = |model: &mut Model, itow_ms| {
+            let mut sat = nav_sat(&[(0, 5, 40, true)]);
+            sat.itow_ms = itow_ms;
+            model.apply(Event::Message(Decoded::NavSat(sat), now));
+            model.past.len()
+        };
+        let fix = |model: &mut Model, pvt| {
+            model.apply(Event::Message(Decoded::NavPvt(Box::new(pvt)), now));
+        };
+        let mut model = Model::new();
+        fix(&mut model, pvt_of_noon());
+        sat(&mut model, ITOW_MS);
+        assert_eq!(sat(&mut model, ITOW_MS + 10_000), 2, "bench");
+        let mut invalid = pvt_of_noon();
+        invalid.utc_time = None;
+        fix(&mut model, invalid);
+        assert_eq!(sat(&mut model, ITOW_MS + 60_000), 2, "60 s on");
+        assert_eq!(sat(&mut model, ITOW_MS - 4 * 3_600_000), 2, "hours back");
+        fix(&mut model, pvt_of_noon());
+        assert_eq!(sat(&mut model, ITOW_MS + 60_000), 3, "valid again");
+    }
+
+    // The first messages of a new week have no NAV-PVT of that week before them.
+    #[test]
+    fn the_lists_go_on_over_the_end_of_the_week() {
+        let now = Instant::now();
+        let mut fix = pvt_of_noon();
+        fix.itow_ms = 604_795_000;
+        fix.utc_date = Some(UtcDate {
+            year: 2026,
+            month: 10,
+            day: 31,
+        });
+        fix.utc_time = Some(UtcTime {
+            hour: 23,
+            minute: 59,
+            second: 37,
+            fraction_s: 0.0,
+        });
+        let mut model = Model::new();
+        model.apply(Event::Message(Decoded::NavPvt(Box::new(fix)), now));
+        for itow_ms in [604_795_000, 5_000] {
+            let mut sat = nav_sat(&[(0, 5, 40, true)]);
+            sat.itow_ms = itow_ms;
+            model.apply(Event::Message(Decoded::NavSat(sat), now));
+        }
+        assert_eq!(model.past.len(), 2, "both lists");
     }
 
     // `validDate` or `validTime` not set: the decoder gives no date or no time.

@@ -12,6 +12,7 @@ use eframe::egui;
 use rtklib2_core::coord::{EcefPosition, ecef_to_geodetic};
 
 use self::kml_rows::Chosen;
+use crate::against::{Listed, Told};
 use crate::compare::horizontal_95;
 use crate::live_spp::{SppModel, SppState};
 use crate::map::shapes::{self, Shapes};
@@ -495,6 +496,29 @@ fn row_of(
     texts
 }
 
+/// Puts the number of the comparison in the place of the spread of a row. A row with no
+/// number of the comparison keeps a word that it says, and loses its spread. The word
+/// of a base point, which the number takes, moves to the second line.
+fn compared(texts: &mut RowTexts, spread: Option<f64>, told: Option<&Told>) {
+    let Some(told) = told else {
+        if spread.map(distance_text) == texts.number {
+            texts.number = None;
+        }
+        return;
+    };
+    if told.number.is_some() && texts.number.as_deref() == Some(BASE_NUMBER) {
+        texts.note = Some(format!("{BASE_NUMBER}, {BASE_NOTE}"));
+    }
+    texts.number.clone_from(&told.number);
+    texts.hover = hover_with(&told.hover, &texts.hover);
+}
+
+/// The hover text of the comparison above the one of a row.
+fn hover_with(told: &str, own: &str) -> String {
+    let parts = [told, own].into_iter().filter(|part| !part.is_empty());
+    parts.collect::<Vec<_>>().join("\n")
+}
+
 /// The spread of a track as it was calculated last.
 #[derive(Clone, Copy, Debug)]
 struct Spread {
@@ -620,6 +644,8 @@ pub(crate) struct LayerList {
     states: BTreeMap<ReceiverId, States>,
     /// The entries of recordings: their positions have no state.
     recordings: BTreeSet<ReceiverId>,
+    /// The numbers of the comparison, while it is on.
+    numbers: Option<Listed>,
 }
 
 impl Default for LayerList {
@@ -635,6 +661,7 @@ impl Default for LayerList {
             listed: BTreeSet::new(),
             states: BTreeMap::new(),
             recordings: BTreeSet::new(),
+            numbers: None,
         };
         list.add_receiver(ReceiverId::FIRST);
         list
@@ -818,6 +845,11 @@ impl LayerList {
     /// Notes that the entry `id` is a recording: its positions are neither live nor old.
     pub(crate) fn note_recording(&mut self, id: ReceiverId) {
         self.recordings.insert(id);
+    }
+
+    /// Takes the numbers of the comparison for the rows; `None` while it is off.
+    pub(crate) fn note_numbers(&mut self, numbers: Option<Listed>) {
+        self.numbers = numbers;
     }
 
     fn states_of(&self, id: ReceiverId) -> States {
@@ -1217,6 +1249,11 @@ impl LayerList {
             bare: false,
             first: place == Some(0),
             last: place.is_some_and(|place| place + 1 == group.len()),
+            told: self
+                .numbers
+                .as_ref()
+                .and_then(|numbers| numbers.rows.get(&origin))
+                .cloned(),
         })
     }
 
@@ -1250,6 +1287,9 @@ impl LayerList {
                 look.on = false;
             }
             let mut texts = row_of(origin, track, spread, state);
+            if self.numbers.is_some() {
+                compared(&mut texts, spread, look.told.as_ref());
+            }
             if matches!(origin, TrackOrigin::Processed(_))
                 && let Some(said) = states.own_processed()
             {
@@ -1263,9 +1303,12 @@ impl LayerList {
         change.and_then(|(origin, chosen)| self.apply(origin, chosen, state.off(origin)))
     }
 
-    /// What the numbers and the words of the rows of receivers mean.
-    pub(crate) fn notes(ui: &mut egui::Ui) {
-        ui.label(SPREAD_NOTE);
+    /// What the numbers and the words of the rows of receivers mean. With the
+    /// comparison on, the note on its numbers stands under the list of the files.
+    pub(crate) fn notes(&self, ui: &mut egui::Ui) {
+        if self.numbers.is_none() {
+            ui.label(SPREAD_NOTE);
+        }
         ui.label(WORDS_NOTE);
     }
 
@@ -1280,6 +1323,7 @@ impl LayerList {
         let mut asked = heading(ui, files);
         if files.rows().next().is_none() {
             ui.label(if receivers { NO_FILE_TEXT } else { EMPTY_TEXT });
+            self.numbers_note(ui);
             return asked;
         }
         let dark = ui.visuals().dark_mode;
@@ -1313,7 +1357,15 @@ impl LayerList {
         if let Some((origin, chosen)) = change {
             asked = self.apply(origin, chosen, false).or(asked);
         }
+        self.numbers_note(ui);
         asked
+    }
+
+    /// What the numbers of the comparison are.
+    fn numbers_note(&self, ui: &mut egui::Ui) {
+        if let Some(numbers) = self.numbers.as_ref().filter(|n| !n.rows.is_empty()) {
+            ui.label(&numbers.note);
+        }
     }
 }
 
@@ -1610,6 +1662,7 @@ fn open_row(ui: &mut egui::Ui, open: &OpenFile, look: &RowLook) -> Option<RowCha
                 box_and_mark(ui, open.name(), look, &mut change);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     change = row_menu(ui, open.name(), look).or(change);
+                    number_of(ui, look);
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                         ui.add(row_label(open.kinds(), look.on).truncate());
                     });
@@ -1625,14 +1678,29 @@ fn open_row(ui: &mut egui::Ui, open: &OpenFile, look: &RowLook) -> Option<RowCha
     if response.double_clicked() && look.on && look.has_point {
         change = Some(RowChange::GoTo);
     }
-    if let Some(spread) = open.file().spread_m {
-        response.on_hover_text(format!(
+    let spread = open.file().spread_m.map(|spread| {
+        format!(
             "95% of the points are at most a horizontal distance of {} away from the \
              mean place of the file.",
             distance_text(spread)
-        ));
+        )
+    });
+    let mut hover = spread.unwrap_or_default();
+    if let Some(told) = &look.told {
+        // The number takes room of the types, which the row then cuts.
+        hover = hover_with(&told.hover, &hover_with(open.kinds(), &hover));
+    }
+    if !hover.is_empty() {
+        response.on_hover_text(hover);
     }
     change
+}
+
+/// The number of the comparison of a row of a file.
+fn number_of(ui: &mut egui::Ui, look: &RowLook) {
+    if let Some(number) = look.told.as_ref().and_then(|told| told.number.as_deref()) {
+        ui.add(row_label(number, look.on));
+    }
 }
 
 /// How a row looks besides its texts.
@@ -1658,6 +1726,8 @@ struct RowLook {
     bare: bool,
     first: bool,
     last: bool,
+    /// What the comparison says of the track, while it is on.
+    told: Option<Told>,
 }
 
 /// A text of a row, weak while its track is not shown.
@@ -1946,6 +2016,25 @@ mod tests {
         push_point(&mut store, 0.0, true);
         let texts = raw_row(&mut list, &store);
         assert_eq!(texts.number.as_deref(), Some("base point"));
+    }
+
+    #[test]
+    fn a_base_point_stays_named_under_a_number_of_the_comparison() {
+        let mut store = TrackStore::default();
+        push_point(&mut store, 0.0, true);
+        for number in ["0.96 m", "reference"] {
+            let mut texts = raw_row(&mut LayerList::default(), &store);
+            let told = Told {
+                number: Some(number.to_owned()),
+                hover: String::new(),
+            };
+            compared(&mut texts, None, Some(&told));
+            assert_eq!(texts.number.as_deref(), Some(number));
+            assert_eq!(
+                texts.note.as_deref(),
+                Some("base point, stored in the receiver, not measured")
+            );
+        }
     }
 
     // What the row of rtklib2 says before and after its first solution.

@@ -13,7 +13,8 @@ use crate::compare::{self, Difference};
 use crate::cursor::{self, Epochs, Held};
 use crate::estimate::Estimate;
 use crate::history::GeoPoint;
-use crate::series::difference::no_up;
+use crate::layers::Shown;
+use crate::series::difference::up_counts;
 use crate::solution_file::{Heights, grouped};
 use crate::track::{SolutionKind, TrackOrigin, TrackPoint};
 
@@ -50,10 +51,20 @@ pub(crate) struct Compare {
     /// The track that the user chose to compare with. It holds while that track is
     /// shown.
     pub(crate) reference: Option<TrackOrigin>,
-    /// Lines lead from the reference to the other tracks.
-    pub(crate) lines: bool,
+    /// Which lines lead from the reference to the other tracks.
+    pub(crate) lines: Lines,
     /// The estimates of the tracks are drawn.
     pub(crate) ellipses: bool,
+}
+
+/// The lines from the reference to the other tracks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Lines {
+    Off,
+    /// Those of the moment of the card.
+    Moment,
+    /// Those of the moment, and one at every N seconds.
+    Every,
 }
 
 /// The card is off at the start; lines and ellipses are on (start values, `untested`).
@@ -62,7 +73,7 @@ impl Default for Compare {
         Compare {
             on: false,
             reference: None,
-            lines: true,
+            lines: Lines::Moment,
             ellipses: true,
         }
     }
@@ -110,8 +121,7 @@ pub(crate) struct Table {
 
 /// The place of the reference among `tracks`: the choice of the user while it is shown,
 /// else the first shown solution file, else the first shown track.
-pub(crate) fn reference_of(tracks: Tracks<'_>, choice: Option<TrackOrigin>) -> Option<usize> {
-    let shown = tracks.shown;
+pub(crate) fn reference_of(shown: &[Shown<'_>], choice: Option<TrackOrigin>) -> Option<usize> {
     let origins = || shown.iter().map(|one| one.track.origin());
     let chosen = choice.and_then(|choice| origins().position(|origin| origin == choice));
     let file = || origins().position(|origin| matches!(origin, TrackOrigin::File(_)));
@@ -136,7 +146,7 @@ fn marks_of(tracks: Tracks<'_>) -> Vec<Option<Held>> {
 
 /// The rows of the card, in the order of the tracks; `None` without a shown track.
 pub(crate) fn table(tracks: Tracks<'_>, choice: Option<TrackOrigin>) -> Option<Table> {
-    let reference = reference_of(tracks, choice)?;
+    let reference = reference_of(tracks.shown, choice)?;
     let marks = marks_of(tracks);
     let of_reference = marks.get(reference).copied().flatten();
     let rows = (0..tracks.shown.len()).map(|index| {
@@ -173,29 +183,20 @@ pub(crate) fn table(tracks: Tracks<'_>, choice: Option<TrackOrigin>) -> Option<T
 /// of the earlier of the times of their large marks, `[reference, track]`.
 fn measure(tracks: Tracks<'_>, reference: usize, marks: [Held; 2], row: &mut Row) {
     let [from, to] = [reference, row.index].map(|index| tracks.shown[index].track.epochs());
-    let time = if marks[1].time - marks[0].time < 0.0 {
-        marks[1].time
-    } else {
-        marks[0].time
-    };
-    let found = cursor::moment(&[from, to], time);
+    let found = cursor::pair([from, to], marks);
     // Two marks of the moment that are the pair are of the moment: no age to say.
-    let of_moment = found.as_ref().is_some_and(|found| {
-        let mut both = marks.iter().zip(&found.epochs);
-        both.all(|(mark, &epoch)| mark.age_s.is_none() && epoch == Some(mark.index))
+    let of_moment = found.is_some_and(|found| {
+        let mut both = marks.iter().zip(found);
+        both.all(|(mark, epoch)| mark.age_s.is_none() && epoch == mark.index)
     });
-    let pair = found.and_then(|found| {
-        let origin = from.get(found.epochs[0]?)?;
-        let place = to.get(found.epochs[1]?)?;
-        Some((origin, place))
-    });
+    let pair = found.and_then(|[first, second]| Some((from.get(first)?, to.get(second)?)));
     let Some((origin, place)) = pair else {
         row.distance = Distance::NoMoment;
         return;
     };
     let of = tracks.compared.heights;
     let [first, second] = [row.index, reference].map(|i| of.get(i).copied().flatten());
-    let up = first.is_some() && second.is_some() && no_up(first, second).is_none();
+    let up = up_counts(first, second);
     let offset = compare::difference(&place.ecef(), geo_point(origin.ecef()));
     row.distance = Distance::Of { offset, up };
     row.kind = Some(place.kind());
@@ -216,6 +217,13 @@ fn geo_point(ecef: [f64; 3]) -> GeoPoint {
         lon_deg: place.longitude_rad().to_degrees(),
         height_m: place.height_m(),
     }
+}
+
+/// [`number_text`] with its unit where it has none: a number of whole kilometres says
+/// its own.
+pub(crate) fn metres_text(m: f64) -> String {
+    let unit = if m.abs() < KM_FROM_M { " m" } else { "" };
+    format!("{}{unit}", number_text(m))
 }
 
 /// A distance of `m` metres with its sign, as a row says it: three decimals below

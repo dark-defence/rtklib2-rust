@@ -83,12 +83,7 @@ impl RecordingClock {
     pub(crate) fn time_of(&self, tick: Tick) -> Option<Time> {
         match tick {
             Tick::Position(time) | Tick::Raw(time) => Some(time),
-            Tick::OfWeek(ms) => {
-                let last = self.time?;
-                let tow_s = f64::from(ms) / MS_PER_SECOND;
-                let time = Time::from_gps_week(last.to_gps_week().0, tow_s).ok()?;
-                Some(time.adjust_week(last))
-            }
+            Tick::OfWeek(ms) => time_of_week(ms, self.time?),
             Tick::None => None,
         }
     }
@@ -157,6 +152,14 @@ impl RecordingClock {
             &self.positions
         }
     }
+}
+
+/// The time of the time of week `ms` (`iTOW`) in the GPS week that puts it nearest to
+/// `near`.
+pub(crate) fn time_of_week(ms: u32, near: Time) -> Option<Time> {
+    let tow_s = f64::from(ms) / MS_PER_SECOND;
+    let time = Time::from_gps_week(near.to_gps_week().0, tow_s).ok()?;
+    Some(time.adjust_week(near))
 }
 
 /// Adds `time` when it is after the last one.

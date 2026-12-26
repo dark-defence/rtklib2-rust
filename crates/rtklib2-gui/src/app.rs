@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use eframe::egui;
 use rtklib2_formats::ubx::cfg::{KeyId, Layer};
 
+use crate::against::{self, Against};
 use crate::compare::Reference;
 #[cfg(all(test, debug_assertions))]
 use crate::config_model::ConfigModel;
@@ -29,7 +30,7 @@ use crate::panels::config::{self, ConfigButton};
 use crate::panels::connection::{Action, ConnectionPanel, ConnectionView};
 use crate::panels::dashboard::{self, START_REFERENCE};
 use crate::panels::left::{self, Asked, LeftPanel};
-use crate::panels::map::{Compared, GroundMap, MapView, MarkClick, Tracks};
+use crate::panels::map::{Compared, GroundMap, MapView, MarkClick, Tracks, reference_of};
 use crate::panels::plots::{PlotFile, PlotsView};
 use crate::panels::receivers::{
     self, EntryAction, ReceiversPanel, copy_origin, go_to_origin, is_listed,
@@ -42,6 +43,7 @@ use crate::panels::{device, fix, messages, rtklib2, signals, sky, start, status_
 use crate::receivers::Receiver;
 use crate::receivers::{FULL_TEXT, PortSystem, ReceiverId, Receivers};
 use crate::replay::{Replay, Timeline};
+use crate::satellites::past::SkyAt;
 use crate::session::{
     Command, Event, GUI_MESSAGE_ITEMS, MessageSet, RAW_MESSAGE_ITEMS, ReadRequest, Request,
     SessionHandle, Tag, TagIssuer,
@@ -208,6 +210,12 @@ fn bar_layers<'a>(own: Option<&'a FileEpochs<'a>>, all: &[&'a dyn Epochs]) -> Ve
     }
 }
 
+/// Whether the line `Shows ..., not live` and the button **Live** have something to say:
+/// a connected receiver has a track in `shown`, or `satellites` of one are on the map.
+fn offers_live(shown: &[Shown<'_>], sources: &[Source<'_>], satellites: bool) -> bool {
+    satellites || has_live(shown, sources)
+}
+
 /// Whether a connected receiver has a track in `shown`.
 fn has_live(shown: &[Shown<'_>], sources: &[Source<'_>]) -> bool {
     shown.iter().any(|one| {
@@ -313,6 +321,8 @@ pub(crate) struct App {
     map: MapView,
     /// The layer of the satellites of the view Map.
     satellites: SatelliteView,
+    /// The numbers of the comparison for the list of the layers.
+    against: Against,
     /// The pictures of the map service. Those used last are kept, in memory only.
     pictures: Pictures,
     /// Every receiver: its data, its connection and its calculation.
@@ -354,6 +364,7 @@ impl App {
             ground: Ground::default(),
             map: MapView::default(),
             satellites: SatelliteView::default(),
+            against: Against::default(),
             pictures,
             receivers: Receivers::new(),
             rinex: RinexWindow::default(),
@@ -592,9 +603,14 @@ impl App {
             busy: self.rinex.busy(),
         };
         let (view_before, selected_before) = (self.view, self.receivers.selected().id());
+        // Before the left panel, which shows them.
+        self.list_numbers(ui.ctx(), now);
         let barred = self.time_bar(ui, now);
         // After the bar, which moves the cursor, and before the views are drawn.
         self.follow_moment(ui.ctx());
+        // The views with the bar show their satellites at its moment, the others the
+        // newest.
+        let moment = matches!(self.view, View::Map | View::Plots).then(|| self.cursor.at());
         egui::Panel::left("connection")
             .frame(left::frame(ui.style()))
             .resizable(false)
@@ -612,6 +628,7 @@ impl App {
                         satellites: &mut self.satellites,
                         ground: &mut self.ground,
                         now,
+                        moment: moment.flatten(),
                     },
                 );
             });
@@ -798,6 +815,37 @@ impl App {
         }
     }
 
+    /// Gives the rows of the left panel the numbers of the comparison: how far each
+    /// shown track is from the reference of the card, while the comparison is on.
+    fn list_numbers(&mut self, ctx: &egui::Context, now: Instant) {
+        if !self.map.compare.on {
+            self.against.clear();
+            self.layers.note_numbers(None);
+            return;
+        }
+        let (sources, _) = self.receivers.for_map();
+        let shown = self.layers.shown_all(&sources, &self.files, false);
+        let reference = reference_of(&shown, self.map.compare.reference);
+        let tracks: Vec<against::Of<'_>> = shown
+            .iter()
+            .filter_map(|one| {
+                let origin = one.track.origin();
+                Some(against::Of {
+                    origin,
+                    name: one.name,
+                    id: one.track.id(),
+                    revision: one.track.revision(),
+                    points: one.track.weak_points().upgrade()?,
+                    heights: heights_of(origin, &self.files),
+                })
+            })
+            .collect();
+        // A track that is left out would move the place of the reference.
+        debug_assert_eq!(tracks.len(), shown.len());
+        let listed = self.against.update(&tracks, reference, now, ctx);
+        self.layers.note_numbers(Some(listed));
+    }
+
     /// Whether the view is one that holds the time bar: Map and Plots, and while a
     /// recording is selected, every view but that of the start.
     fn holds_bar(&self) -> bool {
@@ -808,6 +856,17 @@ impl App {
         }
     }
 
+    /// Whether the view Map shows the satellites of a connected receiver: at a moment
+    /// they are its past.
+    fn satellites_live(&self) -> bool {
+        let selected = self.receivers.selected();
+        self.view == View::Map
+            && self.satellites.shown
+            && selected.model.connected
+            && selected.recording().is_none()
+            && selected.model.live.sat.is_some()
+    }
+
     /// Fits the moment to the layers of the bar, and draws the time bar in the views
     /// that hold it when they give two or more moments. Returns whether it is drawn.
     fn time_bar(&mut self, ui: &mut egui::Ui, now: Instant) -> bool {
@@ -815,6 +874,7 @@ impl App {
         let holds = self.holds_bar();
         let own = self.receivers.selected().timeline();
         let own = own.as_ref().map(Timeline::layer);
+        let satellites = self.satellites_live();
         let (sources, _) = self.receivers.for_map();
         let shown = self.layers.shown_all(&sources, &self.files, dark);
         let plotted = self.layers.plot_files(&self.files, dark);
@@ -851,7 +911,7 @@ impl App {
                 None => strip_of(&plotted, &shown, &sources),
             },
             // A recording ends at its last epoch and has no newer data to go to.
-            live: own.is_none() && has_live(&shown, &sources),
+            live: own.is_none() && offers_live(&shown, &sources, satellites),
             keys: !self.rinex_shown,
             now,
         };
@@ -878,12 +938,13 @@ impl App {
     /// drawn in this frame.
     fn map_view(&mut self, ui: &mut egui::Ui, now: Instant, barred: bool) {
         let dark = self.ground.dark(ui.visuals().dark_mode);
-        // The satellites of a recording are seen at the moment of the bar, else at its
-        // end.
+        // The model of a recording holds the satellites of the moment of the bar, else of
+        // its end.
         let (_, seen_at) = self.receivers.selected().times(now);
         let recording = self.receivers.selected().recording().is_some();
         let own = self.receivers.selected().timeline();
         let own = own.as_ref().map(Timeline::layer);
+        let satellites = self.satellites_live();
         let (sources, selected) = self.receivers.for_map();
         let shown = self.layers.shown_all(&sources, &self.files, dark);
         let kml = self.layers.kml_shown(&self.files);
@@ -900,7 +961,7 @@ impl App {
         }
         let moment = self.cursor.at();
         let marks = moment.map(|at| cursor::marks(&layers, at));
-        let shows = moment.filter(|_| has_live(&shown, &sources));
+        let shows = moment.filter(|_| offers_live(&shown, &sources, satellites));
         let shows = shows.map(|at| {
             let days = scale.as_ref().is_some_and(time_bar::days);
             let time = time_bar::short_text(at, days);
@@ -933,13 +994,25 @@ impl App {
         let receiver = sources.iter().find(|one| one.selected);
         let sky = Sky {
             view: &mut self.satellites,
+            at: SkyAt::of(
+                selected.past,
+                selected.satellites,
+                selected.sat,
+                moment,
+                recording,
+                seen_at,
+            ),
+            known: selected.sat.is_some(),
             satellites: selected.satellites,
-            sat: selected.sat,
-            receiver: receiver.and_then(|one| receiver_position(one.tracks)),
-            now: seen_at,
+            receiver: receiver.and_then(|one| receiver_position(one.tracks, moment)),
             recording,
         };
+        let compared = (self.map.compare.on, self.map.compare.reference);
         let asked = self.map.show(ui, tracks, map, Some(sky));
+        // The left panel is drawn before this view.
+        if compared != (self.map.compare.on, self.map.compare.reference) {
+            ui.ctx().request_repaint();
+        }
         let changed = match self.map.click.take() {
             Some(MarkClick::One(mark)) => self.cursor.click(mark),
             Some(MarkClick::Double) => self.cursor.take_back(),

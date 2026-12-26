@@ -45,9 +45,11 @@ use crate::map::projection::{Camera, Projection, on_ground};
 use crate::map::source::{Source, TileId};
 use crate::message::Decoded;
 use crate::net::Answer;
+use crate::panels::map::Lines;
 use crate::panels::satellites::receiver_position;
 use crate::recording::tests::{LogFile, mixed_dated};
 use crate::replay::Replay;
+use crate::satellites::past::Past;
 use crate::satellites::tests::{day_records, ray_point};
 use crate::satellites::{SatelliteKey, entries, mean_radius};
 use crate::session::{StreamStats, TagIssuer};
@@ -1372,7 +1374,7 @@ fn sky_window(base: Base, age_s: u64) -> App {
         .expect("a clock");
     let sky = sky();
     let model = &app.entry().model;
-    let receiver = receiver_position(&model.tracks).expect("a position");
+    let receiver = receiver_position(&model.tracks, None).expect("a position");
     let time = model.satellites.time(test_now()).expect("a time");
     let records = sky_orbits(&sky, receiver, time);
     let message = Decoded::NavSat(sky);
@@ -1387,7 +1389,7 @@ fn sky_window(base: Base, age_s: u64) -> App {
 /// The camera of the button **Satellites** for a view of `size` points.
 fn sky_camera(app: &App, size: egui::Vec2) -> Camera {
     let model = &app.entry().model;
-    let receiver = receiver_position(&model.tracks).expect("a position");
+    let receiver = receiver_position(&model.tracks, None).expect("a position");
     let sat = model.live.sat.as_ref().expect("a NAV-SAT");
     let places: Vec<_> = entries(&sat.value)
         .iter()
@@ -1458,6 +1460,43 @@ fn picture_choice(state: &RenderState, folder: &Path, theme: egui::Theme, theme_
     }
 }
 
+/// The moments that [`picture_past`] draws, in s before the newest message: one with
+/// lists of satellites, one in a gap and one before the first list.
+const PAST_PICTURES: [(&str, u32); 3] = [("moment", 270), ("gap", 150), ("before", 500)];
+
+// Pictures of the satellites at a moment in the past, for a look.
+fn picture_past(state: &RenderState, folder: &Path, theme: egui::Theme, theme_name: &str) {
+    for screen in [egui::vec2(1280.0, 800.0), egui::vec2(800.0, 500.0)] {
+        for (name, before_s) in PAST_PICTURES {
+            let mut app = sky_window(Base::Satellite, 0);
+            let model = &mut app.entry_mut().model;
+            model.past = Past::new();
+            // A minute of lists, then nothing until the newest message.
+            for second in (LAST_ITOW_MS - 300_000..=LAST_ITOW_MS - 240_000).step_by(1000) {
+                let mut sat = sky();
+                sat.itow_ms = second;
+                model.apply(Event::Message(Decoded::NavSat(sat), test_now()));
+            }
+            let mut newest = sky();
+            newest.itow_ms = LAST_ITOW_MS;
+            model.apply(Event::Message(Decoded::NavSat(newest), test_now()));
+            let now = model.satellites.time(test_now()).expect("a time");
+            app.cursor.keep(now - f64::from(before_s));
+            sky_shot(state, &mut app, theme, screen);
+            let size = app.map.rect().expect("a map").size();
+            app.map.camera = Some(sky_camera(&app, size));
+            app.satellites.chosen.set(SatelliteKey {
+                gnss_id: 0,
+                sv_id: 3,
+            });
+            let shot = sky_shot(state, &mut app, theme, screen);
+            let window = format!("{}x{}", screen.x, screen.y);
+            let file = format!("satellites-past-{name}-{window}-{theme_name}.png");
+            write(folder, &file, &shot.image);
+        }
+    }
+}
+
 // Pictures of the satellites on the view Map, for a look; the guide does not show them.
 #[test]
 #[ignore = "draws pictures for the guide"]
@@ -1473,6 +1512,7 @@ fn picture_satellites() {
     let state = renderer();
     for (theme, theme_name) in [(egui::Theme::Dark, "dark"), (egui::Theme::Light, "light")] {
         picture_choice(&state, &folder, theme, theme_name);
+        picture_past(&state, &folder, theme, theme_name);
         for screen in [egui::vec2(1280.0, 800.0), egui::vec2(800.0, 500.0)] {
             for (name, base, age_s, change) in SKY_PICTURES {
                 if screen.x < 1000.0 && name != "view" {
@@ -1488,7 +1528,7 @@ fn picture_satellites() {
                     "whole" => camera = Camera::whole_earth(camera.lat, camera.lon, size),
                     "above" => {
                         let model = &app.entry().model;
-                        let receiver = receiver_position(&model.tracks).expect("a position");
+                        let receiver = receiver_position(&model.tracks, None).expect("a position");
                         let ground = on_ground(receiver);
                         camera.lat = ground.latitude_rad();
                         camera.lon = ground.longitude_rad();
@@ -1719,6 +1759,113 @@ fn picture_compare() {
                     &shot.image,
                 );
             }
+        }
+    }
+}
+
+/// Opens a made-up drive of 5 minutes to the north with a bend: the reference, a track
+/// beside it whose distance grows and falls, and a file of another day.
+fn open_drive(app: &mut App) {
+    let folder = std::env::temp_dir().join(format!("rtklib2-drive-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).expect("make the folder");
+    let files = [
+        ("survey_rtk.pos", 0.0, 0.0, 1, 0.01),
+        ("second_receiver.pos", 14.0, 0.0, 5, 2.5),
+        ("another_day.pos", -20.0, 90_000.0, 5, 2.5),
+    ];
+    let paths = files.map(|(name, beside, later, q, deviation)| {
+        let mut text = String::from(
+            "%  GPST  latitude(deg) longitude(deg)  height(m)   Q  ns  sdn(m)  sde(m)  sdu(m)  \
+             sdne(m)  sdeu(m)  sdun(m)\n",
+        );
+        for k in 0..=300 {
+            let second = f64::from(k);
+            let way = second / 300.0 * std::f64::consts::PI;
+            let north = 1.5 * second - 225.0;
+            let east = 60.0 * way.sin() + beside * (1.0 + 0.4 * (6.0 * way).sin());
+            let (lat, lon) = place(north, east);
+            text += &format!(
+                "{WEEK} {:.3} {lat:.9} {lon:.9} {HEIGHT_M:.4} {q} 9 {deviation} {deviation} \
+                 {deviation} 0 0 0\n",
+                388_800.0 + later + second,
+            );
+        }
+        let path = folder.join(name);
+        std::fs::write(&path, text).expect("write the file");
+        path
+    });
+    open_and_read(app, paths.to_vec());
+    std::fs::remove_dir_all(&folder).expect("remove the folder");
+}
+
+// Pictures of the view Map with the numbers of the comparison in the list and the lines
+// every N seconds over a drive, with the card open; the guide does not show them.
+#[test]
+#[ignore = "draws pictures for the guide"]
+fn picture_compare_lines() {
+    let folder = std::env::var_os(OUTPUT_VARIABLE)
+        .map(PathBuf::from)
+        .expect("RTKLIB2_GUIDE_IMAGES names the output folder");
+    assert!(
+        folder.is_absolute(),
+        "a relative folder is inside the crate"
+    );
+    std::fs::create_dir_all(&folder).expect("make the folder");
+    let state = renderer();
+    for (theme, theme_name) in [(egui::Theme::Dark, "dark"), (egui::Theme::Light, "light")] {
+        for screen in [egui::vec2(1280.0, 800.0), egui::vec2(800.0, 500.0)] {
+            let mut app = App::offline();
+            app.connection = ConnectionPanel::with_texts(PORT, RECORD_FILE);
+            open_drive(&mut app);
+            app.view = View::Map;
+            app.ground.base = Base::Satellite;
+            app.map.compare.on = true;
+            app.map.compare.lines = Lines::Every;
+            app.map.compare.ellipses = false;
+            let (lat, lon) = place(-20.0, 90.0);
+            app.map.camera = Some(Camera {
+                lat: lat.to_radians(),
+                lon: lon.to_radians(),
+                width_m: 620.0,
+            });
+            app.map.stay();
+            app.cursor
+                .keep(Time::from_gps_week(WEEK, 388_950.0).expect("a time"));
+            let shot = shoot_frames(
+                &state,
+                &mut app,
+                theme,
+                screen,
+                1.0,
+                GROUND_FRAMES,
+                |app, frame| {
+                    while app.pictures.serve(Instant::now(), tile_answer).is_some() {}
+                    // The numbers come from a thread.
+                    std::thread::sleep(Duration::from_millis(2));
+                    // A low window shows the list of the files after a turn of the
+                    // wheel over the left panel.
+                    let at = egui::pos2(120.0, 300.0);
+                    match frame {
+                        1 if screen.y < 600.0 => vec![
+                            egui::Event::PointerMoved(at),
+                            egui::Event::MouseWheel {
+                                unit: egui::MouseWheelUnit::Point,
+                                delta: egui::vec2(0.0, -1_000.0),
+                                phase: egui::TouchPhase::Move,
+                                source: egui::MouseWheelSource::Wheel,
+                                modifiers: egui::Modifiers::NONE,
+                            },
+                        ],
+                        2 => vec![egui::Event::PointerGone],
+                        _ => Vec::new(),
+                    }
+                },
+            );
+            write(
+                &folder,
+                &format!("lines-{}x{}-{theme_name}.png", screen.x, screen.y),
+                &shot.image,
+            );
         }
     }
 }
