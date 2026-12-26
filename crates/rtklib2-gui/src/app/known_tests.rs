@@ -332,13 +332,24 @@ fn a_pick_near_a_kml_place_takes_its_place_and_farther_the_ground() {
     let point = app.known.point().expect("a point");
     assert_eq!(point.place.height_m, Some(12.5));
     assert_eq!(point.source, Source::Place(Some("Mark 7".into())));
-    let (_, shapes) = shown(&mut app, HIGH);
-    assert!(has(&shapes, "Mark 7"), "{}", words(&shapes));
+    shown(&mut app, HIGH);
     // Another place is a typed one.
     app.known.open();
     app.known.fill([&fields[0], "0", "12.5"]);
     click_on(&mut app, "Use");
     assert_eq!(app.known.point().expect("a point").source, Source::Typed);
+
+    // Without the file of the place, the ring still says its name.
+    let mut app = picking();
+    let at = dot(&app) + egui::vec2(5.0, 0.0);
+    click_in(&mut app, HIGH, at);
+    let number = app.files.rows().next().expect("a file").number();
+    let (_, shapes) = shown(&mut app, HIGH);
+    assert!(has(&shapes, "Mark 7"));
+    app.files.stop(number);
+    let (_, shapes) = shown(&mut app, HIGH);
+    assert!(app.files.rows().next().is_none(), "the file is gone");
+    assert!(has(&shapes, "Mark 7"), "{}", words(&shapes));
 
     let mut app = picking();
     let at = dot(&app) + egui::vec2(20.0, 0.0);
@@ -349,8 +360,22 @@ fn a_pick_near_a_kml_place_takes_its_place_and_farther_the_ground() {
     assert!((point.place.latitude_deg - ground.latitude_rad().to_degrees()).abs() < 1e-8);
     assert!((point.place.longitude_deg - ground.longitude_rad().to_degrees()).abs() < 1e-8);
     assert_eq!(point.place.height_m, None);
+    let off = "Picked on the map: can be metres off.";
     let (_, shapes) = shown(&mut app, HIGH);
-    assert!(has(&shapes, "Picked on the map: can be metres off."));
+    assert!(has(&shapes, off));
+    // A height keeps the text, and another latitude alone ends it.
+    let fields = app.known.fields().clone();
+    app.known.fill([&fields[0], &fields[1], "7"]);
+    click_on(&mut app, "Use");
+    app.known.open();
+    let (_, shapes) = shown(&mut app, HIGH);
+    assert!(has(&shapes, off), "{}", words(&shapes));
+    app.known.fill(["0", &fields[1], "7"]);
+    click_on(&mut app, "Use");
+    app.known.open();
+    let (_, shapes) = shown(&mut app, HIGH);
+    assert_eq!(app.known.point().expect("a point").source, Source::Typed);
+    assert!(!has(&shapes, off), "{}", words(&shapes));
 }
 
 #[test]
@@ -638,4 +663,38 @@ fn ink_of(shapes: &[egui::Shape], wanted: &str) -> Option<egui::Color32> {
         egui::Shape::Vec(shapes) => ink_of(shapes, wanted),
         _ => None,
     })
+}
+
+/// Whether the program itself asks for another frame after a click on the text
+/// `wanted`.
+fn asks_after_click(app: &mut App, wanted: &str) -> bool {
+    let (_, shapes) = shown(app, HIGH);
+    let pos = place_of(&shapes, wanted);
+    frame_sized(app, HIGH, vec![egui::Event::PointerMoved(pos)]);
+    frame_sized(app, HIGH, vec![pointer_button(pos, true)]);
+    frame_sized(app, HIGH, vec![pointer_button(pos, false)]);
+    let mut causes = Vec::new();
+    let mut output = app.ctx.clone().run_ui(egui::RawInput::default(), |ui| {
+        causes = ui.ctx().repaint_causes();
+    });
+    output.textures_delta.clear();
+    causes
+        .iter()
+        .any(|cause| cause.file.ends_with("src/app.rs"))
+}
+
+// The views are drawn before the window: a change of it, of the point or of a pick
+// shows in one more frame, which the program asks for.
+#[test]
+fn a_change_of_the_window_the_point_or_the_pick_asks_for_a_frame() {
+    let mut app = stored(&["spp_multi_str1"]);
+    app.map.compare.on = true;
+    assert!(asks_after_click(&mut app, "Known point..."), "the window");
+    assert!(app.known.is_open());
+    app.known.fill(V3);
+    assert!(asks_after_click(&mut app, "Use"), "the point");
+    assert!(app.known.point().is_some() && !app.known.is_open());
+    app.known.open();
+    assert!(asks_after_click(&mut app, "Pick on the map"), "the pick");
+    assert!(app.known.picking());
 }

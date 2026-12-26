@@ -2240,3 +2240,34 @@ fn a_pick_ends_when_the_satellites_are_drawn() {
         "the button is off"
     );
 }
+
+// The satellites are drawn over the globe from far away: the ring of the known point
+// goes with the marks of the tracks.
+#[test]
+fn the_known_point_has_no_ring_while_the_satellites_are_drawn() {
+    // The circles of the size of the ring, without and with satellites.
+    let rings = |with_point: bool| {
+        let mut app = bench(true);
+        if with_point {
+            let place = ecef_to_geodetic(&EcefPosition::from_raw(receiver()));
+            let lat = place.latitude_rad().to_degrees().to_string();
+            let lon = place.longitude_rad().to_degrees().to_string();
+            app.known.open();
+            app.known.fill([&lat, &lon, ""]);
+            app.known.use_fields_of_window();
+        }
+        let count = |shapes: &[Shape]| {
+            let mut all = Vec::new();
+            flat(shapes, &mut all);
+            let ring = |one: &&&Shape| matches!(one, Shape::Circle(c) if c.radius == 9.0 && c.fill == Color32::TRANSPARENT);
+            all.iter().filter(ring).count()
+        };
+        let before = count(&drawn(&mut app, WIDE));
+        press(&mut app, WIDE, "Satellites");
+        [before, count(&drawn(&mut app, WIDE))]
+    };
+    let ([before, after], [with_before, with_after]) = (rings(false), rings(true));
+    // The ring and its rim.
+    assert_eq!(with_before, before + 2, "a ring on the map");
+    assert_eq!(with_after, after, "no ring with the satellites");
+}
