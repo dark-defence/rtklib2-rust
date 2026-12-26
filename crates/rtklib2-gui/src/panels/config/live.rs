@@ -6,11 +6,13 @@ use std::time::Instant;
 
 use eframe::egui;
 use rtklib2_formats::ubx::cfg::keys;
+use rtklib2_formats::ubx::nav::FixType;
+use rtklib2_formats::ubx::nav_svin::NavSvin;
 
 use super::{link, quiet_text, small, speak, warn_color};
-use crate::config_base::{KNOWN, SURVEY};
+use crate::config_base::{self, KNOWN, SURVEY};
 use crate::config_model::{ConfigModel, Place};
-use crate::config_text::{self, trim_number};
+use crate::config_text;
 use crate::message::LiveData;
 use crate::solution_file::grouped;
 
@@ -20,7 +22,7 @@ const TAKE_NAME: &str = "Take the position of now";
 /// Why the button is off.
 const KNOWN_TEXT: &str = "The receiver works with a known point already.";
 const NO_LIVE_TEXT: &str = "No live position from the receiver.";
-const NO_FIX_TEXT: &str = "The receiver has no fix.";
+const NO_FIX_TEXT: &str = "The receiver has no 3D fix.";
 
 /// The warning of a point far from the receiver.
 const FAR_TEXT: &str =
@@ -29,6 +31,10 @@ const FAR_TEXT: &str =
 /// The link that sets the USB port to send corrections.
 const SWITCH_ON_NAME: &str = "Switch on";
 
+/// Said beside the button while no survey is finished: a single fix is metres
+/// off.
+const SOURCE_TEXT: &str = "The best source is an RTK result.";
+
 /// The live data of the receiver and the time of the program.
 pub(crate) struct Seen<'a> {
     pub(crate) live: &'a LiveData,
@@ -36,7 +42,8 @@ pub(crate) struct Seen<'a> {
 }
 
 /// The place that the receiver reports now, or why there is none. NAV-PVT says
-/// whether there is a fix and NAV-HPPOSLLH where it is.
+/// whether the fix is one from satellites with a height and NAV-HPPOSLLH where
+/// it is.
 fn place(seen: &Seen) -> Result<Place, &'static str> {
     let fresh_pvt = seen.live.pvt.as_ref().filter(|one| !one.is_stale(seen.now));
     let fresh_hp = seen
@@ -47,7 +54,15 @@ fn place(seen: &Seen) -> Result<Place, &'static str> {
     let (Some(pvt), Some(hp)) = (fresh_pvt, fresh_hp) else {
         return Err(NO_LIVE_TEXT);
     };
-    let position = hp.value.position.filter(|_| pvt.value.gnss_fix_ok);
+    // A 2D fix holds the last height, and dead reckoning alone uses no satellite.
+    let with_height = matches!(
+        pvt.value.fix_type,
+        FixType::Fix3D | FixType::GnssDeadReckoning | FixType::TimeOnly
+    );
+    let position = hp
+        .value
+        .position
+        .filter(|_| pvt.value.gnss_fix_ok && with_height);
     let position = position.ok_or(NO_FIX_TEXT)?;
     Ok(Place {
         lat_deg: position.lat_deg,
@@ -55,6 +70,19 @@ fn place(seen: &Seen) -> Result<Place, &'static str> {
         height_m: position.height_m,
         accuracy_m: hp.value.h_acc_m.hypot(hp.value.v_acc_m),
     })
+}
+
+/// The survey progress that the receiver reports now.
+fn fresh_svin(seen: &Seen) -> Option<NavSvin> {
+    let svin = seen.live.svin.as_ref();
+    svin.filter(|one| !one.is_stale(seen.now))
+        .map(|one| one.value)
+}
+
+/// The survey that the receiver reports now is finished.
+fn survey_done(model: &ConfigModel, seen: &Seen) -> bool {
+    model.ram_mode() == Some(SURVEY)
+        && fresh_svin(seen).is_some_and(|svin| svin.valid && !svin.active)
 }
 
 /// The button, with the reason beside it while it is off. Without a connection
@@ -71,6 +99,9 @@ pub(super) fn take_button(ui: &mut egui::Ui, model: &mut ConfigModel, seen: &See
         let response = ui.add_enabled(place.is_ok(), egui::Button::new(TAKE_NAME));
         let reason = place.err().filter(|reason| !reason.is_empty());
         speak(ui, response.id, TAKE_NAME, None, reason);
+        if place.is_ok() && !survey_done(model, seen) {
+            small(ui, SOURCE_TEXT);
+        }
         match place {
             Ok(place) if response.clicked() => model.take_position(&place),
             Ok(_) => (),
@@ -143,21 +174,16 @@ fn survey_lines(model: &ConfigModel, seen: &Seen) -> Vec<String> {
     if model.ram_mode() != Some(SURVEY) {
         return one("The survey starts after Write.");
     }
-    let fresh = seen
-        .live
-        .svin
-        .as_ref()
-        .filter(|one| !one.is_stale(seen.now));
-    let Some(svin) = fresh.map(|one| one.value) else {
+    let Some(svin) = fresh_svin(seen) else {
         return one("Survey: waiting for the receiver.");
     };
     let time = time_text(svin.duration_s.into());
     let reached = accuracy_text(svin.mean_accuracy_m);
     if !svin.active {
-        return if svin.valid {
+        return if survey_done(model, seen) {
             vec![
                 format!("Survey done: {time}, {reached} reached."),
-                format!("\"{TAKE_NAME}\" keeps this point as a known point."),
+                format!("\"{TAKE_NAME}\" and Write keep this point as a known point."),
             ]
         } else {
             one("No survey is running.")
@@ -174,18 +200,22 @@ fn survey_lines(model: &ConfigModel, seen: &Seen) -> Vec<String> {
     ) else {
         return lines;
     };
-    // The limit has steps of 0.1 mm.
-    let limit = limit as f64 / 1e4;
+    // A limit of zero has its own words.
+    if limit == 0 {
+        return lines;
+    }
+    let key = keys::TMODE_SVIN_ACC_LIMIT.id;
+    let steps = i64::try_from(limit).unwrap_or(i64::MAX);
+    let text = config_base::field_text(key, steps);
+    let limit = config_base::to_number(key, steps);
     if u64::from(svin.duration_s) < shortest {
         lines.push(format!(
-            "It goes on until both are met: at least {}, and {} m or better.",
-            time_text(shortest),
-            trim_number(limit)
+            "It goes on until both are met: at least {}, and {text} m or better.",
+            time_text(shortest)
         ));
     } else if svin.mean_accuracy_m > limit {
         lines.push(format!(
-            "The shortest time is over. It goes on until the accuracy is {} m or better.",
-            trim_number(limit)
+            "The shortest time is over. It goes on until the accuracy is {text} m or better."
         ));
     }
     lines
@@ -199,6 +229,9 @@ pub(super) fn survey_progress(ui: &mut egui::Ui, model: &ConfigModel, seen: &See
         } else {
             small(ui, line);
         }
+    }
+    if let Some(words) = model.survey_warning() {
+        ui.colored_label(warn_color(ui.visuals()), words);
     }
 }
 

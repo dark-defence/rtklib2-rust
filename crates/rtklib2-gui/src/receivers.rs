@@ -1333,6 +1333,29 @@ mod tests {
     }
 
     #[test]
+    fn a_recording_selected_over_the_card_of_a_survey_turns_the_output_off() {
+        let now = Instant::now();
+        let mut receivers = Receivers::new();
+        let ends = connect_with_mode(receivers.selected_mut(), SURVEY);
+        frame_and_poll(&mut receivers, now);
+        let tag = queued(&ends)[0].0;
+        answer_survey_read(&ends, tag, 0);
+        frame_and_poll(&mut receivers, now);
+        let on: Vec<Request> = queued(&ends).into_iter().map(|one| one.1).collect();
+        assert_eq!(on, [Request::MessagesOn(MessageSet::Survey)]);
+        // The view Configuration goes on to be drawn, now for the recording.
+        let id = receivers.open_recording(PathBuf::from("none.ubx"), now);
+        assert_eq!(id, Some(receivers.selected().id()));
+        frame_and_poll(&mut receivers, now);
+        frame_and_poll(&mut receivers, now);
+        let off: Vec<Request> = queued(&ends).into_iter().map(|one| one.1).collect();
+        assert_eq!(off, [Request::MessagesOff(MessageSet::Survey)]);
+        let recording = receivers.selected();
+        assert!(!recording.has_session());
+        assert_ne!(recording.model.status, NOT_SENT_TEXT, "nothing was tried");
+    }
+
+    #[test]
     fn an_output_that_was_on_or_did_not_answer_stays_as_it_is() {
         let now = Instant::now();
         for value in [Some(1), None] {

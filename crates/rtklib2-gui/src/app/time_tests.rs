@@ -812,8 +812,8 @@ fn play_goes_on_when_the_file_that_it_is_in_is_hidden() {
     assert_eq!(moment(&app), Some(1_001.0));
 }
 
-/// Leaves the pointer on the East plot of the files of [`hundred`], clicks there and
-/// gives the moment that the click kept.
+/// Leaves the pointer on the East plot of the layers of `app`, files or a recording,
+/// clicks there and gives the place of the pointer and the moment that the click kept.
 fn rest_on_a_plot(app: &mut App) -> (egui::Pos2, f64) {
     app.view = View::Plots;
     shown(app, HIGH);

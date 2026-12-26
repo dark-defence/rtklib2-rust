@@ -561,12 +561,13 @@ one day.
 
 **Play** goes through the epochs, and **Pause** stops it. The list beside it gives the
 speed: 1x, 10x, 60x or 600x of the time of the clock, 10x at the start. **Play** starts at
-the moment, or at the beginning when there is none or it is the end. At the end it stops:
-with a live track the map shows the newest data again, else the last epoch stays. A long
-empty time that the slider draws short is jumped over. The slider and the steps work while
-it plays, and it goes on from there. The pointer over a plot does not move the moment
-while it plays; a click does. It pauses when you leave the views that hold the bar: **Map**
-and **Plots**, and the views of a selected recording (see below).
+the moment. It starts at the beginning when there is no moment, when the moment is the
+end, or when it lies outside what the bar goes over. At the end it stops: with a live
+track the map shows the newest data again, else the last epoch stays. A long empty time
+that the slider draws short is jumped over. The slider and the steps work while it plays,
+and it goes on from there. The pointer over a plot does not move the moment while it
+plays; a click does. It pauses when you leave the views that hold the bar: **Map** and
+**Plots**, and the views of a selected recording (see below).
 
 In the views **Map** and **Plots** the key Space plays and pauses, and `,` and `.` step to
 the epoch before and after. The keys work while no field, button or menu has the keyboard,
@@ -595,7 +596,7 @@ keys of the bar work as well. These views and the satellites of the map show the
 at the moment: the values, counts and states as they were then, and the plots over time up
 to there. A new moment can take a short while, and the views keep the one before until it
 is there. A recording is not live, so **Play** stops at its last epoch. The times are GPS
-time.
+time. A recording of one epoch has no bar of its own.
 
 | What is shown | What the time bar does |
 | --- | --- |
@@ -802,16 +803,20 @@ them: think of this before you share a picture of the window.
 point with the position that the receiver reports, and the accuracy with its estimate. It
 writes nothing: **Write** and **Undo** work as for typed numbers. From **Measure the
 point** it also chooses **Known point**, so a finished survey becomes a point that stays.
-The button is off, with the reason beside it, when the receiver has no fix, when no
+The button is off, with the reason beside it, when the receiver has no 3D fix, when no
 position came in the last 3 seconds, and when the receiver works with a known point
-already. When a typed point is more than 50 m from the position of now, a warning says so.
+already. A single position is some metres off: the best source is an RTK result. When a
+typed point is more than 50 m from the position of now, a warning says so. A receiver that
+works with a known point reports that point, so there is no warning then.
 
 While the receiver measures its point, the card shows the time that has passed and the
-accuracy that is reached. The survey goes on until both limits are met, and the card
-says which one is open. When the survey is done, the card says so. For this the program
-turns the message UBX-NAV-SVIN on, in RAM only, while the card of **Measure the point**
-is shown, and off again after that. A receiver that had it on before keeps it on. It
-stays on in RAM when the connection ends while the card is shown, until power off.
+accuracy that is reached. The survey goes on until both limits are met, and the card says
+which one is open. When the survey is done, the card says so. A limit of 0 that the
+receiver holds already gets a warning, and other settings can still be written. To show
+the progress, the program turns the message UBX-NAV-SVIN on, in RAM only, while the card
+of **Measure the point** is shown, and off again after that. A receiver that had it on
+before keeps it on. It stays on in RAM when the connection ends while the card is shown,
+until power off.
 
 When the USB port is set to send no corrections, the card says so and can switch them on.
 

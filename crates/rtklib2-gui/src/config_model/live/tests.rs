@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::config_base::{KNOWN, ROVER, SURVEY};
-use crate::config_model::base::tests::{ram, read};
+use crate::config_model::card_tests::{ram, read};
 use crate::config_model::tests::loaded_with;
 use crate::session::{Request, UserRequest};
 use rtklib2_formats::ubx::cfg::Layer;
@@ -194,4 +194,22 @@ fn the_position_of_now_goes_whole_into_each_chosen_memory() {
     ] {
         assert!(written.contains(&key.id), "{}", key.name);
     }
+}
+
+// No base takes a point with an accuracy of zero: the field says so.
+#[test]
+fn an_accuracy_of_zero_is_the_error_of_the_field_and_is_not_raised() {
+    let (mut model, mut tags) = read(&ram(1, 2, false));
+    model.take_position(&Place {
+        accuracy_m: 0.0,
+        ..place()
+    });
+    let accuracy = keys::TMODE_FIXED_POS_ACC.id;
+    assert_eq!(model.field_text(accuracy), "0.0000");
+    assert_eq!(
+        model.field_error(accuracy).as_deref(),
+        Some("Must be more than 0.")
+    );
+    assert!(model.bar().wrong);
+    assert!(model.press_write(&mut tags).is_empty());
 }
