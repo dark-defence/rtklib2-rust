@@ -307,8 +307,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - { target: antex, seeds: "testdata/antenna/*" }
           - { target: convbin, seeds: "testdata/raw/*" }
           - { target: ntrip, seeds: "testdata/reference/str2str_ntrip_request_*.txt" }
+          - { target: options, seeds: "testdata/options/* testdata/reference/*.conf" }
           - { target: pos, seeds: "testdata/reference/*.pos testdata/station/*" }
           - { target: rinex_nav, seeds: "testdata/rinex/*" }
           - { target: rinex_obs, seeds: "testdata/rinex/*" }
