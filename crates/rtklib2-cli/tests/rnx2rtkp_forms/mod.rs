@@ -18,6 +18,21 @@ const SPP_VELOCITY: [&str; 9] = [
     "00:04:30",
 ];
 
+/// A relative run of the GPS pair with a given base position, before the options
+/// of one form.
+const RELATIVE: [&str; 10] = [
+    "-p",
+    "2",
+    "-sys",
+    "G",
+    "-f",
+    "2",
+    "-r",
+    "-3978242.4348",
+    "3382841.1715",
+    "3649902.7667",
+];
+
 /// The count of velocity words at the end of a line: three values and six of their
 /// covariance.
 const VELOCITY_WORDS: usize = 9;
@@ -75,6 +90,33 @@ fn a_limit_of_the_deviation_gives_the_file_of_c() {
     assert!(last.starts_with("solutions: "), "{last}");
 }
 
+/// The second solution line of four runs of section 44, as the program of section 45
+/// writes it (`commands.txt`, section 64). These runs have receiver dynamics and
+/// 1800 s between epochs, where the covariance update of the unchanged program loses
+/// its digits (known difference KD-RK18 of `rtklib2_core::rtk`). Every other line
+/// is that of the stored file.
+const XYZ_UTC_LINE: &str = "2005/04/02 00:29:47.00, -3976219.6677,  3382372.5405,  3652513.0578,  1,  6,  0.0090,  0.0086,  0.0105, -0.0078,  0.0070, -0.0079,  0.00,  55.3";
+const ENU_JST_LINE: &str = "1316\t552587\t     -953.3329\t     3196.2379\t       -6.3967\t  1\t  6\t  0.0042\t  0.0067\t  0.0143\t  0.0024\t  0.0037\t -0.0018\t  0.00\t  55.3";
+const DEC20_LINE: &str = "1316 520199.99974519427632912993   35.160875035  139.613838609    70.2807   1   6   0.0067   0.0042   0.0143   0.0024  -0.0018   0.0037   0.00   55.3";
+const LONG_SEP_LINE: &str = "1316ABCDEFGHIJKLMNOP520200.000ABCDEFGHIJKLMNOPQRST  35.160875035ABCDEFGHIJKLMNOPQRST 139.613838609ABCDEFGHIJKLMNOPQRST   70.2807ABCDEFGHIJKLMNOPQRST  1ABCDEFGHIJKLMNOPQRST  6ABCDEFGHIJKLMNOPQRST  0.0067ABCDEFGHIJKLMNOPQRST  0.0042ABCDEFGHIJKLMNOPQRST  0.0143ABCDEFGHIJKLMNOPQRST  0.0024ABCDEFGHIJKLMNOPQRST -0.0018ABCDEFGHIJKLMNOPQRST  0.0037ABCDEFGHIJKLMNOPQRST  0.00ABCDEFGHIJKLMNOPQRST  55.3";
+
+/// The separator of the run `long_sep`, and the part of it that the program of C
+/// writes after the week (the difference is in the rustdoc of `rtklib2_formats::pos`).
+const LONG_SEPARATOR: &str = "ABCDEFGHIJKLMNOPQRST";
+const CUT_PART: &str = "ABCDEFGHIJKLMNOP";
+
+/// The stored file `pos_write_<name>.pos` with `second` as its second solution line.
+fn changed_file(name: &str, second: &str) -> String {
+    let c = read_reference_text(&format!("pos_write_{name}.pos"));
+    let lines = lines_of(&c, false);
+    let [_, old] = lines[..] else {
+        panic!("{name}: two solution lines")
+    };
+    let old = old.trim_end_matches(['\r', '\n']);
+    assert_ne!(old, second, "{name}");
+    c.replacen(old, second, 1)
+}
+
 /// The output of `args` with the program line of `c`.
 fn output_of(test: &str, args: &[&str], c: &str) -> String {
     let folder = TempDir::new(test);
@@ -82,6 +124,56 @@ fn output_of(test: &str, args: &[&str], c: &str) -> String {
     let (code, stdout, stderr) = run_in(&workspace(), &join(&[args, &["-o", &output]]));
     assert_eq!((code, stdout.as_str()), (Some(0), ""), "{test}: {stderr}");
     as_c_program(&text(&folder.file("out.pos")), c)
+}
+
+/// The time, decimal and separator options together.
+#[test]
+fn time_and_separator_options_give_the_files_of_c() {
+    let jst = ["-k", "testdata/reference/pos_form_jst.conf"];
+    let runs: [(&str, &str, &[&str], &[&str]); 3] = [
+        (
+            "xyz_utc",
+            XYZ_UTC_LINE,
+            &[],
+            &["-e", "-u", "-t", "-d", "2", "-s", ",", "-ti", "1800"],
+        ),
+        (
+            "enu_jst",
+            ENU_JST_LINE,
+            &jst,
+            &["-a", "-d", "0", "-s", "\\t", "-ti", "1800"],
+        ),
+        ("dec20", DEC20_LINE, &[], &["-d", "20", "-ti", "1800"]),
+    ];
+    for (name, second, conf, options) in runs {
+        let c = changed_file(name, second);
+        let port = output_of(name, &join(&[conf, &RELATIVE, options, &GPS]), &c);
+        assert_c_file(name, &port, &c, true);
+    }
+}
+
+/// The separator of `-s` is written whole; RTKLIB-EX cuts it after the week.
+#[test]
+fn a_long_separator_is_written_whole_by_the_command() {
+    let c = changed_file("long_sep", LONG_SEP_LINE);
+    let options = ["-s", LONG_SEPARATOR, "-ti", "1800"];
+    let port = output_of("long-separator", &join(&[&RELATIVE, &options, &GPS]), &c);
+    let whole: String = c
+        .split_inclusive('\n')
+        .map(|line| match line.starts_with('%') {
+            true => line.to_owned(),
+            false => {
+                assert!(line.contains(CUT_PART), "{line:?}");
+                line.replacen(CUT_PART, LONG_SEPARATOR, 1)
+            }
+        })
+        .collect();
+    if STORED_OUTPUT_HOST && !cfg!(debug_assertions) {
+        assert_eq!(port, whole);
+    }
+    // The bounds read words, so the separator becomes a blank.
+    let [port, whole] = [port, whole].map(|text| text.replace(LONG_SEPARATOR, " "));
+    assert_c_file("long-separator", &port, &whole, false);
 }
 
 /// An option file as a person writes it by hand.
