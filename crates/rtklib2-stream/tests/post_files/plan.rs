@@ -1471,3 +1471,117 @@ fn a_stop_of_prepare_starts_no_further_station() {
     assert_eq!(error.to_string(), "by hand");
     assert!(folder(&temp).is_empty());
 }
+
+/// A span of 200 days with no session length stays one run.
+#[test]
+fn a_long_span_with_no_session_length_is_one_run() {
+    let mut long = template(&[ROVER], &[], &[NAV], "out.pos");
+    let start = time(0.0, 0.0, 0.0);
+    long.span = span(Some(start), Some(start + 200.0 * 86_400.0), 0.0);
+    let runs = plan(&long).expect("plan");
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0].span(), long.span);
+}
+
+/// The second session has no base file, so it is left out, and its rover file is read for
+/// its marks: what stops that reading is the error of the output.
+#[test]
+fn a_bad_rover_file_of_a_skipped_session_is_an_error() {
+    let temp = Temp::new("plan-skipped-rover");
+    let mut hours = two_hours(&temp);
+    let [_, _, navigation] = MARKED;
+    std::fs::copy(navigation, temp.name("r_g.obs")).expect("copy");
+    std::fs::copy(temp.name("r_f.obs"), temp.name("b_f.obs")).expect("copy");
+    hours.files.base = vec![temp.name("b_%H.obs")];
+    hours.output = temp.name("out.pos");
+    let error = single(&hours).expect_err("kind of file");
+    assert!(matches!(error, PostError::FileKind { .. }), "{error}");
+}
+
+/// The rover has marks and no session has its base file: no file is made.
+#[test]
+fn marks_with_no_session_that_ran_make_no_events_file() {
+    let temp = Temp::new("plan-no-session");
+    let rover = border_mark(&temp);
+    let mut sessions = mark_sessions(&rover, &temp.name("out.pos"), 49.0, 10.0);
+    sessions.files.base = vec![temp.name("none.obs")];
+    let results = run_all(
+        &plan(&sessions).expect("plan"),
+        &BasePosition::Header,
+        &output(),
+        &mut |_, _, _| Ok(PostOptions::single(SppOptions::default())),
+        &mut |_| ControlFlow::Continue(()),
+    )
+    .expect("results");
+    assert_eq!(results[0].skipped.len(), 2);
+    assert!(results[0].result.is_err());
+    assert!(results[0].files.is_empty());
+    assert!(!std::path::Path::new(&temp.name("out_events.pos")).exists());
+}
+
+/// The first session has no mark, the second is left out with one, and the events file
+/// cannot be made: a folder has its name. When the third session fails too, its error is
+/// the result.
+#[test]
+fn the_error_of_a_session_goes_out_when_the_events_file_fails_too() {
+    let temp = Temp::new("plan-two-errors");
+    let gone = |line: &str| {
+        (34..40).any(|second| line.starts_with(&format!("> 2008 05 26 05 59 {second}.999")))
+    };
+    let rover = changed_rover(&temp, "", "> 2008 05 26 05 59 40.999", &gone);
+    let mut sessions = mark_sessions(&rover, &temp.name("out.pos"), 44.0, 5.0);
+    sessions.span.start = Some(made_time(31.0));
+    let events = temp.name("out_events.pos");
+    std::fs::create_dir(&events).expect("folder");
+    for third_fails in [false, true] {
+        let mut calls = 0;
+        let results = run_all(
+            &plan(&sessions).expect("plan"),
+            &BasePosition::Header,
+            &output(),
+            &mut |_, _, _| {
+                calls += 1;
+                if third_fails && calls == 2 {
+                    return Err(PostError::Refused("third session".to_owned()));
+                }
+                Ok(PostOptions::single(SppOptions::default()))
+            },
+            &mut |_| ControlFlow::Continue(()),
+        )
+        .expect("results");
+        assert_eq!(results[0].skipped.len(), 1);
+        let error = results[0].result.as_ref().expect_err("an error");
+        if third_fails {
+            assert!(matches!(error, PostError::Refused(_)), "{error}");
+        } else {
+            assert!(matches!(error, PostError::Output { .. }), "{error}");
+        }
+    }
+}
+
+/// The file of the second hour is there when the call lists it and gone when it is read.
+#[test]
+fn a_listed_file_that_is_gone_later_is_an_error() {
+    let temp = Temp::new("plan-gone");
+    let mut hours = two_hours(&temp);
+    hours.output = temp.name("out.pos");
+    let second = temp.name("r_g.obs");
+    let results = run_all(
+        &plan(&hours).expect("plan"),
+        &BasePosition::Header,
+        &output(),
+        &mut |_, _, _| {
+            let _ = std::fs::remove_file(&second);
+            Ok(PostOptions::single(SppOptions::default()))
+        },
+        &mut |_| ControlFlow::Continue(()),
+    )
+    .expect("results");
+    let error = results[0].result.as_ref().expect_err("gone");
+    assert!(
+        matches!(error, PostError::Open { name, .. } if *name == second),
+        "{error}"
+    );
+    assert!(results[0].skipped.is_empty());
+    assert_eq!(results[0].files.first(), Some(&temp.name("out.pos")));
+}
