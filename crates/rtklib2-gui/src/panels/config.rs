@@ -144,7 +144,7 @@ const ERROR_ON_LIGHT: egui::Color32 = egui::Color32::from_rgb(170, 0, 0);
 const WARNING_ON_LIGHT: egui::Color32 = egui::Color32::from_rgb(140, 70, 0);
 
 /// The colour of the words of an error.
-fn error_color(visuals: &egui::Visuals) -> egui::Color32 {
+pub(crate) fn error_color(visuals: &egui::Visuals) -> egui::Color32 {
     if visuals.dark_mode {
         ERROR_ON_DARK
     } else {

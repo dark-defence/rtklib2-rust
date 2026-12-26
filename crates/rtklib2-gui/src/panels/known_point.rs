@@ -6,6 +6,7 @@ use eframe::egui;
 
 use crate::known_point::{FIELD_NAMES, KnownPoint, Source, read, texts, wrong};
 use crate::open::Files;
+use crate::panels::config::error_color;
 use crate::series::origin::TypedPlace;
 
 /// The button that opens the window.
@@ -36,6 +37,8 @@ const ROOM: f32 = 60.0;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Change {
     Used,
+    /// A new point, and the window stays open.
+    Set,
     Removed,
 }
 
@@ -67,6 +70,12 @@ impl KnownPanel {
         self.revision
     }
 
+    /// What the views show of the panel: the number of the point, whether the window
+    /// is open and whether a pick waits.
+    pub(crate) fn state(&self) -> (u64, bool, bool) {
+        (self.revision, self.open, self.picking)
+    }
+
     pub(crate) fn is_open(&self) -> bool {
         self.open
     }
@@ -75,8 +84,10 @@ impl KnownPanel {
         self.picking
     }
 
-    /// Opens the window with the fields of the point; an open one stays as it is.
+    /// Opens the window with the fields of the point; an open one stays as it is. A
+    /// pick that waits ends, so that the window shows.
     pub(crate) fn open(&mut self) {
+        self.picking = false;
         if !self.open {
             self.texts = self.filled.clone();
             self.open = true;
@@ -111,8 +122,8 @@ impl KnownPanel {
     /// Does what the button **Pick on the map** does.
     #[cfg(all(test, debug_assertions))]
     pub(crate) fn start_pick(&mut self) {
-        self.picking = true;
         self.open();
+        self.picking = true;
     }
 
     pub(crate) fn stop_pick(&mut self) {
@@ -127,15 +138,18 @@ impl KnownPanel {
     }
 
     /// Takes the fields as the point, when they are not what the program wrote for it.
+    /// While latitude and longitude stay, so does where the point comes from.
     fn use_fields(&mut self) {
         if self.point.is_some() && self.texts == self.filled {
             return;
         }
         if let Some(place) = read(&self.texts) {
-            self.set(KnownPoint {
-                place,
-                source: Source::Typed,
-            });
+            let same_place = self.texts[..2] == self.filled[..2];
+            let source = match &self.point {
+                Some(point) if same_place => point.source.clone(),
+                _ => Source::Typed,
+            };
+            self.set(KnownPoint { place, source });
         }
     }
 
@@ -171,7 +185,7 @@ impl KnownPanel {
                     .max_height((content.height() - ROOM).max(0.0))
                     .show(ui, |ui| change = self.content(ui, files, can_pick));
             });
-        if !open || change.is_some() {
+        if !open || matches!(change, Some(Change::Used | Change::Removed)) {
             self.open = false;
         }
         change
@@ -193,23 +207,25 @@ impl KnownPanel {
                 if self.texts[i].is_empty() {
                     ui.label(why);
                 } else {
-                    ui.colored_label(ui.visuals().error_fg_color, why);
+                    ui.colored_label(error_color(ui.visuals()), why);
                 }
             }
         }
         ui.label(HEIGHT_TEXT);
+        let mut change = None;
         ui.horizontal_wrapped(|ui| {
             let pick = ui.add_enabled(can_pick, egui::Button::new(PICK_BUTTON));
             if pick.on_disabled_hover_text(SKY_HOVER).clicked() {
                 self.picking = true;
             }
-            self.base_button(ui, files);
+            if self.base_button(ui, files) {
+                change = Some(Change::Set);
+            }
         });
         if let Some(text) = self.point.as_ref().and_then(KnownPoint::source_text) {
             ui.label(text);
         }
         ui.label(CHECK_TEXT);
-        let mut change = None;
         ui.horizontal(|ui| {
             let good = read(&self.texts).is_some();
             if ui.add_enabled(good, egui::Button::new("Use")).clicked() {
@@ -225,13 +241,14 @@ impl KnownPanel {
         change
     }
 
-    /// The button with the list of the files that name a base station.
-    fn base_button(&mut self, ui: &mut egui::Ui, files: &Files) {
+    /// The button with the list of the files that name a base station; says whether
+    /// one gave the point.
+    fn base_button(&mut self, ui: &mut egui::Ui, files: &Files) -> bool {
         let based: Vec<_> = files
             .open_files()
             .filter_map(|open| Some((open.name(), open.file().base?)))
             .collect();
-        ui.add_enabled_ui(!based.is_empty(), |ui| {
+        let listed = ui.add_enabled_ui(!based.is_empty(), |ui| {
             let mut chosen = None;
             let button = ui.menu_button(BASE_BUTTON, |ui| {
                 for (name, base) in &based {
@@ -242,9 +259,12 @@ impl KnownPanel {
                 }
             });
             button.response.on_disabled_hover_text(NO_BASE_HOVER);
+            let set = chosen.is_some();
             if let Some(point) = chosen {
                 self.set(point);
             }
+            set
         });
+        listed.inner
     }
 }

@@ -574,6 +574,7 @@ impl App {
             (dropped, !input.raw.hovered_files.is_empty())
         });
         self.open(dropped);
+        let known_before = self.known.state();
         // A pick waits on the map alone, and Esc ends it.
         let escaped = ui.input(|input| input.key_pressed(egui::Key::Escape));
         if escaped || self.view != View::Map {
@@ -780,13 +781,23 @@ impl App {
         }
         self.rinex_shown = self.rinex.show(ui.ctx()).is_some();
         self.known_window(ui.ctx());
+        // The views are drawn before the window, so a change shows in the next frame.
+        if self.known.state() != known_before {
+            ui.ctx().request_repaint();
+        }
     }
 
     /// Draws the window of the known point, and makes the views use what it changed.
     fn known_window(&mut self, ctx: &egui::Context) {
-        let can_pick = self.view != View::Map || !self.map.sky_drawn;
+        // The satellites leave no ground to click.
+        if self.map.sky_drawn {
+            self.known.stop_pick();
+        }
+        let can_pick = !self.map.sky_drawn;
         match self.known.show(ctx, &self.files, can_pick) {
-            Some(Change::Used) => self.map.compare.reference = Some(Chosen::Point),
+            Some(Change::Used | Change::Set) => {
+                self.map.compare.reference = Some(Chosen::Point);
+            }
             Some(Change::Removed) => {
                 let chosen = &mut self.map.compare.reference;
                 chosen.take_if(|chosen| *chosen == Chosen::Point);
@@ -796,10 +807,6 @@ impl App {
         // A pick is on the map.
         if self.known.picking() && self.view != View::Map {
             self.view = View::Map;
-        }
-        // The views are drawn before the window.
-        if self.known.is_open() {
-            ctx.request_repaint();
         }
     }
 

@@ -1115,7 +1115,7 @@ impl MapView {
         let mut taken = vec![scale.area];
         // Names and the lines at the top have their plate without pictures too.
         let named = Ink::plated(dark, over_pictures);
-        let pick = self.picking.then(|| PICK_TEXT.to_owned());
+        let pick = (self.picking && !self.sky_drawn).then(|| PICK_TEXT.to_owned());
         let top = top_texts(
             &painter,
             &projection,
@@ -1987,7 +1987,8 @@ fn names(
     // The names at points, each with its point.
     let mut texts: Vec<(egui::Pos2, String)> = Vec::new();
     if let Some((at, label)) = known {
-        taken.push(square(at, KNOWN_ARM));
+        // Smaller than the ring with its cross, so that the name can stand beside it.
+        taken.push(square(at, NAME_KEEP - labels::GAP));
         texts.push((at, label.to_owned()));
     }
     // The selected receiver first, the others in the order of their tracks, each with
