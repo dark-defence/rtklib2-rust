@@ -1048,20 +1048,65 @@ fn plots_picture(state: &RenderState) -> Shot {
     settled(state, &mut app)
 }
 
-/// The view Map of a recording in the middle of it, with its time bar.
-fn recording_picture(state: &RenderState, log: &LogFile) -> Shot {
+/// The mean of the track that the library computes from the recording of `app`.
+fn processed_middle(app: &App) -> Geodetic {
+    let tracks = app.entry().model.tracks.tracks().iter();
+    let processed = tracks.filter(|track| matches!(track.origin(), TrackOrigin::Processed(_)));
+    let points: Vec<_> = processed.flat_map(|track| track.points()).collect();
+    let mean = |i| points.iter().map(|point| point.ecef()[i]).sum::<f64>() / points.len() as f64;
+    ecef_to_geodetic(&EcefPosition::from_raw(std::array::from_fn(mean)))
+}
+
+/// The recording of [`sky_recording`] with the receiver that stands at the place that
+/// the library computes from the measurements.
+fn standing_recording() -> LogFile {
+    let moving = sky_recording();
+    let log = LogFile::new("guide-moving", &moving);
+    let mut app = offline_window();
+    open_and_read(&mut app, vec![log.path()]);
+    let place = processed_middle(&app);
+    let (lat, lon) = (place.latitude_rad(), place.longitude_rad());
+    let bytes = standing(&moving, lat.to_degrees(), lon.to_degrees());
+    LogFile::new("guide-standing", &bytes)
+}
+
+/// The width in m of the view Map of the recording: the clouds fill it.
+const CLOUD_VIEW_M: f64 = 7.0;
+
+/// A window on the view Map with the recording of `log` in the middle of it, and the
+/// track without the weight too.
+fn recording_window(log: &LogFile) -> App {
     let mut app = offline_window();
     open_and_read(&mut app, vec![log.path()]);
     app.view = View::Map;
+    let id = app.entry().id();
+    app.receivers.compute_again(id);
+    let ctx = app.ctx.clone();
+    let end = Instant::now() + Duration::from_secs(60);
+    while app.entry().plots().count() < 3 {
+        assert!(Instant::now() < end, "a computation runs");
+        std::thread::sleep(Duration::from_millis(1));
+        app.poll(&ctx);
+    }
+    let place = processed_middle(&app);
     go_to_middle(&mut app);
-    settled(state, &mut app)
+    app.map.camera = Some(Camera {
+        lat: place.latitude_rad(),
+        lon: place.longitude_rad(),
+        width_m: CLOUD_VIEW_M,
+    });
+    app.map.stay();
+    app
+}
+
+/// The view Map of a recording in the middle of it, with its time bar.
+fn recording_picture(state: &RenderState, log: &LogFile) -> Shot {
+    settled(state, &mut recording_window(log))
 }
 
 /// The window Make RINEX files of a recording, before the start.
 fn rinex_picture(state: &RenderState, log: &LogFile) -> Shot {
-    let mut app = offline_window();
-    open_and_read(&mut app, vec![log.path()]);
-    app.view = View::Map;
+    let mut app = recording_window(log);
     app.rinex.open(&log.path());
     settled(state, &mut app)
 }
@@ -1079,7 +1124,7 @@ fn picture_views_of_the_window() {
     std::fs::create_dir_all(&folder).expect("make the folder");
     let state = renderer();
     view_pictures(&state, &folder);
-    let log = LogFile::new("guide-recording", &sky_recording());
+    let log = standing_recording();
     let wide = [
         ("gui-map.png", map_picture(&state)),
         ("gui-satellites.png", satellites_picture(&state)),
@@ -1924,35 +1969,17 @@ fn picture_satellites() {
     }
 }
 
-/// How far the positions of [`sky_recording`] go to the side, in steps of 1e-7 deg of
-/// longitude (about 20 m), and the epochs of one radian of that way.
-const SIDE_E7: f64 = 2_200.0;
-const SIDE_EPOCHS: f64 = 35.0;
-
-/// `frame`, a NAV-HPPOSLLH, with its longitude moved to the side by the way of epoch `k`.
-fn bent(frame: &Frame, k: u32) -> Vec<u8> {
-    // 3.15.7: `lon` is the signed 32 bits at offset 8, in 1e-7 deg.
-    let mut payload = frame.payload().to_vec();
-    let lon = i32::from_le_bytes(payload[8..12].try_into().expect("four bytes"));
-    let side = (SIDE_E7 * (f64::from(k) / SIDE_EPOCHS).sin()).round() as i32;
-    payload[8..12].copy_from_slice(&(lon + side).to_le_bytes());
-    let made = Frame::new(NavHpPosLlh::CLASS, NavHpPosLlh::ID, payload);
-    made.expect("a frame").to_bytes()
-}
-
-/// The recording of [`mixed_dated`] with the satellites and signals of each epoch, and a
-/// way of the receiver that bends.
+/// The recording of [`mixed_dated`] with the satellites and signals of each epoch.
 fn sky_recording() -> Vec<u8> {
     let mut reader = FrameReader::new();
     reader.push(&mixed_dated());
     let (mut bytes, mut k) = (Vec::new(), 0);
     while let Some(frame) = reader.next_frame() {
+        bytes.extend(frame.to_bytes());
         // The position is the last message of each epoch.
         let Some(position) = frame.decode::<NavHpPosLlh>() else {
-            bytes.extend(frame.to_bytes());
             continue;
         };
-        bytes.extend(bent(&frame, k));
         let itow = position.expect("a position").itow_ms;
         k += 1;
         let made = [
@@ -1964,6 +1991,36 @@ fn sky_recording() -> Vec<u8> {
         }
     }
     bytes
+}
+
+/// The radius in m of the cloud of the positions of a receiver that stands.
+const CLOUD_M: f64 = 0.7;
+
+/// `bytes`, with each NAV-HPPOSLLH in a cloud about `lat_deg`, `lon_deg`.
+fn standing(bytes: &[u8], lat_deg: f64, lon_deg: f64) -> Vec<u8> {
+    let mut reader = FrameReader::new();
+    reader.push(bytes);
+    let (mut out, mut k) = (Vec::new(), 0);
+    let east_m = M_PER_DEG * lat_deg.to_radians().cos();
+    while let Some(frame) = reader.next_frame() {
+        if frame.decode::<NavHpPosLlh>().is_none() {
+            out.extend(frame.to_bytes());
+            continue;
+        }
+        k += 1;
+        let spread = |seed| CLOUD_M * 0.5 * (noise(k, seed) + noise(k, seed + 5.0));
+        let lat = lat_deg + spread(1.0) / M_PER_DEG;
+        let lon = lon_deg + spread(2.0) / east_m;
+        // 3.15.7: `lon` and `lat` are signed 32 bits at offsets 8 and 12, in 1e-7 deg.
+        let mut payload = frame.payload().to_vec();
+        for (at, degrees) in [(8, lon), (12, lat)] {
+            let units = (degrees * 1e7).round() as i32;
+            payload[at..at + 4].copy_from_slice(&units.to_le_bytes());
+        }
+        let made = Frame::new(NavHpPosLlh::CLASS, NavHpPosLlh::ID, payload);
+        out.extend(made.expect("a frame").to_bytes());
+    }
+    out
 }
 
 /// Moves the cursor to the middle of the recording and waits for its moment.
