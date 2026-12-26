@@ -71,9 +71,18 @@ impl Gather for Positions {
     }
 }
 
+/// What the row says when the second computation gives no position.
+const NO_POSITION_TEXT: &str = "Without the weight there is no position in this recording.";
+
 /// The track of the recording of `source` without the weight, for the entry `id`. The
-/// stretch of time is the one that the first pass shows.
-fn compute(source: &Source, id: ReceiverId, progress: &Progress) -> Result<TrackStore, String> {
+/// stretch of time is the one that the first pass shows. `read` runs between the reading
+/// and the check that the file is still the same.
+fn compute(
+    source: &Source,
+    id: ReceiverId,
+    progress: &Progress,
+    read: impl FnOnce(),
+) -> Result<TrackStore, String> {
     let gone = || CHANGED_TEXT.to_owned();
     let file = source.open(progress).ok_or_else(gone)?;
     progress.set_total(source.len);
@@ -94,9 +103,14 @@ fn compute(source: &Source, id: ReceiverId, progress: &Progress) -> Result<Track
         Failure::Message(text) => text,
         Failure::Cancelled => String::new(),
     })?;
+    read();
     // A file that was written meanwhile is not the one of the first track.
     source.open(progress).ok_or_else(gone)?;
-    Ok(best.best.tracks)
+    let tracks = best.best.tracks;
+    if tracks.tracks().is_empty() {
+        return Err(NO_POSITION_TEXT.to_owned());
+    }
+    Ok(tracks)
 }
 
 impl Recording {
@@ -120,7 +134,7 @@ impl Recording {
         let source = Arc::clone(replay.source());
         let job = Job::start(
             "recording-again",
-            move |progress| compute(&source, id, progress),
+            move |progress| compute(&source, id, progress, || {}),
             // The window is painted again after a while as long as this runs.
             || {},
         );
@@ -140,5 +154,51 @@ impl Recording {
         };
         self.again = again;
         track
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use rtklib2_core::time::Time;
+
+    use super::*;
+    use crate::intake::tests::LOG;
+    use crate::recording::tests::{LogFile, stretch};
+
+    /// The file of `log` as it is now, as a recording that was read keeps it.
+    fn source(log: &LogFile) -> Source {
+        let data = std::fs::metadata(log.path()).expect("the file");
+        Source {
+            path: log.path(),
+            len: data.len(),
+            changed: data.modified().ok(),
+            base: Instant::now(),
+            start: Time::from_gps_week(1316, 0.0).expect("a time"),
+        }
+    }
+
+    fn run(source: &Source, read: impl FnOnce()) -> Result<TrackStore, String> {
+        compute(source, ReceiverId::FIRST, &Progress::default(), read)
+    }
+
+    #[test]
+    fn a_file_that_changes_while_it_is_read_gives_no_track() {
+        let log = LogFile::new("again-while", LOG);
+        let source = source(&log);
+        assert!(run(&source, || {}).is_ok());
+        let changed = run(&source, || {
+            std::thread::sleep(Duration::from_millis(20));
+            std::fs::write(log.path(), LOG).expect("written again");
+        });
+        assert_eq!(changed.err().as_deref(), Some(CHANGED_TEXT));
+    }
+
+    #[test]
+    fn a_run_with_no_position_says_so() {
+        let log = LogFile::new("again-empty", &stretch(100, 8));
+        let found = run(&source(&log), || {});
+        assert_eq!(found.err().as_deref(), Some(NO_POSITION_TEXT));
     }
 }
