@@ -2283,6 +2283,7 @@ fn file_events(events: &[Event]) -> Vec<PortCorrections> {
     events
         .iter()
         .filter_map(|event| match event {
+            Event::Corrections(PortCorrections::Counts(_)) => None,
             Event::Corrections(event) => Some(event.clone()),
             _ => None,
         })

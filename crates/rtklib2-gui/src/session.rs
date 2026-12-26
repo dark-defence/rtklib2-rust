@@ -63,6 +63,14 @@ const NO_DATA_TEXT: &str =
 /// Name of the I/O thread.
 const THREAD_NAME: &str = "rtklib2-io";
 
+/// Messages of a caster are written to the port in one step until this many bytes are
+/// written (start value, `untested`; about 0.5 s at 38400 baud).
+pub(crate) const FORWARD_STEP_BYTES: usize = 2048;
+
+/// Most bytes of messages of a caster that wait for the port; the oldest ones above it
+/// are dropped (start value, `untested`; about 4 s at 38400 baud).
+pub(crate) const FORWARD_BACKLOG_BYTES: usize = 16_384;
+
 /// The value of a `CFG-MSGOUT` item that turns a message on: it is sent once for every
 /// navigation solution (UBX-22008968 R01, 6.9.11: "output rate of the message", 1
 /// means every epoch).
@@ -378,10 +386,6 @@ pub(crate) struct RequestReport {
 
 /// What the port thread tells about the corrections of a caster.
 #[allow(dead_code, reason = "read by the window of the caster")]
-#[allow(
-    clippy::enum_variant_names,
-    reason = "each of these events is about the file"
-)]
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum PortCorrections {
     /// The first bytes of a caster went to this file.
@@ -396,6 +400,22 @@ pub(crate) enum PortCorrections {
     /// The file of the corrections could not be made or written; the recording of the
     /// receiver goes on.
     FileFailed(String),
+    /// New counters. It can be dropped; the next change sends new ones.
+    Counts(PortCounts),
+}
+
+/// What the port thread has done with the corrections of a caster since the connect of
+/// the port.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct PortCounts {
+    /// Messages written to the receiver.
+    pub(crate) written: u64,
+    /// Messages dropped because too much waited.
+    pub(crate) left_out: u64,
+    /// Messages that wait for the port now.
+    pub(crate) waiting: u64,
+    /// Bytes of the file of the corrections (0 when there is none).
+    pub(crate) file_bytes: u64,
 }
 
 /// What the I/O thread tells the user interface.
@@ -804,20 +824,22 @@ impl EventSink {
     }
 
     /// Sends an event; when the channel is full or older events still wait, drops it and
-    /// counts it. It does not tell whether the user interface is gone: the loop ends when
+    /// counts it, and returns `false`. It does not tell whether the user interface is gone: the loop ends when
     /// the command channel closes, and only `Session::start` checks the result of
     /// `send_reliable`.
-    pub(crate) fn send_lossy(&mut self, event: Event) {
+    pub(crate) fn send_lossy(&mut self, event: Event) -> bool {
         self.flush_pending();
         if !self.pending.is_empty() {
             self.dropped += 1;
             (self.repaint)();
-            return;
+            return false;
         }
-        if let Err(TrySendError::Full(_)) = self.sender.try_send(event) {
+        let sent = self.sender.try_send(event);
+        if let Err(TrySendError::Full(_)) = sent {
             self.dropped += 1;
         }
         (self.repaint)();
+        sent.is_ok()
     }
 
     fn send_spp(&mut self, update: SppUpdate) {
@@ -948,6 +970,44 @@ impl CorrectionsFile {
     }
 }
 
+/// The messages of a caster that wait for the port, oldest first.
+#[derive(Default)]
+struct ForwardQueue {
+    frames: VecDeque<Vec<u8>>,
+    /// Bytes of `frames`.
+    bytes: usize,
+    written: u64,
+    left_out: u64,
+}
+
+impl ForwardQueue {
+    /// Puts the messages at the end and drops the oldest ones above
+    /// [`FORWARD_BACKLOG_BYTES`].
+    fn push(&mut self, frames: &[Rtcm3Frame]) {
+        for frame in frames {
+            let bytes = frame.to_bytes();
+            self.bytes += bytes.len();
+            self.frames.push_back(bytes);
+            while self.bytes > FORWARD_BACKLOG_BYTES && self.pop().is_some() {
+                self.left_out += 1;
+            }
+        }
+    }
+
+    /// Takes the oldest message.
+    fn pop(&mut self) -> Option<Vec<u8>> {
+        let frame = self.frames.pop_front()?;
+        self.bytes -= frame.len();
+        Some(frame)
+    }
+
+    /// Forgets the waiting messages; they are not counted as dropped.
+    fn clear(&mut self) {
+        self.frames.clear();
+        self.bytes = 0;
+    }
+}
+
 /// Result of one step of the loop.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Flow {
@@ -965,6 +1025,9 @@ pub(crate) struct Session<L: ByteLink> {
     recorder: Option<Recorder>,
     /// The file of the corrections of the running recording.
     corrections: CorrectionsFile,
+    forward: ForwardQueue,
+    /// The counters that the user interface has got.
+    told_counts: PortCounts,
     commands: Receiver<Command>,
     read_timeout: Duration,
     /// The time of the connect: the clock of the waiter counts from here.
@@ -989,6 +1052,8 @@ impl<L: ByteLink> Session<L> {
             sink,
             recorder: None,
             corrections: CorrectionsFile::default(),
+            forward: ForwardQueue::default(),
+            told_counts: PortCounts::default(),
             commands,
             read_timeout,
             started: Instant::now(),
@@ -1055,7 +1120,46 @@ impl<L: ByteLink> Session<L> {
         }
     }
 
-    /// Handles the waiting commands, then one read, then the steps (a), (b) and (c).
+    /// Writes waiting messages of a caster, whole ones, until [`FORWARD_STEP_BYTES`] are
+    /// written or none waits.
+    fn write_corrections(&mut self) -> Flow {
+        let mut written = 0;
+        while written < FORWARD_STEP_BYTES {
+            let Some(frame) = self.forward.pop() else {
+                break;
+            };
+            if let Err(error) = self.link.write_all(&frame) {
+                return Flow::Stop(format!("Disconnected: the write failed: {error}"));
+            }
+            written += frame.len();
+            self.forward.written += 1;
+        }
+        Flow::Continue
+    }
+
+    /// Tells the counters of the corrections when they have changed.
+    fn send_counts(&mut self) {
+        let counts = PortCounts {
+            written: self.forward.written,
+            left_out: self.forward.left_out,
+            waiting: self.forward.frames.len() as u64,
+            file_bytes: self
+                .corrections
+                .file
+                .as_ref()
+                .map_or(0, Recorder::bytes_written),
+        };
+        if counts != self.told_counts
+            && self
+                .sink
+                .send_lossy(Event::Corrections(PortCorrections::Counts(counts)))
+        {
+            self.told_counts = counts;
+        }
+    }
+
+    /// Handles the waiting commands, then one read, then the steps (a), (b) and (c), then
+    /// the messages of a caster.
     pub(crate) fn step(&mut self) -> Flow {
         let started = self.started;
         self.step_with(&|| started.elapsed())
@@ -1094,6 +1198,11 @@ impl<L: ByteLink> Session<L> {
                 if let Flow::Stop(reason) = self.send_queued(now) {
                     return Flow::Stop(reason);
                 }
+                // The requests of the user go first; a message is written whole.
+                if let Flow::Stop(reason) = self.write_corrections() {
+                    return Flow::Stop(reason);
+                }
+                self.send_counts();
                 self.sink.flush_pending();
                 match self.core.note_read(count, elapsed, self.read_timeout) {
                     Some(reason) => Flow::Stop(reason.to_owned()),
@@ -1158,6 +1267,11 @@ impl<L: ByteLink> Session<L> {
             }
             Command::Corrections(corrections) => {
                 self.corrections.write(&corrections.bytes, &mut self.sink);
+                if corrections.forward {
+                    self.forward.push(&corrections.frames);
+                } else {
+                    self.forward.clear();
+                }
             }
             Command::Disconnect => return Flow::Stop(DISCONNECTED_TEXT.to_owned()),
         }
