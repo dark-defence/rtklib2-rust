@@ -75,8 +75,8 @@ impl Gather for Positions {
 const NO_POSITION_TEXT: &str = "Without the weight there is no position in this recording.";
 
 /// The track of the recording of `source` without the weight, for the entry `id`. The
-/// stretch of time is the one that the first pass shows. `read` runs between the reading
-/// and the check that the file is still the same.
+/// stretch of time is the one that the first pass shows. `read` runs between the
+/// reading and the check that the file is still the same.
 fn compute(
     source: &Source,
     id: ReceiverId,

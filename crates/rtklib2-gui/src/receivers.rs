@@ -300,8 +300,8 @@ impl Receiver {
     }
 
     /// Whether **Compute without weight** can be asked for: a recording with a position
-    /// of rtklib2 that has no track without the weight, and with a file that is not known
-    /// to have changed.
+    /// of rtklib2 that has no track without the weight, and with a file that is not
+    /// known to have changed.
     pub(crate) fn offers_again(&self) -> bool {
         let Some(recording) = self.recording() else {
             return false;
