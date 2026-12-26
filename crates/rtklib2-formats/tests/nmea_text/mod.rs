@@ -1,0 +1,145 @@
+//! The one rule that compares a sentence of `rtklib2_formats::nmea` with a sentence of the
+//! C program. A test file uses it as `mod common; mod nmea_text;`.
+//!
+//! Text fields are equal. Latitude and longitude are compared by the bound of the position,
+//! as `nmea_reference.rs` explains, and the altitude by half a print step of each side plus
+//! that bound. Speed and course are compared by one print step (0.01 knot, 0.01 deg), the
+//! angle of the error ellipse by one print step (0.001 deg), and the deviations and axes by
+//! `DEVIATION_BOUND`.
+
+#![allow(dead_code, reason = "each test crate uses a part of this module")]
+
+use crate::common::{DEVIATION_BOUND, POSITION_BOUND, read_reference_text};
+use rtklib2_core::consts::RE_WGS84;
+
+/// One print step of the speed and of the course, `%4.2f`.
+const SPEED_STEP: f64 = 0.01;
+
+/// One print step of the angle of the ellipse, `%.3f`.
+const ANGLE_STEP: f64 = 0.001;
+
+/// One print step of the minutes of latitude and longitude, `%010.7f`: 1e-7 arc minutes.
+const MINUTE_STEP: f64 = 1e-7;
+
+/// One print step of the altitude, `%.3f` (m).
+const HEIGHT_STEP: f64 = 0.001;
+
+/// Room for the binary form of two printed numbers that differ by one step.
+const FLOAT_MARGIN: f64 = 1e-9;
+
+/// The lines of the stored file `name` that start with `$GP<id>,`, each with its CR LF.
+pub fn c_lines(name: &str, id: &str) -> Vec<String> {
+    let start = format!("$GP{id},");
+    read_reference_text(name)
+        .split_inclusive("\r\n")
+        .filter(|line| line.starts_with(&start))
+        .map(str::to_string)
+        .collect()
+}
+
+/// The fields of a sentence without its check sum. Panics when the line has no CR LF or its
+/// check sum is not the XOR of the bytes between `$` and `*`.
+pub fn fields<'a>(context: &str, line: &'a str) -> Vec<&'a str> {
+    let text = line.strip_suffix("\r\n").expect("CR LF");
+    let (body, printed) = text.split_once('*').expect("star");
+    let sum = body[1..].bytes().fold(0u8, |sum, byte| sum ^ byte);
+    assert_eq!(format!("{sum:02X}"), printed, "{context}: check sum");
+    body.split(',').collect()
+}
+
+fn number(context: &str, field: &str) -> f64 {
+    field
+        .parse()
+        .unwrap_or_else(|_| panic!("{context}: {field:?} is not a number"))
+}
+
+/// `ddmm.mmmmmmm` or `dddmm.mmmmmmm`, with `digits` digits of degrees, in arc minutes.
+fn arc_minutes(context: &str, field: &str, digits: usize) -> f64 {
+    number(context, &field[..digits]) * 60.0 + number(context, &field[digits..])
+}
+
+/// Metres of one arc minute on a sphere of radius `RE_WGS84`.
+fn metres_per_minute() -> f64 {
+    RE_WGS84 * core::f64::consts::PI / (180.0 * 60.0)
+}
+
+/// Checks latitude (field `first`) and longitude (field `first + 2`) by the position bound.
+fn assert_place(context: &str, ours: &[&str], c: &[&str], first: usize) {
+    let latitude = arc_minutes(context, c[first], 2) / 60.0;
+    for (field, digits, scale) in [(first, 2, 1.0), (first + 2, 3, latitude.to_radians().cos())] {
+        let minutes =
+            arc_minutes(context, ours[field], digits) - arc_minutes(context, c[field], digits);
+        let metres = minutes.abs() * metres_per_minute() * scale;
+        let bound = POSITION_BOUND + 0.5 * MINUTE_STEP * metres_per_minute();
+        assert!(
+            metres <= bound,
+            "{context}: field {field}: {} against {}",
+            ours[field],
+            c[field]
+        );
+    }
+}
+
+/// Checks the fields `places` of both sentences by `bound`.
+fn assert_near(context: &str, ours: &[&str], c: &[&str], places: &[usize], bound: f64) {
+    for &field in places {
+        let difference = (number(context, ours[field]) - number(context, c[field])).abs();
+        assert!(
+            difference <= bound + FLOAT_MARGIN,
+            "{context}: field {field}: {} against {}",
+            ours[field],
+            c[field]
+        );
+    }
+}
+
+/// Checks the fields `places` of both sentences as text.
+fn assert_equal(context: &str, ours: &[&str], c: &[&str], places: &[usize]) {
+    for &field in places {
+        assert_eq!(ours[field], c[field], "{context}: field {field}");
+    }
+}
+
+/// `line` with the fields at the given places replaced, and its check sum made again. A test
+/// puts a value that is not the one of the C program into the C line with it.
+pub fn with_fields(line: &str, changes: &[(usize, String)]) -> String {
+    let mut fields: Vec<String> = fields("with_fields", line)
+        .iter()
+        .map(|field| field.to_string())
+        .collect();
+    for (place, value) in changes {
+        fields[*place].clone_from(value);
+    }
+    let body = fields.join(",");
+    let sum = body[1..].bytes().fold(0u8, |sum, byte| sum ^ byte);
+    format!("{body}*{sum:02X}\r\n")
+}
+
+/// Compares our sentence with the sentence of the C program, both RMC, GGA or GST. With
+/// `angle` false the angle of the error ellipse of GST is not compared.
+pub fn assert_sentence(context: &str, ours: &str, c_line: &str, angle: bool) {
+    let ours = fields(context, ours);
+    let c = fields(context, c_line);
+    assert_eq!(ours.len(), c.len(), "{context}: field count of {c_line}");
+    assert_eq!(ours[0], c[0], "{context}: id");
+    match c[0] {
+        "$GPRMC" => {
+            assert_equal(context, &ours, &c, &[1, 2, 4, 6, 9, 10, 11, 12, 13]);
+            assert_place(context, &ours, &c, 3);
+            assert_near(context, &ours, &c, &[7, 8], SPEED_STEP);
+        }
+        "$GPGGA" => {
+            assert_equal(context, &ours, &c, &[1, 3, 5, 6, 7, 8, 10, 11, 12, 13, 14]);
+            assert_place(context, &ours, &c, 2);
+            assert_near(context, &ours, &c, &[9], HEIGHT_STEP + POSITION_BOUND);
+        }
+        "$GPGST" => {
+            assert_equal(context, &ours, &c, &[1, 2]);
+            assert_near(context, &ours, &c, &[3, 4, 6, 7, 8], DEVIATION_BOUND);
+            if angle {
+                assert_near(context, &ours, &c, &[5], ANGLE_STEP);
+            }
+        }
+        other => panic!("{context}: no rule for {other}"),
+    }
+}
