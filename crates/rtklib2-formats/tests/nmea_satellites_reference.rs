@@ -1,15 +1,28 @@
-//! GSA and GSV against the satellite lines of the stored status file of the run
-//! `multi_static` of the C program (`rtk_multi_static.pos.stat`, commit 62d4677, five
-//! systems). The program that writes this file does not write GSA or GSV, so the test builds
-//! the sentences from these values and compares their fields with the values of the file.
+//! GSA and GSV against two sources.
+//!
+//! First source: the satellite lines of the stored status file of the run `multi_static` of
+//! the C program (`rtk_multi_static.pos.stat`, commit 62d4677, five systems). The program
+//! that writes this file does not write GSA or GSV, so the test builds the sentences from
+//! these values and compares their fields with the values of the file.
+//!
+//! Second source: the GSA and GSV sentences that a receiver wrote into its own log
+//! (`testdata/raw/ubx_20080526.ubx`). The library solves the observations of the same log
+//! (`ubx_20080526_304.obs`, GPS only).
 
 mod common;
+mod convbin;
 
 use std::collections::BTreeMap;
 
-use common::{StatSatellite, parse_stat, read_reference_text};
-use rtklib2_core::sat::{Satellite, System};
-use rtklib2_formats::nmea::{NmeaSatellite, gsa, gsv};
+use common::{StatSatellite, parse_stat, read_reference_text, testdata};
+use rtklib2_core::{
+    sat::{Satellite, System},
+    spp::{Spp, SppSatellite},
+};
+use rtklib2_formats::{
+    nmea::{NmeaSatellite, gsa, gsv},
+    rinex::{read_nav_file, read_obs_file},
+};
 
 /// The fields of each sentence of `text`, after a check of its check sum.
 fn fields(text: &str) -> Vec<Vec<String>> {
@@ -168,4 +181,102 @@ fn status_values_give_the_sentences() {
     }
     assert_eq!(epochs.len(), 120);
     assert!(most_used > 12, "the cut at 12 is not reached: {most_used}");
+}
+
+/// The sentences of one kind of the receiver, without the text between them.
+fn receiver_sentences(log: &[u8], id: &str) -> Vec<Vec<String>> {
+    let text = String::from_utf8_lossy(log);
+    text.match_indices(&format!("$GP{id},"))
+        .map(|(start, _)| {
+            let line = text[start..].split("\r\n").next().expect("a line");
+            fields(line).remove(0)
+        })
+        .collect()
+}
+
+/// Id, elevation, azimuth and signal strength of the GPS satellites of one GSV sentence.
+fn views(line: &[String]) -> impl Iterator<Item = (i32, [String; 3])> + '_ {
+    line[4..]
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .filter(|four| !four[0].is_empty())
+        .map(|four| {
+            let id = four[0].parse().expect("an id");
+            (id, [four[1].clone(), four[2].clone(), four[3].clone()])
+        })
+        .filter(|(id, _)| *id <= 32)
+}
+
+/// The library and the receiver see the same sky: per epoch the same used satellites, the
+/// same signal strengths, elevation and azimuth within 2 deg, the DOP values within 0.06.
+#[test]
+fn a_solved_log_agrees_with_the_sentences_of_the_receiver() {
+    let log = std::fs::read(testdata("raw").join("ubx_20080526.ubx")).expect("stored log");
+    let their_gsa = receiver_sentences(&log, "GSA");
+    let mut their_gsv: Vec<BTreeMap<i32, [String; 3]>> = Vec::new();
+    for line in receiver_sentences(&log, "GSV") {
+        if line[2] == "1" {
+            their_gsv.push(BTreeMap::new());
+        }
+        their_gsv
+            .last_mut()
+            .expect("a first sentence")
+            .extend(views(&line));
+    }
+    let reference = testdata("reference");
+    let epochs = read_obs_file(reference.join("ubx_20080526_304.obs"))
+        .expect("stored observation file")
+        .epochs;
+    let nav = read_nav_file(reference.join("ubx_20080526_304.nav")).expect("navigation file");
+    assert_eq!(
+        (epochs.len(), their_gsa.len(), their_gsv.len()),
+        (242, 242, 242)
+    );
+
+    let mut solver = Spp::new(convbin::options_of(&[System::Gps]));
+    for (index, epoch) in epochs.iter().enumerate() {
+        let context = format!("epoch {index}");
+        let (_, states): (_, Vec<SppSatellite>) = solver
+            .solve_with_satellites(epoch, &nav)
+            .expect("a solution");
+        let satellites: Vec<NmeaSatellite> = states.iter().map(NmeaSatellite::from).collect();
+
+        let ours = fields(&gsa(true, &satellites));
+        assert_eq!(ours.len(), 1, "{context}");
+        let ids = |line: &[String]| {
+            let mut ids: Vec<i32> = line[3..15]
+                .iter()
+                .filter(|field| !field.is_empty())
+                .map(|field| field.parse().expect("an id"))
+                .collect();
+            ids.sort_unstable();
+            ids
+        };
+        let theirs = &their_gsa[index];
+        assert_eq!(ids(&ours[0]), ids(theirs), "{context}: used satellites");
+        for field in 15..18 {
+            let difference = (number(&ours[0][field]) - number(&theirs[field])).abs();
+            assert!(difference <= 0.06, "{context}: DOP {difference}");
+        }
+
+        let mut seen = 0;
+        for line in fields(&gsv(&satellites)) {
+            for (id, [elevation, azimuth, strength]) in views(&line) {
+                let theirs = &their_gsv[index][&id];
+                let elevation = (number(&elevation) - number(&theirs[0])).abs();
+                let azimuth =
+                    (number(&azimuth) - number(&theirs[1]) + 180.0).rem_euclid(360.0) - 180.0;
+                assert!(elevation <= 2.0, "{context}: {id}: elevation {elevation}");
+                assert!(azimuth.abs() <= 2.0, "{context}: {id}: azimuth {azimuth}");
+                assert_eq!(
+                    number(&strength),
+                    number(&theirs[2]),
+                    "{context}: {id}: strength"
+                );
+                seen += 1;
+            }
+        }
+        assert!(seen >= ids(theirs).len(), "{context}: satellites in view");
+    }
 }
