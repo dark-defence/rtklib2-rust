@@ -2199,8 +2199,9 @@ Each row below is complete on its own, with the C place at the reference commit.
   time more than half a day away is replaced with a new decoder, and the filter starts
   again with the first base epoch of the new decoder.
 - Effect: The first base epochs can be missing. With RTCM 3 base data, the ambiguities are
-  estimated again after such a jump of the base time. Base data as decoded events do not
-  start the filter again. The result never depends on the clock of the computer.
+  estimated again after such a jump of the base time, or after more than half a day
+  without base data. Base data as decoded events do not start the filter again. The
+  result never depends on the clock of the computer.
 
 ### LD12
 

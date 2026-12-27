@@ -532,9 +532,9 @@ two inputs.
 - Base position: from the station messages 1005 and 1006, or a fixed position from
   `RtkSessionOptions::base_position`. The antenna height of message 1006 is not added.
 - Time: base observations need the time of a rover epoch, or a time from
-  `RtkSession::set_base_time`. When this time jumps by more than half a day, the session
-  starts a new RTCM decoder, and the filter starts again with the first base epoch of the
-  new decoder. Base data as decoded events do not start the filter again.
+  `RtkSession::set_base_time`. When this time jumps by more than half a day, or the base
+  is silent for more than half a day, the session starts a new RTCM decoder, and the
+  filter starts again with the first base epoch of the new decoder. Base data as decoded events do not start the filter again.
 - `clear_base` drops all data of the base, for a change of the base station. The filter
   starts again.
 - The navigation history is that of the live single point session. After a stop, which

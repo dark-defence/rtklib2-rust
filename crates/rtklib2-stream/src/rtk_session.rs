@@ -68,7 +68,8 @@
 //! the held base epoch stay in use. Several new decoders before that epoch make one new
 //! engine. Only a base frame or base bytes give such an epoch: an epoch of
 //! [`RtkSession::push_base_event`] does not come from the decoder and never starts the
-//! filter again. A shorter gap of the base keeps the engine.
+//! filter again. A shorter gap of the base keeps the engine. A caller that changes from
+//! decoded events of a base to its frames or bytes calls [`RtkSession::clear_base`] first.
 //!
 //! # Navigation data
 //!

@@ -860,7 +860,7 @@ fn base_events_keep_the_filter_over_half_a_day() {
 }
 
 /// What makes the session start a new base decoder in [`solve_after_a_new_decoder`].
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy)]
 enum Restart {
     /// The navigation source changes from `Rover` to `All`.
     Source,
@@ -873,7 +873,7 @@ enum Restart {
 /// The base frames of a new decoder carry a smaller lock time than those before and no
 /// flag. Before the first of them, a solve with the held base epoch makes new phase
 /// biases. From that first frame on the results are those of a new engine.
-fn solve_after_a_new_decoder(restart: Restart) {
+fn solve_after_a_new_decoder(id: &str, restart: Restart) {
     let run = read_rtk_run(RTK_MOVE_RUN);
     let mut chosen = options(
         RtkOptions::default(),
@@ -891,7 +891,7 @@ fn solve_after_a_new_decoder(restart: Restart) {
         base_time(&base_frame(&mut session, &frame));
     }
     let (result, _) = solve(&mut session, &run.rover[30]);
-    assert!(result.is_ok(), "{restart:?} premise: solved before");
+    assert!(result.is_ok(), "{id} premise: solved before");
 
     match restart {
         Restart::Source => {
@@ -914,7 +914,7 @@ fn solve_after_a_new_decoder(restart: Restart) {
     let held = session.base_epoch().expect("the held epoch").clone();
     push_base(&mut session, &held);
     let (result, _) = solve(&mut session, &run.rover[31]);
-    assert!(result.is_ok(), "{restart:?} premise: the held epoch solves");
+    assert!(result.is_ok(), "{id} premise: the held epoch solves");
     let mut session = session.clone();
 
     // The session does not get the first frame, so its first lock time is not zero.
@@ -928,33 +928,33 @@ fn solve_after_a_new_decoder(restart: Restart) {
         let mut signals = base.satellites.iter().flat_map(|sat| &sat.signals);
         assert!(
             index > 32 || signals.all(|signal| signal.lli & 1 == 0),
-            "{restart:?} premise: no flag shows the loss of lock"
+            "{id} premise: no flag shows the loss of lock"
         );
         let rover = &run.rover[index];
         let (result, _) = solve(&mut session, rover);
         let expected = engine.solve(rover, &base, &run.base_position, session.navigation());
-        assert_eq!(bits(&result), bits(&expected), "{restart:?} epoch {index}");
-        assert!(result.is_ok(), "{restart:?} epoch {index} solves");
+        assert_eq!(bits(&result), bits(&expected), "{id} epoch {index}");
+        assert!(result.is_ok(), "{id} epoch {index} solves");
     }
 }
 
 /// S28: a new base decoder because of a new navigation source.
 #[test]
 fn a_new_source_starts_a_new_filter_with_the_first_new_base_epoch() {
-    solve_after_a_new_decoder(Restart::Source);
+    solve_after_a_new_decoder("S28", Restart::Source);
 }
 
 /// S29: a new base decoder because of a base time that the caller replaces twice. The two
 /// decoders give one new filter.
 #[test]
 fn a_replaced_caller_time_starts_a_new_filter_with_the_first_new_base_epoch() {
-    solve_after_a_new_decoder(Restart::CallerTime);
+    solve_after_a_new_decoder("S29", Restart::CallerTime);
 }
 
 /// S30: a new base decoder because of one rover epoch that is far too early.
 #[test]
 fn a_wrong_rover_time_starts_a_new_filter_with_the_first_new_base_epoch() {
-    solve_after_a_new_decoder(Restart::RoverTime);
+    solve_after_a_new_decoder("S30", Restart::RoverTime);
 }
 
 /// An RXM-RAWX frame without measurements.
