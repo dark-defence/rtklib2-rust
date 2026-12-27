@@ -12,6 +12,7 @@ mod common;
 mod rtk_harness;
 
 use common::RTK_MOVE_RUN;
+use proptest::prelude::*;
 use rtk_harness::{RtkRun, read_obs_step, read_rtk_run};
 use rtklib2_core::Error;
 use rtklib2_core::coord::EcefPosition;
@@ -23,6 +24,7 @@ use rtklib2_core::time::Time;
 use rtklib2_formats::navmsg::NavEvent;
 use rtklib2_formats::raw::RawEvent;
 use rtklib2_formats::rtcm3::{Rtcm3Encoder, Rtcm3Frame, StationInfo};
+use rtklib2_formats::ubx::Frame;
 use rtklib2_stream::rtk_session::{
     BasePosition, NavigationSource, RtkSession, RtkSessionEvent, RtkSessionOptions,
 };
@@ -402,6 +404,201 @@ fn a_glonass_message_gets_the_right_day() {
     let mut session = session(&run, RtkOptions::default());
     let _ = solve(&mut session, &at(&run.rover[0], after));
     assert_eq!(base_time(&base_frame(&mut session, &frame)), before, "S15");
+}
+
+/// S16: new options start a new filter and keep the data; options that the engine
+/// refuses change nothing.
+#[test]
+fn set_options_starts_a_new_filter() {
+    let run = read_rtk_run(RTK_MOVE_RUN);
+    let mut session = session(&run, RtkOptions::default());
+    push_navigation(&mut session, &run);
+    for index in 0..3 {
+        push_base(&mut session, &run.base[index]);
+        let _ = solve(&mut session, &run.rover[index]);
+    }
+    let mut refused = session.options().clone();
+    refused.rtk.frequencies = 0;
+    let mut copy = session.clone();
+    assert!(session.set_options(refused).is_err(), "S16 refused");
+    let (kept, _) = solve(&mut session, &run.rover[3]);
+    let (copied, _) = solve(&mut copy, &run.rover[3]);
+    assert_eq!(bits(&kept), bits(&copied), "S16 unchanged");
+    let same = session.options().clone();
+    session.set_options(same).expect("the same options");
+    assert_eq!(session.base_epoch(), Some(&run.base[2]), "S16 base stays");
+    let (result, _) = solve(&mut session, &run.rover[4]);
+    let mut engine = Rtk::new(RtkOptions::default()).expect("options");
+    let expected = engine.solve(&run.rover[4], &run.base[2], &run.base_position, &run.nav);
+    assert_eq!(bits(&result), bits(&expected), "S16 new engine");
+}
+
+/// S17: `clear_base` leaves nothing of the old base and keeps the navigation data.
+#[test]
+fn clear_base_drops_all_of_the_base() {
+    let run = read_rtk_run(RTK_MOVE_RUN);
+    let mut session =
+        RtkSession::new(options(RtkOptions::default(), BasePosition::Stream)).expect("options");
+    push_navigation(&mut session, &run);
+    let frame = msm_frame(&run.base[0], System::Gps, 1077);
+    assert!(base_frame(&mut session, &frame).is_empty(), "S17 no time");
+    push_station(&mut session, &station(run.base_position.into_array(), 0.0));
+    push_base(&mut session, &run.base[0]);
+    let _ = solve(&mut session, &run.rover[0]);
+    let bytes = frame.to_bytes();
+    session.push_base_bytes(&bytes[..bytes.len() / 2], &mut Vec::new());
+    session.clear_base();
+    assert_eq!(session.base_epoch(), None, "S17 epoch");
+    assert_eq!(session.base_station(), None, "S17 station");
+    assert_eq!(session.base_position(), None, "S17 position");
+    let stats = session.stats();
+    assert_eq!(
+        (stats.base_without_time, stats.base_bad_messages),
+        (0, 0),
+        "S17"
+    );
+    assert_eq!(stats.base_reader.frames, 0, "S17 reader");
+    assert!(
+        !session.navigation().ephemerides().is_empty(),
+        "S17 navigation"
+    );
+    let mut out = Vec::new();
+    session.push_base_bytes(&bytes, &mut out);
+    assert!(
+        (base_time(&out) - run.base[0].time).abs() < 1e-3,
+        "S17 new bytes"
+    );
+    push_station(&mut session, &station(run.base_position.into_array(), 0.0));
+    let (result, _) = solve(&mut session, &run.rover[1]);
+    let mut engine = Rtk::new(RtkOptions::default()).expect("options");
+    let base = session.base_epoch().expect("the new base epoch");
+    let expected = engine.solve(&run.rover[1], base, &run.base_position, &run.nav);
+    assert_eq!(bits(&result), bits(&expected), "S17 new engine");
+}
+
+/// S18: a full navigation store stops the session once; after that nothing changes.
+#[test]
+fn a_stopped_session_stays_stopped() {
+    let run = read_rtk_run(RTK_MOVE_RUN);
+    let mut session = session(&run, RtkOptions::default());
+    let record = run.nav.ephemerides()[0].clone();
+    let (week, tow) = record.toe.to_gps_week();
+    let mut events = Vec::new();
+    for id in 0..65 {
+        let mut future = record.clone();
+        future.iode = id;
+        future.toe = Time::from_gps_week(week + 1, tow + f64::from(id)).expect("time");
+        future.toc = future.toe;
+        future.ttr = Time::from_gps_week(week - 1, tow).expect("time");
+        let event = RawEvent::Navigation(NavEvent::Ephemeris(future));
+        session.push_rover_event(event, &mut events);
+    }
+    let stops = events
+        .iter()
+        .filter(|event| matches!(event, RtkSessionEvent::Stopped { .. }))
+        .count();
+    assert_eq!(stops, 1, "S18 one stop");
+    assert!(session.stopped().is_some(), "S18 stopped");
+    let stats = session.stats();
+    let count = events.len();
+    let frame = msm_frame(&run.base[0], System::Gps, 1077);
+    let check = |session: &mut RtkSession, events: &mut Vec<RtkSessionEvent>| {
+        session.push_rover_bytes(&frame.to_bytes(), events);
+        session.push_rover_event(RawEvent::Epoch(run.rover[0].clone()), events);
+        session.push_base_bytes(&frame.to_bytes(), events);
+        session.push_base_frame(&frame, events);
+        session.push_base_event(RawEvent::Epoch(run.base[0].clone()), events);
+        assert_eq!(
+            (events.len(), session.stats()),
+            (count, stats),
+            "S18 nothing"
+        );
+        assert_eq!(session.base_epoch(), None, "S18 no base epoch");
+    };
+    check(&mut session, &mut events);
+    let same = session.options().clone();
+    session.set_options(same).expect("options");
+    session.clear_base();
+    assert!(session.stopped().is_some(), "S18 still stopped");
+    check(&mut session, &mut events);
+}
+
+/// S20: with `interpolate_base` and base epochs that are not after the rover epoch, the
+/// results are those of the engine.
+#[test]
+fn base_interpolation_is_left_to_the_engine() {
+    let run = read_rtk_run(RTK_MOVE_RUN);
+    let mut rtk = RtkOptions::default();
+    rtk.interpolate_base = true;
+    let mut session = session(&run, rtk.clone());
+    push_navigation(&mut session, &run);
+    let mut engine = Rtk::new(rtk).expect("options");
+    for index in 1..6 {
+        push_base(&mut session, &run.base[index - 1]);
+        let (result, _) = solve(&mut session, &run.rover[index]);
+        let (rover, base) = (&run.rover[index], &run.base[index - 1]);
+        let expected = engine.solve(rover, base, &run.base_position, &run.nav);
+        assert_eq!(bits(&result), bits(&expected), "S20 epoch {index}");
+    }
+}
+
+/// S21: a clone is independent, and a station event comes only when the data changed.
+#[test]
+fn a_clone_is_independent_and_the_same_station_gives_no_event() {
+    let run = read_rtk_run(RTK_MOVE_RUN);
+    let mut session = session(&run, RtkOptions::default());
+    let first = station(run.base_position.into_array(), 0.0);
+    assert_eq!(push_station(&mut session, &first).len(), 1, "S21 new");
+    assert!(push_station(&mut session, &first).is_empty(), "S21 same");
+    let mut copy = session.clone();
+    push_base(&mut copy, &run.base[0]);
+    push_station(&mut copy, &station(run.base_position.into_array(), 2.0));
+    assert_eq!(session.base_epoch(), None, "S21 epoch");
+    assert_eq!(session.base_station(), Some(&first), "S21 station");
+}
+
+/// Bytes that no rule limits, with some whole frames between them: a station message of
+/// the base and a measurement message of the rover without measurements.
+fn input() -> impl Strategy<Value = Vec<u8>> {
+    let mut encoder = Rtcm3Encoder::new();
+    encoder.set_station(station([1.0e6, 2.0e6, 6.0e6], 0.0));
+    let base = encoder.encode(1006, false).expect("frame").to_bytes();
+    let mut payload = 1.0e3_f64.to_le_bytes().to_vec();
+    payload.extend(2400_u16.to_le_bytes());
+    payload.extend([0; 6]);
+    let rover = Frame::new(0x02, 0x15, payload).expect("frame").to_bytes();
+    let part = prop_oneof![
+        proptest::collection::vec(any::<u8>(), 0..40),
+        Just(base),
+        Just(rover),
+    ];
+    proptest::collection::vec(part, 0..6).prop_map(|parts| parts.concat())
+}
+
+/// The events and the counters after the bytes, the base first, in pieces of `size`.
+fn pushed(rover: &[u8], base: &[u8], size: usize) -> String {
+    let options = RtkSessionOptions::default();
+    let mut session = RtkSession::new(options).expect("options");
+    let mut events = Vec::new();
+    for piece in base.chunks(size) {
+        session.push_base_bytes(piece, &mut events);
+    }
+    for piece in rover.chunks(size) {
+        session.push_rover_bytes(piece, &mut events);
+    }
+    bits(&(events, session.stats()))
+}
+
+proptest! {
+    /// S22: any bytes in any pieces give no panic and the events of one piece.
+    #[test]
+    fn pieces_of_any_bytes_give_the_same_events(
+        rover in input(),
+        base in input(),
+        size in 1_usize..50,
+    ) {
+        prop_assert_eq!(pushed(&rover, &base, size), pushed(&rover, &base, usize::MAX), "S22");
+    }
 }
 
 /// S19: every mode gives the results of the engine with the same epochs.
