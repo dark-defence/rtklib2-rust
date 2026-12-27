@@ -299,6 +299,8 @@
 //!   rtklib2 keeps `f64` values and both numbers as the file has them.
 
 mod columns;
+#[cfg(test)]
+mod nmea_tests;
 mod options;
 mod read;
 
