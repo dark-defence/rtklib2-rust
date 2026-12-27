@@ -12474,9 +12474,10 @@ crates/rtklib2-cli/tests/rnx2rtkp.rs.
 
 68. Runs of rnx2rtkp with NMEA output
 
-Date of the runs: 2026-12-26. Platform: as section 3. Programs: rnx2rtkp of section 2 and
-str2str of section 21, unchanged, and in (b) rnx2rtkp of section 45. The working folder is
-the repository root. Every run was made twice and gave the same bytes.
+Date of the runs: 2026-12-26, of the last two lines of (a) 2026-12-27. Platform: as section
+3. Programs: rnx2rtkp of section 2 and str2str of section 21, unchanged, and in (b) rnx2rtkp
+of section 45. The working folder is the repository root. Every run was made twice and gave
+the same bytes.
 
 (a) Runs of the unchanged rnx2rtkp. <bin> is the folder of the program, <out> a new folder.
 Run the lines with bash (zsh does not split a variable into words).
@@ -12498,11 +12499,17 @@ Run the lines with bash (zsh does not split a variable into words).
   $B -k $u/post_mark_bad.conf -n -o $O/nmea_mark_bad.nmea $UBX
   printf 'out-solformat=llh\nout-outvel=on\nout-outhead=off\nout-outopt=off\n' > $O/vel.conf
   $B -k $O/vel.conf -p 0 -sys G,E,C -o $O/spp_move_vel.txt $MOVE
+  $B -k $u/rtk_gps_dgps.conf -n -o $O/rtk_gps_dgps.nmea $GPS
+  $B -k $u/rtk_multi_fixed_ar.conf -n -ti 300 -o $O/rtk_multi_fixed_ar.nmea $MULTI
 
 (b) Runs of the rnx2rtkp of section 45, with $B set to that program:
 
   $B -k $u/rtk_gps_ar_inst.conf -n -o $O/stable/rtk_gps_ar_inst.nmea $GPS
   $B -k $u/rtk_multi_ar_inst.conf -n -o $O/stable/rtk_multi_ar_inst.nmea $MULTI
+
+The program of section 45 gives the same bytes as the unchanged one for rtk_gps_dgps.nmea and
+rtk_multi_fixed_ar.nmea, so stable/ has no file of these two runs. In the run of the mode
+fixed every GST line has the angle 0.000.
 
 (c) GGA requests of str2str at 8 positions of which a minute lies half a print step from a
 digit. The script is that of section 66 (b) with this list (latitude, longitude, height);
@@ -12538,6 +12545,8 @@ dca617968b5062ca041643317b8d50f80e1d263831963ee2079c5d263261713e 28622 rtk_multi
 4a3d84ab282ab63b2c55565b2b749d88a41b3e0727399ddca6c8f3d6abba1f2b 1195 nmea_mark_single_events.nmea
 54f95cfa58a2191690e8c59ebf409f2072f2941ec9acf944bb13135c36d6121e 433 nmea_mark_bad_events.nmea
 9c26095e0c8b62ca7c2f827399cc20b568452a74db0cc00c112c5ec68e277d62 69230 spp_move_vel.txt
+76def9be621b4f9ebb4c1df5f54ce0bcf64fae3003b52ae043df8f05e8a38baa 27330 rtk_gps_dgps.nmea
+3896e679fadf96b42c0d6db6e90035e5ed1d982463278d0047a0b7fb50bfad2f 2856 rtk_multi_fixed_ar.nmea
 6d933cbbb3a23ffac1f55746a6e487b320063cadfbe50e41e48bf2f7fcac7ff2 709 str2str_gga_half_digits.txt
 2408cfa3de378fd63c9f1b8fb2acc596cc8c64a5fc0f367a798e7d5d4d235e1e 27330 stable/rtk_gps_ar_inst.nmea
 e4c104013531cccffb845d86ef098969215ca7a47ec8097c8bd1bbb19d1bf0f6 28622 stable/rtk_multi_ar_inst.nmea
