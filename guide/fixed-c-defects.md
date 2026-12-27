@@ -298,7 +298,7 @@ Programs (8).
   code the positions move by at most 0.002 m, all before the first fix; with a large start
   variance of the bias by more: in a trial run of RTKLIB-EX up to 0.009 m. In the mode
   `dgps`, where all rows are code rows, every line of the stored run moves, by at most
-  0.0138 m.
+  0.0128 m.
 
 ### D20
 
