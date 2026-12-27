@@ -1325,20 +1325,20 @@ src/rtksvr.c	51	writesolhead	Real-time server, rtkrcv	New
 src/rtksvr.c	83	saveoutbuf	Real-time server, rtkrcv	New				
 src/rtksvr.c	90	writesol	Real-time server, rtkrcv	New				
 src/rtksvr.c	139	update_glofcn	Real-time server, rtkrcv	New				
-src/rtksvr.c	160	update_obs	Real-time server, rtkrcv	Partly	crates/rtklib2-stream/src/session.rs::sort_satellites		u-blox input for SPP done (rtklib2-stream session.rs); missing: other inputs, RTK and the exclusion list exsats; no test checks it against C (the tests of rtklib2-stream do not count)	
-src/rtksvr.c	180	update_eph	Real-time server, rtkrcv	Partly	crates/rtklib2-stream/src/session.rs::apply_nav_event		u-blox input for SPP done (rtklib2-stream session.rs); missing: other inputs and RTK; no test checks it against C (the tests of rtklib2-stream do not count)	
-src/rtksvr.c	223	update_sbs	Real-time server, rtkrcv	Partly	crates/rtklib2-stream/src/session.rs::apply_nav_event		u-blox input, SBAS ephemeris of message type 9 for SPP done (rtklib2-stream session.rs); missing: the SBAS message buffer, the PRN select and other inputs; no test checks it against C (the tests of rtklib2-stream do not count)	
-src/rtksvr.c	241	update_ionutc	Real-time server, rtkrcv	Partly	crates/rtklib2-stream/src/session.rs::apply_nav_event		u-blox input for SPP done (rtklib2-stream session.rs); missing: other inputs and RTK; no test checks it against C (the tests of rtklib2-stream do not count)	
-src/rtksvr.c	260	update_antpos	Real-time server, rtkrcv	New				
+src/rtksvr.c	160	update_obs	Real-time server, rtkrcv	Partly	crates/rtklib2-stream/src/session.rs::sort_satellites crates/rtklib2-stream/src/rtk_session.rs::hold_base_epoch		u-blox rover (session.rs) and RTCM 3 base (rtk_session.rs) done; missing: other inputs; no test checks it against C (the tests of rtklib2-stream do not count)	
+src/rtksvr.c	180	update_eph	Real-time server, rtkrcv	Partly	crates/rtklib2-stream/src/rover_input.rs::store_nav_event		u-blox input and RTCM 3 base done (rtklib2-stream rover_input.rs); missing: other inputs, navsel 2 and 3; no test checks it against C (the tests of rtklib2-stream do not count)	
+src/rtksvr.c	223	update_sbs	Real-time server, rtkrcv	Partly	crates/rtklib2-stream/src/rover_input.rs::store_nav_event		u-blox input, SBAS ephemeris of message type 9 done (rtklib2-stream rover_input.rs); missing: the SBAS message buffer, the PRN select and other inputs; no test checks it against C (the tests of rtklib2-stream do not count)	
+src/rtksvr.c	241	update_ionutc	Real-time server, rtkrcv	Partly	crates/rtklib2-stream/src/rover_input.rs::store_nav_event		u-blox input done (rtklib2-stream rover_input.rs); missing: other inputs, navsel 2 and 3; no test checks it against C (the tests of rtklib2-stream do not count)	
+src/rtksvr.c	260	update_antpos	Real-time server, rtkrcv	Partly	crates/rtklib2-stream/src/rtk_session.rs::update_station		base position from messages 1005 and 1006 done (rtk_session.rs); missing: rover position from the stream, antenna type and delta (known difference LD12, rustdoc of rtk_session.rs); no test checks it against C (the tests of rtklib2-stream do not count)	
 src/rtksvr.c	314	update_ssr	Real-time server, rtkrcv	Planned				
 src/rtksvr.c	361	update_svr	Real-time server, rtkrcv	New				
-src/rtksvr.c	394	decoderaw	Real-time server, rtkrcv	Partly	crates/rtklib2-stream/src/session.rs::push_bytes crates/rtklib2-stream/src/session.rs::push_frame		u-blox input for SPP done (rtklib2-stream session.rs); missing: other inputs and RTK; no test checks it against C (the tests of rtklib2-stream do not count)	
+src/rtksvr.c	394	decoderaw	Real-time server, rtkrcv	Partly	crates/rtklib2-stream/src/session.rs::push_bytes crates/rtklib2-stream/src/session.rs::push_frame crates/rtklib2-stream/src/rtk_session.rs::push_rover_bytes crates/rtklib2-stream/src/rtk_session.rs::push_rover_frame crates/rtklib2-stream/src/rtk_session.rs::push_base_bytes crates/rtklib2-stream/src/rtk_session.rs::push_base_frame		u-blox input and RTCM 3 base done (session.rs, rtk_session.rs); missing: other inputs; no test checks it against C (the tests of rtklib2-stream do not count)	
 src/rtksvr.c	459	decodefile	Real-time server, rtkrcv	New				
 src/rtksvr.c	529	corr_phase_bias	Real-time server, rtkrcv	Planned				
 src/rtksvr.c	544	periodic_cmd	Real-time server, rtkrcv	New				
 src/rtksvr.c	568	baseline_len	Real-time server, rtkrcv	New				
 src/rtksvr.c	581	send_nmea	Real-time server, rtkrcv	New				
-src/rtksvr.c	641	rtksvrthread	Real-time server, rtkrcv	Partly	crates/rtklib2-stream/src/session.rs::solve_epoch crates/rtklib2-stream/src/session.rs::UbxSppSession		SPP loop done (session.rs); missing: RTK and the rest; no test checks it against C (the tests of rtklib2-stream do not count)	
+src/rtksvr.c	641	rtksvrthread	Real-time server, rtkrcv	Partly	crates/rtklib2-stream/src/session.rs::solve_epoch crates/rtklib2-stream/src/session.rs::UbxSppSession crates/rtklib2-stream/src/rtk_session.rs::RtkSession		SPP loop (session.rs) and RTK loop (rtk_session.rs) done; missing: threads, averaging, output, commands, NMEA; no test checks it against C (the tests of rtklib2-stream do not count)	
 src/rtksvr.c	783	rtksvrinit	Real-time server, rtkrcv	New				yes
 src/rtksvr.c	875	rtksvrfree	Real-time server, rtkrcv	Out			replaced by Rust means: Drop frees the memory	yes
 src/rtksvr.c	892	rtksvrlock	Real-time server, rtkrcv	Out			replaced by Rust means: std::sync::Mutex	yes
