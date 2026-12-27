@@ -263,6 +263,45 @@ impl RtkSession {
         })
     }
 
+    /// Solves the following epochs with `options`.
+    ///
+    /// The engine is new, so the filter starts again, also when the options are the same.
+    /// The navigation data, the base epoch, the station, the bytes of the readers and the
+    /// counters stay. A stopped session stays stopped.
+    ///
+    /// # Errors
+    ///
+    /// The error of [`Rtk::new`] for `options.rtk`; the session is then unchanged.
+    pub fn set_options(&mut self, options: RtkSessionOptions) -> Result<(), Error> {
+        self.rtk = Rtk::new(options.rtk.clone())?;
+        self.selection = Spp::new(options.rtk.single_point_options());
+        self.options = options;
+        Ok(())
+    }
+
+    /// Drops all of the base, for a caller that connects to another base station: the
+    /// waiting bytes, the decoder, the base epoch, the station, the position from the
+    /// stream and the base counters. The engine is new, because the phase biases belong to
+    /// the pair of receivers. The navigation data, the rover input and the time of the base
+    /// decoder stay. A stopped session stays stopped.
+    pub fn clear_base(&mut self) {
+        let mut decoder = Rtcm3Decoder::new();
+        if let Some(time) = self.base_decoder.time() {
+            decoder.set_time(time);
+        }
+        self.base_decoder = decoder;
+        self.base_reader = Rtcm3Reader::new();
+        self.base_epoch = None;
+        self.station = None;
+        self.stream_position = None;
+        self.base_bad_messages = 0;
+        self.base_without_time = 0;
+        // These options made an engine before, so this gives no error.
+        if let Ok(rtk) = Rtk::new(self.options.rtk.clone()) {
+            self.rtk = rtk;
+        }
+    }
+
     /// The options of the session.
     pub fn options(&self) -> &RtkSessionOptions {
         &self.options
