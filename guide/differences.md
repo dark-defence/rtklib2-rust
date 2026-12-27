@@ -665,9 +665,10 @@ Each row below is complete on its own, with the C place at the reference commit.
 - rtklib2 does: Takes the whole forward solution of that epoch, also when one of the two
   solutions has no velocity in a run with dynamics.
 - Effect: The epoch stays in the result. For a missing velocity C can give the mean
-  position instead. In a combined run of the mode `fixed` with dynamics the velocity
-  covariance is zero and has no inverse: RTKLIB-EX writes no solution line, rtklib2 gives
-  the forward solution of each epoch (120 lines in the stored run).
+  position instead; read from the source, no stored data has such an epoch. In a combined
+  run of the mode `fixed` with dynamics the velocity covariance is zero and has no inverse:
+  RTKLIB-EX writes no solution line, rtklib2 gives the forward solution of each epoch
+  (120 lines in the stored run).
 
 ### KD-PP8
 

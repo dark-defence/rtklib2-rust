@@ -335,12 +335,14 @@ pub enum PostError {
     NoBaseData,
     /// The navigation files have no record.
     NoNavigationData,
-    /// The header of the base file has no position.
+    /// The header of the base file has no position, or that of the rover file in the mode
+    /// `fixed`.
     NoHeaderPosition {
-        /// Name of the base file.
+        /// Name of that file.
         name: String,
     },
-    /// The station file has no position of the base station.
+    /// The station file has no position of the base station, or of the rover in the mode
+    /// `fixed`.
     NoStationPosition {
         /// Name of the station.
         station: String,

@@ -841,7 +841,8 @@ pub enum RtkMode {
     StaticStart,
     /// The rover moves, as with [`RtkMode::Kinematic`], but only the codes are used: there
     /// is no phase row, no phase bias state and no integer search. A solution is `Dgps`
-    /// (with [`RtkOptions::output_single`] it can be `Single`), never `Float` or `Fix`.
+    /// (with [`RtkOptions::output_single`] it can be `Single`), never `Float` or `Fix`. The
+    /// slip, lock and outage counts stay 0.
     Dgps,
     /// The rover position is known: at each epoch the position states are set to
     /// [`RtkOptions::rover_position`], and no velocity or acceleration is estimated, also
