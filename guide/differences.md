@@ -9,7 +9,7 @@ Pages: [library](library.md), [convbin](convbin.md), [rnx2rtkp](rnx2rtkp.md),
 The rows of this page are listed by area, in this order: Time and coordinates (4);
 Navigation data (18); Positioning (3); RTK (9); Post-processing (7); Solution and text
 formats (10); Option files (2); RINEX (14); RTCM 3 (12); UBX (11); Converter (8);
-Streams and stream server (58); NTRIP (20); Programs (14). The group "Kept as in C"
+Streams and stream server (61); NTRIP (20); Programs (14). The group "Kept as in C"
 follows them.
 
 ## Reference and what "match" means
@@ -147,6 +147,9 @@ changed branch has a stored comparison on real data.
   C. The group delay comes from the first record in stable sorted order, which a late
   earlier record can replace. C uses the current record of the server. These choices can
   change live results.
+- The live RTK session uses for a rover epoch the last complete base epoch with records
+  that was pushed before it. The C real-time server uses the first base epoch of one read
+  of its streams, so the two can pair epochs in another way.
 
 ## Differences by label
 
@@ -2166,6 +2169,45 @@ Each row below is complete on its own, with the C place at the reference commit.
 - rtklib2 does: An epoch uses only the navigation data of the frames before it.
 - Effect: Results can differ from C for an epoch in a read that holds navigation data
   after the epoch.
+
+### LD10
+
+- Kind: design choice.
+- Defined in: `rtklib2_stream::rtk_session` (file `crates/rtklib2-stream/src/rtk_session.rs`).
+- C place: `src/rtksvr.c`: function `rtksvrthread`, lines 689-720; function `decoderaw`,
+  lines 443-456; function `update_obs`, lines 160-178.
+- C does: Decodes all bytes of one read of every stream first. Then each rover epoch of
+  the read uses the first base epoch of the read. That epoch stays until a later read has
+  a base epoch. A base epoch without records replaces it too.
+- rtklib2 does: A rover epoch uses the last complete base epoch with records that was
+  pushed before it, and the base position and navigation data that were pushed before it.
+- Effect: With at most one base epoch in each read the pairs are the same, when the base
+  data come first. In other cases the age and the solution can differ. The result here
+  does not depend on the size of the pieces.
+
+### LD11
+
+- Kind: design choice.
+- Defined in: `rtklib2_stream::rtk_session` (file `crates/rtklib2-stream/src/rtk_session.rs`).
+- C place: `src/rtksvr.c`: function `rtksvrstart`, lines 1034-1039.
+- C does: Starts the RTCM decoder with the time of the computer.
+- rtklib2 does: Takes the time from the rover epochs, or from `RtkSession::set_base_time`.
+  Base messages that need a time and come before it give no data and are counted.
+- Effect: The first base epochs can be missing. The result never depends on the clock of
+  the computer.
+
+### LD12
+
+- Kind: design choice.
+- Defined in: `rtklib2_stream::rtk_session` (file `crates/rtklib2-stream/src/rtk_session.rs`).
+- C place: `src/rtksvr.c`: function `update_antpos`, lines 278-310; function
+  `rtksvrthread`, lines 701-712.
+- C does: Can take the mean of single point positions as the base position. With antenna
+  type `*` it takes the antenna type, delta and height of the base from the stream.
+- rtklib2 does: Takes the base position from messages 1005 and 1006 or from the options.
+  Antenna values come only from the options.
+- Effect: A base without a position message needs a fixed position. The height of message
+  1006 is shown and not applied.
 
 ### KD-P1
 

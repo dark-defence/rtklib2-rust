@@ -517,6 +517,29 @@ positioning errors are separate from this stop.
 `UbxSppSession::set_options` changes the options of a running session. The navigation data
 stays, and the next epoch starts from no position. A stopped session stays stopped.
 
+## Live RTK positioning
+
+`rtklib2::stream::rtk_session::RtkSession` takes the data of a rover and of a base as they
+come and gives one RTK result for each rover epoch. It opens nothing: the caller reads the
+two inputs.
+
+- In: u-blox bytes, frames or decoded events of the rover, and RTCM 3 bytes, frames or
+  decoded events of the base.
+- Out: events. The main one has the time of the rover epoch, the solution or the reason
+  why there is none, and the time of the base epoch that was used.
+- Order: push the base data first. A rover epoch uses the last complete base epoch that
+  was pushed before it.
+- Base position: from the station messages 1005 and 1006, or a fixed position from
+  `RtkSessionOptions::base_position`. The antenna height of message 1006 is not added.
+- Time: base observations need the time of a rover epoch, or a time from
+  `RtkSession::set_base_time`.
+- `clear_base` drops all data of the base, for a change of the base station. The filter
+  starts again.
+- The navigation history is that of the live single point session. After a stop, which
+  `stopped` shows, start a fresh session.
+
+The session says nothing about accuracy. See [limits and differences](differences.md).
+
 ## Read an option file
 
 `rtklib2::options` reads and writes the option files (`.conf`) of RTKLIB. The set keeps
