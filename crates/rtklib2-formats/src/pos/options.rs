@@ -122,10 +122,11 @@ pub struct PosOptions {
     /// deviation that equals the limit within single precision can fall on the other side
     /// than in RTKLIB-EX. `None`, 0, a negative number and NaN are no limit.
     pub max_deviation: Option<f64>,
-    /// Interval of RMC, GGA and GST in [`PosForm::Nmea`], s (option `out-nmeaintv1`). 0 writes
-    /// every solution, a positive number those whose time of week is within 0.025 s of a
-    /// multiple of it, a number below 0 writes none. A time mark is written whatever a
-    /// positive number says (known difference KD-NM3 of the module `rtklib2_formats::pos`).
+    /// Interval of RMC, GGA and GST in [`PosForm::Nmea`], s (option `out-nmeaintv1`). 0
+    /// writes every solution, a positive number those whose time of week is within 0.025
+    /// s of a multiple of it, a number below 0 writes none. A time mark is written
+    /// whatever a positive number says (known difference KD-NM3 of the module
+    /// `rtklib2_formats::pos`).
     pub nmea_interval: f64,
     /// Interval of GSA and GSV in [`PosForm::Nmea`], s (option `out-nmeaintv2`), as
     /// [`PosOptions::nmea_interval`].

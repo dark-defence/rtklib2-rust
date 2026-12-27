@@ -2,14 +2,15 @@
 //! C program. A test file uses it as `mod common; mod nmea_text;`.
 //!
 //! Text fields are equal. Latitude, longitude and altitude pass through `sin`, `cos`,
-//! `atan2` (engine) and a power function (C), so they are compared by a bound on every host
-//! and build, never as text. All bounds there are print rounding: latitude and longitude
-//! have the position bound of the single point check (`common::POSITION_BOUND`) plus half a
-//! print step of `%010.7f`; the altitude has half a print step of each side plus that bound. Speed and course are compared by one print step (0.01 knot, 0.01 deg), the
-//! angle of the error ellipse by one print step (0.001 deg), and the deviations and axes by
-//! `DEVIATION_BOUND`. One step is right for the angle: the C program and the library differ
-//! by the single precision of the covariance in C, at most 0.00008 deg in the stored runs,
-//! so that two prints differ by one step at most.
+//! `atan2` (engine) and a power function (C), so they are compared by a bound on every
+//! host and build, never as text. All bounds there are print rounding: latitude and
+//! longitude have the position bound of the single point check (`common::POSITION_BOUND`)
+//! plus half a print step of `%010.7f`; the altitude has half a print step of each side
+//! plus that bound. Speed and course are compared by one print step (0.01 knot, 0.01
+//! deg), the angle of the error ellipse by one print step (0.001 deg), and the deviations
+//! and axes by `DEVIATION_BOUND`. One step is right for the angle: the C program and the
+//! library differ by the single precision of the covariance in C, at most 0.00008 deg in
+//! the stored runs, so that two prints differ by one step at most.
 //!
 //! The files of a run are those of the C program with one changed function where the folder
 //! `stable` has them ([`read_stable_or_original_text`]).

@@ -13,12 +13,13 @@
 //! gives that the C program prints in the `.pos` file of the run.
 //!
 //! Source of the expected values: the stored files `spp_gps_0759.nmea`, `spp_move.nmea`
-//! (single point, GPS; GPS, Galileo and BeiDou on a moving receiver), `rtk_gps_ar_inst.nmea`,
-//! `rtk_multi_ar_inst.nmea` (integer ambiguities), `rtk_gps_dgps.nmea` and
-//! `rtk_multi_fixed_ar.nmea` (a run of the mode `dgps` and one of the mode `fixed`) and
-//! `nmea_hold.nmea` in `testdata/reference`. The angle of GST in the run of the mode `fixed`
-//! has no check. `nmea_hold_xyz.txt` is the same run of `nmea_hold.nmea` in XYZ
-//! form; its solutions are read from the C text, so the check covers the sentences only.
+//! (single point, GPS; GPS, Galileo and BeiDou on a moving receiver),
+//! `rtk_gps_ar_inst.nmea`, `rtk_multi_ar_inst.nmea` (integer ambiguities),
+//! `rtk_gps_dgps.nmea` and `rtk_multi_fixed_ar.nmea` (a run of the mode `dgps` and one of
+//! the mode `fixed`) and `nmea_hold.nmea` in `testdata/reference`. The angle of GST in
+//! the run of the mode `fixed` has no check. `nmea_hold_xyz.txt` is the same run of
+//! `nmea_hold.nmea` in XYZ form; its solutions are read from the C text, so the check
+//! covers the sentences only.
 //! The bounds are those of the module `nmea_text`.
 //!
 //! The library has the filter of the C program with one changed function (known difference

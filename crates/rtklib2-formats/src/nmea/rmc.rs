@@ -51,19 +51,19 @@ impl RmcWriter {
     /// The RMC sentence of `solution`, with check sum and CR LF.
     ///
     /// Fields: time of day of UTC `hhmmss.ss`; `A`; latitude `ddmm.mmmmmmm` and its
-    /// letter; longitude `dddmm.mmmmmmm` and its letter; speed (knots); course (deg); date
-    /// `ddmmyy`; magnetic variation 0.0 and `E`; mode letter (`A` single, `D`
-    /// differential and SBAS, `F` float RTK, `R` fixed RTK, `P` precise point); `V`. The speed
-    /// is the horizontal part of the velocity (known difference KD-NM5). A solution without
-    /// velocity counts as speed 0. The second is carried from 0.995 before the date is
-    /// made. A course that would print as 360.00 prints as 0.00 (known difference KD-NM2
-    /// of [`crate::nmea`]).
+    /// letter; longitude `dddmm.mmmmmmm` and its letter; speed (knots); course (deg);
+    /// date `ddmmyy`; magnetic variation 0.0 and `E`; mode letter (`A` single, `D`
+    /// differential and SBAS, `F` float RTK, `R` fixed RTK, `P` precise point); `V`. The
+    /// speed is the horizontal part of the velocity (known difference KD-NM5). A solution
+    /// without velocity counts as speed 0. The second is carried from 0.995 before the
+    /// date is made. A course that would print as 360.00 prints as 0.00 (known difference
+    /// KD-NM2 of [`crate::nmea`]).
     ///
-    /// Known difference KD-NM4, mode letter of a float solution. RTKLIB-EX prints `R` for a
-    /// float and for a fixed RTK solution. Here a float solution prints `F`. In the mode field
-    /// of NMEA 0183 `R` means RTK with fixed integers and `F` RTK with float ambiguities (field
-    /// list read in "NMEA Revealed" of the gpsd project). The GGA sentence of the same solution
-    /// has quality 5 for float and 4 for fixed.
+    /// Known difference KD-NM4, mode letter of a float solution. RTKLIB-EX prints `R` for
+    /// a float and for a fixed RTK solution. Here a float solution prints `F`. In the
+    /// mode field of NMEA 0183 `R` means RTK with fixed integers and `F` RTK with float
+    /// ambiguities (field list read in "NMEA Revealed" of the gpsd project). The GGA
+    /// sentence of the same solution has quality 5 for float and 4 for fixed.
     ///
     /// ```
     /// use rtklib2_core::coord::EcefPosition;
