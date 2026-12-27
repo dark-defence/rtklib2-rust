@@ -115,6 +115,10 @@ const GAP_DECIMALS: usize = DT_DECIMALS;
 const AGE_DECIMALS: usize = 1;
 const RATIO_DECIMALS: usize = 1;
 
+/// The steps of one second and of the ratio one that their decimals show.
+const AGE_STEPS: f64 = 10.0;
+const RATIO_STEPS: f64 = 10.0;
+
 /// The value of the row "ratio" of a solution without one.
 const NO_RATIO_TEXT: &str = "none";
 
@@ -211,14 +215,29 @@ fn rtk_options_text(options: &RtkOptions) -> String {
     )
 }
 
-/// A length in m with the decimals of a NAV-PVT length. A value that rounds to zero has
-/// no minus sign.
-fn metres_text(value: f64) -> String {
-    let text = format!("{value:.PVT_METRE_DECIMALS$}");
+/// `value` with `decimals`. A value that rounds to zero has no minus sign.
+fn fixed_text(value: f64, decimals: usize) -> String {
+    let text = format!("{value:.decimals$}");
     match text.strip_prefix('-') {
         Some(rest) if rest.chars().all(|c| c == '0' || c == '.') => rest.to_owned(),
         _ => text,
     }
+}
+
+/// A length in m with the decimals of a NAV-PVT length.
+fn metres_text(value: f64) -> String {
+    fixed_text(value, PVT_METRE_DECIMALS)
+}
+
+/// The age of base data in s. An age above the limit is rounded up, so that it never
+/// shows as the limit.
+fn age_text(age: f64) -> String {
+    let age = if age > rtk_options().rtk.max_age {
+        (age * AGE_STEPS).ceil() / AGE_STEPS
+    } else {
+        age
+    };
+    fixed_text(age, AGE_DECIMALS)
 }
 
 /// A position: latitude and longitude in degrees, the height above the ellipsoid in m.
@@ -359,6 +378,8 @@ fn ratio_text(solution: &Solution) -> String {
     match solution.ratio.filter(|&ratio| ratio > 0.0) {
         Some(ratio) => {
             let needed = rtk_options().rtk.ambiguity.ratio_threshold;
+            // Rounded down: a ratio under the limit never shows as the limit.
+            let ratio = (ratio * RATIO_STEPS).floor() / RATIO_STEPS;
             format!("{ratio:.RATIO_DECIMALS$}, a fix needs {needed:.RATIO_DECIMALS$}")
         }
         None => NO_RATIO_TEXT.to_owned(),
@@ -368,8 +389,9 @@ fn ratio_text(solution: &Solution) -> String {
 /// The value of the row "base"; `None` before the newest epoch used a base epoch.
 fn base_text(base: BaseFacts) -> Option<String> {
     let mut text = format!(
-        "data {:.AGE_DECIMALS$} s old, {} satellites",
-        base.age_s?, base.satellites?
+        "data {} s old, {} satellites",
+        age_text(base.age_s?),
+        base.satellites?
     );
     if let Some(distance) = base.baseline_m {
         text.push_str(&format!(", {} away", distance_text(distance)));
@@ -434,8 +456,9 @@ fn rows_of(newest: &Newest, spp: &SppModel, rtk: bool) -> Vec<(&'static str, Str
 fn no_solution_text(error: &Error) -> String {
     match error {
         Error::AgeOfDifferential { age } if *age > 0.0 => format!(
-            "No solution: the base data are {age:.AGE_DECIMALS$} s old, the limit is {} s. \
-             See the view Corrections.",
+            "No solution: the base data are {} s old, the limit is {} s. See the view \
+             Corrections.",
+            age_text(*age),
             rtk_options().rtk.max_age
         ),
         // The `Display` text of the library, never `Debug`.
@@ -1151,6 +1174,36 @@ mod tests {
         assert_eq!(view.mark, Some(SolutionKind::Corrected));
         assert_eq!(kind_name(SolutionKind::Corrected), "corrected");
         assert!(row(&view, "rtklib2").contains(", Q 4 corrected, ns 9, "));
+    }
+
+    // A ratio under the limit never shows as the limit, an age above it neither, and no
+    // age shows as "-0.0".
+    #[test]
+    fn a_rounded_value_never_says_the_wrong_side_of_its_limit() {
+        let mut made = crate::live_spp::tests::solution(epoch_time(1.0), ecef(0.0, 0.0, 0.0));
+        for (ratio, text) in [(2.96, "2.9"), (2.9999, "2.9"), (3.0, "3.0"), (3.19, "3.1")] {
+            made.ratio = Some(ratio);
+            assert_eq!(ratio_text(&made), format!("{text}, a fix needs 3.0"));
+        }
+        for (age, text) in [(30.0, "30.0"), (30.001, "30.1"), (31.4, "31.4")] {
+            assert_eq!(age_text(age), text);
+        }
+        assert_eq!(
+            no_solution_text(&Error::AgeOfDifferential { age: 30.04 }),
+            "No solution: the base data are 30.1 s old, the limit is 30 s. See the view \
+             Corrections."
+        );
+        for (age, text) in [(-0.001, "0.0"), (-0.04, "0.0"), (-0.2, "-0.2")] {
+            let base = BaseFacts {
+                satellites: Some(9),
+                age_s: Some(age),
+                ..BaseFacts::default()
+            };
+            assert_eq!(
+                base_text(base),
+                Some(format!("data {text} s old, 9 satellites"))
+            );
+        }
     }
 
     // No state text holds the `Debug` form of an error.
