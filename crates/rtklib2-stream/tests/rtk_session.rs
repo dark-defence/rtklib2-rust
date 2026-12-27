@@ -12,17 +12,20 @@ mod common;
 mod rtk_harness;
 
 use common::RTK_MOVE_RUN;
-use rtk_harness::{RtkRun, read_rtk_run};
+use rtk_harness::{RtkRun, read_obs_step, read_rtk_run};
 use rtklib2_core::Error;
 use rtklib2_core::coord::EcefPosition;
 use rtklib2_core::obs::ObsEpoch;
 use rtklib2_core::rtk::{Rtk, RtkMode, RtkOptions};
+use rtklib2_core::sat::System;
 use rtklib2_core::spp::Solution;
 use rtklib2_core::time::Time;
 use rtklib2_formats::navmsg::NavEvent;
 use rtklib2_formats::raw::RawEvent;
-use rtklib2_formats::rtcm3::StationInfo;
-use rtklib2_stream::rtk_session::{BasePosition, RtkSession, RtkSessionEvent, RtkSessionOptions};
+use rtklib2_formats::rtcm3::{Rtcm3Encoder, Rtcm3Frame, StationInfo};
+use rtklib2_stream::rtk_session::{
+    BasePosition, NavigationSource, RtkSession, RtkSessionEvent, RtkSessionOptions,
+};
 
 /// The exact text of a value: every digit of every number, and the sign of a zero.
 fn bits<T: std::fmt::Debug>(value: &T) -> String {
@@ -132,6 +135,42 @@ fn at(epoch: &ObsEpoch, time: Time) -> ObsEpoch {
     let mut epoch = epoch.clone();
     epoch.time = time;
     epoch
+}
+
+/// The frame of one MSM7 message with the records of one system of the epoch. Each
+/// signal gets the slot of its frequency; a second signal of a slot is left out.
+fn msm_frame(epoch: &ObsEpoch, system: System, number: u16) -> Rtcm3Frame {
+    let mut epoch = epoch.clone();
+    epoch
+        .satellites
+        .retain(|record| record.satellite.system() == system);
+    for record in &mut epoch.satellites {
+        let mut used = Vec::new();
+        record.signals.retain_mut(|signal| {
+            signal.source_slot = signal.code.frequency_index(system);
+            let fresh = signal.source_slot.is_some() && !used.contains(&signal.source_slot);
+            used.push(signal.source_slot);
+            fresh
+        });
+    }
+    assert!(!epoch.satellites.is_empty(), "a satellite of the system");
+    let mut encoder = Rtcm3Encoder::new();
+    encoder.set_observations(epoch).expect("observations");
+    encoder.encode(number, false).expect("frame")
+}
+
+fn base_frame(session: &mut RtkSession, frame: &Rtcm3Frame) -> Vec<RtkSessionEvent> {
+    let mut out = Vec::new();
+    session.push_base_frame(frame, &mut out);
+    out
+}
+
+/// The time of the one base epoch of a list of events.
+fn base_time(events: &[RtkSessionEvent]) -> Time {
+    match events {
+        [RtkSessionEvent::BaseEpoch { time, .. }] => *time,
+        other => panic!("not one base epoch: {other:?}"),
+    }
 }
 
 /// S2: a base epoch without a position gives the typed error; after a station message
@@ -254,6 +293,142 @@ fn only_a_station_position_far_from_the_centre_counts() {
         "S10 station event"
     );
     assert_eq!(fixed.base_position(), Some(fixed_position), "S10 position");
+}
+
+/// S11: base ephemerides are used with `All` and dropped with `Rover`; the same record
+/// from both sides is one record.
+#[test]
+fn the_navigation_source_decides_about_base_records() {
+    let run = read_rtk_run(RTK_MOVE_RUN);
+    let record = run.nav.ephemerides()[0].clone();
+    let event = || RawEvent::Navigation(NavEvent::Ephemeris(record.clone()));
+    let mut all = session(&run, RtkOptions::default());
+    let events = base_event(&mut all, event());
+    assert!(
+        matches!(events[..], [RtkSessionEvent::Ephemeris { .. }]),
+        "S11 event"
+    );
+    all.push_rover_event(event(), &mut Vec::new());
+    assert_eq!(all.navigation().ephemerides().len(), 1, "S11 one record");
+    for (source, solves) in [
+        (NavigationSource::All, true),
+        (NavigationSource::Rover, false),
+    ] {
+        let mut chosen = options(
+            RtkOptions::default(),
+            BasePosition::Fixed(run.base_position),
+        );
+        chosen.navigation = source;
+        let mut session = RtkSession::new(chosen).expect("options");
+        let records = run.nav.ephemerides().iter().cloned();
+        let glonass = run.nav.glonass_ephemerides().iter().cloned();
+        for event in records
+            .map(NavEvent::Ephemeris)
+            .chain(glonass.map(NavEvent::GlonassEphemeris))
+        {
+            base_event(&mut session, RawEvent::Navigation(event));
+        }
+        push_base(&mut session, &run.base[0]);
+        let (result, _) = solve(&mut session, &run.rover[0]);
+        assert_eq!(result.is_ok(), solves, "S11 {source:?}");
+        let empty = session.navigation().ephemerides().is_empty();
+        assert_eq!(empty, !solves, "S11 store {source:?}");
+    }
+}
+
+/// S12 (known difference LD11): a base observation before any time is counted; a rover
+/// epoch or the caller gives the time.
+#[test]
+fn base_observations_need_a_time() {
+    let run = read_rtk_run(RTK_MOVE_RUN);
+    let frame = msm_frame(&run.base[0], System::Gps, 1077);
+    let mut by_rover = session(&run, RtkOptions::default());
+    assert!(base_frame(&mut by_rover, &frame).is_empty(), "S12 no epoch");
+    assert_eq!(by_rover.stats().base_without_time, 1, "S12 counted");
+    assert_eq!(by_rover.stats().base_bad_messages, 0, "S12 not bad");
+    let _ = solve(&mut by_rover, &run.rover[0]);
+    let time = base_time(&base_frame(&mut by_rover, &frame));
+    assert!((time - run.base[0].time).abs() < 1e-3, "S12 after a rover");
+    let mut by_caller = session(&run, RtkOptions::default());
+    by_caller.set_base_time(run.rover[0].time);
+    let time = base_time(&base_frame(&mut by_caller, &frame));
+    assert!((time - run.base[0].time).abs() < 1e-3, "S12 set by caller");
+}
+
+/// S13: the base time of the last second of a week, with the rover in the next week.
+#[test]
+fn a_week_end_between_base_and_rover_keeps_the_age() {
+    let run = read_rtk_run(RTK_MOVE_RUN);
+    let week = run.rover[0].time.to_gps_week().0;
+    let before = Time::from_gps_week(week, 604_799.0).expect("time");
+    let after = Time::from_gps_week(week + 1, 0.0).expect("time");
+    let frame = msm_frame(&at(&run.base[0], before), System::Gps, 1077);
+    let mut session = session(&run, RtkOptions::default());
+    let _ = solve(&mut session, &at(&run.rover[0], after));
+    assert_eq!(base_time(&base_frame(&mut session, &frame)), before, "S13");
+    let (_, base) = solve(&mut session, &at(&run.rover[0], after));
+    assert_eq!(base.map(|base| after - base), Some(1.0), "S13 age");
+}
+
+/// S14: a first rover time that is 10 weeks too early does not spoil the later base
+/// times.
+#[test]
+fn a_wrong_first_rover_time_heals() {
+    let run = read_rtk_run(RTK_MOVE_RUN);
+    let right = run.rover[0].time;
+    let early = right + -10.0 * 604_800.0;
+    let frame = msm_frame(&run.base[0], System::Gps, 1077);
+    let mut session = session(&run, RtkOptions::default());
+    let _ = solve(&mut session, &at(&run.rover[0], early));
+    let wrong = base_time(&base_frame(&mut session, &frame));
+    assert!((wrong - run.base[0].time).abs() > 604_800.0, "S14 premise");
+    let _ = solve(&mut session, &run.rover[0]);
+    let time = base_time(&base_frame(&mut session, &frame));
+    assert!((time - run.base[0].time).abs() < 1e-3, "S14 right again");
+}
+
+/// S15: a GLONASS message one second before the end of its day (21:00 UTC), with the
+/// rover one second after it.
+#[test]
+fn a_glonass_message_gets_the_right_day() {
+    let run = read_rtk_run(RTK_MOVE_RUN);
+    let (week, tow) = run.rover[0].time.to_gps_week();
+    // 21:00:00 UTC is 21:00:18 GPST at the date of the data.
+    let day_end = tow - tow % 86_400.0 + 21.0 * 3_600.0 + 18.0;
+    let before = Time::from_gps_week(week, day_end - 1.0).expect("time");
+    let after = Time::from_gps_week(week, day_end + 1.0).expect("time");
+    let glonass = read_obs_step("rinex/STR100AUS_R_20263000000_01H_30S_MO.rnx", None);
+    let frame = msm_frame(&at(&glonass.epochs[0], before), System::Glonass, 1087);
+    let mut session = session(&run, RtkOptions::default());
+    let _ = solve(&mut session, &at(&run.rover[0], after));
+    assert_eq!(base_time(&base_frame(&mut session, &frame)), before, "S15");
+}
+
+/// S19: every mode gives the results of the engine with the same epochs.
+#[test]
+fn every_mode_gives_the_results_of_the_engine() {
+    let run = read_rtk_run(RTK_MOVE_RUN);
+    for mode in [
+        RtkMode::Kinematic,
+        RtkMode::Static,
+        RtkMode::StaticStart,
+        RtkMode::Dgps,
+        RtkMode::Fixed,
+    ] {
+        let mut rtk = RtkOptions::default();
+        rtk.mode = mode;
+        rtk.rover_position = Some(run.base_position);
+        let mut session = session(&run, rtk.clone());
+        push_navigation(&mut session, &run);
+        let mut engine = Rtk::new(rtk).expect("options");
+        for index in 0..5 {
+            push_base(&mut session, &run.base[index]);
+            let (result, _) = solve(&mut session, &run.rover[index]);
+            let (rover, base) = (&run.rover[index], &run.base[index]);
+            let expected = engine.solve(rover, base, &run.base_position, &run.nav);
+            assert_eq!(bits(&result), bits(&expected), "S19 {mode:?} {index}");
+        }
+    }
 }
 
 /// S19: the mode `Fixed` needs the position of the rover already at the start.
