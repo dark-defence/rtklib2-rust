@@ -1,7 +1,8 @@
-//! The live rtklib2 SPP solution of the program.
+//! The live rtklib2 SPP solution of the program. The names `Spp...` mean the live
+//! position of rtklib2, by either method: single point or RTK.
 //!
 //! The I/O thread gives each UBX frame also to a [`SppFeed`], which holds one
-//! `UbxSppSession` of `rtklib2-stream`. The feed collects what the session says and the
+//! `UbxSppSession` of `rtklib2-stream` or the RTK session of [`crate::live_rtk`]. The feed collects what the session says and the
 //! thread sends it to the window as one [`SppUpdate`] for each read. The window keeps the
 //! newest epoch and pairs each solution with the UBX-NAV-PVT of the same epoch
 //! ([`SppModel`]), so that the panel can show the difference of the two.
@@ -32,12 +33,14 @@ use rtklib2_core::ephemeris::{LiveNavigationError, Navigation};
 use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::spp::{Solution, SppOptions};
 use rtklib2_core::time::Time;
+use rtklib2_formats::rtcm3::Rtcm3Frame;
 use rtklib2_formats::ubx::Frame;
 use rtklib2_formats::ubx::nav::FixType;
 use rtklib2_stream::session::{SessionEvent, SessionStats, UbxSppSession};
 
 use crate::compare::{Difference, difference};
 use crate::history::{GeoPoint, SHORTEST_MEASUREMENT_PERIOD};
+use crate::live_rtk::{BaseFacts, RtkEngine};
 use crate::message::{LiveData, STALE_LIMIT, is_stale};
 use crate::session::{MessageSet, Request};
 
@@ -82,6 +85,11 @@ impl SppRun {
     /// The method of the run.
     pub(crate) fn method(self) -> Method {
         self.method
+    }
+
+    /// True when both runs use the same kind of session.
+    fn same_kind(self, other: SppRun) -> bool {
+        (self.method == Method::Rtk) == (other.method == Method::Rtk)
     }
 
     /// True when the run weights by signal strength.
@@ -213,6 +221,8 @@ pub(crate) struct SppUpdate {
     /// The counters of the session. The field `reader` is zero: the feed cuts the frames
     /// itself and uses `push_frame`.
     pub(crate) stats: SessionStats,
+    /// What is known of the base; `None` for a single point run.
+    pub(crate) base: Option<BaseFacts>,
     /// When the bytes of this update arrived.
     pub(crate) arrived: Instant,
     /// A copy of the broadcast records of the session: in the first update, after a new
@@ -229,14 +239,55 @@ impl SppUpdate {
     }
 }
 
-/// The SPP session of the I/O thread and the events that it has not sent yet.
+/// The session of the method of a run.
+#[derive(Clone)]
+enum Engine {
+    Single(Box<UbxSppSession>),
+    Rtk(Box<RtkEngine>),
+}
+
+impl Engine {
+    fn new(method: Method) -> Engine {
+        match method {
+            Method::Single { weighted } => {
+                Engine::Single(Box::new(UbxSppSession::new(spp_options(weighted))))
+            }
+            Method::Rtk => Engine::Rtk(Box::new(RtkEngine::new())),
+        }
+    }
+
+    fn stats(&self) -> SessionStats {
+        match self {
+            Engine::Single(session) => session.stats(),
+            Engine::Rtk(engine) => engine.stats(),
+        }
+    }
+
+    fn base(&self) -> Option<BaseFacts> {
+        match self {
+            Engine::Single(_) => None,
+            Engine::Rtk(engine) => Some(engine.facts()),
+        }
+    }
+
+    fn navigation(&self) -> &Navigation {
+        match self {
+            Engine::Single(session) => session.navigation(),
+            Engine::Rtk(engine) => engine.navigation(),
+        }
+    }
+}
+
+/// The session of the I/O thread and the events that it has not sent yet.
 #[derive(Clone)]
 pub(crate) struct SppFeed {
     run: SppRun,
-    session: UbxSppSession,
+    engine: Engine,
     events: Vec<SessionEvent>,
     /// The counters of the last update that was taken.
     last_stats: SessionStats,
+    /// The facts of the base of the last update that was taken.
+    last_base: Option<BaseFacts>,
     /// When the last copy of the records went into an update.
     copied: Option<Instant>,
     /// A record came, and its event went before a copy was made.
@@ -248,9 +299,11 @@ pub(crate) struct SppFeed {
 impl SppFeed {
     /// A feed with a new session and an empty store.
     pub(crate) fn new(run: SppRun) -> SppFeed {
+        let engine = Engine::new(run.method());
         SppFeed {
             run,
-            session: UbxSppSession::new(spp_options(run.is_weighted())),
+            last_base: engine.base(),
+            engine,
             events: Vec::new(),
             last_stats: SessionStats::default(),
             copied: None,
@@ -260,13 +313,21 @@ impl SppFeed {
         }
     }
 
-    /// Goes on as `run`: the next epochs use its options. The navigation data stays;
-    /// events that were not taken go.
+    /// True when the feed can go on as `run`: its session is of the same kind.
+    pub(crate) fn keeps(&self, run: SppRun) -> bool {
+        self.run.same_kind(run)
+    }
+
+    /// Goes on as `run`, of the same kind: the next epochs use its options. The
+    /// navigation data stays; events that were not taken go.
     pub(crate) fn change(&mut self, run: SppRun) {
         self.run = run;
         self.record_dropped |= self.has_record_event();
         self.events.clear();
-        self.session.set_options(spp_options(run.is_weighted()));
+        // An RTK run has no option that can change.
+        if let Engine::Single(session) = &mut self.engine {
+            session.set_options(spp_options(run.is_weighted()));
+        }
     }
 
     /// True when an event that was not taken tells of a new record.
@@ -282,13 +343,19 @@ impl SppFeed {
         if self.stopped_by_test {
             return true;
         }
-        self.session.stopped().is_some()
+        match &self.engine {
+            Engine::Single(session) => session.stopped().is_some(),
+            Engine::Rtk(engine) => engine.is_stopped(),
+        }
     }
 
-    /// The session, for tests.
+    /// The single point session, for tests.
     #[cfg(test)]
     pub(crate) fn session(&self) -> &UbxSppSession {
-        &self.session
+        match &self.engine {
+            Engine::Single(session) => session,
+            Engine::Rtk(_) => panic!("an RTK feed"),
+        }
     }
 
     /// Makes [`SppFeed::is_stopped`] true, for tests. The stop of the session itself is
@@ -300,17 +367,30 @@ impl SppFeed {
 
     /// Gives one frame to the session. The session does no input or output.
     pub(crate) fn push_frame(&mut self, frame: &Frame) {
-        self.session.push_frame(frame, &mut self.events);
+        match &mut self.engine {
+            Engine::Single(session) => session.push_frame(frame, &mut self.events),
+            Engine::Rtk(engine) => engine.push_rover(frame, &mut self.events),
+        }
+    }
+
+    /// Gives the messages of the caster connection `connection` to the RTK session. A
+    /// single point feed takes no base data.
+    pub(crate) fn push_base(&mut self, connection: u32, frames: &[Rtcm3Frame]) {
+        if let Engine::Rtk(engine) = &mut self.engine {
+            engine.push_base(connection, frames, &mut self.events);
+        }
     }
 
     /// The update of the frames since the last call, or `None` when they gave no event
-    /// and no counter changed. `arrived` is the time of the read.
+    /// and no counter or fact of the base changed. `arrived` is the time of the read.
     pub(crate) fn take_update(&mut self, arrived: Instant) -> Option<SppUpdate> {
-        let stats = self.session.stats();
-        if self.events.is_empty() && stats == self.last_stats {
+        let stats = self.engine.stats();
+        let base = self.engine.base();
+        if self.events.is_empty() && stats == self.last_stats && base == self.last_base {
             return None;
         }
         self.last_stats = stats;
+        self.last_base = base;
         let records = (self.record_dropped
             || self.has_record_event()
             || self
@@ -319,13 +399,14 @@ impl SppFeed {
         .then(|| {
             self.copied = Some(arrived);
             self.record_dropped = false;
-            RecordsCopy(Box::new(self.session.navigation().clone()))
+            RecordsCopy(Box::new(self.engine.navigation().clone()))
         });
         Some(SppUpdate {
             run: self.run,
             events: std::mem::take(&mut self.events),
-            store: StoreSummary::of(self.session.navigation()),
+            store: StoreSummary::of(self.engine.navigation()),
             stats,
+            base,
             arrived,
             records,
         })
@@ -920,6 +1001,7 @@ pub(crate) mod tests {
             events,
             store: StoreSummary::default(),
             stats: SessionStats::default(),
+            base: None,
             arrived,
             records: None,
         }

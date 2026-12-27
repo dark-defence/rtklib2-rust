@@ -609,6 +609,12 @@ impl SessionCore {
         self.intake.change_spp(run);
     }
 
+    /// Gives the messages of a caster connection to the live SPP session. An update
+    /// goes out with the next read of the port.
+    pub(crate) fn push_base(&mut self, connection: u32, frames: &[Rtcm3Frame]) {
+        self.intake.push_base(connection, frames);
+    }
+
     /// Drops the live SPP session.
     pub(crate) fn stop_spp(&mut self) {
         self.intake.stop_spp();
@@ -1268,6 +1274,9 @@ impl<L: ByteLink> Session<L> {
             }
             Command::Corrections(corrections) => {
                 self.corrections.write(&corrections.bytes, &mut self.sink);
+                // Also without forwarding: the live position may use them.
+                self.core
+                    .push_base(corrections.connection, &corrections.frames);
                 if corrections.forward {
                     self.forward.push(&corrections.frames);
                 } else {
