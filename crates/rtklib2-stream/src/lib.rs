@@ -54,7 +54,7 @@
 //! validation. No TLS transport is supplied. For local cross-crate navigation, build core
 //! and formats docs before this crate.
 //!
-#![doc(html_root_url = "https://docs.rs/rtklib2-stream/0.2.0")]
+#![doc(html_root_url = "https://docs.rs/rtklib2-stream/0.3.0")]
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 // Library code outside tests does not call unwrap, expect, panic! or a print macro:
