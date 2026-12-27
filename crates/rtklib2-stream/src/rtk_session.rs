@@ -99,7 +99,8 @@
 //! * LD11 C starts the RTCM decoder with the time of the computer, for a file stream with
 //!   the time of the file. Here the time comes from the rover epochs or from
 //!   [`RtkSession::set_base_time`], and base messages that need a time and come before it
-//!   give no data and are counted. The first base epochs can be missing. The result never
+//!   give no data and are counted. The first base epochs can be missing. A base time more
+//!   than half a day away is replaced, and the filter then starts again. The result never
 //!   depends on the clock of the computer.
 //! * LD12 C can take the mean of single point positions as the base position, and with
 //!   antenna type `*` it takes the antenna type, delta and height of the base from the

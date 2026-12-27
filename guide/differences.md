@@ -2193,9 +2193,11 @@ Each row below is complete on its own, with the C place at the reference commit.
 - C does: Starts the RTCM decoder with the time of the computer, for a file stream with the
   time of the file.
 - rtklib2 does: Takes the time from the rover epochs, or from `RtkSession::set_base_time`.
-  Base messages that need a time and come before it give no data and are counted.
-- Effect: The first base epochs can be missing. The result never depends on the clock of
-  the computer.
+  Base messages that need a time and come before it give no data and are counted. A base
+  time more than half a day away is replaced, and the filter then starts again.
+- Effect: The first base epochs can be missing. After more than half a day without base
+  data the ambiguities are estimated again. The result never depends on the clock of the
+  computer.
 
 ### LD12
 
