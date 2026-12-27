@@ -18,7 +18,7 @@ use eframe::egui_wgpu::{
 };
 use eframe::icon_data::IconDataExt;
 use rtklib2_core::sat::{Satellite, System};
-use rtklib2_core::spp::TimeOffset;
+use rtklib2_core::spp::{SolutionStatus, TimeOffset};
 use rtklib2_core::time::Time;
 use rtklib2_formats::rtcm3::StationInfo;
 use rtklib2_formats::ubx::cfg::{KeyInfo, Layer, RawValue, ValueKind, keys};
@@ -41,6 +41,7 @@ use super::*;
 use crate::config_model::tests::loaded_with;
 use crate::corrections::Secret;
 use crate::corrections::tests::fed;
+use crate::live_rtk::BaseFacts;
 use crate::live_spp::tests::{ecef, pvt as test_pvt, solution, update};
 use crate::live_spp::{Method, RecordsCopy, SppRun, StoreSummary, WEIGHT_AT_START};
 use crate::map::ground::Base;
@@ -109,6 +110,12 @@ const LAST_ITOW_MS: u32 = 388_818_000;
 
 /// Seconds after midnight UTC of the last epoch.
 const LAST_UTC_S: u32 = 12 * 3600;
+
+/// The first epochs of RTK, which are float; the others are fix.
+const RTK_FLOAT_EPOCHS: u32 = 60;
+
+/// How much farther from the fix positions the float ones lie.
+const RTK_FLOAT_FACTOR: f64 = 4.0;
 
 /// The port and the recording file that the pictures show.
 const PORT: &str = "/dev/ttyACM0";
@@ -382,14 +389,30 @@ fn picture_run() -> SppRun {
     SppRun::test_with(1, WEIGHT_AT_START)
 }
 
-/// The rtklib2 solution of epoch `k`, at `at`.
-fn spp_event(k: u32, itow: u32, at: Instant) -> Event {
+/// The rtklib2 solution of epoch `k` of `run`, at `at`: single point lies metres from
+/// the receiver, RTK a few centimetres.
+fn spp_event(k: u32, itow: u32, at: Instant, run: SppRun) -> Event {
     let (lat_deg, lon_deg) = receiver_place(k);
-    let (north, east) = (0.9 + 0.5 * wave(k, 11.0), -0.6 + 0.4 * wave(k, 12.0));
+    let rtk = run.method() == Method::Rtk;
+    let fixed = k >= RTK_FLOAT_EPOCHS;
+    let factor = if fixed { 1.0 } else { RTK_FLOAT_FACTOR };
+    let (north, east, up) = if rtk {
+        (
+            factor * (0.021 + 0.012 * wave(k, 11.0)),
+            factor * (-0.014 + 0.01 * wave(k, 12.0)),
+            0.4 * wave(k, 3.0) + factor * (0.03 + 0.018 * wave(k, 13.0)),
+        )
+    } else {
+        (
+            0.9 + 0.5 * wave(k, 11.0),
+            -0.6 + 0.4 * wave(k, 12.0),
+            1.4 + 0.8 * wave(k, 13.0),
+        )
+    };
     let position = ecef(
         lat_deg + north / M_PER_DEG,
         lon_deg + east / (M_PER_DEG * LAT_DEG.to_radians().cos()),
-        HEIGHT_M + 1.4 + 0.8 * wave(k, 13.0),
+        HEIGHT_M + up,
     );
     let time = Time::from_gps_week(WEEK, f64::from(itow) / 1000.0).expect("a time");
     let mut made = solution(time, position);
@@ -400,6 +423,22 @@ fn spp_event(k: u32, itow: u32, at: Instant) -> Event {
             offset: 1e-8,
         })
         .to_vec();
+    if rtk {
+        made.status = if fixed {
+            SolutionStatus::Fix
+        } else {
+            SolutionStatus::Float
+        };
+        let ratio = if fixed { 8.4 } else { 1.6 };
+        made.ratio = Some(ratio + 0.4 * wave(k, 15.0));
+        made.age = Some(1.0);
+        let scale = factor * factor;
+        made.covariance = [
+            [1.6e-4 * scale, 0.0, 0.0],
+            [0.0, 4e-5 * scale, 0.0],
+            [0.0, 0.0, 9e-5 * scale],
+        ];
+    }
     let mut update = update(
         1,
         vec![SessionEvent::Epoch {
@@ -408,7 +447,15 @@ fn spp_event(k: u32, itow: u32, at: Instant) -> Event {
         }],
         at,
     );
-    update.run = picture_run();
+    update.run = run;
+    update.base = rtk.then(|| BaseFacts {
+        satellites: Some(24),
+        position_known: true,
+        age_s: Some(1.0),
+        baseline_m: Some(BASE_NORTH_M.hypot(BASE_EAST_M)),
+        bad_messages: 0,
+        without_time: 0,
+    });
     update.store = StoreSummary {
         systems: vec![
             (System::Gps, 31),
@@ -423,17 +470,26 @@ fn spp_event(k: u32, itow: u32, at: Instant) -> Event {
 
 /// The window with ten minutes of data, the newest of them of now.
 fn window_for(view: View) -> App {
+    window_with(view, picture_run())
+}
+
+/// [`window_for`] with the run `run` of rtklib2.
+fn window_with(view: View, run: SppRun) -> App {
     let mut app = App::offline();
     // `new` lists the ports of this computer and makes a name from the clock.
     app.connection = ConnectionPanel::with_texts(PORT, RECORD_FILE);
     app.view = view;
     assert!(app.entry_mut().spp_switch.set(true, false).is_empty());
+    if run.method() == Method::Rtk {
+        let switch = &mut app.entry_mut().spp_switch;
+        assert!(switch.set_method(true, false).is_empty());
+    }
     app.entry_mut()
         .model
         .begin_connect(PORT, TagIssuer::default(), &[]);
     app.entry_mut().model.config = configuration();
     app.entry_mut().model.apply(Event::Opened);
-    app.entry_mut().model.spp.start(picture_run());
+    app.entry_mut().model.spp.start(run);
     let start = test_now()
         .checked_sub(Duration::from_secs(u64::from(EPOCHS - 1)))
         .expect("the clock is older than the history window");
@@ -464,7 +520,7 @@ fn window_for(view: View) -> App {
             frames += 1;
             app.entry_mut().model.apply(Event::Message(message, at));
         }
-        app.entry_mut().model.apply(spp_event(k, itow, at));
+        app.entry_mut().model.apply(spp_event(k, itow, at, run));
     }
     let bytes = 412 * frames;
     let mut reader = ReaderStats::default();
@@ -777,16 +833,17 @@ fn write(folder: &Path, name: &str, image: &egui::IconData) {
 }
 
 /// The pictures of one view of the receiver: the head picture, a whole window, and
-/// the parts of the central panel.
-const VIEW_PICTURES: [(&str, View); 8] = [
-    ("gui-fix-and-sky.png", View::Receiver),
-    ("gui-dashboard.png", View::Dashboard),
-    ("gui-signals.png", View::Signals),
-    ("gui-messages.png", View::Messages),
-    ("gui-device.png", View::Device),
-    ("gui-configuration.png", View::Configuration),
-    ("gui-rtklib2.png", View::Rtklib2),
-    ("gui-corrections.png", View::Corrections),
+/// the parts of the central panel. The last value says that rtklib2 computes RTK.
+const VIEW_PICTURES: [(&str, View, bool); 9] = [
+    ("gui-fix-and-sky.png", View::Receiver, false),
+    ("gui-dashboard.png", View::Dashboard, false),
+    ("gui-signals.png", View::Signals, false),
+    ("gui-messages.png", View::Messages, false),
+    ("gui-device.png", View::Device, false),
+    ("gui-configuration.png", View::Configuration, false),
+    ("gui-rtklib2.png", View::Rtklib2, false),
+    ("gui-corrections.png", View::Corrections, false),
+    ("gui-rtk.png", View::Rtklib2, true),
 ];
 
 /// Decimals from which a number is a latitude or a longitude: no other text of a view
@@ -866,14 +923,19 @@ fn publish(folder: &Path, name: &str, shot: &Shot, image: &egui::IconData) {
 
 /// Draws the views of one receiver.
 fn view_pictures(state: &RenderState, folder: &Path) {
-    for (name, view) in VIEW_PICTURES {
+    for (name, view, rtk) in VIEW_PICTURES {
         let whole = view == View::Receiver;
         let (screen, scale, size) = match view {
             View::Receiver => (BIG_SCREEN, BIG_SCALE, TOUR_SIZE),
             View::Corrections => (CORRECTIONS_SCREEN, 1.0, CORRECTIONS_SIZE),
             _ => (TOUR_SCREEN, 1.0, TOUR_SIZE),
         };
-        let mut app = window_for(view);
+        let run = if rtk {
+            SppRun::test_rtk(1)
+        } else {
+            picture_run()
+        };
+        let mut app = window_with(view, run);
         let _caster = (view == View::Corrections).then(|| add_caster(&mut app));
         let theme = egui::Theme::Dark;
         let shot = shoot(state, &mut app, theme, screen, scale);
@@ -976,7 +1038,7 @@ fn map_picture(state: &RenderState) -> Shot {
     let first = app.entry().id();
     let second = app.receivers.add_selected();
     connect(&mut app);
-    let solved = spp_event(EPOCHS - 1, LAST_ITOW_MS, test_now());
+    let solved = spp_event(EPOCHS - 1, LAST_ITOW_MS, test_now(), picture_run());
     app.entry_mut().model.apply(solved);
     for (id, way) in [(second, &EAST_WAY), (first, &WEST_WAY)] {
         app.receivers.select(id);
