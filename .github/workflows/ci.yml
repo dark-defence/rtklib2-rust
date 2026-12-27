@@ -142,6 +142,9 @@ jobs:
       # one of the crates of this repository. The key names all that the output
       # depends on; there is no restore-keys, so another key builds from zero.
       # A run that builds the archives uses no cache: they come from a clean build.
+      # Only a push to dev and a run by hand write the cache. A pull request to dev
+      # reads the one of dev and writes none, so that it cannot push the caches of
+      # dev out of the storage limit.
       - name: Name the build cache
         id: build_cache
         if: inputs.desktop_archives != true
@@ -150,6 +153,9 @@ jobs:
         run: |
           rust=$(rustc -vV | git hash-object --stdin)
           echo "key=build-${{ matrix.os }}-${{ matrix.toolchain }}-$rust-$MANIFESTS" >> "$GITHUB_OUTPUT"
+          case "$GITHUB_EVENT_NAME $GITHUB_REF" in
+            "push refs/heads/dev"|workflow_dispatch\ *) echo "save=true" >> "$GITHUB_OUTPUT";;
+          esac
       - name: Restore the build cache
         id: build_cache_restore
         if: steps.build_cache.outputs.key
@@ -227,12 +233,8 @@ jobs:
       - run: cargo test --locked --workspace ${{ matrix.exclude_gui }} --release
       # Why: without this step the cache would hold the test programs of this
       # repository: gigabytes that no later run can use. A key is written once.
-      # A pull request only reads the cache of its base branch. It writes none, so
-      # it cannot push the caches of dev out of the storage limit.
       - name: Leave only packages from crates.io in the build folder
-        if: >-
-          github.event_name != 'pull_request' && steps.build_cache.outputs.key &&
-          steps.build_cache_restore.outputs.cache-hit != 'true'
+        if: steps.build_cache.outputs.save && steps.build_cache_restore.outputs.cache-hit != 'true'
         run: |
           rm -rf target/tmp target/*-*-*
           for p in crates/*/Cargo.toml; do
@@ -243,9 +245,7 @@ jobs:
           done
           du -sh target
       - name: Save the build cache
-        if: >-
-          github.event_name != 'pull_request' && steps.build_cache.outputs.key &&
-          steps.build_cache_restore.outputs.cache-hit != 'true'
+        if: steps.build_cache.outputs.save && steps.build_cache_restore.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: |

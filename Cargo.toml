@@ -16,12 +16,12 @@ repository = "https://github.com/dark-defence/rtklib2-rust"
 [workspace.dependencies]
 proptest = { version = "=1.12.0", default-features = false, features = ["std"] }
 
-# Tests without --release: light optimization of the numeric crates and of the
-# packages from crates.io. The runs of stored data take many times longer without
-# it. The other crates stay unoptimized: they would build longer than they save.
-# Debug assertions and overflow checks stay on everywhere, as in the dev profile.
-# `cargo test --profile dev` runs the same tests with no optimization; one CI job
-# does so.
+# Tests without --release: light optimization of the numeric crates and of
+# the packages from crates.io. The runs of stored data take many times longer
+# without it. The other crates stay unoptimized: they would build longer than
+# they save. Debug assertions and overflow checks stay on everywhere, as in
+# the dev profile. `cargo test --profile dev` runs the same tests with no
+# optimization; one CI job does so.
 [profile.test.package.rtklib2-core]
 opt-level = 1
 
