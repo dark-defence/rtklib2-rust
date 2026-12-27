@@ -12543,8 +12543,7 @@ dca617968b5062ca041643317b8d50f80e1d263831963ee2079c5d263261713e 28622 rtk_multi
 e4c104013531cccffb845d86ef098969215ca7a47ec8097c8bd1bbb19d1bf0f6 28622 stable/rtk_multi_ar_inst.nmea
 
 Tests: crates/rtklib2-formats/tests/nmea_reference.rs, nmea_sentences_reference.rs,
-rtk_reference_data.rs; crates/rtklib2-stream/tests/post_files.rs;
-crates/rtklib2-cli/tests/rnx2rtkp.rs.
+rtk_reference_data.rs; crates/rtklib2-cli/tests/rnx2rtkp.rs.
 
 
 69. GSA and GSV sentences of a small C program
