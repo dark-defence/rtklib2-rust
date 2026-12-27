@@ -5,9 +5,10 @@
 //! the modes `dgps` and `fixed` are of section 67.
 //!
 //! In a release build on macOS ARM64 a whole file must equal the C file but for
-//! the program line. In every other build the header must be equal, and each
-//! solution line must have the time, Q and ns of C and positions and deviations
-//! within the bounds of the library tests.
+//! the program line. The files of `ZERO_SIGN_FILES` may differ in the sign of a
+//! covariance that prints as zero. In every other build the header must be equal,
+//! and each solution line must have the time, Q and ns of C and positions and
+//! deviations within the bounds of the library tests.
 //!
 //! Two single point runs are not compared as whole text: known difference K10 of
 //! `rtklib2_formats::pos` (RTKLIB-EX stores the covariance in single precision)
@@ -120,7 +121,7 @@ fn number(word: &str) -> f64 {
         .unwrap_or_else(|_| panic!("not a number: {word}"))
 }
 
-/// The stored files that known difference K10 reaches.
+/// The stored files in which known difference K10 changes a digit.
 const K10_FILES: [&str; 2] = ["spp_gps_0759.pos", "spp_qzss_str1.pos"];
 
 /// The rule of a whole file, see the module documentation.

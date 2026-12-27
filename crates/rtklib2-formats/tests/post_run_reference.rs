@@ -2,7 +2,7 @@
 //! forward, backward and combined runs, with and without time interpolation of the base.
 //!
 //! Source of every expected value: the C program `rnx2rtkp` built from the reference commit
-//! and the runs of `testdata/reference/commands.txt` (sections 42 and 47). The folder
+//! and the runs of `testdata/reference/commands.txt` (sections 42, 47 and 67). The folder
 //! `stable` holds the files of the same program with one changed function (section 45);
 //! those files count where they exist.
 //!

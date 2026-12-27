@@ -18,8 +18,8 @@ use common::{
 };
 use std::collections::BTreeSet;
 
-/// The runs of section 42, part (b), in the order of the table, then those of sections 47 and
-/// 62: name, start option file and the changed keys as `key=value`, in the order of the table.
+/// The runs of section 42, part (b), in the order of the table, then those of sections 47, 62
+/// and 67: name, start option file and the changed keys as `key=value`, in the order of the table.
 const OPTION_FILES: [(&str, &str, &[&str]); 60] = [
     ("back_float", "gps_nodyn", &["pos1-soltype=backward"]),
     ("back_fix", "gps_ar_cont", &["pos1-soltype=backward"]),
@@ -422,7 +422,8 @@ fn option_files_are_start_files_with_the_changes_of_the_table() {
 }
 
 /// Solution lines, lines with Q 1, with Q 2, with Q 4, with Q 5 and lines of the events file of
-/// each run of section 42, part (d), and of sections 47, 50, 61 and 62.
+/// each run of section 42, part (d), and of sections 47, 50, 61, 62
+/// and 67.
 const RESULTS: [(&str, [usize; 6]); 80] = [
     ("back_float", [115, 0, 115, 0, 0, 0]),
     ("back_fix", [115, 109, 6, 0, 0, 0]),

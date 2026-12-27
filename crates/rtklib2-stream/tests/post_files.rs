@@ -1,10 +1,11 @@
 //! Runs over files (`rtklib2_stream::post_files`) against the files of the C program.
 //!
 //! Source of every expected file: the C program `rnx2rtkp` built from the reference commit,
-//! run as `testdata/reference/commands.txt` says (sections 42, 38, 44, 49 and 59). The
-//! option files of those runs give the options of the port.
+//! run as `testdata/reference/commands.txt` says (sections 42, 38, 44, 49, 59 and 67).
+//! The option files of those runs give the options of the port.
 //!
-//! In a release build on macOS ARM64 a file must equal the C file byte for byte. In every
+//! In a release build on macOS ARM64 a file must equal the C file byte for byte. The files
+//! of `ZERO_SIGN_FILES` may differ in the sign of a covariance that prints as zero. In every
 //! other build the header must be equal and every solution line within the bounds of the
 //! other RTK tests.
 
@@ -1512,8 +1513,9 @@ fn a_run_without_a_rover_position_names_why_and_makes_no_file() {
     assert_eq!(text, expected);
 }
 
-/// Each source gives the rover its own position, not that of the base: the header of the
-/// rover file, the station of its marker and the mean of its single point solutions.
+/// The header and the mean of the single point solutions give the rover its own position,
+/// not that of the base; a given position comes back as it is. The run `rover_sinex` checks
+/// the station file.
 #[test]
 fn the_rover_position_comes_from_the_data_of_the_rover() {
     at_root();

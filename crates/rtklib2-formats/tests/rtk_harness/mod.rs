@@ -121,8 +121,9 @@ pub fn rtk_run_inputs(run: &str) -> [&'static str; 3] {
     }
 }
 
-/// The time step of the run `run` (s), the option `-ti` of its command: `gps_ar_gap` takes
-/// one epoch in 330 s. Source: `commands.txt`, section 38 (b).
+/// The time step of the run `run` (s), the option `-ti` of its command: that of
+/// [`RTK_MODE_RUNS`] (`commands.txt`, section 67), or 330 s for `gps_ar_gap` (section 38
+/// (b)).
 pub fn run_time_step(run: &str) -> Option<f64> {
     let mode_step = RTK_MODE_RUNS.iter().find(|(name, _)| *name == run);
     mode_step
