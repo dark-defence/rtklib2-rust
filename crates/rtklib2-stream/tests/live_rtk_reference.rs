@@ -7,6 +7,7 @@
 //!   `move_default` are written as u-blox RXM-RAWX and RTCM 3 frames. These bytes are
 //!   made up from public values; the expected values are those of the engine with the
 //!   epochs of separate decoders, not those of the C program.
+//! * P5: several systems, with the navigation records in the order of their transmission.
 //!
 //! The inputs of the runs are RINEX files, so they go into the session as decoded events.
 //! No test here says anything about accuracy. Each assert message starts with the id of
@@ -493,4 +494,84 @@ fn every_way_of_input_gives_the_same_events() {
             assert!(bits(&run_session(&input, way)) == expected, "P4 {way:?}");
         }
     }
+}
+
+/// The options of P5: five systems.
+fn five_systems() -> RtkOptions {
+    let mut options = RtkOptions::default();
+    options.systems = vec![
+        System::Gps,
+        System::Glonass,
+        System::Galileo,
+        System::Qzss,
+        System::BeiDou,
+    ];
+    options
+}
+
+/// P5: five systems, the navigation records in the order of their transmission, each
+/// before the first epoch at or after it. A build with debug assertions takes the first 20
+/// epochs.
+#[test]
+fn five_systems_with_records_in_time_order_follow_the_engine() {
+    let run = read_rtk_run("multi_kin");
+    let wanted = if cfg!(debug_assertions) {
+        20
+    } else {
+        run.rover.len()
+    };
+    let mut records: Vec<(Time, NavEvent)> = run
+        .nav
+        .ephemerides()
+        .iter()
+        .map(|record| (record.ttr, NavEvent::Ephemeris(record.clone())))
+        .chain(
+            run.nav
+                .glonass_ephemerides()
+                .iter()
+                .map(|record| (record.tof, NavEvent::GlonassEphemeris(record.clone()))),
+        )
+        .collect();
+    records.sort_by(|a, b| (a.0 - b.0).total_cmp(&0.0));
+    let mut records = records.into_iter().peekable();
+
+    let mut options = RtkSessionOptions::default();
+    options.rtk = five_systems();
+    options.base_position = BasePosition::Fixed(run.base_position);
+    let mut session = RtkSession::new(options).expect("options");
+    let klobuchar = run.nav.klobuchar().copied();
+    if let Some(value) = klobuchar {
+        let event = RawEvent::Navigation(NavEvent::Klobuchar(value));
+        session.push_rover_event(event, &mut Vec::new());
+    }
+    let mut nav = Navigation::new(Vec::new(), klobuchar);
+    let mut engine = Rtk::new(five_systems()).expect("options");
+    let mut base = run.base.iter().peekable();
+    let mut held: Option<&ObsEpoch> = None;
+    let mut solved = 0;
+    for (index, rover) in run.rover.iter().take(wanted).enumerate() {
+        let mut out = Vec::new();
+        while let Some((_, record)) = records.next_if(|(time, _)| *time - rover.time <= 0.0) {
+            match &record {
+                NavEvent::Ephemeris(record) => nav.insert(record.clone()),
+                NavEvent::GlonassEphemeris(record) => nav.insert_glonass(record.clone()),
+                _ => {}
+            }
+            session.push_rover_event(RawEvent::Navigation(record), &mut out);
+        }
+        while let Some(next) = base.next_if(|next| next.time - rover.time <= ORDER_MARGIN) {
+            session.push_base_event(RawEvent::Epoch(next.clone()), &mut out);
+            held = Some(next);
+        }
+        out.clear();
+        session.push_rover_event(RawEvent::Epoch(rover.clone()), &mut out);
+        let Some(RtkSessionEvent::Epoch { result, .. }) = out.pop() else {
+            panic!("P5 no epoch event");
+        };
+        let held = held.expect("P5 a base epoch");
+        let expected = engine.solve(rover, held, &run.base_position, &nav);
+        assert_eq!(bits(&result), bits(&expected), "P5 epoch {index}");
+        solved += usize::from(result.is_ok());
+    }
+    assert!(solved > wanted / 2, "P5 solutions");
 }
