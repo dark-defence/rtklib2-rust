@@ -15,11 +15,7 @@ use crate::nmea_text::{
     VELOCITY, assert_sentence, fields, horizontal_knots, mode_letter, pos_columns, with_fields,
 };
 use crate::shared::TempDir;
-use crate::{GPS, join, run_in, text, utf8, workspace};
-
-/// The line of the mark behind the last epoch. The C program writes none (known difference
-/// KD-PP6 of `rtklib2_formats::rinex::read_obs`); it has the words of the other marks.
-const NOT_VALID_LAST: &str = "1481   107988.500   Q=0, Time mark is not valid\n";
+use crate::{GPS, NOT_VALID_LAST, join, run_in, text, utf8, workspace};
 
 /// The lines of the events file of rtklib2 for the events file `c_text` of the C program.
 fn expected_events(c_text: &str) -> Vec<String> {
@@ -88,7 +84,7 @@ fn run(folder: &TempDir, args: &[&str]) -> String {
 }
 
 /// `-n` gives the sentences of the C program: the single point runs of a still and of a
-/// moving receiver, and an integer run with a float line.
+/// moving receiver, an integer run with a float line and a DGPS run.
 #[test]
 fn the_option_n_gives_the_sentences_of_c() {
     let move_files = [
@@ -117,6 +113,13 @@ fn the_option_n_gives_the_sentences_of_c() {
             "integer",
             join(&[&rtk, &GPS]),
             "rtk_gps_ar_inst.nmea",
+            None,
+            345,
+        ),
+        (
+            "dgps",
+            join(&[&["-k", "testdata/reference/rtk_gps_dgps.conf", "-n"], &GPS]),
+            "rtk_gps_dgps.nmea",
             None,
             345,
         ),
@@ -186,7 +189,13 @@ fn time_marks_give_the_events_file_of_c() {
     std::fs::write(&conf, changed).expect("option file");
     let port = run(&folder, &join(&[&["-k", &conf, "-n"], &files]));
     let every = read_reference_text("nmea_mark_single.nmea");
-    assert!(port.lines().count() < every.lines().count(), "{port}");
+    // With this option file the C program writes the epochs at 05:59:16 and 05:59:26 UTC.
+    let kept: Vec<String> = expected(&every, None)
+        .into_iter()
+        .filter(|line| line.contains(",055916.00,") || line.contains(",055926.00,"))
+        .collect();
+    assert_eq!(kept.len(), 6);
+    assert_lines("interval", &port, &kept);
     let c = read_reference_text("nmea_mark_single_events.nmea");
     assert_eq!(c.lines().count(), 15);
     assert_lines("interval", &read(&folder), &expected_events(&c));

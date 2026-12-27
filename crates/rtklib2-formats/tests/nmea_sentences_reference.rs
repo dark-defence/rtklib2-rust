@@ -14,8 +14,10 @@
 //!
 //! Source of the expected values: the stored files `spp_gps_0759.nmea`, `spp_move.nmea`
 //! (single point, GPS; GPS, Galileo and BeiDou on a moving receiver), `rtk_gps_ar_inst.nmea`,
-//! `rtk_multi_ar_inst.nmea` (integer ambiguities) and `nmea_hold.nmea` in
-//! `testdata/reference`. `nmea_hold_xyz.txt` is the same run of `nmea_hold.nmea` in XYZ
+//! `rtk_multi_ar_inst.nmea` (integer ambiguities), `rtk_gps_dgps.nmea` and
+//! `rtk_multi_fixed_ar.nmea` (a run of the mode `dgps` and one of the mode `fixed`) and
+//! `nmea_hold.nmea` in `testdata/reference`. The angle of GST in the run of the mode `fixed`
+//! has no check. `nmea_hold_xyz.txt` is the same run of `nmea_hold.nmea` in XYZ
 //! form; its solutions are read from the C text, so the check covers the sentences only.
 //! The bounds are those of the module `nmea_text`.
 //!
@@ -25,7 +27,7 @@
 //! lines in which the two differ.
 //!
 //! In a release build on the host of the stored output the test also compares the whole text
-//! of RMC, GGA and GST of all four runs, when it gives the engine the Doppler and the
+//! of RMC, GGA and GST of all six runs, when it gives the engine the Doppler and the
 //! sentence the covariance in single precision, as C holds them.
 
 mod common;
@@ -291,8 +293,11 @@ fn single_point_sentences_agree_with_the_c_program() {
 /// lines differ (known difference KD-NM4).
 #[test]
 fn integer_run_sentences_agree_with_the_c_program() {
-    for (run, epochs, float_lines) in [("rtk_gps_ar_inst", 115, 1), ("rtk_multi_ar_inst", 120, 34)]
-    {
+    for (run, epochs, float_lines) in [
+        ("rtk_gps_ar_inst", 115, 1),
+        ("rtk_multi_ar_inst", 120, 34),
+        ("rtk_multi_fixed_ar", 12, 7),
+    ] {
         let (ours, _) = check_run(run, epochs);
         let c_text = stored(run, epochs);
         let letter_count = |lines: &[String], letter: &str| {
@@ -311,6 +316,22 @@ fn integer_run_sentences_agree_with_the_c_program() {
     }
 }
 
+/// The run of the mode `dgps`: mode letter `D` and quality 2 in every line.
+#[test]
+fn dgps_sentences_agree_with_the_c_program() {
+    let run = "rtk_gps_dgps";
+    let (ours, c) = check_run(run, 115);
+    let c_text = stored(run, 115);
+    for [rmc, gga_lines] in [[&c_text[0], &c_text[1]], [&ours[0], &ours[1]]] {
+        assert_eq!((rmc.len(), gga_lines.len()), (115, 115));
+        for (rmc, gga_line) in rmc.iter().zip(gga_lines) {
+            assert_eq!(fields(run, rmc)[12], "D", "{run}: mode");
+            assert_eq!(fields(run, gga_line)[6], "2", "{run}: quality");
+        }
+    }
+    assert_eq!(c[0].len(), 115);
+}
+
 #[test]
 fn whole_text_equals_the_c_program_in_release() {
     if !WHOLE_TEXT {
@@ -321,6 +342,8 @@ fn whole_text_equals_the_c_program_in_release() {
         ("spp_move", 300),
         ("rtk_gps_ar_inst", 115),
         ("rtk_multi_ar_inst", 120),
+        ("rtk_gps_dgps", 115),
+        ("rtk_multi_fixed_ar", 12),
     ] {
         let (ours, mut c) = c_like(run, epochs);
         replace_short_way(run, &ours[2], &mut c[2]);
@@ -381,7 +404,9 @@ fn the_unchanged_filter_gives_other_gst_lines() {
 /// The C program takes the short way in 48 lines of `rtk_multi_ar_inst` and in no line of
 /// the other runs. Its angle there does not lie in the range of the closed form, with both
 /// half widths; its text of every other line lies in the range. This holds for the files of
-/// the changed filter and of the unchanged one.
+/// the changed filter and of the unchanged one. The run `rtk_multi_fixed_ar` is not in the
+/// list: C takes the short way in all its lines, and the range of deviations of 0.0001 m
+/// holds every angle.
 #[test]
 fn closed_form_holds_for_the_c_program_except_the_short_way() {
     for (run, epochs, short_way) in [
@@ -389,6 +414,7 @@ fn closed_form_holds_for_the_c_program_except_the_short_way() {
         ("spp_move", 300, 0),
         ("rtk_gps_ar_inst", 115, 0),
         ("rtk_multi_ar_inst", 120, 48),
+        ("rtk_gps_dgps", 115, 0),
     ] {
         let name = format!("{run}.nmea");
         let unchanged: Vec<[f64; 3]> = original_pos_columns(&pos_file(run))

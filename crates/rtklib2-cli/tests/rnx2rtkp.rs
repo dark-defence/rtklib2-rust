@@ -1141,7 +1141,9 @@ const MARKED: [&str; 3] = [
 ];
 
 /// The line of the mark behind the last epoch, which RTKLIB-EX does not write
-/// (known difference KD-PP15 of `rtklib2_core::post`).
+/// (known difference KD-PP15 of `rtklib2_core::post`). The time is that of the last record
+/// of the observation file, 2008-05-26 05:59:48.5 GPS time; the words are those of the
+/// other lines of RTKLIB-EX.
 const NOT_VALID_LAST: &str = "1481   107988.500   Q=0, Time mark is not valid\n";
 
 /// The lines of an events file against the lines of C and the added line, which
