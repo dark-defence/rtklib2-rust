@@ -2696,3 +2696,50 @@ fn the_live_rtk_position_is_that_of_the_library_session() {
         assert_eq!(written.is_empty(), !forward, "forward {forward}");
     }
 }
+
+/// A change to RTK and back in a running session goes on with the method of the new
+/// run. The rover has no orbits of its own, so only RTK, with those of the base, gives
+/// a solution.
+#[test]
+fn a_change_of_the_method_gives_the_results_of_the_new_one() {
+    let pair = public_pair(6);
+    let reads = pair.epochs.iter().map(|(_, rover)| Ok(rover.to_bytes()));
+    let (link, _) = FakeLink::new(reads.collect());
+    let (mut session, events, commands) = make_session(link, 1 << 14);
+    commands.send(Command::StartSpp(SppRun::test(1))).unwrap();
+    // For each read: whether the update has facts of a base, and a solution.
+    let mut seen = Vec::new();
+    for (index, (base, _)) in pair.epochs.iter().enumerate() {
+        match index {
+            1 => commands.send(Command::ChangeSpp(SppRun::test_rtk(2))),
+            5 => commands.send(Command::ChangeSpp(SppRun::test(3))),
+            _ => Ok(()),
+        }
+        .unwrap();
+        let frames = pair.head.iter().chain(base).cloned().collect();
+        commands
+            .send(Command::Corrections(Corrections {
+                bytes: Vec::new(),
+                frames,
+                forward: false,
+                connection: 7,
+            }))
+            .unwrap();
+        assert_eq!(session.step(), Flow::Continue);
+        for event in drain(&events) {
+            let Event::Spp(update) = event else {
+                continue;
+            };
+            let solved = update
+                .events
+                .iter()
+                .any(|event| matches!(event, SessionEvent::Epoch { result: Ok(_), .. }));
+            seen.push((update.base.is_some(), solved));
+        }
+    }
+    assert_eq!(seen.len(), 6, "an update for each read");
+    assert_eq!(seen[0], (false, false), "single point");
+    assert!(seen[1..5].iter().all(|&(base, _)| base), "RTK");
+    assert_eq!(seen[4], (true, true), "a solution of RTK");
+    assert_eq!(seen[5], (false, false), "single point again");
+}
