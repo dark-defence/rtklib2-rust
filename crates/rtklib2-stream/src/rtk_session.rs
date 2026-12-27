@@ -8,6 +8,7 @@
 //! no clock: the caller reads the ports and pushes the data.
 
 use rtklib2_core::Error;
+use rtklib2_core::consts::RE_WGS84;
 use rtklib2_core::coord::EcefPosition;
 use rtklib2_core::ephemeris::{LiveNavigationError, Navigation};
 use rtklib2_core::obs::ObsEpoch;
@@ -17,11 +18,22 @@ use rtklib2_core::spp::{Solution, Spp};
 use rtklib2_core::time::Time;
 use rtklib2_formats::navmsg::NavEvent;
 use rtklib2_formats::raw::RawEvent;
-use rtklib2_formats::rtcm3::StationInfo;
+use rtklib2_formats::rtcm3::{
+    ReaderStats, Rtcm3Decoder, Rtcm3Frame, Rtcm3Output, Rtcm3Reader, StationInfo,
+};
 use rtklib2_formats::ubx::Frame;
 
 use crate::rover_input::{FEED_LIMIT, NavStore, Stored, UbxInput};
 use crate::session::SessionStats;
+
+/// The largest RTCM 3 frame: 3 header bytes, 1023 payload bytes and 3 bytes of CRC (the
+/// frame of [`Rtcm3Reader`]). Bytes of the base go to the reader in pieces of this size.
+const BASE_FEED_LIMIT: usize = 3 + 1023 + 3;
+
+/// The time of the base decoder is set again when it is further than this from the rover
+/// (s): half a day, the limit in which the decoder completes the day of a GLONASS message
+/// right. It is inside the half week of the other systems.
+const BASE_TIME_LIMIT: f64 = 43_200.0;
 
 /// Where the session takes the position of the base from.
 #[non_exhaustive]
@@ -110,6 +122,12 @@ pub enum RtkSessionEvent {
 pub struct RtkSessionStats {
     /// Counters of the rover input.
     pub rover: SessionStats,
+    /// Counters of the reader of `push_base_bytes` (zero when only frames are pushed).
+    pub base_reader: ReaderStats,
+    /// Base frames that the decoder refused.
+    pub base_bad_messages: u64,
+    /// Base frames that the decoder refused while it had no time.
+    pub base_without_time: u64,
 }
 
 /// A live RTK session. See the module documentation.
@@ -123,6 +141,15 @@ pub struct RtkSession {
     /// Only tells which satellite states an epoch asks for; it never solves.
     selection: Spp,
     rtk: Rtk,
+    base_reader: Rtcm3Reader,
+    base_decoder: Rtcm3Decoder,
+    /// The base epoch of the next rover epochs.
+    base_epoch: Option<ObsEpoch>,
+    station: Option<StationInfo>,
+    /// The position of the last station message that has one.
+    stream_position: Option<EcefPosition>,
+    base_bad_messages: u64,
+    base_without_time: u64,
 }
 
 impl RtkSession {
@@ -138,6 +165,13 @@ impl RtkSession {
             rover: UbxInput::new(),
             navigation: NavStore::new(),
             rtk,
+            base_reader: Rtcm3Reader::new(),
+            base_decoder: Rtcm3Decoder::new(),
+            base_epoch: None,
+            station: None,
+            stream_position: None,
+            base_bad_messages: 0,
+            base_without_time: 0,
             options,
         })
     }
@@ -189,6 +223,86 @@ impl RtkSession {
         }
     }
 
+    /// Takes bytes of the base stream (RTCM 3) and appends the events of the frames that
+    /// are complete now to `out`. The result does not depend on how the stream is split
+    /// into pieces.
+    pub fn push_base_bytes(&mut self, bytes: &[u8], out: &mut Vec<RtkSessionEvent>) {
+        if self.stopped().is_some() {
+            return;
+        }
+        for piece in bytes.chunks(BASE_FEED_LIMIT) {
+            self.base_reader.push(piece);
+            while let Some(frame) = self.base_reader.next_frame() {
+                self.push_base_frame(&frame, out);
+                if self.stopped().is_some() {
+                    return;
+                }
+            }
+        }
+    }
+
+    /// Takes one frame of the base stream. For a caller that cuts the frames itself.
+    pub fn push_base_frame(&mut self, frame: &Rtcm3Frame, out: &mut Vec<RtkSessionEvent>) {
+        if self.stopped().is_some() {
+            return;
+        }
+        let had_time = self.base_decoder.time().is_some();
+        let event = match self.base_decoder.decode_frame(frame) {
+            Ok(Rtcm3Output::Station(station)) => RawEvent::Station(station),
+            Ok(Rtcm3Output::Epoch(epoch)) => RawEvent::Epoch(epoch),
+            Ok(Rtcm3Output::Navigation(event)) => RawEvent::Navigation(event),
+            // No data, also a kind that a later version adds.
+            Ok(_) => return,
+            Err(_) if had_time => {
+                self.base_bad_messages += 1;
+                return;
+            }
+            Err(_) => {
+                self.base_without_time += 1;
+                return;
+            }
+        };
+        self.push_base_event(event, out);
+    }
+
+    /// Takes one decoded result of the base, of any receiver format. An epoch with records
+    /// becomes the base epoch, a station updates the station, navigation data go into the
+    /// store ([`NavigationSource::All`]). Every other kind is ignored.
+    pub fn push_base_event(&mut self, event: RawEvent, out: &mut Vec<RtkSessionEvent>) {
+        if self.stopped().is_some() {
+            return;
+        }
+        match event {
+            RawEvent::Epoch(epoch) => self.hold_base_epoch(epoch, out),
+            RawEvent::Station(station) => self.update_station(station, out),
+            RawEvent::Navigation(event) => match self.options.navigation {
+                NavigationSource::All => self.apply_nav_event(event, out),
+                NavigationSource::Rover => {}
+            },
+            // `RawEvent` is `#[non_exhaustive]` and lives in another crate.
+            _ => {}
+        }
+    }
+
+    /// Sets the time of the base decoder, for a caller that knows it before the first
+    /// rover epoch. The next rover epoch replaces a time that is more than half a day from
+    /// it.
+    pub fn set_base_time(&mut self, time: Time) {
+        if self.stopped().is_none() {
+            self.base_decoder.set_time(time);
+        }
+    }
+
+    /// The station data of the base, `None` before the first station message.
+    pub fn base_station(&self) -> Option<&StationInfo> {
+        self.station.as_ref()
+    }
+
+    /// The base epoch that the next rover epoch gets.
+    pub fn base_epoch(&self) -> Option<&ObsEpoch> {
+        self.base_epoch.as_ref()
+    }
+
     /// The navigation data that the session holds. It stays readable after a stop.
     pub fn navigation(&self) -> &Navigation {
         self.navigation.navigation()
@@ -198,7 +312,7 @@ impl RtkSession {
     pub fn base_position(&self) -> Option<EcefPosition> {
         match self.options.base_position {
             BasePosition::Fixed(position) => Some(position),
-            BasePosition::Stream => None,
+            BasePosition::Stream => self.stream_position,
         }
     }
 
@@ -216,6 +330,9 @@ impl RtkSession {
     pub fn stats(&self) -> RtkSessionStats {
         RtkSessionStats {
             rover: self.rover.stats(),
+            base_reader: self.base_reader.stats(),
+            base_bad_messages: self.base_bad_messages,
+            base_without_time: self.base_without_time,
         }
     }
 
@@ -231,28 +348,78 @@ impl RtkSession {
         }
     }
 
+    fn hold_base_epoch(&mut self, epoch: ObsEpoch, out: &mut Vec<RtkSessionEvent>) {
+        if epoch.satellites.is_empty() {
+            return;
+        }
+        out.push(RtkSessionEvent::BaseEpoch {
+            time: epoch.time,
+            satellites: epoch.satellites.len(),
+        });
+        self.base_epoch = Some(epoch);
+    }
+
+    fn update_station(&mut self, station: StationInfo, out: &mut Vec<RtkSessionEvent>) {
+        let position = station.position;
+        let norm = position
+            .as_array()
+            .iter()
+            .map(|v| v * v)
+            .sum::<f64>()
+            .sqrt();
+        if norm > RE_WGS84 / 2.0 {
+            self.stream_position = Some(position);
+        }
+        if self.station.as_ref() != Some(&station) {
+            self.station = Some(station.clone());
+            out.push(RtkSessionEvent::BaseStation { station });
+        }
+    }
+
+    fn set_decoder_time(&mut self, rover: Time) {
+        let near = self
+            .base_decoder
+            .time()
+            .is_some_and(|time| (time - rover).abs() <= BASE_TIME_LIMIT);
+        if !near {
+            self.base_decoder.set_time(rover);
+        }
+    }
+
     /// Solves one rover epoch with what the session holds now.
     fn solve_epoch(&mut self, epoch: ObsEpoch, out: &mut Vec<RtkSessionEvent>) {
-        let satellites = self.selection.state_satellites(&epoch);
+        self.set_decoder_time(epoch.time);
+        let held = self.base_epoch.iter();
+        let satellites = self
+            .selection
+            .state_satellites(&epoch)
+            .chain(held.flat_map(|base| self.selection.state_satellites(base)));
         if let Err(error) = self.navigation.set_epoch(epoch.time, satellites) {
             out.push(RtkSessionEvent::Stopped { error });
             return;
         }
-        let base = ObsEpoch {
-            time: epoch.time,
-            satellites: Vec::new(),
-            code_selection: None,
+        let empty;
+        let (base, base_time) = match &self.base_epoch {
+            Some(base) => (base, Some(base.time)),
+            None => {
+                empty = ObsEpoch {
+                    time: epoch.time,
+                    satellites: Vec::new(),
+                    code_selection: None,
+                };
+                (&empty, None)
+            }
         };
         let position = self
             .base_position()
             .unwrap_or_else(|| EcefPosition::from_raw([0.0; 3]));
         let result = self
             .rtk
-            .solve(&epoch, &base, &position, self.navigation.navigation());
+            .solve(&epoch, base, &position, self.navigation.navigation());
         out.push(RtkSessionEvent::Epoch {
             time: epoch.time,
             result,
-            base: None,
+            base: base_time,
         });
     }
 }
