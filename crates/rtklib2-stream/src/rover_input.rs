@@ -81,6 +81,12 @@ impl NavStore {
         }
     }
 
+    /// Whether an empty store takes `event`. An error of the store is final, so a record
+    /// that the store refuses for what it is must not reach the store of a session.
+    pub(crate) fn takes(event: &NavEvent) -> bool {
+        NavStore::new().store_nav_event(event.clone()).is_ok()
+    }
+
     /// Puts the result of a navigation decoder into the store (the one `match` on
     /// [`NavEvent`] of the library outside the decoders). `None`: nothing to report.
     pub(crate) fn store_nav_event(

@@ -2190,7 +2190,8 @@ Each row below is complete on its own, with the C place at the reference commit.
 - Kind: design choice.
 - Defined in: `rtklib2_stream::rtk_session` (file `crates/rtklib2-stream/src/rtk_session.rs`).
 - C place: `src/rtksvr.c`: function `rtksvrstart`, lines 1034-1039.
-- C does: Starts the RTCM decoder with the time of the computer.
+- C does: Starts the RTCM decoder with the time of the computer, for a file stream with the
+  time of the file.
 - rtklib2 does: Takes the time from the rover epochs, or from `RtkSession::set_base_time`.
   Base messages that need a time and come before it give no data and are counted.
 - Effect: The first base epochs can be missing. The result never depends on the clock of
@@ -2200,12 +2201,13 @@ Each row below is complete on its own, with the C place at the reference commit.
 
 - Kind: design choice.
 - Defined in: `rtklib2_stream::rtk_session` (file `crates/rtklib2-stream/src/rtk_session.rs`).
-- C place: `src/rtksvr.c`: function `update_antpos`, lines 278-310; function
+- C place: `src/rtksvr.c`: function `update_antpos`, lines 271-275 and 278-310; function
   `rtksvrthread`, lines 701-712.
 - C does: Can take the mean of single point positions as the base position. With antenna
-  type `*` it takes the antenna type, delta and height of the base from the stream.
+  type `*` it takes the antenna type, delta and height of the base from the stream. It can
+  also take the fixed position of the rover from the rover stream.
 - rtklib2 does: Takes the base position from messages 1005 and 1006 or from the options.
-  Antenna values come only from the options.
+  Antenna values and the fixed position of the rover come only from the options.
 - Effect: A base without a position message needs a fixed position. The height of message
   1006 is shown and not applied.
 

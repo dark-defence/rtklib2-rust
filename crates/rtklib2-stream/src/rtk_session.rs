@@ -43,6 +43,15 @@
 //! [`RtkSessionStats::base_without_time`]; a damaged message before the first time is in
 //! that counter too.
 //!
+//! The session starts a new base decoder when it or the caller replaces a time of the
+//! decoder by one that is more than half a day from it, and when
+//! [`RtkSession::set_options`] changes [`NavigationSource::Rover`] to
+//! [`NavigationSource::All`]. So repeated ephemeris messages are decoded again. What the
+//! old decoder had collected is gone: a half collected base epoch is dropped, and the next
+//! [`RtkSessionEvent::BaseStation`] can miss station fields of other messages until they
+//! are sent again. The base epoch, the station and the base position that the session
+//! holds stay.
+//!
 //! # Navigation data
 //!
 //! The rover and the base records go into one store ([`NavigationSource::All`]), so equal
@@ -50,6 +59,11 @@
 //! [`session`](crate::session): see there for the SBAS records, the limits and the stop.
 //! The known differences LD1 to LD4 and LD9 of that module hold here too. After a
 //! [`RtkSessionEvent::Stopped`] no push changes anything; start a new session.
+//!
+//! A navigation record of the base that the store cannot take at all does not stop the
+//! session: it is not stored and is counted in
+//! [`RtkSessionStats::base_bad_messages`]. An RTCM 3 frame gives such a record with
+//! message 1019 and a satellite field of 40 to 63 (an SBAS satellite).
 //!
 //! # Known differences from C
 //!
@@ -65,15 +79,18 @@
 //!   in each read the pairs are the same, when the base data come first. In other cases the
 //!   age and the solution can differ. The result here does not depend on the size of the
 //!   pieces.
-//! * LD11 C starts the RTCM decoder with the time of the computer. Here the time comes
-//!   from the rover epochs or from [`RtkSession::set_base_time`], and base messages that
-//!   need a time and come before it give no data and are counted. The first base epochs can
-//!   be missing. The result never depends on the clock of the computer.
+//! * LD11 C starts the RTCM decoder with the time of the computer, for a file stream with
+//!   the time of the file. Here the time comes from the rover epochs or from
+//!   [`RtkSession::set_base_time`], and base messages that need a time and come before it
+//!   give no data and are counted. The first base epochs can be missing. The result never
+//!   depends on the clock of the computer.
 //! * LD12 C can take the mean of single point positions as the base position, and with
 //!   antenna type `*` it takes the antenna type, delta and height of the base from the
 //!   stream. Here the base position comes from messages 1005 and 1006 or from the options,
-//!   and antenna values only from the options. A base without a position message needs a
-//!   fixed position. The height of message 1006 is shown and not applied.
+//!   and antenna values only from the options. C can also take the fixed position of the
+//!   rover from the rover stream; here it comes only from the options. A base without a
+//!   position message needs a fixed position. The height of message 1006 is shown and not
+//!   applied.
 //!
 //! No test compares with C a run in which every rover epoch uses a base epoch about 1 s
 //! older, as a live run with a delay of the base data does.
@@ -211,7 +228,8 @@ pub struct RtkSessionStats {
     pub rover: SessionStats,
     /// Counters of the reader of `push_base_bytes` (zero when only frames are pushed).
     pub base_reader: ReaderStats,
-    /// Base frames that the decoder refused.
+    /// Base frames that the decoder refused, and base navigation records that the store
+    /// cannot take.
     pub base_bad_messages: u64,
     /// Base frames that the decoder refused while it had no time.
     pub base_without_time: u64,
@@ -269,12 +287,22 @@ impl RtkSession {
     /// The navigation data, the base epoch, the station, the bytes of the readers and the
     /// counters stay. A stopped session stays stopped.
     ///
+    /// A change from [`NavigationSource::Rover`] to [`NavigationSource::All`] starts a new
+    /// base decoder, with the time of the old one (see the module documentation). Base
+    /// records that are already in the store stay in use after a change from `All` to
+    /// `Rover`.
+    ///
     /// # Errors
     ///
     /// The error of [`Rtk::new`] for `options.rtk`; the session is then unchanged.
     pub fn set_options(&mut self, options: RtkSessionOptions) -> Result<(), Error> {
         self.rtk = Rtk::new(options.rtk.clone())?;
         self.selection = Spp::new(options.rtk.single_point_options());
+        if self.options.navigation == NavigationSource::Rover
+            && options.navigation == NavigationSource::All
+        {
+            self.restart_base_decoder(self.base_decoder.time());
+        }
         self.options = options;
         Ok(())
     }
@@ -285,11 +313,7 @@ impl RtkSession {
     /// the pair of receivers. The navigation data, the rover input and the time of the base
     /// decoder stay. A stopped session stays stopped.
     pub fn clear_base(&mut self) {
-        let mut decoder = Rtcm3Decoder::new();
-        if let Some(time) = self.base_decoder.time() {
-            decoder.set_time(time);
-        }
-        self.base_decoder = decoder;
+        self.restart_base_decoder(self.base_decoder.time());
         self.base_reader = Rtcm3Reader::new();
         self.base_epoch = None;
         self.station = None;
@@ -394,6 +418,10 @@ impl RtkSession {
     /// Takes one decoded result of the base, of any receiver format. An epoch with records
     /// becomes the base epoch, a station updates the station, navigation data go into the
     /// store ([`NavigationSource::All`]). Every other kind is ignored.
+    ///
+    /// A navigation record that the store cannot take, for example an SBAS ephemeris of
+    /// message 1019 or a value that is not finite, is not stored. It is counted in
+    /// [`RtkSessionStats::base_bad_messages`] and does not stop the session.
     pub fn push_base_event(&mut self, event: RawEvent, out: &mut Vec<RtkSessionEvent>) {
         if self.stopped().is_some() {
             return;
@@ -402,7 +430,10 @@ impl RtkSession {
             RawEvent::Epoch(epoch) => self.hold_base_epoch(epoch, out),
             RawEvent::Station(station) => self.update_station(station, out),
             RawEvent::Navigation(event) => match self.options.navigation {
-                NavigationSource::All => self.apply_nav_event(event, out),
+                NavigationSource::All if NavStore::takes(&event) => {
+                    self.apply_nav_event(event, out);
+                }
+                NavigationSource::All => self.base_bad_messages += 1,
                 NavigationSource::Rover => {}
             },
             // `RawEvent` is `#[non_exhaustive]` and lives in another crate.
@@ -412,10 +443,11 @@ impl RtkSession {
 
     /// Sets the time of the base decoder, for a caller that knows it before the first
     /// rover epoch. The next rover epoch replaces a time that is more than half a day from
-    /// it.
+    /// it. A time more than half a day from the time of the decoder starts a new decoder
+    /// (see the module documentation).
     pub fn set_base_time(&mut self, time: Time) {
         if self.stopped().is_none() {
-            self.base_decoder.set_time(time);
+            self.replace_base_time(time);
         }
     }
 
@@ -502,13 +534,37 @@ impl RtkSession {
         }
     }
 
+    /// Gives the base decoder `time`. A decoder with a time far from it completed its
+    /// records wrong, and it gives no repeated record again: it is replaced.
+    fn replace_base_time(&mut self, time: Time) {
+        let far = self
+            .base_decoder
+            .time()
+            .is_some_and(|held| (held - time).abs() > BASE_TIME_LIMIT);
+        if far {
+            self.restart_base_decoder(Some(time));
+        } else {
+            self.base_decoder.set_time(time);
+        }
+    }
+
+    /// A base decoder that has decoded nothing, with `time`.
+    fn restart_base_decoder(&mut self, time: Option<Time>) {
+        self.base_decoder = Rtcm3Decoder::new();
+        if let Some(time) = time {
+            self.base_decoder.set_time(time);
+        }
+    }
+
+    /// Before a solve: a decoder without a time, or with one far from the rover, gets the
+    /// time of the rover. A near time stays, as the observation messages move it.
     fn set_decoder_time(&mut self, rover: Time) {
         let near = self
             .base_decoder
             .time()
             .is_some_and(|time| (time - rover).abs() <= BASE_TIME_LIMIT);
         if !near {
-            self.base_decoder.set_time(rover);
+            self.replace_base_time(rover);
         }
     }
 
