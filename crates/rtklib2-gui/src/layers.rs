@@ -481,11 +481,18 @@ fn row_of(
                 SppState::WaitsForOrbits => Some(waits(ORBITS_NOTE)),
                 SppState::WaitsForBase => Some(waits(BASE_DATA_NOTE)),
                 SppState::WaitsForBasePosition => Some(waits(BASE_POSITION_NOTE)),
+                SppState::BaseTooOld if spp.counts().with_solution == 0 => {
+                    Some(waits(BASE_DATA_NOTE))
+                }
                 // Orbits come one by one: no solution before the first one is a start.
                 SppState::NoSolution if spp.counts().with_solution == 0 => {
                     Some(waits(&format!("satellite orbits so far: {}", spp.orbits())))
                 }
-                SppState::NotStarted | SppState::Solution | SppState::NoSolution => None,
+                SppState::NotStarted
+                | SppState::Solution
+                | SppState::BaseTooOld
+                | SppState::NoSolution
+                | SppState::NoBaseSolution => None,
             };
             if let Some((number, note)) = said {
                 texts.number = Some(number.to_owned());
@@ -2063,6 +2070,26 @@ mod tests {
         ] {
             spp.on_update(update(1, vec![failed(1.0, error)], at));
             assert_eq!(row(&spp, None, None), waits(note));
+        }
+        // Base data that are too old, before the first solution, with and without
+        // orbits.
+        let old = || failed(1.0, Error::AgeOfDifferential { age: 31.0 });
+        spp.on_update(update(1, vec![old()], at));
+        assert_eq!(row(&spp, None, None), waits("for base data"));
+        let mut old_with_orbits = update(1, vec![old()], at);
+        old_with_orbits.store.systems = vec![(System::Galileo, 4)];
+        spp.on_update(old_with_orbits);
+        assert_eq!(row(&spp, None, None), waits("for base data"));
+        // No common satellite is no wait for orbits: the list says it has no solution.
+        for error in [
+            Error::NoCommonSatellites,
+            Error::TooFewDoubleDifferences { count: 3 },
+        ] {
+            let mut none = update(1, vec![failed(1.0, error)], at);
+            none.store.systems = vec![(System::Galileo, 4)];
+            spp.on_update(none);
+            assert_eq!(spp.state(true, true), SppState::NoBaseSolution);
+            assert_eq!(row(&spp, None, None), ("waiting".to_owned(), None));
         }
         spp.on_update(update(1, vec![error()], at));
         assert_eq!(

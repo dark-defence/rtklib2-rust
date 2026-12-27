@@ -657,8 +657,12 @@ pub(crate) enum SppState {
     WaitsForBase,
     /// RTK: the newest epoch had no position of the base.
     WaitsForBasePosition,
+    /// RTK: the newest epoch had base data too old to use.
+    BaseTooOld,
     /// The newest epoch has no solution and no orbit of a used system is known.
     WaitsForOrbits,
+    /// RTK: orbits are known, and the rover and the base data gave no solution.
+    NoBaseSolution,
     /// The newest epoch has no solution though orbits are known.
     NoSolution,
 }
@@ -761,7 +765,8 @@ impl SppModel {
         match &self.newest {
             None => SppState::WaitsForMeasurements,
             Some(Newest { result: Ok(_), .. }) => SppState::Solution,
-            // Only an RTK session gives these two errors.
+            // Only an RTK session gives the errors of the base. This is the one place
+            // that says which cause the view and the list show.
             Some(Newest {
                 result: Err(Error::NoBaseObservations),
                 ..
@@ -770,7 +775,15 @@ impl SppModel {
                 result: Err(Error::BasePositionUnknown),
                 ..
             }) => SppState::WaitsForBasePosition,
+            Some(Newest {
+                result: Err(Error::AgeOfDifferential { .. }),
+                ..
+            }) => SppState::BaseTooOld,
             Some(_) if self.orbits() == 0 => SppState::WaitsForOrbits,
+            Some(Newest {
+                result: Err(Error::NoCommonSatellites | Error::TooFewDoubleDifferences { .. }),
+                ..
+            }) => SppState::NoBaseSolution,
             Some(_) => SppState::NoSolution,
         }
     }

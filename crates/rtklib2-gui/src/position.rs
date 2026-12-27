@@ -223,10 +223,20 @@ pub(crate) fn processed_state(
         | SppState::WaitsForBase
         | SppState::WaitsForBasePosition
         | SppState::WaitsForOrbits => PositionState::Waiting,
-        // Orbits come one by one: no solution before the first one is a start.
-        SppState::NoSolution if !calculation.solved => PositionState::Waiting,
-        SppState::NoSolution if calculation.fresh => PositionState::NoSolution,
-        SppState::NoSolution | SppState::Solution => by_age(newest, now),
+        // Orbits come one by one, and base data can be old at the start: no solution
+        // before the first one is a start then.
+        SppState::NoSolution | SppState::BaseTooOld if !calculation.solved => {
+            PositionState::Waiting
+        }
+        SppState::NoSolution | SppState::BaseTooOld | SppState::NoBaseSolution
+            if calculation.fresh =>
+        {
+            PositionState::NoSolution
+        }
+        SppState::NoSolution
+        | SppState::BaseTooOld
+        | SppState::NoBaseSolution
+        | SppState::Solution => by_age(newest, now),
     }
 }
 
@@ -262,7 +272,9 @@ mod tests {
 
     #[test]
     fn the_state_of_the_position_of_rtklib2() {
-        use SppState::{NoSolution, NotStarted, Off, Solution, Stopped};
+        use SppState::{
+            BaseTooOld, NoBaseSolution, NoSolution, NotStarted, Off, Solution, Stopped,
+        };
         let base = Instant::now();
         let text = |solution, solved, fresh, connected, point, ms| {
             let calculation = Calculation {
@@ -288,6 +300,12 @@ mod tests {
             assert_eq!(text(waits, true, true, true, point, 0), "waiting");
         }
         assert_eq!(text(NoSolution, false, true, true, None, 0), "waiting");
+        assert_eq!(text(BaseTooOld, false, true, true, None, 0), "waiting");
+        assert_eq!(text(BaseTooOld, true, true, true, point, 0), "no solution");
+        assert_eq!(
+            text(NoBaseSolution, false, true, true, None, 0),
+            "no solution"
+        );
         assert_eq!(
             text(NoSolution, true, true, true, point, 60_000),
             "no solution"

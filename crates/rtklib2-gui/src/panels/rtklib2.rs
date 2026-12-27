@@ -506,7 +506,7 @@ pub(crate) fn spp_view(
         SppState::WaitsForBase => WAITS_FOR_BASE_TEXT.to_owned(),
         SppState::WaitsForBasePosition => WAITS_FOR_POSITION_TEXT.to_owned(),
         SppState::WaitsForOrbits => format!("Waiting for ephemerides ({})", Sfrbx::NAME),
-        SppState::NoSolution => result
+        SppState::BaseTooOld | SppState::NoSolution | SppState::NoBaseSolution => result
             .and_then(|result| result.as_ref().err())
             .map_or_else(String::new, no_solution_text),
         SppState::NotStarted | SppState::Off | SppState::Stopped => STARTS_TEXT.to_owned(),
