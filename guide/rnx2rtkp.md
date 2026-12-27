@@ -231,6 +231,8 @@ type with no entry in the file is named on standard error, and the delta alone i
 - `out-nmeaintv1` of an option file is the interval of the sentences (s): 0 writes every
   epoch, a positive number the epochs at a multiple of it, a number below 0 none.
   `out-maxsolstd` leaves out epochs with a larger deviation.
+- `out-nmeaintv2` is the interval of the GSA and GSV sentences. The command writes neither, so
+  it changes nothing there. A GSA sentence names at most 12 satellites.
 - The events file holds the three sentences of each time mark that has a position, also at a
   time that is not a multiple of the interval, and the line of words of a mark without one.
   A positive interval leaves no mark out.
