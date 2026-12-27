@@ -246,9 +246,10 @@ integer search, and a solved epoch has the status `Dgps`.
 `RtkMode::Fixed` takes the position of the rover as known: set `options.rover_position`.
 `Rtk::new` gives `Error::RoverPositionUnknown` when it is `None` or three zeros. The
 position of each solution is that value; the other states, such as the ambiguities and the
-atmosphere, are estimated, so the mode is a check of the data against a known place. Over
-files, `rtklib2_stream::post_files::rover_position` finds the position in the same sources
-as the base position.
+atmosphere, are estimated, so the mode is a check of the data against a known place. A
+fixed solution (Q=1) can differ from it by a very small amount. Over files,
+`rtklib2_stream::post_files::rover_position` finds the position in the same sources as the
+base position.
 
 ## Fixed ambiguities
 
@@ -808,8 +809,12 @@ These notes are for code that used version 0.2.0. No public item is removed or r
 - `OptionSet` gives engine and writer options for `pos1-posmode` `dgps` and `fixed`,
   `out-solformat` `nmea` and `out-height` `geodetic`. They are no longer in the lists of
   unsupported options. Code that ignored these lists gets other results with such a file.
-  `out-nmeaintv1` and `out-nmeaintv2` now set the intervals of NMEA output.
-- `SolutionStatus::Dgps` is also the status of each solution of the mode `RtkMode::Dgps`.
+  `out-nmeaintv1` and `out-nmeaintv2` now set the intervals of NMEA output. New in the
+  lists: `out-geoid` other than `internal` when the file has heights above the geoid, and
+  `ant1-postype` `rtcm` in the mode `fixed` (for `rtk_options` each value but `llh` and
+  `xyz`).
+- `SolutionStatus::Dgps` is also the status of the solutions of the mode `RtkMode::Dgps`;
+  with `output_single` a solution can be `Single`.
 
 ### New parts
 

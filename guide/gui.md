@@ -261,9 +261,10 @@ into RINEX files.
 
 ### Solution files
 
-The program reads the solution files that rtklib2 and RTKLIB write. Lines that cannot be
-read are counted and named; the other lines are used. A file of time marks that have no
-position says so.
+The program reads the `.pos` solution files that rtklib2 and RTKLIB write. It does not
+read files of NMEA sentences (`rtklib2 rnx2rtkp -n`). Lines that cannot be read are
+counted and named; the other lines are used. A file of time marks that have no position
+says so.
 
 A file of east, north and up values from a base station has a place on the map only when
 the file names the base station; its plots work without it. A height above the geoid is
