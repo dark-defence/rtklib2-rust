@@ -11066,13 +11066,13 @@ patch alone has 918984 bytes; its own bytes depend on the folder of the sources.
 
 (b) Commands
 
-Two shell scripts (sh), both with the working folder at the repository root. Their arguments
-are <bin>, the folder of the changed program, and <out>, a new empty folder. Run both into the
-same <out>: 77 files are left. 75 of them are files of stable/; the other files of
-stable/ are made by the commands of later sections. The other two are trace extracts of runs
-that store no trace, rtk_gps_ar_default_trace.txt and rtk_multi_ar_slip_trace.txt. A script
-keeps a file only when it differs from the file of the unchanged program in
-testdata/reference/, or when there is no such file.
+Two shell scripts (sh), both with the working folder at the repository root. Their
+arguments are <bin>, the folder of the changed program, and <out>, a new empty folder. Run
+both into the same <out>: 77 files are left. 75 of them are files of stable/; the other
+files of stable/ are made by the commands of later sections. The other two are trace
+extracts of runs that store no trace, rtk_gps_ar_default_trace.txt and
+rtk_multi_ar_slip_trace.txt. A script keeps a file only when it differs from the file of
+the unchanged program in testdata/reference/, or when there is no such file.
 
 The first script makes the files of the RTK runs (option files rtk_*.conf):
 
