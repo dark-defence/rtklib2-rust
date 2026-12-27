@@ -501,6 +501,7 @@ impl Corrections {
                 bytes: Vec::new(),
                 frames: Vec::new(),
                 forward: false,
+                connection: 0,
             };
             // A port thread that has ended has no queue any more.
             let _ = port.send(Command::Corrections(off));

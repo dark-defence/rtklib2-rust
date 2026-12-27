@@ -10,6 +10,7 @@
 //! [`GgaTimer`] says when to send them.
 
 use std::collections::{BTreeMap, VecDeque};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender, TryRecvError, TrySendError};
 use std::time::{Duration, Instant};
 
@@ -267,6 +268,10 @@ impl ByteLink for NtripClient {
     }
 }
 
+/// The number that the next caster connection gets. It counts for the whole program, so
+/// that the port thread can tell the data of a new connection from those of an old one.
+static NEXT_CONNECTION: AtomicU32 = AtomicU32::new(1);
+
 /// How one step of a caster connection ended.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum CasterFlow {
@@ -288,6 +293,8 @@ pub(crate) struct CasterSession<L: ByteLink> {
     gga: GgaTimer,
     reader: Rtcm3Reader,
     bytes: u64,
+    /// The number of this connection.
+    connection: u32,
     /// Takes the messages of the station only: the observations of a station with
     /// another id would reset its station again and again.
     station: Restarting,
@@ -324,6 +331,7 @@ impl<L: ByteLink> CasterSession<L> {
             gga: GgaTimer::default(),
             reader: Rtcm3Reader::new(),
             bytes: 0,
+            connection: NEXT_CONNECTION.fetch_add(1, Ordering::Relaxed),
             station: Restarting::default(),
             observations,
         }
@@ -414,6 +422,7 @@ impl<L: ByteLink> CasterSession<L> {
             bytes,
             frames,
             forward: self.forward,
+            connection: self.connection,
         };
         if port.send(Command::Corrections(corrections)).is_err() {
             self.port = None;

@@ -183,7 +183,7 @@ pub(crate) struct Receiver {
     plots: Vec<Plot>,
     /// The data of the connection or of the recording.
     pub(crate) model: Model,
-    /// The switch "rtklib2 SPP". It stays across connections.
+    /// The boxes of the view rtklib2. They stay across connections.
     pub(crate) spp_switch: SppSwitch,
     /// The newest recording that has ended with bytes. It stays across connections.
     last_recording: Option<Recorded>,
@@ -641,14 +641,15 @@ impl Receivers {
         let old = self.selected();
         let boxes = old.recording().is_none().then(|| {
             let switch = &old.spp_switch;
-            (switch.is_on(), switch.is_weighted())
+            (switch.is_on(), switch.is_rtk(), switch.is_weighted())
         });
         self.selected_mut().model.config.forget_keep();
         self.selected = self.add();
         // Without a connection a box makes no step.
-        if let Some((on, weighted)) = boxes {
+        if let Some((on, rtk, weighted)) = boxes {
             let switch = &mut self.selected_mut().spp_switch;
             let _ = switch.set(on, false);
+            let _ = switch.set_method(rtk, false);
             let _ = switch.set_weight(weighted, false);
         }
         self.selected
@@ -1292,6 +1293,18 @@ mod tests {
         }
         drop(receivers);
         assert_eq!(*saw.lock().expect("not poisoned"), [3, 3, 3]);
+    }
+
+    // Add takes the method of the selected receiver to the new one.
+    #[test]
+    fn an_added_receiver_takes_the_method() {
+        let mut receivers = Receivers::new();
+        for rtk in [true, false] {
+            let _ = receivers.selected_mut().spp_switch.set_method(rtk, false);
+            let id = receivers.add_selected();
+            assert_eq!(receivers.selected().id(), id);
+            assert_eq!(receivers.selected().spp_switch.is_rtk(), rtk);
+        }
     }
 
     // A value of one receiver that is not stale asks for the next frame; the others are

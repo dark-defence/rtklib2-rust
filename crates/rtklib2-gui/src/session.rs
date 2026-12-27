@@ -460,6 +460,9 @@ pub(crate) struct Corrections {
     pub(crate) frames: Vec<Rtcm3Frame>,
     /// Write the messages to the receiver.
     pub(crate) forward: bool,
+    /// The number of the caster connection, greater for a later one; 0 for a message of
+    /// the window itself, which has no data.
+    pub(crate) connection: u32,
 }
 
 /// Sizes only: the bytes hold the position of a base station.
@@ -469,6 +472,7 @@ impl fmt::Debug for Corrections {
             .field("bytes", &self.bytes.len())
             .field("frames", &self.frames.len())
             .field("forward", &self.forward)
+            .field("connection", &self.connection)
             .finish()
     }
 }
@@ -603,6 +607,12 @@ impl SessionCore {
     /// session, or with a stopped one, a new session starts.
     pub(crate) fn change_spp(&mut self, run: SppRun) {
         self.intake.change_spp(run);
+    }
+
+    /// Gives the messages of a caster connection to the live SPP session. An update
+    /// goes out with the next read of the port.
+    pub(crate) fn push_base(&mut self, connection: u32, frames: &[Rtcm3Frame]) {
+        self.intake.push_base(connection, frames);
     }
 
     /// Drops the live SPP session.
@@ -1264,6 +1274,9 @@ impl<L: ByteLink> Session<L> {
             }
             Command::Corrections(corrections) => {
                 self.corrections.write(&corrections.bytes, &mut self.sink);
+                // Also without forwarding: the live position may use them.
+                self.core
+                    .push_base(corrections.connection, &corrections.frames);
                 if corrections.forward {
                     self.forward.push(&corrections.frames);
                 } else {

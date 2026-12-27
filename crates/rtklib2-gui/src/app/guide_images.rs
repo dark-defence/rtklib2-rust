@@ -39,7 +39,7 @@ use super::file_tests::open_and_read;
 use super::*;
 use crate::config_model::tests::loaded_with;
 use crate::live_spp::tests::{ecef, pvt as test_pvt, solution, update};
-use crate::live_spp::{RecordsCopy, SppRun, StoreSummary, WEIGHT_AT_START};
+use crate::live_spp::{Method, RecordsCopy, SppRun, StoreSummary, WEIGHT_AT_START};
 use crate::map::ground::Base;
 use crate::map::orbits;
 use crate::map::projection::{Camera, Projection, on_ground};
@@ -1674,7 +1674,9 @@ fn picture_difference_marks() {
                 let click = now
                     .checked_sub(Duration::from_secs(age_s))
                     .expect("the clock is older than the history window");
-                app.entry_mut().model.history.mark_weight(click, on);
+                let single = |weighted| Method::Single { weighted };
+                let history = &mut app.entry_mut().model.history;
+                history.mark_run(click, single(!on), single(on));
             }
             let shot = shoot(&state, &mut app, theme, screen, 1.0);
             assert!(!shot.text.contains(" yet"), "{}", shot.text);

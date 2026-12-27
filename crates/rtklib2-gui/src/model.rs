@@ -75,7 +75,7 @@ pub(crate) struct Model {
     pub(crate) history: History,
     /// Every position of the connection, of the receiver and of rtklib2.
     pub(crate) tracks: TrackStore,
-    /// The live rtklib2 SPP solution and its pairs with NAV-PVT.
+    /// The live position of rtklib2 and its pairs with NAV-PVT.
     pub(crate) spp: SppModel,
     /// The time of the receiver and the broadcast records of the session, for the
     /// places of the satellites.
@@ -272,12 +272,14 @@ impl Model {
         self.history.clear_differences();
     }
 
-    /// Goes on with `run`, which has another signal strength weight, after a change at
-    /// `at`: the data and the track of the run before go, its differences stay and get
-    /// a mark.
+    /// Goes on with `run`, which has another method, after a change at `at`: the data
+    /// and the track of the run before go, its differences stay and get a mark.
     pub(crate) fn change_spp(&mut self, run: SppRun, at: Instant) {
+        let before = self.spp.run().map(SppRun::method);
         self.restart_spp(run);
-        self.history.mark_weight(at, run.is_weighted());
+        if let Some(before) = before {
+            self.history.mark_run(at, before, run.method());
+        }
     }
 
     /// What every new run clears: its data and its track.
@@ -374,7 +376,8 @@ impl Model {
             // The SPP path makes no status text: no position and no difference
             // ever goes into `status`.
             Event::Spp(mut update) => {
-                // Records are what the receiver sent: they count for every run.
+                // Records are what the receiver sent, with RTK also what the base
+                // sent: they count for every run.
                 if let Some(records) = update.records.take() {
                     self.satellites.on_records(*records.0);
                 }

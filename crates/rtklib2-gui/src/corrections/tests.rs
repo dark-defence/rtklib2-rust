@@ -503,6 +503,7 @@ fn the_box_off_stops_the_writes_after_the_caster_has_ended() {
         bytes: Vec::new(),
         frames,
         forward: true,
+        connection: 1,
     }))
     .expect("sent");
     assert_eq!(session.step(), Flow::Continue);

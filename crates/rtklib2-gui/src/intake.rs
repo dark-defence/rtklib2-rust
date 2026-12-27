@@ -4,6 +4,7 @@
 
 use std::time::Instant;
 
+use rtklib2_formats::rtcm3::Rtcm3Frame;
 use rtklib2_formats::ubx::{FRAME_OVERHEAD, Frame, FrameReader, ReaderStats};
 
 use crate::live_spp::{SppFeed, SppRun, SppUpdate};
@@ -93,11 +94,19 @@ impl Intake {
     }
 
     /// The live SPP session goes on as `run`, with its navigation data. Without a
-    /// session, or with a stopped one, a new session starts.
+    /// session, with a stopped one or with one of the other kind, a new session starts.
     pub(crate) fn change_spp(&mut self, run: SppRun) {
         match self.spp.as_mut() {
-            Some(feed) if !feed.is_stopped() => feed.change(run),
+            Some(feed) if !feed.is_stopped() && feed.keeps(run) => feed.change(run),
             _ => self.start_spp(run),
+        }
+    }
+
+    /// Gives the messages of a caster connection to the live session, when it uses
+    /// them.
+    pub(crate) fn push_base(&mut self, connection: u32, frames: &[Rtcm3Frame]) {
+        if let Some(feed) = self.spp.as_mut() {
+            feed.push_base(connection, frames);
         }
     }
 

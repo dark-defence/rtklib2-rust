@@ -281,7 +281,7 @@ enum View {
     Configuration,
     /// The message table.
     Messages,
-    /// The live rtklib2 SPP solution next to the receiver solution.
+    /// The live position of rtklib2 next to the receiver solution.
     Rtklib2,
 }
 
@@ -776,6 +776,7 @@ impl App {
             let has_session = receiver.has_session();
             let steps = match change {
                 SwitchChange::Run(on) => receiver.spp_switch.set(on, has_session),
+                SwitchChange::Method(rtk) => receiver.spp_switch.set_method(rtk, has_session),
                 SwitchChange::Weight(on) => receiver.spp_switch.set_weight(on, has_session),
             };
             receiver.do_spp_steps_at(steps, now);
@@ -1343,6 +1344,7 @@ mod time_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::live_spp::Method;
     use crate::message::Decoded;
     use crate::model::tests::{
         connected_model, receiver_epoch, solved_epoch, track_lengths, ver_decoded,
@@ -1403,8 +1405,9 @@ mod tests {
         let empty = |app: &App, differences: usize, states: &[bool]| {
             let history = &app.entry().model.history;
             assert_eq!(history.differences(Instant::now()).count(), differences);
-            let marks = history.weight_marks(Instant::now());
-            assert_eq!(marks.map(|mark| mark.1).collect::<Vec<_>>(), states);
+            let marks = history.run_marks(Instant::now());
+            let now = marks.map(|mark| mark.now == Method::Single { weighted: true });
+            assert_eq!(now.collect::<Vec<_>>(), states);
             assert_eq!(app.entry().model.spp.counts(), Default::default());
             assert!(app.entry().model.spp.newest().is_none());
         };
