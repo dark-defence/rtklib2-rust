@@ -800,6 +800,7 @@ fn files_of_the_changed_program_have_the_listed_sizes() {
         "\n61. Runs of rnx2rtkp",
         "\n62. Combined runs of rnx2rtkp",
         "\n67. Runs of rnx2rtkp",
+        "\n68. Runs of rnx2rtkp",
     ] {
         let later = commands
             .split_once(section)
