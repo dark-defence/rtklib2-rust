@@ -73,6 +73,8 @@ mod read_result;
 
 mod rover_input;
 
+pub mod rtk_session;
+
 pub mod serial;
 pub mod session;
 
