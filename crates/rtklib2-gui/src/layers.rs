@@ -2080,7 +2080,8 @@ mod tests {
         old_with_orbits.store.systems = vec![(System::Galileo, 4)];
         spp.on_update(old_with_orbits);
         assert_eq!(row(&spp, None, None), waits("for base data"));
-        // No common satellite is no wait for orbits: the list says it has no solution.
+        // No common satellite is no wait for orbits. The row has no note here: it draws the
+        // words "no solution" of `position::PositionState` in place of this one.
         for error in [
             Error::NoCommonSatellites,
             Error::TooFewDoubleDifferences { count: 3 },

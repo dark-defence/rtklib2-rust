@@ -389,7 +389,7 @@ several fit, the first one counts:
 | **not connected** | no port is open |
 | **no fix** | the receiver says that it has no fix |
 | **waiting** | no position since **Connect**, or since the calculation started again |
-| **no solution** | rtklib2 had a solution before, but its newest epoch, not older than 3 seconds, has none |
+| **no solution** | the newest epoch of rtklib2, not older than 3 seconds, has no solution. Before the first solution only RTK says so: too few satellites with orbits are common to the receiver and the base |
 | **no data for 12 s** | the newest position is older than 3 seconds; from two minutes on in whole minutes |
 | **base point** | the receiver is in base mode, see below |
 | **live** | new positions come |
@@ -410,8 +410,8 @@ this point.
 **Processed** has no position at first. rtklib2 takes the orbits of the satellites from
 their signals after each start, not from the memory of the receiver. This can take about a
 minute. With RTK orbits can also come from the base, and **Processed** can also wait for
-base data or for the position of the base. The row says what it waits for, and until then
-the map shows only **Raw**.
+base data or for the position of the base. While the row says **waiting**, it names what
+is missing. The map shows only **Raw** until the first solution.
 
 **Connect** starts new tracks of the receiver; open files stay. The tracks stay after a
 disconnect until the next **Connect**. Each new run of **rtklib2 position** starts a new
