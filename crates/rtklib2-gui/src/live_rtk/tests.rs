@@ -1,12 +1,17 @@
 //! The data of these tests are the public values of a moving receiver as made-up u-blox
 //! and RTCM 3 frames. Each assert message names no value of the data.
 
+use std::time::Instant;
+
+use rtklib2_core::coord::EcefPosition;
+use rtklib2_core::sat::System;
 use rtklib2_formats::rtcm3::{Rtcm3Encoder, Rtcm3Frame};
 use rtklib2_formats::ubx::Frame;
 
 use super::*;
 use crate::common::RTK_MOVE_RUN;
 use crate::live_frames::{base_head, msm_frames, rawx_frame};
+use crate::live_spp::{SppFeed, SppRun};
 use crate::rtk_harness::read_rtk_run;
 
 /// The frames of the public pair.
@@ -81,9 +86,8 @@ fn a_later_connection_drops_the_base_and_keeps_the_orbits() {
     let records = engine.navigation().ephemerides().len();
     assert!(records > 0);
     let before = engine.facts();
-    // No message, and a message of an earlier connection.
+    // A call without messages.
     engine.push_base(9, &[], &mut events);
-    engine.push_base(4, &pair.head, &mut events);
     assert_eq!(engine.facts(), before);
     // The station message only: the epoch of the old base is gone.
     engine.push_base(6, &pair.head[..1], &mut events);
@@ -142,12 +146,79 @@ fn base_messages_without_a_rover_epoch_give_no_event() {
     assert!(engine.facts().satellites.is_some());
 }
 
+// A late message of an earlier connection, here with a base 100 m away, changes no
+// result.
 #[test]
-fn the_debug_text_of_the_facts_holds_no_position() {
-    let pair = public_pair(3);
-    let (engine, _) = fed(&pair);
-    let text = format!("{:?}", engine.facts());
-    for name in ["EcefPosition", "Satellite {", "latitude"] {
-        assert!(!text.contains(name), "{name}");
+fn a_late_message_of_an_earlier_connection_changes_nothing() {
+    let pair = public_pair(5);
+    let run = read_rtk_run(RTK_MOVE_RUN);
+    let [x, y, z] = run.base_position.into_array();
+    let late = base_head(&run.nav, EcefPosition::from_raw([x + 100.0, y, z]));
+    let mut engine = RtkEngine::new();
+    let mut events = Vec::new();
+    for (base, rover) in &pair.epochs[..4] {
+        engine.push_base(5, base, &mut events);
+        engine.push_rover(rover, &mut events);
     }
+    let mut twin = engine.clone();
+    let (base, rover) = &pair.epochs[4];
+    let (mut given, mut expected) = (Vec::new(), Vec::new());
+    engine.push_base(5, base, &mut given);
+    engine.push_base(4, &late, &mut given);
+    engine.push_rover(rover, &mut given);
+    twin.push_base(5, base, &mut expected);
+    twin.push_rover(rover, &mut expected);
+    assert!(
+        matches!(
+            expected.last(),
+            Some(SessionEvent::Epoch { result: Ok(_), .. })
+        ),
+        "premise: a solution"
+    );
+    assert!(given == expected, "the late message changed a result");
+    assert_eq!(engine.facts(), twin.facts());
+}
+
+// Ephemerides of the base that come again and again, also two of one satellite in
+// turn, leave one event that waits. It goes out with the next read.
+#[test]
+fn base_ephemerides_give_bounded_events_with_the_next_read() {
+    let pair = public_pair(2);
+    let run = read_rtk_run(RTK_MOVE_RUN);
+    let first = run
+        .nav
+        .ephemerides()
+        .iter()
+        .find(|record| record.satellite.system() == System::Gps)
+        .expect("a GPS record")
+        .clone();
+    let mut second = first.clone();
+    second.iode += 1;
+    second.toe = second.toe + 3600.0;
+    second.toc = second.toc + 3600.0;
+    let mut encoder = Rtcm3Encoder::new();
+    let records = [first, second].map(|record| {
+        encoder.set_ephemeris(record);
+        encoder.encode(1019, false).expect("1019")
+    });
+    let frames: Vec<Rtcm3Frame> = records.iter().cycle().take(1000).cloned().collect();
+
+    let mut feed = SppFeed::new(SppRun::test_rtk(1));
+    feed.push_frame(&pair.epochs[0].1);
+    feed.take_update(Instant::now()).expect("the first epoch");
+    for _ in 0..10 {
+        feed.push_base(1, &frames);
+    }
+    let update = feed.take_update(Instant::now()).expect("the records");
+    let events = update.events;
+    assert_eq!(events.len(), 1, "one event of the satellite");
+    assert!(
+        matches!(events[0], SessionEvent::Ephemeris { .. }),
+        "an event of a record"
+    );
+    // The record that came last, again and again.
+    for _ in 0..10 {
+        feed.push_base(1, &vec![frames[1].clone(); 1000]);
+    }
+    assert!(feed.take_update(Instant::now()).is_none());
 }

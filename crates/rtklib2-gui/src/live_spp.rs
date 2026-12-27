@@ -2,8 +2,8 @@
 //! position of rtklib2, by either method: single point or RTK.
 //!
 //! The I/O thread gives each UBX frame also to a [`SppFeed`], which holds one
-//! `UbxSppSession` of `rtklib2-stream` or the RTK session of [`crate::live_rtk`]. The feed collects what the session says and the
-//! thread sends it to the window as one [`SppUpdate`] for each read. The window keeps the
+//! `UbxSppSession` of `rtklib2-stream` or the RTK session of [`crate::live_rtk`]. The
+//! feed collects what the session says and the thread sends it to the window as one [`SppUpdate`] for each read. The window keeps the
 //! newest epoch and pairs each solution with the UBX-NAV-PVT of the same epoch
 //! ([`SppModel`]), so that the panel can show the difference of the two.
 //!

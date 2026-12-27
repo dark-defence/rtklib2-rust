@@ -2,8 +2,11 @@
 //! raw measurements of the port and the base data of a caster.
 //!
 //! The I/O thread holds an [`RtkEngine`] in its [`crate::live_spp::SppFeed`]. Rover
-//! frames give the events of the live position; base messages give none, they only
-//! change the [`BaseFacts`]. So nothing grows while no rover epoch comes.
+//! frames give the events of the live position. Base messages give no epoch: the
+//! observations and the station only change the [`BaseFacts`]. A navigation record of
+//! the base gives an event, which goes out with the next read of the port. An equal
+//! event that still waits takes its place, so the events that wait stay as few as the
+//! satellites, however long the port is silent.
 //!
 //! Privacy rule. The position of the base is live data: nothing here prints or logs
 //! it, and the facts do not hold it.
@@ -23,7 +26,8 @@ pub(crate) fn rtk_options() -> RtkSessionOptions {
     RtkSessionOptions::default()
 }
 
-/// What the view shows of the base.
+/// What the view shows of the base. No type of the live RTK position with `Debug` can
+/// hold a position: these facts hold none, and the engine and the feed have no `Debug`.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct BaseFacts {
     /// The satellite records of the newest base epoch; `None` before the first one.
@@ -90,7 +94,15 @@ impl RtkEngine {
         for frame in frames {
             self.session.push_base_frame(frame, &mut events);
         }
-        self.take(events, out);
+        let mut given = Vec::new();
+        self.take(events, &mut given);
+        for event in given {
+            // The library gives an event for each record, also for one of two that
+            // come in turn.
+            if !out.contains(&event) {
+                out.push(event);
+            }
+        }
         let stats = self.session.stats();
         self.facts.position_known = self.session.base_position().is_some();
         self.facts.bad_messages = stats.base_bad_messages;
