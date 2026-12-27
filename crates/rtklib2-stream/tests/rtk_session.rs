@@ -16,6 +16,7 @@ use proptest::prelude::*;
 use rtk_harness::{RtkRun, read_obs_step, read_rtk_run};
 use rtklib2_core::Error;
 use rtklib2_core::coord::EcefPosition;
+use rtklib2_core::ephemeris::Ephemeris;
 use rtklib2_core::obs::ObsEpoch;
 use rtklib2_core::rtk::{Rtk, RtkMode, RtkOptions};
 use rtklib2_core::sat::System;
@@ -159,6 +160,27 @@ fn msm_frame(epoch: &ObsEpoch, system: System, number: u16) -> Rtcm3Frame {
     let mut encoder = Rtcm3Encoder::new();
     encoder.set_observations(epoch).expect("observations");
     encoder.encode(number, false).expect("frame")
+}
+
+/// The first GPS record of the run and its message 1019.
+fn gps_ephemeris(run: &RtkRun) -> (Ephemeris, Rtcm3Frame) {
+    let record = run
+        .nav
+        .ephemerides()
+        .iter()
+        .find(|record| record.satellite.system() == System::Gps)
+        .expect("a GPS record");
+    let mut encoder = Rtcm3Encoder::new();
+    encoder.set_ephemeris(record.clone());
+    let frame = encoder.encode(1019, false).expect("1019");
+    (record.clone(), frame)
+}
+
+/// Whether the store of the session holds a record of the satellite with this `toe`.
+fn holds(session: &RtkSession, record: &Ephemeris) -> bool {
+    let held = session.navigation().ephemerides();
+    held.iter()
+        .any(|held| held.satellite == record.satellite && held.toe == record.toe)
 }
 
 fn base_frame(session: &mut RtkSession, frame: &Rtcm3Frame) -> Vec<RtkSessionEvent> {
@@ -373,7 +395,7 @@ fn a_week_end_between_base_and_rover_keeps_the_age() {
 }
 
 /// S14: a first rover time that is 10 weeks too early does not spoil the later base
-/// times.
+/// times. A repeated ephemeris message with the same IODE is decoded again.
 #[test]
 fn a_wrong_first_rover_time_heals() {
     let run = read_rtk_run(RTK_MOVE_RUN);
@@ -384,9 +406,96 @@ fn a_wrong_first_rover_time_heals() {
     let _ = solve(&mut session, &at(&run.rover[0], early));
     let wrong = base_time(&base_frame(&mut session, &frame));
     assert!((wrong - run.base[0].time).abs() > 604_800.0, "S14 premise");
+    let (record, ephemeris) = gps_ephemeris(&run);
+    assert_eq!(base_frame(&mut session, &ephemeris).len(), 1, "S14 stored");
+    assert!(!holds(&session, &record), "S14 premise: a wrong week");
     let _ = solve(&mut session, &run.rover[0]);
+    let events = base_frame(&mut session, &ephemeris);
+    assert!(
+        matches!(events[..], [RtkSessionEvent::Ephemeris { .. }]),
+        "S14 decoded again"
+    );
+    assert!(holds(&session, &record), "S14 the right week");
     let time = base_time(&base_frame(&mut session, &frame));
     assert!((time - run.base[0].time).abs() < 1e-3, "S14 right again");
+}
+
+/// S14: the same holds for a time that the caller replaces.
+#[test]
+fn a_new_base_time_of_the_caller_decodes_records_again() {
+    let run = read_rtk_run(RTK_MOVE_RUN);
+    let (record, ephemeris) = gps_ephemeris(&run);
+    let mut session = session(&run, RtkOptions::default());
+    session.set_base_time(run.rover[0].time + -10.0 * 604_800.0);
+    assert_eq!(base_frame(&mut session, &ephemeris).len(), 1, "S14 stored");
+    session.set_base_time(run.rover[0].time);
+    assert_eq!(base_frame(&mut session, &ephemeris).len(), 1, "S14 again");
+    assert!(holds(&session, &record), "S14 caller time");
+}
+
+/// S23: a base record that the navigation store cannot take is counted and does not stop
+/// the session. Message 1019 with a satellite field of 40 to 63 gives such a record, of an
+/// SBAS satellite; a decoded event can also hold a value that is not finite.
+#[test]
+fn a_base_record_that_the_store_cannot_take_is_counted() {
+    let run = read_rtk_run(RTK_MOVE_RUN);
+    let (record, ephemeris) = gps_ephemeris(&run);
+    let mut session = session(&run, RtkOptions::default());
+    session.set_base_time(run.rover[0].time);
+    for field in [40_u8, 63] {
+        // The satellite field is the 6 bits after the 12 bits of the message number.
+        let mut payload = ephemeris.payload().to_vec();
+        payload[1] = (payload[1] & 0xf0) | (field >> 2);
+        payload[2] = (payload[2] & 0x3f) | (field << 6);
+        let frame = Rtcm3Frame::from_payload(&payload).expect("a frame");
+        assert!(base_frame(&mut session, &frame).is_empty(), "S23 {field}");
+    }
+    let mut broken = record;
+    broken.f0 = f64::NAN;
+    let event = RawEvent::Navigation(NavEvent::Ephemeris(broken));
+    assert!(base_event(&mut session, event).is_empty(), "S23 not finite");
+    let mut klobuchar = *run.nav.klobuchar().expect("values of GPS");
+    klobuchar.alpha[0] = f64::INFINITY;
+    let event = RawEvent::Navigation(NavEvent::Klobuchar(klobuchar));
+    assert!(base_event(&mut session, event).is_empty(), "S23 Klobuchar");
+    assert_eq!(session.stopped(), None, "S23 not stopped");
+    assert_eq!(session.stats().base_bad_messages, 4, "S23 counted");
+    assert!(session.navigation().ephemerides().is_empty(), "S23 store");
+    let events = base_frame(&mut session, &ephemeris);
+    assert!(
+        matches!(events[..], [RtkSessionEvent::Ephemeris { .. }]),
+        "S23 a good record after them"
+    );
+}
+
+/// S24: after a change of the navigation source from `Rover` to `All`, a repeated base
+/// record with the same IODE is used. The base epoch and the station stay.
+#[test]
+fn base_records_are_decoded_again_when_the_source_takes_them() {
+    let run = read_rtk_run(RTK_MOVE_RUN);
+    let (record, ephemeris) = gps_ephemeris(&run);
+    let mut chosen = options(RtkOptions::default(), BasePosition::Stream);
+    chosen.navigation = NavigationSource::Rover;
+    let mut session = RtkSession::new(chosen.clone()).expect("options");
+    session.set_base_time(run.rover[0].time);
+    let station = station(run.base_position.into_array(), 0.0);
+    push_station(&mut session, &station);
+    push_base(&mut session, &run.base[0]);
+    assert!(
+        base_frame(&mut session, &ephemeris).is_empty(),
+        "S24 dropped"
+    );
+    chosen.navigation = NavigationSource::All;
+    session.set_options(chosen).expect("options");
+    let events = base_frame(&mut session, &ephemeris);
+    assert!(
+        matches!(events[..], [RtkSessionEvent::Ephemeris { .. }]),
+        "S24 decoded again"
+    );
+    assert!(holds(&session, &record), "S24 stored");
+    assert_eq!(session.base_epoch(), Some(&run.base[0]), "S24 epoch stays");
+    assert_eq!(session.base_station(), Some(&station), "S24 station stays");
+    assert_eq!(session.base_position(), Some(run.base_position), "S24");
 }
 
 /// S15: a GLONASS message one second before the end of its day (21:00 UTC), with the
