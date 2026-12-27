@@ -281,7 +281,7 @@ enum View {
     Configuration,
     /// The message table.
     Messages,
-    /// The live rtklib2 SPP solution next to the receiver solution.
+    /// The live position of rtklib2 next to the receiver solution.
     Rtklib2,
 }
 

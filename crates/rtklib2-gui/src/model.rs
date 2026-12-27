@@ -75,7 +75,7 @@ pub(crate) struct Model {
     pub(crate) history: History,
     /// Every position of the connection, of the receiver and of rtklib2.
     pub(crate) tracks: TrackStore,
-    /// The live rtklib2 SPP solution and its pairs with NAV-PVT.
+    /// The live position of rtklib2 and its pairs with NAV-PVT.
     pub(crate) spp: SppModel,
     /// The time of the receiver and the broadcast records of the session, for the
     /// places of the satellites.

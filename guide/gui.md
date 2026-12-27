@@ -52,12 +52,12 @@ Read this section before you choose **Connect**.
   recording starts successfully, the program requests two message outputs on USB, in
   RAM: RXM-RAWX and RXM-SFRBX. Clear this box before you choose **Record** if you do not
   want this change.
-- The switch **rtklib2 SPP** in the view **rtklib2** starts off. If you turn it on, also
-  with the box **Processed** in the block **Receivers**, the program requests the same two
-  raw outputs in RAM, independently of the two boxes above. If you leave it on, the next
-  connection requests them again. Keep it off if you do not want this change, also when
-  both boxes in the left panel are clear. The box **Weight by signal strength** of that
-  view sends nothing to the receiver.
+- The switch **rtklib2 position** in the view **rtklib2** starts off. If you turn it on,
+  also with the box **Processed** in the block **Receivers**, the program requests the same
+  two raw outputs in RAM, independently of the two boxes above. If you leave it on, the
+  next connection requests them again. Keep it off if you do not want this change, also
+  when both boxes in the left panel are clear. The choice **Single point** or **RTK** and
+  the box **Weight by signal strength** of that view send nothing to the receiver.
 
 These requests can fail. The status bar shows the outcome of the latest request to the
 selected receiver: acknowledged by the receiver, rejected by the receiver, no answer
@@ -139,8 +139,9 @@ has its own line.
 
 The block **Receivers** at the top of the left panel lists the receivers. The program
 starts with one, **Receiver 1**, and at least one stays. **Add** makes the next one, up to
-eight. It is selected, not connected, and takes the boxes **rtklib2 SPP** and **Weight by
-signal strength** of the one that was selected before. Click a receiver to select it;
+eight. It is selected, not connected, and takes the boxes **rtklib2 position** and **Weight
+by signal strength** and the method (**Single point** or **RTK**) of the one that was
+selected before. Click a receiver to select it;
 double-click it to see its track on the map. With two receivers or more, the selected one
 has a filled background.
 
@@ -232,8 +233,14 @@ position**. Processed needs raw measurements in the recording. To have them, tur
 shows the first and last time (GPS time), the size, the number of positions, **Make
 RINEX...** and **Close**. Close takes the entry away; the file stays.
 
-The position of **Processed** is computed with the weight by signal strength (see [The
-live single point solution](#the-live-single-point-solution)). **Compute without weight**
+A recording is computed by single point; its view **rtklib2** shows no choice of the
+method. To compute RTK from a recording and the file of its corrections, convert both files
+with `rtklib2 convbin`, compute with [`rtklib2 rnx2rtkp`](rnx2rtkp.md) and open the `.pos`
+file in the program. An RTCM 3 log holds no full date: give its start time with `-tr`, see
+[Time](convbin.md#time).
+
+The position of **Processed** is computed with the weight by signal strength (see [Single
+point](#single-point)). **Compute without weight**
 in the block **Recording** computes it again from the same file without that weight. The
 first track stays. While this runs, the row **No weight** shows how far it is and
 **Cancel**. Then the row has its own mark, box and distance, like the two others, and the
@@ -357,7 +364,7 @@ file with a place on the map, the distance shows when you point at its row. Whil
 A recording can have the third row **No weight**, see [Recordings](#recordings).
 
 The box of a row shows or hides the track on the map. The box **Processed** also starts the
-calculation of rtklib2: it does what the switch **rtklib2 SPP** of the view **rtklib2**
+calculation of rtklib2: it does what the switch **rtklib2 position** of the view **rtklib2**
 does, and so turns on raw measurements in the RAM of the receiver. Unticking it only hides
 the track: the calculation goes on. While the calculation is off, the row says **off** and
 the map does not show the track. A click before **Connect** starts the calculation at the
@@ -401,11 +408,13 @@ this point.
 
 **Processed** has no position at first. rtklib2 takes the orbits of the satellites from
 their signals after each start, not from the memory of the receiver. This can take about a
-minute. The row says what it waits for, and until then the map shows only **Raw**.
+minute. With RTK it can also wait for base data or for the position of the base. The row
+says what it waits for, and until then the map shows only **Raw**.
 
 **Connect** starts new tracks of the receiver; open files stay. The tracks stay after a
-disconnect until the next **Connect**. Each new run of **rtklib2 SPP** starts a new track
-of rtklib2, and so does a change of the box **Weight by signal strength**. A track keeps
+disconnect until the next **Connect**. Each new run of **rtklib2 position** starts a new
+track of rtklib2, and so does a change between **Single point** and **RTK** or of the box
+**Weight by signal strength**. A track keeps
 the newest 1,000,000 points, almost 28 hours at 10 points a second. All tracks of the
 receivers together keep at most 4,000,000 points: with more than four tracks each keeps
 an equal part, for example 250,000 with 16 tracks. When a track comes, the others lose
@@ -431,9 +440,8 @@ unless **Map** is shown. Opening a file whose name ends in `.kml` or `.kmz` show
 - **Fix and sky**, **Signals**, **Dashboard**, **Device** and **Messages** show what the
   receiver sends.
 - **Configuration** shows the settings of the receiver with plain names and changes them.
-- **rtklib2** shows a live single point solution that the library computes from the raw
-  messages, next to the NAV-PVT solution of the receiver. It compares the two. It does
-  no RTK.
+- **rtklib2** shows a live position that the library computes from the raw messages,
+  single point or RTK, next to the NAV-PVT solution of the receiver. It compares the two.
 
 Most live values and plots turn grey when their newest data is more than 3 seconds old.
 With a recording, the views show the moment of the time bar.
@@ -496,6 +504,9 @@ last 5 seconds and the time since the last one in seconds.
 This view takes corrections (RTCM 3) from an NTRIP caster for the selected receiver. It
 shows what comes in, and it can send it to the receiver. A recording has no receiver to
 correct.
+
+The view **rtklib2** can use the same data for its own [RTK](#rtk) position. The box **Send
+the corrections to the receiver** need not be on for this.
 
 Fill **Caster** (the name or address of the server), **Port** (2101 at the start),
 **User** and **Password** (the password is shown masked). **Get the list** reads the
@@ -1068,20 +1079,24 @@ until power off.
 
 When the USB port is set to send no corrections, the card says so and can switch them on.
 
-## The live single point solution
+## The live position of rtklib2
 
 The view **rtklib2** keeps a bounded navigation history for each satellite. If required
 history is missing, if the storage is full and nothing can be removed safely, or if the
 live input is invalid, the calculation stops and the view shows the reason. The receiver
 connection and the recording go on.
 
-To start a new calculation run, turn the switch **rtklib2 SPP** off and then on. Turning
+To start a new calculation run, turn the switch **rtklib2 position** off and then on. Turning
 it on requests the raw USB outputs in RAM again. An ordinary positioning error is not a
 stop.
 
 The plot **rtklib2 minus receiver** shows the last 10 minutes of the difference between the
 two solutions of the same epoch, in metres: **H** is the horizontal distance, **U** is the
 height of rtklib2 minus the height of the receiver. The title gives the newest values.
+
+### Single point
+
+Single point uses only the measurements of this receiver.
 
 The box **Weight by signal strength** gives weak signals less weight. It adds a term to the
 part of the variance of a pseudorange that depends on the elevation, before the ratio of
@@ -1093,8 +1108,36 @@ switch the box off for that default.
 A change of the box during a run starts a new run: the track and the counts start again,
 and the navigation data stays. The difference plot goes on. A vertical line marks the
 change: solid with the label **weight on**, dashed with the label **weight off**. The
-points after it come from the new run. Turning **rtklib2 SPP** off and on starts the plot
-again. The line below the boxes names the active weight.
+points after it come from the new run. Turning **rtklib2 position** off and on starts the
+plot again. The line below the boxes names the active weight.
+
+### RTK
+
+Choose **RTK** to compute the position relative to a base station. You need raw measurements
+of the receiver and a connection in the view [Corrections](#corrections). The receiver
+itself can be in any mode, and the corrections need not go to it.
+
+The base has to send its observations and its position (message 1005 or 1006). The view says
+what is missing.
+
+A solution is **fix** or **float**. The row **ratio** shows how clear the choice of the
+whole numbers of cycles is; a fix needs 3.0. With a base far away the solution mostly stays
+float. A fix can be wrong too.
+
+The row **base** shows the age of the base data, the number of satellites and the distance.
+Base data older than 30 seconds are not used: then there is no solution.
+
+The position is in the reference frame of the position that the base sends. The receiver can
+use another one without corrections. The two can differ, and the program does not convert
+them.
+
+The program uses the default options of the library: kinematic, GPS, GLONASS, Galileo and
+BeiDou, two frequencies, elevation mask 15 degrees. They cannot be changed in the window.
+
+A change between **Single point** and **RTK** starts a new run. The orbits of the satellites
+are collected again, which can take about a minute. The difference plot goes on, and a
+vertical line marks the change, with the label **RTK** or **single point**. A new connection
+to a caster starts the filter again.
 
 ## Hardware scope
 

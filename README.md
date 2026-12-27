@@ -159,7 +159,8 @@ ARM64.
   files and KML files. It shows the fix, the signals and the satellites of receivers,
   draws tracks on a globe and in plots, and compares them. It records the bytes of a
   receiver, makes RINEX files from a recording, and reads and changes the configuration
-  of the receiver. It takes corrections from an NTRIP caster, shows and records them, and
+  of the receiver. It computes a live position, single point or RTK with the base data of
+  a caster. It takes corrections from an NTRIP caster, shows and records them, and
   sends them to the receiver when you ask it to. It is a program, not part of the library,
   and it is not published on crates.io. [Guide][guide-gui].
 
@@ -499,8 +500,8 @@ ionosphere-free combination stays float. No NMEA output and no height above the 
 in the output. No packed RINEX files, no SBAS corrections, no RINEX 4. The single point
 solution has no other choice of ionosphere model (only the values of GPS or QZSS) or of
 troposphere model, and no antenna correction. Antenna files give one GPS value for all
-systems. No earth tides. The live position of the GUI program is single point only. No
-test measures the rate of wrong fixes.
+systems. No earth tides. The live RTK position of the GUI program uses the default options
+and the base data of an NTRIP caster. No test measures the rate of wrong fixes.
 
 <details>
 <summary>Version 0.1.1</summary>
