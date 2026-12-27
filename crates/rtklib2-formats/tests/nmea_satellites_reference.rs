@@ -25,11 +25,14 @@ use std::collections::BTreeMap;
 use common::{StatSatellite, parse_stat, read_reference_text, testdata};
 use nmea_text::with_fields;
 use rtklib2_core::{
+    coord::EcefPosition,
     sat::{Satellite, System},
-    spp::{Spp, SppSatellite},
+    spp::{Solution, SolutionStatus, Spp, SppSatellite},
+    time::Time,
 };
 use rtklib2_formats::{
     nmea::{NmeaSatellite, gsa, gsv},
+    pos::{PosForm, PosOptions, PosWriter},
     rinex::{read_nav_file, read_obs_file},
 };
 
@@ -164,6 +167,9 @@ fn check_gsv(context: &str, lines: &[Vec<String>], states: &[&StatSatellite]) {
 struct Case {
     name: String,
     status: u8,
+    /// Time of week (s), deviation of each axis (m), limit of the deviation (m) and
+    /// second NMEA interval (s) of the case.
+    writer: [f64; 4],
     satellites: Vec<NmeaSatellite>,
     text: String,
 }
@@ -182,6 +188,7 @@ fn cases() -> Vec<Case> {
             cases.push(Case {
                 name: words[1].to_string(),
                 status: words[2].parse().expect("status"),
+                writer: [3, 4, 5, 6].map(|place| number(words[place])),
                 satellites: Vec::new(),
                 text: String::new(),
             });
@@ -253,6 +260,50 @@ fn sentences_equal_those_of_the_c_program() {
     }
     assert!(differing.is_empty(), "{differing:#?}");
     assert_eq!((sentences, changed, left_out), (128, 6, 3));
+}
+
+/// The same cases through the writer of positions in its NMEA form, which also holds the
+/// second interval and the limit of the deviation: GPS week 2200, the variance of each
+/// axis is the deviation squared. The case `no_solution` is left out, as a solution always
+/// has a position.
+#[test]
+fn satellites_of_the_position_writer_equal_those_of_the_c_program() {
+    let (mut count, mut empty, mut changed) = (0, 0, 0);
+    for case in cases().iter().filter(|case| case.status != 0) {
+        let [tow, deviation, limit, interval] = case.writer;
+        let variance = deviation * deviation;
+        let solution = Solution {
+            time: Time::from_gps_week(2200, tow).expect("a time"),
+            position: EcefPosition::from_raw([6_378_137.0, 0.0, 0.0]),
+            covariance: [
+                [variance, 0.0, 0.0],
+                [0.0, variance, 0.0],
+                [0.0, 0.0, variance],
+            ],
+            clock_bias: 0.0,
+            time_offsets: Vec::new(),
+            status: SolutionStatus::Single,
+            satellites: 0,
+            age: None,
+            ratio: None,
+            raim_excluded: None,
+            velocity: None,
+        };
+        let mut options = PosOptions::default();
+        options.form = PosForm::Nmea;
+        options.max_deviation = (limit > 0.0).then_some(limit);
+        options.nmea_satellite_interval = interval;
+        let mut writer = PosWriter::with_options(Vec::new(), None, &options).expect("a writer");
+        writer
+            .write_satellites(&solution, &case.satellites)
+            .expect("written");
+        let ours = String::from_utf8(writer.into_inner()).expect("text");
+        assert_eq!(ours, without_360(&case.text, &mut changed), "{}", case.name);
+        count += 1;
+        empty += usize::from(ours.is_empty());
+    }
+    // The C text is empty for the three cases of the writer rules and for `no_satellite`.
+    assert_eq!((count, empty, changed), (25, 4, 6));
 }
 
 /// Every epoch of the stored status file: ids by system, elevation, azimuth, signal
