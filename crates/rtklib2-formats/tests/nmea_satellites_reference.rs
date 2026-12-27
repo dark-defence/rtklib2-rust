@@ -1,20 +1,29 @@
-//! GSA and GSV against two sources.
+//! GSA and GSV against three sources.
 //!
-//! First source: the satellite lines of the stored status file of the run `multi_static` of
+//! First source: the text that the C functions of GSA and GSV (commit 62d4677, unchanged)
+//! wrote for satellites that the same file names (`nmea_satellites.txt`), compared byte for
+//! byte. A program of 85 lines that calls these functions made it. The satellites of the
+//! cases `measured_first_epoch` and `measured_14_beidou_used` are real, from the run
+//! `multi_static`; those of all other cases are made up, to reach systems, counts, unknown
+//! values and rounding edges that no stored run has.
+//!
+//! Second source: the satellite lines of the stored status file of the run `multi_static` of
 //! the C program (`rtk_multi_static.pos.stat`, commit 62d4677, five systems). The program
 //! that writes this file does not write GSA or GSV, so the test builds the sentences from
 //! these values and compares their fields with the values of the file.
 //!
-//! Second source: the GSA and GSV sentences that a receiver wrote into its own log
+//! Third source: the GSA and GSV sentences that a receiver wrote into its own log
 //! (`testdata/raw/ubx_20080526.ubx`). The library solves the observations of the same log
 //! (`ubx_20080526_304.obs`, GPS only).
 
 mod common;
 mod convbin;
+mod nmea_text;
 
 use std::collections::BTreeMap;
 
 use common::{StatSatellite, parse_stat, read_reference_text, testdata};
+use nmea_text::with_fields;
 use rtklib2_core::{
     sat::{Satellite, System},
     spp::{Spp, SppSatellite},
@@ -148,6 +157,102 @@ fn check_gsv(context: &str, lines: &[Vec<String>], states: &[&StatSatellite]) {
             assert_eq!(line[20], "0", "{context}: signal id");
         }
     }
+}
+
+/// One case of `nmea_satellites.txt`: the satellites and the text that the C program wrote
+/// for them.
+struct Case {
+    name: String,
+    status: u8,
+    satellites: Vec<NmeaSatellite>,
+    text: String,
+}
+
+/// The cases of the stored file. A case line is `case`, name, status, time of week,
+/// deviation, limit and interval; a satellite line is id, used, azimuth, elevation (deg)
+/// and signal strength (dB-Hz), with `-` for an unknown value; a sentence starts with `$`.
+fn cases() -> Vec<Case> {
+    let unknown = |field: &str| (field != "-").then(|| number(field));
+    let mut cases: Vec<Case> = Vec::new();
+    for line in read_reference_text("nmea_satellites.txt").split_inclusive('\n') {
+        let words: Vec<&str> = line.split_whitespace().collect();
+        if line.starts_with('$') {
+            cases.last_mut().expect("a case").text.push_str(line);
+        } else if words[0] == "case" {
+            cases.push(Case {
+                name: words[1].to_string(),
+                status: words[2].parse().expect("status"),
+                satellites: Vec::new(),
+                text: String::new(),
+            });
+        } else {
+            let [id, used, azimuth, elevation, snr] = words[..] else {
+                panic!("a satellite line: {line:?}");
+            };
+            cases
+                .last_mut()
+                .expect("a case")
+                .satellites
+                .push(NmeaSatellite::new(
+                    id.parse().expect("a satellite"),
+                    unknown(azimuth).map(f64::to_radians),
+                    unknown(elevation).map(f64::to_radians),
+                    unknown(snr),
+                    used == "1",
+                ));
+        }
+    }
+    cases
+}
+
+/// Puts `000` where the C program printed an azimuth of `360` (known difference KD-NM2) and
+/// counts the fields that it changed.
+fn without_360(text: &str, changed: &mut usize) -> String {
+    text.split_inclusive("\r\n")
+        .map(|line| {
+            let fields = fields(line).remove(0);
+            let changes: Vec<(usize, String)> = [6, 10, 14, 18]
+                .into_iter()
+                .filter(|&place| fields[0].ends_with("GSV") && fields[place] == "360")
+                .map(|place| (place, String::from("000")))
+                .collect();
+            *changed += changes.len();
+            if changes.is_empty() {
+                line.to_string()
+            } else {
+                with_fields(line, &changes)
+            }
+        })
+        .collect()
+}
+
+/// The cases whose C text is empty because of the second interval or the limit of the
+/// deviation: they are rules of the writer of positions, not of GSA and GSV.
+const WRITER_RULE_CASES: [&str; 3] = ["interval_not_reached", "interval_negative", "above_limit"];
+
+/// Each case: GSA followed by GSV equals the text of the C program, byte for byte, with the
+/// azimuth 360 as the only change.
+#[test]
+fn sentences_equal_those_of_the_c_program() {
+    let cases = cases();
+    assert_eq!(cases.len(), 26);
+    let (mut sentences, mut changed, mut left_out) = (0, 0, 0);
+    let mut differing = Vec::new();
+    for case in &cases {
+        sentences += case.text.matches("\r\n").count();
+        if WRITER_RULE_CASES.contains(&case.name.as_str()) {
+            assert_eq!(case.text, "", "{}", case.name);
+            left_out += 1;
+            continue;
+        }
+        let ours = gsa(case.status != 0, &case.satellites) + &gsv(&case.satellites);
+        let c = without_360(&case.text, &mut changed);
+        if ours != c {
+            differing.push((case.name.as_str(), ours, c));
+        }
+    }
+    assert!(differing.is_empty(), "{differing:#?}");
+    assert_eq!((sentences, changed, left_out), (128, 6, 3));
 }
 
 /// Every epoch of the stored status file: ids by system, elevation, azimuth, signal

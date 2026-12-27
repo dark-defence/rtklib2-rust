@@ -34,8 +34,8 @@
 //! - KD-NM1, held course. Below 1 m/s a RMC sentence repeats the last course of a faster
 //!   solution. RTKLIB-EX holds that course once for the whole program, which all outputs
 //!   share. Here each [`RmcWriter`] holds its own.
-//! - KD-NM2, course of 360. RTKLIB-EX prints a course from 359.995 deg as `360.00`. Here
-//!   it prints as `0.00`.
+//! - KD-NM2, angle of 360. RTKLIB-EX prints a course from 359.995 deg as `360.00` in RMC and
+//!   an azimuth from 359.5 deg as `360` in GSV. Here they print as `0.00` and `000`.
 //! - KD-R37-6, minute 60. C rounds the arc seconds to 7 decimals (1e-7 arc second) and
 //!   carries only arc seconds that round to 60. The sum of the minutes and the arc seconds
 //!   divided by 60 can still print as `60.0000000` with 7 decimals: latitude 48.9999999999
