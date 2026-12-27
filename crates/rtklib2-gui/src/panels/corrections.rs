@@ -40,6 +40,12 @@ const PRIVACY_NOTE: &str = "NTRIP sends the user name and the password without e
 const GGA_BOX: &str = "Send my position to the caster (GGA)";
 const FORWARD_BOX: &str = "Send the corrections to the receiver";
 
+/// Said while the age limit of the receiver for corrections is 0.
+const AGE_LIMIT_WARNING: &str = "The receiver does not use the corrections: its age limit \
+                                 for them (CFG-NAVSPG-CONSTR_DGNSSTO) is 0 s. This program \
+                                 does not change it. Set it with another program, such as \
+                                 u-center, for example to 60 s.";
+
 /// The line of the files while no recording of the caster runs.
 const FILE_HINT: &str = "Record in the left panel also saves the corrections, in a file of \
                          their own.";
@@ -105,6 +111,8 @@ pub(crate) struct Seen<'a> {
     pub(crate) live: &'a LiveData,
     /// The position of the receiver in ECEF (m).
     pub(crate) receiver: Option<[f64; 3]>,
+    /// The receiver said that its age limit for corrections is 0.
+    pub(crate) age_limit_is_zero: bool,
     pub(crate) now: Instant,
 }
 
@@ -426,6 +434,11 @@ fn boxes(ui: &mut egui::Ui, corrections: &mut Corrections, seen: &Seen<'_>) {
     if forward {
         let text = egui::RichText::new(forward_text(corrections)).weak();
         ui.add(egui::Label::new(text).wrap());
+        if seen.age_limit_is_zero {
+            let color = ui.visuals().warn_fg_color;
+            let text = egui::RichText::new(AGE_LIMIT_WARNING).color(color);
+            ui.add(egui::Label::new(text).wrap());
+        }
     }
 }
 

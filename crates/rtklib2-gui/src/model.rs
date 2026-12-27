@@ -2,12 +2,15 @@
 //! connection. It has no thread and no port and reads no clock: times come with the
 //! events or as an argument.
 
+mod age_limit;
 mod survey;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::Instant;
 
+#[cfg(test)]
+pub(crate) use age_limit::AGE_LIMIT_PERIOD;
 use rtklib2_formats::ubx::cfg::{AckOutcome, DEFAULT_ACK_TIMEOUT};
 use rtklib2_formats::ubx::mon::MonVer;
 
@@ -92,6 +95,8 @@ pub(crate) struct Model {
     outbox: Vec<(Tag, Request)>,
     /// The output of the survey progress.
     survey: survey::SurveyOutput,
+    /// What is known of the age limit of the receiver for corrections.
+    age_limit: age_limit::AgeLimit,
 }
 
 impl Model {
@@ -124,6 +129,7 @@ impl Model {
             config: ConfigModel::new(),
             outbox: Vec::new(),
             survey: survey::SurveyOutput::default(),
+            age_limit: age_limit::AgeLimit::default(),
         }
     }
 
@@ -186,7 +192,7 @@ impl Model {
     /// Takes the report of a request: the status text, and the data of the
     /// configuration screen.
     fn on_report(&mut self, report: &RequestReport) {
-        if self.on_survey_read(report) {
+        if self.on_age_limit_read(report) || self.on_survey_read(report) {
             return;
         }
         if let Some(effect) = self.config.on_report(&mut self.tags, report) {
@@ -354,7 +360,8 @@ impl Model {
                 };
                 match decoded {
                     Decoded::MonVer(ver) => self.mon_ver = Some(ver),
-                    Decoded::AckNak(nak) => {
+                    // The refusal of the silent read of the age limit is no news.
+                    Decoded::AckNak(nak) if !self.refuses_age_limit_read(nak.class, nak.id) => {
                         self.status = format!(
                             "The receiver rejected message 0x{:02x} 0x{:02x}",
                             nak.class, nak.id

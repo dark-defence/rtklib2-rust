@@ -566,6 +566,22 @@ fn five_keys_as_in_the_document() {
     assert_eq!(keys::NAVSPG_INFIL_MINELEV.unit, Some("deg"));
 }
 
+// Source of the Key ID and the type: the key list of the SparkFun u-blox GNSS library
+// version 3 (`u-blox_config_keys.h`) and of the PX4 GPS drivers (`ubx.h`). The size and
+// the group follow 6.2: one byte, and the group of the other CFG-NAVSPG keys.
+#[test]
+fn the_age_limit_of_corrections_stands_beside_the_list() {
+    let key = keys::NAVSPG_CONSTR_DGNSSTO;
+    assert_eq!(
+        (key.name, key.id.value(), key.kind),
+        ("CFG-NAVSPG-CONSTR_DGNSSTO", 0x2011_00c4, ValueKind::U1)
+    );
+    assert_eq!((key.scale, key.unit), (None, Some("s")));
+    assert_eq!(key.id.size(), Some(key.kind.size()));
+    assert_eq!(key.id.group(), keys::NAVSPG_DYNMODEL.id.group());
+    assert_eq!(keys::info(key.id), None);
+}
+
 // Source, typed by hand from UBX-22008968 R01, page as printed in the footer:
 // Table 51 of 6.9.28 (pages 267 and 268) for CFG-TMODE, and 6.9.11 (pages 239 and
 // 240) for CFG-MSGOUT, whose items have no scale and no unit.

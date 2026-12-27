@@ -1177,6 +1177,7 @@ impl App {
                     recording,
                     live,
                     receiver: receiver_position(&model.tracks, None),
+                    age_limit_is_zero: model.age_limit_is_zero(),
                     now,
                 };
                 return (None, None, corrections::show(ui, corrections, &seen));

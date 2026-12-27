@@ -77,7 +77,9 @@ The view **Configuration** writes only what you choose: see
 The corrections of a caster go to the receiver only while the box **Send the corrections
 to the receiver** of the view [Corrections](#corrections) is on. The box starts off. The
 program then writes the RTCM 3 messages of the caster to the serial port. It changes no
-setting of the receiver for this.
+setting of the receiver for this. While the box is on, the program also reads one
+setting, the age limit of the receiver for corrections, and repeats this every 30
+seconds. The status bar does not show this read.
 
 ## What leaves your computer
 
@@ -523,7 +525,12 @@ The boxes:
 - **Send the corrections to the receiver** starts off. Only RTCM 3 messages with a good
   checksum go to the receiver. The line below counts messages that are sent, that are
   waiting and that were left out. When the serial port is too slow, the oldest waiting
-  messages are left out.
+  messages are left out. A warning comes below when the age limit of the receiver for
+  corrections, `CFG-NAVSPG-CONSTR_DGNSSTO`, is 0 seconds: the receiver then takes the
+  messages and does not use them. The program never changes this setting. Disconnect and
+  set it with another program, such as u-center, for example to 60 seconds. There is no
+  warning when the receiver refuses to tell the limit or does not answer. The program
+  asks again when you switch the box off and on, and after a new connection.
 
 Below them stand the file of the corrections (see
 [Connect and record](#connect-and-record)), the bytes, bad checksums and skipped bytes,
