@@ -183,7 +183,7 @@ pub(crate) struct Receiver {
     plots: Vec<Plot>,
     /// The data of the connection or of the recording.
     pub(crate) model: Model,
-    /// The switch "rtklib2 SPP". It stays across connections.
+    /// The boxes of the view rtklib2. They stay across connections.
     pub(crate) spp_switch: SppSwitch,
     /// The newest recording that has ended with bytes. It stays across connections.
     last_recording: Option<Recorded>,

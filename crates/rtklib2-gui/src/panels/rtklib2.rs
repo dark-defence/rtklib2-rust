@@ -3,7 +3,8 @@
 //!
 //! [`spp_view`] makes every text of the view from the model, so tests check the texts;
 //! [`show`] only draws them. The view makes no request and no status text. It returns the
-//! new value of a check box when the user changed it; the program does the steps.
+//! new value of a check box or of the method when the user changed it; the program does
+//! the steps.
 
 use std::time::Instant;
 
@@ -36,16 +37,27 @@ use crate::live_spp::{
 use crate::track::SolutionKind;
 
 /// The text of the check box.
-const SWITCH_LABEL: &str = "rtklib2 SPP";
+const SWITCH_LABEL: &str = "rtklib2 position";
+
+/// The texts of the two radio buttons of the method.
+const SINGLE_LABEL: &str = "Single point";
+const RTK_LABEL: &str = "RTK";
+
+/// The hover texts of the two radio buttons, and of the box of the weight while RTK is
+/// chosen.
+const SINGLE_HOVER: &str = "Uses only the measurements of this receiver.";
+const RTK_HOVER: &str = "Also uses the base station of the view Corrections. The \
+    corrections need not go to the receiver. Sends nothing to the receiver.";
+const WEIGHT_OFF_HOVER: &str = "Only for Single point. RTK weights by elevation.";
 
 /// The text of the check box of the signal strength weight.
 const WEIGHT_LABEL: &str = "Weight by signal strength";
 
 /// The state text of a switch that is off.
-const OFF_TEXT: &str = "rtklib2 SPP is off.";
+const OFF_TEXT: &str = "rtklib2 position is off.";
 
 /// The state text of a switch that is on while no port is open or no run exists.
-const STARTS_TEXT: &str = "rtklib2 SPP is on. It starts when a port is open.";
+const STARTS_TEXT: &str = "rtklib2 position is on. It starts when a port is open.";
 
 /// The state text of a solution.
 const SOLUTION_TEXT: &str = "Solution";
@@ -57,7 +69,7 @@ const WAITS_FOR_POSITION_TEXT: &str =
     "Waiting for the position of the base station (RTCM 3 message 1005 or 1006).";
 
 /// Existing switch starts a new calculation run; receiver and recording stay active.
-const RESTART_TEXT: &str = "Turn rtklib2 SPP off, then on to start a new run.";
+const RESTART_TEXT: &str = "Turn rtklib2 position off, then on to start a new run.";
 
 /// The label of the plot and its id.
 const PLOT_TITLE: &str = "rtklib2 minus receiver";
@@ -112,11 +124,13 @@ const MASK_DECIMALS: usize = 0;
 /// Milliseconds in a second.
 const MS_PER_SECOND: f64 = 1000.0;
 
-/// A check box that the user changed, with its new value.
+/// A box or a radio button that the user changed, with its new value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SwitchChange {
-    /// The box "rtklib2 SPP".
+    /// The box "rtklib2 position".
     Run(bool),
+    /// The method: RTK (true) or single point.
+    Method(bool),
     /// The box of the signal strength weight.
     Weight(bool),
 }
@@ -516,7 +530,7 @@ fn weight_hover_text() -> String {
 /// The hover text of the check box.
 fn hover_text() -> String {
     format!(
-        "Solves each epoch with the SPP engine of rtklib2 and compares it with {}. Turns on \
+        "Solves each epoch with rtklib2 and compares it with {}. Turns on \
          {} and {} in RAM. {OUTPUTS_STAY_TEXT}",
         NavPvt::NAME,
         Rawx::NAME,
@@ -587,7 +601,41 @@ pub(crate) enum Feed {
     Recording { has_epochs: bool, unweighted: bool },
 }
 
-/// Draws the view. Returns the check box that the user changed. The program does the
+/// Draws the boxes and the radio buttons of a live receiver. Returns what the user
+/// changed.
+fn switches(ui: &mut egui::Ui, switch: &SppSwitch) -> Option<SwitchChange> {
+    let mut change = None;
+    ui.horizontal_wrapped(|ui| {
+        let mut on = switch.is_on();
+        let response = ui
+            .checkbox(&mut on, SWITCH_LABEL)
+            .on_hover_text(hover_text());
+        if response.changed() {
+            change = Some(SwitchChange::Run(on));
+        }
+        for (rtk, label, hover) in [
+            (false, SINGLE_LABEL, SINGLE_HOVER),
+            (true, RTK_LABEL, RTK_HOVER),
+        ] {
+            let response = ui.radio(switch.is_rtk() == rtk, label);
+            if response.on_hover_text(hover).clicked() {
+                change = Some(SwitchChange::Method(rtk));
+            }
+        }
+        let mut weighted = switch.is_weighted();
+        let weight = egui::Checkbox::new(&mut weighted, WEIGHT_LABEL);
+        let response = ui
+            .add_enabled(!switch.is_rtk(), weight)
+            .on_hover_text(weight_hover_text())
+            .on_disabled_hover_text(WEIGHT_OFF_HOVER);
+        if response.changed() {
+            change = Some(SwitchChange::Weight(weighted));
+        }
+    });
+    change
+}
+
+/// Draws the view. Returns what the user changed. The program does the
 /// steps; nothing here makes a request.
 pub(crate) fn show(
     ui: &mut egui::Ui,
@@ -620,22 +668,7 @@ pub(crate) fn show(
                     ui.label(UNWEIGHTED_TEXT);
                 }
             } else {
-                ui.horizontal_wrapped(|ui| {
-                    let mut on = switch.is_on();
-                    let response = ui
-                        .checkbox(&mut on, SWITCH_LABEL)
-                        .on_hover_text(hover_text());
-                    if response.changed() {
-                        change = Some(SwitchChange::Run(on));
-                    }
-                    let mut weighted = switch.is_weighted();
-                    let response = ui
-                        .checkbox(&mut weighted, WEIGHT_LABEL)
-                        .on_hover_text(weight_hover_text());
-                    if response.changed() {
-                        change = Some(SwitchChange::Weight(weighted));
-                    }
-                });
+                change = switches(ui, switch);
             }
             ui.label(&view.options);
             if view.ephemerides.is_some() {
@@ -1012,7 +1045,7 @@ mod tests {
         let idle = SppModel::new();
         assert_eq!(
             spp_view(&idle, &boxes(false), false, now).state,
-            "rtklib2 SPP is off."
+            "rtklib2 position is off."
         );
         // Off with a run: still off.
         assert_eq!(
@@ -1021,11 +1054,11 @@ mod tests {
         );
         assert_eq!(
             spp_view(&idle, &boxes(true), false, now).state,
-            "rtklib2 SPP is on. It starts when a port is open."
+            "rtklib2 position is on. It starts when a port is open."
         );
         assert_eq!(
             spp_view(&started(), &boxes(true), false, now).state,
-            "rtklib2 SPP is on. It starts when a port is open."
+            "rtklib2 position is on. It starts when a port is open."
         );
         // With an epoch kept and no open port the text says so; the rows stay and are
         // grey once the epoch is stale.
@@ -1039,7 +1072,7 @@ mod tests {
         assert_eq!(spp_view(&kept, &boxes(true), true, later).state, "Solution");
         assert_eq!(
             spp_view(&idle, &boxes(true), true, now).state,
-            "rtklib2 SPP is on. It starts when a port is open.",
+            "rtklib2 position is on. It starts when a port is open.",
             "no run"
         );
         let mut model = started();

@@ -598,7 +598,7 @@ fn draw_spp(app: &mut App) -> Drawn {
     let mut last: Drawn = last.expect("FRAMES is not zero");
     assert!(accesskit, "no AccessKit update");
     last.accesskit = accesskit;
-    assert!(last.has("rtklib2 SPP"), "the switch is not drawn");
+    assert!(last.has("rtklib2 position"), "the switch is not drawn");
     assert!(!app.entry().has_session(), "drawing opened a session");
     // The outbox cannot see an SPP request (it goes through `queue_automatic`, which does
     // nothing without a session); the guard against a step of the SPP switch is the
@@ -627,7 +627,7 @@ fn draw_spp(app: &mut App) -> Drawn {
 fn the_rtklib2_view_draws_with_the_switch_off() {
     let mut app = spp_app(false, false);
     let drawn = draw_spp(&mut app);
-    assert!(drawn.has("rtklib2 SPP is off."));
+    assert!(drawn.has("rtklib2 position is off."));
     assert!(!drawn.has("rtklib2 minus receiver"), "no plot while off");
 }
 
@@ -635,7 +635,7 @@ fn the_rtklib2_view_draws_with_the_switch_off() {
 fn the_rtklib2_view_draws_with_the_switch_on_and_no_port() {
     let mut app = spp_app(true, false);
     let drawn = draw_spp(&mut app);
-    assert!(drawn.has("rtklib2 SPP is on. It starts when a port is open."));
+    assert!(drawn.has("rtklib2 position is on. It starts when a port is open."));
     // An epoch of an earlier connection is kept: the text still says that no port is
     // open, the rows stay.
     let mut app = spp_app(true, false);
@@ -644,7 +644,7 @@ fn the_rtklib2_view_draws_with_the_switch_on_and_no_port() {
         .model
         .apply(spp_solution(test_now(), gps_store()));
     let drawn = draw_spp(&mut app);
-    assert!(drawn.has("rtklib2 SPP is on. It starts when a port is open."));
+    assert!(drawn.has("rtklib2 position is on. It starts when a port is open."));
     assert!(!drawn.has("Solution"), "no state text of a live run");
     assert!(drawn.has("1 with a solution, 0 without, 0 paired"));
 }
@@ -802,13 +802,13 @@ fn the_rtklib2_view_draws_terminal_causes_and_the_off_on_restart() {
         let drawn = draw_spp(&mut app);
         assert!(drawn.has("Calculation stopped:"));
         assert!(drawn.has(reason));
-        assert!(drawn.has("Turn rtklib2 SPP off, then on to start a new run."));
+        assert!(drawn.has("Turn rtklib2 position off, then on to start a new run."));
         assert!(!drawn.has("N 1.106 m"));
         assert!(!drawn.has("rtklib2 minus receiver"));
         assert!(!drawn.has("Solution"));
         let steps = app.entry_mut().spp_switch.set(false, true);
         app.entry_mut().do_spp_steps_at(steps, test_now());
-        assert!(draw_spp(&mut app).has("rtklib2 SPP is off."));
+        assert!(draw_spp(&mut app).has("rtklib2 position is off."));
         let steps = app.entry_mut().spp_switch.set(true, true);
         app.entry_mut().do_spp_steps_at(steps, test_now());
         assert!(draw_spp(&mut app).has("Waiting for RXM-RAWX"));
@@ -920,7 +920,7 @@ fn the_rtklib2_view_draws_a_solution_with_no_other_system() {
 // queued.
 #[test]
 fn a_click_on_a_box_of_the_live_view_changes_that_box_only() {
-    for label in ["rtklib2 SPP", "Weight by signal strength"] {
+    for label in ["rtklib2 position", "Weight by signal strength"] {
         let mut app = spp_app(false, false);
         let ctx = app.ctx.clone();
         let before = (
@@ -941,7 +941,7 @@ fn a_click_on_a_box_of_the_live_view_changes_that_box_only() {
         ] {
             frame(&ctx, events, |ui| app.draw(ui));
         }
-        let weight_box = label != "rtklib2 SPP";
+        let weight_box = label != "rtklib2 position";
         let expected = (before.0 != !weight_box, before.1 != weight_box);
         let after = (
             app.entry().spp_switch.is_on(),
@@ -984,7 +984,7 @@ fn the_rtklib2_view_shows_the_weight_inside_a_small_window() {
                 "RAIM off, weight by elevation"
             };
             for part in [
-                "rtklib2 SPP",
+                "rtklib2 position",
                 "Weight by signal strength",
                 end,
                 "Waiting for RXM-RAWX",
@@ -2245,7 +2245,7 @@ fn open_session() -> (App, std::sync::mpsc::Receiver<Command>) {
 fn the_box_of_processed_starts_the_calculation() {
     let (mut app, commands) = open_session();
     app.view = View::Rtklib2;
-    let at = spoken(&mut app, "rtklib2 SPP");
+    let at = spoken(&mut app, "rtklib2 position");
     click(&mut app, at);
     let of_the_view: Vec<Command> = commands.try_iter().collect();
     assert_eq!(of_the_view.len(), 2);

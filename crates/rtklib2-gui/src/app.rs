@@ -776,6 +776,7 @@ impl App {
             let has_session = receiver.has_session();
             let steps = match change {
                 SwitchChange::Run(on) => receiver.spp_switch.set(on, has_session),
+                SwitchChange::Method(rtk) => receiver.spp_switch.set_method(rtk, has_session),
                 SwitchChange::Weight(on) => receiver.spp_switch.set_weight(on, has_session),
             };
             receiver.do_spp_steps_at(steps, now);
