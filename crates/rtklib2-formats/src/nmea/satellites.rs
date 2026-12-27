@@ -1,3 +1,6 @@
+// Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu.
+// BSD 2-Clause license, see LICENSE.
+
 //! The GSA and GSV sentences: the satellites of one epoch.
 
 use alloc::{format, string::String, vec::Vec};

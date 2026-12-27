@@ -26,6 +26,10 @@ mod common;
 mod forms;
 #[path = "rnx2rtkp_names/mod.rs"]
 mod names;
+#[path = "rnx2rtkp_nmea/mod.rs"]
+mod nmea_runs;
+#[path = "../../rtklib2-formats/tests/nmea_text/mod.rs"]
+mod nmea_text;
 #[path = "../../rtklib2-formats/tests/rtk_harness/mod.rs"]
 mod rtk_harness;
 mod shared;
@@ -500,6 +504,9 @@ fn values_that_the_library_cannot_do_are_listed_and_change_nothing() {
         GPS[1],
         GPS[2],
     ];
+    let folder = TempDir::new("geoid-conf");
+    let geoid = utf8(&folder.file("o.conf"));
+    std::fs::write(&geoid, "out-geoid=egm96\n").unwrap();
     for (name, options, lines) in [
         (
             "kine",
@@ -512,15 +519,15 @@ fn values_that_the_library_cannot_do_are_listed_and_change_nothing() {
             "option not supported: pos1-posmode=movingbase\n",
         ),
         (
-            "nmea",
-            &["-n"],
-            "option not supported: out-solformat=nmea\n",
+            "geoid",
+            &["-k", &geoid, "-n"],
+            "option not supported: out-geoid=egm96\n",
         ),
         (
             "two",
-            &["-p", "7", "-n"],
+            &["-k", &geoid, "-p", "7", "-n"],
             "option not supported: pos1-posmode=ppp-kine\n\
-             option not supported: out-solformat=nmea\n",
+             option not supported: out-geoid=egm96\n",
         ),
     ] {
         assert_eq!(refused(name, &join(&[options, fixed])), lines, "{name}");

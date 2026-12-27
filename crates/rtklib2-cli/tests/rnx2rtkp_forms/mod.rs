@@ -257,7 +257,7 @@ fn guide_entries() -> Vec<String> {
 }
 
 /// One value of each entry of the list in `guide/library.md` is refused by the command;
-/// the modes, `nmea` and `ant2-postype=rtcm` are in other tests. All values of the list
+/// the modes, `out-geoid` and `ant2-postype=rtcm` are in other tests. All values of the list
 /// are held by the unit tests of `rtklib2_formats::options`. The names that the list has
 /// are those of the cases and of [`GUIDE_OTHERS`], so a new one in the guide is seen.
 #[test]
