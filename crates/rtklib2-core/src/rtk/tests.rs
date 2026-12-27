@@ -1,10 +1,10 @@
 use super::*;
 use crate::coord::EcefPosition;
-use crate::ephemeris::Navigation;
+use crate::ephemeris::{Ephemeris, GroupDelay, Navigation};
 use crate::obs::{ObsEpoch, SatObs, SignalObs};
 use crate::sat::Satellite;
 use crate::signal::Code;
-use crate::spp::SnrMask;
+use crate::spp::{SnrMask, SolutionStatus};
 use crate::time::Time;
 use alloc::vec;
 use core::f64::consts::PI;
@@ -761,4 +761,196 @@ fn processed_time_is_given_for_an_epoch_that_reached_the_relative_step() {
     let mut rtk = Rtk::new(options).expect("options");
     assert!(rtk.solve(&rover, &rover, &base, &nav).is_err());
     assert_eq!(rtk.processed_time(), None, "no position and no dynamics");
+}
+
+/// Made-up circular GPS orbits and ranges of one time, GPS L1, those of the example of the
+/// module documentation of `rtklib2_core::rtk`: a rover and a base epoch with the
+/// satellites of `picked`, places in the list of that example.
+fn orbit_epochs(picked: &[usize]) -> (ObsEpoch, ObsEpoch, Navigation) {
+    let time = Time::from_gps_week(2300, 0.0).expect("a time");
+    // ascending node (rad), mean anomaly (rad), base range (m), rover range (m)
+    let inputs = [
+        (0.0, -1.0, 23729004.071619, 23729013.123425),
+        (0.0, 1.0, 23728865.363996, 23728856.312326),
+        (-0.9, -0.5, 25100746.988286, 25100758.100586),
+        (-0.9, 0.5, 22193453.682535, 22193457.568590),
+        (0.9, -0.5, 22193441.582558, 22193437.696777),
+        (0.9, 0.5, 25100636.637409, 25100625.525183),
+        (0.0, 0.0, 20181986.000304, 20181986.000431),
+        (0.5, 0.0, 21184611.715012, 21184605.704349),
+    ];
+    let empty = ObsEpoch {
+        time,
+        satellites: Vec::new(),
+        code_selection: None,
+    };
+    let (mut rover, mut base) = (empty.clone(), empty);
+    let mut records = Vec::new();
+    let wavelength = 299_792_458.0 / 1_575_420_000.0;
+    for &index in picked {
+        let (node, anomaly, base_range, rover_range) = inputs[index];
+        let satellite = gps((index + 1) as u8);
+        records.push(Ephemeris {
+            satellite,
+            iode: 1,
+            iodc: 1,
+            sva: 0,
+            svh: 0,
+            week: 2300,
+            code: 0,
+            flag: 0,
+            toe: time,
+            toc: time,
+            ttr: time,
+            a: 26_560_000.0,
+            e: 0.0,
+            i0: 1.0,
+            omg0: node,
+            omg: 0.0,
+            m0: anomaly,
+            deln: 0.0,
+            omgd: 0.0,
+            idot: 0.0,
+            crc: 0.0,
+            crs: 0.0,
+            cuc: 0.0,
+            cus: 0.0,
+            cic: 0.0,
+            cis: 0.0,
+            toes: 0.0,
+            fit: 0.0,
+            f0: 0.0,
+            f1: 0.0,
+            f2: 0.0,
+            group_delay: GroupDelay::Tgd(0.0),
+        });
+        for (epoch, range) in [(&mut base, base_range), (&mut rover, rover_range)] {
+            epoch.satellites.push(SatObs {
+                satellite,
+                signals: vec![SignalObs {
+                    pseudorange: Some(range),
+                    phase: Some(range / wavelength + 100.0 + index as f64),
+                    snr: Some(45.0),
+                    ..SignalObs::new(Code::L1C)
+                }],
+            });
+        }
+    }
+    (rover, base, Navigation::new(records, None))
+}
+
+/// The base position of [`orbit_epochs`] (ECEF, m).
+const ORBIT_BASE: [f64; 3] = [6_378_137.0, 0.0, 0.0];
+
+fn one_frequency(mode: RtkMode, dynamics: bool) -> Rtk {
+    let options = RtkOptions {
+        mode,
+        dynamics,
+        frequencies: 1,
+        ..RtkOptions::default()
+    };
+    Rtk::new(options).expect("options")
+}
+
+/// The `Dgps` mode, with the integer search on (the default): status `Dgps`, no ratio
+/// and no search, no phase row and no bias state, and no lock or outage count. Source:
+/// the RTKLIB-EX rule (source read).
+#[test]
+fn dgps_solves_with_codes_only() {
+    let (rover, base, nav) = orbit_epochs(&[0, 1, 2, 3, 4, 5, 6, 7]);
+    let base_position = EcefPosition::from_raw(ORBIT_BASE);
+    // two of the eight satellites are below the elevation mask in both modes
+    let mut kinematic = one_frequency(RtkMode::Kinematic, false);
+    let used = kinematic.solve(&rover, &base, &base_position, &nav);
+    assert_eq!(used.expect("a solution").satellites, 6);
+    let mut rtk = one_frequency(RtkMode::Dgps, false);
+    for _ in 0..3 {
+        let solution = rtk.solve(&rover, &base, &base_position, &nav);
+        let solution = solution.expect("a solution");
+        assert_eq!(solution.status, SolutionStatus::Dgps);
+        assert_eq!(solution.ratio, None);
+        assert_eq!(solution.satellites, 6);
+        assert!(rtk.ambiguity_attempts().is_empty());
+        let rows = rtk.double_differences();
+        assert!(!rows.is_empty());
+        assert!(rows.iter().all(|row| row.kind == ResidualKind::Code));
+        for satellite in rtk.satellites() {
+            for f in satellite.frequencies {
+                assert_eq!((f.bias, f.lock, f.outage, f.slip), (None, 0, 0, 0));
+            }
+        }
+    }
+}
+
+/// Four satellites give 3 code double differences, below the least number of 4; the
+/// kinematic mode has 3 phase rows too and solves. With three satellites both modes end
+/// with the same error, with and without dynamics.
+#[test]
+fn dgps_needs_four_code_double_differences() {
+    let base_position = EcefPosition::from_raw(ORBIT_BASE);
+    let (rover, base, nav) = orbit_epochs(&[0, 1, 6, 7]);
+    let mut rtk = one_frequency(RtkMode::Dgps, false);
+    let result = rtk.solve(&rover, &base, &base_position, &nav);
+    assert_eq!(result, Err(Error::TooFewDoubleDifferences { count: 3 }));
+    let mut rtk = one_frequency(RtkMode::Kinematic, false);
+    assert!(rtk.solve(&rover, &base, &base_position, &nav).is_ok());
+
+    let (rover, base, nav) = orbit_epochs(&[0, 6, 7]);
+    for dynamics in [false, true] {
+        let solve = |mode| one_frequency(mode, dynamics).solve(&rover, &base, &base_position, &nav);
+        let dgps = solve(RtkMode::Dgps);
+        assert!(dgps.is_err(), "{dynamics}");
+        assert_eq!(dgps, solve(RtkMode::Kinematic), "{dynamics}");
+    }
+}
+
+/// The fixed mode needs a rover position: `None` and three zeros are not known. A value
+/// that is not finite is not valid in any mode, as every other number of the options
+/// (known difference K15 of the module documentation of `rtklib2_core::rtk`).
+#[test]
+fn the_fixed_mode_needs_a_rover_position() {
+    let new = |mode, position: Option<[f64; 3]>| {
+        let options = RtkOptions {
+            mode,
+            rover_position: position.map(EcefPosition::from_raw),
+            ..RtkOptions::default()
+        };
+        Rtk::new(options).err()
+    };
+    let unknown = Some(Error::RoverPositionUnknown);
+    assert_eq!(new(RtkMode::Fixed, None), unknown);
+    assert_eq!(new(RtkMode::Fixed, Some([0.0; 3])), unknown);
+    assert_eq!(new(RtkMode::Fixed, Some([0.0, 0.0, 6.4e6])), None);
+    let bad = Some([f64::NAN, 0.0, 6.4e6]);
+    assert_eq!(new(RtkMode::Fixed, bad), Some(Error::InvalidOptions));
+    assert_eq!(new(RtkMode::Kinematic, bad), Some(Error::InvalidOptions));
+    assert_eq!(new(RtkMode::Kinematic, Some([0.0; 3])), None);
+}
+
+/// The fixed mode gives the given position, also with dynamics, where there is no velocity
+/// state. The given position is the one of the example of the module documentation.
+/// Source: the RTKLIB-EX rule (source read).
+#[test]
+fn the_fixed_mode_solves_at_the_given_position() {
+    let (rover, base, nav) = orbit_epochs(&[0, 1, 2, 3, 4, 5, 6, 7]);
+    let base_position = EcefPosition::from_raw(ORBIT_BASE);
+    let known = EcefPosition::from_raw([6_378_137.0, 10.0, 5.0]);
+    let options = RtkOptions {
+        mode: RtkMode::Fixed,
+        rover_position: Some(known),
+        frequencies: 1,
+        ..RtkOptions::default()
+    };
+    let mut rtk = Rtk::new(options).expect("options");
+    for _ in 0..2 {
+        let solution = rtk.solve(&rover, &base, &base_position, &nav);
+        let solution = solution.expect("a solution");
+        for (got, expected) in solution.position.as_array().iter().zip(known.as_array()) {
+            assert!((got - expected).abs() < 1e-3, "{got} {expected}");
+        }
+        assert_eq!(rtk.states().velocity, None);
+        let velocity = solution.velocity.expect("the filter velocity");
+        assert_eq!(velocity.ecef, [0.0; 3]);
+        assert_eq!(velocity.covariance, [[0.0; 3]; 3]);
+    }
 }

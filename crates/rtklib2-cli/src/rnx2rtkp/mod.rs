@@ -90,8 +90,8 @@ use rtklib2_formats::options::{OptionSet, read_options_file};
 use rtklib2_formats::pos::{PosForm, PosOptions};
 use rtklib2_stream::file::OutputFailure;
 use rtklib2_stream::post_files::{
-    PlanTemplate, PlannedRun, PostData, PostError, PostReport, PostSpan, plan, run_all,
-    run_planned_to_writer,
+    PlanTemplate, PlannedRun, PostData, PostError, PostReport, PostSpan, plan, rover_position,
+    run_all, run_planned_to_writer,
 };
 
 use crate::options::OptionError;
@@ -284,6 +284,8 @@ fn attempt(
     if single && set.pos_options().0.form == PosForm::Baseline {
         return Err("east, north, up needs a base station".to_owned());
     }
+    // Before the base position, as RTKLIB-EX looks for the rover first.
+    let rover = setup::rover_source(&set)?;
     let base = setup::base_position(&set, single)?;
     let antennas = match single {
         true => None,
@@ -321,6 +323,10 @@ fn attempt(
         }
         seen.set(0);
         let mut options = options.clone();
+        if let (Some(source), PostMethod::Relative(rtk)) = (&rover, &mut options.method) {
+            // The position comes from the data of this run.
+            rtk.rover_position = Some(rover_position(source, run.files(), data, rtk)?);
+        }
         let output = line_start(run.output(), several);
         let setups = antennas.as_ref().and_then(|file| {
             setup::set_antennas(&set, data, file, &output, &mut options, messages)

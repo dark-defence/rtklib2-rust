@@ -45,7 +45,9 @@
 //!
 //! C stores the covariance of a solution in single precision. The writer prints the
 //! roots of the `f64` covariance, so a standard deviation can differ from the C file
-//! in its last digit (one print step, 0.0001 m).
+//! in its last digit (one print step, 0.0001 m). A covariance that prints as zero keeps its
+//! sign, and this sign can differ from the C file (`-0.0000` against `0.0000`). It happens
+//! in the mode `fixed`, where the covariances of the position are very small.
 //!
 //! # Names that RTKLIB-EX writes as they are
 //!

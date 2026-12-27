@@ -2,7 +2,7 @@
 //! forward, backward and combined runs, with and without time interpolation of the base.
 //!
 //! Source of every expected value: the C program `rnx2rtkp` built from the reference commit
-//! and the runs of `testdata/reference/commands.txt` (sections 42 and 47). The folder
+//! and the runs of `testdata/reference/commands.txt` (sections 42, 47 and 67). The folder
 //! `stable` holds the files of the same program with one changed function (section 45);
 //! those files count where they exist.
 //!
@@ -35,7 +35,7 @@ use common::{
 };
 use rtk_harness::{
     WHOLE_C_TEXT_RULE, check_post_lines, pair_options, pos_solution_text_lines, read_post_run,
-    read_rtk_run, run_engine, solve_post_run, take_time_step,
+    read_post_run_step, read_rtk_run, run_engine, solve_post_run,
 };
 
 const GPS: [&str; 3] = [
@@ -138,12 +138,7 @@ fn check_case(case: &PostCase, solutions: &[Solution]) {
 /// The solutions of `case` with the options and the direction that `post_options` takes
 /// from its option file, and the base position of that file.
 fn solve_from_option_set(case: &PostCase) -> Vec<Solution> {
-    let (mut run, _) = read_post_run(case.name, case.inputs, case.end);
-    if let Some(step) = case.step {
-        for epochs in [&mut run.rover, &mut run.base] {
-            take_time_step(epochs, step);
-        }
-    }
+    let (run, _) = read_post_run_step(case.name, case.inputs, case.end, case.step);
     let set = option_set(case.name);
     let (options, unsupported) = set.post_options();
     assert_eq!(unsupported, [], "{}", case.name);
@@ -759,4 +754,35 @@ fn one_solution_keeps_the_marks() {
             case.name
         );
     }
+}
+
+#[test]
+fn combined_dgps_run_is_that_of_c() {
+    let solutions = check_run(&case("dgps_comb", GPS, 120));
+    assert_eq!(count_status(&solutions, 4), 120);
+}
+
+#[test]
+fn combined_fixed_run_is_that_of_c() {
+    let solutions = check_run(&case("fixed_comb", GPS, 115));
+    assert_eq!(count_status(&solutions, 1), 115);
+}
+
+/// KD-PP3 (`rtklib2_core::post::combine`): in the mode `fixed` with dynamics the velocity
+/// covariance is zero, so RTKLIB-EX writes no solution line in a combined run. rtklib2 gives
+/// the forward solution of each epoch: the lines of the forward run `gps_fixed_dyn`.
+#[test]
+fn combined_fixed_run_with_dynamics_gives_the_forward_solutions() {
+    let run = case("fixed_comb_dyn", GPS, 0);
+    let c = read_stable_or_original_text("post_fixed_comb_dyn.pos");
+    assert_eq!(parse_pos_lines(&c).len(), run.lines);
+    let solutions = solve_from_option_set(&run);
+    let forward = read_stable_or_original_text("rtk_gps_fixed_dyn.pos");
+    assert_eq!(parse_pos_lines(&forward).len(), 120);
+    check_post_lines(
+        "fixed_comb_dyn",
+        &forward,
+        &solutions,
+        BASE_LINE_DEVIATION_BOUND,
+    );
 }
