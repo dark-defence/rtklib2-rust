@@ -10,8 +10,10 @@ use rtklib2_formats::ubx::ack::AckAck;
 use rtklib2_formats::ubx::cfg::MAX_ITEMS;
 use rtklib2_formats::ubx::rawx::Rawx;
 use rtklib2_formats::ubx::sfrbx::Sfrbx;
+use rtklib2_stream::rtk_session::{RtkSession, RtkSessionEvent, RtkSessionOptions};
 use rtklib2_stream::session::{SessionEvent, UbxSppSession};
 
+use crate::live_rtk::tests::{Pair, public_pair};
 use crate::live_spp::{SppRun, spp_options};
 
 /// Long timeout, so that a fake read that returns at once is a fast empty read
@@ -2621,4 +2623,76 @@ fn the_end_of_a_session_takes_no_more_commands() {
             .any(|event| matches!(event, Event::Disconnected(_)))
     );
     thread.join().expect("the thread");
+}
+
+/// What a direct `RtkSession` gives for the epochs of the pair, as texts that hold
+/// every digit.
+fn direct_rtk_epochs(pair: &Pair) -> Vec<String> {
+    let mut session = RtkSession::new(RtkSessionOptions::default()).expect("options");
+    let mut events = Vec::new();
+    for (base, rover) in &pair.epochs {
+        for frame in base {
+            session.push_base_frame(frame, &mut events);
+        }
+        session.push_rover_frame(rover, &mut events);
+    }
+    events
+        .iter()
+        .filter_map(|event| match event {
+            RtkSessionEvent::Epoch { time, result, .. } => Some(format!("{time:?} {result:?}")),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The epochs of the updates of a `Session` that gets the base as corrections of a
+/// caster and the rover as bytes of the port, and the bytes written to the port.
+fn session_rtk_epochs(pair: &Pair, forward: bool) -> (Vec<String>, Vec<u8>) {
+    let reads = pair.epochs.iter().map(|(_, rover)| Ok(rover.to_bytes()));
+    let (link, written) = FakeLink::new(reads.collect());
+    let (mut session, events, commands) = make_session(link, 1 << 14);
+    commands
+        .send(Command::StartSpp(SppRun::test_rtk(1)))
+        .unwrap();
+    let mut epochs = Vec::new();
+    for (base, _) in &pair.epochs {
+        commands
+            .send(Command::Corrections(Corrections {
+                bytes: Vec::new(),
+                frames: base.clone(),
+                forward,
+                connection: 7,
+            }))
+            .unwrap();
+        assert_eq!(session.step(), Flow::Continue);
+        for event in drain(&events) {
+            let Event::Spp(update) = event else {
+                continue;
+            };
+            assert!(update.base.is_some(), "the facts of the base");
+            epochs.extend(update.events.iter().filter_map(|event| match event {
+                SessionEvent::Epoch { time, result } => Some(format!("{time:?} {result:?}")),
+                _ => None,
+            }));
+        }
+    }
+    let written = written.lock().unwrap().clone();
+    (epochs, written)
+}
+
+/// The live RTK position of a `Session` is that of a direct `RtkSession` with the same
+/// frames, bit for bit, with and without the corrections going to the receiver.
+#[test]
+fn the_live_rtk_position_is_that_of_the_library_session() {
+    let count = if cfg!(debug_assertions) { 20 } else { 45 };
+    let pair = public_pair(count);
+    let expected = direct_rtk_epochs(&pair);
+    assert_eq!(expected.len(), count);
+    let solved = |status: &str| expected.iter().any(|text| text.contains(status));
+    assert!(solved("status: Fix") || solved("status: Float"));
+    for forward in [false, true] {
+        let (epochs, written) = session_rtk_epochs(&pair, forward);
+        assert_eq!(epochs, expected, "forward {forward}");
+        assert_eq!(written.is_empty(), !forward, "forward {forward}");
+    }
 }

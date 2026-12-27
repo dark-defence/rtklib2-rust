@@ -103,6 +103,13 @@ impl SppRun {
         SppRun::test_with(number, false)
     }
 
+    /// An RTK run with this number, for tests.
+    #[cfg(test)]
+    pub(crate) fn test_rtk(number: u32) -> SppRun {
+        let method = Method::Rtk;
+        SppRun { number, method }
+    }
+
     /// A run with this number and this weight, for tests.
     #[cfg(test)]
     pub(crate) fn test_with(number: u32, weighted: bool) -> SppRun {
