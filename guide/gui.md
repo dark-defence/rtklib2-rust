@@ -236,8 +236,9 @@ RINEX...** and **Close**. Close takes the entry away; the file stays.
 A recording is computed by single point; its view **rtklib2** shows no choice of the
 method. To compute RTK from a recording and the file of its corrections, convert both files
 with `rtklib2 convbin`, compute with [`rtklib2 rnx2rtkp`](rnx2rtkp.md) and open the `.pos`
-file in the program. An RTCM 3 log holds no full date: give its start time with `-tr`, see
-[Time](convbin.md#time).
+file in the program. Give `rnx2rtkp` the base position with `-r`: without it, the mean of
+single point solutions of the base is used, and its error shifts all positions. An RTCM 3
+log holds no full date: give its start time with `-tr`, see [Time](convbin.md#time).
 
 The position of **Processed** is computed with the weight by signal strength (see [Single
 point](#single-point)). **Compute without weight**
@@ -408,8 +409,9 @@ this point.
 
 **Processed** has no position at first. rtklib2 takes the orbits of the satellites from
 their signals after each start, not from the memory of the receiver. This can take about a
-minute. With RTK it can also wait for base data or for the position of the base. The row
-says what it waits for, and until then the map shows only **Raw**.
+minute. With RTK orbits can also come from the base, and **Processed** can also wait for
+base data or for the position of the base. The row says what it waits for, and until then
+the map shows only **Raw**.
 
 **Connect** starts new tracks of the receiver; open files stay. The tracks stay after a
 disconnect until the next **Connect**. Each new run of **rtklib2 position** starts a new
