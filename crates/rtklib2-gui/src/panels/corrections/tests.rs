@@ -103,6 +103,7 @@ fn the_line_of_the_position_says_why_none_is_sent() {
             recording: false,
             live: &data,
             receiver: None,
+            age_limit_is_zero: false,
             now: at,
         };
         gga_text(corrections, &seen)
@@ -275,6 +276,7 @@ fn view_shapes(
                 recording: false,
                 live,
                 receiver: None,
+                age_limit_is_zero: false,
                 now,
             };
             show(ui, corrections, &seen);

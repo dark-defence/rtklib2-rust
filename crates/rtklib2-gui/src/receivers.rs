@@ -527,6 +527,9 @@ impl Receiver {
         // events, so that an answer counts for the card of now.
         let survey = self.model.follow_survey_card();
         self.queue_all(survey.into_iter().collect());
+        let forward = self.corrections.forward();
+        let age_limit = self.model.follow_age_limit(forward, now);
+        self.queue_all(age_limit.into_iter().collect());
         let (events, thread_gone) = self.drain();
         let more = events.len() == EVENT_CHANNEL_SIZE;
         self.take(events, thread_gone, options, now);
@@ -909,7 +912,10 @@ mod tests {
     use std::time::Duration;
 
     use rtklib2_formats::ubx::Frame;
-    use rtklib2_formats::ubx::cfg::{AckOutcome, Layer, RawValue, ValGet, ValGetResult, keys};
+    use rtklib2_formats::ubx::ack::AckNak;
+    use rtklib2_formats::ubx::cfg::{
+        AckOutcome, KeyId, Layer, RawValue, ValGet, ValGetResult, keys,
+    };
     use rtklib2_formats::ubx::nav::{UtcDate, UtcTime};
     use rtklib2_stream::Error;
 
@@ -919,6 +925,7 @@ mod tests {
     use crate::live_spp::tests::{ecef, pvt, solved, update};
     use crate::live_spp::{RecordsCopy, SppRun};
     use crate::message::Decoded;
+    use crate::model::AGE_LIMIT_PERIOD;
     use crate::model::tests::{hp, track_lengths, ver_decoded};
     use crate::satellites::tests::{at_clock, day_records};
     use crate::satellites::{Entry, SatelliteKey};
@@ -1510,6 +1517,272 @@ mod tests {
         receivers.selected_mut().model.connected = false;
         frame_and_poll(&mut receivers, now);
         assert!(queued(&ends).is_empty(), "not connected");
+    }
+
+    /// [`connect`] with the corrections going to the receiver.
+    fn connect_forwarding(receiver: &mut Receiver) -> Ends {
+        let ends = connect(receiver);
+        receiver.corrections.set_forward(true);
+        ends
+    }
+
+    fn read_of_the_age_limit() -> Request {
+        Request::Read(ReadRequest {
+            layer: Layer::Ram,
+            keys: vec![keys::NAVSPG_CONSTR_DGNSSTO.id],
+        })
+    }
+
+    /// An acknowledged read with these values.
+    fn values(items: Vec<(KeyId, RawValue)>) -> RequestOutcome {
+        RequestOutcome::Read(ValGetResult {
+            answer: Some(ValGet {
+                layer: Layer::Ram,
+                position: 0,
+                items,
+            }),
+            outcome: AckOutcome::Acked,
+        })
+    }
+
+    fn age_limit_of(seconds: u64) -> RequestOutcome {
+        let key = keys::NAVSPG_CONSTR_DGNSSTO;
+        let raw = RawValue::new(key.kind.size(), seconds).expect("fits");
+        values(vec![(key.id, raw)])
+    }
+
+    /// The ends of a read that give no value: refused, no answer, an ACK with no
+    /// values, and an answer without the key.
+    fn ends_without_a_value() -> [RequestOutcome; 4] {
+        let read = |outcome| {
+            RequestOutcome::Read(ValGetResult {
+                answer: None,
+                outcome,
+            })
+        };
+        let other = keys::MSGOUT_UBX_NAV_SVIN_USB;
+        let raw = RawValue::new(other.kind.size(), 0).expect("fits");
+        [
+            read(AckOutcome::Rejected),
+            read(AckOutcome::NoAnswer),
+            read(AckOutcome::Acked),
+            values(vec![(other.id, raw)]),
+        ]
+    }
+
+    fn report(ends: &Ends, tag: Tag, outcome: RequestOutcome) {
+        let report = RequestReport {
+            tag,
+            class_id: Some((0x06, 0x8b)),
+            outcome,
+            uncertain: false,
+        };
+        ends.1.send(Event::Report(report)).expect("room");
+    }
+
+    /// The UBX-ACK-NAK of the message `class` `id`.
+    fn nak(ends: &Ends, class: u8, id: u8, at: Instant) {
+        let message = Decoded::AckNak(AckNak { class, id });
+        ends.1.send(Event::Message(message, at)).expect("room");
+    }
+
+    fn look(receivers: &mut Receivers, now: Instant) {
+        receivers.poll(DeviceOptions::default(), now);
+    }
+
+    /// Looks, and gives the tag of the one read of the age limit that was queued.
+    fn asked(receivers: &mut Receivers, ends: &Ends, now: Instant) -> Tag {
+        look(receivers, now);
+        let queued = queued(ends);
+        assert_eq!(queued.len(), 1, "{queued:?}");
+        assert_eq!(queued[0].1, read_of_the_age_limit());
+        queued[0].0
+    }
+
+    /// Looks, and asserts that nothing was queued.
+    fn silent(receivers: &mut Receivers, ends: &Ends, now: Instant) {
+        look(receivers, now);
+        let queued = queued(ends);
+        assert!(queued.is_empty(), "{queued:?}");
+    }
+
+    fn warns(receivers: &Receivers) -> bool {
+        receivers.selected().model.age_limit_is_zero()
+    }
+
+    #[test]
+    fn the_age_limit_is_read_only_while_the_corrections_go_to_the_receiver() {
+        let now = Instant::now();
+        let early = AGE_LIMIT_PERIOD - Duration::from_millis(1);
+        let mut receivers = Receivers::new();
+        let ends = connect(receivers.selected_mut());
+        silent(&mut receivers, &ends, now);
+        receivers.selected_mut().corrections.set_forward(true);
+        receivers.selected_mut().model.connected = false;
+        silent(&mut receivers, &ends, now);
+        receivers.selected_mut().model.connected = true;
+        let tag = asked(&mut receivers, &ends, now);
+        silent(&mut receivers, &ends, now + AGE_LIMIT_PERIOD);
+        report(&ends, tag, age_limit_of(60));
+        silent(&mut receivers, &ends, now);
+        silent(&mut receivers, &ends, now + early);
+        asked(&mut receivers, &ends, now + AGE_LIMIT_PERIOD);
+    }
+
+    #[test]
+    fn only_the_age_limit_0_warns() {
+        let now = Instant::now();
+        for (value, expected) in [(0, true), (1, false), (60, false)] {
+            let mut receivers = Receivers::new();
+            let ends = connect_forwarding(receivers.selected_mut());
+            let tag = asked(&mut receivers, &ends, now);
+            assert!(!warns(&receivers), "no value yet");
+            report(&ends, tag, age_limit_of(value));
+            look(&mut receivers, now);
+            assert_eq!(warns(&receivers), expected, "{value}");
+            // The value stays while the next read is under way.
+            asked(&mut receivers, &ends, now + AGE_LIMIT_PERIOD);
+            assert_eq!(warns(&receivers), expected, "{value}");
+        }
+        for end_the_connection in [false, true] {
+            let mut receivers = Receivers::new();
+            let ends = connect_forwarding(receivers.selected_mut());
+            let tag = asked(&mut receivers, &ends, now);
+            report(&ends, tag, age_limit_of(0));
+            look(&mut receivers, now);
+            assert!(warns(&receivers));
+            if end_the_connection {
+                let event = Event::Disconnected("made-up end".to_owned());
+                ends.1.send(event).expect("room");
+                // The handle of a connection that ended waits for the end of its
+                // events.
+                drop(ends);
+            } else {
+                receivers.selected_mut().corrections.set_forward(false);
+            }
+            look(&mut receivers, now);
+            assert!(!warns(&receivers), "{end_the_connection}");
+        }
+    }
+
+    #[test]
+    fn a_read_without_a_value_stops_the_reads_until_the_box_or_the_connection_is_new() {
+        let now = Instant::now();
+        for outcome in ends_without_a_value() {
+            for warned_before in [false, true] {
+                let mut receivers = Receivers::new();
+                let ends = connect_forwarding(receivers.selected_mut());
+                let mut at = now;
+                if warned_before {
+                    let tag = asked(&mut receivers, &ends, at);
+                    report(&ends, tag, age_limit_of(0));
+                    look(&mut receivers, at);
+                    assert!(warns(&receivers));
+                    at += AGE_LIMIT_PERIOD;
+                }
+                let tag = asked(&mut receivers, &ends, at);
+                report(&ends, tag, outcome.clone());
+                look(&mut receivers, at);
+                assert!(!warns(&receivers), "{outcome:?}");
+                silent(&mut receivers, &ends, at + AGE_LIMIT_PERIOD);
+                silent(&mut receivers, &ends, at + 10 * AGE_LIMIT_PERIOD);
+                receivers.selected_mut().corrections.set_forward(false);
+                silent(&mut receivers, &ends, at);
+                receivers.selected_mut().corrections.set_forward(true);
+                let tag = asked(&mut receivers, &ends, at);
+                report(&ends, tag, outcome.clone());
+                look(&mut receivers, at);
+                // The old connection ends first: its handle waits for its sender.
+                drop(ends);
+                let new = connect(receivers.selected_mut());
+                asked(&mut receivers, &new, at);
+                silent(&mut receivers, &new, at);
+            }
+        }
+    }
+
+    #[test]
+    fn the_read_of_the_age_limit_never_touches_the_status() {
+        const STATUS: &str = "made-up status";
+        const REJECTED: &str = "The receiver rejected message 0x06 0x8b";
+        let now = Instant::now();
+        let outcomes = ends_without_a_value()
+            .into_iter()
+            .chain([age_limit_of(0), age_limit_of(60)]);
+        for outcome in outcomes {
+            for box_off_first in [false, true] {
+                let mut receivers = Receivers::new();
+                let ends = connect_forwarding(receivers.selected_mut());
+                STATUS.clone_into(&mut receivers.selected_mut().model.status);
+                let tag = asked(&mut receivers, &ends, now);
+                if box_off_first {
+                    receivers.selected_mut().corrections.set_forward(false);
+                    look(&mut receivers, now);
+                }
+                let refused = matches!(
+                    &outcome,
+                    RequestOutcome::Read(result) if result.outcome == AckOutcome::Rejected
+                );
+                if refused {
+                    nak(&ends, 0x06, 0x8b, now);
+                }
+                report(&ends, tag, outcome.clone());
+                look(&mut receivers, now);
+                let status = &receivers.selected().model.status;
+                assert_eq!(status, STATUS, "{outcome:?} {box_off_first}");
+            }
+        }
+        // With no such read under way a refusal is told, and so is one of another
+        // message while the read is under way.
+        let mut receivers = Receivers::new();
+        let ends = connect(receivers.selected_mut());
+        nak(&ends, 0x06, 0x8b, now);
+        look(&mut receivers, now);
+        assert_eq!(receivers.selected().model.status, REJECTED);
+        receivers.selected_mut().corrections.set_forward(true);
+        let tag = asked(&mut receivers, &ends, now);
+        nak(&ends, 0x06, 0x8a, now);
+        look(&mut receivers, now);
+        let status = &receivers.selected().model.status;
+        assert_eq!(status, "The receiver rejected message 0x06 0x8a");
+        report(&ends, tag, age_limit_of(60));
+        look(&mut receivers, now);
+        STATUS.clone_into(&mut receivers.selected_mut().model.status);
+        nak(&ends, 0x06, 0x8b, now);
+        look(&mut receivers, now);
+        assert_eq!(receivers.selected().model.status, REJECTED);
+    }
+
+    #[test]
+    fn the_read_of_the_age_limit_waits_for_the_configuration_and_leaves_it() {
+        let now = Instant::now();
+        let mut receivers = Receivers::new();
+        let ends = connect_forwarding(receivers.selected_mut());
+        receivers
+            .selected_mut()
+            .do_config_button(ConfigButton::Read);
+        let mut open = queued(&ends);
+        assert!(!open.is_empty());
+        silent(&mut receivers, &ends, now);
+        while let Some((tag, _)) = open.pop() {
+            assert!(receivers.selected().model.config.busy());
+            report(&ends, tag, ends_without_a_value()[1].clone());
+            look(&mut receivers, now);
+            // The look comes before the report, so no read of the age limit is here.
+            let follow_up = queued(&ends);
+            assert!(
+                follow_up.iter().all(|one| one.1 != read_of_the_age_limit()),
+                "{follow_up:?}"
+            );
+            open.extend(follow_up);
+        }
+        assert!(!receivers.selected().model.config.busy());
+        let tag = asked(&mut receivers, &ends, now);
+        let before = format!("{:?}", receivers.selected().model.config);
+        report(&ends, tag, age_limit_of(0));
+        look(&mut receivers, now);
+        assert!(warns(&receivers));
+        assert_eq!(format!("{:?}", receivers.selected().model.config), before);
     }
 
     #[test]

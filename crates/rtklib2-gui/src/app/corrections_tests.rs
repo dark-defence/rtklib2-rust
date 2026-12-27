@@ -263,6 +263,7 @@ mod draw {
     use rtklib2_core::sat::{Satellite, System};
     use rtklib2_formats::ntrip::{SourceTableEntry, parse_source_table};
     use rtklib2_formats::rtcm3::StationInfo;
+    use rtklib2_formats::ubx::cfg::{AckOutcome, Layer, RawValue, ValGet, ValGetResult, keys};
 
     use super::super::View;
     use super::super::draw_tests::{
@@ -275,6 +276,7 @@ mod draw {
     use crate::map::projection::{Camera, Projection};
     use crate::ntrip_session::{BaseSatellites, CasterData, CasterEvent};
     use crate::panels::map::{Base, base_line};
+    use crate::session::{ReadRequest, Request, RequestOutcome, RequestReport, Tag};
 
     /// Draws the view Corrections for two frames in a window of `size` points.
     pub(super) fn view_of(app: &mut App, size: egui::Vec2) -> Drawn {
@@ -867,5 +869,149 @@ mod draw {
         let mut app = map_with_base(60_000.0);
         let drawn = map_drawn(&mut app);
         assert!(drawn.has("Base of Receiver 1, 20.0 km"), "{}", drawn.text);
+    }
+
+    /// The words of the warning about the age limit of the receiver.
+    const WARNING: &str = "The receiver does not use the corrections: its age limit for \
+                           them (CFG-NAVSPG-CONSTR_DGNSSTO) is 0 s. This program does not \
+                           change it. Set it with another program, such as u-center, for \
+                           example to 60 s.";
+
+    /// Gives the entry `id` a connected port, with the corrections going to it.
+    fn forwarding(app: &mut App, id: ReceiverId) -> Port {
+        let port = plug(app, id);
+        let selected = app.receivers.selected().id();
+        app.receivers.select(id);
+        app.entry_mut().model.connected = true;
+        app.entry_mut().corrections.set_forward(true);
+        app.receivers.select(selected);
+        port
+    }
+
+    /// The tags of the reads of the age limit that the port got since the last call.
+    fn reads(port: &Port) -> Vec<Tag> {
+        let wanted = Request::Read(ReadRequest {
+            layer: Layer::Ram,
+            keys: vec![keys::NAVSPG_CONSTR_DGNSSTO.id],
+        });
+        let queued = port.0.try_iter().filter_map(|command| match command {
+            Command::Queue(tag, request) if request == wanted => Some(tag),
+            _ => None,
+        });
+        queued.collect()
+    }
+
+    /// The receiver answers the read `tag` with `seconds`, and the program takes it.
+    fn answer(app: &mut App, port: &Port, tag: Tag, seconds: u64) {
+        let key = keys::NAVSPG_CONSTR_DGNSSTO;
+        let raw = RawValue::new(key.kind.size(), seconds).expect("fits");
+        let report = RequestReport {
+            tag,
+            class_id: None,
+            outcome: RequestOutcome::Read(ValGetResult {
+                answer: Some(ValGet {
+                    layer: Layer::Ram,
+                    position: 0,
+                    items: vec![(key.id, raw)],
+                }),
+                outcome: AckOutcome::Acked,
+            }),
+            uncertain: false,
+        };
+        port.1.send(Event::Report(report)).expect("room");
+        poll(app);
+    }
+
+    /// Draws two frames of the view in a window 800 points wide and gives the colour
+    /// and the place of each drawn warning.
+    fn warnings(app: &mut App) -> Vec<(egui::Color32, egui::Rect)> {
+        fn take(shape: &egui::Shape, out: &mut Vec<(egui::Color32, egui::Rect)>) {
+            match shape {
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|one| take(one, out)),
+                egui::Shape::Text(text) if text.galley.text() == WARNING => {
+                    assert!(!text.galley.elided, "the whole text is drawn");
+                    let color = text.galley.job.sections[0].format.color;
+                    out.push((color, shape.visual_bounding_rect()));
+                }
+                _ => (),
+            }
+        }
+        app.view = View::Corrections;
+        let size = egui::vec2(800.0, 4000.0);
+        let ctx = app.ctx.clone();
+        let mut found = Vec::new();
+        for _ in 0..2 {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                ..egui::RawInput::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| app.draw(ui));
+            output.textures_delta.clear();
+            found.clear();
+            for clipped in &output.shapes {
+                let mut here = Vec::new();
+                take(&clipped.shape, &mut here);
+                for (_, place) in &here {
+                    assert!(clipped.clip_rect.expand(0.5).contains_rect(*place));
+                    assert!(place.right() <= size.x, "{place:?}");
+                }
+                found.extend(here);
+            }
+        }
+        found
+    }
+
+    #[test]
+    fn the_warning_of_the_age_limit_comes_and_goes_in_both_themes() {
+        for theme in [egui::Theme::Dark, egui::Theme::Light] {
+            let mut app = App::offline();
+            app.ctx.set_theme(theme);
+            let warn = app.ctx.style_of(theme).visuals.warn_fg_color;
+            let id = app.entry().id();
+            let port = forwarding(&mut app, id);
+            poll(&mut app);
+            let tags = reads(&port);
+            assert_eq!(tags.len(), 1);
+            assert!(warnings(&mut app).is_empty(), "no value yet");
+            answer(&mut app, &port, tags[0], 0);
+            let drawn = warnings(&mut app);
+            assert_eq!(drawn.len(), 1, "{theme:?}");
+            assert_eq!(drawn[0].0, warn, "{theme:?}");
+
+            app.set_now = Some(app.now() + Duration::from_secs(30));
+            poll(&mut app);
+            let tags = reads(&port);
+            assert_eq!(tags.len(), 1);
+            assert_eq!(warnings(&mut app).len(), 1, "stays during the next read");
+            answer(&mut app, &port, tags[0], 60);
+            assert!(warnings(&mut app).is_empty(), "the value is 60");
+
+            app.set_now = Some(app.now() + Duration::from_secs(30));
+            poll(&mut app);
+            let tags = reads(&port);
+            answer(&mut app, &port, tags[0], 0);
+            assert_eq!(warnings(&mut app).len(), 1);
+            app.entry_mut().corrections.set_forward(false);
+            poll(&mut app);
+            assert!(warnings(&mut app).is_empty(), "the box is off");
+        }
+    }
+
+    #[test]
+    fn the_age_limit_of_one_receiver_is_not_that_of_another() {
+        let (mut app, a, b) = two();
+        let port_a = forwarding(&mut app, a);
+        let port_b = plug(&mut app, b);
+        app.entry_mut().model.connected = true;
+        poll(&mut app);
+        let tags = reads(&port_a);
+        assert_eq!(tags.len(), 1);
+        assert!(reads(&port_b).is_empty());
+        answer(&mut app, &port_a, tags[0], 0);
+        // B has its own box on, and is not asked yet: A's value is not B's.
+        app.entry_mut().corrections.set_forward(true);
+        assert!(warnings(&mut app).is_empty(), "B");
+        app.receivers.select(a);
+        assert_eq!(warnings(&mut app).len(), 1, "A");
     }
 }
