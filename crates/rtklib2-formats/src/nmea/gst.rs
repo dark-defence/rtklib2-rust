@@ -10,8 +10,8 @@ use core::f64::consts::FRAC_PI_2;
 use rtklib2_core::coord::{covariance_roots, covariance_to_enu, ecef_to_geodetic};
 use rtklib2_core::spp::Solution;
 
-/// RMS of the range errors that the sentence prints: RTKLIB-EX has no value.
-/// RTKLIB-EX value.
+/// RMS of the range errors that the sentence prints. RTKLIB-EX computes none and always
+/// prints 0 (RTKLIB-EX value).
 const RANGE_RMS: f64 = 0.0;
 
 /// Writes the GST sentence of `solution`, with check sum and CR LF.
