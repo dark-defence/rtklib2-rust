@@ -500,8 +500,8 @@ ionosphere-free combination stays float. No NMEA output and no height above the 
 in the output. No packed RINEX files, no SBAS corrections, no RINEX 4. The single point
 solution has no other choice of ionosphere model (only the values of GPS or QZSS) or of
 troposphere model, and no antenna correction. Antenna files give one GPS value for all
-systems. No earth tides. The live RTK position of the GUI program uses the default options
-and the base data of an NTRIP caster. No test measures the rate of wrong fixes.
+systems. No earth tides. The live position of the GUI program is single point only. No
+test measures the rate of wrong fixes.
 
 <details>
 <summary>Version 0.1.1</summary>
