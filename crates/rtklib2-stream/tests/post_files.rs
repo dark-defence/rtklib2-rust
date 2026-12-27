@@ -4,10 +4,10 @@
 //! run as `testdata/reference/commands.txt` says (sections 42, 38, 44, 49, 59 and 67).
 //! The option files of those runs give the options of the port.
 //!
-//! In a release build on macOS ARM64 a file must equal the C file byte for byte. The files
-//! of `ZERO_SIGN_FILES` may differ in the sign of a covariance that prints as zero. In every
-//! other build the header must be equal and every solution line within the bounds of the
-//! other RTK tests.
+//! In a release build on macOS ARM64 a file must equal the C file byte for byte. The
+//! files of `ZERO_SIGN_FILES` may differ in the sign of a covariance that prints as zero.
+//! In every other build the header must be equal and every solution line within the bounds
+//! of the other RTK tests.
 
 #[path = "../../rtklib2-formats/tests/common/mod.rs"]
 mod common;
