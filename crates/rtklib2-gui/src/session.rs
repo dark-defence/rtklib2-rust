@@ -460,6 +460,9 @@ pub(crate) struct Corrections {
     pub(crate) frames: Vec<Rtcm3Frame>,
     /// Write the messages to the receiver.
     pub(crate) forward: bool,
+    /// The number of the caster connection, greater for a later one; 0 for a message of
+    /// the window itself, which has no data.
+    pub(crate) connection: u32,
 }
 
 /// Sizes only: the bytes hold the position of a base station.
@@ -469,6 +472,7 @@ impl fmt::Debug for Corrections {
             .field("bytes", &self.bytes.len())
             .field("frames", &self.frames.len())
             .field("forward", &self.forward)
+            .field("connection", &self.connection)
             .finish()
     }
 }

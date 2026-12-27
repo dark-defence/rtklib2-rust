@@ -2258,6 +2258,7 @@ fn bytes_of_caster(bytes: &[u8]) -> Command {
         bytes: bytes.to_vec(),
         frames: Vec::new(),
         forward: false,
+        connection: 1,
     })
 }
 
@@ -2463,6 +2464,7 @@ fn messages_of_caster(messages: &[Rtcm3Frame]) -> Command {
         bytes: Vec::new(),
         frames: messages.to_vec(),
         forward: true,
+        connection: 1,
     })
 }
 
@@ -2566,6 +2568,7 @@ fn the_switch_off_forgets_the_waiting_messages_without_a_count() {
             bytes: Vec::new(),
             frames: messages.clone(),
             forward: false,
+            connection: 1,
         }))
         .unwrap();
     session.step();
