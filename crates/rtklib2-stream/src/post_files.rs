@@ -75,6 +75,10 @@
 //!
 //! # Base position
 //!
+//! In the mode `fixed` ([`RtkMode::Fixed`](rtklib2_core::rtk::RtkMode::Fixed)) a run takes
+//! the position of the rover too, with [`rover_position`] in `prepare`; its sources are
+//! those of the base, read for the rover.
+//!
 //! A relative run takes the position of the base from [`BasePosition`]: a given one, the
 //! header of the last base file, a station position file ([`rtklib2_formats::station`]), or
 //! the mean of the single point solutions of the base. The mean solves the base epochs of
@@ -92,14 +96,14 @@
 //!   A receiver with no epoch in the span is an error too. RTKLIB-EX takes the base as the
 //!   rover when the rover has none. When the base has none, it writes a file with the
 //!   header only, or with `out-outsingle` on the single point solutions of the rover.
-//!   In a [`plan`], also unlike RTKLIB-EX: a keyword of an empty station list, a list of
-//!   several names that no input takes and a time keyword with no start are errors
-//!   (RTKLIB-EX does no run, keeps the keyword or takes the name as written, with no
-//!   message); with no session length the span is one run, and a length above 100
-//!   days is taken as given (RTKLIB-EX splits both at 100 days); more than 100,000
-//!   names are an error (RTKLIB-EX cuts at 1,000 files). In [`run_all`] the error of a
-//!   station is that of its `.pos` file, and the other files are done, as with
-//!   RTKLIB-EX.
+//!   In the mode `fixed`, a rover with no position is an error too; RTKLIB-EX writes the
+//!   header only. In a [`plan`], also unlike RTKLIB-EX: a keyword of an empty station
+//!   list, a list of several names that no input takes and a time keyword with no start
+//!   are errors (RTKLIB-EX does no run, keeps the keyword or takes the name as written,
+//!   with no message); with no session length the span is one run, and a length above 100
+//!   days is taken as given (RTKLIB-EX splits both at 100 days); more than 100,000 names
+//!   are an error (RTKLIB-EX cuts at 1,000 files). In [`run_all`] the error of a station
+//!   is that of its `.pos` file, and the other files are done, as with RTKLIB-EX.
 //! - KD-PP9: an output that names an input is refused (on Windows not through a hard
 //!   link). RTKLIB-EX empties the input and writes the solution over it.
 //! - KD-PP14: RTKLIB-EX names the events file by cutting the output name at the last dot of
@@ -225,7 +229,9 @@ pub struct PostData {
     pub marks: Vec<TimeMark>,
 }
 
-/// Where the position of the base antenna of a relative run comes from.
+/// Where the position of the base antenna of a relative run comes from. With
+/// [`rover_position`] it names the source of the rover position of the mode `fixed` too,
+/// read for the rover.
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq)]
 pub enum BasePosition {
@@ -329,12 +335,14 @@ pub enum PostError {
     NoBaseData,
     /// The navigation files have no record.
     NoNavigationData,
-    /// The header of the base file has no position.
+    /// The header of the base file has no position, or that of the rover file in the mode
+    /// `fixed`.
     NoHeaderPosition {
-        /// Name of the base file.
+        /// Name of that file.
         name: String,
     },
-    /// The station file has no position of the base station.
+    /// The station file has no position of the base station, or of the rover in the mode
+    /// `fixed`.
     NoStationPosition {
         /// Name of the station.
         station: String,
@@ -343,6 +351,9 @@ pub enum PostError {
     },
     /// No base epoch has a single point solution, so there is no mean position.
     NoSinglePoint,
+    /// No rover epoch has a single point solution, so there is no mean position of the
+    /// rover.
+    NoRoverSinglePoint,
     /// A status file was asked with a writer in place of a name.
     StatusWithoutName,
     /// The output has an empty name.
@@ -432,6 +443,9 @@ impl fmt::Display for PostError {
             }
             PostError::NoSinglePoint => {
                 f.write_str("no base position: no single point solution of the base")
+            }
+            PostError::NoRoverSinglePoint => {
+                f.write_str("no rover position: no single point solution of the rover")
             }
             PostError::StatusWithoutName => f.write_str("a status file needs an output name"),
             PostError::NoOutputName => f.write_str("no output name"),
@@ -695,26 +709,34 @@ struct Run {
 /// RTKLIB-EX value.
 const NAME_FROM_FILE: usize = 4;
 
-/// The position of the base antenna of a relative run, from its source.
-fn locate_base(
+/// The receiver that a position is found for.
+#[derive(Clone, Copy)]
+enum Receiver {
+    Rover,
+    Base,
+}
+
+/// The position of the antenna of one receiver of a relative run, from its source.
+fn locate(
     source: &BasePosition,
+    receiver: Receiver,
     files: &PostFiles,
     data: &PostData,
     rtk: &RtkOptions,
 ) -> Result<EcefPosition, PostError> {
-    // A relative run has base epochs here, so it has a base file.
-    let last = files.base.last().map(String::as_str).unwrap_or_default();
+    let (names, station, epochs) = match receiver {
+        Receiver::Rover => (&files.rover, &data.rover_station, &data.rover),
+        Receiver::Base => (&files.base, &data.base_station, &data.base),
+    };
+    // A relative run has epochs of both receivers here, so it has a file of each.
+    let last = names.last().map(String::as_str).unwrap_or_default();
     match source {
         BasePosition::Given(position) => Ok(*position),
-        BasePosition::Header => {
-            data.base_station
-                .position
-                .ok_or_else(|| PostError::NoHeaderPosition {
-                    name: last.to_owned(),
-                })
-        }
+        BasePosition::Header => station.position.ok_or_else(|| PostError::NoHeaderPosition {
+            name: last.to_owned(),
+        }),
         BasePosition::StationFile(name) => {
-            let marker = &data.base_station.marker_name;
+            let marker = &station.marker_name;
             let station = if marker.is_empty() {
                 let file = Path::new(last).file_name().unwrap_or_default();
                 file.to_string_lossy()
@@ -736,9 +758,66 @@ fn locate_base(
         }
         BasePosition::MeanOfSinglePoints => {
             let options = rtk.single_point_options();
-            mean_position(&data.base, &data.navigation, &options).ok_or(PostError::NoSinglePoint)
+            mean_position(epochs, &data.navigation, &options).ok_or(match receiver {
+                Receiver::Rover => PostError::NoRoverSinglePoint,
+                Receiver::Base => PostError::NoSinglePoint,
+            })
         }
     }
+}
+
+/// The position of the rover antenna (ECEF, m) of a run in the mode `fixed`
+/// ([`RtkMode::Fixed`](rtklib2_core::rtk::RtkMode::Fixed)), for
+/// [`RtkOptions::rover_position`]. Call it in `prepare`, so that the position comes from the
+/// data of that run.
+///
+/// The source is read for the rover: [`BasePosition::Header`] is the header of the last
+/// rover file, [`BasePosition::StationFile`] looks for the marker name of that file (or,
+/// when it has none, the first 4 characters of its name) and
+/// [`BasePosition::MeanOfSinglePoints`] is the mean of the single point solutions of the
+/// rover epochs, with the single point options of `rtk`. `files` has the names that the
+/// run takes. A run does not know of a station file that gives the rover position, so name
+/// it in [`PostFiles::protected`].
+///
+/// # Errors
+///
+/// [`PostError::NoHeaderPosition`], [`PostError::NoStationPosition`],
+/// [`PostError::NoRoverSinglePoint`], and [`PostError::Open`] or [`PostError::Read`] for the
+/// station file.
+///
+/// ```no_run
+/// use std::ops::ControlFlow;
+/// use rtklib2_core::post::PostOptions;
+/// use rtklib2_core::rtk::{RtkMode, RtkOptions};
+/// use rtklib2_stream::post_files::{
+///     BasePosition, PostFiles, PostOutput, PostSpan, rover_position, run_to_files,
+/// };
+///
+/// let names = ["rover.obs", "base.obs", "brdc.nav"].map(String::from);
+/// let files = PostFiles::from_arguments(&names)?;
+/// run_to_files(
+///     &files,
+///     &PostSpan::default(),
+///     &BasePosition::Header,
+///     &PostOutput::default(),
+///     "rover.pos",
+///     &mut |data, _| {
+///         let mut rtk = RtkOptions::default();
+///         rtk.mode = RtkMode::Fixed;
+///         rtk.rover_position = Some(rover_position(&BasePosition::Header, &files, data, &rtk)?);
+///         Ok(PostOptions::relative(rtk))
+///     },
+///     &mut |_| ControlFlow::Continue(()),
+/// )?;
+/// # Ok::<(), rtklib2_stream::post_files::PostError>(())
+/// ```
+pub fn rover_position(
+    source: &BasePosition,
+    files: &PostFiles,
+    data: &PostData,
+    rtk: &RtkOptions,
+) -> Result<EcefPosition, PostError> {
+    locate(source, Receiver::Rover, files, data, rtk)
 }
 
 /// Reads the inputs, asks for the options and checks them. `files` has the names as
@@ -764,7 +843,7 @@ fn prepare_run(
             if let BasePosition::StationFile(name) = base {
                 station_file = Some(name.clone());
             }
-            Some(locate_base(base, files, &data, rtk)?)
+            Some(locate(base, Receiver::Base, files, &data, rtk)?)
         }
         _ => None,
     };

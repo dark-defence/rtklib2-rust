@@ -630,7 +630,11 @@ fn relative_position(
     // time; it cannot be reached.
     let solution_time = solution.time.unwrap_or(rover.time);
     let mut xp = states.clone();
-    let mut stat = Some(SolutionStatus::Float);
+    // the integer search runs only after a float solution, so never in the `Dgps` mode
+    let mut stat = Some(match *mode {
+        RtkMode::Dgps => SolutionStatus::Dgps,
+        _ => SolutionStatus::Float,
+    });
     let mut failure = None;
     for iteration in 0..options.iterations {
         let rover_differences = match zero_difference(

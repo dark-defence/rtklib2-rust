@@ -11,7 +11,10 @@
 
 mod common;
 
-use common::{NO_POSITION_MARK, header_of, option_lines_of, stored_pos_files, testdata};
+use common::{
+    NO_POSITION_MARK, POS_VELOCITY_FIELDS, header_of, only_zero_signs_differ, option_lines_of,
+    same_zero, stored_pos_files, testdata,
+};
 use rtklib2_core::coord::EcefPosition;
 use rtklib2_core::spp::Solution;
 use rtklib2_formats::Error;
@@ -50,9 +53,6 @@ const HEIGHT_WORD: usize = 4;
 /// One print step of a height column (m).
 const HEIGHT_STEP: f64 = 1e-4;
 
-/// Number of velocity fields of a line.
-const VELOCITY_FIELDS: usize = 9;
-
 /// One print step of a velocity column (m/s).
 const VELOCITY_STEP: f64 = 1e-5;
 
@@ -63,8 +63,8 @@ const CUT_PART: &str = "ABCDEFGHIJKLMNOP";
 
 /// Number of files and of lines that the test compares. A change of the stored files
 /// changes them.
-const FILES_COMPARED: usize = 243;
-const LINES_COMPARED: usize = 18817;
+const FILES_COMPARED: usize = 260;
+const LINES_COMPARED: usize = 20323;
 
 /// The options of the runs that differ from the default. A file not named here is in
 /// degrees, GPS week and time of week with 3 decimals, with blanks.
@@ -212,40 +212,6 @@ fn written(header: Option<&PosHeader>, options: &PosOptions, solutions: &[Soluti
     String::from_utf8(writer.into_inner()).unwrap()
 }
 
-/// Whether two fields are the same zero with another sign.
-fn same_zero(a: &str, b: &str) -> bool {
-    let [a, b] = [a, b].map(|field| field.strip_prefix('-').unwrap_or(field));
-    a == b && a.chars().all(|c| c == '0' || c == '.')
-}
-
-/// Whether two solution lines differ only in the sign of fields that print as zero:
-/// `-0.0000` against ` 0.0000`. The sign of a value below the print step is lost in the
-/// text of the stored file. Only the three covariances of the position, which stand
-/// before the age and the ratio, and the nine velocity fields may differ.
-fn only_zero_signs_differ(ours: &str, theirs: &str, separator: &str, velocity: bool) -> bool {
-    let fields = |line: &str| -> Vec<String> {
-        let line = line.trim_end();
-        let parts: Vec<&str> = match separator {
-            "" => line.split_whitespace().collect(),
-            "\\t" => line.split('\t').collect(),
-            separator => line.split(separator).collect(),
-        };
-        parts.iter().map(|part| part.trim().to_string()).collect()
-    };
-    if ours.len() != theirs.len() {
-        return false;
-    }
-    let (ours, theirs) = (fields(ours), fields(theirs));
-    let after = if velocity { VELOCITY_FIELDS } else { 0 };
-    let end = ours.len().saturating_sub(after);
-    let covariances = end.saturating_sub(5)..end.saturating_sub(2);
-    ours.len() == theirs.len()
-        && (0..ours.len()).all(|i| {
-            ours[i] == theirs[i]
-                || (covariances.contains(&i) || i >= end) && same_zero(&ours[i], &theirs[i])
-        })
-}
-
 /// Whether the line `ours` starts with the line `theirs`, but for the sign of fields
 /// that print as zero.
 fn starts_but_for_zero_signs(ours: &str, theirs: &str) -> bool {
@@ -365,7 +331,7 @@ fn a_baseline_with_velocity_writes_the_stored_lines_and_nine_fields() {
                 "{name}:\nours   {ours:?}\ntheirs {theirs:?}"
             );
             let count = |line: &str| line.split_whitespace().count();
-            assert_eq!(count(ours), count(theirs) + VELOCITY_FIELDS, "{name}");
+            assert_eq!(count(ours), count(theirs) + POS_VELOCITY_FIELDS, "{name}");
         }
     }
 }
@@ -405,7 +371,7 @@ fn the_velocity_of_a_baseline_is_that_of_the_run_in_degrees() {
     assert_eq!([ours.len(), degrees.len()], [24; 2]);
     let velocity = |line: &str| -> Vec<f64> {
         let words: Vec<&str> = line.split_whitespace().collect();
-        let nine = &words[words.len() - VELOCITY_FIELDS..];
+        let nine = &words[words.len() - POS_VELOCITY_FIELDS..];
         nine.iter().map(|word| word.parse().unwrap()).collect()
     };
     let steps = |value: f64| (value / VELOCITY_STEP).round();

@@ -28,8 +28,8 @@ use common::{
     read_bytes, read_reference_text, str1_epochs, str1_nav, testdata,
 };
 use rtk_harness::{
-    WHOLE_C_TEXT_RULE, pair_options, pos_solution_lines, pos_solution_text_lines, read_rtk_run,
-    rtk_run_inputs, take_time_step,
+    RTK_MODE_RUNS, WHOLE_C_TEXT_RULE, pair_options, pos_solution_lines, pos_solution_text_lines,
+    read_obs_step, read_rtk_run, rtk_run_inputs,
 };
 use rtklib2_core::rtk::Rtk;
 use rtklib2_core::spp::{Solution, Spp, SppOptions};
@@ -39,7 +39,7 @@ use rtklib2_formats::options::{
 use rtklib2_formats::pos::{
     PosAngleForm, PosForm, PosHeight, PosOptions, PosTimeForm, PosTimeSystem, PosWriter,
 };
-use rtklib2_formats::rinex::{read_nav_file, read_obs_file};
+use rtklib2_formats::rinex::read_nav_file;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
@@ -292,6 +292,7 @@ fn rtk_options_and_base_of_each_stored_rtk_run_are_those_of_the_harness() {
         .chain(&RTK_FIX_RUNS)
         .chain([&RTK_DYNAMICS_RUN, &RTK_DEFAULT_RUN, &RTK_MOVE_RUN])
         .copied()
+        .chain(RTK_MODE_RUNS.iter().map(|&(name, _)| name))
         .collect();
     for name in &runs {
         let set = read_set(&reference_conf(&format!("rtk_{name}.conf")));
@@ -320,7 +321,9 @@ fn rtk_options_of_each_stored_run_come_back_from_a_written_set() {
         .iter()
         .chain(&RTK_OPTION_RUNS)
         .chain(&RTK_FIX_RUNS)
-        .chain([&RTK_DYNAMICS_RUN, &RTK_DEFAULT_RUN, &RTK_MOVE_RUN]);
+        .chain([&RTK_DYNAMICS_RUN, &RTK_DEFAULT_RUN, &RTK_MOVE_RUN])
+        .copied()
+        .chain(RTK_MODE_RUNS.iter().map(|&(name, _)| name));
     for name in runs {
         let options = pair_options(&read_rtk_run(name));
         let mut set = OptionSet::default();
@@ -347,8 +350,7 @@ const FILE_LISTS: [FileLists; 15] = [
         "ant1-anttype ant2-anttype",
         "ant1-anttype ant2-anttype"),
     ("reference/post_base_file.conf", "ant2-postype", "", ""),
-    ("reference/post_form_dgps.conf", "pos1-posmode", "pos1-posmode",
-        "pos1-posmode"),
+    ("reference/post_form_dgps.conf", "", "", ""),
     ("reference/post_form_lc.conf", "pos1-soltype", "", ""),
     ("reference/post_form_single.conf", "", "", ""),
     ("options/lists.conf", "", "", ""),
@@ -575,11 +577,7 @@ fn rtk_run_of_the_unusual_file_is_that_of_c() {
     assert_eq!(lines.len(), 3);
     let [rover, base, nav] = rtk_run_inputs("gps_static");
     let nav = read_nav_file(testdata(nav)).unwrap();
-    let [rover, base] = [rover, base].map(|path| {
-        let mut epochs = read_obs_file(testdata(path)).unwrap().epochs;
-        take_time_step(&mut epochs, 1200.0);
-        epochs
-    });
+    let [rover, base] = [rover, base].map(|path| read_obs_step(path, Some(1200.0)).epochs);
     assert_eq!((rover.len(), base.len()), (3, 3));
     for set in read_and_written("options/unusual.conf") {
         let (options, unsupported) = set.rtk_options();

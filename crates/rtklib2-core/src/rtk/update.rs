@@ -15,8 +15,8 @@
 //! epoch and a slip or two rejected double differences reset nothing. No lock count is set
 //! here then.
 //!
-//! Not part of the engine: the fixed mode and the moving base; the
-//! receiver bias of GLONASS.
+//! In the mode `Dgps` the bias update does not run; in the mode `Fixed` the position update
+//! sets the known rover position. Not part of the engine: the moving base.
 //!
 //! With the ionosphere-free combination ([`RtkIonosphere::IonoFree`]) the bias update has one
 //! frequency, a slip of the second slot of the combination resets the bias, and the
@@ -63,6 +63,9 @@ use alloc::vec::Vec;
 pub(super) const MIN_POSITION_NORM: f64 = RE_WGS84 / 2.0;
 /// Initial variance of the receiver position (m^2). RTKLIB-EX value.
 const VAR_POS: f64 = 30.0 * 30.0;
+/// Variance of the known receiver position of the fixed mode (m^2): (0.1 mm)^2.
+/// RTKLIB-EX value.
+const VAR_POS_FIX: f64 = 1E-4 * 1E-4;
 /// Initial variance of the receiver velocity ((m/s)^2). RTKLIB-EX value.
 const VAR_VEL: f64 = 10.0 * 10.0;
 /// Initial variance of the receiver acceleration ((m/s^2)^2). RTKLIB-EX value.
@@ -205,15 +208,19 @@ fn transition_row(key: StateKey, tt: f64, acceleration_term: Option<f64>) -> Vec
     row
 }
 
-/// Time update of the position, velocity and acceleration, without the fixed mode.
+/// Time update of the position, velocity and acceleration.
 ///
-/// With the first call (the norm of the position state is at most half of the earth radius)
-/// the position is set from `solution` with the variance `VAR_POS`, and with dynamics
-/// the velocity and the acceleration too. A static solution (also the static phase of a
-/// static start: `mode` is the mode in use) returns then; a kinematic one without
-/// dynamics sets the position again at every call. With dynamics the states are reset when
-/// the mean variance of the position is above `VAR_POS` (event `PositionReset`), else the
-/// transition `x=F*x`, `P=F*P*F'` runs with the added process noise of the acceleration.
+/// In the mode `Fixed` each call sets the three position states to
+/// [`RtkOptions::rover_position`](super::RtkOptions::rover_position) with the variance
+/// `VAR_POS_FIX` and does nothing else; the engine refuses that mode without the position.
+/// In the other modes, with the first call (the norm of the position state is at most half
+/// of the earth radius) the position is set from `solution` with the variance `VAR_POS`,
+/// and with dynamics the velocity and the acceleration too. A static solution (also the
+/// static phase of a static start: `mode` is the mode in use) returns then; a kinematic
+/// one without dynamics sets the position again at every call. With dynamics the states
+/// are reset when the mean variance of the position is above `VAR_POS` (event
+/// `PositionReset`), else the transition `x=F*x`, `P=F*P*F'` runs with the added process
+/// noise of the acceleration.
 pub(super) fn update_position(
     states: &mut States,
     tt: f64,
@@ -222,6 +229,14 @@ pub(super) fn update_position(
     options: &RtkOptions,
     events: &mut Vec<RtkEvent>,
 ) {
+    if mode == RtkMode::Fixed {
+        if let Some(known) = &options.rover_position {
+            for (i, value) in known.as_array().iter().enumerate() {
+                states.init(StateKey::Position(i), *value, VAR_POS_FIX);
+            }
+        }
+        return;
+    }
     // initialize the position for the first epoch
     if norm(&position(states)) <= MIN_POSITION_NORM {
         set_position(states, solution);
@@ -520,8 +535,8 @@ pub(super) fn update_biases(
 }
 
 /// Time update of the states: the position, then, with an estimated ionosphere, the
-/// ionosphere, then, with an estimated troposphere, the troposphere, then the phase biases
-/// (the mode is always above DGPS in the RTK engine).
+/// ionosphere, then, with an estimated troposphere, the troposphere, then, except in the
+/// `Dgps` mode, the phase biases.
 pub(super) fn update_states(
     states: &mut States,
     tracks: &mut Tracks,
@@ -559,7 +574,10 @@ pub(super) fn update_states(
     {
         update_glonass_bias(states, input);
     }
-    update_biases(states, tracks, input, events);
+    // the `Dgps` mode has no phase bias: no state, no slip test, no outage or lock count
+    if input.mode != RtkMode::Dgps {
+        update_biases(states, tracks, input, events);
+    }
 }
 
 /// The time update of the receiver bias between the GLONASS channels, of both of the first two

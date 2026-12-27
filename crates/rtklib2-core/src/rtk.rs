@@ -28,6 +28,11 @@
 //! only `Float` solutions must take `Fix` ones too. To switch the search off, set
 //! `options.ambiguity.mode` to [`AmbiguityMode::Off`].
 //!
+//! With [`RtkMode::Dgps`] only the codes are used: no phase bias state and no integer search,
+//! and each solution of the relative step is `Dgps`. With [`RtkMode::Fixed`] the rover
+//! position is known and given ([`RtkOptions::rover_position`]): the solutions check the data
+//! against that place. The moving base (a base that moves) is not part of the engine.
+//!
 //! This module holds the engine [`Rtk`] and the types that the engine and its callers
 //! share: [`RtkOptions`], [`RtkEvent`] (the messages of the engine), the status views
 //! [`SatelliteStatus`], [`FrequencyStatus`] and [`RtkStates`] and the rows
@@ -342,6 +347,8 @@
 //! the first and 0.4375 MHz on the second. RTKLIB-EX divides the code rows of the first
 //! frequency by the step of the second, so their bias is 9/7 of the right one. In the stored
 //! run with auto calibration the positions move by at most 0.002 m, all before the first fix.
+//! In the mode [`RtkMode::Dgps`] all rows are code rows, and every line of the stored run
+//! moves, by at most 0.0128 m.
 
 use crate::antenna::ReceiverAntenna;
 use crate::coord::EcefPosition;
@@ -482,13 +489,19 @@ impl Rtk {
     ///
     /// Gives [`Error::InvalidOptions`] when an option is not valid (the number of frequencies is
     /// not 1 to 4, the number of iterations is 0, a number is not finite or is negative where
-    /// it must not be). The ionosphere options [`RtkIonosphere::Estimate`] and
-    /// [`RtkIonosphere::IonoFree`], the troposphere options [`RtkTroposphere::Estimate`] and
-    /// [`RtkTroposphere::EstimateGradient`], the baseline length constraint
-    /// ([`RtkOptions::baseline`]) and the base interpolation ([`RtkOptions::interpolate_base`])
-    /// are accepted.
+    /// it must not be). Gives [`Error::RoverPositionUnknown`] in the mode [`RtkMode::Fixed`]
+    /// when [`RtkOptions::rover_position`] is `None` or three zeros. The ionosphere options
+    /// [`RtkIonosphere::Estimate`] and [`RtkIonosphere::IonoFree`], the troposphere options
+    /// [`RtkTroposphere::Estimate`] and [`RtkTroposphere::EstimateGradient`], the baseline
+    /// length constraint ([`RtkOptions::baseline`]) and the base interpolation
+    /// ([`RtkOptions::interpolate_base`]) are accepted.
     pub fn new(options: RtkOptions) -> Result<Rtk, Error> {
         options.validate()?;
+        // three zeros are a position that is not set
+        let known = |p: EcefPosition| p.as_array().iter().any(|v| *v != 0.0);
+        if options.mode == RtkMode::Fixed && !options.rover_position.is_some_and(known) {
+            return Err(Error::RoverPositionUnknown);
+        }
         let spp = Spp::new(options.single_point_options());
         let mode = options.mode;
         Ok(Rtk {
@@ -522,13 +535,13 @@ impl Rtk {
     ///
     /// Returns `Ok` with [`SolutionStatus::Float`], with [`SolutionStatus::Fix`] when the
     /// integer search passes (see [`RtkOptions::ambiguity`]), or [`SolutionStatus::Dgps`]
-    /// when fewer than 4 satellites have a valid phase. The [always-on differences] can
-    /// change success or failure relative to RTKLIB-EX. With
-    /// [`RtkOptions::output_single`] it can also be [`SolutionStatus::Single`]: RTKLIB-EX
-    /// then keeps the status of the single point position when the relative step ends
-    /// early or its iteration fails; on these paths, when the single point position was
-    /// skipped, the status is the one that an earlier call left. The values of the
-    /// solution depend on how far the call came:
+    /// when fewer than 4 satellites have a valid phase and always in the mode
+    /// [`RtkMode::Dgps`]. The [always-on differences] can change success or failure relative
+    /// to RTKLIB-EX. With [`RtkOptions::output_single`] it can also be
+    /// [`SolutionStatus::Single`]: RTKLIB-EX then keeps the status of the single point
+    /// position when the relative step ends early or its iteration fails; on these paths,
+    /// when the single point position was skipped, the status is the one that an earlier
+    /// call left. The values of the solution depend on how far the call came:
     ///
     /// * The relative step reached the float solution (also after
     ///   a failed iteration): `position` and `covariance` are those of the states
@@ -826,6 +839,18 @@ pub enum RtkMode {
     /// after the gap that is fixed at once can end the static phase in that epoch, as in
     /// RTKLIB-EX. [`Rtk::mode`] gives the phase.
     StaticStart,
+    /// The rover moves, as with [`RtkMode::Kinematic`], but only the codes are used: there
+    /// is no phase row, no phase bias state and no integer search. A solution is `Dgps`
+    /// (with [`RtkOptions::output_single`] it can be `Single`), never `Float` or `Fix`. The
+    /// slip, lock and outage counts stay 0.
+    Dgps,
+    /// The rover position is known: at each epoch the position states are set to
+    /// [`RtkOptions::rover_position`], and no velocity or acceleration is estimated, also
+    /// with dynamics. The rest is as with [`RtkMode::Kinematic`]: phase biases, integer
+    /// search and hold run, and a solution can be `Fix`. A solution shows the given
+    /// position (a `Fix` one up to the fixed states), so the mode is a check of the data
+    /// against a known place, not a way to find a position.
+    Fixed,
 }
 
 /// How the ionosphere is treated (RTKLIB-EX option `pos1-ionoopt`).
@@ -911,9 +936,12 @@ pub enum ResidualKind {
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq)]
 pub struct RtkOptions {
-    /// Kinematic, static or static start. RTKLIB-EX option `pos1-posmode`, default
-    /// kinematic.
+    /// The kind of the solution. RTKLIB-EX option `pos1-posmode`, default kinematic.
     pub mode: RtkMode,
+    /// The known position of the rover (ECEF, m). Only [`RtkMode::Fixed`] uses it; the other
+    /// modes ignore it, but each mode refuses a value that is not finite. RTKLIB-EX options
+    /// `ant1-pos1` to `ant1-pos3`, default none.
+    pub rover_position: Option<EcefPosition>,
     /// Number of frequencies, 1 to 4.
     /// RTKLIB-EX option `pos1-frequency`, default 2.
     pub frequencies: usize,
@@ -1148,6 +1176,7 @@ impl Default for RtkOptions {
         let spp = SppOptions::default();
         RtkOptions {
             mode: RtkMode::Kinematic,
+            rover_position: None,
             frequencies: DEFAULT_FREQUENCIES,
             systems: spp.systems,
             elevation_mask: spp.elevation_mask,
@@ -1268,6 +1297,9 @@ impl RtkOptions {
             && self.ambiguity.elevation_mask.is_finite()
             && self.ambiguity.hold_elevation_mask.is_finite()
             && self.ambiguity.glonass_bias.is_finite()
+            && self
+                .rover_position
+                .is_none_or(|p| p.as_array().iter().all(|v| v.is_finite()))
             && antenna_is_valid(&self.antenna_rover)
             && antenna_is_valid(&self.antenna_base);
         let non_negative_ok = non_negative.iter().all(|v| v.is_finite() && *v >= 0.0);
@@ -1593,9 +1625,10 @@ pub struct SatelliteStatus {
 pub struct RtkStates {
     /// Position (ECEF, m); `None` before the first update.
     pub position: Option<EcefPosition>,
-    /// Velocity (ECEF, m/s); `None` without dynamics.
+    /// Velocity (ECEF, m/s); `None` without dynamics and in the mode [`RtkMode::Fixed`].
     pub velocity: Option<[f64; 3]>,
-    /// Acceleration (ECEF, m/s^2); `None` without dynamics.
+    /// Acceleration (ECEF, m/s^2); `None` without dynamics and in the mode
+    /// [`RtkMode::Fixed`].
     pub acceleration: Option<[f64; 3]>,
     /// Troposphere states of the rover and of the base, in this order: the zenith wet delay
     /// (m), then the two gradients (north, east; they have no unit). With `Estimate` the

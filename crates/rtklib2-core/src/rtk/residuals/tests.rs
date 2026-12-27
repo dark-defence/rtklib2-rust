@@ -9,6 +9,7 @@ use crate::atmos::ionospheric_mapping;
 use crate::consts::{FREQL1, FREQL2, FREQL5, RE_WGS84};
 use crate::coord::{EcefPosition, EnuVector, Geodetic, enu_rotation, geodetic_to_ecef};
 use crate::ephemeris::GroupDelay;
+use crate::rtk::RtkMode;
 use crate::rtk::atmosphere::tests::c_prectrop;
 use crate::rtk::slip::tests::{c_cycle_length, c_iono_free};
 use crate::rtk::{BaselineConstraint, RtkIonosphere, RtkTroposphere};
@@ -1283,6 +1284,41 @@ fn valid_is_set_by_phase_rows_only() {
     assert_eq!(trace(&out), [(g(2), g(1), P)]);
     assert!(!case.tracks.get(g(1)).unwrap().valid[0]);
     assert!(case.tracks.get(g(2)).is_none_or(|t| !t.valid[0]));
+}
+
+/// The `Dgps` mode uses the codes only: no phase row, and the code rows set the valid
+/// flags (in the other modes only phase rows do). Source: the RTKLIB-EX rule (source read).
+#[test]
+fn dgps_has_code_rows_only_and_they_set_the_valid_flag() {
+    let mut case = Case::new(&[(g(1), 30.0), (g(2), 60.0), (g(3), 45.0)]);
+    case.options.mode = RtkMode::Dgps;
+    let out = case.run(true);
+    assert_eq!(trace(&out), [(g(2), g(1), P), (g(2), g(3), P)]);
+    assert_eq!(out.group_sizes, [2]);
+    for k in 1..4 {
+        assert!(case.tracks.get(g(k)).unwrap().valid[0]);
+    }
+}
+
+/// With a bias start deviation of 0 a satellite without a bias state has the start
+/// variance 0, so the phase modes open the outlier limit 10 times. The `Dgps` mode keeps
+/// the limit: the residual of 49.75 m is above the code limit of 30 m and below 300 m.
+/// Source: the RTKLIB-EX rule (source read).
+#[test]
+fn dgps_keeps_the_outlier_limit_with_a_bias_deviation_of_0() {
+    let run = |mode| {
+        let mut case = Case::new(&[(g(1), 30.0), (g(2), 60.0)]);
+        case.options.mode = mode;
+        case.options.bias_std = 0.0;
+        for k in 1..3 {
+            case.states.init(StateKey::Bias(0, g(k)), 0.0, 0.0);
+        }
+        case.rover[0].phase[0] = None;
+        case.rover[0].code[0] = Some(70.0);
+        (case.run(true).rows.len(), case.events.len())
+    };
+    assert_eq!(run(RtkMode::Kinematic), (1, 0));
+    assert_eq!(run(RtkMode::Dgps), (0, 1));
 }
 
 /// A satellite without a base residual, with a residual of exactly 0.0, or with a

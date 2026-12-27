@@ -1,13 +1,14 @@
 //! The one reader of a stored RTK run.
 //!
 //! A run is one of the 20 names of `RTK_RUNS` (`testdata/reference/commands.txt`, section
-//! 14), of `RTK_OPTION_RUNS` (section 37) or of `RTK_FIX_RUNS` (section 38). [`read_rtk_run`]
-//! reads its option file, its three input files, the base position and the base epoch that C
-//! gives to its RTK step with each rover epoch ([`base_pairs`]). The tests that compare
-//! the RTK engine with the stored C output use this module. It also has `engine_base` and the
-//! helper `assert_baseline_residuals`, and the rules of the loss-of-lock and Doppler slips of
-//! the four multi-system runs in `assert_events`. A test file uses it as `mod common; mod
-//! rtk_harness;` and reaches the shared helpers as `crate::common`.
+//! 14), of `RTK_OPTION_RUNS` (section 37) or of `RTK_FIX_RUNS` (section 38), or one of
+//! [`RTK_MODE_RUNS`]. [`read_rtk_run`] reads its option file, its three input files, the base
+//! position and the base epoch that C gives to its RTK step with each rover epoch
+//! ([`base_pairs`]). The tests that compare the RTK engine with the stored C output use this
+//! module. It also has `engine_base` and the helper `assert_baseline_residuals`, and the
+//! rules of the loss-of-lock and Doppler slips of the four multi-system runs in
+//! `assert_events`. A test file uses it as `mod common; mod rtk_harness;` and reaches the
+//! shared helpers as `crate::common`.
 
 #![allow(dead_code, reason = "each test crate uses a part of this module")]
 
@@ -40,13 +41,8 @@ use rtklib2_core::spp::{SnrMask, Solution, SolutionStatus};
 use rtklib2_core::time::Time;
 use rtklib2_formats::antex::{AntennaFile, AntennaSetup, read_antenna_file, set_up_antenna};
 use rtklib2_formats::pos::{PosHeader, PosWriter};
-use rtklib2_formats::rinex::{ObsStation, read_nav_file, read_obs_file};
+use rtklib2_formats::rinex::{ObsReadOptions, ObsStation, RinexObs, read_nav_file, read_obs_with};
 use std::ops::ControlFlow;
-
-/// Tolerance of a time difference (s): the RTKLIB-EX value (0.005 only with a 100 Hz build
-/// option of RTKLIB-EX; the stored runs do not use it). The same value as `DTTOL` in
-/// `rtk/slip.rs`, which is crate-private.
-const DTTOL: f64 = 0.025;
 
 /// The system bits of `pos1-navsys`, in the order of the bits of the system mask of C. C also
 /// has a bit 0x80 for LEO: no stored run uses it and `System` has no such system, so the bit
@@ -61,12 +57,32 @@ const NAVSYS_BITS: [(u32, System); 7] = [
     (0x40, System::Navic),
 ];
 
+/// The runs of the modes `dgps` and `fixed` with their time step (s), the option `-ti` of
+/// their commands. Their files are `rtk_<name>.conf`, `.pos` and `.pos.stat`, the output of
+/// the C program built from the reference commit for the option file and the input files
+/// that [`rtk_run_inputs`] gives.
+pub const RTK_MODE_RUNS: [(&str, Option<f64>); 8] = [
+    ("gps_dgps", None),
+    ("gps_dgps_reject", None),
+    ("multi_dgps_iono", Some(300.0)),
+    ("gps_fixed_iono", None),
+    ("gps_fixed_dyn", None),
+    ("multi_fixed_ar", Some(300.0)),
+    ("gps_dgps_dyn", None),
+    ("multi_dgps_auto", None),
+];
+
+/// Whether `run` is a name of [`RTK_MODE_RUNS`].
+fn is_mode_run(run: &str) -> bool {
+    RTK_MODE_RUNS.iter().any(|(name, _)| *name == run)
+}
+
 /// The three input files of a run, as paths below `testdata/` (the argument of
 /// `common::testdata`), in the order rover, base, navigation. Source: `commands.txt`,
 /// section 14.
 ///
-/// Panics when `run` is not a name of `RTK_RUNS`, `RTK_OPTION_RUNS` or `RTK_FIX_RUNS`, and is
-/// not `RTK_DYNAMICS_RUN`, `RTK_DEFAULT_RUN` or `RTK_MOVE_RUN`.
+/// Panics when `run` is not a name of `RTK_RUNS`, `RTK_OPTION_RUNS`, `RTK_FIX_RUNS` or
+/// `RTK_MODE_RUNS`, and is not `RTK_DYNAMICS_RUN`, `RTK_DEFAULT_RUN` or `RTK_MOVE_RUN`.
 pub fn rtk_run_inputs(run: &str) -> [&'static str; 3] {
     assert!(
         RTK_RUNS.contains(&run)
@@ -74,7 +90,8 @@ pub fn rtk_run_inputs(run: &str) -> [&'static str; 3] {
             || RTK_FIX_RUNS.contains(&run)
             || run == RTK_DYNAMICS_RUN
             || run == RTK_DEFAULT_RUN
-            || run == RTK_MOVE_RUN,
+            || run == RTK_MOVE_RUN
+            || is_mode_run(run),
         "not a stored RTK run: {run:?}"
     );
     if run == RTK_MOVE_RUN {
@@ -104,16 +121,26 @@ pub fn rtk_run_inputs(run: &str) -> [&'static str; 3] {
     }
 }
 
-/// The time step of the run `run` (s), the option `-ti` of its command: `gps_ar_gap` takes
-/// one epoch in 330 s. Source: `commands.txt`, section 38 (b).
+/// The time step of the run `run` (s), the option `-ti` of its command: that of
+/// [`RTK_MODE_RUNS`] (`commands.txt`, section 67), or 330 s for `gps_ar_gap` (section 38
+/// (b)).
 pub fn run_time_step(run: &str) -> Option<f64> {
-    (run == "gps_ar_gap").then_some(330.0)
+    let mode_step = RTK_MODE_RUNS.iter().find(|(name, _)| *name == run);
+    mode_step
+        .and_then(|(_, step)| *step)
+        .or_else(|| (run == "gps_ar_gap").then_some(330.0))
 }
 
-/// The epochs that C takes with the option `-ti step`: those whose time of the GPS week is
-/// within 0.025 s of a multiple of `step`.
-pub fn take_time_step(epochs: &mut Vec<ObsEpoch>, step: f64) {
-    epochs.retain(|epoch| (epoch.time.to_gps_week().1 + DTTOL) % step <= 2.0 * DTTOL);
+/// The observation file `path` below `testdata/`, with the epochs of the step `step` (s) of
+/// the option `-ti`, if one. The reader takes the step, so that a kept epoch gets the slip
+/// flags of the epochs that are left out, as in the C program.
+pub fn read_obs_step(path: &str, step: Option<f64>) -> RinexObs {
+    let mut options = ObsReadOptions::default();
+    options.interval = step;
+    let file =
+        std::fs::File::open(testdata(path)).unwrap_or_else(|error| panic!("{path}: {error}"));
+    read_obs_with(std::io::BufReader::new(file), &options)
+        .unwrap_or_else(|error| panic!("{path}: {error}"))
 }
 
 /// The systems of the bit mask `pos1-navsys`, in the order of the bits (see `NAVSYS_BITS`).
@@ -194,11 +221,12 @@ impl RtkRun {
     }
 }
 
-/// Reads a run of `RTK_RUNS`, `RTK_OPTION_RUNS`, `RTK_FIX_RUNS`, `RTK_DYNAMICS_RUN`,
-/// `RTK_DEFAULT_RUN` or `RTK_MOVE_RUN`: the option file, the files of [`rtk_run_inputs`], the
-/// base position, the systems and the pairs. It asserts `ant2-postype=xyz`. The pairs use the
-/// time interpolation rule when `misc-timeinterp` is `on`. A run with a time step
-/// ([`run_time_step`]) keeps only the epochs of that step, of both receivers.
+/// Reads a run of `RTK_RUNS`, `RTK_OPTION_RUNS`, `RTK_FIX_RUNS`, `RTK_MODE_RUNS`,
+/// `RTK_DYNAMICS_RUN`, `RTK_DEFAULT_RUN` or `RTK_MOVE_RUN`: the option file, the files of
+/// [`rtk_run_inputs`], the base position, the systems and the pairs. It asserts
+/// `ant2-postype=xyz`. The pairs use the time interpolation rule when `misc-timeinterp` is
+/// `on`. A run with a time step ([`run_time_step`]) keeps only the epochs of that step, of
+/// both receivers.
 pub fn read_rtk_run(run: &str) -> RtkRun {
     let conf = conf_entries(&read_rtk_run_file(run, ".conf"));
     assert_eq!(
@@ -222,16 +250,13 @@ pub fn read_rtk_run(run: &str) -> RtkRun {
         .parse()
         .unwrap_or_else(|_| panic!("pos1-navsys of {run} is not a number"));
     let [rover_path, base_path, nav_path] = rtk_run_inputs(run);
-    let rover = read_obs_file(testdata(rover_path))
-        .unwrap_or_else(|error| panic!("rover file of {run}: {error}"));
-    let base = read_obs_file(testdata(base_path))
-        .unwrap_or_else(|error| panic!("base file of {run}: {error}"));
+    let step = run_time_step(run);
+    let (rover, base) = (
+        read_obs_step(rover_path, step),
+        read_obs_step(base_path, step),
+    );
     let stations = [rover.station, base.station];
-    let (mut rover, mut base) = (rover.epochs, base.epochs);
-    if let Some(step) = run_time_step(run) {
-        take_time_step(&mut rover, step);
-        take_time_step(&mut base, step);
-    }
+    let (rover, base) = (rover.epochs, base.epochs);
     let nav = read_nav_file(testdata(nav_path))
         .unwrap_or_else(|error| panic!("navigation file of {run}: {error}"));
     let interpolate = conf_value(&conf, "misc-timeinterp").trim() == "on";
@@ -1346,6 +1371,8 @@ pub fn pair_options(run: &RtkRun) -> RtkOptions {
         "kinematic" => RtkMode::Kinematic,
         "static" => RtkMode::Static,
         "static-start" => RtkMode::StaticStart,
+        "dgps" => RtkMode::Dgps,
+        "fixed" => RtkMode::Fixed,
         other => panic!("pos1-posmode {other:?}"),
     };
     let troposphere = match conf("pos1-tropopt") {
@@ -1399,6 +1426,12 @@ pub fn pair_options(run: &RtkRun) -> RtkOptions {
     let mut options = RtkOptions::default();
     options.systems = run.systems.clone();
     options.mode = mode;
+    if mode == RtkMode::Fixed {
+        assert_eq!(conf("ant1-postype"), "xyz", "rover position");
+        options.rover_position = Some(EcefPosition::from_raw(
+            ["ant1-pos1", "ant1-pos2", "ant1-pos3"].map(number),
+        ));
+    }
     options.dynamics = flag("pos1-dynamics");
     options.frequencies = frequencies;
     options.troposphere = troposphere;
@@ -1684,6 +1717,17 @@ pub fn read_post_run(
     inputs: [&str; 3],
     end: Option<(i32, f64)>,
 ) -> (RtkRun, Direction) {
+    read_post_run_step(name, inputs, end, None)
+}
+
+/// [`read_post_run`] with the epochs of the step `step` (s) of the option `-ti`
+/// ([`read_obs_step`]).
+pub fn read_post_run_step(
+    name: &str,
+    inputs: [&str; 3],
+    end: Option<(i32, f64)>,
+    step: Option<f64>,
+) -> (RtkRun, Direction) {
     let mut conf = conf_entries(&read_stable_or_original_text(&format!("post_{name}.conf")));
     let mut direction = Direction::Forward;
     // `pair_options` of the harness takes forward option files only.
@@ -1710,8 +1754,8 @@ pub fn read_post_run(
         .parse()
         .expect("a mask");
     let [rover, base, nav] = inputs;
-    let rover = read_obs_file(testdata(rover)).expect("rover file");
-    let base = read_obs_file(testdata(base)).expect("base file");
+    let rover = read_obs_step(rover, step);
+    let base = read_obs_step(base, step);
     let stations = [rover.station, base.station];
     let (mut rover, mut base) = (rover.epochs, base.epochs);
     if let Some((week, tow)) = end {

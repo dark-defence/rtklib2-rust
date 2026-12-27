@@ -2,7 +2,10 @@
 
 //! The options of the positioning engines as values of an option set.
 
-use super::{BASE, BASE_ANTENNA, MASK_KEYS, NAVSYS_BITS, OptionSet, ROVER_ANTENNA, STATES, State};
+use super::{
+    BASE, BASE_ANTENNA, MASK_KEYS, NAVSYS_BITS, OptionSet, PositionKeys, ROVER, ROVER_ANTENNA,
+    STATES, State,
+};
 use crate::options::table::TABLE;
 use crate::options::{row_of, slot, value};
 use rtklib2_core::coord::EcefPosition;
@@ -117,7 +120,9 @@ impl OptionSet {
     /// Sets the keys of the options of the RTK engine: the way back from
     /// [`OptionSet::rtk_options`].
     ///
-    /// Each key that has a field gets the value of the field. A key with no field that
+    /// Each key that has a field gets the value of the field. The rover position is
+    /// written in the mode `fixed` only, as `ant1-postype` `xyz` and three coordinates
+    /// (m); with no position the three are 0. A key with no field that
     /// decides what an engine can do gets the value that stands for the engine:
     /// `pos1-soltype` `forward`, `pos1-sateph` `brdc`, `pos1-tidecorr` 0, and empty
     /// antenna types, receiver options and code bias file. All other keys
@@ -127,6 +132,8 @@ impl OptionSet {
     /// [`OptionSet::rtk_options`] then gives equal options, and a list that can hold
     /// keys of the positions only, with these limits:
     ///
+    /// - In the other modes than `fixed` the rover position is not written, and the keys of
+    ///   the rover position stay as they are.
     /// - The file holds angles in degrees: an angle can differ in its last bit.
     /// - The phase centers of the antennas have no place in a file, which holds the
     ///   name of an antenna type: the deltas are written, the types stay empty.
@@ -156,6 +163,14 @@ impl OptionSet {
             RtkMode::Kinematic => self.put("pos1-posmode", "kinematic"),
             RtkMode::Static => self.put("pos1-posmode", "static"),
             RtkMode::StaticStart => self.put("pos1-posmode", "static-start"),
+            RtkMode::Dgps => self.put("pos1-posmode", "dgps"),
+            RtkMode::Fixed => {
+                self.put("pos1-posmode", "fixed");
+                // Three zeros are read as no position.
+                let zero = EcefPosition::from_raw([0.0; 3]);
+                let rover = options.rover_position.as_ref().unwrap_or(&zero);
+                self.put_position(&ROVER, rover);
+            }
             // A later variant has no word here.
             _ => {}
         }
@@ -273,8 +288,12 @@ impl OptionSet {
     /// coordinates (m) as they are. [`OptionSet::base_position`] gives the position
     /// back, except the centre of the Earth, which an option file reads as no position.
     pub fn set_base_position(&mut self, position: &EcefPosition) {
-        self.put(BASE.form, "xyz");
-        for (key, coordinate) in BASE.numbers.into_iter().zip(position.into_array()) {
+        self.put_position(&BASE, position);
+    }
+
+    fn put_position(&mut self, keys: &PositionKeys, position: &EcefPosition) {
+        self.put(keys.form, "xyz");
+        for (key, coordinate) in keys.numbers.into_iter().zip(position.into_array()) {
             self.put(key, coordinate);
         }
     }

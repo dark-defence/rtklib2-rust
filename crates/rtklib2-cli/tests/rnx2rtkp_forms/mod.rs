@@ -210,7 +210,6 @@ const GUIDE_OTHERS: &[&str] = &[
     // The modes, the solution types and antenna types, `rtcm`, `nmea` and the built-in
     // geoid model, `internal`.
     "pos1-posmode",
-    "dgps",
     "movingbase",
     "fixed",
     "single",
@@ -220,6 +219,7 @@ const GUIDE_OTHERS: &[&str] = &[
     "combined-nophasereset",
     "ant1-anttype",
     "ant2-anttype",
+    "ant1-postype",
     "rtcm",
     "out-solformat",
     "nmea",
