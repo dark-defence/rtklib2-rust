@@ -8,7 +8,7 @@
 //! The module [`ubx`] has the frame codec of the u-blox UBX protocol.
 //! The module [`navmsg`] decodes the navigation messages of the satellites (GPS and QZSS
 //! LNAV, GLONASS, Galileo I/NAV, BeiDou D1/D2 and SBAS); all receiver formats share it.
-//! The module [`nmea`] writes the NMEA GGA sentence.
+//! The module [`nmea`] writes the NMEA sentences GGA, RMC, GST, GSA and GSV.
 //! The module [`rtcm3`] reads RTCM 3 frames and decodes the messages that its doc lists.
 //! The module [`timetag`] reads and writes the time-tag file (`.tag`) of RTKLIB as bytes.
 //! The module [`keywords`] replaces date, time and station keywords in file paths.

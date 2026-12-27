@@ -105,7 +105,7 @@
 //!   messages with [`navmsg`].
 //! - Read and write RTCM 3 frames and messages
 //!   ([`rtcm3::Rtcm3Decoder`], [`rtcm3::Rtcm3Encoder`]).
-//! - Write NMEA GGA sentences ([`nmea::gga`]), replace path keywords
+//! - Write NMEA sentences RMC, GGA, GST, GSA and GSV ([`nmea`]), replace path keywords
 //!   ([`keywords::replace_keywords`]) and read or write time-tag bytes ([`timetag`]).
 //! - Build and parse NTRIP 1.0 protocol messages without I/O ([`ntrip`]). Use
 //!   [`stream::ntrip`] for NTRIP connections.

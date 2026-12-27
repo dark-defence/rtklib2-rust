@@ -132,7 +132,7 @@ const VELOCITY_DECIMALS: usize = 5;
 /// RTKLIB-EX value.
 pub(super) fn legend_word(form: PosForm, height: PosHeight) -> &'static str {
     match form {
-        PosForm::Geodetic => match height {
+        PosForm::Geodetic | PosForm::Nmea => match height {
             PosHeight::Ellipsoidal => "lat/lon/height=WGS84/ellipsoidal",
             PosHeight::Geodetic => "lat/lon/height=WGS84/geodetic",
         },
@@ -144,13 +144,17 @@ pub(super) fn legend_word(form: PosForm, height: PosHeight) -> &'static str {
 /// The names of the columns after the time, each right-aligned in its width.
 pub(super) fn names(options: &PosOptions) -> Vec<String> {
     let (position, deviations) = match (options.form, options.angle_form) {
-        (PosForm::Geodetic, PosAngleForm::Degrees) => (GEODETIC_NAMES, GEODETIC_DEVIATIONS),
-        (PosForm::Geodetic, PosAngleForm::DegreesMinutesSeconds) => (DMS_NAMES, DMS_DEVIATIONS),
+        (PosForm::Geodetic | PosForm::Nmea, PosAngleForm::Degrees) => {
+            (GEODETIC_NAMES, GEODETIC_DEVIATIONS)
+        }
+        (PosForm::Geodetic | PosForm::Nmea, PosAngleForm::DegreesMinutesSeconds) => {
+            (DMS_NAMES, DMS_DEVIATIONS)
+        }
         (PosForm::Ecef, _) => (ECEF_NAMES, ECEF_DEVIATIONS),
         (PosForm::Baseline, _) => (BASELINE_NAMES, BASELINE_DEVIATIONS),
     };
     let velocity = match options.form {
-        PosForm::Geodetic => ENU_VELOCITY_NAMES,
+        PosForm::Geodetic | PosForm::Nmea => ENU_VELOCITY_NAMES,
         PosForm::Ecef => ECEF_VELOCITY_NAMES,
         PosForm::Baseline => BASELINE_VELOCITY_NAMES,
     };
@@ -258,7 +262,7 @@ fn position_and_deviations(solution: &Solution, options: &PosOptions) -> (Vec<St
             )
         }
         // A writer of a baseline has a base station.
-        (PosForm::Geodetic | PosForm::Baseline, _) => {
+        (PosForm::Geodetic | PosForm::Baseline | PosForm::Nmea, _) => {
             let d = solution.enu_deviations();
             let fields = geodetic_fields(
                 &solution.position,
@@ -297,7 +301,7 @@ fn velocity_values(solution: &Solution, options: &PosOptions) -> [f64; 9] {
             six(enu.into_array(), axes, cross)
         }),
         // A writer of a baseline has a base station.
-        (PosForm::Geodetic | PosForm::Baseline, _) => {
+        (PosForm::Geodetic | PosForm::Baseline | PosForm::Nmea, _) => {
             let parts = solution
                 .velocity_enu()
                 .zip(solution.velocity_enu_deviations());

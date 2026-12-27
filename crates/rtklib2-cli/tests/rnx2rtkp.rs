@@ -26,6 +26,10 @@ mod common;
 mod forms;
 #[path = "rnx2rtkp_names/mod.rs"]
 mod names;
+#[path = "rnx2rtkp_nmea/mod.rs"]
+mod nmea_runs;
+#[path = "../../rtklib2-formats/tests/nmea_text/mod.rs"]
+mod nmea_text;
 #[path = "../../rtklib2-formats/tests/rtk_harness/mod.rs"]
 mod rtk_harness;
 mod shared;
@@ -500,6 +504,9 @@ fn values_that_the_library_cannot_do_are_listed_and_change_nothing() {
         GPS[1],
         GPS[2],
     ];
+    let folder = TempDir::new("geoid-conf");
+    let geoid = utf8(&folder.file("o.conf"));
+    std::fs::write(&geoid, "out-geoid=egm96\n").unwrap();
     for (name, options, lines) in [
         (
             "kine",
@@ -512,15 +519,15 @@ fn values_that_the_library_cannot_do_are_listed_and_change_nothing() {
             "option not supported: pos1-posmode=movingbase\n",
         ),
         (
-            "nmea",
-            &["-n"],
-            "option not supported: out-solformat=nmea\n",
+            "geoid",
+            &["-k", &geoid, "-n"],
+            "option not supported: out-geoid=egm96\n",
         ),
         (
             "two",
-            &["-p", "7", "-n"],
+            &["-k", &geoid, "-p", "7", "-n"],
             "option not supported: pos1-posmode=ppp-kine\n\
-             option not supported: out-solformat=nmea\n",
+             option not supported: out-geoid=egm96\n",
         ),
     ] {
         assert_eq!(refused(name, &join(&[options, fixed])), lines, "{name}");
@@ -1134,7 +1141,9 @@ const MARKED: [&str; 3] = [
 ];
 
 /// The line of the mark behind the last epoch, which RTKLIB-EX does not write
-/// (known difference KD-PP15 of `rtklib2_core::post`).
+/// (known difference KD-PP15 of `rtklib2_core::post`). The time is that of the
+/// last record of the observation file, 2008-05-26 05:59:48.5 GPS time; the words
+/// are those of the other lines of RTKLIB-EX.
 const NOT_VALID_LAST: &str = "1481   107988.500   Q=0, Time mark is not valid\n";
 
 /// The lines of an events file against the lines of C and the added line, which

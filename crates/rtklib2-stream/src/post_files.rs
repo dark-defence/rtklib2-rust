@@ -59,6 +59,12 @@
 //! [`PostReport::earlier_events_file`]. An output that is there and is no regular file,
 //! for example a device or a named pipe, gets no events file.
 //!
+//! In [`PosForm::Nmea`] the events file holds the sentences of each mark that has a
+//! position. The course that RMC keeps below 1 m/s goes on from session to session of one
+//! `.pos` file. A slow mark prints the course of the `.pos` file after the line of the first
+//! epoch at or after the mark, and a mark does not change the course of the `.pos` file
+//! (known difference KD-NM1 of [`rtklib2_formats::nmea`]).
+//!
 //! # Memory
 //!
 //! Both receivers are in memory for the whole run. One receiver of a station with all
@@ -164,6 +170,8 @@ use rtklib2_formats::status::{StatusLevel, StatusWriter};
 
 use crate::file::{OutputError, OutputFailure, create_distinct_outputs_together};
 
+#[cfg(test)]
+mod nmea_tests;
 mod plan;
 
 pub use plan::{
@@ -916,12 +924,39 @@ struct Held {
     lines: Vec<Line>,
 }
 
-/// Writes `lines` in the form `pos` into `out`, with no header, and flushes.
+/// The course of the RMC sentences of one `.pos` file, from session to session
+/// ([`PosWriter::course`]), and what the sentences of time marks take from it.
+#[derive(Default)]
+struct Course {
+    /// The course after the last line of the file (deg).
+    held: f64,
+    /// The epoch of each line of an NMEA file and the course after it.
+    after: Vec<(Time, f64)>,
+}
+
+impl Course {
+    /// The course after the line of the first epoch from `time` on, else after the last
+    /// line. `after` must be in the order of the epochs.
+    fn at(&self, time: Time) -> f64 {
+        let next = self.after.partition_point(|&(epoch, _)| epoch < time);
+        self.after
+            .get(next)
+            .map_or(self.held, |&(_, course)| course)
+    }
+
+    fn sort(&mut self) {
+        self.after.sort_by(|a, b| (a.0 - b.0).total_cmp(&0.0));
+    }
+}
+
+/// Writes `lines` in the form `pos` into `out`, with no header, and flushes. `course` is
+/// that of the file before the lines and then after them.
 fn write_lines(
     out: &mut dyn Write,
     name: Option<&str>,
     pos: &PosOptions,
     lines: &[Line],
+    course: &mut Course,
 ) -> Result<(), PostError> {
     let failed = |error: rtklib2_formats::Error| PostError::Write {
         name: name.map(str::to_owned),
@@ -930,8 +965,13 @@ fn write_lines(
     let off = Cell::new(false);
     let text = Text { out, head: false };
     let mut writer = form_writer(None, pos, text, &off).map_err(failed)?;
+    writer.set_course(course.held);
     for line in lines {
         writer.write(&line.solution).map_err(failed)?;
+        course.held = writer.course();
+        if let Some(epoch) = line.epoch.filter(|_| pos.form == PosForm::Nmea) {
+            course.after.push((epoch, course.held));
+        }
     }
     writer
         .into_inner()
@@ -1082,7 +1122,8 @@ pub fn run_to_writer(
         head: true,
     };
     let solved = run.solve(text, None, None, observer)?;
-    write_lines(out, None, &run.pos, &solved.lines)?;
+    let mut course = Course::default();
+    write_lines(out, None, &run.pos, &solved.lines, &mut course)?;
     Ok(solved.report)
 }
 
@@ -1173,6 +1214,8 @@ struct Sink {
     station_files: Vec<String>,
     /// The lines of the events file.
     marks: Vec<MarkSolution>,
+    /// The course of the `.pos` file.
+    course: Course,
     /// The first line of the last session that gave lines.
     last_marks: usize,
     /// The epoch times of the lines that a later session can have too.
@@ -1198,6 +1241,7 @@ impl Sink {
             form: None,
             station_files: Vec::new(),
             marks: Vec::new(),
+            course: Course::default(),
             last_marks: 0,
             border: Vec::new(),
             held: None,
@@ -1251,7 +1295,13 @@ impl Sink {
         held.lines
             .retain(|line| !line.shown_epoch().is_some_and(shared));
         self.report.solutions -= all - held.lines.len();
-        write_lines(pos, Some(&self.name), &held.pos, &held.lines)
+        write_lines(
+            pos,
+            Some(&self.name),
+            &held.pos,
+            &held.lines,
+            &mut self.course,
+        )
     }
 
     /// Adds the marks of a session. One that the last session with marks gave too (the
@@ -1399,7 +1449,7 @@ impl Sink {
             let Some(pos) = self.pos.as_mut() else {
                 return Err(PostError::NoOutputName);
             };
-            write_lines(pos, Some(&self.name), &run.pos, &lines)?;
+            write_lines(pos, Some(&self.name), &run.pos, &lines, &mut self.course)?;
             self.add_border(shown, run.data.rover.last());
         }
         self.add_marks(marks);
@@ -1445,7 +1495,10 @@ impl Sink {
             head: false,
         };
         let mut writer = form_writer(None, form, text, &off).map_err(failed)?;
+        self.course.sort();
         for mark in &self.marks {
+            // The sentences of a mark take the course of the `.pos` file at its place.
+            writer.set_course(self.course.at(mark.time));
             writer.write_mark(mark).map_err(failed)?;
         }
         writer

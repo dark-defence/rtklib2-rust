@@ -311,6 +311,13 @@ fn format_modules() -> Result<(), Box<dyn std::error::Error>> {
     let navigation = rtklib2::navmsg::galileo_inav::GalileoInav::new();
     assert!(navigation.ionosphere().is_none());
     assert!(rtklib2::nmea::gga_empty().starts_with("$GPGGA,"));
+    assert!(rtklib2::nmea::rmc_empty().starts_with("$GPRMC,"));
+    let _: fn() -> rtklib2::nmea::RmcWriter = rtklib2::nmea::RmcWriter::new;
+    let _: fn(&rtklib2::spp::Solution) -> String = rtklib2::nmea::gst;
+    let satellites: [rtklib2::nmea::NmeaSatellite; 0] = [];
+    assert_eq!(rtklib2::nmea::gsa(false, &satellites), "");
+    assert_eq!(rtklib2::nmea::gsv(&satellites), "");
+    assert_ne!(rtklib2::pos::PosForm::Nmea, rtklib2::pos::PosForm::Geodetic);
 
     let mut decoder = rtklib2::ubx::decoder::UbxDecoder::new();
     let mut events: Vec<rtklib2::raw::RawEvent> = Vec::new();

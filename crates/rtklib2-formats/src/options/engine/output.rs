@@ -34,6 +34,7 @@ impl OptionSet {
         let form = match self.word("out-solformat") {
             "xyz" => PosForm::Ecef,
             "enu" => PosForm::Baseline,
+            "nmea" => PosForm::Nmea,
             _ => PosForm::Geodetic,
         };
         let limit = self.real("out-maxsolstd");
@@ -45,6 +46,8 @@ impl OptionSet {
                 _ => PosHeight::Ellipsoidal,
             },
             max_deviation: (limit > 0.0).then_some(limit),
+            nmea_interval: self.real("out-nmeaintv1"),
+            nmea_satellite_interval: self.real("out-nmeaintv2"),
             angle_form: match self.word("out-degform") {
                 "dms" => PosAngleForm::DegreesMinutesSeconds,
                 _ => PosAngleForm::Degrees,

@@ -227,11 +227,12 @@ fn the_ionosphere_of_qzss_goes_into_the_single_point_options() {
 
 #[test]
 fn keys_of_the_solution_file_are_listed_for_a_whole_run_only() {
-    let (key, value) = ("out-solformat", "nmea");
-    check(&[(&[(key, value)], ["", "", "", key])]);
+    let (key, value) = ("out-geoid", "egm96");
+    let nmea = ("out-solformat", "nmea");
+    check(&[(&[(key, value), nmea], ["", "", "", key])]);
     let single = ("pos1-posmode", "single");
-    check(&[(&[(key, value), single], ["pos1-posmode", "", "", key])]);
-    assert_eq!(keys(&set_of(&[(key, value)]).pos_options().1), [key]);
+    check(&[(&[(key, value), nmea, single], ["pos1-posmode", "", "", key])]);
+    assert_eq!(keys(&set_of(&[(key, value), nmea]).pos_options().1), [key]);
     // No list names the status file: a program reads the key itself.
     check_values("out-outstat", &["state", "residual"], ["", "", "", ""]);
 }
@@ -242,6 +243,10 @@ fn values_of_the_writer_are_not_listed() {
     for (key, value) in [
         ("out-solformat", "xyz"),
         ("out-solformat", "enu"),
+        ("out-solformat", "nmea"),
+        ("out-nmeaintv1", "-1"),
+        ("out-nmeaintv1", "600"),
+        ("out-nmeaintv2", "-1"),
         ("out-outhead", "off"),
         ("out-timesys", "utc"),
         ("out-timesys", "jst"),
@@ -274,7 +279,7 @@ fn a_geoid_model_that_is_not_built_in_is_listed_for_geoid_heights() {
             (&[geoid, geodetic], ["", "", "", "out-geoid"]),
             (
                 &[geoid, ("out-solformat", "nmea")],
-                ["", "", "", "out-solformat out-geoid"],
+                ["", "", "", "out-geoid"],
             ),
             (&[geoid], ["", "", "", ""]),
             (
@@ -320,10 +325,15 @@ fn each_writer_field_takes_the_value_of_its_key() {
         ("llh", PosForm::Geodetic),
         ("xyz", PosForm::Ecef),
         ("enu", PosForm::Baseline),
-        ("nmea", PosForm::Geodetic),
+        ("nmea", PosForm::Nmea),
     ] {
         assert_eq!(options(&[("out-solformat", word)]).form, form, "{word}");
     }
+    let read = options(&[("out-nmeaintv1", "600"), ("out-nmeaintv2", "-1")]);
+    assert_eq!(
+        (read.nmea_interval, read.nmea_satellite_interval),
+        (600.0, -1.0)
+    );
     for (word, angle_form) in [
         ("deg", PosAngleForm::Degrees),
         ("dms", PosAngleForm::DegreesMinutesSeconds),
@@ -379,7 +389,7 @@ fn values_with_no_effect_are_not_listed() {
             values += 1;
         }
     }
-    assert_eq!(values, 24);
+    assert_eq!(values, 22);
 }
 
 /// The defaults of the file ask for `fix-and-hold` for both keys, and the engine has
