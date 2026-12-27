@@ -1104,15 +1104,15 @@ Programs (8).
   when the second has a blank value with LLI bits. A type list label of the other main
   version is ignored, and a blank type name does not end the list.
 - Effect: A file with such records gives data that follows the documents. The two values
-  of one code in the extra slot of RINEX 2.11 are not kept: only the first value is
-  read, as the positioning of C uses it. The last printed digit of a velocity from the
-  Doppler can differ, and the last digit of speed or course in a RMC sentence. In each status
-  file of three stored runs, 12 of 120 velocity lines differ by 0.0001 m/s (measured on
-  macOS on ARM64). C drops the epoch after a time mark
-  where the step in time changes there, as at a gap of the file or at the first epoch of
-  the time span, so one computed position after such a mark is missing and the position of
-  the mark is drawn from other epochs; rtklib2 keeps it. This case was seen
-  only in a made-up test file (2 of 22 positions are missing there), in no real recording.
+  of one code in the extra slot of RINEX 2.11 are not kept: only the first value is read,
+  as the positioning of C uses it. The last printed digit of a velocity from the Doppler
+  can differ, and the last digit of speed or course in a RMC sentence. In each status file
+  of three stored runs, 12 of 120 velocity lines differ by 0.0001 m/s (measured on macOS
+  on ARM64). C drops the epoch after a time mark where the step in time changes there, as
+  at a gap of the file or at the first epoch of the time span, so one computed position
+  after such a mark is missing and the position of the mark is drawn from other epochs;
+  rtklib2 keeps it. This case was seen only in a made-up test file (2 of 22 positions are
+  missing there), in no real recording.
 
 ### D4
 

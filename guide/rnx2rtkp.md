@@ -232,18 +232,18 @@ type with no entry in the file is named on standard error, and the delta alone i
 - `out-nmeaintv1` of an option file is the interval of the sentences (s): 0 writes every
   epoch, a positive number the epochs at a multiple of it, a number below 0 none.
   `out-maxsolstd` leaves out epochs with a larger deviation.
-- `out-nmeaintv2` is the interval of the GSA and GSV sentences. The command writes neither, so
-  it changes nothing there. A GSA sentence names at most 12 satellites.
+- `out-nmeaintv2` is the interval of the GSA and GSV sentences. The command writes
+  neither, so it changes nothing there. A GSA sentence names at most 12 satellites.
 - The events file holds the three sentences of each time mark that has a position, also at a
   time that is not a multiple of the interval, and the line of words of a mark without one.
   A positive interval leaves no mark out.
-- The speed of RMC is the horizontal speed. Below 1 m/s the course is that of the last faster
-  epoch of the file. The mode letter is `A` for a single point, `D` for a DGPS, `F` for a float and `R` for a
-  fixed RTK solution.
-- The RMS field of GST is always 0.000 and the HDOP field of GGA always 1.0, as in RTKLIB-EX.
-  The angle of GST is the direction of the longer axis of the error ellipse, from north.
-  In the mode `fixed` the position is given: the axes print as 0.0001 and the angle says
-  nothing.
+- The speed of RMC is the horizontal speed. Below 1 m/s the course is that of the last
+  faster epoch of the file. The mode letter is `A` for a single point, `D` for a DGPS, `F`
+  for a float and `R` for a fixed RTK solution.
+- The RMS field of GST is always 0.000 and the HDOP field of GGA always 1.0, as in
+  RTKLIB-EX. The angle of GST is the direction of the longer axis of the error ellipse,
+  from north. In the mode `fixed` the position is given: the axes print as 0.0001 and the
+  angle says nothing.
 
 ## Exit codes and stop
 

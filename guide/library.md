@@ -410,9 +410,9 @@ Messages 1001, 1003, 1009, 1011 and MSM1 to MSM3 are read for their headers only
 message can finish an epoch without adding measurements. The encoder has 55 message
 numbers. That count does not mean that all these messages can be decoded.
 
-Other protocol parts: NMEA sentences RMC, GGA, GST, GSA and GSV (`rtklib2::nmea`), time tag files
-(`rtklib2::timetag`), path keywords (`rtklib2::keywords::replace_keywords`) and receiver
-command files (`rtklib2::stream::command`). A GGA sentence whose
+Other protocol parts: NMEA sentences RMC, GGA, GST, GSA and GSV (`rtklib2::nmea`), time
+tag files (`rtklib2::timetag`), path keywords (`rtklib2::keywords::replace_keywords`) and
+receiver command files (`rtklib2::stream::command`). A GGA sentence whose
 `geoid_separation` is `None` takes it from the built-in geoid model, so its altitude is
 above the geoid; `Some(x)` gives an own separation.
 
@@ -423,10 +423,11 @@ built-in model, EGM96 on a grid of 1 degree. There are no other models and no mo
 
 `PosOptions::form` `PosForm::Nmea` makes `PosWriter` write sentences and no header.
 `PosWriter::write` writes RMC, GGA and GST of a solution, at the interval
-`PosOptions::nmea_interval` (s; 0 every solution, below 0 none). `PosWriter::write_satellites`
-writes GSA and GSV of its satellites, at `PosOptions::nmea_satellite_interval`; GSA names at
-most 12 satellites of each group of systems, as RTKLIB-EX does. The course of RMC below
-1 m/s is that of the last faster solution of the writer.
+`PosOptions::nmea_interval` (s; 0 every solution, below 0 none).
+`PosWriter::write_satellites` writes GSA and GSV of its satellites, at
+`PosOptions::nmea_satellite_interval`; GSA names at most 12 satellites of each group of
+systems, as RTKLIB-EX does. The course of RMC below 1 m/s is that of the last faster
+solution of the writer.
 
 Solution files:
 

@@ -242,12 +242,11 @@ Each row below is complete on its own, with the C place at the reference commit.
 - C does: C stores the covariance of a solution as `float`.
 - rtklib2 does: Stores it as `f64`.
 - Effect: More digits. Printed values can differ in the last digit, also a deviation in a
-  GST sentence. A covariance that prints as
-  zero keeps its sign, and this sign can differ from the C file (`-0.0000` against
-  `0.0000`). It happens in the mode `fixed`, where the covariances of the position are very
-  small. A solution right at a limit can fall on the other side than in C: the limit
-  `out-maxsolstd`, and the check of the two directions of a combined run. Read from
-  the source; no stored run shows it.
+  GST sentence. A covariance that prints as zero keeps its sign, and this sign can differ
+  from the C file (`-0.0000` against `0.0000`). It happens in the mode `fixed`, where the
+  covariances of the position are very small. A solution right at a limit can fall on the
+  other side than in C: the limit `out-maxsolstd`, and the check of the two directions of
+  a combined run. Read from the source; no stored run shows it.
 
 ### KB4
 
@@ -817,9 +816,8 @@ Each row below is complete on its own, with the C place at the reference commit.
 - rtklib2 does: The calendar second has lost low bits, so the carry test uses 0.995
   minus 2^-47 s (about 7.1e-15 s).
 - Effect: A fraction within 7.1e-15 s below 0.995 carries here and not in C. Every carry
-  of C is a carry here.
-  This holds for a caller that gives calendar time to `gga`. A sentence made from a
-  solution carries on the time itself, as C.
+  of C is a carry here. This holds for a caller that gives calendar time to `gga`. A
+  sentence made from a solution carries on the time itself, as C.
 
 ### K12
 
