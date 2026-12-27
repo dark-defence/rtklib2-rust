@@ -124,7 +124,7 @@ fn the_option_n_gives_the_sentences_of_c() {
             345,
         ),
     ] {
-        let folder = TempDir::new(name);
+        let folder = TempDir::new(&format!("nmea-{name}"));
         let port = run(&folder, &args);
         let c = expected(&read_stable_or_original_text(c_name), speeds);
         assert_eq!(c.len(), lines, "{name}: lines of C");
@@ -138,7 +138,7 @@ fn the_option_n_gives_the_sentences_of_c() {
 /// An interval below 0 gives an empty file; the second interval changes nothing.
 #[test]
 fn the_interval_and_the_limit_of_an_option_file_act_as_in_c() {
-    let folder = TempDir::new("interval-conf");
+    let folder = TempDir::new("nmea-interval");
     let conf = utf8(&folder.file("o.conf"));
     let still = [GPS[0], GPS[2]];
     let single = join(&[&["-k", &conf, "-p", "0", "-sys", "G"], &still]);
@@ -171,7 +171,7 @@ fn time_marks_give_the_events_file_of_c() {
     ];
     let read = |folder: &TempDir| text(&folder.file("out_events.pos"));
     for (name, solutions) in [("single", Some("nmea_mark_single.nmea")), ("bad", None)] {
-        let folder = TempDir::new(name);
+        let folder = TempDir::new(&format!("nmea-{name}"));
         let conf = format!("testdata/reference/post_mark_{name}.conf");
         let port = run(&folder, &join(&[&["-k", &conf, "-n"], &files]));
         if let Some(c_name) = solutions {
@@ -182,7 +182,7 @@ fn time_marks_give_the_events_file_of_c() {
         assert_lines(name, &read(&folder), &expected_events(&c));
     }
 
-    let folder = TempDir::new("marks-interval");
+    let folder = TempDir::new("nmea-marks-interval");
     let conf = utf8(&folder.file("o.conf"));
     let stored = read_reference_text("post_mark_single.conf");
     let changed = format!("{stored}out-nmeaintv1 =10\n");
