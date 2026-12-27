@@ -42,6 +42,7 @@ use crate::track::{SolutionKind, TrackPoint};
 mod colours;
 pub(super) mod names;
 mod positions;
+mod rtk;
 mod several;
 
 /// A port that no test opens.
