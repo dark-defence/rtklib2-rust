@@ -6,6 +6,93 @@
 //! gives the result of the RTK engine ([`Rtk`]): a [`Solution`], or the typed reason why
 //! there is none. The session does no input or output itself. It has no thread and reads
 //! no clock: the caller reads the ports and pushes the data.
+//!
+//! # Inputs
+//!
+//! Each side has three layers: bytes, frames and decoded events. A byte push cuts the
+//! frames and calls the frame push; a frame push decodes and calls the event push. So one
+//! route does the work, and data of another receiver format can come as events.
+//!
+//! # Events
+//!
+//! Each push appends [`RtkSessionEvent`] values to a list of the caller, in the order of
+//! the frames. The list is not cleared.
+//!
+//! # Base epoch and base position
+//!
+//! A rover epoch uses the last complete base epoch with records that was pushed before it.
+//! That epoch stays until a newer one is complete; a base epoch without records changes
+//! nothing. So push the base data that are there before the rover data. The size of the
+//! pieces has no effect. The engine tests the age of the pair ([`RtkOptions::max_age`], in
+//! both directions); the session has no age test of its own. Without base data the engine
+//! gets an empty base epoch and gives [`Error::NoBaseObservations`].
+//!
+//! [`BasePosition::Stream`] takes the position of messages 1005 and 1006, without the
+//! antenna height. Until there is one, the engine gives [`Error::BasePositionUnknown`]. A
+//! new position holds from the next rover epoch; the filter is not reset. The antenna
+//! height is only shown in [`StationInfo`]; antenna values come from [`RtkOptions`]. The
+//! station id has no effect on the solve.
+//!
+//! # Time of the base messages
+//!
+//! An RTCM 3 observation message holds only a part of its time. Before each rover solve
+//! the session sets the time of the base decoder to the time of the rover epoch, when the
+//! decoder has no time or the two differ by more than half a day.
+//! [`RtkSession::set_base_time`] sets it before the first rover epoch. Observation and
+//! ephemeris messages that come before any time give no data and are counted in
+//! [`RtkSessionStats::base_without_time`]; a damaged message before the first time is in
+//! that counter too.
+//!
+//! # Navigation data
+//!
+//! The rover and the base records go into one store ([`NavigationSource::All`]), so equal
+//! records are one record. The store and its rules are those of
+//! [`session`](crate::session): see there for the SBAS records, the limits and the stop.
+//! The known differences LD1 to LD4 and LD9 of that module hold here too. After a
+//! [`RtkSessionEvent::Stopped`] no push changes anything; start a new session.
+//!
+//! # Known differences from C
+//!
+//! RTKLIB-EX: the real-time server reads all its streams in one cycle, decodes the rover,
+//! then the base, and then solves every rover epoch of the cycle with the same RTK step as
+//! post-processing.
+//!
+//! * LD10 C decodes all bytes of one read of every stream first. Then each rover epoch of
+//!   the read uses the first base epoch of the read. That epoch stays until a later read
+//!   has a base epoch. A base epoch without records replaces it too. Here a rover epoch
+//!   uses the last complete base epoch with records that was pushed before it, and the base
+//!   position and navigation data that were pushed before it. With at most one base epoch
+//!   in each read the pairs are the same, when the base data come first. In other cases the
+//!   age and the solution can differ. The result here does not depend on the size of the
+//!   pieces.
+//! * LD11 C starts the RTCM decoder with the time of the computer. Here the time comes
+//!   from the rover epochs or from [`RtkSession::set_base_time`], and base messages that
+//!   need a time and come before it give no data and are counted. The first base epochs can
+//!   be missing. The result never depends on the clock of the computer.
+//! * LD12 C can take the mean of single point positions as the base position, and with
+//!   antenna type `*` it takes the antenna type, delta and height of the base from the
+//!   stream. Here the base position comes from messages 1005 and 1006 or from the options,
+//!   and antenna values only from the options. A base without a position message needs a
+//!   fixed position. The height of message 1006 is shown and not applied.
+//!
+//! No test compares with C a run in which every rover epoch uses a base epoch about 1 s
+//! older, as a live run with a delay of the base data does.
+//!
+//! # Example
+//!
+//! ```
+//! use rtklib2_stream::rtk_session::{RtkSession, RtkSessionOptions};
+//!
+//! # fn main() -> Result<(), rtklib2_core::Error> {
+//! let mut session = RtkSession::new(RtkSessionOptions::default())?;
+//! let mut events = Vec::new();
+//! // The base first: a rover epoch uses what was pushed before it.
+//! session.push_base_bytes(&[], &mut events);
+//! session.push_rover_bytes(&[], &mut events);
+//! assert!(events.is_empty());
+//! # Ok(())
+//! # }
+//! ```
 
 use rtklib2_core::Error;
 use rtklib2_core::consts::RE_WGS84;
