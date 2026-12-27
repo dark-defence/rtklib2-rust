@@ -71,6 +71,8 @@ mod file_replay;
 mod file_write;
 mod read_result;
 
+mod rover_input;
+
 pub mod serial;
 pub mod session;
 
