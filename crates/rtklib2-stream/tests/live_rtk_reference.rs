@@ -46,7 +46,7 @@ use rtklib2_core::coord::EcefPosition;
 use rtklib2_core::ephemeris::Navigation;
 use rtklib2_core::obs::ObsEpoch;
 use rtklib2_core::post::{PostInput, PostOptions, process};
-use rtklib2_core::rtk::{Rtk, RtkOptions};
+use rtklib2_core::rtk::{ResidualKind, Rtk, RtkOptions};
 use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::signal::Code;
 use rtklib2_core::spp::{Solution, SolutionStatus};
@@ -574,6 +574,7 @@ fn five_systems_with_records_in_time_order_follow_the_engine() {
     let mut base = run.base.iter().peekable();
     let mut held: Option<&ObsEpoch> = None;
     let mut solved = 0;
+    let mut others_used = false;
     for (index, rover) in run.rover.iter().take(wanted).enumerate() {
         let mut out = Vec::new();
         while let Some((_, record)) = records.next_if(|(time, _)| *time - rover.time <= 0.0) {
@@ -597,8 +598,13 @@ fn five_systems_with_records_in_time_order_follow_the_engine() {
         let expected = engine.solve(rover, held, &run.base_position, &nav);
         assert_eq!(bits(&result), bits(&expected), "P5 epoch {index}");
         solved += usize::from(result.is_ok());
+        others_used |= session.rtk().satellites().iter().any(|status| {
+            status.satellite.system() != System::Gps
+                && status.frequencies.iter().any(|frequency| frequency.valid)
+        });
     }
     assert!(solved > wanted / 2, "P5 solutions");
+    assert!(others_used, "P5 satellites of other systems are used");
 }
 
 /// The four runs of a local RTK set: the name of the `.pos` file, the count of the record
@@ -713,9 +719,11 @@ const ELEVATION_MARGIN: f64 = 1e-6;
 ///
 /// * KD-RK10: a base record that is also in the rover epoch has the half-cycle flag in
 ///   frequency slot 0 or 1.
-/// * KD-RK8: for one system group and frequency, a common satellite has the slip flag,
-///   and each satellite without a slip in a double difference row has a higher number
-///   and a lower elevation. Also when there is no such satellite.
+/// * KD-RK8: for one system group and frequency, a common satellite has the slip flag, and
+///   no satellite without a slip in a double difference row is sure to replace it as the
+///   reference of C: none has a lower number, and none has an elevation that is higher by
+///   the margin. Also when there is no such satellite. The phase rows and the code rows are
+///   looked at each on their own, as C chooses a reference for each.
 fn difference_can_reach(rtk: &Rtk, rover: &ObsEpoch, base: &ObsEpoch) -> bool {
     let in_rover = |satellite: Satellite| {
         rover
@@ -750,28 +758,30 @@ fn difference_can_reach(rtk: &Rtk, rover: &ObsEpoch, base: &ObsEpoch) -> bool {
         };
         let slipped = this.frequencies.iter().enumerate();
         for (frequency, _) in slipped.filter(|(_, status)| status.slip & 1 != 0) {
-            let harmless = rtk
-                .double_differences()
-                .iter()
-                .filter(|row| {
-                    row.frequency == frequency
-                        && group(row.satellite.system()) == group(satellite.system())
-                })
-                .flat_map(|row| [row.reference, row.satellite])
-                .filter_map(view)
-                .filter(|other| {
-                    other
-                        .frequencies
-                        .get(frequency)
-                        .is_some_and(|status| status.slip & 1 == 0)
-                })
-                .any(|other| {
-                    other.satellite < satellite
-                        || other
-                            .elevation
-                            .is_some_and(|value| value >= elevation - ELEVATION_MARGIN)
-                });
-            if !harmless {
+            let harmless = |kind: ResidualKind| {
+                rtk.double_differences()
+                    .iter()
+                    .filter(|row| {
+                        row.kind == kind
+                            && row.frequency == frequency
+                            && group(row.satellite.system()) == group(satellite.system())
+                    })
+                    .flat_map(|row| [row.reference, row.satellite])
+                    .filter_map(view)
+                    .filter(|other| {
+                        other
+                            .frequencies
+                            .get(frequency)
+                            .is_some_and(|status| status.slip & 1 == 0)
+                    })
+                    .any(|other| {
+                        other.satellite < satellite
+                            || other
+                                .elevation
+                                .is_some_and(|value| value >= elevation + ELEVATION_MARGIN)
+                    })
+            };
+            if !(harmless(ResidualKind::Phase) && harmless(ResidualKind::Code)) {
                 return true;
             }
         }
@@ -918,6 +928,7 @@ fn check_session_replay(set: &LocalSet) -> Checked {
             assert!(step.base == epoch.base, "L2 the base epoch");
             assert!(bits(&step.result) == bits(&epoch.result), "L2 the result");
         }
+        assert!(!steps.is_empty(), "L2 there are epochs");
         println!("L2 {name}: {} epochs equal", steps.len());
     }
     Ok(())
@@ -1197,7 +1208,10 @@ fn check_session_bytes(set: &LocalSet) -> Checked {
         let near_one = ages.iter().filter(|&&age| (0.9..=1.1).contains(&age));
         let near_one = near_one.count();
         if margin == 0.0 && !even {
-            assert!(2 * near_one > ages.len(), "L3 most ages are those of the time order");
+            assert!(
+                2 * near_one > ages.len(),
+                "L3 most ages are those of the time order"
+            );
         }
         println!(
             "L3 {name}: {} epochs equal, {} ages, {near_one} near 1 s",

@@ -220,7 +220,7 @@ fn the_position_of_the_base_comes_from_a_station_message() {
 }
 
 /// S4 and S5 (known difference LD10): a rover epoch uses the last base epoch that was
-/// pushed before it, never one that comes after it.
+/// pushed before it; an epoch that comes later is used for the next rover epoch.
 #[test]
 fn the_base_epoch_is_the_last_one_before_the_rover_epoch() {
     let run = read_rtk_run(RTK_MOVE_RUN);
@@ -233,30 +233,33 @@ fn the_base_epoch_is_the_last_one_before_the_rover_epoch() {
     assert_eq!(base, Some(run.base[1].time), "S4 the later epoch");
     let expected = engine.solve(&run.rover[1], &run.base[1], &run.base_position, &run.nav);
     assert_eq!(bits(&result), bits(&expected), "S4 engine");
-    let (_, base) = solve(&mut session, &run.rover[2]);
+    let _ = solve(&mut session, &run.rover[2]);
     push_base(&mut session, &run.base[2]);
-    assert_eq!(base, Some(run.base[1].time), "S5 not used before it came");
     let (_, base) = solve(&mut session, &run.rover[3]);
     assert_eq!(base, Some(run.base[2].time), "S5 used for the next epoch");
 }
 
 /// S6: the engine limits the age in both directions; a base epoch stays in use until
-/// then.
+/// then. The epochs are real ones, 30 and 60 s apart.
 #[test]
 fn an_old_or_early_base_epoch_is_used_up_to_the_age_limit() {
     let run = read_rtk_run(RTK_MOVE_RUN);
-    let rover = &run.rover[0];
-    for age in [30.0, 60.0, -30.0, -60.0] {
+    for (rover, base, age) in [(30, 0, 30.0), (60, 0, 60.0), (0, 30, -30.0), (0, 60, -60.0)] {
+        let (rover, base) = (&run.rover[rover], &run.base[base]);
         let mut session = session(&run, RtkOptions::default());
         push_navigation(&mut session, &run);
-        let base = at(&run.base[0], rover.time + -age);
-        push_base(&mut session, &base);
+        push_base(&mut session, base);
         let (result, _) = solve(&mut session, rover);
         let mut engine = Rtk::new(RtkOptions::default()).expect("options");
-        let expected = engine.solve(rover, &base, &run.base_position, &run.nav);
+        let expected = engine.solve(rover, base, &run.base_position, &run.nav);
         assert_eq!(bits(&result), bits(&expected), "S6 engine, age {age}");
-        let too_old = matches!(result, Err(Error::AgeOfDifferential { .. }));
-        assert_eq!(too_old, f64::abs(age) > 30.0, "S6 age {age}");
+        if f64::abs(age) > 30.0 {
+            let too_old = matches!(result, Err(Error::AgeOfDifferential { .. }));
+            assert!(too_old, "S6 age {age}");
+        } else {
+            let found = result.expect("S6 a solution at the limit").age;
+            assert_eq!(found, Some(age), "S6 age {age}");
+        }
     }
 }
 
@@ -533,13 +536,31 @@ fn set_options_starts_a_new_filter() {
     let (kept, _) = solve(&mut session, &run.rover[3]);
     let (copied, _) = solve(&mut copy, &run.rover[3]);
     assert_eq!(bits(&kept), bits(&copied), "S16 unchanged");
+    let held = station(run.base_position.into_array(), 1.0);
+    push_station(&mut session, &held);
+    let frame = msm_frame(&run.base[3], System::Gps, 1077).to_bytes();
+    let (first, second) = frame.split_at(frame.len() / 2);
+    let mut out = Vec::new();
+    session.push_base_bytes(&frame, &mut out);
+    let short = Rtcm3Frame::from_payload(&[0x3e, 0xd0]).expect("a frame");
+    assert!(base_frame(&mut session, &short).is_empty(), "S16 bad");
+    session.push_base_bytes(first, &mut out);
+    push_base(&mut session, &run.base[2]);
+    let stats = session.stats();
+    assert_eq!(stats.base_bad_messages, 1, "S16 premise");
     let same = session.options().clone();
     session.set_options(same).expect("the same options");
     assert_eq!(session.base_epoch(), Some(&run.base[2]), "S16 base stays");
+    assert_eq!(session.base_station(), Some(&held), "S16 station stays");
+    assert_eq!(session.stats(), stats, "S16 counters stay");
     let (result, _) = solve(&mut session, &run.rover[4]);
     let mut engine = Rtk::new(RtkOptions::default()).expect("options");
     let expected = engine.solve(&run.rover[4], &run.base[2], &run.base_position, &run.nav);
     assert_eq!(bits(&result), bits(&expected), "S16 new engine");
+    let mut out = Vec::new();
+    session.push_base_bytes(second, &mut out);
+    let time = base_time(&out);
+    assert!((time - run.base[3].time).abs() < 1e-3, "S16 bytes stay");
 }
 
 /// S17: `clear_base` leaves nothing of the old base and keeps the navigation data.
@@ -555,7 +576,16 @@ fn clear_base_drops_all_of_the_base() {
     push_base(&mut session, &run.base[0]);
     let _ = solve(&mut session, &run.rover[0]);
     let bytes = frame.to_bytes();
+    let short = Rtcm3Frame::from_payload(&[0x3e, 0xd0]).expect("a frame");
+    session.push_base_bytes(&short.to_bytes(), &mut Vec::new());
     session.push_base_bytes(&bytes[..bytes.len() / 2], &mut Vec::new());
+    let stats = session.stats();
+    assert_eq!(
+        (stats.base_without_time, stats.base_bad_messages),
+        (1, 1),
+        "S17 premise"
+    );
+    assert_eq!(stats.base_reader.frames, 1, "S17 premise: reader");
     session.clear_base();
     assert_eq!(session.base_epoch(), None, "S17 epoch");
     assert_eq!(session.base_station(), None, "S17 station");
@@ -610,19 +640,37 @@ fn a_stopped_session_stays_stopped() {
     assert!(session.stopped().is_some(), "S18 stopped");
     let stats = session.stats();
     let count = events.len();
+    let records = session.navigation().ephemerides().len();
     let frame = msm_frame(&run.base[0], System::Gps, 1077);
+    let ubx = empty_rawx_frame();
+    let mut alive = RtkSession::new(RtkSessionOptions::default()).expect("options");
+    let mut seen = Vec::new();
+    alive.push_rover_frame(&ubx, &mut seen);
+    assert!(
+        !seen.is_empty(),
+        "S18 premise: the rover frame gives events"
+    );
+    let station = station(run.base_position.into_array(), 0.0);
     let check = |session: &mut RtkSession, events: &mut Vec<RtkSessionEvent>| {
-        session.push_rover_bytes(&frame.to_bytes(), events);
+        session.push_rover_bytes(&ubx.to_bytes(), events);
+        session.push_rover_frame(&ubx, events);
         session.push_rover_event(RawEvent::Epoch(run.rover[0].clone()), events);
+        let nav = NavEvent::Ephemeris(run.nav.ephemerides()[1].clone());
+        session.push_rover_event(RawEvent::Navigation(nav.clone()), events);
         session.push_base_bytes(&frame.to_bytes(), events);
         session.push_base_frame(&frame, events);
         session.push_base_event(RawEvent::Epoch(run.base[0].clone()), events);
+        session.push_base_event(RawEvent::Station(station.clone()), events);
+        session.push_base_event(RawEvent::Navigation(nav), events);
         assert_eq!(
             (events.len(), session.stats()),
             (count, stats),
             "S18 nothing"
         );
         assert_eq!(session.base_epoch(), None, "S18 no base epoch");
+        assert_eq!(session.base_station(), None, "S18 no station");
+        let held = session.navigation().ephemerides().len();
+        assert_eq!(held, records, "S18 no record");
     };
     check(&mut session, &mut events);
     let same = session.options().clone();
@@ -666,16 +714,21 @@ fn a_clone_is_independent_and_the_same_station_gives_no_event() {
     assert_eq!(session.base_station(), Some(&first), "S21 station");
 }
 
+/// An RXM-RAWX frame without measurements.
+fn empty_rawx_frame() -> Frame {
+    let mut payload = 1.0e3_f64.to_le_bytes().to_vec();
+    payload.extend(2400_u16.to_le_bytes());
+    payload.extend([0; 6]);
+    Frame::new(0x02, 0x15, payload).expect("frame")
+}
+
 /// Bytes that no rule limits, with some whole frames between them: a station message of
 /// the base and a measurement message of the rover without measurements.
 fn input() -> impl Strategy<Value = Vec<u8>> {
     let mut encoder = Rtcm3Encoder::new();
     encoder.set_station(station([1.0e6, 2.0e6, 6.0e6], 0.0));
     let base = encoder.encode(1006, false).expect("frame").to_bytes();
-    let mut payload = 1.0e3_f64.to_le_bytes().to_vec();
-    payload.extend(2400_u16.to_le_bytes());
-    payload.extend([0; 6]);
-    let rover = Frame::new(0x02, 0x15, payload).expect("frame").to_bytes();
+    let rover = empty_rawx_frame().to_bytes();
     let part = prop_oneof![
         proptest::collection::vec(any::<u8>(), 0..40),
         Just(base),
@@ -710,10 +763,17 @@ proptest! {
     }
 }
 
-/// S19: every mode gives the results of the engine with the same epochs.
+/// S19: every mode gives the results of the engine with the same epochs. The rover
+/// position of the options is that of a kinematic solution of the first epoch, so the mode
+/// `Fixed` solves too.
 #[test]
 fn every_mode_gives_the_results_of_the_engine() {
     let run = read_rtk_run(RTK_MOVE_RUN);
+    let mut kinematic = Rtk::new(RtkOptions::default()).expect("options");
+    let rover_position = kinematic
+        .solve(&run.rover[0], &run.base[0], &run.base_position, &run.nav)
+        .expect("a first solution")
+        .position;
     for mode in [
         RtkMode::Kinematic,
         RtkMode::Static,
@@ -723,7 +783,7 @@ fn every_mode_gives_the_results_of_the_engine() {
     ] {
         let mut rtk = RtkOptions::default();
         rtk.mode = mode;
-        rtk.rover_position = Some(run.base_position);
+        rtk.rover_position = Some(rover_position);
         let mut session = session(&run, rtk.clone());
         push_navigation(&mut session, &run);
         let mut engine = Rtk::new(rtk).expect("options");
@@ -733,6 +793,7 @@ fn every_mode_gives_the_results_of_the_engine() {
             let (rover, base) = (&run.rover[index], &run.base[index]);
             let expected = engine.solve(rover, base, &run.base_position, &run.nav);
             assert_eq!(bits(&result), bits(&expected), "S19 {mode:?} {index}");
+            assert!(result.is_ok(), "S19 {mode:?} {index} solves");
         }
     }
 }
