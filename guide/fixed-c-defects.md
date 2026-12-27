@@ -971,7 +971,8 @@ Programs (8).
 - rtklib2 does: Uses one formula for every solution.
 - Effect: The angle and the axes are those of the error ellipse. In a stored fixed run C
   has the case in 48 of 120 lines; its axes are at most 0.5 mm off there and the true
-  angle is 4 to 42 degrees away from 0.
+  angle is 4 to 42 degrees away from 0. In the mode `fixed` C has the case in every line of
+  the stored run. Both axes are 0.1 mm long there, so the angle says nothing.
 
 ## Option files
 

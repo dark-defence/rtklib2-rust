@@ -46,7 +46,7 @@ changes do not prove that the current version agrees on those targets.
 - The single point solution uses the broadcast ionosphere model with the values of GPS
   or QZSS, the broadcast ephemeris and the Saastamoinen troposphere, with no other
   choice. It has no code bias files.
-- A NMEA solution file has RMC, GGA and GST, as in RTKLIB-EX. GSA and GSV come from the
+- An NMEA solution file has RMC, GGA and GST, as in RTKLIB-EX. GSA and GSV come from the
   library only.
 - The solution status file is written for RTK and single point runs: it has no lines of
   PPP, and there is no reader of it.

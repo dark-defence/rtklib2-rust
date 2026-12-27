@@ -85,6 +85,7 @@ a whole is an error.
 | `-l lat lon hgt` | As `-r`, latitude and longitude (deg), height (m) |
 | `-e` | ECEF positions |
 | `-a` | East, north, up from the base station (relative runs) |
+| `-n` | NMEA sentences in place of solution lines ([NMEA output](#nmea-output)) |
 | `-g` | Degrees, minutes, seconds |
 | `-t` | Time as date and time of day [week and seconds] |
 | `-u` | Time in UTC [GPST] |
@@ -237,9 +238,12 @@ type with no entry in the file is named on standard error, and the delta alone i
   time that is not a multiple of the interval, and the line of words of a mark without one.
   A positive interval leaves no mark out.
 - The speed of RMC is the horizontal speed. Below 1 m/s the course is that of the last faster
-  epoch of the file. The mode letter is `F` for a float and `R` for a fixed RTK solution.
+  epoch of the file. The mode letter is `A` for a single point, `D` for a DGPS, `F` for a float and `R` for a
+  fixed RTK solution.
 - The RMS field of GST is always 0.000 and the HDOP field of GGA always 1.0, as in RTKLIB-EX.
   The angle of GST is the direction of the longer axis of the error ellipse, from north.
+  In the mode `fixed` the position is given: the axes print as 0.0001 and the angle says
+  nothing.
 
 ## Exit codes and stop
 
