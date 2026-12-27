@@ -35,9 +35,13 @@ use common::{
     RTK_RATIO_BOUND, TIME_BOUND, assert_pos_values, compare_pos_line, parse_pos_lines,
     read_rtk_run_file,
 };
-use local_record::{Checked, LocalSet, rtk_reference_relative, rtk_run_lines, run_rtk_sets};
+use local_record::{
+    Checked, LocalSet, rtk_reference_relative, rtk_rtcm_relative, rtk_run_lines, rtk_ubx_relative,
+    run_rtk_sets,
+};
 use rtk_harness::{check_whole_c_text, read_rtk_run};
 use rtklib2_core::Error;
+use rtklib2_core::consts::RE_WGS84;
 use rtklib2_core::coord::EcefPosition;
 use rtklib2_core::ephemeris::Navigation;
 use rtklib2_core::obs::ObsEpoch;
@@ -48,12 +52,15 @@ use rtklib2_core::signal::Code;
 use rtklib2_core::spp::{Solution, SolutionStatus};
 use rtklib2_core::time::{CalendarFields, Time};
 use rtklib2_formats::navmsg::NavEvent;
+use rtklib2_formats::navmsg::sbas::SbasNav;
 use rtklib2_formats::options::read_options_file;
 use rtklib2_formats::raw::RawEvent;
 use rtklib2_formats::rinex::{read_nav_file, read_obs_file};
-use rtklib2_formats::rtcm3::{Rtcm3Decoder, Rtcm3Encoder, Rtcm3Frame, Rtcm3Output, StationInfo};
-use rtklib2_formats::ubx::Frame;
+use rtklib2_formats::rtcm3::{
+    Rtcm3Decoder, Rtcm3Encoder, Rtcm3Frame, Rtcm3Output, Rtcm3Reader, StationInfo,
+};
 use rtklib2_formats::ubx::decoder::UbxDecoder;
+use rtklib2_formats::ubx::{Frame, FrameReader};
 use rtklib2_stream::rtk_session::{BasePosition, RtkSession, RtkSessionEvent, RtkSessionOptions};
 use std::ops::ControlFlow;
 
@@ -930,4 +937,364 @@ fn pos_lines_with_a_calendar_time_are_read() {
     let lines = gpst_lines(&format!("% head\n2025/11/27 09:00:00.000 {rest}\n"));
     assert!(lines == gpst_lines(&format!("2394 378000.000 {rest}\n")));
     assert_eq!(lines.len(), 1);
+}
+
+/// The frames of the raw logs of a local RTK set, and the time of the first rover epoch.
+struct RawLogs {
+    rover: Vec<Frame>,
+    base: Vec<Rtcm3Frame>,
+    first_time: Time,
+}
+
+fn read_raw_logs(set: &LocalSet) -> RawLogs {
+    let read = |relative: String| {
+        let bytes = std::fs::read(set.file(&relative));
+        assert!(bytes.is_ok(), "a raw log can be read");
+        bytes.unwrap_or_default()
+    };
+    let mut reader = FrameReader::new();
+    reader.push(&read(rtk_ubx_relative(set.number())));
+    let rover: Vec<Frame> = std::iter::from_fn(|| reader.next_frame()).collect();
+    let mut reader = Rtcm3Reader::new();
+    reader.push(&read(rtk_rtcm_relative(set.number())));
+    let base = std::iter::from_fn(|| reader.next_frame()).collect();
+    let first_time = rover_epochs(&rover).first().map(|epoch| epoch.time);
+    assert!(first_time.is_some(), "the rover log has an epoch");
+    let Some(first_time) = first_time else {
+        panic!("no epoch");
+    };
+    RawLogs {
+        rover,
+        base,
+        first_time,
+    }
+}
+
+/// The epochs of the rover frames.
+fn rover_epochs(frames: &[Frame]) -> Vec<ObsEpoch> {
+    let mut decoder = UbxDecoder::new();
+    let mut events = Vec::new();
+    for frame in frames {
+        decoder.push_frame(frame, &mut events);
+    }
+    events
+        .into_iter()
+        .filter_map(|event| match event {
+            RawEvent::Epoch(epoch) => Some(epoch),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The base frames, cut after each frame that completes an epoch with records, each cut
+/// with that epoch. Frames after the last epoch are left out.
+fn base_groups(frames: &[Rtcm3Frame], time: Time) -> Vec<(ObsEpoch, Vec<Rtcm3Frame>)> {
+    let mut decoder = Rtcm3Decoder::new();
+    decoder.set_time(time);
+    let mut groups = Vec::new();
+    let mut group = Vec::new();
+    for frame in frames {
+        group.push(frame.clone());
+        if let Ok(Rtcm3Output::Epoch(epoch)) = decoder.decode_frame(frame)
+            && !epoch.satellites.is_empty()
+        {
+            groups.push((epoch, std::mem::take(&mut group)));
+        }
+    }
+    groups
+}
+
+/// The message numbers of observations (legacy and MSM).
+fn is_observation(number: u16) -> bool {
+    matches!(number, 1001..=1004 | 1009..=1012 | 1071..=1137)
+}
+
+/// Whether the epoch is at an even second of its week.
+fn is_even_second(time: Time) -> bool {
+    time.to_gps_week().1.round() % 2.0 == 0.0
+}
+
+/// One frame of the input, in the order in which it is pushed.
+enum Item {
+    Rover(Frame),
+    Base(Rtcm3Frame),
+}
+
+/// The order of the frames: before the frames of a rover epoch, the frames of the base
+/// epochs that are at most `margin` after it. With `even` the observation messages of the
+/// base epochs at odd seconds are dropped.
+fn interleave(logs: &RawLogs, margin: f64, even: bool) -> Vec<Item> {
+    let mut decoder = UbxDecoder::new();
+    let mut base = base_groups(&logs.base, logs.first_time)
+        .into_iter()
+        .peekable();
+    let mut items = Vec::new();
+    let mut held = Vec::new();
+    for frame in &logs.rover {
+        let mut events = Vec::new();
+        decoder.push_frame(frame, &mut events);
+        held.push(frame.clone());
+        let epoch = events.iter().find_map(|event| match event {
+            RawEvent::Epoch(epoch) => Some(epoch.time),
+            _ => None,
+        });
+        let Some(time) = epoch else {
+            continue;
+        };
+        while let Some((epoch, frames)) = base.next_if(|(epoch, _)| epoch.time - time <= margin) {
+            let drop = even && !is_even_second(epoch.time);
+            let kept = frames
+                .into_iter()
+                .filter(|frame| !(drop && is_observation(frame.number())));
+            items.extend(kept.map(Item::Base));
+        }
+        items.extend(held.drain(..).map(Item::Rover));
+    }
+    items
+}
+
+/// Puts one navigation result into the navigation data of the oracle.
+fn oracle_navigation(nav: &mut Navigation, sbas: &mut SbasNav, event: NavEvent) {
+    match event {
+        NavEvent::Ephemeris(record) => nav.insert(record),
+        NavEvent::GlonassEphemeris(record) => nav.insert_glonass(record),
+        NavEvent::Klobuchar(klobuchar) => {
+            let mut new = Navigation::new(nav.ephemerides().to_vec(), Some(klobuchar));
+            for record in nav.glonass_ephemerides() {
+                new.insert_glonass(record.clone());
+            }
+            new.replace_sbas(nav.sbas_ephemerides().to_vec());
+            new.set_qzss_klobuchar(nav.qzss_klobuchar().copied());
+            *nav = new;
+        }
+        NavEvent::QzssKlobuchar(klobuchar) => nav.set_qzss_klobuchar(Some(klobuchar)),
+        NavEvent::SbasMessage(message) if sbas.push(&message).is_some() => {
+            nav.replace_sbas(sbas.records().cloned().collect());
+        }
+        _ => {}
+    }
+}
+
+/// The result of one rover epoch and the time of the base epoch that was used.
+type Solved = (Result<Solution, Error>, Option<Time>);
+
+/// The results of the engine for the input, with its own decoders and navigation data;
+/// the base epoch of a rover epoch follows from the times.
+fn engine_on_items(items: &[Item], time: Time, margin: f64, options: &RtkOptions) -> Vec<Solved> {
+    let mut rover_decoder = UbxDecoder::new();
+    let mut base_decoder = Rtcm3Decoder::new();
+    base_decoder.set_time(time);
+    let mut nav = Navigation::new(Vec::new(), None);
+    let mut sbas = SbasNav::new();
+    let mut bases: Vec<ObsEpoch> = Vec::new();
+    let mut position = EcefPosition::from_raw([0.0; 3]);
+    let engine = Rtk::new(options.clone());
+    assert!(engine.is_ok(), "the options are valid");
+    let Ok(mut engine) = engine else {
+        panic!("options");
+    };
+    let mut results = Vec::new();
+    for item in items {
+        match item {
+            Item::Rover(frame) => {
+                let mut events = Vec::new();
+                rover_decoder.push_frame(frame, &mut events);
+                for event in events {
+                    match event {
+                        RawEvent::Navigation(event) => {
+                            oracle_navigation(&mut nav, &mut sbas, event);
+                        }
+                        RawEvent::Epoch(rover) => {
+                            let pair = bases.iter().rfind(|base| base.time - rover.time <= margin);
+                            let empty = ObsEpoch {
+                                time: rover.time,
+                                satellites: Vec::new(),
+                                code_selection: None,
+                            };
+                            let base = pair.unwrap_or(&empty);
+                            let result = engine.solve(&rover, base, &position, &nav);
+                            results.push((result, pair.map(|base| base.time)));
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            Item::Base(frame) => match base_decoder.decode_frame(frame) {
+                Ok(Rtcm3Output::Epoch(epoch)) if !epoch.satellites.is_empty() => {
+                    bases.push(epoch);
+                }
+                Ok(Rtcm3Output::Station(station)) => {
+                    let squares = station.position.as_array().iter().map(|v| v * v);
+                    if squares.sum::<f64>().sqrt() > RE_WGS84 / 2.0 {
+                        position = station.position;
+                    }
+                }
+                Ok(Rtcm3Output::Navigation(event)) => {
+                    oracle_navigation(&mut nav, &mut sbas, event);
+                }
+                _ => {}
+            },
+        }
+    }
+    results
+}
+
+/// The results of the session for the bytes of the input.
+fn session_on_items(items: &[Item], time: Time, options: &RtkOptions) -> Vec<Solved> {
+    let mut session_options = RtkSessionOptions::default();
+    session_options.rtk = options.clone();
+    let session = RtkSession::new(session_options);
+    assert!(session.is_ok(), "the options are valid");
+    let Ok(mut session) = session else {
+        panic!("options");
+    };
+    session.set_base_time(time);
+    let mut events = Vec::new();
+    for item in items {
+        match item {
+            Item::Rover(frame) => session.push_rover_bytes(&frame.to_bytes(), &mut events),
+            Item::Base(frame) => session.push_base_bytes(&frame.to_bytes(), &mut events),
+        }
+    }
+    assert!(session.stopped().is_none(), "the session did not stop");
+    events
+        .into_iter()
+        .filter_map(|event| match event {
+            RtkSessionEvent::Epoch { result, base, .. } => Some((result, base)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// L3: raw bytes in the order of the input, all base epochs or those of the even seconds,
+/// with the order rule and with base epochs that are not after the rover epoch.
+fn check_session_bytes(set: &LocalSet) -> Checked {
+    let logs = read_raw_logs(set);
+    let mut gps = RtkOptions::default();
+    gps.systems = vec![System::Gps];
+    let all = RtkOptions::default();
+    let cases = [
+        ("order, all base", ORDER_MARGIN, false, &all),
+        ("order, even base", ORDER_MARGIN, true, &all),
+        ("strict, all base", 0.0, false, &all),
+        ("strict, even base", 0.0, true, &all),
+        ("strict, all base, GPS", 0.0, false, &gps),
+    ];
+    for (name, margin, even, options) in cases {
+        let items = interleave(&logs, margin, even);
+        let expected = engine_on_items(&items, logs.first_time, margin, options);
+        let results = session_on_items(&items, logs.first_time, options);
+        assert!(!expected.is_empty(), "L3 there are epochs");
+        assert!(results.len() == expected.len(), "L3 the number of epochs");
+        for (found, wanted) in results.iter().zip(&expected) {
+            assert!(found.1 == wanted.1, "L3 the base epoch");
+            assert!(bits(&found.0) == bits(&wanted.0), "L3 the result");
+        }
+        let ages: Vec<f64> = results
+            .iter()
+            .filter_map(|(result, _)| result.as_ref().ok()?.age)
+            .collect();
+        let near_one = ages.iter().filter(|&&age| (0.9..=1.1).contains(&age));
+        let near_one = near_one.count();
+        if margin == 0.0 && !even {
+            assert!(2 * near_one > ages.len(), "L3 most ages are those of the time order");
+        }
+        println!(
+            "L3 {name}: {} epochs equal, {} ages, {near_one} near 1 s",
+            results.len(),
+            ages.len()
+        );
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "local data"]
+fn local_rtk_session_bytes() {
+    run_rtk_sets(&common::local_testdata_dir(), check_session_bytes);
+}
+
+/// The bound of the times of L4 (s): RINEX prints 7 decimals.
+const RINEX_TIME_BOUND: f64 = 1e-7 + 1e-9;
+/// The bound of a pseudorange (m) or a phase (cycles) of L4: RINEX prints 3 decimals.
+const RINEX_VALUE_BOUND: f64 = 0.0005 + 1e-6;
+
+/// How many values of frequency slots 0 and 1 of the RINEX epochs were compared with the
+/// raw epochs, and how many of them differ by more than the print step or are missing.
+/// The times are checked too.
+fn compare_with_rinex(raw: &[ObsEpoch], rinex: &[ObsEpoch]) -> (usize, usize) {
+    assert!(raw.len() == rinex.len(), "L4 the number of epochs");
+    let (mut compared, mut above) = (0, 0);
+    for (raw, rinex) in raw.iter().zip(rinex) {
+        assert!(
+            (raw.time - rinex.time).abs() <= RINEX_TIME_BOUND,
+            "L4 the time of an epoch"
+        );
+        for record in &rinex.satellites {
+            let system = record.satellite.system();
+            let found = raw
+                .satellites
+                .iter()
+                .find(|other| other.satellite == record.satellite);
+            let signals = record
+                .signals
+                .iter()
+                .filter(|signal| matches!(signal.code.frequency_index(system), Some(0 | 1)));
+            for signal in signals {
+                let other =
+                    found.and_then(|record| record.signals.iter().find(|o| o.code == signal.code));
+                let pairs = [
+                    (signal.pseudorange, other.and_then(|o| o.pseudorange)),
+                    (signal.phase, other.and_then(|o| o.phase)),
+                ];
+                for (wanted, value) in pairs {
+                    let Some(wanted) = wanted else {
+                        continue;
+                    };
+                    compared += 1;
+                    let near = value.is_some_and(|v| (v - wanted).abs() <= RINEX_VALUE_BOUND);
+                    above += usize::from(!near);
+                }
+            }
+        }
+    }
+    (compared, above)
+}
+
+/// L4: the epochs of the decoders against the RINEX files.
+fn check_inputs(set: &LocalSet) -> Checked {
+    let record = set.record_rtk();
+    let counts = record.count("R01");
+    let logs = read_raw_logs(set);
+    let rover = rover_epochs(&logs.rover);
+    let base: Vec<ObsEpoch> = base_groups(&logs.base, logs.first_time)
+        .into_iter()
+        .map(|(epoch, _)| epoch)
+        .collect();
+    let even: Vec<ObsEpoch> = base
+        .iter()
+        .filter(|epoch| is_even_second(epoch.time))
+        .cloned()
+        .collect();
+    let inputs = [("rover", rover), ("base", base), ("base_2s", even)];
+    for (index, (name, raw)) in inputs.into_iter().enumerate() {
+        let file = set.file(&rtk_reference_relative(set.name(), &format!("{name}.obs")));
+        let rinex = read_obs_file(file);
+        assert!(rinex.is_ok(), "L4 an observation file can be read");
+        let rinex = rinex.map(|rinex| rinex.epochs).unwrap_or_default();
+        assert!(
+            counts.get(index) == Some(&(rinex.len() as u64)),
+            "L4 the number of epochs of the record"
+        );
+        let (compared, above) = compare_with_rinex(&raw, &rinex);
+        println!("L4 {name}: {compared} values compared, {above} above the bound");
+        assert!(compared > 0 && above == 0, "L4 no value above the bound");
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "local data"]
+fn local_rtk_inputs() {
+    run_rtk_sets(&common::local_testdata_dir(), check_inputs);
 }
