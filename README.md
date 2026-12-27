@@ -318,7 +318,7 @@ have a counted function. Squares split by largest remainder; status above 0 gets
 square at least. A test makes table and this text from the data file.
 
 Whole data file: 1729 C function definitions in 69 files, 30 areas: `Done` 398, `Partly`
-219, `Planned` 90, `New` 768, `Out` 254.
+220, `Planned` 90, `New` 767, `Out` 254.
 
 - Ported (110, `Done` in data file): Rust code in a library crate does the work of the C
   function. Named test (column `check`) checks result against output of C program built

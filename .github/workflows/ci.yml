@@ -252,7 +252,7 @@ jobs:
   # Tool: built from crates.io, one exact version, own Cargo.lock (--locked).
   # Ignored advisory: one more "--ignore RUSTSEC-YYYY-NNNN" on the command of
   # the lock file that holds it, comment line above that step: id, crate,
-  # reason, date. List empty now.
+  # reason, date.
   audit:
     name: audit (Cargo.lock, RustSec)
     runs-on: ubuntu-latest
@@ -267,7 +267,10 @@ jobs:
       - run: rustup default stable
       - run: rustc -vV
       - run: cargo install cargo-audit --locked --version 0.23.0
-      - run: cargo audit --file Cargo.lock
+      # Ignored: RUSTSEC-2026-0724, crate zbus 5. Only the GUI program on Linux
+      # uses it (eframe, accesskit). The fix is in zbus 6.9.0, and no accesskit
+      # release takes zbus 6 yet. Remove this when one does. 2026-12-27.
+      - run: cargo audit --file Cargo.lock --ignore RUSTSEC-2026-0724
       # Why: runs also when the command above fails, so one run shows the
       # advisories of both lock files.
       - if: ${{ !cancelled() }}

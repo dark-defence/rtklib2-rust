@@ -121,6 +121,9 @@
 //!   It uses bounded [`ephemeris::LiveNavigation`] and stops with a typed
 //!   [`ephemeris::LiveNavigationError`] when the full answer cannot be kept. Read
 //!   [`stream::session::UbxSppSession::stopped`] and start a fresh session to resume.
+//! - Feed rover and base data into a live RTK session
+//!   ([`stream::rtk_session::RtkSession`]): u-blox bytes of the rover and RTCM 3 bytes of
+//!   the base give one result of the RTK engine for each rover epoch.
 //!
 //! The tests compare solutions epoch by epoch with the stored output of the C program
 //! RTKLIB-EX. The single point tests use GPS data and one hour of station STR1 with
