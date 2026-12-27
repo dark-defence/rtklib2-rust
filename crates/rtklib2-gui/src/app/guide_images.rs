@@ -79,7 +79,7 @@ const TOUR_SIZE: egui::Vec2 = egui::vec2(942.0, 700.0);
 
 /// The window of the picture of the view Corrections and its part: higher than the other
 /// parts, to the end of the base station.
-const CORRECTIONS_SCREEN: egui::Vec2 = egui::vec2(TOUR_SCREEN.x, 1158.0);
+const CORRECTIONS_SCREEN: egui::Vec2 = egui::vec2(TOUR_SCREEN.x, 1174.0);
 const CORRECTIONS_SIZE: egui::Vec2 = egui::vec2(
     TOUR_SIZE.x,
     CORRECTIONS_SCREEN.y - (TOUR_SCREEN.y - TOUR_SIZE.y),
