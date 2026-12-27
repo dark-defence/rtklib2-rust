@@ -155,8 +155,8 @@ code 1. The files that were opened before that stream stay empty.
 
 ## Live positioning
 
-The live single point session of the library uses the navigation data of frames that
-came before each epoch. See [limits and differences](differences.md) for how this
+The live single point and RTK sessions of the library use the navigation data of frames
+that came before each epoch. See [limits and differences](differences.md) for how this
 differs from the C real-time server.
 
 ## Limits

@@ -59,6 +59,36 @@ pub const DATA_SET_COUNTS: [(&str, usize); 19] = [
 pub const DATA_SET_B_COUNTS: [(&str, usize); 5] =
     [("M01", 2), ("M02", 7), ("M03", 7), ("M04", 7), ("M05", 7)];
 
+/// End of the name of a block of a live RTK set: `local_set_`, digits and this.
+pub const RTK_SUFFIX: &str = "_rtk";
+
+/// The number of values of each of the counts R04 to R11 of an RTK block: the solution
+/// lines of each quality, and last the epochs without a line.
+pub const RTK_RUN_COUNT_VALUES: usize = 8;
+
+/// Ids of the counts of an RTK block and the number of values of each: R01 the epochs,
+/// R02 and R03 the satellite records per system, R04 to R11 the results of the runs.
+pub const RTK_SET_COUNTS: [(&str, usize); 11] = [
+    ("R01", 3),
+    ("R02", RECORD_SYSTEMS),
+    ("R03", RECORD_SYSTEMS),
+    ("R04", RTK_RUN_COUNT_VALUES),
+    ("R05", RTK_RUN_COUNT_VALUES),
+    ("R06", RTK_RUN_COUNT_VALUES),
+    ("R07", RTK_RUN_COUNT_VALUES),
+    ("R08", RTK_RUN_COUNT_VALUES),
+    ("R09", RTK_RUN_COUNT_VALUES),
+    ("R10", RTK_RUN_COUNT_VALUES),
+    ("R11", RTK_RUN_COUNT_VALUES),
+];
+
+/// The solution lines of a run by its count: every value but the last one.
+pub fn rtk_run_lines(values: &[u64]) -> u64 {
+    values
+        .split_last()
+        .map_or(0, |(_, lines)| lines.iter().sum())
+}
+
 /// The number of systems in a count of the record that is given per system.
 pub const RECORD_SYSTEMS: usize = 7;
 
@@ -396,6 +426,24 @@ pub fn spp_gps_pos_relative(set: &str) -> String {
     reference_relative(set, "_spp_gps.pos")
 }
 
+/// The UBX log of the rover of an RTK set; `number` is the position of its block among
+/// the RTK blocks of the record, from 1.
+pub fn rtk_ubx_relative(number: usize) -> String {
+    format!("ubx/rtk_pair_{number}.ubx")
+}
+
+/// The RTCM 3 log of the base of an RTK set, `number` as in [`rtk_ubx_relative`].
+pub fn rtk_rtcm_relative(number: usize) -> String {
+    format!("rtcm/rtk_pair_{number}.rtcm3")
+}
+
+/// A file of the folder `reference/` of the RTK block `block`: the block name without
+/// [`RTK_SUFFIX`], `_` and `ending`.
+pub fn rtk_reference_relative(block: &str, ending: &str) -> String {
+    let set = block.strip_suffix(RTK_SUFFIX).unwrap_or(block);
+    format!("reference/{set}_{ending}")
+}
+
 /// The files of a local data set, as the record script in
 /// `testdata-local/reference/data-sets.txt` writes them: 12 paths from the repository
 /// root, in byte order (the order the record keeps, rule P8). The names come from the
@@ -535,16 +583,34 @@ pub fn set_names(text: &str) -> Result<Vec<String>, String> {
         .collect())
 }
 
+/// The names of the RTK blocks of the record (`local_set_`, digits and [`RTK_SUFFIX`]),
+/// in file order.
+pub fn rtk_block_names(text: &str) -> Result<Vec<String>, String> {
+    let lines = split_lines(text)?;
+    Ok(lines
+        .iter()
+        .filter_map(|line| line.strip_prefix("set "))
+        .filter(|name| name.strip_suffix(RTK_SUFFIX).is_some_and(is_numbered_set))
+        .map(str::to_string)
+        .collect())
+}
+
 /// One data set as a check sees it. It has no `Debug`.
 pub struct LocalSet {
     folder: PathBuf,
     name: String,
+    number: usize,
 }
 
 impl LocalSet {
     /// The name of the data set.
     pub fn name(&self) -> &str {
         &self.name
+    }
+
+    /// The position of the set among the sets of its kind, from 1.
+    pub fn number(&self) -> usize {
+        self.number
     }
 
     /// The local test data folder.
@@ -562,6 +628,12 @@ impl LocalSet {
     #[track_caller]
     pub fn record(&self) -> LocalRecord {
         read_local_record(&self.file(LOCAL_RECORD), &self.name, &DATA_SET_COUNTS)
+    }
+
+    /// The block of the record of an RTK set.
+    #[track_caller]
+    pub fn record_rtk(&self) -> LocalRecord {
+        read_local_record(&self.file(LOCAL_RECORD), &self.name, &RTK_SET_COUNTS)
     }
 
     /// The second block of the record for this set.
@@ -627,22 +699,37 @@ pub struct SetsOutcome {
 /// Runs `check` on every data set of the record, in file order. A failed set does not
 /// stop the next. It prints one status line per set.
 pub fn run_each_set<F: Fn(&LocalSet) -> Checked>(folder: &Path, check: F) -> SetsOutcome {
+    run_each_named(folder, set_names, check)
+}
+
+/// [`run_each_set`] for the RTK sets of the record.
+pub fn run_each_rtk_set<F: Fn(&LocalSet) -> Checked>(folder: &Path, check: F) -> SetsOutcome {
+    run_each_named(folder, rtk_block_names, check)
+}
+
+/// The one runner: `check` on each set that `names_of` finds in the record text.
+fn run_each_named<F: Fn(&LocalSet) -> Checked>(
+    folder: &Path,
+    names_of: fn(&str) -> Result<Vec<String>, String>,
+    check: F,
+) -> SetsOutcome {
     let check_name = std::any::type_name::<F>();
     let bytes = std::fs::read(local_file(folder, LOCAL_RECORD))
         .unwrap_or_else(|_| panic!("cannot read the local record"));
     let text = String::from_utf8(bytes)
         .unwrap_or_else(|_| panic!("P1 the bytes of the local record are not ASCII"));
-    let names = set_names(&text).unwrap_or_else(|error| panic!("{error}"));
+    let names = names_of(&text).unwrap_or_else(|error| panic!("{error}"));
     let mut outcome = SetsOutcome {
         passed: 0,
         skipped: 0,
         failed: 0,
     };
-    for name in names {
+    for (index, name) in names.into_iter().enumerate() {
         RUNNING.with(|running| *running.borrow_mut() = Some((check_name, name.clone())));
         let set = LocalSet {
             folder: folder.to_path_buf(),
             name,
+            number: index + 1,
         };
         let result = catch_unwind(AssertUnwindSafe(|| check(&set)));
         RUNNING.with(|running| *running.borrow_mut() = None);
@@ -680,5 +767,12 @@ pub fn assert_outcome(outcome: &SetsOutcome) {
 pub fn run_sets<F: Fn(&LocalSet) -> Checked>(folder: &Path, check: F) {
     quiet_panics();
     let outcome = run_each_set(folder, check);
+    assert_outcome(&outcome);
+}
+
+/// [`run_sets`] for the RTK sets of the record.
+pub fn run_rtk_sets<F: Fn(&LocalSet) -> Checked>(folder: &Path, check: F) {
+    quiet_panics();
+    let outcome = run_each_rtk_set(folder, check);
     assert_outcome(&outcome);
 }

@@ -599,6 +599,79 @@ fn b_block_name_adds_the_suffix() {
     assert_eq!(local_record::b_block_name("local_set_3"), "local_set_3_b");
 }
 
+/// The RTK block names: `local_set_`, digits and `_rtk`, in file order.
+#[test]
+fn rtk_block_names_lists_only_rtk_blocks_in_record_order() {
+    let text = record_text(&[
+        "set local_set_1",
+        "end",
+        "set local_set_7_rtk",
+        "end",
+        "set local_set_x_rtk",
+        "end",
+        "set other_rtk",
+        "end",
+        "set local_set_3_rtk",
+        "end",
+    ]);
+    let names = local_record::rtk_block_names(&text).expect("the text is valid");
+    assert!(names == ["local_set_7_rtk", "local_set_3_rtk"]);
+    let plain = local_record::set_names(&text).expect("the text is valid");
+    assert!(plain == ["local_set_1"]);
+}
+
+/// The counts of an RTK block and the lines of a run.
+#[test]
+fn rtk_counts_have_their_numbers_of_values() {
+    let ids: Vec<&str> = local_record::RTK_SET_COUNTS.iter().map(|c| c.0).collect();
+    assert_eq!(
+        ids,
+        [
+            "R01", "R02", "R03", "R04", "R05", "R06", "R07", "R08", "R09", "R10", "R11"
+        ]
+    );
+    assert_eq!(local_record::rtk_run_lines(&[1, 2, 3, 4]), 6);
+    assert_eq!(local_record::rtk_run_lines(&[]), 0);
+}
+
+/// The paths of the files of an RTK set.
+#[test]
+fn rtk_path_helpers_name_the_files() {
+    assert_eq!(local_record::rtk_ubx_relative(2), "ubx/rtk_pair_2.ubx");
+    assert_eq!(local_record::rtk_rtcm_relative(2), "rtcm/rtk_pair_2.rtcm3");
+    assert_eq!(
+        local_record::rtk_reference_relative("local_set_7_rtk", "base_2s.obs"),
+        "reference/local_set_7_base_2s.obs"
+    );
+}
+
+/// The runner of the RTK sets gives each block its position.
+#[test]
+fn run_each_rtk_set_numbers_the_rtk_blocks() {
+    let folder = made_up_local_folder(
+        "rtk",
+        &[
+            "set local_set_1",
+            "end",
+            "set local_set_7_rtk",
+            "end",
+            "set local_set_3_rtk",
+            "end",
+        ],
+    );
+    let outcome = local_record::run_each_rtk_set(&folder, |set: &local_record::LocalSet| {
+        let wanted = if set.name() == "local_set_7_rtk" {
+            1
+        } else {
+            2
+        };
+        assert!(set.number() == wanted, "made up position");
+        Ok(())
+    });
+    std::fs::remove_dir_all(&folder).expect("remove the temp folder");
+    assert!(outcome.passed == 2 && outcome.failed == 0);
+}
+
 /// A premise that does not hold keeps the line of the call, this file and the text.
 #[test]
 fn premise_keeps_the_place_and_text_of_the_caller() {
