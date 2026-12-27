@@ -724,13 +724,13 @@ fn a_clone_is_independent_and_the_same_station_gives_no_event() {
     assert_eq!(session.base_station(), Some(&first), "S21 station");
 }
 
-/// S25: a base time that is replaced by one more than half a day from it starts the filter
-/// again: the new base decoder cannot flag a loss of lock that happened in between. A rover
-/// epoch or the caller replaces the time. The later data are those of the run, one week
-/// later.
+/// S25: after a base time that is replaced by one more than half a day from it, the filter
+/// starts again with the first base epoch of the new decoder: that decoder cannot flag a
+/// loss of lock that happened in between. A rover epoch or the caller replaces the time.
+/// Until that base epoch the old one stays in use. The later data are those of the run, one
+/// week later.
 #[test]
 fn a_long_gap_of_the_base_starts_a_new_filter() {
-    const WEEK: f64 = 604_800.0;
     let run = read_rtk_run(RTK_MOVE_RUN);
     let later = |epoch: &ObsEpoch| at(epoch, epoch.time + WEEK);
     for (id, by_caller) in [("S25 rover", false), ("S25 caller", true)] {
@@ -744,27 +744,15 @@ fn a_long_gap_of_the_base_starts_a_new_filter() {
         }
         let (result, _) = solve(&mut session, &run.rover[30]);
         assert!(result.is_ok(), "{id} premise: solved before the gap");
-        // The base has GPS only; all records twice would fill the store.
-        let records = run.nav.ephemerides().iter();
-        for record in records.filter(|record| record.satellite.system() == System::Gps) {
-            let mut record = record.clone();
-            record.toe = record.toe + WEEK;
-            record.toc = record.toc + WEEK;
-            record.ttr = record.ttr + WEEK;
-            let event = RawEvent::Navigation(NavEvent::Ephemeris(record));
-            session.push_rover_event(event, &mut Vec::new());
-        }
-
-        let mut engine = Rtk::new(RtkOptions::default()).expect("options");
+        push_navigation_a_week_later(&mut session, &run);
         if by_caller {
             session.set_base_time(run.rover[31].time + WEEK);
         } else {
-            let rover = later(&run.rover[31]);
-            let base = session.base_epoch().expect("the old base epoch").clone();
-            let (result, _) = solve(&mut session, &rover);
-            let expected = engine.solve(&rover, &base, &run.base_position, session.navigation());
-            assert_eq!(bits(&result), bits(&expected), "{id} the gap epoch");
+            let (result, _) = solve(&mut session, &later(&run.rover[31]));
+            let too_old = matches!(result, Err(Error::AgeOfDifferential { .. }));
+            assert!(too_old, "{id} the gap epoch");
         }
+        let mut engine = Rtk::new(RtkOptions::default()).expect("options");
 
         // The session does not get the first frame, so its first lock time is not zero.
         let mut after = Rtcm3Encoder::new();
@@ -819,6 +807,154 @@ fn a_gap_of_some_minutes_keeps_the_filter() {
         bits(&new),
         "S26 premise: a new filter would give another result"
     );
+}
+
+/// The navigation data of the run, one week later, as rover events. GPS only: all records
+/// twice would fill the store.
+fn push_navigation_a_week_later(session: &mut RtkSession, run: &RtkRun) {
+    let records = run.nav.ephemerides().iter();
+    for record in records.filter(|record| record.satellite.system() == System::Gps) {
+        let mut record = record.clone();
+        record.toe = record.toe + WEEK;
+        record.toc = record.toc + WEEK;
+        record.ttr = record.ttr + WEEK;
+        let event = RawEvent::Navigation(NavEvent::Ephemeris(record));
+        session.push_rover_event(event, &mut Vec::new());
+    }
+}
+
+const WEEK: f64 = 604_800.0;
+
+/// S27: a base that comes as events only never starts the filter again, also when its
+/// times span more than half a day: the base decoder of the session is not used.
+#[test]
+fn base_events_keep_the_filter_over_half_a_day() {
+    let run = read_rtk_run(RTK_MOVE_RUN);
+    let mut session = session(&run, RtkOptions::default());
+    push_navigation(&mut session, &run);
+    let mut engine = Rtk::new(RtkOptions::default()).expect("options");
+    let mut fresh = Rtk::new(RtkOptions::default()).expect("options");
+    let (mut last, mut new) = (None, None);
+    for (index, shift) in [(1, 0.0), (2, 0.0), (3, 0.0), (4, WEEK), (5, WEEK)] {
+        if index == 4 {
+            push_navigation_a_week_later(&mut session, &run);
+        }
+        let rover = at(&run.rover[index], run.rover[index].time + shift);
+        let base = at(&run.base[index], run.base[index].time + shift);
+        push_base(&mut session, &base);
+        let (result, _) = solve(&mut session, &rover);
+        let expected = engine.solve(&rover, &base, &run.base_position, session.navigation());
+        assert_eq!(bits(&result), bits(&expected), "S27 epoch {index}");
+        if index < 4 {
+            assert!(result.is_ok(), "S27 epoch {index} solves");
+        }
+        if index == 4 {
+            let other = fresh.solve(&rover, &base, &run.base_position, session.navigation());
+            (last, new) = (Some(bits(&result)), Some(bits(&other)));
+        }
+    }
+    assert_ne!(
+        last, new,
+        "S27 premise: a new filter would give another result"
+    );
+}
+
+/// What makes the session start a new base decoder in [`solve_after_a_new_decoder`].
+#[derive(Clone, Copy, Debug)]
+enum Restart {
+    /// The navigation source changes from `Rover` to `All`.
+    Source,
+    /// The caller sets a time far away and then the right one.
+    CallerTime,
+    /// One rover epoch is more than half a day early.
+    RoverTime,
+}
+
+/// The base frames of a new decoder carry a smaller lock time than those before and no
+/// flag. Before the first of them, a solve with the held base epoch makes new phase
+/// biases. From that first frame on the results are those of a new engine.
+fn solve_after_a_new_decoder(restart: Restart) {
+    let run = read_rtk_run(RTK_MOVE_RUN);
+    let mut chosen = options(
+        RtkOptions::default(),
+        BasePosition::Fixed(run.base_position),
+    );
+    if matches!(restart, Restart::Source) {
+        chosen.navigation = NavigationSource::Rover;
+    }
+    let mut session = RtkSession::new(chosen.clone()).expect("options");
+    push_navigation(&mut session, &run);
+    session.set_base_time(run.rover[0].time);
+    let mut before = Rtcm3Encoder::new();
+    for index in [0, 30] {
+        let frame = next_msm_frame(&mut before, &run.base[index], System::Gps, 1077);
+        base_time(&base_frame(&mut session, &frame));
+    }
+    let (result, _) = solve(&mut session, &run.rover[30]);
+    assert!(result.is_ok(), "{restart:?} premise: solved before");
+
+    match restart {
+        Restart::Source => {
+            chosen.navigation = NavigationSource::All;
+            session.set_options(chosen).expect("options");
+        }
+        Restart::CallerTime => {
+            session.set_base_time(run.rover[30].time + WEEK);
+            session.set_base_time(run.rover[30].time);
+        }
+        Restart::RoverTime => {
+            let early = at(&run.rover[31], run.rover[31].time + -46_800.0);
+            let _ = solve(&mut session, &early);
+        }
+    }
+    // The first epoch after a time jump can give no solution; the second one solves.
+    let _ = solve(&mut session, &run.rover[31]);
+    // A base epoch of the caller is not one of the new decoder, and a clone is as new as
+    // its session.
+    let held = session.base_epoch().expect("the held epoch").clone();
+    push_base(&mut session, &held);
+    let (result, _) = solve(&mut session, &run.rover[31]);
+    assert!(result.is_ok(), "{restart:?} premise: the held epoch solves");
+    let mut session = session.clone();
+
+    // The session does not get the first frame, so its first lock time is not zero.
+    let mut after = Rtcm3Encoder::new();
+    let _ = next_msm_frame(&mut after, &run.base[31], System::Gps, 1077);
+    let mut engine = Rtk::new(RtkOptions::default()).expect("options");
+    for index in 32..37 {
+        let frame = next_msm_frame(&mut after, &run.base[index], System::Gps, 1077);
+        base_time(&base_frame(&mut session, &frame));
+        let base = session.base_epoch().expect("a base epoch").clone();
+        let mut signals = base.satellites.iter().flat_map(|sat| &sat.signals);
+        assert!(
+            index > 32 || signals.all(|signal| signal.lli & 1 == 0),
+            "{restart:?} premise: no flag shows the loss of lock"
+        );
+        let rover = &run.rover[index];
+        let (result, _) = solve(&mut session, rover);
+        let expected = engine.solve(rover, &base, &run.base_position, session.navigation());
+        assert_eq!(bits(&result), bits(&expected), "{restart:?} epoch {index}");
+        assert!(result.is_ok(), "{restart:?} epoch {index} solves");
+    }
+}
+
+/// S28: a new base decoder because of a new navigation source.
+#[test]
+fn a_new_source_starts_a_new_filter_with_the_first_new_base_epoch() {
+    solve_after_a_new_decoder(Restart::Source);
+}
+
+/// S29: a new base decoder because of a base time that the caller replaces twice. The two
+/// decoders give one new filter.
+#[test]
+fn a_replaced_caller_time_starts_a_new_filter_with_the_first_new_base_epoch() {
+    solve_after_a_new_decoder(Restart::CallerTime);
+}
+
+/// S30: a new base decoder because of one rover epoch that is far too early.
+#[test]
+fn a_wrong_rover_time_starts_a_new_filter_with_the_first_new_base_epoch() {
+    solve_after_a_new_decoder(Restart::RoverTime);
 }
 
 /// An RXM-RAWX frame without measurements.

@@ -25,7 +25,9 @@
 //! nothing. So push the base data that are there before the rover data. The size of the
 //! pieces has no effect. The engine tests the age of the pair ([`RtkOptions::max_age`], in
 //! both directions); the session has no age test of its own. Without base data the engine
-//! gets an empty base epoch and gives [`Error::NoBaseObservations`].
+//! gets an empty base epoch and gives [`Error::NoBaseObservations`]. When two base epochs
+//! come between two rover epochs, the slip flags of the first are not used (C uses one base
+//! epoch of each read, too).
 //!
 //! [`BasePosition::Stream`] takes the position of messages 1005 and 1006, without the
 //! antenna height. Until there is one, the engine gives [`Error::BasePositionUnknown`]. A
@@ -59,10 +61,14 @@
 //!
 //! The base epoch, the station and the base position that the session holds stay.
 //!
-//! A replaced time that is more than half a day away also makes a new engine, as
-//! [`RtkSession::set_options`] does: the new decoder cannot see a loss of lock of the base
-//! from before, so no phase bias is kept. The filter starts again, also that of a static
-//! position. A shorter gap of the base keeps the engine.
+//! A new base decoder cannot see a loss of lock of the base from before. So the filter
+//! starts again with the first base epoch of the new decoder, also that of a static
+//! position: the session makes a new engine with the same options before it takes that
+//! epoch over, and no phase bias from an older base epoch is kept. Until then the engine and
+//! the held base epoch stay in use. Several new decoders before that epoch make one new
+//! engine. Only a base frame or base bytes give such an epoch: an epoch of
+//! [`RtkSession::push_base_event`] does not come from the decoder and never starts the
+//! filter again. A shorter gap of the base keeps the engine.
 //!
 //! # Navigation data
 //!
@@ -100,8 +106,9 @@
 //!   the time of the file. Here the time comes from the rover epochs or from
 //!   [`RtkSession::set_base_time`], and base messages that need a time and come before it
 //!   give no data and are counted. The first base epochs can be missing. A base time more
-//!   than half a day away is replaced, and the filter then starts again. The result never
-//!   depends on the clock of the computer.
+//!   than half a day away is replaced with a new decoder, and the filter starts again with
+//!   the first base epoch of that decoder. The result never depends on the clock of the
+//!   computer.
 //! * LD12 C can take the mean of single point positions as the base position, and with
 //!   antenna type `*` it takes the antenna type, delta and height of the base from the
 //!   stream. Here the base position comes from messages 1005 and 1006 or from the options,
@@ -266,6 +273,9 @@ pub struct RtkSession {
     rtk: Rtk,
     base_reader: Rtcm3Reader,
     base_decoder: Rtcm3Decoder,
+    /// The decoder was restarted and has given no base epoch yet; the first one starts the
+    /// filter again.
+    base_decoder_new: bool,
     /// The base epoch of the next rover epochs.
     base_epoch: Option<ObsEpoch>,
     station: Option<StationInfo>,
@@ -290,6 +300,7 @@ impl RtkSession {
             rtk,
             base_reader: Rtcm3Reader::new(),
             base_decoder: Rtcm3Decoder::new(),
+            base_decoder_new: false,
             base_epoch: None,
             station: None,
             stream_position: None,
@@ -306,9 +317,9 @@ impl RtkSession {
     /// counters stay. A stopped session stays stopped.
     ///
     /// A change from [`NavigationSource::Rover`] to [`NavigationSource::All`] starts a new
-    /// base decoder, with the time of the old one (see the module documentation). Base
-    /// records that are already in the store stay in use after a change from `All` to
-    /// `Rover`.
+    /// base decoder, with the time of the old one, and the filter starts again with the first
+    /// base epoch of the new decoder (see the module documentation). Base records that are
+    /// already in the store stay in use after a change from `All` to `Rover`.
     ///
     /// # Errors
     ///
@@ -332,6 +343,8 @@ impl RtkSession {
     /// decoder stay. A stopped session stays stopped.
     pub fn clear_base(&mut self) {
         self.restart_base_decoder(self.base_decoder.time());
+        // The engine is new below and no base epoch of an old decoder stays.
+        self.base_decoder_new = false;
         self.base_reader = Rtcm3Reader::new();
         self.base_epoch = None;
         self.station = None;
@@ -427,6 +440,14 @@ impl RtkSession {
                 return;
             }
         };
+        // Before the epoch is taken over: the biases in the engine can come from an epoch of
+        // an older decoder.
+        if self.base_decoder_new
+            && matches!(&event, RawEvent::Epoch(epoch) if !epoch.satellites.is_empty())
+        {
+            self.restart_engine();
+            self.base_decoder_new = false;
+        }
         self.push_base_event(event, out);
     }
 
@@ -458,8 +479,9 @@ impl RtkSession {
 
     /// Sets the time of the base decoder, for a caller that knows it before the first
     /// rover epoch. The next rover epoch replaces a time that is more than half a day from
-    /// it. A time more than half a day from the time of the decoder starts a new decoder
-    /// and a new engine (see the module documentation).
+    /// it. A time more than half a day from the time of the decoder starts a new decoder,
+    /// and the filter starts again with the first base epoch of the new decoder (see the
+    /// module documentation).
     pub fn set_base_time(&mut self, time: Time) {
         if self.stopped().is_none() {
             self.replace_base_time(time);
@@ -558,8 +580,7 @@ impl RtkSession {
     }
 
     /// Gives the base decoder `time`. A decoder with a time far from it completed its
-    /// records wrong, and it gives no repeated record again: it is replaced. The new one
-    /// has no lock time history, so the engine is new too.
+    /// records wrong, and it gives no repeated record again: it is replaced.
     fn replace_base_time(&mut self, time: Time) {
         let far = self
             .base_decoder
@@ -567,7 +588,6 @@ impl RtkSession {
             .is_some_and(|held| (held - time).abs() > BASE_TIME_LIMIT);
         if far {
             self.restart_base_decoder(Some(time));
-            self.restart_engine();
         } else {
             self.base_decoder.set_time(time);
         }
@@ -576,6 +596,7 @@ impl RtkSession {
     /// A base decoder that has decoded nothing, with `time`.
     fn restart_base_decoder(&mut self, time: Option<Time>) {
         self.base_decoder = Rtcm3Decoder::new();
+        self.base_decoder_new = true;
         if let Some(time) = time {
             self.base_decoder.set_time(time);
         }

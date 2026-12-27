@@ -2183,7 +2183,9 @@ Each row below is complete on its own, with the C place at the reference commit.
   pushed before it, and the base position and navigation data that were pushed before it.
 - Effect: With at most one base epoch in each read the pairs are the same, when the base
   data come first. In other cases the age and the solution can differ. The result here
-  does not depend on the size of the pieces.
+  does not depend on the size of the pieces. When two base epochs come between two rover
+  epochs, the slip flags of the first are not used (C uses one base epoch of each read,
+  too).
 
 ### LD11
 
@@ -2194,10 +2196,11 @@ Each row below is complete on its own, with the C place at the reference commit.
   time of the file.
 - rtklib2 does: Takes the time from the rover epochs, or from `RtkSession::set_base_time`.
   Base messages that need a time and come before it give no data and are counted. A base
-  time more than half a day away is replaced, and the filter then starts again.
-- Effect: The first base epochs can be missing. After more than half a day without base
-  data the ambiguities are estimated again. The result never depends on the clock of the
-  computer.
+  time more than half a day away is replaced with a new decoder, and the filter starts
+  again with the first base epoch of the new decoder.
+- Effect: The first base epochs can be missing. With RTCM 3 base data, the ambiguities are
+  estimated again after such a jump of the base time. Base data as decoded events do not
+  start the filter again. The result never depends on the clock of the computer.
 
 ### LD12
 
