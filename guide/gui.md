@@ -410,8 +410,8 @@ this point.
 **Processed** has no position at first. rtklib2 takes the orbits of the satellites from
 their signals after each start, not from the memory of the receiver. This can take about a
 minute. With RTK orbits can also come from the base, and **Processed** can also wait for
-base data or for the position of the base. While the row says **waiting**, it names what
-is missing. The map shows only **Raw** until the first solution.
+base data or for the position of the base. While the row says **waiting**, it usually
+names what is missing. The map shows only **Raw** until the first solution.
 
 **Connect** starts new tracks of the receiver; open files stay. The tracks stay after a
 disconnect until the next **Connect**. Each new run of **rtklib2 position** starts a new
