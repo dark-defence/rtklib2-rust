@@ -641,14 +641,15 @@ impl Receivers {
         let old = self.selected();
         let boxes = old.recording().is_none().then(|| {
             let switch = &old.spp_switch;
-            (switch.is_on(), switch.is_weighted())
+            (switch.is_on(), switch.is_rtk(), switch.is_weighted())
         });
         self.selected_mut().model.config.forget_keep();
         self.selected = self.add();
         // Without a connection a box makes no step.
-        if let Some((on, weighted)) = boxes {
+        if let Some((on, rtk, weighted)) = boxes {
             let switch = &mut self.selected_mut().spp_switch;
             let _ = switch.set(on, false);
+            let _ = switch.set_method(rtk, false);
             let _ = switch.set_weight(weighted, false);
         }
         self.selected

@@ -58,18 +58,30 @@ pub(crate) const OPEN_BUFFER: usize = 16;
 pub(crate) const PAIR_GAP: Duration =
     Duration::from_micros((SHORTEST_MEASUREMENT_PERIOD.as_micros() / 2) as u64);
 
-/// A run of the SPP session: a number and the options. Each start and each change of
-/// the options has a new number, so that the window can drop an event of an earlier run.
+/// How a run computes the position of rtklib2.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Method {
+    /// The single point solution of this receiver.
+    Single {
+        /// The weight by signal strength is on.
+        weighted: bool,
+    },
+    /// RTK with the base data of a caster.
+    Rtk,
+}
+
+/// A run of rtklib2: a number and the method. Each start and each change of the method
+/// has a new number, so that the window can drop an event of an earlier run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct SppRun {
     number: u32,
-    weighted: bool,
+    method: Method,
 }
 
 impl SppRun {
     /// True when the run weights by signal strength.
     pub(crate) fn is_weighted(self) -> bool {
-        self.weighted
+        self.method == Method::Single { weighted: true }
     }
 
     /// A run with this number and no signal strength weight, for tests.
@@ -81,7 +93,8 @@ impl SppRun {
     /// A run with this number and this weight, for tests.
     #[cfg(test)]
     pub(crate) fn test_with(number: u32, weighted: bool) -> SppRun {
-        SppRun { number, weighted }
+        let method = Method::Single { weighted };
+        SppRun { number, method }
     }
 }
 
@@ -332,6 +345,8 @@ pub(crate) enum SwitchStep {
 #[derive(Clone, Debug)]
 pub(crate) struct SppSwitch {
     on: bool,
+    /// RTK is chosen. The weight box keeps its state while it is.
+    rtk: bool,
     weighted: bool,
     last_run: u32,
 }
@@ -341,12 +356,18 @@ impl SppSwitch {
     pub(crate) fn new() -> SppSwitch {
         SppSwitch {
             on: false,
+            rtk: false,
             weighted: WEIGHT_AT_START,
             last_run: 0,
         }
     }
 
-    /// True when the weight by signal strength is on.
+    /// True when RTK is chosen.
+    pub(crate) fn is_rtk(&self) -> bool {
+        self.rtk
+    }
+
+    /// True when the box of the weight by signal strength is on.
     pub(crate) fn is_weighted(&self) -> bool {
         self.weighted
     }
@@ -360,20 +381,45 @@ impl SppSwitch {
     /// starts.
     fn next_run(&mut self) -> SppRun {
         self.last_run = self.last_run.wrapping_add(1);
+        let method = if self.rtk {
+            Method::Rtk
+        } else {
+            Method::Single {
+                weighted: self.weighted,
+            }
+        };
         SppRun {
             number: self.last_run,
-            weighted: self.weighted,
+            method,
         }
     }
 
-    /// The user sets the weight by signal strength to `on`. With the switch on and a
-    /// port open the running session gets the new options. No request goes to the
-    /// receiver.
+    /// The user chooses RTK (`rtk`) or single point. With the switch on and a port open
+    /// a new run starts. No request goes to the receiver.
+    pub(crate) fn set_method(&mut self, rtk: bool, has_session: bool) -> Vec<SwitchStep> {
+        if rtk == self.rtk {
+            return Vec::new();
+        }
+        self.rtk = rtk;
+        self.change_steps(has_session)
+    }
+
+    /// The user sets the weight by signal strength to `on`. With the switch on, single
+    /// point chosen and a port open the running session gets the new options. With RTK
+    /// only the value is kept. No request goes to the receiver.
     pub(crate) fn set_weight(&mut self, on: bool, has_session: bool) -> Vec<SwitchStep> {
         if on == self.weighted {
             return Vec::new();
         }
         self.weighted = on;
+        if self.rtk {
+            return Vec::new();
+        }
+        self.change_steps(has_session)
+    }
+
+    /// The step of a change of the options while a run exists.
+    fn change_steps(&mut self, has_session: bool) -> Vec<SwitchStep> {
         if self.on && has_session {
             vec![SwitchStep::Change(self.next_run())]
         } else {
@@ -1032,16 +1078,17 @@ pub(crate) mod tests {
 
     // ---- the switch and the receiver rule -------------------------------------------
 
-    /// The actions: the user sets the switch or the weight (to on or off, with or without
-    /// a session), or a session opens.
+    /// The actions: the user sets the switch, the weight or the method (to on or off,
+    /// with or without a session), or a session opens.
     #[derive(Clone, Copy, Debug)]
     enum Action {
         Set(bool, bool),
         Weight(bool, bool),
+        Method(bool, bool),
         Connect,
     }
 
-    const ACTIONS: [Action; 9] = [
+    const ACTIONS: [Action; 13] = [
         Action::Set(true, true),
         Action::Set(true, false),
         Action::Set(false, true),
@@ -1050,6 +1097,10 @@ pub(crate) mod tests {
         Action::Weight(true, false),
         Action::Weight(false, true),
         Action::Weight(false, false),
+        Action::Method(true, true),
+        Action::Method(true, false),
+        Action::Method(false, true),
+        Action::Method(false, false),
         Action::Connect,
     ];
 
@@ -1102,7 +1153,10 @@ pub(crate) mod tests {
                             steps
                         }
                         Action::Weight(on, has_session) => {
-                            let changes = on != switch.is_weighted() && was_on && has_session;
+                            let changes = on != switch.is_weighted()
+                                && !switch.is_rtk()
+                                && was_on
+                                && has_session;
                             let steps = switch.set_weight(on, has_session);
                             if changes {
                                 assert!(matches!(steps[..], [SwitchStep::Change(_)]), "{steps:?}");
@@ -1110,6 +1164,18 @@ pub(crate) mod tests {
                                 assert!(steps.is_empty(), "{action:?}");
                             }
                             assert_eq!(switch.is_weighted(), on);
+                            assert_eq!(switch.is_on(), was_on);
+                            steps
+                        }
+                        Action::Method(rtk, has_session) => {
+                            let changes = rtk != switch.is_rtk() && was_on && has_session;
+                            let steps = switch.set_method(rtk, has_session);
+                            if changes {
+                                assert!(matches!(steps[..], [SwitchStep::Change(_)]), "{steps:?}");
+                            } else {
+                                assert!(steps.is_empty(), "{action:?}");
+                            }
+                            assert_eq!(switch.is_rtk(), rtk);
                             assert_eq!(switch.is_on(), was_on);
                             steps
                         }
@@ -1130,16 +1196,19 @@ pub(crate) mod tests {
                             steps
                         }
                     };
+                    let weight = switch.is_weighted() && !switch.is_rtk();
                     for (index, step) in steps.iter().enumerate() {
                         match step {
                             SwitchStep::Change(run) => {
                                 assert!(run.number > last_run, "the runs grow");
-                                assert_eq!(run.is_weighted(), switch.is_weighted());
+                                assert_eq!(run.is_weighted(), weight);
+                                assert_eq!(run.method == Method::Rtk, switch.is_rtk());
                                 last_run = run.number;
                             }
                             SwitchStep::Start(run) => {
                                 assert!(run.number > last_run, "the runs grow");
-                                assert_eq!(run.is_weighted(), switch.is_weighted());
+                                assert_eq!(run.is_weighted(), weight);
+                                assert_eq!(run.method == Method::Rtk, switch.is_rtk());
                                 last_run = run.number;
                                 assert_eq!(steps.get(index + 1), Some(&SwitchStep::RawOutputsOn));
                             }
@@ -1154,8 +1223,8 @@ pub(crate) mod tests {
                 }
             }
         }
-        // 9 + 81 + 729 + 6561 sequences, with 1, 2, 3 and 4 actions each.
-        assert_eq!(checked, 9 + 2 * 81 + 3 * 729 + 4 * 6561);
+        // 13 + 169 + 2197 + 28561 sequences, with 1, 2, 3 and 4 actions each.
+        assert_eq!(checked, 13 + 2 * 169 + 3 * 2197 + 4 * 28561);
     }
 
     // The weight stays when a port opens and when the switch goes off and on.
@@ -1177,6 +1246,23 @@ pub(crate) mod tests {
                 .collect();
             assert_eq!(runs, [weighted; 3]);
         }
+    }
+
+    // The box of the weight keeps its state over a visit to RTK.
+    #[test]
+    fn the_weight_survives_a_visit_to_rtk() {
+        let mut switch = SppSwitch::new();
+        let _ = switch.set(true, true);
+        let _ = switch.set_method(true, true);
+        assert!(
+            switch.set_weight(false, true).is_empty(),
+            "RTK has no weight"
+        );
+        let steps = switch.set_method(false, true);
+        let [SwitchStep::Change(run)] = steps[..] else {
+            panic!("{steps:?}");
+        };
+        assert_eq!(run.method, Method::Single { weighted: false });
     }
 
     // ---- the pairing ----------------------------------------------------------------
