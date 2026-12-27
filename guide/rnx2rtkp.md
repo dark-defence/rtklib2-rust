@@ -221,6 +221,24 @@ type with no entry in the file is named on standard error, and the delta alone i
   error. A combined run writes the lines of the forward pass and then those of the
   backward pass.
 
+## NMEA output
+
+`-n` (`out-solformat` `nmea`) writes NMEA 0183 sentences in place of solution lines.
+
+- Each epoch gives three sentences: RMC, GGA and GST. There is no header. Times are UTC and
+  positions latitude and longitude. The command writes no GSA and GSV; the library does
+  (see [NMEA output](library.md#nmea-output)).
+- `out-nmeaintv1` of an option file is the interval of the sentences (s): 0 writes every
+  epoch, a positive number the epochs at a multiple of it, a number below 0 none.
+  `out-maxsolstd` leaves out epochs with a larger deviation.
+- The events file holds the three sentences of each time mark that has a position, also at a
+  time that is not a multiple of the interval, and the line of words of a mark without one.
+  A positive interval leaves no mark out.
+- The speed of RMC is the horizontal speed. Below 1 m/s the course is that of the last faster
+  epoch of the file. The mode letter is `F` for a float and `R` for a fixed RTK solution.
+- The RMS field of GST is always 0.000 and the HDOP field of GGA always 1.0, as in RTKLIB-EX.
+  The angle of GST is the direction of the longer axis of the error ellipse, from north.
+
 ## Exit codes and stop
 
 | Code | Meaning |
@@ -258,7 +276,6 @@ rtklib2 rnx2rtkp -ts 2005/4/2 0:00:00 -te 2005/4/2 6:00:00 --rover "0759 3040" \
 This version refuses, each with a message:
 
 - the modes `movingbase` and PPP (`-p 5`, `7` to `9`);
-- NMEA output (`-n`);
 - the other values of the [list of option values that are not
   supported](library.md#option-values-that-are-not-supported), for example precise
   ephemerides.

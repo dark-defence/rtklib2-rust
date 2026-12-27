@@ -8,7 +8,7 @@ Pages: [library](library.md), [convbin](convbin.md), [rnx2rtkp](rnx2rtkp.md),
 
 The rows of this page are listed by area, in this order: Time and coordinates (4);
 Navigation data (18); Positioning (3); RTK (9); Post-processing (7); Solution and text
-formats (12); Option files (2); RINEX (14); RTCM 3 (12); UBX (11); Converter (8);
+formats (11); Option files (2); RINEX (14); RTCM 3 (12); UBX (11); Converter (8);
 Streams and stream server (58); NTRIP (20); Programs (14). The group "Kept as in C"
 follows them.
 
@@ -46,7 +46,8 @@ changes do not prove that the current version agrees on those targets.
 - The single point solution uses the broadcast ionosphere model with the values of GPS
   or QZSS, the broadcast ephemeris and the Saastamoinen troposphere, with no other
   choice. It has no code bias files.
-- The position writer has no NMEA sentences.
+- A NMEA solution file has RMC, GGA and GST, as in RTKLIB-EX. GSA and GSV come from the
+  library only.
 - The solution status file is written for RTK and single point runs: it has no lines of
   PPP, and there is no reader of it.
 - Positioning from files takes no packed input files (`.gz`, `.Z`, `.zip`, `.tar`,
@@ -240,8 +241,9 @@ Each row below is complete on its own, with the C place at the reference commit.
 - C place: `src/rtkpos.c`: function `relpos`, lines 2176-2180 and 2195-2199.
 - C does: C stores the covariance of a solution as `float`.
 - rtklib2 does: Stores it as `f64`.
-- Effect: More digits. Printed values can differ in the last digit. A covariance that prints
-  as zero keeps its sign, and this sign can differ from the C file (`-0.0000` against
+- Effect: More digits. Printed values can differ in the last digit, also a deviation in a
+  GST sentence. A covariance that prints as
+  zero keeps its sign, and this sign can differ from the C file (`-0.0000` against
   `0.0000`). It happens in the mode `fixed`, where the covariances of the position are very
   small. A solution right at a limit can fall on the other side than in C: the limit
   `out-maxsolstd`, and the check of the two directions of a combined run. Read from
@@ -794,16 +796,7 @@ Each row below is complete on its own, with the C place at the reference commit.
 - C does: The writer converts GPS time to UTC.
 - rtklib2 does: The caller gives UTC as `CalendarFields` in `GgaFix::utc`.
 - Effect: Use `Time::gps_to_utc` and `Time::to_calendar` of `rtklib2-core` first.
-
-### KD-R37-3
-
-- Kind: design choice.
-- Defined in: `rtklib2_formats::nmea` (file `crates/rtklib2-formats/src/nmea.rs`).
-- C place: `src/rtkcmn.c`: function `deg2dms`, lines 2088-2092.
-- C does: The unit of the last digit of the arc seconds is `pow(0.1, 7)`.
-- rtklib2 does: Uses the constant `1e-7`.
-- Effect: The two values can differ in the last bits. A printed digit changes only on a
-  rounding edge of the 7th decimal.
+  `GgaFix::from_solution` converts the time by itself.
 
 ### KD-R37-4
 
@@ -825,6 +818,8 @@ Each row below is complete on its own, with the C place at the reference commit.
   minus 2^-47 s (about 7.1e-15 s).
 - Effect: A fraction within 7.1e-15 s below 0.995 carries here and not in C. Every carry
   of C is a carry here.
+  This holds for a caller that gives calendar time to `gga`. A sentence made from a
+  solution carries on the time itself, as C.
 
 ### K12
 
