@@ -72,16 +72,16 @@ jobs:
             # Why: the build check of rtklib2-core without std. See the step
             # "Build rtklib2-core for a bare-metal target".
             nostd: thumbv7em-none-eabihf
+            # Why: the test profile in Cargo.toml optimizes the numeric crates.
+            # This job shows that the tests also pass with no optimization. It has
+            # no GUI crate, so it has the time for it.
+            test_profile: --profile dev
           - os: ubuntu-22.04
             toolchain: stable
             desktop_target: x86_64-unknown-linux-gnu
             desktop_ext: tar.gz
             targets: aarch64-linux-android armv7-linux-androideabi
             nostd: thumbv7em-none-eabihf
-            # Why: the test profile in Cargo.toml optimizes the numeric crates.
-            # This job, one of the fastest, shows that the tests also pass with no
-            # optimization.
-            test_profile: --profile dev
           - os: ubuntu-22.04-arm
             toolchain: stable
             desktop_target: aarch64-unknown-linux-gnu
@@ -139,12 +139,13 @@ jobs:
       - run: rustc -vV
       # Why: the packages from crates.io take most of the build time, and they
       # change only with Cargo.lock. The cache holds their build output, never the
-      # one of the crates of this repository. The key names all that the output
-      # depends on; there is no restore-keys, so another key builds from zero.
+      # one of the crates of this repository. The key names the system image, the
+      # toolchain and the manifests; Cargo itself builds again what does not fit.
+      # There is no restore-keys, so another key builds from zero.
       # A run that builds the archives uses no cache: they come from a clean build.
       # Only a push to dev and a run by hand write the cache. A pull request to dev
       # reads the one of dev and writes none, so that it cannot push the caches of
-      # dev out of the storage limit.
+      # dev out of the storage limit. A run by hand on a branch can.
       - name: Name the build cache
         id: build_cache
         if: inputs.desktop_archives != true
@@ -152,7 +153,7 @@ jobs:
           MANIFESTS: ${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/*/Cargo.toml') }}
         run: |
           rust=$(rustc -vV | git hash-object --stdin)
-          echo "key=build-${{ matrix.os }}-${{ matrix.toolchain }}-$rust-$MANIFESTS" >> "$GITHUB_OUTPUT"
+          echo "key=build-${{ matrix.os }}-$ImageOS-${{ matrix.toolchain }}-$rust-$MANIFESTS" >> "$GITHUB_OUTPUT"
           case "$GITHUB_EVENT_NAME $GITHUB_REF" in
             "push refs/heads/dev"|workflow_dispatch\ *) echo "save=true" >> "$GITHUB_OUTPUT";;
           esac
