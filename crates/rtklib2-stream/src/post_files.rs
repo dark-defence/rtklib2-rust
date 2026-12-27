@@ -170,6 +170,8 @@ use rtklib2_formats::status::{StatusLevel, StatusWriter};
 
 use crate::file::{OutputError, OutputFailure, create_distinct_outputs_together};
 
+#[cfg(test)]
+mod nmea_tests;
 mod plan;
 
 pub use plan::{
