@@ -1,6 +1,6 @@
 # Desktop program rtklib2-gui
 
-This guide is for version 0.2.0. The guide of each release stays on the branch
+This guide is for version 0.3.0. The guide of each release stays on the branch
 `release/<version>` of the repository.
 
 Pages: [library](library.md), [convbin](convbin.md), [rnx2rtkp](rnx2rtkp.md),
@@ -139,11 +139,10 @@ has its own line.
 
 The block **Receivers** at the top of the left panel lists the receivers. The program
 starts with one, **Receiver 1**, and at least one stays. **Add** makes the next one, up to
-eight. It is selected, not connected, and takes the boxes **rtklib2 position** and **Weight
-by signal strength** and the method (**Single point** or **RTK**) of the one that was
-selected before. Click a receiver to select it;
-double-click it to see its track on the map. With two receivers or more, the selected one
-has a filled background.
+eight. It is selected, not connected, and takes the boxes **rtklib2 position** and
+**Weight by signal strength** and the method (**Single point** or **RTK**) of the one that
+was selected before. Click a receiver to select it; double-click it to see its track on
+the map. With two receivers or more, the selected one has a filled background.
 
 The menu **...** of a receiver renames it, shows it on the map, copies the latitude and
 longitude of its newest position, moves it up or down, and removes it. **Go to** and the
@@ -1021,7 +1020,7 @@ also after a new connection, take its USB cable out and put it back.
 
 In the ready programs of 0.1.0 and 0.1.1, this view shows the layer values of four rows
 below wrong headers: `CFG-RATE-MEAS`, `CFG-RATE-NAV`, `CFG-NAVSPG-INFIL_MINELEV` and
-`CFG-NAVSPG-INFIL_MINCNO`. Version 0.2.0 shows them below the right headers.
+`CFG-NAVSPG-INFIL_MINCNO`. Since version 0.2.0 they stand below the right headers.
 
 ### Rover and base
 
