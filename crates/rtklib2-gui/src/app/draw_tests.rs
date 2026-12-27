@@ -26,7 +26,7 @@ use super::*;
 use crate::config_base::SURVEY;
 use crate::config_model::tests::{loaded, read_with_mode};
 use crate::live_spp::tests::{ecef, failed, solved, solved_with_offsets, update};
-use crate::live_spp::{SppRun, StoreSummary};
+use crate::live_spp::{Method, SppRun, StoreSummary};
 use crate::map::ground::{Base, Ground};
 use crate::map::pictures::Pictures;
 use crate::map::projection::{Camera, Projection};
@@ -285,6 +285,11 @@ fn view<'a>(drawn: &'a [(&'static str, Drawn)], title: &str) -> &'a Drawn {
         .find(|(name, _)| *name == title)
         .expect("every view is drawn")
         .1
+}
+
+/// The method of the single point solution with the weight `on`.
+fn single(on: bool) -> Method {
+    Method::Single { weighted: on }
 }
 
 #[test]
@@ -748,10 +753,11 @@ fn close_marks_of_the_rtklib2_view_get_three_labels_in_both_themes() {
                     .push_difference(at, difference);
                 if second < 4 {
                     let click = at + Duration::from_millis(500);
-                    app.entry_mut()
-                        .model
-                        .history
-                        .mark_weight(click, second % 2 == 1);
+                    app.entry_mut().model.history.mark_run(
+                        click,
+                        single(second % 2 == 0),
+                        single(second % 2 == 1),
+                    );
                 }
             }
             let ctx = app.ctx.clone();
@@ -1070,7 +1076,8 @@ fn long_difference_view() -> App {
             .push_difference(ago(age), difference);
     }
     for (age, on) in [(300, false), (280, false), (100, true)] {
-        app.entry_mut().model.history.mark_weight(ago(age), on);
+        let history = &mut app.entry_mut().model.history;
+        history.mark_run(ago(age), single(!on), single(on));
     }
     app.entry_mut().model.apply(spp_fix(now));
     app.entry_mut()
@@ -3908,7 +3915,8 @@ fn the_painted_lines_of_the_difference_plot_end_at_the_mark() {
         for age in [300, 299, 298] {
             app.entry_mut().model.history.push_difference(ago(age), old);
         }
-        app.entry_mut().model.history.mark_weight(ago(150), true);
+        let history = &mut app.entry_mut().model.history;
+        history.mark_run(ago(150), single(false), single(true));
         if let Some(first) = new_age {
             for age in [first, first - 1, first - 2] {
                 app.entry_mut().model.history.push_difference(ago(age), new);

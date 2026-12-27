@@ -24,9 +24,9 @@ use super::{STALE_COLOR, none_text, place_text, system_name, yes_no};
 use crate::app::OUTPUTS_STAY_TEXT;
 use crate::compare::Difference;
 use crate::history::HISTORY_WINDOW;
-use crate::history::History;
+use crate::history::{History, RunMark};
 use crate::live_spp::{
-    Newest, PAIR_GAP, SppModel, SppRun, SppState, SppSwitch, WEIGHT_SNR_ERROR, spp_options,
+    Method, Newest, PAIR_GAP, SppModel, SppRun, SppState, SppSwitch, WEIGHT_SNR_ERROR, spp_options,
 };
 
 /// The text of the check box.
@@ -51,7 +51,10 @@ const RESTART_TEXT: &str = "Turn rtklib2 SPP off, then on to start a new run.";
 const PLOT_TITLE: &str = "rtklib2 minus receiver";
 const PLOT_ID: &str = "rtklib2_spp_difference";
 
-/// The labels of the marks of the plot: the new state of the signal strength weight.
+/// The labels of the marks of the plot: the new method, or the new state of the signal
+/// strength weight.
+const RTK_MARK: &str = "RTK";
+const SINGLE_MARK: &str = "single point";
 const WEIGHT_ON_MARK: &str = "weight on";
 const WEIGHT_OFF_MARK: &str = "weight off";
 
@@ -395,29 +398,42 @@ fn wrapped_value(ui: &mut egui::Ui, value: &str, grey: bool) {
     ui.add(egui::Label::new(text).wrap());
 }
 
-/// What the difference plot shows: the lines and the marks of the weight.
+/// What the difference plot shows: the lines and the marks of the method.
 struct DifferencePlot {
     horizontal: LineData,
     up: LineData,
     marks: Vec<Mark>,
 }
 
+/// The label of a mark and whether its line is dashed.
+fn mark_label(mark: &RunMark) -> (&'static str, bool) {
+    match (mark.before, mark.now) {
+        (_, Method::Rtk) => (RTK_MARK, false),
+        (Method::Rtk, _) => (SINGLE_MARK, false),
+        (_, Method::Single { weighted: true }) => (WEIGHT_ON_MARK, false),
+        (_, Method::Single { weighted: false }) => (WEIGHT_OFF_MARK, true),
+    }
+}
+
 /// The difference plot as seen at `view_time`. The newest values of the title are
-/// only those of the run since the last change of the weight.
+/// only those of the run since the last change of the method.
 fn difference_plot(history: &History, view_time: Instant) -> DifferencePlot {
     let line = |pick: fn(&Difference) -> f64| {
         let samples = history.differences(view_time);
         let mut data = line_data(samples.map(|(at, d)| (*at, Some(pick(d)))), view_time);
-        let changed = history.weight_changed_at();
+        let changed = history.run_changed_at();
         data.newest = data.newest.filter(|n| changed.is_none_or(|at| n.0 > at));
         data
     };
     let marks = history
-        .weight_marks(view_time)
-        .map(|&(at, on)| Mark {
-            x: x_seconds(at, view_time),
-            text: if on { WEIGHT_ON_MARK } else { WEIGHT_OFF_MARK },
-            dashed: !on,
+        .run_marks(view_time)
+        .map(|mark| {
+            let (text, dashed) = mark_label(mark);
+            Mark {
+                x: x_seconds(mark.at, view_time),
+                text,
+                dashed,
+            }
         })
         .collect();
     DifferencePlot {
@@ -594,6 +610,12 @@ mod tests {
     };
     use crate::panels::dashboard::lines_are_grey;
 
+    /// Marks that the weight is now `on`.
+    fn weight(history: &mut History, at: Instant, on: bool) {
+        let single = |weighted| Method::Single { weighted };
+        history.mark_run(at, single(!on), single(on));
+    }
+
     /// The check boxes with the switch `on` and no weight.
     fn boxes(on: bool) -> SppSwitch {
         weighted_boxes(on, false)
@@ -634,9 +656,9 @@ mod tests {
         let mut history = History::default();
         history.push_difference(at(0), difference);
         history.push_difference(at(1), difference);
-        history.mark_weight(at(2), false);
+        weight(&mut history, at(2), false);
         history.push_difference(at(3), difference);
-        history.mark_weight(at(4), true);
+        weight(&mut history, at(4), true);
         let plot = difference_plot(&history, at(4));
         assert_eq!(plot.horizontal.newest, None);
         assert_eq!(plot.up.newest, None);
@@ -672,7 +694,7 @@ mod tests {
         let mut history = History::default();
         history.push_difference(at(0), difference);
         history.push_difference(at(1), difference);
-        history.mark_weight(at(2), false);
+        weight(&mut history, at(2), false);
         for (now, grey) in [(3, false), (5, true)] {
             let plot = difference_plot(&history, at(now));
             let lines = [&plot.horizontal, &plot.up];

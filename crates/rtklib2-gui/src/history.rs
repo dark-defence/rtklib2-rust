@@ -1,7 +1,7 @@
 //! The history of the live data: the samples that the dashboard plots, kept for a time
 //! window. It has no drawing code, so tests drive it with fixed times. The differences
-//! of the live solution stay when the signal strength weight changes during a run, and
-//! a mark keeps the time of the change. A start of the switch removes both.
+//! of the live solution stay when its method changes during a run, and a mark keeps
+//! the time of the change. A start of the switch removes both.
 //!
 //! The history of a recording keeps the samples of the whole log, and its windows end
 //! at the view time.
@@ -11,6 +11,7 @@ use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 use crate::compare::Difference;
+use crate::live_spp::Method;
 use crate::message::LiveData;
 
 /// How long a sample is kept (start value, `untested`): 10 minutes.
@@ -151,6 +152,17 @@ impl GeoPoint {
     }
 }
 
+/// A change of the method of rtklib2.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct RunMark {
+    /// When the method changed.
+    pub(crate) at: Instant,
+    /// The method of the samples before the mark.
+    pub(crate) before: Method,
+    /// The new method.
+    pub(crate) now: Method,
+}
+
 /// The series of the dashboard.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct History {
@@ -159,12 +171,12 @@ pub(crate) struct History {
     positions: Series<GeoPoint>,
     /// The differences of the rtklib2 solution to the receiver.
     differences: Series<Difference>,
-    /// The changes of the signal strength weight between the difference samples,
-    /// oldest first: time and new state. A mark has a sample before it, and a sample
-    /// stands between two marks, so there are never more marks than samples.
-    weight_marks: VecDeque<(Instant, bool)>,
-    /// The time of the newest change of the weight. It stays when its mark goes.
-    weight_changed_at: Option<Instant>,
+    /// The changes of the method between the difference samples, oldest first. A mark
+    /// has a sample before it, and a sample stands between two marks, so there are
+    /// never more marks than samples.
+    run_marks: VecDeque<RunMark>,
+    /// The time of the newest change of the method. It stays when its mark goes.
+    run_changed_at: Option<Instant>,
     /// The `iTOW` of the last sample of each series: a message gives one sample.
     last_epoch_itow: Option<u32>,
     last_strength_itow: Option<u32>,
@@ -274,57 +286,52 @@ impl History {
         self.differences.push(at, difference);
         // A mark goes with the last sample before it.
         if let Some(&(first, _)) = self.differences.samples.front() {
-            while self.weight_marks.front().is_some_and(|mark| mark.0 < first) {
-                self.weight_marks.pop_front();
+            while self.run_marks.front().is_some_and(|mark| mark.at < first) {
+                self.run_marks.pop_front();
             }
         }
     }
 
-    /// Notes that the signal strength weight changed at `at` and is now `on`. Without a
+    /// Notes that the method changed at `at` from `before` to `now`. Without a
     /// difference sample there is nothing to separate. Without a sample since the last
-    /// mark no value was computed in the state between, so that mark goes and no new
-    /// one comes.
-    pub(crate) fn mark_weight(&mut self, at: Instant, on: bool) {
+    /// mark no value was computed in the state between, so that mark goes; a new one
+    /// comes only when the method differs from the one before that mark.
+    pub(crate) fn mark_run(&mut self, at: Instant, before: Method, now: Method) {
         let Some(&(newest, _)) = self.differences.samples.back() else {
             return;
         };
-        self.weight_changed_at = Some(at);
-        if self
-            .weight_marks
-            .back()
-            .is_some_and(|mark| newest <= mark.0)
-        {
-            self.weight_marks.pop_back();
-        } else {
-            self.weight_marks.push_back((at, on));
+        self.run_changed_at = Some(at);
+        match self.run_marks.pop_back_if(|mark| newest <= mark.at) {
+            Some(empty) if empty.before == now => {}
+            empty => {
+                let before = empty.map_or(before, |mark| mark.before);
+                self.run_marks.push_back(RunMark { at, before, now });
+            }
         }
     }
 
     /// The marks whose last sample before them is inside the window at `view_time`,
-    /// oldest first: time and new state of the weight.
-    pub(crate) fn weight_marks(
-        &self,
-        view_time: Instant,
-    ) -> impl Iterator<Item = &(Instant, bool)> {
+    /// oldest first.
+    pub(crate) fn run_marks(&self, view_time: Instant) -> impl Iterator<Item = &RunMark> {
         let first = self.differences.window(view_time).next().map(|s| s.0);
         let whole = matches!(self.differences.keep, Keep::Whole(_));
-        self.weight_marks.iter().filter(move |mark| {
-            first.is_some_and(|first| first <= mark.0) && (!whole || mark.0 <= view_time)
+        self.run_marks.iter().filter(move |mark| {
+            first.is_some_and(|first| first <= mark.at) && (!whole || mark.at <= view_time)
         })
     }
 
-    /// The time of the newest change of the weight: a sample at or before it belongs to
+    /// The time of the newest change of the method: a sample at or before it belongs to
     /// an earlier run.
-    pub(crate) fn weight_changed_at(&self) -> Option<Instant> {
-        self.weight_changed_at
+    pub(crate) fn run_changed_at(&self) -> Option<Instant> {
+        self.run_changed_at
     }
 
-    /// Removes the difference samples and the marks of the weight: a new start of the
+    /// Removes the difference samples and the marks of the method: a new start of the
     /// live solution begins with an empty plot. The series of the receiver stay.
     pub(crate) fn clear_differences(&mut self) {
         self.differences.samples.clear();
-        self.weight_marks.clear();
-        self.weight_changed_at = None;
+        self.run_marks.clear();
+        self.run_changed_at = None;
     }
 
     /// The difference samples inside the window at `view_time`.
@@ -678,8 +685,22 @@ mod tests {
         }
     }
 
+    /// The method of the single point solution with the weight `on`.
+    fn single(on: bool) -> Method {
+        Method::Single { weighted: on }
+    }
+
+    /// Marks that the weight is now `on`.
+    fn weight(history: &mut History, at: Instant, on: bool) {
+        history.mark_run(at, single(!on), single(on));
+    }
+
+    /// The times and new states of the marks of the weight.
     fn marks(history: &History, view: Instant) -> Vec<(Instant, bool)> {
-        history.weight_marks(view).copied().collect()
+        history
+            .run_marks(view)
+            .map(|mark| (mark.at, mark.now == single(true)))
+            .collect()
     }
 
     #[test]
@@ -687,15 +708,15 @@ mod tests {
         let base = Instant::now();
         let mut history = History::default();
         samples(&mut history, base, &[0, 1]);
-        history.mark_weight(at(base, 2), false);
+        weight(&mut history, at(base, 2), false);
         samples(&mut history, base, &[3]);
-        history.mark_weight(at(base, 4), true);
+        weight(&mut history, at(base, 4), true);
         samples(&mut history, base, &[5]);
         let view = at(base, 5);
         assert_eq!(history.differences(view).count(), 4);
         let expected = [(at(base, 2), false), (at(base, 4), true)];
         assert_eq!(marks(&history, view), expected);
-        assert_eq!(history.weight_changed_at(), Some(at(base, 4)));
+        assert_eq!(history.run_changed_at(), Some(at(base, 4)));
     }
 
     #[test]
@@ -703,24 +724,39 @@ mod tests {
         let base = Instant::now();
         let mut history = History::default();
         samples(&mut history, base, &[0]);
-        history.mark_weight(at(base, 1), false);
-        history.mark_weight(at(base, 2), true);
+        weight(&mut history, at(base, 1), false);
+        weight(&mut history, at(base, 2), true);
         assert_eq!(marks(&history, at(base, 2)), []);
         // The values of the run that now starts are not there yet.
-        assert_eq!(history.weight_changed_at(), Some(at(base, 2)));
+        assert_eq!(history.run_changed_at(), Some(at(base, 2)));
         samples(&mut history, base, &[3]);
-        history.mark_weight(at(base, 4), false);
+        weight(&mut history, at(base, 4), false);
         assert_eq!(marks(&history, at(base, 4)), [(at(base, 4), false)]);
+    }
+
+    #[test]
+    fn a_method_that_gave_no_sample_leaves_no_mark_of_its_own() {
+        let base = Instant::now();
+        let mut history = History::default();
+        samples(&mut history, base, &[0]);
+        history.mark_run(at(base, 1), single(true), single(false));
+        history.mark_run(at(base, 2), single(false), Method::Rtk);
+        let mark = |at, before, now| RunMark { at, before, now };
+        let seen: Vec<RunMark> = history.run_marks(at(base, 2)).copied().collect();
+        assert_eq!(seen, [mark(at(base, 2), single(true), Method::Rtk)]);
+        history.mark_run(at(base, 3), Method::Rtk, single(true));
+        assert_eq!(history.run_marks(at(base, 3)).count(), 0);
+        assert_eq!(history.run_changed_at(), Some(at(base, 3)));
     }
 
     #[test]
     fn a_change_without_a_sample_leaves_no_mark() {
         let base = Instant::now();
         let mut history = History::default();
-        history.mark_weight(at(base, 1), false);
+        weight(&mut history, at(base, 1), false);
         samples(&mut history, base, &[2]);
         assert_eq!(marks(&history, at(base, 2)), []);
-        assert_eq!(history.weight_changed_at(), None);
+        assert_eq!(history.run_changed_at(), None);
     }
 
     // The sample of 0 s is 601 s old at 601 s: it leaves, and the mark of 1 s with it.
@@ -729,14 +765,14 @@ mod tests {
         let base = Instant::now();
         let mut history = History::default();
         samples(&mut history, base, &[0]);
-        history.mark_weight(at(base, 1), false);
+        weight(&mut history, at(base, 1), false);
         samples(&mut history, base, &[2]);
         assert_eq!(marks(&history, at(base, 600)).len(), 1);
         assert_eq!(marks(&history, at(base, 601)), [], "no sample before it");
         samples(&mut history, base, &[601]);
         assert_eq!(history.differences(at(base, 601)).count(), 2);
         assert_eq!(marks(&history, at(base, 601)), []);
-        assert!(history.weight_marks.is_empty());
+        assert!(history.run_marks.is_empty());
     }
 
     #[test]
@@ -744,11 +780,11 @@ mod tests {
         let base = Instant::now();
         let mut history = History::default();
         samples(&mut history, base, &[0]);
-        history.mark_weight(at(base, 1), false);
+        weight(&mut history, at(base, 1), false);
         history.clear_differences();
         assert_eq!(history.differences(at(base, 1)).count(), 0);
-        assert!(history.weight_marks.is_empty());
-        assert_eq!(history.weight_changed_at(), None);
+        assert!(history.run_marks.is_empty());
+        assert_eq!(history.run_changed_at(), None);
     }
 
     #[test]
@@ -756,7 +792,7 @@ mod tests {
         let base = Instant::now();
         let mut history = History::whole();
         samples(&mut history, base, &[99, 100, 700]);
-        history.mark_weight(at(base, 750), false);
+        weight(&mut history, at(base, 750), false);
         samples(&mut history, base, &[800]);
         let times = |view: u64| -> Vec<Instant> {
             history.differences(at(base, view)).map(|s| s.0).collect()
@@ -805,7 +841,7 @@ mod tests {
         let base = Instant::now();
         let mut history = History::default();
         samples(&mut history, base, &[0]);
-        history.mark_weight(at(base, 10), false);
+        weight(&mut history, at(base, 10), false);
         samples(&mut history, base, &[20]);
         assert_eq!(history.differences(at(base, 5)).count(), 2);
         assert_eq!(marks(&history, at(base, 5)), [(at(base, 10), false)]);

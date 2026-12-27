@@ -272,12 +272,14 @@ impl Model {
         self.history.clear_differences();
     }
 
-    /// Goes on with `run`, which has another signal strength weight, after a change at
-    /// `at`: the data and the track of the run before go, its differences stay and get
-    /// a mark.
+    /// Goes on with `run`, which has another method, after a change at `at`: the data
+    /// and the track of the run before go, its differences stay and get a mark.
     pub(crate) fn change_spp(&mut self, run: SppRun, at: Instant) {
+        let before = self.spp.run().map(SppRun::method);
         self.restart_spp(run);
-        self.history.mark_weight(at, run.is_weighted());
+        if let Some(before) = before {
+            self.history.mark_run(at, before, run.method());
+        }
     }
 
     /// What every new run clears: its data and its track.

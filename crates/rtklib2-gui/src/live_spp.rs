@@ -79,6 +79,11 @@ pub(crate) struct SppRun {
 }
 
 impl SppRun {
+    /// The method of the run.
+    pub(crate) fn method(self) -> Method {
+        self.method
+    }
+
     /// True when the run weights by signal strength.
     pub(crate) fn is_weighted(self) -> bool {
         self.method == Method::Single { weighted: true }
