@@ -468,6 +468,27 @@ fn a_port_that_is_gone_is_forgotten_and_the_switch_goes_at_once() {
     assert!(rig.session.port.is_none());
 }
 
+// Each connection has one number, and a later one a greater number.
+#[test]
+fn each_connection_gives_its_messages_one_number() {
+    let numbers = |rig: &mut Rig| {
+        let (port, port_receiver) = mpsc::channel();
+        rig.commands.send(CasterCommand::Port(Some(port))).unwrap();
+        rig.commands.send(CasterCommand::Forward(false)).unwrap();
+        for _ in 0..2 {
+            assert_eq!(rig.session.step(Instant::now()), CasterFlow::Continue);
+        }
+        let handed = handed_over(&port_receiver);
+        assert_eq!(handed.len(), 3, "the switch and two reads");
+        let numbers: Vec<u32> = handed.iter().map(|c| c.connection).collect();
+        assert!(numbers.iter().all(|&n| n == numbers[0]), "{numbers:?}");
+        numbers[0]
+    };
+    let first = numbers(&mut rig(vec![vec![1], vec![2]], 8));
+    let second = numbers(&mut rig(vec![vec![1], vec![2]], 8));
+    assert!(first > 0 && second > first, "{first} {second}");
+}
+
 #[test]
 fn a_dropped_connection_reads_and_sends_nothing() {
     let link = FakeCaster {

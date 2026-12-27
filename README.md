@@ -159,7 +159,8 @@ ARM64.
   files and KML files. It shows the fix, the signals and the satellites of receivers,
   draws tracks on a globe and in plots, and compares them. It records the bytes of a
   receiver, makes RINEX files from a recording, and reads and changes the configuration
-  of the receiver. It takes corrections from an NTRIP caster, shows and records them, and
+  of the receiver. It computes a live position, single point or RTK with the base data of
+  a caster. It takes corrections from an NTRIP caster, shows and records them, and
   sends them to the receiver when you ask it to. It is a program, not part of the library,
   and it is not published on crates.io. [Guide][guide-gui].
 

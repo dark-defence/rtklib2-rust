@@ -7,12 +7,13 @@ use std::time::{Duration, Instant};
 use super::App;
 use crate::corrections::State;
 use crate::corrections::tests::{Fed, WAIT, fed};
+use crate::live_spp::SwitchStep;
 use crate::message::Latest;
 use crate::ntrip_session::CasterHandle;
 use crate::ntrip_session::tests::{messages_of, noon_pvt};
 use crate::panels::corrections::Ask;
 use crate::receivers::ReceiverId;
-use crate::session::{Command, Event, SessionHandle};
+use crate::session::{Command, Event, SessionCore, SessionHandle};
 
 /// How long a test waits for the port before it feeds the caster again.
 const RETRY: Duration = Duration::from_millis(50);
@@ -65,6 +66,19 @@ fn two() -> (App, ReceiverId, ReceiverId) {
     (app, a, b)
 }
 
+/// The commands of the port, given to the part of a port thread that needs no port.
+fn port_thread(port: &Port) -> SessionCore {
+    let mut core = SessionCore::new();
+    for command in port.0.try_iter() {
+        match command {
+            Command::StartSpp(run) => core.start_spp(run),
+            Command::Corrections(data) => core.push_base(data.connection, &data.frames),
+            _ => (),
+        }
+    }
+    core
+}
+
 /// Gives the entry `id` the connection `handle`.
 fn open(app: &mut App, id: ReceiverId, handle: CasterHandle) {
     let selected = app.receivers.selected().id();
@@ -88,6 +102,59 @@ fn the_corrections_of_one_receiver_never_reach_the_port_of_another() {
     let other = app.receivers.get(b).expect("B");
     assert_eq!(other.corrections.state, State::Idle);
     assert_eq!(other.corrections.received.bytes, 0);
+}
+
+// Both receivers compute RTK and only A, which is not selected, has a caster: its base
+// reaches its own run and not that of B. The method of each stays with its receiver.
+#[test]
+fn the_base_of_one_receiver_never_reaches_the_run_of_another() {
+    let (mut app, a, b) = two();
+    let (port_a, port_b) = (plug(&mut app, a), plug(&mut app, b));
+    for id in [a, b] {
+        app.receivers.select(id);
+        let _ = app.entry_mut().spp_switch.set(true, true);
+        let steps = app.entry_mut().spp_switch.set_method(true, true);
+        assert!(matches!(steps[..], [SwitchStep::Change(_)]));
+        let run = app.entry_mut().spp_switch.on_connect();
+        app.entry_mut().do_spp_steps(run);
+    }
+    let mut cores = [port_thread(&port_a), port_thread(&port_b)];
+    let (handle, feed, _) = fed();
+    open(&mut app, a, handle);
+    app.receivers.select(b);
+    let start = Instant::now();
+    let data = loop {
+        assert!(start.elapsed() < WAIT, "no corrections");
+        feed.send(message()).expect("fed");
+        poll(&mut app);
+        if let Ok(Command::Corrections(data)) = port_a.0.recv_timeout(RETRY)
+            && !data.frames.is_empty()
+        {
+            break data;
+        }
+    };
+    cores[0].push_base(data.connection, &data.frames);
+    assert!(
+        !port_b
+            .0
+            .try_iter()
+            .any(|command| matches!(command, Command::Corrections(_))),
+        "B got corrections"
+    );
+    let known = cores.map(|mut core| {
+        let update = core.take_spp_update(Instant::now());
+        update
+            .and_then(|update| update.base)
+            .is_some_and(|base| base.position_known)
+    });
+    assert_eq!(known, [true, false]);
+
+    app.receivers.select(a);
+    let _ = app.entry_mut().spp_switch.set_method(false, true);
+    for (id, rtk) in [(b, true), (a, false)] {
+        app.receivers.select(id);
+        assert_eq!(app.entry().spp_switch.is_rtk(), rtk);
+    }
 }
 
 // The actions of the view and of the left panel work on their own receiver; what was

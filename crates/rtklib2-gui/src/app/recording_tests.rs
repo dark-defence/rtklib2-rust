@@ -157,7 +157,12 @@ fn the_views_of_a_recording_say_their_own_words() {
         &rtklib2,
         &["Computed when the recording was opened, weight by signal strength on."],
     );
-    for part in ["rtklib2 SPP", "\nWeight by signal strength", "Restart"] {
+    for part in [
+        "rtklib2 position",
+        "Single point",
+        "\nWeight by signal strength",
+        "Restart",
+    ] {
         assert!(!rtklib2.contains(part), "{part}: {rtklib2}");
     }
     app.view = View::Receiver;

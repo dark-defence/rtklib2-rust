@@ -19,6 +19,7 @@ mod kml;
 mod kmz;
 mod known_point;
 mod layers;
+mod live_rtk;
 mod live_spp;
 mod map;
 mod message;
@@ -48,6 +49,12 @@ mod common;
 #[cfg(test)]
 #[path = "../../rtklib2-formats/tests/convbin/mod.rs"]
 mod convbin;
+#[cfg(test)]
+#[path = "../../rtklib2-formats/tests/live_frames/mod.rs"]
+mod live_frames;
+#[cfg(test)]
+#[path = "../../rtklib2-formats/tests/rtk_harness/mod.rs"]
+mod rtk_harness;
 
 /// Title of the main window.
 const WINDOW_TITLE: &str = "rtklib2 GUI";
