@@ -217,6 +217,10 @@ fn the_rtk_view_draws_each_of_its_states() {
             "Solution: corrected",
         ),
         (
+            one(failed(1.0, Error::NoCommonSatellites)),
+            "No solution: no common satellite",
+        ),
+        (
             one(failed(1.0, age)),
             "No solution: the base data are 31.4 s old, the limit is 30 s.",
         ),
@@ -242,9 +246,18 @@ fn the_rtk_view_draws_each_of_its_states() {
 // starts a new run.
 #[test]
 fn each_wait_for_the_base_ends() {
-    for (error, words) in [
-        (Error::NoBaseObservations, WAITS_FOR_BASE),
-        (Error::BasePositionUnknown, WAITS_FOR_POSITION),
+    // The notes of the row in the list are whole lines: the state texts hold their words.
+    for (error, words, note) in [
+        (
+            Error::NoBaseObservations,
+            WAITS_FOR_BASE,
+            "\nfor base data\n",
+        ),
+        (
+            Error::BasePositionUnknown,
+            WAITS_FOR_POSITION,
+            "\nfor the position of the base\n",
+        ),
     ] {
         let at = test_now();
         let waiting = || {
@@ -254,6 +267,7 @@ fn each_wait_for_the_base_ends() {
                 .apply(waiting_update(error.clone(), at));
             let drawn = draw_spp(&mut app);
             assert!(drawn.has(words), "premise: {}", drawn.text);
+            assert!(drawn.has(note), "premise: {}", drawn.text);
             app
         };
 
@@ -262,12 +276,14 @@ fn each_wait_for_the_base_ends() {
         app.entry_mut().model.apply(data);
         let drawn = draw_spp(&mut app);
         assert!(!drawn.has(words) && drawn.has("Solution: float"));
+        assert!(!drawn.has(note), "{}", drawn.text);
 
         let mut app = waiting();
         let lost = Event::Disconnected("Disconnected: gone".to_owned());
         app.entry_mut().model.apply(lost);
         let drawn = draw_spp(&mut app);
         assert!(!drawn.has(words), "{}", drawn.text);
+        assert!(!drawn.has(note), "{}", drawn.text);
         assert!(drawn.has("It starts when a port is open."));
 
         // The next connection of the port.
@@ -279,6 +295,7 @@ fn each_wait_for_the_base_ends() {
         app.entry_mut().do_spp_steps_at(steps, at);
         let drawn = draw_spp(&mut app);
         assert!(!drawn.has(words), "{}", drawn.text);
+        assert!(!drawn.has(note), "{}", drawn.text);
         assert!(drawn.has("Waiting for RXM-RAWX"), "{}", drawn.text);
     }
 }

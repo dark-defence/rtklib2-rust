@@ -1124,7 +1124,7 @@ what is missing.
 
 A solution is **fix** or **float**. With too few carrier phases it is **corrected**: code
 measurements only. The row **ratio** shows how clear the choice of the whole numbers of
-cycles is; a fix needs 3.0. With a base far away the solution mostly stays float. A fix
+cycles is; a fix needs 3.0. With a base far away the solution can stay float. A fix
 can be wrong too.
 
 The row **base** shows the age of the base data, the number of satellites and the distance.
