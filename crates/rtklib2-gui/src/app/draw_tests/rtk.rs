@@ -1,6 +1,7 @@
 //! Draw tests of the view rtklib2 with RTK. Made-up data.
 
 use rtklib2_core::Error;
+use rtklib2_core::ephemeris::LiveNavigationError;
 use rtklib2_core::spp::SolutionStatus;
 use rtklib2_formats::ubx::nav::{CarrierSolution, FixType};
 use rtklib2_stream::session::SessionEvent;
@@ -181,6 +182,107 @@ fn processed_points(app: &App) -> usize {
         .sum()
 }
 
+/// The state texts that wait for the base.
+const WAITS_FOR_BASE: &str = "Waiting for base data. They come from the caster";
+const WAITS_FOR_POSITION: &str = "Waiting for the position of the base station";
+
+/// An update with no facts of a base yet and one epoch without a solution.
+fn waiting_update(error: Error, at: Instant) -> Event {
+    let mut given = rtk_update(vec![failed(1.0, error)], at);
+    if let Event::Spp(update) = &mut given {
+        update.base = Some(BaseFacts::default());
+    }
+    given
+}
+
+// Each state of an RTK run is drawn with its words in both themes.
+#[test]
+fn the_rtk_view_draws_each_of_its_states() {
+    let one = |event| vec![event];
+    let age = Error::AgeOfDifferential { age: 31.4 };
+    let error = LiveNavigationError::InvalidTime;
+    let states = [
+        (one(failed(1.0, Error::NoBaseObservations)), WAITS_FOR_BASE),
+        (
+            one(failed(1.0, Error::BasePositionUnknown)),
+            WAITS_FOR_POSITION,
+        ),
+        (
+            one(rtk_solved(1.0, SolutionStatus::Float)),
+            "Solution: float",
+        ),
+        (one(rtk_solved(1.0, SolutionStatus::Fix)), "Solution: fix"),
+        (
+            one(rtk_solved(1.0, SolutionStatus::Dgps)),
+            "Solution: corrected",
+        ),
+        (
+            one(failed(1.0, age)),
+            "No solution: the base data are 31.4 s old, the limit is 30 s.",
+        ),
+        (
+            one(SessionEvent::Stopped { error }),
+            "Calculation stopped: invalid observation time.",
+        ),
+    ];
+    for theme in [egui::Theme::Light, egui::Theme::Dark] {
+        for (events, words) in &states {
+            let mut app = rtk_app();
+            app.ctx.set_theme(theme);
+            app.entry_mut()
+                .model
+                .apply(rtk_update(events.clone(), test_now()));
+            let drawn = draw_spp(&mut app);
+            assert!(drawn.has(words), "{words}: {}", drawn.text);
+        }
+    }
+}
+
+// Each wait for the base ends: the data come, the port is lost, or a new connection
+// starts a new run.
+#[test]
+fn each_wait_for_the_base_ends() {
+    for (error, words) in [
+        (Error::NoBaseObservations, WAITS_FOR_BASE),
+        (Error::BasePositionUnknown, WAITS_FOR_POSITION),
+    ] {
+        let at = test_now();
+        let waiting = || {
+            let mut app = rtk_app();
+            app.entry_mut()
+                .model
+                .apply(waiting_update(error.clone(), at));
+            let drawn = draw_spp(&mut app);
+            assert!(drawn.has(words), "premise: {}", drawn.text);
+            app
+        };
+
+        let mut app = waiting();
+        let data = rtk_update(vec![rtk_solved(2.0, SolutionStatus::Float)], at);
+        app.entry_mut().model.apply(data);
+        let drawn = draw_spp(&mut app);
+        assert!(!drawn.has(words) && drawn.has("Solution: float"));
+
+        let mut app = waiting();
+        let lost = Event::Disconnected("Disconnected: gone".to_owned());
+        app.entry_mut().model.apply(lost);
+        let drawn = draw_spp(&mut app);
+        assert!(!drawn.has(words), "{}", drawn.text);
+        assert!(drawn.has("It starts when a port is open."));
+
+        // The next connection of the port.
+        app.entry_mut()
+            .model
+            .begin_connect("/dev/x", TagIssuer::default(), &[]);
+        app.entry_mut().model.apply(Event::Opened);
+        let steps = app.entry_mut().spp_switch.on_connect();
+        app.entry_mut().do_spp_steps_at(steps, at);
+        let drawn = draw_spp(&mut app);
+        assert!(!drawn.has(words), "{}", drawn.text);
+        assert!(drawn.has("Waiting for RXM-RAWX"), "{}", drawn.text);
+    }
+}
+
 // The longest state text, the boxes, the radio buttons and the rows lie inside a small
 // window in both themes. A frame with a clash of two ids fails in `frame_of`.
 #[test]
@@ -214,6 +316,29 @@ fn the_rtk_view_fits_a_small_window() {
         ] {
             assert_in_view(&texts, size, |text| text.contains(part), part);
         }
+        for (text, rect, _) in &texts {
+            assert!(rect.right() <= size.x, "{theme:?} {text}: {rect:?}");
+        }
+
+        // A newest epoch with a solution and a pair has the longest rows.
+        let events = vec![rtk_solved(1.0, SolutionStatus::Float)];
+        app.entry_mut().model.apply(rtk_update(events, at));
+        for _ in 0..FRAMES {
+            let ctx = app.ctx.clone();
+            frame_of(&ctx, size, Vec::new(), |ui| app.draw(ui));
+            shapes = clipped_of(&mut app, size, Vec::new());
+        }
+        let texts = placed_texts(&shapes);
+        for part in [
+            "Solution: float",
+            "Q 2 float",
+            "a fix needs 3.0",
+            "12.3 km away",
+        ] {
+            assert_in_view(&texts, size, |text| text.contains(part), part);
+        }
+        let receiver = ", with corrections, dt";
+        assert!(texts.iter().any(|(text, ..)| text.contains(receiver)));
         for (text, rect, _) in &texts {
             assert!(rect.right() <= size.x, "{theme:?} {text}: {rect:?}");
         }
