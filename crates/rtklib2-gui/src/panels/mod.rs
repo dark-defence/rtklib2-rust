@@ -6,6 +6,7 @@ use rtklib2_core::sat::{Satellite, System};
 use rtklib2_formats::ubx::ids;
 use rtklib2_formats::ubx::nav_sat::{Health, SignalQuality};
 
+use crate::layers::{Mark, paint_mark};
 use crate::track::SolutionKind;
 
 pub(crate) mod config;
@@ -55,6 +56,9 @@ pub(crate) fn keep_together<const N: usize>(
 
 /// The width of a separator, points: the default of `egui::Separator`.
 const SEPARATOR_WIDTH: f32 = 6.0;
+
+/// The radius of the mark of a state line, points.
+const STATE_RADIUS: f32 = 6.0;
 
 /// [`keep_together`] for a group that a separator sets off from the one before it.
 /// The separator is drawn only when the group stays in that line.
@@ -264,6 +268,19 @@ pub(crate) fn system_name(system: Option<System>) -> &'static str {
         // `System` is `non_exhaustive`, so `Some(_)` needs an arm of its own.
         None | Some(_) => "other",
     }
+}
+
+/// A line that says a state: a mark of its shape in the colour of `kind`, and the
+/// words, so that the colour never stands alone.
+pub(crate) fn marked_state(ui: &mut egui::Ui, mark: Mark, kind: SolutionKind, words: &str) {
+    ui.horizontal(|ui| {
+        let side = egui::Vec2::splat(2.0 * STATE_RADIUS + 2.0);
+        let (rect, response) = ui.allocate_exact_size(side, egui::Sense::hover());
+        let color = kind_color(kind, ui.visuals().dark_mode);
+        paint_mark(ui.painter(), rect.center(), STATE_RADIUS, mark, color);
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, words));
+        ui.add(egui::Label::new(words).wrap());
+    });
 }
 
 /// The colour of a kind of solution, for the dark and the light theme.

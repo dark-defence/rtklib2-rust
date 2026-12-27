@@ -1,5 +1,5 @@
-//! The view "rtklib2": the live SPP solution of rtklib2 next to the receiver
-//! solution.
+//! The view "rtklib2": the live position of rtklib2, single point or RTK, next to the
+//! receiver solution.
 //!
 //! [`spp_view`] makes every text of the view from the model, so tests check the texts;
 //! [`show`] only draws them. The view makes no request and no status text. It returns the
@@ -8,8 +8,10 @@
 use std::time::Instant;
 
 use eframe::egui;
+use rtklib2_core::Error;
 use rtklib2_core::coord::ecef_to_geodetic;
 use rtklib2_core::ephemeris::LiveNavigationError;
+use rtklib2_core::rtk::{RtkMode, RtkOptions};
 use rtklib2_core::sat::System;
 use rtklib2_core::spp::{Solution, SolutionStatus, SppOptions};
 use rtklib2_formats::ubx::Message;
@@ -20,14 +22,18 @@ use rtklib2_stream::session::SessionStats;
 
 use super::dashboard::{LineData, Mark, PlotSpec, line_data, time_plot, x_seconds};
 use super::fix::{PVT_DEGREE_DECIMALS, PVT_METRE_DECIMALS, fix_type_text};
-use super::{STALE_COLOR, none_text, place_text, system_name, yes_no};
+use super::{STALE_COLOR, distance_text, marked_state, none_text, place_text, system_name, yes_no};
 use crate::app::OUTPUTS_STAY_TEXT;
 use crate::compare::Difference;
 use crate::history::HISTORY_WINDOW;
 use crate::history::{History, RunMark};
+use crate::layers::{Mark as StateMark, kind_name};
+use crate::live_rtk::{BaseFacts, rtk_options};
 use crate::live_spp::{
-    Method, Newest, PAIR_GAP, SppModel, SppRun, SppState, SppSwitch, WEIGHT_SNR_ERROR, spp_options,
+    Method, Newest, PAIR_GAP, PairView, SppModel, SppRun, SppState, SppSwitch, WEIGHT_SNR_ERROR,
+    spp_options,
 };
+use crate::track::SolutionKind;
 
 /// The text of the check box.
 const SWITCH_LABEL: &str = "rtklib2 SPP";
@@ -43,6 +49,12 @@ const STARTS_TEXT: &str = "rtklib2 SPP is on. It starts when a port is open.";
 
 /// The state text of a solution.
 const SOLUTION_TEXT: &str = "Solution";
+
+/// The state texts of RTK without base data and without the position of the base.
+const WAITS_FOR_BASE_TEXT: &str =
+    "Waiting for base data. They come from the caster of the view Corrections.";
+const WAITS_FOR_POSITION_TEXT: &str =
+    "Waiting for the position of the base station (RTCM 3 message 1005 or 1006).";
 
 /// Existing switch starts a new calculation run; receiver and recording stay active.
 const RESTART_TEXT: &str = "Turn rtklib2 SPP off, then on to start a new run.";
@@ -86,6 +98,14 @@ const DT_DECIMALS: usize = 1;
 /// Decimals of the gap in the no-pair text in ms: as `dt` (start value).
 const GAP_DECIMALS: usize = DT_DECIMALS;
 
+/// Decimals of the age of the base data in s and of the ratio (start values,
+/// `untested`).
+const AGE_DECIMALS: usize = 1;
+const RATIO_DECIMALS: usize = 1;
+
+/// The value of the row "ratio" of a solution without one.
+const NO_RATIO_TEXT: &str = "none";
+
 /// Decimals of the elevation mask in degrees: the mask is a whole number of degrees.
 const MASK_DECIMALS: usize = 0;
 
@@ -112,6 +132,8 @@ pub(crate) struct SppView {
     pub(crate) klobuchar: Option<String>,
     /// The state text.
     pub(crate) state: String,
+    /// The type of an RTK solution: its mark stands before the state text.
+    pub(crate) mark: Option<SolutionKind>,
     /// The rows of the grid: name and value. Empty before the first epoch.
     pub(crate) rows: Vec<(&'static str, String)>,
     /// The values are older than the stale limit.
@@ -142,6 +164,36 @@ fn options_text(options: &SppOptions) -> String {
         systems.join(", "),
         options.elevation_mask.to_degrees(),
         if options.raim { "on" } else { "off" }
+    )
+}
+
+/// The options of RTK as a text: "RTK kinematic, GPS, GLONASS, Galileo, BeiDou, 2
+/// frequencies, elevation mask 15 deg, weight by elevation, base data at most 30 s
+/// old".
+fn rtk_options_text(options: &RtkOptions) -> String {
+    let mode = match options.mode {
+        RtkMode::Kinematic => "kinematic",
+        RtkMode::Static => "static",
+        // `RtkMode` is `#[non_exhaustive]`.
+        _ => "other mode",
+    };
+    let systems: Vec<&str> = options
+        .systems
+        .iter()
+        .map(|system| system_name(Some(*system)))
+        .collect();
+    let weight = if options.snr_error > 0.0 {
+        "elevation and signal strength"
+    } else {
+        "elevation"
+    };
+    format!(
+        "RTK {mode}, {}, {} frequencies, elevation mask {:.MASK_DECIMALS$} deg, weight by \
+         {weight}, base data at most {} s old",
+        systems.join(", "),
+        options.frequencies,
+        options.elevation_mask.to_degrees(),
+        options.max_age
     )
 }
 
@@ -189,11 +241,12 @@ fn solution_text(solution: &Solution) -> String {
         format!(
             "Q {}{}",
             solution.status.q(),
-            // The word "single" only for a single solution.
-            if solution.status == SolutionStatus::Single {
-                " single"
-            } else {
-                ""
+            // A word only for the types that a run of this view gives.
+            match solution.status {
+                SolutionStatus::Single => " single",
+                SolutionStatus::Float => " float",
+                SolutionStatus::Fix => " fix",
+                _ => "",
             }
         ),
         format!("ns {}", solution.satellites),
@@ -263,28 +316,72 @@ fn other_systems_text(solution: &Solution) -> String {
     names.join(", ")
 }
 
-/// The rows of the grid for the newest epoch.
-fn rows_of(newest: &Newest, spp: &SppModel) -> Vec<(&'static str, String)> {
+/// The value of the row "receiver": its position, its fix type, with what corrections
+/// say, and the time between the two epochs.
+fn receiver_text(pair: &PairView) -> String {
+    let corrected = match pair.kind {
+        SolutionKind::Fix => ", RTK fix",
+        SolutionKind::Float => ", RTK float",
+        SolutionKind::Corrected => ", with corrections",
+        SolutionKind::Single | SolutionKind::Other => "",
+    };
+    format!(
+        "{}, {}{corrected}, dt {:.DT_DECIMALS$} ms",
+        position_text(
+            pair.receiver.lat_deg,
+            pair.receiver.lon_deg,
+            pair.receiver.height_m
+        ),
+        fix_type_text(pair.fix_type),
+        pair.dt_s * MS_PER_SECOND
+    )
+}
+
+/// The value of the row "ratio": the ratio of the newest solution and the ratio that a
+/// fix needs.
+fn ratio_text(solution: &Solution) -> String {
+    match solution.ratio.filter(|&ratio| ratio > 0.0) {
+        Some(ratio) => {
+            let needed = rtk_options().rtk.ambiguity.ratio_threshold;
+            format!("{ratio:.RATIO_DECIMALS$}, a fix needs {needed:.RATIO_DECIMALS$}")
+        }
+        None => NO_RATIO_TEXT.to_owned(),
+    }
+}
+
+/// The value of the row "base"; `None` before the newest epoch used a base epoch.
+fn base_text(base: BaseFacts) -> Option<String> {
+    let mut text = format!(
+        "data {:.AGE_DECIMALS$} s old, {} satellites",
+        base.age_s?, base.satellites?
+    );
+    if let Some(distance) = base.baseline_m {
+        text.push_str(&format!(", {} away", distance_text(distance)));
+    }
+    Some(text)
+}
+
+/// The rows of the grid for the newest epoch. `rtk`: the run is RTK.
+fn rows_of(newest: &Newest, spp: &SppModel, rtk: bool) -> Vec<(&'static str, String)> {
     let (week, tow) = newest.time.to_gps_week();
     let mut rows = vec![("Epoch", format!("GPS week {week}, {tow:.TOW_DECIMALS$} s"))];
-    if let Ok(solution) = &newest.result {
+    let solution = newest.result.as_ref().ok();
+    if let Some(solution) = solution {
         rows.push(("rtklib2", solution_text(solution)));
-        rows.push((OTHER_SYSTEMS_NAME, other_systems_text(solution)));
+        // The time offsets of an RTK solution can be those of an earlier epoch.
+        if rtk {
+            rows.push(("ratio", ratio_text(solution)));
+        } else {
+            rows.push((OTHER_SYSTEMS_NAME, other_systems_text(solution)));
+        }
+    }
+    if let Some(text) = spp.base().and_then(base_text) {
+        rows.push(("base", text));
+    }
+    if solution.is_some() {
         match &newest.pair {
             Some(pair) => {
-                rows.push((
-                    "receiver",
-                    format!(
-                        "{}, {}, dt {:.DT_DECIMALS$} ms",
-                        position_text(
-                            pair.receiver.lat_deg,
-                            pair.receiver.lon_deg,
-                            pair.receiver.height_m
-                        ),
-                        fix_type_text(pair.fix_type),
-                        pair.dt_s * MS_PER_SECOND
-                    ),
-                ));
+                rows.push(("receiver", receiver_text(pair)));
                 rows.push(("difference", difference_text(&pair.difference)));
             }
             None => {
@@ -294,15 +391,40 @@ fn rows_of(newest: &Newest, spp: &SppModel) -> Vec<(&'static str, String)> {
         }
     }
     let counts = spp.counts();
+    let fixed = if rtk {
+        format!(" ({} fix)", counts.fixed)
+    } else {
+        String::new()
+    };
     rows.push((
         "epochs",
         format!(
-            "{} with a solution, {} without, {} paired",
+            "{} with a solution{fixed}, {} without, {} paired",
             counts.with_solution, counts.without_solution, counts.paired
         ),
     ));
-    rows.push(("library", library_text(spp.stats().unwrap_or_default())));
+    let mut library = library_text(spp.stats().unwrap_or_default());
+    if let Some(base) = spp.base() {
+        library.push_str(&format!(
+            ", base: bad messages {}, before the first epoch {}",
+            base.bad_messages, base.without_time
+        ));
+    }
+    rows.push(("library", library));
     rows
+}
+
+/// The state text of a newest epoch without a solution though orbits are known.
+fn no_solution_text(error: &Error) -> String {
+    match error {
+        Error::AgeOfDifferential { age } if *age > 0.0 => format!(
+            "No solution: the base data are {age:.AGE_DECIMALS$} s old, the limit is {} s. \
+             See the view Corrections.",
+            rtk_options().rtk.max_age
+        ),
+        // The `Display` text of the library, never `Debug`.
+        _ => format!("No solution: {error}"),
+    }
 }
 
 /// The texts of the view. `switch` holds the check boxes; `connected` tells whether a
@@ -314,16 +436,20 @@ pub(crate) fn spp_view(
     now: Instant,
 ) -> SppView {
     let switch_on = switch.is_on();
-    let weighted = spp
+    let method = spp
         .run()
         .filter(|_| switch_on)
-        .map_or(switch.is_weighted(), SppRun::is_weighted);
-    let options = spp_options(weighted);
+        .map_or(switch.method(), SppRun::method);
+    let rtk = method == Method::Rtk;
     let mut view = SppView {
-        options: options_text(&options),
+        options: match method {
+            Method::Single { weighted } => options_text(&spp_options(weighted)),
+            Method::Rtk => rtk_options_text(&rtk_options().rtk),
+        },
         ephemerides: None,
         klobuchar: None,
         state: OFF_TEXT.to_owned(),
+        mark: None,
         rows: Vec::new(),
         grey: false,
         plot: false,
@@ -352,20 +478,28 @@ pub(crate) fn spp_view(
         view.plot = false;
         return view;
     }
+    let result = spp.newest().map(|newest| &newest.result);
     view.state = match state {
         SppState::WaitsForMeasurements => format!("Waiting for {}", Rawx::NAME),
-        SppState::Solution => SOLUTION_TEXT.to_owned(),
+        SppState::Solution => match result {
+            Some(Ok(solution)) if rtk => {
+                let kind = SolutionKind::of(solution.status);
+                view.mark = Some(kind);
+                format!("{SOLUTION_TEXT}: {}", kind_name(kind))
+            }
+            _ => SOLUTION_TEXT.to_owned(),
+        },
+        SppState::WaitsForBase => WAITS_FOR_BASE_TEXT.to_owned(),
+        SppState::WaitsForBasePosition => WAITS_FOR_POSITION_TEXT.to_owned(),
         SppState::WaitsForOrbits => format!("Waiting for ephemerides ({})", Sfrbx::NAME),
-        // The `Display` text of the library, never `Debug`.
-        SppState::NoSolution => spp
-            .newest()
-            .and_then(|newest| newest.result.as_ref().err())
-            .map_or_else(String::new, |error| format!("No solution: {error}")),
+        SppState::NoSolution => result
+            .and_then(|result| result.as_ref().err())
+            .map_or_else(String::new, no_solution_text),
         SppState::NotStarted | SppState::Off | SppState::Stopped => STARTS_TEXT.to_owned(),
     };
     // Without an open port the kept values stay and turn grey.
     if let Some(newest) = spp.newest() {
-        view.rows = rows_of(newest, spp);
+        view.rows = rows_of(newest, spp, rtk);
         view.grey = spp.is_grey(now);
     }
     view
@@ -511,7 +645,12 @@ pub(crate) fn show(
                     }
                 });
             }
-            ui.label(&view.state);
+            match view.mark {
+                Some(kind) => marked_state(ui, StateMark::Circle, kind, &view.state),
+                None => {
+                    ui.label(&view.state);
+                }
+            }
             if !view.rows.is_empty() {
                 egui::Grid::new(GRID_ID)
                     .num_columns(2)
@@ -602,11 +741,13 @@ mod tests {
     use std::time::Duration;
 
     use rtklib2_core::Error;
+    use rtklib2_formats::ubx::nav::{CarrierSolution, FixType};
+    use rtklib2_stream::session::SessionEvent;
 
     use super::*;
     use crate::live_spp::StoreSummary;
     use crate::live_spp::tests::{
-        ecef, failed, live, pvt, solved, solved_with_offsets, started, update,
+        ecef, epoch_time, failed, live, pvt, solution, solved, solved_with_offsets, started, update,
     };
     use crate::panels::dashboard::lines_are_grey;
 
@@ -700,6 +841,167 @@ mod tests {
             let lines = [&plot.horizontal, &plot.up];
             assert_eq!(lines_are_grey(lines, at(now)), grey, "{now} s");
             assert_eq!(lines.map(|line| line.newest), [None, None]);
+        }
+    }
+
+    /// An RTK model that had one update with these events and facts, and the check
+    /// boxes with RTK chosen.
+    fn rtk_run(
+        events: Vec<rtklib2_stream::session::SessionEvent>,
+        base: BaseFacts,
+        at: Instant,
+    ) -> (SppModel, SppSwitch) {
+        let run = SppRun::test_rtk(1);
+        let mut model = SppModel::new();
+        model.start(run);
+        let mut update = with_store(events, at);
+        update.run = run;
+        update.base = Some(base);
+        model.on_update(update);
+        let mut switch = boxes(true);
+        switch.set_method(true, false);
+        (model, switch)
+    }
+
+    /// An epoch with a solution of this status, age and ratio.
+    fn rtk_solved(status: SolutionStatus, ratio: Option<f64>) -> SessionEvent {
+        let time = epoch_time(2.0);
+        let mut made = solution(time, ecef(0.0, 0.0, 0.0));
+        made.status = status;
+        made.ratio = ratio;
+        SessionEvent::Epoch {
+            time,
+            result: Ok(made),
+        }
+    }
+
+    #[test]
+    fn the_options_of_rtk_are_those_of_the_session() {
+        let now = Instant::now();
+        let (model, switch) = rtk_run(Vec::new(), BaseFacts::default(), now);
+        assert_eq!(
+            spp_view(&model, &switch, true, now).options,
+            "RTK kinematic, GPS, GLONASS, Galileo, BeiDou, 2 frequencies, elevation mask \
+             15 deg, weight by elevation, base data at most 30 s old"
+        );
+    }
+
+    #[test]
+    fn the_state_texts_of_rtk() {
+        let now = Instant::now();
+        let age = |age| Error::AgeOfDifferential { age };
+        for (error, text) in [
+            (
+                Error::NoBaseObservations,
+                "Waiting for base data. They come from the caster of the view Corrections.",
+            ),
+            (
+                Error::BasePositionUnknown,
+                "Waiting for the position of the base station (RTCM 3 message 1005 or 1006).",
+            ),
+            (
+                age(31.4),
+                "No solution: the base data are 31.4 s old, the limit is 30 s. See the \
+                 view Corrections.",
+            ),
+            (
+                age(30.06),
+                "No solution: the base data are 30.1 s old, the limit is 30 s. See the \
+                 view Corrections.",
+            ),
+            (
+                age(-31.0),
+                "No solution: age of differential error: -31.0 s",
+            ),
+            (
+                Error::NoCommonSatellites,
+                "No solution: no common satellite",
+            ),
+        ] {
+            let (model, switch) = rtk_run(vec![failed(1.0, error)], BaseFacts::default(), now);
+            let view = spp_view(&model, &switch, true, now);
+            assert_eq!((view.state.as_str(), view.mark), (text, None));
+        }
+        for (status, text, kind) in [
+            (SolutionStatus::Fix, "Solution: fix", SolutionKind::Fix),
+            (
+                SolutionStatus::Float,
+                "Solution: float",
+                SolutionKind::Float,
+            ),
+        ] {
+            let events = vec![rtk_solved(status, None)];
+            let (model, switch) = rtk_run(events, BaseFacts::default(), now);
+            let view = spp_view(&model, &switch, true, now);
+            assert_eq!((view.state.as_str(), view.mark), (text, Some(kind)));
+        }
+    }
+
+    #[test]
+    fn the_rows_of_rtk() {
+        let now = Instant::now();
+        let facts = BaseFacts {
+            satellites: Some(24),
+            position_known: true,
+            age_s: Some(1.24),
+            baseline_m: Some(12_340.0),
+            bad_messages: 1,
+            without_time: 2,
+        };
+        let events = vec![rtk_solved(SolutionStatus::Float, Some(1.83))];
+        let (mut model, switch) = rtk_run(events, facts, now);
+        let mut fix = pvt(2000, true, Some(0.0));
+        fix.fix_type = FixType::Fix3D;
+        fix.carrier_solution = CarrierSolution::Float;
+        model.observe_fix(&live(fix, now));
+        let view = spp_view(&model, &switch, true, now);
+        let names: Vec<&str> = view.rows.iter().map(|row| row.0).collect();
+        assert_eq!(
+            names,
+            [
+                "Epoch",
+                "rtklib2",
+                "ratio",
+                "base",
+                "receiver",
+                "difference",
+                "epochs",
+                "library"
+            ]
+        );
+        let value = |name| &view.rows.iter().find(|row| row.0 == name).unwrap().1;
+        assert!(
+            value("rtklib2").contains(", Q 2 float, ns 9, sd E "),
+            "{:?}",
+            view.rows
+        );
+        assert_eq!(value("ratio"), "1.8, a fix needs 3.0");
+        assert_eq!(value("base"), "data 1.2 s old, 24 satellites, 12.3 km away");
+        assert!(value("receiver").contains(", RTK float, dt 0.0 ms"));
+        assert_eq!(
+            value("epochs"),
+            "1 with a solution (0 fix), 0 without, 1 paired"
+        );
+        assert!(value("library").ends_with(", base: bad messages 1, before the first epoch 2"));
+        // Without a solution the row of the base stays, without a distance.
+        let facts = BaseFacts {
+            baseline_m: None,
+            ..facts
+        };
+        let events = vec![failed(1.0, Error::NoCommonSatellites)];
+        let (model, switch) = rtk_run(events, facts, now);
+        let view = spp_view(&model, &switch, true, now);
+        let names: Vec<&str> = view.rows.iter().map(|row| row.0).collect();
+        assert_eq!(names, ["Epoch", "base", "epochs", "library"]);
+        assert_eq!(view.rows[1].1, "data 1.2 s old, 24 satellites");
+    }
+
+    #[test]
+    fn a_ratio_of_zero_or_none_is_none() {
+        for ratio in [None, Some(0.0)] {
+            let mut made = solution(epoch_time(1.0), [0.0; 3]);
+            made.ratio = ratio;
+            assert_eq!(ratio_text(&made), "none");
         }
     }
 

@@ -76,6 +76,8 @@ const BASE_HOVER: &str = "The receiver is in base mode: it holds a fixed point a
 const STARTS_NOTE: &str = "starts with Connect";
 const MEASUREMENTS_NOTE: &str = "for raw measurements";
 const ORBITS_NOTE: &str = "for satellite orbits, about a minute";
+const BASE_DATA_NOTE: &str = "for base data";
+const BASE_POSITION_NOTE: &str = "for the position of the base";
 
 /// The hover text of the box of rtklib2 while its calculation is off.
 const BOX_HOVER: &str = "Starts the calculation of rtklib2. It turns on raw measurements in the \
@@ -477,6 +479,8 @@ fn row_of(
                 SppState::NotStarted if track.is_none() => Some(waits(STARTS_NOTE)),
                 SppState::WaitsForMeasurements => Some(waits(MEASUREMENTS_NOTE)),
                 SppState::WaitsForOrbits => Some(waits(ORBITS_NOTE)),
+                SppState::WaitsForBase => Some(waits(BASE_DATA_NOTE)),
+                SppState::WaitsForBasePosition => Some(waits(BASE_POSITION_NOTE)),
                 // Orbits come one by one: no solution before the first one is a start.
                 SppState::NoSolution if spp.counts().with_solution == 0 => {
                     Some(waits(&format!("satellite orbits so far: {}", spp.orbits())))
@@ -2053,6 +2057,13 @@ mod tests {
         let error = || failed(1.0, Error::TooFewSatellites { used: 3 });
         let mut spp = started();
         assert_eq!(row(&spp, None, None), waits("for raw measurements"));
+        for (error, note) in [
+            (Error::NoBaseObservations, "for base data"),
+            (Error::BasePositionUnknown, "for the position of the base"),
+        ] {
+            spp.on_update(update(1, vec![failed(1.0, error)], at));
+            assert_eq!(row(&spp, None, None), waits(note));
+        }
         spp.on_update(update(1, vec![error()], at));
         assert_eq!(
             row(&spp, None, None),

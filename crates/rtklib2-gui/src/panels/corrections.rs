@@ -12,10 +12,10 @@ use rtklib2_formats::ntrip::SourceTableEntry;
 
 use super::dashboard::{LINE_COLOR, LineData, PlotSpec, time_plot};
 use super::plots::Y_AXIS_WIDTH;
-use super::{distance_text, kind_color, number_text, place_text, shown_text, value_label};
+use super::{distance_text, marked_state, number_text, place_text, shown_text, value_label};
 use crate::corrections::{Corrections, FileState, State, Table, distance_m, station_position};
 use crate::history::HISTORY_WINDOW;
-use crate::layers::{Mark, paint_mark};
+use crate::layers::Mark;
 use crate::message::{LiveData, RATE_WINDOW, STALE_LIMIT, is_stale};
 use crate::ntrip_session::{GGA_PERIOD, gga_fix};
 use crate::track::SolutionKind;
@@ -52,9 +52,6 @@ const FILE_HINT: &str = "Record in the left panel also saves the corrections, in
 
 /// The widest field of the form, points.
 const FIELD_WIDTH: f32 = 260.0;
-
-/// The radius of the mark of the state, points.
-const STATE_RADIUS: f32 = 6.0;
 
 /// Most characters of the reason of the end in the state line: the reason is cut when
 /// it is taken, so this only bounds its escapes.
@@ -193,14 +190,7 @@ fn state_of(corrections: &Corrections, now: Instant) -> (Mark, SolutionKind, Str
 /// The mark and the words of the state, and the age of the newest data.
 fn state_line(ui: &mut egui::Ui, corrections: &Corrections, now: Instant) {
     let (mark, kind, words) = state_of(corrections, now);
-    ui.horizontal(|ui| {
-        let side = egui::Vec2::splat(2.0 * STATE_RADIUS + 2.0);
-        let (rect, response) = ui.allocate_exact_size(side, egui::Sense::hover());
-        let color = kind_color(kind, ui.visuals().dark_mode);
-        paint_mark(ui.painter(), rect.center(), STATE_RADIUS, mark, color);
-        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, words.as_str()));
-        ui.add(egui::Label::new(words.as_str()).wrap());
-    });
+    marked_state(ui, mark, kind, &words);
     if let Some(at) = corrections.received.last_data {
         let seen = corrections.received.seen_at(now);
         let age = seen.saturating_duration_since(at).as_secs_f64();

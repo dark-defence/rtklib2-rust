@@ -31,7 +31,7 @@ use rtklib2_core::Error;
 use rtklib2_core::coord::EcefPosition;
 use rtklib2_core::ephemeris::{LiveNavigationError, Navigation};
 use rtklib2_core::sat::{Satellite, System};
-use rtklib2_core::spp::{Solution, SppOptions};
+use rtklib2_core::spp::{Solution, SolutionStatus, SppOptions};
 use rtklib2_core::time::Time;
 use rtklib2_formats::rtcm3::Rtcm3Frame;
 use rtklib2_formats::ubx::Frame;
@@ -40,9 +40,10 @@ use rtklib2_stream::session::{SessionEvent, SessionStats, UbxSppSession};
 
 use crate::compare::{Difference, difference};
 use crate::history::{GeoPoint, SHORTEST_MEASUREMENT_PERIOD};
-use crate::live_rtk::{BaseFacts, RtkEngine};
+use crate::live_rtk::{BaseFacts, RtkEngine, rtk_options};
 use crate::message::{LiveData, STALE_LIMIT, is_stale};
 use crate::session::{MessageSet, Request};
+use crate::track::{SolutionKind, receiver_kind};
 
 /// The longest time without a copy of the broadcast records in an update. The window
 /// drops updates while it does not run, so a record that it missed comes again.
@@ -455,6 +456,17 @@ impl SppSwitch {
         }
     }
 
+    /// The method that the boxes give the next run.
+    pub(crate) fn method(&self) -> Method {
+        if self.rtk {
+            Method::Rtk
+        } else {
+            Method::Single {
+                weighted: self.weighted,
+            }
+        }
+    }
+
     /// True when RTK is chosen.
     pub(crate) fn is_rtk(&self) -> bool {
         self.rtk
@@ -474,16 +486,9 @@ impl SppSwitch {
     /// starts.
     fn next_run(&mut self) -> SppRun {
         self.last_run = self.last_run.wrapping_add(1);
-        let method = if self.rtk {
-            Method::Rtk
-        } else {
-            Method::Single {
-                weighted: self.weighted,
-            }
-        };
         SppRun {
             number: self.last_run,
-            method,
+            method: self.method(),
         }
     }
 
@@ -557,6 +562,7 @@ impl SppSwitch {
 struct StoredFix {
     itow_ms: u32,
     fix_type: FixType,
+    kind: SolutionKind,
     point: GeoPoint,
     arrived: Instant,
 }
@@ -588,6 +594,8 @@ fn fix_dt(solution_time: Time, itow_ms: u32) -> Option<f64> {
 pub(crate) struct PairView {
     /// The fix type of the NAV-PVT.
     pub(crate) fix_type: FixType,
+    /// The kind of the receiver's solution: fix, float, with corrections or other.
+    pub(crate) kind: SolutionKind,
     /// The position of the NAV-PVT.
     pub(crate) receiver: GeoPoint,
     /// The time of the solution minus the time of the fix, in s.
@@ -615,6 +623,8 @@ pub(crate) struct Newest {
 pub(crate) struct EpochCounts {
     /// Epochs with a solution.
     pub(crate) with_solution: u64,
+    /// Those of them whose solution is a fix.
+    pub(crate) fixed: u64,
     /// Epochs without a solution.
     pub(crate) without_solution: u64,
     /// Solutions that have a pair.
@@ -643,6 +653,10 @@ pub(crate) enum SppState {
     WaitsForMeasurements,
     /// The newest epoch has a solution.
     Solution,
+    /// RTK: the newest epoch had no base data.
+    WaitsForBase,
+    /// RTK: the newest epoch had no position of the base.
+    WaitsForBasePosition,
     /// The newest epoch has no solution and no orbit of a used system is known.
     WaitsForOrbits,
     /// The newest epoch has no solution though orbits are known.
@@ -657,6 +671,7 @@ pub(crate) struct SppModel {
     stopped: Option<LiveNavigationError>,
     store: StoreSummary,
     stats: Option<SessionStats>,
+    base: Option<BaseFacts>,
     newest: Option<Newest>,
     counts: EpochCounts,
     /// The last [`FIX_BUFFER`] fixes, in order of arrival.
@@ -676,6 +691,7 @@ impl SppModel {
             stopped: None,
             store: StoreSummary::default(),
             stats: None,
+            base: None,
             newest: None,
             counts: EpochCounts::default(),
             fixes: VecDeque::new(),
@@ -716,12 +732,18 @@ impl SppModel {
         self.stats
     }
 
-    /// The number of satellites of the used systems that have an orbit.
+    /// What is known of the base; `None` for a single point run.
+    pub(crate) fn base(&self) -> Option<BaseFacts> {
+        self.base
+    }
+
+    /// The number of satellites of the systems of the method that have an orbit.
     pub(crate) fn orbits(&self) -> usize {
-        LIVE_SYSTEMS
-            .iter()
-            .map(|&system| self.store.count(system))
-            .sum()
+        let count = |systems: &[System]| systems.iter().map(|&s| self.store.count(s)).sum();
+        match self.run.map(SppRun::method) {
+            Some(Method::Rtk) => count(&rtk_options().rtk.systems),
+            _ => count(&LIVE_SYSTEMS),
+        }
     }
 
     /// Where the solution stands with the switch `switch_on` and a port open
@@ -739,6 +761,15 @@ impl SppModel {
         match &self.newest {
             None => SppState::WaitsForMeasurements,
             Some(Newest { result: Ok(_), .. }) => SppState::Solution,
+            // Only an RTK session gives these two errors.
+            Some(Newest {
+                result: Err(Error::NoBaseObservations),
+                ..
+            }) => SppState::WaitsForBase,
+            Some(Newest {
+                result: Err(Error::BasePositionUnknown),
+                ..
+            }) => SppState::WaitsForBasePosition,
             Some(_) if self.orbits() == 0 => SppState::WaitsForOrbits,
             Some(_) => SppState::NoSolution,
         }
@@ -778,6 +809,7 @@ impl SppModel {
         }
         self.store = update.store;
         self.stats = Some(update.stats);
+        self.base = update.base;
         let mut pairs = Vec::new();
         for event in update.events {
             match event {
@@ -786,6 +818,7 @@ impl SppModel {
                 }
                 SessionEvent::Stopped { error } => {
                     self.stopped = Some(error);
+                    self.base = None;
                     self.newest = None;
                     self.fixes.clear();
                     self.open.clear();
@@ -825,6 +858,7 @@ impl SppModel {
             Err(_) => self.counts.without_solution += 1,
             Ok(solution) => {
                 self.counts.with_solution += 1;
+                self.counts.fixed += u64::from(solution.status == SolutionStatus::Fix);
                 match self.nearest_fix(solution.time) {
                     Some((index, dt_s)) => {
                         let fix = self.fixes[index];
@@ -895,6 +929,7 @@ impl SppModel {
         let fix = StoredFix {
             itow_ms: value.itow_ms,
             fix_type: value.fix_type,
+            kind: receiver_kind(value),
             point: GeoPoint {
                 lat_deg: position.lat_deg,
                 lon_deg: position.lon_deg,
@@ -940,6 +975,7 @@ impl SppModel {
 fn pair_of(position: &EcefPosition, fix: &StoredFix, dt_s: f64) -> PairView {
     PairView {
         fix_type: fix.fix_type,
+        kind: fix.kind,
         receiver: fix.point,
         dt_s,
         difference: difference(position.as_array(), fix.point),
@@ -1169,6 +1205,59 @@ pub(crate) mod tests {
     }
 
     const MS: f64 = 1e-3;
+
+    // RTK: what it waits for, the fixes among its solutions and the facts of the base.
+    // A stop keeps no facts and no solution.
+    #[test]
+    fn an_rtk_run_waits_for_the_base_and_counts_its_fixes() {
+        let at = Instant::now();
+        let mut model = SppModel::new();
+        model.start(SppRun::test_rtk(1));
+        let mut give = |events: Vec<SessionEvent>, facts| {
+            let mut update = update(1, events, at);
+            update.run = SppRun::test_rtk(1);
+            update.base = Some(facts);
+            model.on_update(update);
+            (model.state(true, true), model.counts(), model.base())
+        };
+        let none = BaseFacts::default();
+        let (state, ..) = give(vec![failed(1.0, Error::NoBaseObservations)], none);
+        assert_eq!(state, SppState::WaitsForBase);
+        let (state, ..) = give(vec![failed(2.0, Error::BasePositionUnknown)], none);
+        assert_eq!(state, SppState::WaitsForBasePosition);
+        let mut fix = solution(epoch_time(3.0), north_point());
+        fix.status = SolutionStatus::Fix;
+        let fix = SessionEvent::Epoch {
+            time: fix.time,
+            result: Ok(fix),
+        };
+        let facts = BaseFacts {
+            satellites: Some(9),
+            ..none
+        };
+        let (state, counts, base) = give(vec![fix, solved(4.0, north_point())], facts);
+        assert_eq!(state, SppState::Solution);
+        assert_eq!((counts.with_solution, counts.fixed), (2, 1));
+        assert_eq!(base, Some(facts));
+        let error = LiveNavigationError::InvalidTime;
+        let (state, _, base) = give(vec![SessionEvent::Stopped { error }], facts);
+        assert_eq!((state, base), (SppState::Stopped, None));
+        assert!(model.newest().is_none());
+    }
+
+    // The orbits are those of the systems of the method: QZSS is not one of RTK.
+    #[test]
+    fn the_orbits_are_those_of_the_systems_of_the_method() {
+        for (run, orbits) in [(SppRun::test(1), 3), (SppRun::test_rtk(1), 2)] {
+            let mut model = SppModel::new();
+            model.start(run);
+            let mut update = update(1, Vec::new(), Instant::now());
+            update.run = run;
+            update.store.systems = vec![(System::Gps, 2), (System::Qzss, 1)];
+            model.on_update(update);
+            assert_eq!(model.orbits(), orbits);
+        }
+    }
 
     // ---- the switch and the receiver rule -------------------------------------------
 

@@ -376,7 +376,8 @@ impl Model {
             // The SPP path makes no status text: no position and no difference
             // ever goes into `status`.
             Event::Spp(mut update) => {
-                // Records are what the receiver sent: they count for every run.
+                // Records are what the receiver sent, with RTK also what the base
+                // sent: they count for every run.
                 if let Some(records) = update.records.take() {
                     self.satellites.on_records(*records.0);
                 }

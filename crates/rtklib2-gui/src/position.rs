@@ -218,9 +218,11 @@ pub(crate) fn processed_state(
         SppState::Off => PositionState::Off,
         SppState::Stopped => PositionState::Stopped,
         _ if !connected => PositionState::NotConnected,
-        SppState::NotStarted | SppState::WaitsForMeasurements | SppState::WaitsForOrbits => {
-            PositionState::Waiting
-        }
+        SppState::NotStarted
+        | SppState::WaitsForMeasurements
+        | SppState::WaitsForBase
+        | SppState::WaitsForBasePosition
+        | SppState::WaitsForOrbits => PositionState::Waiting,
         // Orbits come one by one: no solution before the first one is a start.
         SppState::NoSolution if !calculation.solved => PositionState::Waiting,
         SppState::NoSolution if calculation.fresh => PositionState::NoSolution,
@@ -282,6 +284,9 @@ mod tests {
         assert_eq!(text(waits, false, false, true, None, 0), "waiting");
         let waits = SppState::WaitsForOrbits;
         assert_eq!(text(waits, false, true, true, None, 0), "waiting");
+        for waits in [SppState::WaitsForBase, SppState::WaitsForBasePosition] {
+            assert_eq!(text(waits, true, true, true, point, 0), "waiting");
+        }
         assert_eq!(text(NoSolution, false, true, true, None, 0), "waiting");
         assert_eq!(
             text(NoSolution, true, true, true, point, 60_000),
