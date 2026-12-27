@@ -8,36 +8,54 @@
 //!   made up from public values; the expected values are those of the engine with the
 //!   epochs of separate decoders, not those of the C program.
 //! * P5: several systems, with the navigation records in the order of their transmission.
+//! * L1: the post-processing of the engine on the files of each local RTK set against the
+//!   `.pos` files of the C program, up to the first epoch that a known difference of the
+//!   engine can reach (KD-RK8, KD-RK10 of `rtklib2_core::rtk`).
+//! * L2: the session on the same epochs against that post-processing.
 //!
 //! The inputs of the runs are RINEX files, so they go into the session as decoded events.
+//! The tests that start with `local_` read the local files of every RTK set of the record
+//! (`run_rtk_sets`). They are ignored and run only with `--ignored` and the variable
+//! `RTKLIB2_LOCAL_TESTDATA`. They print counts only; a failing check writes only its
+//! location (see `quiet_panics`). They compare with `assert!` and a fixed text, and no
+//! type that holds local values derives `Debug`.
+//!
 //! No test here says anything about accuracy. Each assert message starts with the id of
 //! its check; search the id in this file to find the check.
 
 #[path = "../../rtklib2-formats/tests/common/mod.rs"]
 mod common;
+#[path = "../../rtklib2-formats/tests/local_record/mod.rs"]
+mod local_record;
 #[path = "../../rtklib2-formats/tests/rtk_harness/mod.rs"]
 mod rtk_harness;
 
 use common::{
-    DEVIATION_BOUND, Largest, POSITION_BOUND, RTK_DEFAULT_RUN, RTK_MOVE_RUN, RTK_RATIO_BOUND,
-    assert_pos_values, parse_pos_lines, read_rtk_run_file,
+    DEVIATION_BOUND, Largest, POSITION_BOUND, PosLine, RTK_DEFAULT_RUN, RTK_MOVE_RUN,
+    RTK_RATIO_BOUND, TIME_BOUND, assert_pos_values, compare_pos_line, parse_pos_lines,
+    read_rtk_run_file,
 };
+use local_record::{Checked, LocalSet, rtk_reference_relative, rtk_run_lines, run_rtk_sets};
 use rtk_harness::{check_whole_c_text, read_rtk_run};
 use rtklib2_core::Error;
 use rtklib2_core::coord::EcefPosition;
 use rtklib2_core::ephemeris::Navigation;
 use rtklib2_core::obs::ObsEpoch;
+use rtklib2_core::post::{PostInput, PostOptions, process};
 use rtklib2_core::rtk::{Rtk, RtkOptions};
-use rtklib2_core::sat::System;
+use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::signal::Code;
 use rtklib2_core::spp::{Solution, SolutionStatus};
-use rtklib2_core::time::Time;
+use rtklib2_core::time::{CalendarFields, Time};
 use rtklib2_formats::navmsg::NavEvent;
+use rtklib2_formats::options::read_options_file;
 use rtklib2_formats::raw::RawEvent;
+use rtklib2_formats::rinex::{read_nav_file, read_obs_file};
 use rtklib2_formats::rtcm3::{Rtcm3Decoder, Rtcm3Encoder, Rtcm3Frame, Rtcm3Output, StationInfo};
 use rtklib2_formats::ubx::Frame;
 use rtklib2_formats::ubx::decoder::UbxDecoder;
 use rtklib2_stream::rtk_session::{BasePosition, RtkSession, RtkSessionEvent, RtkSessionOptions};
+use std::ops::ControlFlow;
 
 /// The order rule of the tests: a base epoch is pushed before a rover epoch when it is at
 /// most this much after it (s). So a base epoch also goes with a rover epoch that is
@@ -574,4 +592,342 @@ fn five_systems_with_records_in_time_order_follow_the_engine() {
         solved += usize::from(result.is_ok());
     }
     assert!(solved > wanted / 2, "P5 solutions");
+}
+
+/// The four runs of a local RTK set: the name of the `.pos` file, the count of the record
+/// with its number of lines, GPS only, and the thinned base data.
+const LOCAL_RUNS: [(&str, &str, bool, bool); 4] = [
+    ("rtk_all", "R08", false, false),
+    ("rtk_gps", "R09", true, false),
+    ("rtk_late_all", "R10", false, true),
+    ("rtk_late_gps", "R11", true, true),
+];
+
+/// The solution lines of a `.pos` text. A time as a calendar date and a time of day (the
+/// default of the C program) is turned into week and time of week.
+fn gpst_lines(text: &str) -> Vec<PosLine> {
+    let turned: Vec<String> = text
+        .lines()
+        .filter(|line| !line.starts_with('%') && !line.trim().is_empty())
+        .map(|line| {
+            let words: Vec<&str> = line.split_whitespace().collect();
+            let (Some(date), Some(clock)) = (words.first(), words.get(1)) else {
+                return line.to_string();
+            };
+            if !date.contains('/') {
+                return line.to_string();
+            }
+            let mut fields = [0.0_f64; 6];
+            let parts = date.split('/').chain(clock.split(':'));
+            for (field, part) in fields.iter_mut().zip(parts) {
+                *field = part.parse().unwrap_or(f64::NAN);
+            }
+            let time = Time::from_calendar(CalendarFields::from_raw(fields));
+            assert!(time.is_ok(), "a calendar time of a solution line");
+            let Ok(time) = time else {
+                return String::new();
+            };
+            let (week, tow) = time.to_gps_week();
+            let rest = words.get(2..).unwrap_or_default().join(" ");
+            format!("{week} {tow:.3} {rest}")
+        })
+        .collect();
+    parse_pos_lines(&turned.join("\n"))
+}
+
+/// The files of one run of a local RTK set.
+struct LocalRun {
+    rover: Vec<ObsEpoch>,
+    base: Vec<ObsEpoch>,
+    nav: Navigation,
+    position: EcefPosition,
+    options: RtkOptions,
+}
+
+/// Reads the files of a run. The options of the option file must be the defaults, and
+/// only the position type of the base may be a value that the engine does not take.
+fn read_local_run(set: &LocalSet, gps: bool, late: bool) -> LocalRun {
+    let file = |ending: &str| set.file(&rtk_reference_relative(set.name(), ending));
+    let observations = |ending: &str| {
+        let read = read_obs_file(file(ending));
+        assert!(read.is_ok(), "an observation file can be read");
+        read.ok()
+    };
+    let rover = observations("rover.obs");
+    let base = observations(if late { "base_2s.obs" } else { "base.obs" });
+    let nav = read_nav_file(file("rover.nav"));
+    let conf = read_options_file(file("rtk.conf"));
+    assert!(
+        nav.is_ok() && conf.is_ok(),
+        "the files of the run can be read"
+    );
+    let (Some(rover), Some(base), Ok(nav), Ok((conf, _))) = (rover, base, nav, conf) else {
+        panic!("the files of the run");
+    };
+    let (mut options, unsupported) = conf.rtk_options();
+    assert!(
+        options == RtkOptions::default(),
+        "the options are the defaults"
+    );
+    assert!(
+        unsupported.iter().all(|value| value.key == "ant2-postype"),
+        "no other value that the engine does not take"
+    );
+    if gps {
+        options.systems = vec![System::Gps];
+    }
+    let position = base.station.position;
+    assert!(position.is_some(), "the base header has a position");
+    let Some(position) = position else {
+        panic!("no position");
+    };
+    LocalRun {
+        rover: rover.epochs,
+        base: base.epochs,
+        nav,
+        position,
+        options,
+    }
+}
+
+/// The group of a system in the double differences; GPS and SBAS share one.
+fn group(system: System) -> System {
+    match system {
+        System::Sbas => System::Gps,
+        other => other,
+    }
+}
+
+/// The margin of the elevations in the test for KD-RK8 (rad).
+const ELEVATION_MARGIN: f64 = 1e-6;
+
+/// Whether a known difference of the engine can reach this epoch, from the views of the
+/// engine after its solve. It can say so too early, not too late.
+///
+/// * KD-RK10: a base record that is also in the rover epoch has the half-cycle flag in
+///   frequency slot 0 or 1.
+/// * KD-RK8: for one system group and frequency, a common satellite has the slip flag,
+///   and each satellite without a slip in a double difference row has a higher number
+///   and a lower elevation. Also when there is no such satellite.
+fn difference_can_reach(rtk: &Rtk, rover: &ObsEpoch, base: &ObsEpoch) -> bool {
+    let in_rover = |satellite: Satellite| {
+        rover
+            .satellites
+            .iter()
+            .any(|record| record.satellite == satellite)
+    };
+    let half_cycle = base.satellites.iter().any(|record| {
+        let system = record.satellite.system();
+        in_rover(record.satellite)
+            && record.signals.iter().any(|signal| {
+                signal.lli & 2 != 0 && matches!(signal.code.frequency_index(system), Some(0 | 1))
+            })
+    });
+    if half_cycle {
+        return true;
+    }
+    let views = rtk.satellites();
+    let view = |satellite: Satellite| views.iter().find(|view| view.satellite == satellite);
+    let mask = rtk.options().elevation_mask - ELEVATION_MARGIN;
+    let common = base
+        .satellites
+        .iter()
+        .map(|record| record.satellite)
+        .filter(|&satellite| in_rover(satellite));
+    for satellite in common {
+        let Some(this) = view(satellite) else {
+            continue;
+        };
+        let Some(elevation) = this.elevation.filter(|&elevation| elevation >= mask) else {
+            continue;
+        };
+        let slipped = this.frequencies.iter().enumerate();
+        for (frequency, _) in slipped.filter(|(_, status)| status.slip & 1 != 0) {
+            let harmless = rtk
+                .double_differences()
+                .iter()
+                .filter(|row| {
+                    row.frequency == frequency
+                        && group(row.satellite.system()) == group(satellite.system())
+                })
+                .flat_map(|row| [row.reference, row.satellite])
+                .filter_map(view)
+                .filter(|other| {
+                    other
+                        .frequencies
+                        .get(frequency)
+                        .is_some_and(|status| status.slip & 1 == 0)
+                })
+                .any(|other| {
+                    other.satellite < satellite
+                        || other
+                            .elevation
+                            .is_some_and(|value| value >= elevation - ELEVATION_MARGIN)
+                });
+            if !harmless {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// One epoch of the post-processing of a local run.
+struct PostEpoch {
+    result: Result<Solution, Error>,
+    base: Option<Time>,
+    reached: bool,
+}
+
+fn post_process(run: &LocalRun) -> Vec<PostEpoch> {
+    let input = PostInput::relative(&run.rover, &run.base, run.position, &run.nav);
+    let options = PostOptions::relative(run.options.clone());
+    let mut epochs = Vec::new();
+    let done = process(&input, &options, &mut |step| {
+        let reached = match (step.rtk, step.base, run.rover.get(step.index)) {
+            (Some(rtk), Some(base), Some(rover)) => difference_can_reach(rtk, rover, base),
+            _ => false,
+        };
+        epochs.push(PostEpoch {
+            result: step.solution.cloned().map_err(Clone::clone),
+            base: step.base.map(|base| base.time),
+            reached,
+        });
+        ControlFlow::Continue(())
+    });
+    assert!(done.is_ok(), "the post-processing runs");
+    epochs
+}
+
+/// Whether a solution is its line of the `.pos` file within the bounds of the stored runs.
+fn within(solution: &Solution, line: &PosLine) -> bool {
+    let d = compare_pos_line(solution, line);
+    d.same_week
+        && d.time <= TIME_BOUND
+        && d.position.iter().all(|value| *value <= POSITION_BOUND)
+        && d.same_q
+        && d.same_satellites
+        && d.deviations.iter().all(|value| *value <= DEVIATION_BOUND)
+        && solution
+            .age
+            .is_some_and(|age| format!("{age:.2}") == format!("{:.2}", line.age))
+        && (solution.ratio.unwrap_or(0.0) - line.ratio).abs() <= RTK_RATIO_BOUND
+}
+
+/// L1: the engine against the `.pos` files of the four runs.
+fn check_engine(set: &LocalSet) -> Checked {
+    let record = set.record_rtk();
+    for (name, id, gps, late) in LOCAL_RUNS {
+        let run = read_local_run(set, gps, late);
+        let path = set.file(&rtk_reference_relative(
+            set.name(),
+            &format!("{name}_stable.pos"),
+        ));
+        let text = std::fs::read_to_string(path);
+        assert!(text.is_ok(), "L1 the .pos file can be read");
+        let lines = gpst_lines(&text.unwrap_or_default());
+        assert!(
+            lines.len() as u64 == rtk_run_lines(record.count(id)),
+            "L1 the number of lines is that of the record"
+        );
+        let epochs = post_process(&run);
+        let first = epochs.iter().position(|epoch| epoch.reached);
+        let first = first.unwrap_or(epochs.len());
+        // A line without a solution is before the difference when it is earlier than half
+        // a second before that epoch.
+        let limit = run.rover.get(first).map(|rover| rover.time + -0.5);
+        let mut has_line = vec![false; epochs.len()];
+        let (mut before, mut after_within, mut after_outside) = (0, 0, 0);
+        for line in &lines {
+            let found = epochs.iter().enumerate().find_map(|(index, epoch)| {
+                let solution = epoch.result.as_ref().ok()?;
+                let d = compare_pos_line(solution, line);
+                (d.same_week && d.time <= TIME_BOUND).then_some((index, solution))
+            });
+            let early = match found {
+                Some((index, _)) => index < first,
+                None => limit.is_none_or(|limit| {
+                    let (week, tow) = limit.to_gps_week();
+                    (line.week, line.tow) < (week, tow)
+                }),
+            };
+            let good = found.is_some_and(|(_, solution)| within(solution, line));
+            if let Some(flag) = found.and_then(|(index, _)| has_line.get_mut(index)) {
+                *flag = true;
+            }
+            if early {
+                assert!(good, "L1 a line before the difference");
+                before += 1;
+            } else if good {
+                after_within += 1;
+            } else {
+                after_outside += 1;
+            }
+        }
+        let all_written = epochs
+            .iter()
+            .zip(&has_line)
+            .take(first)
+            .all(|(epoch, has_line)| epoch.result.is_err() || *has_line);
+        assert!(
+            all_written,
+            "L1 a solution without a line before the difference"
+        );
+        println!(
+            "L1 {name}: first epoch of a difference {first}, lines before {before}, within \
+             after {after_within}, outside after {after_outside}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "local data"]
+fn local_rtk_engine() {
+    run_rtk_sets(&common::local_testdata_dir(), check_engine);
+}
+
+/// L2: the session on the epochs of the files gives the results of the post-processing in
+/// all bits, with the same base epoch for each rover epoch.
+fn check_session_replay(set: &LocalSet) -> Checked {
+    for (name, _, gps, late) in LOCAL_RUNS {
+        let run = read_local_run(set, gps, late);
+        let mut options = RtkSessionOptions::default();
+        options.rtk = run.options.clone();
+        let session = RtkSession::new(options);
+        assert!(session.is_ok(), "L2 the options are valid");
+        let Ok(mut session) = session else {
+            panic!("options");
+        };
+        // `push_navigation` gives the Klobuchar values of GPS and the Kepler and GLONASS
+        // records; it gives no SBAS record.
+        push_navigation(&mut session, &run.nav);
+        push_station(&mut session, run.position);
+        let steps = replay(&mut session, &run.rover, &run.base);
+        assert!(session.stopped().is_none(), "L2 the session did not stop");
+        let epochs = post_process(&run);
+        assert!(steps.len() == epochs.len(), "L2 the number of epochs");
+        for (step, epoch) in steps.iter().zip(&epochs) {
+            assert!(step.base == epoch.base, "L2 the base epoch");
+            assert!(bits(&step.result) == bits(&epoch.result), "L2 the result");
+        }
+        println!("L2 {name}: {} epochs equal", steps.len());
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "local data"]
+fn local_rtk_session_replay() {
+    run_rtk_sets(&common::local_testdata_dir(), check_session_replay);
+}
+
+/// The calendar form of a time gives the same line as week and time of week (made-up
+/// line; 2025-11-27 09:00:00 GPST is week 2394, time of week 378000 s).
+#[test]
+fn pos_lines_with_a_calendar_time_are_read() {
+    let rest = "50.0 20.0 100.0 2 9 1.0 1.0 2.0 0.1 0.1 0.1 0.00 0.0";
+    let lines = gpst_lines(&format!("% head\n2025/11/27 09:00:00.000 {rest}\n"));
+    assert!(lines == gpst_lines(&format!("2394 378000.000 {rest}\n")));
+    assert_eq!(lines.len(), 1);
 }
