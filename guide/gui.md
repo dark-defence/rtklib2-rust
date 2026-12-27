@@ -74,6 +74,11 @@ connection.
 The view **Configuration** writes only what you choose: see
 [Configuration](#configuration).
 
+The corrections of a caster go to the receiver only while the box **Send the corrections
+to the receiver** of the view [Corrections](#corrections) is on. The box starts off. The
+program then writes the RTCM 3 messages of the caster to the serial port. It changes no
+setting of the receiver for this.
+
 ## What leaves your computer
 
 - **Map pictures.** While the view **Map** is open with **Satellite pictures** (the choice
@@ -82,8 +87,13 @@ The view **Configuration** writes only what you choose: see
   of the Earth that the map shows, and the name and version of the program. **World, built
   in** asks nobody. See [Map](#map), also for proxies.
 - **Powered by Esri** on the map opens the page of Esri in your web browser.
-- **The receiver** gets the requests and the settings that this guide names, over its
-  serial port.
+- **An NTRIP caster** that you name in the view [Corrections](#corrections). After
+  **Get the list** or **Connect** the caster gets the address from which you connect, the
+  user name and the password, **without encryption**, and with **Connect** the name of
+  the mountpoint. It gets the position of the receiver only while the box **Send my
+  position to the caster (GGA)** is on.
+- **The receiver** gets the requests and the settings that this guide names, and the
+  corrections while their box is on, over its serial port.
 
 The program opens no other network connection, and it sends no file that you open. It
 writes the recordings and the RINEX files that you ask for, and no settings file of its
@@ -99,6 +109,14 @@ own.
    file and leaves it unchanged.
 3. Choose **Record** to save the bytes that the program receives. Choose **Stop
    recording** to close the file.
+
+While the receiver has a connection to a [caster](#corrections), a recording also saves
+the corrections, in a file of their own beside the first one. A leading `ubx_` of the
+name becomes `rtcm_` and the ending `.ubx` becomes `.rtcm3`, so
+`ubx_20260101_120000.ubx` gets `rtcm_20260101_120000.rtcm3`. A name with another ending
+gets `.rtcm3` behind it. The file holds every byte that came from the caster while the
+recording ran. Without such bytes no file is made. An existing file stays unchanged: the
+view **Corrections** then says why, and the recording of the receiver goes on.
 
 The program proposes a file name with the date and time (UTC). With two receivers or
 more, the name of the receiver stands behind them, such as
@@ -137,18 +155,20 @@ data; its recorded files stay.
 Each receiver keeps its own port, baud rate, record file and data. **Connect** and
 **Record** work on the selected one. One port serves one receiver: the program refuses a
 port that another receiver uses, and the list of ports shows who has it. A receiver that
-lost its connection says why under its name until its next **Connect**.
+lost its connection says why under its name until its next **Connect**. Each receiver has
+its own fields and its own connection in the view [Corrections](#corrections), one caster
+at a time. A receiver with such a connection cannot be removed: disconnect it first.
 
 With two receivers or more, the views **Fix and sky**, **Signals**, **Dashboard**,
-**Device**, **Configuration**, **Messages** and **rtklib2** start with the line
-**Receiver** that names the one shown and lets you choose another. The status bar and the
-dialogs of **Configuration** name the receiver too. The view **Map** shows all receivers;
-the view **Plots** shows solution files and [recordings](#recordings), not a connected
-receiver. The map shows each receiver with its own name and at most two tracks: **Raw**,
-the position that the receiver reports, and **Processed**, the position that rtklib2
-computes from its measurements. A [recording](#recordings) can have a third one, **No
-weight**. **Go to receiver** and **Follow** take the selected receiver. The order of the
-list is the order on the map: the first lies on top.
+**Device**, **Corrections**, **Configuration**, **Messages** and **rtklib2** start with
+the line **Receiver** that names the one shown and lets you choose another. The status bar
+and the dialogs of **Configuration** name the receiver too. The view **Map** shows all
+receivers; the view **Plots** shows solution files and [recordings](#recordings), not a
+connected receiver. The map shows each receiver with its own name and at most two tracks:
+**Raw**, the position that the receiver reports, and **Processed**, the position that
+rtklib2 computes from its measurements. A [recording](#recordings) can have a third one,
+**No weight**. **Go to receiver** and **Follow** take the selected receiver. The order of
+the list is the order on the map: the first lies on top.
 
 With two receivers or more, the head of the view **Map** has **All receivers:** with the
 boxes **raw** and **processed**. They show or hide that position of every receiver that
@@ -402,9 +422,9 @@ six rows grey.
 ## Views
 
 The views are **Map**, **Plots**, **Fix and sky**, **Signals**, **Dashboard**, **Device**,
-**Configuration**, **Messages** and **rtklib2**. After the cards of the start, **Connect**
-shows **Fix and sky**, and opening a solution file shows **Plots** unless **Map** is
-shown. Opening a file whose name ends in `.kml` or `.kmz` shows **Map**.
+**Corrections**, **Configuration**, **Messages** and **rtklib2**. After the cards of the
+start, **Connect** shows **Fix and sky**, and opening a solution file shows **Plots**
+unless **Map** is shown. Opening a file whose name ends in `.kml` or `.kmz` shows **Map**.
 
 - **Fix and sky**, **Signals**, **Dashboard**, **Device** and **Messages** show what the
   receiver sends.
@@ -468,6 +488,67 @@ The first line counts bytes, frames, skipped bytes, bad checksums, frames that c
 too long, and events that the program dropped because it could not keep up. The table has
 one row for each message type: class and id in hex, name, count, rate per second over the
 last 5 seconds and the time since the last one in seconds.
+
+### Corrections
+
+This view takes corrections (RTCM 3) from an NTRIP caster for the selected receiver. It
+shows what comes in, and it can send it to the receiver. A recording has no receiver to
+correct.
+
+Fill **Caster** (the name or address of the server), **Port** (2101 at the start),
+**User** and **Password** (the password is shown masked). **Get the list** reads the
+mountpoints of the caster. The list shows the mountpoint, format, systems and country of
+each, its **Distance** from the receiver, and whether it **Wants position**. With a
+position of the receiver the nearest stand first and those without a place last; without
+one the order is that of the caster. Point at a row for its further texts. A click on a
+row takes its **Mountpoint** and sets the box for the position as the row says; you can
+change both. You can also type the mountpoint. **Connect** asks for it, **Disconnect**
+ends the connection or the reading of the list. The fields cannot change in the meantime.
+
+A mark and words tell the state:
+
+| Words | Meaning |
+| --- | --- |
+| **Not connected** | No connection |
+| **Connecting...** | The request is under way |
+| **Connected** | Data came in the last 3 seconds |
+| **Connected, waiting for data** | The caster took the request and no data came yet |
+| **Connected, no new data** | No data for 3 seconds. A dead network can stay like this: **Disconnect** and connect again |
+| **Ended:** and a reason | The connection ended. The values stay as they were |
+
+The boxes:
+
+- **Send my position to the caster (GGA)** sends the position of the receiver every 10
+  seconds. Nothing is sent while the receiver has no fix.
+- **Send the corrections to the receiver** starts off. Only RTCM 3 messages with a good
+  checksum go to the receiver. The line below counts messages that are sent, that are
+  waiting and that were left out. When the serial port is too slow, the oldest waiting
+  messages are left out.
+
+Below them stand the file of the corrections (see
+[Connect and record](#connect-and-record)), the bytes, bad checksums and skipped bytes,
+and the pictures and tables:
+
+- **Data rate (5 s)**: bytes per second over the last 5 seconds. A break of less than
+  5 seconds is only a dip here.
+- **Messages over time**: one row for each message number and a tick where a message
+  came (messages less than 0.1 s apart can share one), so a single lost message shows as
+  a hole in the short range. Numbers beyond the rows of the picture are counted in the
+  table only.
+- A table of the message numbers with count, rate and time since the last one.
+- **Base station**: station id, place, height above the ellipsoid, distance to the
+  receiver, antenna and receiver, as far as the station sends them.
+- **Satellites from the base**: the satellites in the newest observations of the base,
+  by system. A filled mark is a satellite that the receiver has a signal of too, an
+  outline one that only the base has. The program needs the time of your computer to
+  read them: with a wrong clock this part can be empty or wrong.
+
+**Show the last** chooses 2 or 10 minutes for the two pictures.
+
+Limits: NTRIP 1.0 only, without encryption and without a proxy. The program does not
+connect again by itself; a caster can block an address after repeated failed attempts.
+Each receiver has one connection at a time. The fields are not saved. They are kept in
+memory until the program ends.
 
 ## Map
 
@@ -548,6 +629,12 @@ names of places. A file that is one place never shows as a ring: its dot carries
 of the place, or the name of the file when the place has none. The same holds when the
 list leaves one place of a file ticked. When a view holds more than the program draws, a
 line at the top says **Zoom in to see all lines and areas.**
+
+The base station of the [corrections](#corrections) of a receiver is a triangle named
+**Base of** and the name of the receiver. A dashed line goes from the receiver to it, and
+the name gives the distance. The box **Base station** under the receiver in the left panel
+takes the mark and the line off the map; it starts on. Both are left out while the
+satellites are drawn.
 
 The tracks of the left panel lie on the map. When the view opens for the first time with a
 track or a KML file, it goes there. **Show all** goes there again. Points that fall

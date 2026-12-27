@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use super::*;
 use crate::recorder::{Recorder, test_support::SharedSink};
+use rtklib2_formats::rtcm3::Rtcm3Frame;
 use rtklib2_formats::ubx::ack::AckAck;
 use rtklib2_formats::ubx::cfg::MAX_ITEMS;
 use rtklib2_formats::ubx::rawx::Rawx;
@@ -2095,7 +2096,7 @@ fn a_full_channel_drops_an_spp_update_and_the_recording_gets_every_byte() {
     assert_eq!(kinds_of(&kept), ["message", "message"]);
 }
 
-/// A terminal update waits in one slot. Reads and recording go on under pressure;
+/// A terminal update waits in the queue. Reads and recording go on under pressure;
 /// after room is made, an idle step delivers it without another input byte.
 #[test]
 fn a_terminal_spp_update_survives_pressure_and_arrives_on_idle() {
@@ -2117,7 +2118,7 @@ fn a_terminal_spp_update_survives_pressure_and_arrives_on_idle() {
         vec![SessionEvent::Stopped { error }],
         Instant::now(),
     ));
-    assert!(session.sink.pending_spp.is_some());
+    assert!(!session.sink.pending.is_empty());
     assert_eq!(
         session.sink.dropped(),
         0,
@@ -2125,7 +2126,7 @@ fn a_terminal_spp_update_survives_pressure_and_arrives_on_idle() {
     );
     for _ in 0..2 {
         assert_eq!(session.step(), Flow::Continue);
-        assert!(session.sink.pending_spp.is_some());
+        assert!(!session.sink.pending.is_empty());
     }
     assert_eq!(
         session.sink.dropped(),
@@ -2137,7 +2138,7 @@ fn a_terminal_spp_update_survives_pressure_and_arrives_on_idle() {
     assert!(written.lock().unwrap().is_empty());
     assert!(matches!(drain(&events).as_slice(), [Event::Opened]));
     assert_eq!(session.step(), Flow::Continue);
-    assert!(session.sink.pending_spp.is_none());
+    assert!(session.sink.pending.is_empty());
     let kept = drain(&events);
     let [Event::Spp(update)] = kept.as_slice() else {
         panic!("one terminal update arrives before any ordinary event");
@@ -2146,6 +2147,52 @@ fn a_terminal_spp_update_survives_pressure_and_arrives_on_idle() {
     assert_eq!(session.step(), Flow::Continue);
     assert!(drain(&events).is_empty(), "the stop is delivered only once");
     assert!(session.recorder.is_some());
+}
+
+/// Nobody reads and the channel of one slot is full: the steps go on, the recording
+/// gets every byte and no report is lost. The test has its own time limit, so a send
+/// that waits for room fails it and does not hang it.
+#[test]
+fn a_silent_window_stops_neither_reads_nor_recording_and_loses_no_report() {
+    const STEPS: u64 = 50;
+    let (done_sender, done) = mpsc::channel();
+    std::thread::spawn(move || {
+        let reads = (0..STEPS).map(|i| Ok(vec![i as u8])).collect();
+        let (link, _) = FakeLink::new(reads);
+        let (mut session, events, commands) = make_session(link, 1);
+        let sink = SharedSink::default();
+        session.recorder = Some(Recorder::from_writer(
+            Box::new(sink.clone()),
+            PathBuf::from("test.ubx"),
+        ));
+        for tag in 0..STEPS {
+            commands
+                .send(Command::Queue(Tag(tag), Request::VersionPoll))
+                .unwrap();
+            commands.send(messages_of_caster(&[message(0)])).unwrap();
+            assert_eq!(session.step(), Flow::Continue);
+        }
+        assert_eq!(session.forward.written, STEPS);
+        let recorded = sink.0.lock().unwrap().clone();
+        let mut reports = Vec::new();
+        loop {
+            let arrived = drain(&events);
+            if arrived.is_empty() {
+                break;
+            }
+            reports.extend(reports_of(arrived));
+            session.sink.flush_pending();
+        }
+        done_sender.send((recorded, reports)).unwrap();
+    });
+    let (recorded, reports) = done
+        .recv_timeout(Duration::from_secs(10))
+        .expect("a step waits for the window");
+    assert_eq!(recorded, (0..STEPS).map(|i| i as u8).collect::<Vec<_>>());
+    assert_eq!(
+        reports.iter().map(|r| r.tag).collect::<Vec<_>>(),
+        (0..STEPS).map(Tag).collect::<Vec<_>>()
+    );
 }
 
 #[test]
@@ -2169,9 +2216,9 @@ fn off_and_new_runs_clear_a_pending_terminal_update() {
             }],
             Instant::now(),
         ));
-        assert!(session.sink.pending_spp.is_some());
+        assert!(!session.sink.pending.is_empty());
         assert_eq!(session.handle_command(command), Flow::Continue);
-        assert!(session.sink.pending_spp.is_none());
+        assert!(session.sink.pending.is_empty());
         drain(&events);
         assert_eq!(session.step(), Flow::Continue);
         assert!(drain(&events).is_empty());
@@ -2194,11 +2241,381 @@ fn a_pending_terminal_update_precedes_the_final_disconnect() {
         }],
         Instant::now(),
     ));
-    assert!(session.sink.pending_spp.is_some());
+    assert!(!session.sink.pending.is_empty());
     drain(&events);
     session.finish("gone".to_owned());
     assert!(matches!(
         drain(&events).as_slice(),
         [Event::Spp(_), Event::Disconnected(_)]
     ));
+}
+
+// ---- the corrections of a caster -------------------------------------------------
+
+/// What a caster gave: these bytes, with no message and nothing for the port.
+fn bytes_of_caster(bytes: &[u8]) -> Command {
+    Command::Corrections(Corrections {
+        bytes: bytes.to_vec(),
+        frames: Vec::new(),
+        forward: false,
+    })
+}
+
+/// A folder of this test, removed when it is dropped.
+struct Folder(PathBuf);
+
+impl Folder {
+    fn new(name: &str) -> Folder {
+        let path = std::env::temp_dir().join(format!(
+            "rtklib2_gui_corrections_{name}_{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&path).unwrap();
+        Folder(path)
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// The events about the file of the corrections.
+fn file_events(events: &[Event]) -> Vec<PortCorrections> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            Event::Corrections(PortCorrections::Counts(_)) => None,
+            Event::Corrections(event) => Some(event.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+// The names are written by hand. The file of the caster takes all bytes between the
+// start and the stop, also those of no message, and a caster that connects again goes
+// on in the same file.
+#[test]
+fn the_bytes_of_a_caster_go_to_a_second_file() {
+    for (recording, corrections) in [
+        (
+            "ubx_20260101_120000_Rover.ubx",
+            "rtcm_20260101_120000_Rover.rtcm3",
+        ),
+        ("mine.ubx", "mine.rtcm3"),
+        ("plain", "plain.rtcm3"),
+    ] {
+        let folder = Folder::new(recording);
+        let (recording, corrections) = (folder.0.join(recording), folder.0.join(corrections));
+        let (link, written) = FakeLink::new(vec![]);
+        let (mut session, events, commands) = make_session(link, 64);
+        commands.send(bytes_of_caster(b"before")).unwrap();
+        commands
+            .send(Command::StartRecording(recording.clone()))
+            .unwrap();
+        commands.send(bytes_of_caster(b"")).unwrap();
+        session.step();
+        assert!(!corrections.exists(), "no data, no file");
+        commands.send(bytes_of_caster(b"\xd3\x00one")).unwrap();
+        session.step();
+        commands.send(bytes_of_caster(b"again")).unwrap();
+        commands.send(Command::StopRecording).unwrap();
+        commands.send(bytes_of_caster(b"after")).unwrap();
+        session.step();
+        assert_eq!(std::fs::read(&corrections).unwrap(), b"\xd3\x00oneagain");
+        assert_eq!(std::fs::read(&recording).unwrap(), b"");
+        assert_eq!(
+            file_events(&drain(&events)),
+            [
+                PortCorrections::FileStarted(corrections.clone()),
+                PortCorrections::FileStopped {
+                    path: corrections,
+                    bytes: 10
+                },
+            ]
+        );
+        assert!(written.lock().unwrap().is_empty());
+    }
+}
+
+#[test]
+fn a_recording_without_a_caster_makes_one_file() {
+    let folder = Folder::new("none");
+    let (link, _) = FakeLink::new(vec![Ok(vec![1])]);
+    let (mut session, events, commands) = make_session(link, 64);
+    commands
+        .send(Command::StartRecording(folder.0.join("ubx_a.ubx")))
+        .unwrap();
+    session.step();
+    session.finish("gone".to_owned());
+    assert_eq!(std::fs::read_dir(&folder.0).unwrap().count(), 1);
+    assert!(file_events(&drain(&events)).is_empty());
+}
+
+#[test]
+fn an_existing_file_stays_and_the_recording_goes_on() {
+    let folder = Folder::new("existing");
+    let (recording, corrections) = (folder.0.join("ubx_a.ubx"), folder.0.join("rtcm_a.rtcm3"));
+    std::fs::write(&corrections, b"old").unwrap();
+    let (link, _) = FakeLink::new(vec![Ok(vec![1]), Ok(vec![2])]);
+    let (mut session, events, commands) = make_session(link, 64);
+    commands
+        .send(Command::StartRecording(recording.clone()))
+        .unwrap();
+    for _ in 0..2 {
+        commands.send(bytes_of_caster(b"new")).unwrap();
+        session.step();
+    }
+    session.finish("gone".to_owned());
+    assert_eq!(std::fs::read(&corrections).unwrap(), b"old");
+    assert_eq!(std::fs::read(&recording).unwrap(), [1, 2]);
+    let events = file_events(&drain(&events));
+    let [PortCorrections::FileFailed(text)] = events.as_slice() else {
+        panic!("one error: {events:?}");
+    };
+    let expected = format!("Cannot create {}: ", corrections.display());
+    assert!(text.starts_with(&expected), "{text}");
+}
+
+#[test]
+fn a_write_error_closes_only_the_file_of_the_caster() {
+    struct Full;
+    impl std::io::Write for Full {
+        fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+            Err(std::io::Error::from(ErrorKind::StorageFull))
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let (link, _) = FakeLink::new(vec![Ok(vec![1])]);
+    let (mut session, events, commands) = make_session(link, 64);
+    let sink = SharedSink::default();
+    session.recorder = Some(Recorder::from_writer(
+        Box::new(sink.clone()),
+        PathBuf::from("a.ubx"),
+    ));
+    session.corrections.file = Some(Recorder::from_writer(
+        Box::new(Full),
+        PathBuf::from("a.rtcm3"),
+    ));
+    commands.send(bytes_of_caster(b"x")).unwrap();
+    commands.send(bytes_of_caster(b"y")).unwrap();
+    session.step();
+    assert_eq!(*sink.0.lock().unwrap(), [1]);
+    let events = file_events(&drain(&events));
+    let [PortCorrections::FileFailed(text)] = events.as_slice() else {
+        panic!("one error: {events:?}");
+    };
+    assert!(text.starts_with("Cannot write a.rtcm3: "), "{text}");
+}
+
+// The file of the receiver fails: the file of the caster is closed too.
+#[test]
+fn a_failed_recording_closes_the_file_of_the_caster() {
+    let folder = Folder::new("failed");
+    let (link, _) = FakeLink::new(vec![Ok(Vec::new()), Ok(vec![1])]);
+    let (mut session, events, commands) = make_session(link, 64);
+    commands
+        .send(Command::StartRecording(folder.0.join("ubx_a.ubx")))
+        .unwrap();
+    commands.send(bytes_of_caster(b"abc")).unwrap();
+    session.step();
+    struct Broken;
+    impl std::io::Write for Broken {
+        fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+            Err(std::io::Error::from(ErrorKind::BrokenPipe))
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    session.recorder = Some(Recorder::from_writer(
+        Box::new(Broken),
+        PathBuf::from("a.ubx"),
+    ));
+    session.step();
+    assert!(session.corrections.file.is_none() && session.corrections.name.is_none());
+    assert_eq!(
+        std::fs::read(folder.0.join("rtcm_a.rtcm3")).unwrap(),
+        b"abc"
+    );
+    assert!(
+        file_events(&drain(&events)).contains(&PortCorrections::FileStopped {
+            path: folder.0.join("rtcm_a.rtcm3"),
+            bytes: 3
+        })
+    );
+}
+
+/// A message of 1,000 bytes: 3 of header, 994 of payload and 3 of check sum (RTCM
+/// 10403.3, 4: frame structure). `id` stands in the third byte of the payload.
+fn message(id: u8) -> Rtcm3Frame {
+    let mut payload = vec![0u8; 994];
+    payload[2] = id;
+    Rtcm3Frame::from_payload(&payload).unwrap()
+}
+
+/// What a caster gave: these messages, for the receiver.
+fn messages_of_caster(messages: &[Rtcm3Frame]) -> Command {
+    Command::Corrections(Corrections {
+        bytes: Vec::new(),
+        frames: messages.to_vec(),
+        forward: true,
+    })
+}
+
+/// A port that notes each call and keeps what each write gave.
+#[derive(Default)]
+struct LoggedLink {
+    /// `None` for a read, the bytes for a write.
+    calls: Arc<Mutex<Vec<Option<Vec<u8>>>>>,
+}
+
+impl ByteLink for LoggedLink {
+    fn read(&mut self, _: &mut [u8]) -> Result<usize, Error> {
+        self.calls.lock().unwrap().push(None);
+        Ok(0)
+    }
+
+    fn write_all(&mut self, bytes: &[u8]) -> Result<(), Error> {
+        self.calls.lock().unwrap().push(Some(bytes.to_vec()));
+        Ok(())
+    }
+}
+
+// 100 messages of 1,000 bytes at once: 16 fit into 16,384 bytes, so the 84 oldest are
+// dropped. Each step writes until 2,048 bytes are written: 3 messages, after one read.
+#[test]
+fn too_much_drops_the_oldest_messages_and_each_step_reads_between() {
+    let link = LoggedLink::default();
+    let calls = Arc::clone(&link.calls);
+    let (sender, events) = mpsc::sync_channel(64);
+    let (commands, command_receiver) = mpsc::channel();
+    let sink = EventSink::new(sender, Box::new(|| {}));
+    let mut session = Session::new(link, sink, command_receiver, Duration::ZERO, Vec::new());
+    let messages: Vec<Rtcm3Frame> = (0..100).map(message).collect();
+    commands.send(messages_of_caster(&messages)).unwrap();
+    let mut counts = Vec::new();
+    for _ in 0..8 {
+        assert_eq!(session.step(), Flow::Continue);
+        for event in drain(&events) {
+            if let Event::Corrections(PortCorrections::Counts(told)) = event {
+                assert_eq!(told.written + told.left_out + told.waiting, 100);
+                assert!(session.forward.bytes <= FORWARD_BACKLOG_BYTES);
+                counts.push((told.written, told.left_out, told.waiting));
+            }
+        }
+    }
+    // Nothing changes after the sixth step, so nothing more is told.
+    assert_eq!(
+        counts,
+        [
+            (3, 84, 13),
+            (6, 84, 10),
+            (9, 84, 7),
+            (12, 84, 4),
+            (15, 84, 1),
+            (16, 84, 0)
+        ]
+    );
+    let calls = calls.lock().unwrap();
+    let written: Vec<Vec<u8>> = calls.iter().flatten().cloned().collect();
+    let newest: Vec<Vec<u8>> = messages[84..].iter().map(Rtcm3Frame::to_bytes).collect();
+    assert_eq!(written, newest);
+    let pattern: String = calls
+        .iter()
+        .map(|call| if call.is_some() { 'w' } else { 'r' })
+        .collect();
+    assert_eq!(pattern, "rwwwrwwwrwwwrwwwrwwwrwrr");
+}
+
+#[test]
+fn a_request_stands_whole_between_the_messages() {
+    let (link, written) = FakeLink::new(vec![]);
+    let (mut session, _events, commands) = make_session(link, 64);
+    let messages: Vec<Rtcm3Frame> = (0..6).map(message).collect();
+    commands.send(messages_of_caster(&messages)).unwrap();
+    session.step();
+    commands
+        .send(Command::Queue(Tag(0), Request::VersionPoll))
+        .unwrap();
+    session.step();
+    let bytes = |range: std::ops::Range<usize>| -> Vec<u8> {
+        messages[range]
+            .iter()
+            .flat_map(Rtcm3Frame::to_bytes)
+            .collect()
+    };
+    let mut expected = bytes(0..3);
+    expected.extend_from_slice(&MON_VER_BYTES);
+    expected.extend(bytes(3..6));
+    assert_eq!(*written.lock().unwrap(), expected);
+}
+
+#[test]
+fn the_switch_off_forgets_the_waiting_messages_without_a_count() {
+    let (link, written) = FakeLink::new(vec![]);
+    let (mut session, _events, commands) = make_session(link, 64);
+    let messages: Vec<Rtcm3Frame> = (0..8).map(message).collect();
+    commands.send(messages_of_caster(&messages)).unwrap();
+    session.step();
+    commands
+        .send(Command::Corrections(Corrections {
+            bytes: Vec::new(),
+            frames: messages.clone(),
+            forward: false,
+        }))
+        .unwrap();
+    session.step();
+    session.step();
+    assert_eq!(written.lock().unwrap().len(), 3000);
+    assert_eq!((session.forward.written, session.forward.left_out), (3, 0));
+    assert!(session.forward.frames.is_empty());
+}
+
+#[test]
+fn a_failed_write_of_a_message_ends_the_connection() {
+    let (mut link, _) = FakeLink::new(vec![]);
+    link.fail_writes = true;
+    let (mut session, _events, commands) = make_session(link, 64);
+    commands.send(messages_of_caster(&[message(0)])).unwrap();
+    match session.step() {
+        Flow::Stop(text) => assert!(
+            text.starts_with("Disconnected: the write failed: "),
+            "{text}"
+        ),
+        Flow::Continue => panic!("the failed write must end the session"),
+    }
+}
+
+// The window takes nothing, so the last event waits. A command then has no reader, and
+// the caster forgets the port in place of filling a queue.
+#[test]
+fn the_end_of_a_session_takes_no_more_commands() {
+    let (link, _) = FakeLink::new(vec![]);
+    let (mut session, events, commands) = make_session(link, 1);
+    assert!(
+        session
+            .sink
+            .send_reliable(Event::SendFailed("made-up".to_owned()))
+    );
+    let thread = std::thread::spawn(move || session.finish("gone".to_owned()));
+    let start = Instant::now();
+    while commands.send(bytes_of_caster(b"x")).is_ok() {
+        assert!(
+            start.elapsed() < Duration::from_secs(10),
+            "commands are still taken"
+        );
+        std::thread::yield_now();
+    }
+    // The last event waits still: the channel of one slot was full.
+    assert!(!thread.is_finished());
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event, Event::Disconnected(_)))
+    );
+    thread.join().expect("the thread");
 }

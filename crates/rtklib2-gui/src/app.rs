@@ -28,11 +28,12 @@ use crate::model::STATUS_NOT_CONNECTED;
 use crate::open::{Added, Files};
 use crate::panels::config::{self, ConfigButton};
 use crate::panels::connection::{Action, ConnectionPanel, ConnectionView};
+use crate::panels::corrections::{self, Ask};
 use crate::panels::dashboard::{self, START_REFERENCE};
 use crate::panels::known_point::{Change, KnownPanel};
 use crate::panels::left::{self, Asked, LeftPanel};
 use crate::panels::map::{
-    Chosen, Compared, GroundMap, MapView, MarkClick, Referred, Tracks, reference_of,
+    Base, Chosen, Compared, GroundMap, MapView, MarkClick, Referred, Tracks, reference_of,
 };
 use crate::panels::plots::{PlotFile, PlotsView};
 use crate::panels::receivers::{
@@ -274,6 +275,8 @@ enum View {
     Dashboard,
     /// The version and the RF part.
     Device,
+    /// The corrections of an NTRIP caster.
+    Corrections,
     /// The configuration of the receiver.
     Configuration,
     /// The message table.
@@ -283,13 +286,14 @@ enum View {
 }
 
 impl View {
-    const ALL: [(View, &'static str); 9] = [
+    const ALL: [(View, &'static str); 10] = [
         (View::Map, "Map"),
         (View::Plots, "Plots"),
         (View::Receiver, "Fix and sky"),
         (View::Signals, "Signals"),
         (View::Dashboard, "Dashboard"),
         (View::Device, "Device"),
+        (View::Corrections, "Corrections"),
         (View::Configuration, "Configuration"),
         (View::Messages, "Messages"),
         (View::Rtklib2, "rtklib2"),
@@ -563,6 +567,7 @@ impl App {
         let mut chosen = None;
         let mut config_button = None;
         let mut spp_change = None;
+        let mut corrections_ask = None;
         let mut start_action = None;
         let (dropped, hovered) = ui.input(|input| {
             let dropped: Vec<PathBuf> = input
@@ -749,7 +754,7 @@ impl App {
                     }
                     // Scroll places and open parts of two receivers do not mix.
                     let inner = ui.push_id(selected, |ui| self.receiver_view(ui, view, now));
-                    (config_button, spp_change) = inner.inner;
+                    (config_button, spp_change, corrections_ask) = inner.inner;
                 }
             }
             if hovered {
@@ -759,6 +764,9 @@ impl App {
         // What the views ask for goes to the receiver that they showed.
         if let Some(action) = start_action {
             self.do_action(action);
+        }
+        if let Some(ask) = corrections_ask {
+            self.do_corrections(ask, now);
         }
         if let Some(button) = config_button {
             self.receivers.selected_mut().do_config_button(button);
@@ -998,6 +1006,18 @@ impl App {
         let own = self.receivers.selected().timeline();
         let own = own.as_ref().map(Timeline::layer);
         let satellites = self.satellites_live();
+        let bases: Vec<Base> = self
+            .receivers
+            .iter()
+            .filter(|one| one.corrections.show_base)
+            .filter_map(|one| {
+                Some(Base {
+                    station: one.corrections.base()?,
+                    receiver: receiver_position(&one.model.tracks, self.cursor.at()),
+                    name: one.name().to_owned(),
+                })
+            })
+            .collect();
         let (sources, selected) = self.receivers.for_map();
         let shown = self.layers.shown_all(&sources, &self.files, dark);
         let kml = self.layers.kml_shown(&self.files);
@@ -1039,6 +1059,7 @@ impl App {
             known: sources.iter().any(|one| !one.tracks.tracks().is_empty()),
             now,
             all,
+            bases: &bases,
         };
         let map = GroundMap {
             ground: self.ground,
@@ -1094,14 +1115,31 @@ impl App {
         }
     }
 
+    /// Does what the user asked for in the view Corrections.
+    fn do_corrections(&mut self, ask: Ask, now: Instant) {
+        let ctx = self.ctx.clone();
+        let corrections = &mut self.receivers.selected_mut().corrections;
+        match ask {
+            Ask::GetList => corrections.get_list(move || ctx.request_repaint()),
+            Ask::Connect => {
+                let wake = Box::new(move || ctx.request_repaint());
+                corrections.connect(crate::recorder::gpst_now(), wake);
+            }
+            Ask::Disconnect => corrections.disconnect(now),
+        }
+        // What was asked for shows in the next frame.
+        self.ctx.request_repaint();
+    }
+
     /// Draws `view`, one of the views of the selected receiver. Returns the button of
-    /// the configuration and the change of rtklib2 that the user asked for.
+    /// the configuration, the change of rtklib2 and what the view Corrections asks
+    /// for.
     fn receiver_view(
         &mut self,
         ui: &mut egui::Ui,
         view: View,
         now: Instant,
-    ) -> (Option<ConfigButton>, Option<SwitchChange>) {
+    ) -> (Option<ConfigButton>, Option<SwitchChange>, Option<Ask>) {
         let name = (self.receivers.len() > 1).then(|| self.receivers.selected().name().to_owned());
         let receiver = self.receivers.selected_mut();
         let (view_time, now) = receiver.times(now);
@@ -1110,6 +1148,7 @@ impl App {
         let second = TrackOrigin::Unweighted(receiver.id());
         let unweighted = receiver.model.tracks.has(second);
         let switch = &receiver.spp_switch;
+        let corrections = &mut receiver.corrections;
         let model = &mut receiver.model;
         let ended = model.has_ended();
         let live = &model.live;
@@ -1133,6 +1172,15 @@ impl App {
                 let ver = model.mon_ver.as_ref();
                 device::show(ui, ver, live.rf.as_ref(), ended, recording, now);
             }
+            View::Corrections => {
+                let seen = corrections::Seen {
+                    recording,
+                    live,
+                    receiver: receiver_position(&model.tracks, None),
+                    now,
+                };
+                return (None, None, corrections::show(ui, corrections, &seen));
+            }
             View::Configuration if recording => {
                 ui.heading("Configuration");
                 ui.label(RECORDING_CONFIG_TEXT);
@@ -1144,7 +1192,7 @@ impl App {
                 let name = name.as_deref();
                 let button = config::show_for(ui, &mut model.config, connected, name, &seen);
                 model.note_configuration_drawn();
-                return (button, None);
+                return (button, None, None);
             }
             View::Messages => {
                 let stats = model.stats.as_ref();
@@ -1168,11 +1216,11 @@ impl App {
                     view_time,
                     now,
                 );
-                return (None, change);
+                return (None, change, None);
             }
             View::Start | View::Map | View::Plots => {}
         }
-        (None, None)
+        (None, None, None)
     }
 
     /// Does what the user asked for in the block of the receivers.
@@ -1182,6 +1230,7 @@ impl App {
                 self.receivers.add_selected();
             }
             EntryAction::Select(id) => self.receivers.select(id),
+            EntryAction::ShowBase(id, on) => self.receivers.show_base(id, on),
             EntryAction::Rename(id, name) => self.receivers.rename(id, &name),
             EntryAction::GoTo(id) => {
                 let receiver = self.receivers.get(id);
@@ -1261,6 +1310,9 @@ mod compare_size_tests;
 #[cfg(all(test, debug_assertions))]
 mod compare_tests;
 
+#[cfg(test)]
+mod corrections_tests;
+
 #[cfg(all(test, debug_assertions))]
 mod draw_tests;
 
@@ -1294,7 +1346,7 @@ mod tests {
     use crate::model::tests::{
         connected_model, receiver_epoch, solved_epoch, track_lengths, ver_decoded,
     };
-    use crate::session::{RequestOutcome, RequestReport, StreamStats};
+    use crate::session::{PortCorrections, RequestOutcome, RequestReport, StreamStats};
     use crate::track::TrackOrigin;
     use rtklib2_formats::ubx::cfg::{AckOutcome, ValGetResult};
     use rtklib2_formats::ubx::{Frame, ReaderStats};
@@ -1430,6 +1482,7 @@ mod tests {
             Event::RecordingFailed(_) => "recording failed",
             Event::Disconnected(_) => "disconnected",
             Event::Spp(_) => "spp",
+            Event::Corrections(_) => "corrections",
         }
     }
 
@@ -1474,6 +1527,7 @@ mod tests {
                 Vec::new(),
                 Instant::now(),
             )),
+            Event::Corrections(PortCorrections::FileFailed("x".to_owned())),
             Event::Disconnected("x".to_owned()),
         ]
     }
@@ -1487,7 +1541,7 @@ mod tests {
         let mut kinds: Vec<&str> = events.iter().map(event_kind).collect();
         kinds.sort_unstable();
         kinds.dedup();
-        assert_eq!(kinds.len(), 10, "every kind of event is in the list");
+        assert_eq!(kinds.len(), 11, "every kind of event is in the list");
         for options in hand_made_options() {
             for event in &events {
                 let request = request_after_event(event, options);

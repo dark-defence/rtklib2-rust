@@ -6,7 +6,7 @@ use eframe::egui;
 use rtklib2_formats::ubx::message_name;
 
 use super::{STALE_COLOR, none_text, value_label};
-use crate::message::{MessageCounts, RATE_WINDOW};
+use crate::message::{Counts, RATE_WINDOW};
 use crate::session::StreamStats;
 
 /// Said after a disconnect: the table does not move any more.
@@ -21,7 +21,7 @@ const RECORDING_TEXT: &str = "Recording: the values are those at the shown time"
 /// of it is grey for its age.
 pub(crate) fn show(
     ui: &mut egui::Ui,
-    counts: &MessageCounts,
+    counts: &Counts<(u8, u8)>,
     stats: Option<&StreamStats>,
     view_time: Instant,
     ended: bool,
@@ -67,9 +67,10 @@ pub(crate) fn show(
                     ui.strong("Since last");
                     ui.end_row();
                     for row in counts.rows(view_time) {
-                        value_label(ui, format!("0x{:02x}", row.class), ended);
-                        value_label(ui, format!("0x{:02x}", row.id), ended);
-                        value_label(ui, message_name(row.class, row.id).unwrap_or(""), ended);
+                        let (class, id) = row.key;
+                        value_label(ui, format!("0x{class:02x}"), ended);
+                        value_label(ui, format!("0x{id:02x}"), ended);
+                        value_label(ui, message_name(class, id).unwrap_or(""), ended);
                         value_label(ui, row.count.to_string(), ended);
                         value_label(ui, format!("{:.1}", row.rate), ended);
                         value_label(ui, format!("{:.1} s", row.since_last.as_secs_f64()), ended);
