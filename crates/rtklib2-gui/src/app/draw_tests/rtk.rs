@@ -7,6 +7,7 @@ use rtklib2_stream::session::SessionEvent;
 
 use super::*;
 use crate::live_rtk::BaseFacts;
+use crate::live_spp::EpochCounts;
 use crate::live_spp::tests::{epoch_time, solution};
 
 /// The facts of a made-up base.
@@ -149,6 +150,35 @@ fn a_change_of_the_method_draws_its_mark() {
         let lines = drawn.text.matches(mark).count();
         assert_eq!(lines, if to_rtk { 2 } else { 1 }, "{}", drawn.text);
     }
+}
+
+// A change of the method starts the track and the counts again.
+#[test]
+fn a_change_of_the_method_starts_the_track_and_the_counts_again() {
+    let mut app = rtk_app();
+    let at = test_now();
+    for rtk in [false, true] {
+        let mut given = rtk_update(vec![rtk_solved(1.0, SolutionStatus::Float)], at);
+        if let Event::Spp(update) = &mut given {
+            update.run = app.entry().model.spp.run().expect("a run");
+        }
+        app.entry_mut().model.apply(given);
+        assert_eq!(app.entry().model.spp.counts().with_solution, 1);
+        assert_eq!(processed_points(&app), 1);
+        let steps = app.entry_mut().spp_switch.set_method(rtk, true);
+        app.entry_mut().do_spp_steps_at(steps, at);
+        assert_eq!(app.entry().model.spp.counts(), EpochCounts::default());
+        assert_eq!(processed_points(&app), 0);
+    }
+}
+
+/// The number of points of the track Processed of the selected receiver.
+fn processed_points(app: &App) -> usize {
+    let tracks = app.entry().model.tracks.tracks().iter();
+    tracks
+        .filter(|track| matches!(track.origin(), TrackOrigin::Processed(_)))
+        .map(|track| track.points().count())
+        .sum()
 }
 
 // The longest state text, the boxes, the radio buttons and the rows lie inside a small

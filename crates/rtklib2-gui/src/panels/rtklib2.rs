@@ -1206,6 +1206,24 @@ mod tests {
         }
     }
 
+    // A receiver that uses corrections and says neither fix nor float.
+    #[test]
+    fn the_row_of_the_receiver_says_with_corrections() {
+        let now = Instant::now();
+        let mut model = started();
+        let mut fix = pvt(1_000_000, true, Some(0.0));
+        fix.fix_type = FixType::Fix3D;
+        fix.diff_soln = true;
+        model.observe_fix(&live(fix, now));
+        model.on_update(with_store(vec![solved(1000.0, ecef(1e-5, 0.0, 10.0))], now));
+        let view = spp_view(&model, &boxes(true), true, now);
+        assert_eq!(
+            row(&view, "receiver"),
+            "lat 0.0000000 deg, lon 0.0000000 deg, height 10.000 m, 3D fix, with corrections, \
+             dt 0.0 ms"
+        );
+    }
+
     // No state text holds the `Debug` form of an error.
     #[test]
     fn no_text_holds_the_debug_form_of_an_error() {

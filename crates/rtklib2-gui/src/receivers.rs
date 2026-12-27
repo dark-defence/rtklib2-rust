@@ -1295,6 +1295,18 @@ mod tests {
         assert_eq!(*saw.lock().expect("not poisoned"), [3, 3, 3]);
     }
 
+    // Add takes the method of the selected receiver to the new one.
+    #[test]
+    fn an_added_receiver_takes_the_method() {
+        let mut receivers = Receivers::new();
+        for rtk in [true, false] {
+            let _ = receivers.selected_mut().spp_switch.set_method(rtk, false);
+            let id = receivers.add_selected();
+            assert_eq!(receivers.selected().id(), id);
+            assert_eq!(receivers.selected().spp_switch.is_rtk(), rtk);
+        }
+    }
+
     // A value of one receiver that is not stale asks for the next frame; the others are
     // polled all the same.
     #[test]
