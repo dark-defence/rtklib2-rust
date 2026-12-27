@@ -260,6 +260,8 @@ fn solution_text(solution: &Solution) -> String {
                 SolutionStatus::Single => " single",
                 SolutionStatus::Float => " float",
                 SolutionStatus::Fix => " fix",
+                // RTK with too few carrier phases; the word of the map.
+                SolutionStatus::Dgps => " corrected",
                 _ => "",
             }
         ),
@@ -1126,6 +1128,29 @@ mod tests {
         );
         model.on_update(with_store(vec![solved(5.0, ecef(0.0, 0.0, 0.0))], now));
         assert_eq!(spp_view(&model, &boxes(true), true, now).state, "Solution");
+    }
+
+    // With too few carrier phases RTK gives code measurements only: the state line and
+    // the row say the word of the map.
+    #[test]
+    fn a_code_solution_of_rtk_is_named_corrected() {
+        let now = Instant::now();
+        let mut model = SppModel::new();
+        model.start(SppRun::test_rtk(1));
+        let mut made = crate::live_spp::tests::solution(epoch_time(1.0), ecef(0.0, 0.0, 0.0));
+        made.status = SolutionStatus::Dgps;
+        let event = SessionEvent::Epoch {
+            time: made.time,
+            result: Ok(made),
+        };
+        let mut given = update(1, vec![event], now);
+        given.run = SppRun::test_rtk(1);
+        model.on_update(given);
+        let view = spp_view(&model, &boxes(true), true, now);
+        assert_eq!(view.state, "Solution: corrected");
+        assert_eq!(view.mark, Some(SolutionKind::Corrected));
+        assert_eq!(kind_name(SolutionKind::Corrected), "corrected");
+        assert!(row(&view, "rtklib2").contains(", Q 4 corrected, ns 9, "));
     }
 
     // No state text holds the `Debug` form of an error.

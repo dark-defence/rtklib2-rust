@@ -1120,9 +1120,10 @@ itself can be in any mode, and the corrections need not go to it.
 The base has to send its observations and its position (message 1005 or 1006). The view says
 what is missing.
 
-A solution is **fix** or **float**. The row **ratio** shows how clear the choice of the
-whole numbers of cycles is; a fix needs 3.0. With a base far away the solution mostly stays
-float. A fix can be wrong too.
+A solution is **fix** or **float**. With too few carrier phases it is **corrected**: code
+measurements only. The row **ratio** shows how clear the choice of the whole numbers of
+cycles is; a fix needs 3.0. With a base far away the solution mostly stays float. A fix can
+be wrong too.
 
 The row **base** shows the age of the base data, the number of satellites and the distance.
 Base data older than 30 seconds are not used: then there is no solution.
