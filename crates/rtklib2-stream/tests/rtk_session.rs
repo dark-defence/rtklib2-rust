@@ -143,6 +143,17 @@ fn at(epoch: &ObsEpoch, time: Time) -> ObsEpoch {
 /// The frame of one MSM7 message with the records of one system of the epoch. Each
 /// signal gets the slot of its frequency; a second signal of a slot is left out.
 fn msm_frame(epoch: &ObsEpoch, system: System, number: u16) -> Rtcm3Frame {
+    next_msm_frame(&mut Rtcm3Encoder::new(), epoch, system, number)
+}
+
+/// The same frame from an encoder that the caller keeps: its lock times grow from frame to
+/// frame.
+fn next_msm_frame(
+    encoder: &mut Rtcm3Encoder,
+    epoch: &ObsEpoch,
+    system: System,
+    number: u16,
+) -> Rtcm3Frame {
     let mut epoch = epoch.clone();
     epoch
         .satellites
@@ -157,7 +168,6 @@ fn msm_frame(epoch: &ObsEpoch, system: System, number: u16) -> Rtcm3Frame {
         });
     }
     assert!(!epoch.satellites.is_empty(), "a satellite of the system");
-    let mut encoder = Rtcm3Encoder::new();
     encoder.set_observations(epoch).expect("observations");
     encoder.encode(number, false).expect("frame")
 }
@@ -712,6 +722,103 @@ fn a_clone_is_independent_and_the_same_station_gives_no_event() {
     push_station(&mut copy, &station(run.base_position.into_array(), 2.0));
     assert_eq!(session.base_epoch(), None, "S21 epoch");
     assert_eq!(session.base_station(), Some(&first), "S21 station");
+}
+
+/// S25: a base time that is replaced by one more than half a day from it starts the filter
+/// again: the new base decoder cannot flag a loss of lock that happened in between. A rover
+/// epoch or the caller replaces the time. The later data are those of the run, one week
+/// later.
+#[test]
+fn a_long_gap_of_the_base_starts_a_new_filter() {
+    const WEEK: f64 = 604_800.0;
+    let run = read_rtk_run(RTK_MOVE_RUN);
+    let later = |epoch: &ObsEpoch| at(epoch, epoch.time + WEEK);
+    for (id, by_caller) in [("S25 rover", false), ("S25 caller", true)] {
+        let mut session = session(&run, RtkOptions::default());
+        push_navigation(&mut session, &run);
+        session.set_base_time(run.rover[0].time);
+        let mut before = Rtcm3Encoder::new();
+        for index in [0, 30] {
+            let frame = next_msm_frame(&mut before, &run.base[index], System::Gps, 1077);
+            base_time(&base_frame(&mut session, &frame));
+        }
+        let (result, _) = solve(&mut session, &run.rover[30]);
+        assert!(result.is_ok(), "{id} premise: solved before the gap");
+        // The base has GPS only; all records twice would fill the store.
+        let records = run.nav.ephemerides().iter();
+        for record in records.filter(|record| record.satellite.system() == System::Gps) {
+            let mut record = record.clone();
+            record.toe = record.toe + WEEK;
+            record.toc = record.toc + WEEK;
+            record.ttr = record.ttr + WEEK;
+            let event = RawEvent::Navigation(NavEvent::Ephemeris(record));
+            session.push_rover_event(event, &mut Vec::new());
+        }
+
+        let mut engine = Rtk::new(RtkOptions::default()).expect("options");
+        if by_caller {
+            session.set_base_time(run.rover[31].time + WEEK);
+        } else {
+            let rover = later(&run.rover[31]);
+            let base = session.base_epoch().expect("the old base epoch").clone();
+            let (result, _) = solve(&mut session, &rover);
+            let expected = engine.solve(&rover, &base, &run.base_position, session.navigation());
+            assert_eq!(bits(&result), bits(&expected), "{id} the gap epoch");
+        }
+
+        // The session does not get the first frame, so its first lock time is not zero.
+        let mut after = Rtcm3Encoder::new();
+        let _ = next_msm_frame(&mut after, &later(&run.base[31]), System::Gps, 1077);
+        for index in 32..37 {
+            let frame = next_msm_frame(&mut after, &later(&run.base[index]), System::Gps, 1077);
+            base_time(&base_frame(&mut session, &frame));
+            let base = session.base_epoch().expect("a base epoch").clone();
+            if index == 32 {
+                let signals = base.satellites.iter().flat_map(|sat| &sat.signals);
+                assert!(
+                    signals.into_iter().all(|signal| signal.lli & 1 == 0),
+                    "{id} premise: no flag shows the loss of lock"
+                );
+            }
+            let rover = later(&run.rover[index]);
+            let (result, _) = solve(&mut session, &rover);
+            let expected = engine.solve(&rover, &base, &run.base_position, session.navigation());
+            assert_eq!(bits(&result), bits(&expected), "{id} epoch {index}");
+            assert!(result.is_ok(), "{id} solved after the gap");
+        }
+    }
+}
+
+/// S26: a gap of the base of some minutes keeps the filter.
+#[test]
+fn a_gap_of_some_minutes_keeps_the_filter() {
+    let run = read_rtk_run(RTK_MOVE_RUN);
+    let mut session = session(&run, RtkOptions::default());
+    push_navigation(&mut session, &run);
+    let mut engine = Rtk::new(RtkOptions::default()).expect("options");
+    let mut fresh = Rtk::new(RtkOptions::default()).expect("options");
+    let mut last = None;
+    // The rover epoch 240 has only the old base epoch.
+    for (rover, base) in [(1, 1), (2, 2), (3, 3), (240, 3), (241, 241)] {
+        push_base(&mut session, &run.base[base]);
+        session.set_base_time(run.base[base].time);
+        let (result, _) = solve(&mut session, &run.rover[rover]);
+        let (rover_epoch, base_epoch) = (&run.rover[rover], &run.base[base]);
+        let expected = engine.solve(rover_epoch, base_epoch, &run.base_position, &run.nav);
+        assert_eq!(bits(&result), bits(&expected), "S26 epoch {rover}");
+        last = Some(result);
+    }
+    let new = fresh.solve(
+        &run.rover[241],
+        &run.base[241],
+        &run.base_position,
+        &run.nav,
+    );
+    assert_ne!(
+        bits(&last.expect("a result")),
+        bits(&new),
+        "S26 premise: a new filter would give another result"
+    );
 }
 
 /// An RXM-RAWX frame without measurements.

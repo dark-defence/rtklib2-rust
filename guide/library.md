@@ -532,11 +532,14 @@ two inputs.
 - Base position: from the station messages 1005 and 1006, or a fixed position from
   `RtkSessionOptions::base_position`. The antenna height of message 1006 is not added.
 - Time: base observations need the time of a rover epoch, or a time from
-  `RtkSession::set_base_time`.
+  `RtkSession::set_base_time`. When this time jumps by more than half a day, the filter
+  starts again.
 - `clear_base` drops all data of the base, for a change of the base station. The filter
   starts again.
 - The navigation history is that of the live single point session. After a stop, which
   `stopped` shows, start a fresh session.
+- Do not run the base for hours without rover epochs, or make a new session: the records
+  of the base alone can fill the history.
 
 The session says nothing about accuracy. See [limits and differences](differences.md).
 

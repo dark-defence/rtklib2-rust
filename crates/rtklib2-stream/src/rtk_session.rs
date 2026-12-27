@@ -47,10 +47,22 @@
 //! decoder by one that is more than half a day from it, and when
 //! [`RtkSession::set_options`] changes [`NavigationSource::Rover`] to
 //! [`NavigationSource::All`]. So repeated ephemeris messages are decoded again. What the
-//! old decoder had collected is gone: a half collected base epoch is dropped, and the next
-//! [`RtkSessionEvent::BaseStation`] can miss station fields of other messages until they
-//! are sent again. The base epoch, the station and the base position that the session
-//! holds stay.
+//! old decoder had collected is gone:
+//!
+//! * Its lock time history.
+//! * Its GLONASS channels: the GLONASS phase of a message without channel data is missing
+//!   until the channel comes again, for example with message 1020.
+//! * The station fields: the next [`RtkSessionEvent::BaseStation`] can miss fields of other
+//!   messages until they are sent again.
+//! * The part of a base epoch that it had collected: the rest of that epoch comes out as an
+//!   incomplete base epoch and is used.
+//!
+//! The base epoch, the station and the base position that the session holds stay.
+//!
+//! A replaced time that is more than half a day away also makes a new engine, as
+//! [`RtkSession::set_options`] does: the new decoder cannot see a loss of lock of the base
+//! from before, so no phase bias is kept. The filter starts again, also that of a static
+//! position. A shorter gap of the base keeps the engine.
 //!
 //! # Navigation data
 //!
@@ -59,6 +71,11 @@
 //! [`session`](crate::session): see there for the SBAS records, the limits and the stop.
 //! The known differences LD1 to LD4 and LD9 of that module hold here too. After a
 //! [`RtkSessionEvent::Stopped`] no push changes anything; start a new session.
+//!
+//! Only a rover epoch moves the time of the store, so that old records can be dropped. When
+//! no rover epoch comes for many hours, the records of the base alone can reach the limit
+//! for a satellite, and the session stops. A first rover time that is too late does not
+//! heal by itself, because the store keeps the newest time: start a new session then.
 //!
 //! A navigation record of the base that the store cannot take at all does not stop the
 //! session: it is not stored and is counted in
@@ -320,10 +337,7 @@ impl RtkSession {
         self.stream_position = None;
         self.base_bad_messages = 0;
         self.base_without_time = 0;
-        // These options made an engine before, so this gives no error.
-        if let Ok(rtk) = Rtk::new(self.options.rtk.clone()) {
-            self.rtk = rtk;
-        }
+        self.restart_engine();
     }
 
     /// The options of the session.
@@ -444,7 +458,7 @@ impl RtkSession {
     /// Sets the time of the base decoder, for a caller that knows it before the first
     /// rover epoch. The next rover epoch replaces a time that is more than half a day from
     /// it. A time more than half a day from the time of the decoder starts a new decoder
-    /// (see the module documentation).
+    /// and a new engine (see the module documentation).
     pub fn set_base_time(&mut self, time: Time) {
         if self.stopped().is_none() {
             self.replace_base_time(time);
@@ -534,8 +548,17 @@ impl RtkSession {
         }
     }
 
+    /// A new engine with the options of the session: no state of the filter stays.
+    fn restart_engine(&mut self) {
+        // These options made an engine before, so this gives no error.
+        if let Ok(rtk) = Rtk::new(self.options.rtk.clone()) {
+            self.rtk = rtk;
+        }
+    }
+
     /// Gives the base decoder `time`. A decoder with a time far from it completed its
-    /// records wrong, and it gives no repeated record again: it is replaced.
+    /// records wrong, and it gives no repeated record again: it is replaced. The new one
+    /// has no lock time history, so the engine is new too.
     fn replace_base_time(&mut self, time: Time) {
         let far = self
             .base_decoder
@@ -543,6 +566,7 @@ impl RtkSession {
             .is_some_and(|held| (held - time).abs() > BASE_TIME_LIMIT);
         if far {
             self.restart_base_decoder(Some(time));
+            self.restart_engine();
         } else {
             self.base_decoder.set_time(time);
         }
