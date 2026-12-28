@@ -469,7 +469,10 @@ jobs:
       - run: rustup default stable
       - run: rustc -vV
       - run: cargo install cargo-llvm-cov --locked --version 0.9.4
-      - run: cargo llvm-cov --locked --workspace --exclude rtklib2-gui --lcov --output-path target/lcov.info
+      # Without optimization (--profile dev): with the test profile the tool drops the
+      # counts of some functions that tests do run ("functions have mismatched data"), and
+      # which ones it drops can change with the version number.
+      - run: cargo llvm-cov --locked --profile dev --workspace --exclude rtklib2-gui --lcov --output-path target/lcov.info
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         if: always()
         with:
