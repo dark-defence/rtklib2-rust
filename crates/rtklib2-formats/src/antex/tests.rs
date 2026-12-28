@@ -416,6 +416,9 @@ fn a_frequency_section_of_a_satellite_goes_to_the_slot_of_its_carrier() {
     let body = [
         satellite_section("C01", "      1.00      1.00      1.00"),
         satellite_section("C02", "      2.00      2.00      2.00"),
+        // Another system than the satellite: not the B1I values, although the number
+        // is the same.
+        satellite_section("G02", "      4.00      4.00      4.00"),
         satellite_section("C07", "      7.00      7.00      7.00"),
         satellite_section("C08", "      8.00      8.00      8.00"),
         satellite_section("G01", "      9.00      9.00      9.00"),
