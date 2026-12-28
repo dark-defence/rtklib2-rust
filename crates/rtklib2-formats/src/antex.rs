@@ -20,7 +20,8 @@
 //!
 //! [`AntennaFile::satellites`] holds the satellite antennas, with the offsets (x, y and z
 //! are the north, east and up values of the file, m), the variation at the nadir angles
-//! 0 to 18 degrees and the time for which each entry holds. The frequency numbers 1, 2
+//! 0 to 18 degrees and the time for which each entry holds;
+//! [`AntennaFile::satellite_antennas`] gives the antennas of one time. The frequency numbers 1, 2
 //! and 5 of every system go to the slots 0, 1 and 2, and the number 7 of Galileo to the
 //! slot 1, as in RTKLIB-EX. Of a variation row (`NOAZI`) 1 to 19 values are read and the
 //! last one holds further on; as in RTKLIB-EX, a row shorter than 60 columns is skipped.

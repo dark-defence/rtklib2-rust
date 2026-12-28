@@ -2,6 +2,7 @@
 //! test `antenna_reference`. Line rules follow the format description ANTEX 1.4.
 
 use super::*;
+use rtklib2_core::time::CalendarFields;
 
 fn labelled(data: &str, label: &str) -> String {
     format!("{data:<60}{label}\n")
@@ -366,4 +367,43 @@ fn a_bad_satellite_entry_is_named_in_the_notes() {
     let file = read(&open);
     assert!(file.satellites.is_empty());
     assert_eq!(file.notes[0].kind, AntennaNoteKind::Unfinished);
+}
+
+// Expected values: the dates of the made-up entries; the rule of the first entry that
+// holds is in the documentation of `satellite_antennas`.
+#[test]
+fn the_first_entry_that_holds_at_the_time_counts() {
+    let entry = |name: &str, dates: &[(&str, &str)]| {
+        let body: String = dates.iter().map(|(d, label)| labelled(d, label)).collect();
+        antenna(name, "G01", &body)
+    };
+    let date = |year: u32| format!("  {year}     1     1     0     0    0.0000000");
+    let (from, until) = ("VALID FROM", "VALID UNTIL");
+    let file = read(
+        &[
+            entry("OLD", &[(&date(2000), from), (&date(2010), until)]),
+            entry("NEW", &[(&date(2012), from)]),
+            entry("LATE", &[(&date(2014), from)]),
+        ]
+        .concat(),
+    );
+    let at = |year: u32, seconds: f64| {
+        let fields = [f64::from(year), 1.0, 1.0, 0.0, 0.0, seconds];
+        let time = Time::from_calendar(CalendarFields::from_raw(fields)).unwrap();
+        let chosen = file.satellite_antennas(time);
+        chosen
+            .into_iter()
+            .map(|(_, a)| a.satellite_type)
+            .collect::<String>()
+    };
+    for (year, seconds, want) in [
+        (1999, 0.0, ""),
+        (2000, 0.0, "OLD"),
+        (2010, 0.0, "OLD"),
+        (2010, 0.5, ""),
+        (2012, 0.0, "NEW"),
+        (2020, 0.0, "NEW"),
+    ] {
+        assert_eq!(at(year, seconds), want, "{year} {seconds}");
+    }
 }

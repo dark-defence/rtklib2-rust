@@ -6,6 +6,8 @@ use rtklib2_core::precise::SatelliteAntenna;
 use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::time::Time;
 
+use super::AntennaFile;
+
 /// The frequency numbers of the slots 0, 1 and 2 of a satellite antenna.
 const SATELLITE_FREQUENCIES: [u32; 3] = [1, 2, 5];
 
@@ -26,6 +28,52 @@ pub struct SatelliteAntennaEntry {
     /// End of the time for which the entry holds (GPS time), still part of it. `None`:
     /// no end.
     pub valid_until: Option<Time>,
+}
+
+impl SatelliteAntennaEntry {
+    /// Whether the entry holds at `time` (GPS time).
+    fn holds(&self, time: Time) -> bool {
+        self.valid_from.is_none_or(|from| time - from >= 0.0)
+            && self.valid_until.is_none_or(|until| until - time >= 0.0)
+    }
+}
+
+impl AntennaFile {
+    /// The antenna of each satellite at `time` (GPS time), for the field `antennas` of
+    /// [`PreciseProducts`](rtklib2_core::precise::PreciseProducts).
+    ///
+    /// Of the entries of a satellite that hold at `time`, the first one in the file
+    /// counts; the start and the end of an entry are part of its time. A satellite with
+    /// no such entry is not in the result. The programs of RTKLIB-EX choose once for a
+    /// run, at the time of the first rover epoch.
+    ///
+    /// ```
+    /// use rtklib2_core::time::Time;
+    /// use rtklib2_formats::antex::read_antex;
+    ///
+    /// let line = |text: &str, label: &str| format!("{text:<60}{label}\n");
+    /// let text = [
+    ///     line("", "START OF ANTENNA"),
+    ///     line("BLOCK IIF           G05", "TYPE / SERIAL NO"),
+    ///     line("  2015     1     1     0     0    0.0000000", "VALID FROM"),
+    ///     line("", "END OF ANTENNA"),
+    /// ].concat();
+    /// let file = read_antex(text.as_bytes())?;
+    /// let later = Time::from_gps_week(2000, 0.0)?;
+    /// let earlier = Time::from_gps_week(1000, 0.0)?;
+    /// assert_eq!(file.satellite_antennas(later).len(), 1);
+    /// assert!(file.satellite_antennas(earlier).is_empty());
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn satellite_antennas(&self, time: Time) -> Vec<(Satellite, SatelliteAntenna)> {
+        let mut chosen: Vec<(Satellite, SatelliteAntenna)> = Vec::new();
+        for entry in self.satellites.iter().filter(|entry| entry.holds(time)) {
+            if !chosen.iter().any(|(held, _)| *held == entry.satellite) {
+                chosen.push((entry.satellite, entry.antenna.clone()));
+            }
+        }
+        chosen
+    }
 }
 
 /// The slot of the frequency number of a satellite of a system, `None` for a number
