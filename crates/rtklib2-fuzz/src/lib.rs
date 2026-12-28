@@ -59,7 +59,7 @@
 
 use std::io::Read;
 
-use rtklib2_core::coord::EnuVector;
+use rtklib2_core::coord::{EcefPosition, EnuVector};
 use rtklib2_core::earth::EarthOrientationTable;
 use rtklib2_core::precise::{PreciseProducts, SatelliteAntenna};
 use rtklib2_core::sat::System;
@@ -506,7 +506,8 @@ pub fn antex(data: &[u8]) -> usize {
         .sum()
 }
 
-/// Searches `file` as a run does. Gives the number of its antennas.
+/// Searches `file` as a run does. Gives the number of its receiver antennas and
+/// satellite entries.
 fn search_antennas(file: &AntennaFile) -> usize {
     for note in &file.notes {
         let _ = note.to_string();
@@ -519,7 +520,18 @@ fn search_antennas(file: &AntennaFile) -> usize {
         let _ = set_up_antenna(&antenna.name, delta, &station, file);
         let _ = set_up_antenna("*", delta, &station, file);
     }
-    file.antennas.len()
+    // The antennas of the first time that an entry names.
+    let start = file.satellites.iter().find_map(|entry| entry.valid_from);
+    if let Some(start) = start {
+        let satellite = EcefPosition::try_new(26_560_000.0, 0.0, 0.0);
+        let receiver = EcefPosition::try_new(6_378_137.0, 1_000_000.0, 0.0);
+        if let (Ok(satellite), Ok(receiver)) = (satellite, receiver) {
+            for (_, antenna) in file.satellite_antennas(start) {
+                let _ = antenna.range_corrections(satellite, receiver);
+            }
+        }
+    }
+    file.antennas.len() + file.satellites.len()
 }
 
 /// Option file reader, then each way from the set to the options of a run that
