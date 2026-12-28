@@ -172,7 +172,7 @@ class WorkflowTests(unittest.TestCase):
         text = (desktop.ROOT / ".github/workflows/ci.yml").read_text()
         jobs = desktop.re.split(r"^  (?=[a-z0-9-]+:\n)", text.split("\njobs:\n", 1)[1], flags=desktop.re.M)
         arm = [job for job in jobs if desktop.re.search(r"\bmacos-(?:latest|[0-9]+)\b(?!-intel)", job)]
-        self.assertEqual([job.split(":", 1)[0] for job in arm], ["check-macos-arm64"])
+        self.assertEqual([job.split(":", 1)[0] for job in arm], ["check-macos-arm64", "package-macos"])
         gate = desktop.re.findall(r"^    if: >-\n((?:      [^\n]+\n)+)", arm[0], desktop.re.M)
         self.assertEqual([" ".join(block.split()) for block in gate],
                          ["github.event_name == 'workflow_dispatch' && inputs.desktop_archives == true && "
