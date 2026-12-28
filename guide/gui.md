@@ -34,8 +34,8 @@ The program starts with two cards. **Look at files** has the button **Open files
 panel. The cards go away with a tab, with **Connect** or when you open a file whose name
 does not end in `.ubx`.
 
-On Linux under Wayland the task bar shows a general icon in place of the one of the
-program: the program cannot set it there.
+On Linux under Wayland the task bar shows the icon of the program only when it was
+installed from the `.deb` file.
 
 ## Before you connect: what the program changes in the receiver
 
@@ -126,6 +126,9 @@ more, the name of the receiver stands behind them, such as
 stay, and each other character becomes `_`. A name with nothing but `_` left gives the
 number of the receiver. A name that you typed stays as it is. The field shows the start
 of a long name.
+
+A name without a folder goes to the folder in which the program was started. When you
+start it by its icon, this is your home folder.
 
 Closing the program ends all connections and closes their recordings.
 
