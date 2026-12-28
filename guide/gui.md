@@ -19,6 +19,10 @@ of the file has `unsigned` in it, macOS stops the first start. Open **System Set
 then **Privacy & Security**, scroll down, choose **Open Anyway** and then **Open**. This is
 needed once. [What Apple says](https://support.apple.com/102445).
 
+**Windows.** Run the setup file. Windows can show "Windows protected your PC", because the
+file has no signature: choose **More info**, then **Run anyway**. The program is installed
+for your user only. Remove it in **Settings**, **Apps**.
+
 **Ubuntu.** `sudo apt install ./<file>.deb` also installs the libraries that the program
 needs. Remove it with `sudo apt remove rtklib2-gui`.
 

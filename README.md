@@ -159,13 +159,14 @@ To start the desktop program, take the file for your system from the
 | System | File | How to start |
 | --- | --- | --- |
 | macOS 11 or newer, Intel and Apple Silicon | `rtklib2-gui-<version>-macos-universal-unsigned.dmg` | Open it, drag **rtklib2 GUI** to **Applications** and start it there |
+| Windows, x86-64 and ARM64 | `rtklib2-gui-<version>-windows-setup-unsigned.exe` | Run it, then start **rtklib2 GUI** from the Start menu. It needs no administrator rights |
 | Ubuntu 22.04 or newer, x86-64 (`amd64`) and ARM64 (`arm64`) | `rtklib2-gui_<version>_<cpu>.deb` | `sudo apt install ./rtklib2-gui_<version>_<cpu>.deb`, then start **rtklib2 GUI** from the list of programs |
 
 `unsigned` in a name says that the file has no signature that the system knows. The
 system then warns before the first start: [what to do][guide-gui-start]. Each file has a
 `.sha256` file beside it.
 
-For Windows, the command line, other Linux systems and scripts there are archives, on
+For the command line, other Linux systems and scripts there are archives, on
 the same list. They are named `rtklib2-0.3.0-<target>.tar.gz` (Windows: `.zip`) and have
 a `.sha256` file. Each holds `rtklib2` and `rtklib2-gui`. The six targets are Linux, macOS and Windows on x86-64 and
 ARM64.
