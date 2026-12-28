@@ -32,7 +32,7 @@ row is complete on its own. Unless a row says so, it makes no claim that the cas
 happens in real data. A row says when a stored run of the tests reaches the case.
 
 Areas of this page, in order: Time and coordinates (1); Earth rotation and ocean loading
-(5); Navigation data (2); Precise orbits and clocks (2);
+(5); Navigation data (2); Precise orbits and clocks (3);
 RTK (23);
 Post-processing (8); Solution and text formats (26); Option files (6); RINEX (12);
 RTCM 3 (17); UBX (11); Converter (5); Streams and stream server (9); NTRIP (5);
@@ -181,6 +181,21 @@ Programs (8).
   gives errors up to 2.4 m and one of 17 hours thousands of kilometres, with a variance
   of metres, in C. Up to 3600 s the error over the step stays below 2 cm. Data with no
   step above 3600 s gives the same values.
+
+### KD-PE3
+
+- Kind: a value computed from the wrong input.
+- Defined in: `rtklib2_core::precise` (file `crates/rtklib2-core/src/precise.rs`).
+- C place: `src/preceph.c`: function `satantoff`, lines 738-796; function `peph2pos`,
+  lines 836-838.
+- C does: The factors of the GLONASS antenna offset come from the frequencies of the
+  channel of the satellite. With no broadcast record and no channel of a header both
+  frequencies are 0, the factors are 0 divided by 0, and the position and the clock are
+  not a number with status 1, also when the offsets are zero.
+- rtklib2 does: Uses the factors 81/32 and -49/32, which are equal for all channels.
+- Effect: Measured with a real GLONASS file and no channel: C gives a single point
+  position in 0 of 120 epochs, with the channels in all 120. With a channel the offset is
+  the same up to rounding.
 
 ### KD-PE4
 

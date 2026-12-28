@@ -184,3 +184,20 @@ fn a_step_above_an_hour_ends_a_run_of_epochs() {
     let short = products(&times);
     assert!(!has(&short, 4500.0) && has(&short, 24500.0));
 }
+
+// Source: the documented zero cases of `SatelliteAntenna::offset`, and KD-PE3 (the
+// GLONASS factors 81/32 and -49/32 add to 1, so two equal offsets give one offset).
+#[test]
+fn antenna_offset_cases() {
+    let antenna = SatelliteAntenna::new([[0.0, 0.0, 1.0]; 2]);
+    let at = |system, prn, position: [f64; 3]| {
+        let satellite = Satellite::new(system, prn).unwrap();
+        let position = EcefPosition::from_raw(position);
+        antenna.offset(satellite, time(0.0), position).into_array()
+    };
+    let position = [2.0e7, 0.0, 0.0];
+    assert_eq!(at(System::Sbas, 120, position), [0.0; 3]);
+    assert_eq!(at(System::Gps, 1, [0.0; 3]), [0.0; 3]);
+    // z points to the centre of the Earth.
+    assert_eq!(at(System::Glonass, 3, position), [-1.0, 0.0, 0.0]);
+}

@@ -25,6 +25,8 @@
 //!
 //! [`PreciseProducts`] holds both stores and gives the values at a time. An orbit is a
 //! polynomial through the 11 epochs around the time, at most 900 s outside the records.
+//! [`SatelliteAntenna`] gives the offset of the antenna of a satellite from its centre of
+//! mass.
 //!
 //! # Differences from RTKLIB-EX
 //!
@@ -34,6 +36,10 @@
 //!   of epochs, and the orbit, its variance and its clock come from one run alone: the
 //!   one that holds the time or ends within 900 s of it. A run of fewer than 11 epochs
 //!   gives no orbit.
+//! - KD-PE3: RTKLIB-EX computes the factors of the GLONASS combination of the antenna
+//!   offset from the channel of the satellite. A satellite with no known channel gets
+//!   factors, a position and a clock that are not a number, also with offsets of zero.
+//!   rtklib2 uses the constants 81/32 and -49/32, which are equal for all channels.
 //! - KD-PE4: RTKLIB-EX fills the standard deviations of clock files before it sorts the
 //!   records by time, so a file of an earlier day that is read after a later one can get
 //!   deviations that are not a number. rtklib2 fills after the sort.
@@ -58,6 +64,7 @@
 //! # Ok::<(), rtklib2_core::Error>(())
 //! ```
 
+mod antenna;
 mod state;
 mod store;
 
@@ -68,6 +75,8 @@ use crate::sat::Satellite;
 use crate::time::Time;
 use alloc::vec::Vec;
 use store::Store;
+
+pub use antenna::SatelliteAntenna;
 
 /// Values of one satellite at one time of an orbit file.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -283,6 +292,8 @@ pub struct PreciseProducts {
     pub orbits: PreciseOrbits,
     /// Records of clock files.
     pub clocks: PreciseClocks,
+    /// Antennas of the satellites, at most one for each.
+    pub antennas: Vec<(Satellite, SatelliteAntenna)>,
 }
 
 #[cfg(test)]
