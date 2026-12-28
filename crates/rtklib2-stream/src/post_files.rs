@@ -59,6 +59,12 @@
 //! [`PostReport::earlier_events_file`]. An output that is there and is no regular file,
 //! for example a device or a named pipe, gets no events file.
 //!
+//! In [`PosForm::Nmea`] the events file holds the sentences of each mark that has a
+//! position. The course that RMC keeps below 1 m/s goes on from session to session of one
+//! `.pos` file. A slow mark prints the course of the `.pos` file after the line of the first
+//! epoch at or after the mark, and a mark does not change the course of the `.pos` file
+//! (known difference KD-NM1 of [`rtklib2_formats::nmea`]).
+//!
 //! # Memory
 //!
 //! Both receivers are in memory for the whole run. One receiver of a station with all
@@ -74,6 +80,10 @@
 //!   runs.
 //!
 //! # Base position
+//!
+//! In the mode `fixed` ([`RtkMode::Fixed`](rtklib2_core::rtk::RtkMode::Fixed)) a run takes
+//! the position of the rover too, with [`rover_position`] in `prepare`; its sources are
+//! those of the base, read for the rover.
 //!
 //! A relative run takes the position of the base from [`BasePosition`]: a given one, the
 //! header of the last base file, a station position file ([`rtklib2_formats::station`]), or
@@ -92,14 +102,14 @@
 //!   A receiver with no epoch in the span is an error too. RTKLIB-EX takes the base as the
 //!   rover when the rover has none. When the base has none, it writes a file with the
 //!   header only, or with `out-outsingle` on the single point solutions of the rover.
-//!   In a [`plan`], also unlike RTKLIB-EX: a keyword of an empty station list, a list of
-//!   several names that no input takes and a time keyword with no start are errors
-//!   (RTKLIB-EX does no run, keeps the keyword or takes the name as written, with no
-//!   message); with no session length the span is one run, and a length above 100
-//!   days is taken as given (RTKLIB-EX splits both at 100 days); more than 100,000
-//!   names are an error (RTKLIB-EX cuts at 1,000 files). In [`run_all`] the error of a
-//!   station is that of its `.pos` file, and the other files are done, as with
-//!   RTKLIB-EX.
+//!   In the mode `fixed`, a rover with no position is an error too; RTKLIB-EX writes the
+//!   header only. In a [`plan`], also unlike RTKLIB-EX: a keyword of an empty station
+//!   list, a list of several names that no input takes and a time keyword with no start
+//!   are errors (RTKLIB-EX does no run, keeps the keyword or takes the name as written,
+//!   with no message); with no session length the span is one run, and a length above 100
+//!   days is taken as given (RTKLIB-EX splits both at 100 days); more than 100,000 names
+//!   are an error (RTKLIB-EX cuts at 1,000 files). In [`run_all`] the error of a station
+//!   is that of its `.pos` file, and the other files are done, as with RTKLIB-EX.
 //! - KD-PP9: an output that names an input is refused (on Windows not through a hard
 //!   link). RTKLIB-EX empties the input and writes the solution over it.
 //! - KD-PP14: RTKLIB-EX names the events file by cutting the output name at the last dot of
@@ -160,6 +170,8 @@ use rtklib2_formats::status::{StatusLevel, StatusWriter};
 
 use crate::file::{OutputError, OutputFailure, create_distinct_outputs_together};
 
+#[cfg(test)]
+mod nmea_tests;
 mod plan;
 
 pub use plan::{
@@ -225,7 +237,9 @@ pub struct PostData {
     pub marks: Vec<TimeMark>,
 }
 
-/// Where the position of the base antenna of a relative run comes from.
+/// Where the position of the base antenna of a relative run comes from. With
+/// [`rover_position`] it names the source of the rover position of the mode `fixed` too,
+/// read for the rover.
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq)]
 pub enum BasePosition {
@@ -329,12 +343,14 @@ pub enum PostError {
     NoBaseData,
     /// The navigation files have no record.
     NoNavigationData,
-    /// The header of the base file has no position.
+    /// The header of the base file has no position, or that of the rover file in the mode
+    /// `fixed`.
     NoHeaderPosition {
-        /// Name of the base file.
+        /// Name of that file.
         name: String,
     },
-    /// The station file has no position of the base station.
+    /// The station file has no position of the base station, or of the rover in the mode
+    /// `fixed`.
     NoStationPosition {
         /// Name of the station.
         station: String,
@@ -343,6 +359,9 @@ pub enum PostError {
     },
     /// No base epoch has a single point solution, so there is no mean position.
     NoSinglePoint,
+    /// No rover epoch has a single point solution, so there is no mean position of the
+    /// rover.
+    NoRoverSinglePoint,
     /// A status file was asked with a writer in place of a name.
     StatusWithoutName,
     /// The output has an empty name.
@@ -432,6 +451,9 @@ impl fmt::Display for PostError {
             }
             PostError::NoSinglePoint => {
                 f.write_str("no base position: no single point solution of the base")
+            }
+            PostError::NoRoverSinglePoint => {
+                f.write_str("no rover position: no single point solution of the rover")
             }
             PostError::StatusWithoutName => f.write_str("a status file needs an output name"),
             PostError::NoOutputName => f.write_str("no output name"),
@@ -695,26 +717,34 @@ struct Run {
 /// RTKLIB-EX value.
 const NAME_FROM_FILE: usize = 4;
 
-/// The position of the base antenna of a relative run, from its source.
-fn locate_base(
+/// The receiver that a position is found for.
+#[derive(Clone, Copy)]
+enum Receiver {
+    Rover,
+    Base,
+}
+
+/// The position of the antenna of one receiver of a relative run, from its source.
+fn locate(
     source: &BasePosition,
+    receiver: Receiver,
     files: &PostFiles,
     data: &PostData,
     rtk: &RtkOptions,
 ) -> Result<EcefPosition, PostError> {
-    // A relative run has base epochs here, so it has a base file.
-    let last = files.base.last().map(String::as_str).unwrap_or_default();
+    let (names, station, epochs) = match receiver {
+        Receiver::Rover => (&files.rover, &data.rover_station, &data.rover),
+        Receiver::Base => (&files.base, &data.base_station, &data.base),
+    };
+    // A relative run has epochs of both receivers here, so it has a file of each.
+    let last = names.last().map(String::as_str).unwrap_or_default();
     match source {
         BasePosition::Given(position) => Ok(*position),
-        BasePosition::Header => {
-            data.base_station
-                .position
-                .ok_or_else(|| PostError::NoHeaderPosition {
-                    name: last.to_owned(),
-                })
-        }
+        BasePosition::Header => station.position.ok_or_else(|| PostError::NoHeaderPosition {
+            name: last.to_owned(),
+        }),
         BasePosition::StationFile(name) => {
-            let marker = &data.base_station.marker_name;
+            let marker = &station.marker_name;
             let station = if marker.is_empty() {
                 let file = Path::new(last).file_name().unwrap_or_default();
                 file.to_string_lossy()
@@ -736,9 +766,66 @@ fn locate_base(
         }
         BasePosition::MeanOfSinglePoints => {
             let options = rtk.single_point_options();
-            mean_position(&data.base, &data.navigation, &options).ok_or(PostError::NoSinglePoint)
+            mean_position(epochs, &data.navigation, &options).ok_or(match receiver {
+                Receiver::Rover => PostError::NoRoverSinglePoint,
+                Receiver::Base => PostError::NoSinglePoint,
+            })
         }
     }
+}
+
+/// The position of the rover antenna (ECEF, m) of a run in the mode `fixed`
+/// ([`RtkMode::Fixed`](rtklib2_core::rtk::RtkMode::Fixed)), for
+/// [`RtkOptions::rover_position`]. Call it in `prepare`, so that the position comes from the
+/// data of that run.
+///
+/// The source is read for the rover: [`BasePosition::Header`] is the header of the last
+/// rover file, [`BasePosition::StationFile`] looks for the marker name of that file (or,
+/// when it has none, the first 4 characters of its name) and
+/// [`BasePosition::MeanOfSinglePoints`] is the mean of the single point solutions of the
+/// rover epochs, with the single point options of `rtk`. `files` has the names that the
+/// run takes. A run does not know of a station file that gives the rover position, so name
+/// it in [`PostFiles::protected`].
+///
+/// # Errors
+///
+/// [`PostError::NoHeaderPosition`], [`PostError::NoStationPosition`],
+/// [`PostError::NoRoverSinglePoint`], and [`PostError::Open`] or [`PostError::Read`] for the
+/// station file.
+///
+/// ```no_run
+/// use std::ops::ControlFlow;
+/// use rtklib2_core::post::PostOptions;
+/// use rtklib2_core::rtk::{RtkMode, RtkOptions};
+/// use rtklib2_stream::post_files::{
+///     BasePosition, PostFiles, PostOutput, PostSpan, rover_position, run_to_files,
+/// };
+///
+/// let names = ["rover.obs", "base.obs", "brdc.nav"].map(String::from);
+/// let files = PostFiles::from_arguments(&names)?;
+/// run_to_files(
+///     &files,
+///     &PostSpan::default(),
+///     &BasePosition::Header,
+///     &PostOutput::default(),
+///     "rover.pos",
+///     &mut |data, _| {
+///         let mut rtk = RtkOptions::default();
+///         rtk.mode = RtkMode::Fixed;
+///         rtk.rover_position = Some(rover_position(&BasePosition::Header, &files, data, &rtk)?);
+///         Ok(PostOptions::relative(rtk))
+///     },
+///     &mut |_| ControlFlow::Continue(()),
+/// )?;
+/// # Ok::<(), rtklib2_stream::post_files::PostError>(())
+/// ```
+pub fn rover_position(
+    source: &BasePosition,
+    files: &PostFiles,
+    data: &PostData,
+    rtk: &RtkOptions,
+) -> Result<EcefPosition, PostError> {
+    locate(source, Receiver::Rover, files, data, rtk)
 }
 
 /// Reads the inputs, asks for the options and checks them. `files` has the names as
@@ -764,7 +851,7 @@ fn prepare_run(
             if let BasePosition::StationFile(name) = base {
                 station_file = Some(name.clone());
             }
-            Some(locate_base(base, files, &data, rtk)?)
+            Some(locate(base, Receiver::Base, files, &data, rtk)?)
         }
         _ => None,
     };
@@ -837,12 +924,39 @@ struct Held {
     lines: Vec<Line>,
 }
 
-/// Writes `lines` in the form `pos` into `out`, with no header, and flushes.
+/// The course of the RMC sentences of one `.pos` file, from session to session
+/// ([`PosWriter::course`]), and what the sentences of time marks take from it.
+#[derive(Default)]
+struct Course {
+    /// The course after the last line of the file (deg).
+    held: f64,
+    /// The epoch of each line of an NMEA file and the course after it.
+    after: Vec<(Time, f64)>,
+}
+
+impl Course {
+    /// The course after the line of the first epoch from `time` on, else after the last
+    /// line. `after` must be in the order of the epochs.
+    fn at(&self, time: Time) -> f64 {
+        let next = self.after.partition_point(|&(epoch, _)| epoch < time);
+        self.after
+            .get(next)
+            .map_or(self.held, |&(_, course)| course)
+    }
+
+    fn sort(&mut self) {
+        self.after.sort_by(|a, b| (a.0 - b.0).total_cmp(&0.0));
+    }
+}
+
+/// Writes `lines` in the form `pos` into `out`, with no header, and flushes. `course` is
+/// that of the file before the lines and then after them.
 fn write_lines(
     out: &mut dyn Write,
     name: Option<&str>,
     pos: &PosOptions,
     lines: &[Line],
+    course: &mut Course,
 ) -> Result<(), PostError> {
     let failed = |error: rtklib2_formats::Error| PostError::Write {
         name: name.map(str::to_owned),
@@ -851,8 +965,13 @@ fn write_lines(
     let off = Cell::new(false);
     let text = Text { out, head: false };
     let mut writer = form_writer(None, pos, text, &off).map_err(failed)?;
+    writer.set_course(course.held);
     for line in lines {
         writer.write(&line.solution).map_err(failed)?;
+        course.held = writer.course();
+        if let Some(epoch) = line.epoch.filter(|_| pos.form == PosForm::Nmea) {
+            course.after.push((epoch, course.held));
+        }
     }
     writer
         .into_inner()
@@ -1003,7 +1122,8 @@ pub fn run_to_writer(
         head: true,
     };
     let solved = run.solve(text, None, None, observer)?;
-    write_lines(out, None, &run.pos, &solved.lines)?;
+    let mut course = Course::default();
+    write_lines(out, None, &run.pos, &solved.lines, &mut course)?;
     Ok(solved.report)
 }
 
@@ -1094,6 +1214,8 @@ struct Sink {
     station_files: Vec<String>,
     /// The lines of the events file.
     marks: Vec<MarkSolution>,
+    /// The course of the `.pos` file.
+    course: Course,
     /// The first line of the last session that gave lines.
     last_marks: usize,
     /// The epoch times of the lines that a later session can have too.
@@ -1119,6 +1241,7 @@ impl Sink {
             form: None,
             station_files: Vec::new(),
             marks: Vec::new(),
+            course: Course::default(),
             last_marks: 0,
             border: Vec::new(),
             held: None,
@@ -1172,7 +1295,13 @@ impl Sink {
         held.lines
             .retain(|line| !line.shown_epoch().is_some_and(shared));
         self.report.solutions -= all - held.lines.len();
-        write_lines(pos, Some(&self.name), &held.pos, &held.lines)
+        write_lines(
+            pos,
+            Some(&self.name),
+            &held.pos,
+            &held.lines,
+            &mut self.course,
+        )
     }
 
     /// Adds the marks of a session. One that the last session with marks gave too (the
@@ -1320,7 +1449,7 @@ impl Sink {
             let Some(pos) = self.pos.as_mut() else {
                 return Err(PostError::NoOutputName);
             };
-            write_lines(pos, Some(&self.name), &run.pos, &lines)?;
+            write_lines(pos, Some(&self.name), &run.pos, &lines, &mut self.course)?;
             self.add_border(shown, run.data.rover.last());
         }
         self.add_marks(marks);
@@ -1366,7 +1495,10 @@ impl Sink {
             head: false,
         };
         let mut writer = form_writer(None, form, text, &off).map_err(failed)?;
+        self.course.sort();
         for mark in &self.marks {
+            // The sentences of a mark take the course of the `.pos` file at its place.
+            writer.set_course(self.course.at(mark.time));
             writer.write_mark(mark).map_err(failed)?;
         }
         writer

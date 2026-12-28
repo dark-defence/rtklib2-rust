@@ -21,11 +21,28 @@
 //! - `option_lines`: option `out-outopt`, lines of the header as given;
 //!   [`OptionSet::option_lines`](crate::options::OptionSet::option_lines) makes those of
 //!   RTKLIB.
+//! - `height`: option `out-height`, the height of the latitude, longitude and height
+//!   columns: above the ellipsoid, or above the geoid of the built-in model.
 //! - `velocity`: option `out-outvel`, nine velocity columns in the axes of the form.
 //! - `max_deviation`: option `out-maxsolstd`, a limit of the standard deviation.
 //!
-//! The header can be left out (`out-outhead=off`). NMEA sentences and the height above
-//! the geoid are not written.
+//! - `form` also takes `nmea`, [`PosForm::Nmea`], with `nmea_interval` (option
+//!   `out-nmeaintv1`) and `nmea_satellite_interval` (option `out-nmeaintv2`).
+//!
+//! The header can be left out (`out-outhead=off`).
+//!
+//! # NMEA sentences
+//!
+//! In [`PosForm::Nmea`] the writer writes no header. [`PosWriter::write`] writes the RMC,
+//! GGA and GST sentences of a solution, [`PosWriter::write_satellites`] the GSA and GSV
+//! sentences of its satellites, and [`PosWriter::write_mark`] the three sentences of a
+//! time mark. The course of RMC below 1 m/s is that of the last faster solution of the
+//! writer ([`PosWriter::course`]).
+//!
+//! Known difference KD-NM3: RTKLIB-EX applies the interval of the sentences to time marks
+//! too, so a mark whose time is no multiple of it gets no sentence and no other line. The
+//! writer writes the sentences of every time mark that has a position. The interval holds
+//! for the other solutions; an interval below 0 gives no sentences at all, as in RTKLIB-EX.
 //!
 //! The header comes first, then the legend of two lines, then one line for each
 //! solution. A file of time marks has the same header, and [`PosWriter::write_mark`]
@@ -44,13 +61,15 @@
 //!
 //! C stores the covariance of a solution in single precision. The writer prints the
 //! roots of the `f64` covariance, so a standard deviation can differ from the C file
-//! in its last digit (one print step, 0.0001 m).
+//! in its last digit (one print step, 0.0001 m). A covariance that prints as zero keeps its
+//! sign, and this sign can differ from the C file (`-0.0000` against `0.0000`). It happens
+//! in the mode `fixed`, where the covariances of the position are very small.
 //!
 //! # Names that RTKLIB-EX writes as they are
 //!
 //! In the degrees-minutes-seconds form the sixth deviation column is named `sdue(m)`
 //! although it holds the up-north value. The height of the line `ref pos` is above the
-//! ellipsoid in every form.
+//! ellipsoid in every form, also with [`PosHeight::Geodetic`].
 //!
 //! # Forms
 //!
@@ -280,13 +299,17 @@
 //!   rtklib2 keeps `f64` values and both numbers as the file has them.
 
 mod columns;
+#[cfg(test)]
+mod nmea_tests;
 mod options;
 mod read;
 
-pub use options::{PosAngleForm, PosForm, PosOptions, PosTimeForm, PosTimeSystem};
+pub use options::{PosAngleForm, PosForm, PosHeight, PosOptions, PosTimeForm, PosTimeSystem};
 pub use read::{PosDeviations, PosPosition, PosReader, PosRecord, PosVelocity};
 
 use crate::Error;
+use crate::convert::screen::screent;
+use crate::nmea::{GgaFix, NmeaSatellite, RmcWriter, gga, gsa, gst, gsv};
 use rtklib2_core::coord::{EcefPosition, covariance_roots};
 use rtklib2_core::post::MarkSolution;
 use rtklib2_core::spp::Solution;
@@ -414,6 +437,8 @@ pub struct PosHeader {
 pub struct PosWriter<W: Write> {
     out: W,
     options: PosOptions,
+    /// The RMC sentences of [`PosForm::Nmea`]; holds the course.
+    rmc: RmcWriter,
 }
 
 impl<W: Write> PosWriter<W> {
@@ -428,6 +453,8 @@ impl<W: Write> PosWriter<W> {
     }
 
     /// Writes the lines before the solutions to `out` and returns the writer.
+    ///
+    /// In [`PosForm::Nmea`] nothing is written.
     ///
     /// With a header: the program, input and observation time lines, the legend and the
     /// column line. With `None` (option `out-outhead=off`) no header lines; the column
@@ -458,7 +485,11 @@ impl<W: Write> PosWriter<W> {
         let mut writer = PosWriter {
             out,
             options: options.clone(),
+            rmc: RmcWriter::new(),
         };
+        if options.form == PosForm::Nmea {
+            return Ok(writer);
+        }
         let mut text = String::new();
         if let Some(header) = header {
             text.push_str(&header_text(header, writer.options.time_system));
@@ -480,8 +511,7 @@ impl<W: Write> PosWriter<W> {
         Ok(writer)
     }
 
-    /// Writes one solution line, or none when the solution is above
-    /// [`PosOptions::max_deviation`].
+    /// Writes one solution line, or none when [`PosWriter::leaves_out`] says so.
     ///
     /// The time, the position and the velocity are written as [`PosOptions`] says. In the
     /// week form a time of week that is half a print step or less before the week end goes
@@ -497,6 +527,9 @@ impl<W: Write> PosWriter<W> {
     /// east, north, up of the base station (known difference KD-PS16), then six deviations
     /// in the order of those of the position.
     ///
+    /// In [`PosForm::Nmea`] the solution gives the sentences RMC, GGA and GST in place of a
+    /// line.
+    ///
     /// # Errors
     ///
     /// [`Error::Io`] when the output cannot be written. A value that is NaN, infinite or
@@ -506,15 +539,100 @@ impl<W: Write> PosWriter<W> {
         if self.leaves_out(solution) {
             return Ok(());
         }
-        let text = solution_text(solution, &self.options);
+        let text = self.text_of(solution);
         self.out.write_all(text.as_bytes())?;
         Ok(())
     }
 
-    /// Whether [`PosWriter::write`] writes no line for `solution`, as its deviation is above
-    /// [`PosOptions::max_deviation`].
+    /// Whether [`PosWriter::write`] writes nothing for `solution`: its deviation is above
+    /// [`PosOptions::max_deviation`], or, in [`PosForm::Nmea`], its time is not one of
+    /// [`PosOptions::nmea_interval`].
     pub fn leaves_out(&self, solution: &Solution) -> bool {
         above_limit(solution, self.options.max_deviation)
+            || (self.options.form == PosForm::Nmea
+                && outside_interval(solution.time, self.options.nmea_interval))
+    }
+
+    /// The line of `solution`, or its three sentences.
+    fn text_of(&mut self, solution: &Solution) -> String {
+        if self.options.form != PosForm::Nmea {
+            return solution_text(solution, &self.options);
+        }
+        let mut text = self.rmc.sentence(solution);
+        text.push_str(&gga(&GgaFix::from_solution(solution)));
+        text.push_str(&gst(solution));
+        text
+    }
+
+    /// Writes the GSA and GSV sentences of the satellites of `solution` ([`gsa`], [`gsv`]).
+    /// Writes nothing in the other forms, for a solution above
+    /// [`PosOptions::max_deviation`], and at a time that is not one of
+    /// [`PosOptions::nmea_satellite_interval`].
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Io`] when the output cannot be written.
+    ///
+    /// ```
+    /// use rtklib2_core::coord::EcefPosition;
+    /// use rtklib2_core::sat::{Satellite, System};
+    /// use rtklib2_core::spp::{Solution, SolutionStatus};
+    /// use rtklib2_core::time::Time;
+    /// use rtklib2_formats::nmea::NmeaSatellite;
+    /// use rtklib2_formats::pos::{PosForm, PosOptions, PosWriter};
+    ///
+    /// let mut options = PosOptions::default();
+    /// options.form = PosForm::Nmea;
+    /// let mut writer = PosWriter::with_options(Vec::new(), None, &options)?;
+    /// let solution = Solution {
+    ///     time: Time::from_gps_week(2000, 100.0)?,
+    ///     position: EcefPosition::from_raw([6_378_137.0, 0.0, 0.0]),
+    ///     covariance: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+    ///     clock_bias: 0.0,
+    ///     time_offsets: Vec::new(),
+    ///     status: SolutionStatus::Single,
+    ///     satellites: 7,
+    ///     age: None,
+    ///     ratio: None,
+    ///     raim_excluded: None,
+    ///     velocity: None,
+    /// };
+    /// let gps = Satellite::new(System::Gps, 5).expect("a GPS satellite");
+    /// let satellite = NmeaSatellite::new(gps, Some(1.0), Some(0.5), Some(44.0), true);
+    /// writer.write(&solution)?;
+    /// writer.write_satellites(&solution, &[satellite])?;
+    /// let text = String::from_utf8(writer.into_inner())?;
+    /// let kinds: Vec<&str> = text.lines().map(|line| &line[..6]).collect();
+    /// assert_eq!(kinds, ["$GPRMC", "$GPGGA", "$GPGST", "$GPGSA", "$GPGSV"]);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn write_satellites(
+        &mut self,
+        solution: &Solution,
+        satellites: &[NmeaSatellite],
+    ) -> Result<(), Error> {
+        if self.options.form != PosForm::Nmea
+            || above_limit(solution, self.options.max_deviation)
+            || outside_interval(solution.time, self.options.nmea_satellite_interval)
+        {
+            return Ok(());
+        }
+        // A solution has a position, so GSA says that there is one.
+        let mut text = gsa(true, satellites);
+        text.push_str(&gsv(satellites));
+        self.out.write_all(text.as_bytes())?;
+        Ok(())
+    }
+
+    /// The course that a RMC sentence below 1 m/s prints (deg), see [`RmcWriter::course`].
+    pub fn course(&self) -> f64 {
+        self.rmc.course()
+    }
+
+    /// Sets the course of [`PosWriter::course`], for example to that of another writer of
+    /// the same output.
+    pub fn set_course(&mut self, degrees: f64) {
+        self.rmc = RmcWriter::with_course(degrees);
     }
 
     /// Writes the line of one time mark of a run: the line that [`PosWriter::write`] writes
@@ -525,6 +643,12 @@ impl<W: Write> PosWriter<W> {
     /// The time of that line has the form, the time system and the decimals of the other
     /// lines. Its separators are three blanks, also with another
     /// [`PosOptions::separator`], and it ends with LF.
+    ///
+    /// In [`PosForm::Nmea`] a mark with a position gives its sentences RMC, GGA and GST also
+    /// at a time that is not one of a positive [`PosOptions::nmea_interval`] (known
+    /// difference KD-NM3); an interval below 0 gives no sentences. The sentences of a mark
+    /// use the course of the writer and do not change it. The line of a mark without
+    /// position is the same as in the other forms.
     ///
     /// # Errors
     ///
@@ -556,7 +680,16 @@ impl<W: Write> PosWriter<W> {
     pub fn write_mark(&mut self, mark: &MarkSolution) -> Result<(), Error> {
         let limit = self.options.max_deviation;
         match &mark.solution {
-            Some(solution) if !above_limit(solution, limit) => self.write(solution),
+            Some(solution) if !above_limit(solution, limit) => {
+                if self.options.form == PosForm::Nmea && self.options.nmea_interval < 0.0 {
+                    return Ok(());
+                }
+                let course = self.course();
+                let text = self.text_of(solution);
+                self.set_course(course);
+                self.out.write_all(text.as_bytes())?;
+                Ok(())
+            }
             _ => {
                 let time = time_text(mark.time, &self.options, MARK_GAP);
                 let line = format!("{time}{MARK_GAP}{NOT_VALID_MARK}{HEADER_LINE_END}");
@@ -663,7 +796,7 @@ fn base_line(base: &EcefPosition, options: &PosOptions) -> String {
 fn legend_text(legend: bool, options: &PosOptions) -> String {
     let mut text = String::new();
     if legend {
-        let word = columns::legend_word(options.form);
+        let word = columns::legend_word(options.form, options.height);
         text.push_str(&format!(
             "{COMMENT} ({word}{LEGEND_FLAGS}{SOLUTION_LINE_END}"
         ));
@@ -692,6 +825,12 @@ fn above_limit(solution: &Solution, limit: Option<f64>) -> bool {
         let (axes, _) = covariance_roots(&solution.covariance);
         limit > 0.0 && axes.into_iter().fold(0.0, f64::max) > limit
     })
+}
+
+/// Whether `time` is not one of the interval of sentences: an interval below 0 has none,
+/// 0 has all.
+fn outside_interval(time: Time, interval: f64) -> bool {
+    interval < 0.0 || !screent(time, None, None, Some(interval))
 }
 
 /// One solution line: the time, then the other fields.

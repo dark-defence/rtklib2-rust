@@ -26,7 +26,7 @@ use super::*;
 use crate::config_base::SURVEY;
 use crate::config_model::tests::{loaded, read_with_mode};
 use crate::live_spp::tests::{ecef, failed, solved, solved_with_offsets, update};
-use crate::live_spp::{SppRun, StoreSummary};
+use crate::live_spp::{Method, SppRun, StoreSummary};
 use crate::map::ground::{Base, Ground};
 use crate::map::pictures::Pictures;
 use crate::map::projection::{Camera, Projection};
@@ -42,6 +42,7 @@ use crate::track::{SolutionKind, TrackPoint};
 mod colours;
 pub(super) mod names;
 mod positions;
+mod rtk;
 mod several;
 
 /// A port that no test opens.
@@ -100,7 +101,7 @@ pub(super) fn frame(
 }
 
 /// [`frame`] in a window of `size` points.
-fn frame_of(
+pub(super) fn frame_of(
     ctx: &egui::Context,
     size: egui::Vec2,
     events: Vec<egui::Event>,
@@ -285,6 +286,11 @@ fn view<'a>(drawn: &'a [(&'static str, Drawn)], title: &str) -> &'a Drawn {
         .find(|(name, _)| *name == title)
         .expect("every view is drawn")
         .1
+}
+
+/// The method of the single point solution with the weight `on`.
+fn single(on: bool) -> Method {
+    Method::Single { weighted: on }
 }
 
 #[test]
@@ -593,7 +599,7 @@ fn draw_spp(app: &mut App) -> Drawn {
     let mut last: Drawn = last.expect("FRAMES is not zero");
     assert!(accesskit, "no AccessKit update");
     last.accesskit = accesskit;
-    assert!(last.has("rtklib2 SPP"), "the switch is not drawn");
+    assert!(last.has("rtklib2 position"), "the switch is not drawn");
     assert!(!app.entry().has_session(), "drawing opened a session");
     // The outbox cannot see an SPP request (it goes through `queue_automatic`, which does
     // nothing without a session); the guard against a step of the SPP switch is the
@@ -622,7 +628,7 @@ fn draw_spp(app: &mut App) -> Drawn {
 fn the_rtklib2_view_draws_with_the_switch_off() {
     let mut app = spp_app(false, false);
     let drawn = draw_spp(&mut app);
-    assert!(drawn.has("rtklib2 SPP is off."));
+    assert!(drawn.has("rtklib2 position is off."));
     assert!(!drawn.has("rtklib2 minus receiver"), "no plot while off");
 }
 
@@ -630,7 +636,7 @@ fn the_rtklib2_view_draws_with_the_switch_off() {
 fn the_rtklib2_view_draws_with_the_switch_on_and_no_port() {
     let mut app = spp_app(true, false);
     let drawn = draw_spp(&mut app);
-    assert!(drawn.has("rtklib2 SPP is on. It starts when a port is open."));
+    assert!(drawn.has("rtklib2 position is on. It starts when a port is open."));
     // An epoch of an earlier connection is kept: the text still says that no port is
     // open, the rows stay.
     let mut app = spp_app(true, false);
@@ -639,7 +645,7 @@ fn the_rtklib2_view_draws_with_the_switch_on_and_no_port() {
         .model
         .apply(spp_solution(test_now(), gps_store()));
     let drawn = draw_spp(&mut app);
-    assert!(drawn.has("rtklib2 SPP is on. It starts when a port is open."));
+    assert!(drawn.has("rtklib2 position is on. It starts when a port is open."));
     assert!(!drawn.has("Solution"), "no state text of a live run");
     assert!(drawn.has("1 with a solution, 0 without, 0 paired"));
 }
@@ -748,10 +754,11 @@ fn close_marks_of_the_rtklib2_view_get_three_labels_in_both_themes() {
                     .push_difference(at, difference);
                 if second < 4 {
                     let click = at + Duration::from_millis(500);
-                    app.entry_mut()
-                        .model
-                        .history
-                        .mark_weight(click, second % 2 == 1);
+                    app.entry_mut().model.history.mark_run(
+                        click,
+                        single(second % 2 == 0),
+                        single(second % 2 == 1),
+                    );
                 }
             }
             let ctx = app.ctx.clone();
@@ -796,13 +803,13 @@ fn the_rtklib2_view_draws_terminal_causes_and_the_off_on_restart() {
         let drawn = draw_spp(&mut app);
         assert!(drawn.has("Calculation stopped:"));
         assert!(drawn.has(reason));
-        assert!(drawn.has("Turn rtklib2 SPP off, then on to start a new run."));
+        assert!(drawn.has("Turn rtklib2 position off, then on to start a new run."));
         assert!(!drawn.has("N 1.106 m"));
         assert!(!drawn.has("rtklib2 minus receiver"));
         assert!(!drawn.has("Solution"));
         let steps = app.entry_mut().spp_switch.set(false, true);
         app.entry_mut().do_spp_steps_at(steps, test_now());
-        assert!(draw_spp(&mut app).has("rtklib2 SPP is off."));
+        assert!(draw_spp(&mut app).has("rtklib2 position is off."));
         let steps = app.entry_mut().spp_switch.set(true, true);
         app.entry_mut().do_spp_steps_at(steps, test_now());
         assert!(draw_spp(&mut app).has("Waiting for RXM-RAWX"));
@@ -914,7 +921,7 @@ fn the_rtklib2_view_draws_a_solution_with_no_other_system() {
 // queued.
 #[test]
 fn a_click_on_a_box_of_the_live_view_changes_that_box_only() {
-    for label in ["rtklib2 SPP", "Weight by signal strength"] {
+    for label in ["rtklib2 position", "Weight by signal strength"] {
         let mut app = spp_app(false, false);
         let ctx = app.ctx.clone();
         let before = (
@@ -935,7 +942,7 @@ fn a_click_on_a_box_of_the_live_view_changes_that_box_only() {
         ] {
             frame(&ctx, events, |ui| app.draw(ui));
         }
-        let weight_box = label != "rtklib2 SPP";
+        let weight_box = label != "rtklib2 position";
         let expected = (before.0 != !weight_box, before.1 != weight_box);
         let after = (
             app.entry().spp_switch.is_on(),
@@ -978,7 +985,7 @@ fn the_rtklib2_view_shows_the_weight_inside_a_small_window() {
                 "RAIM off, weight by elevation"
             };
             for part in [
-                "rtklib2 SPP",
+                "rtklib2 position",
                 "Weight by signal strength",
                 end,
                 "Waiting for RXM-RAWX",
@@ -1070,7 +1077,8 @@ fn long_difference_view() -> App {
             .push_difference(ago(age), difference);
     }
     for (age, on) in [(300, false), (280, false), (100, true)] {
-        app.entry_mut().model.history.mark_weight(ago(age), on);
+        let history = &mut app.entry_mut().model.history;
+        history.mark_run(ago(age), single(!on), single(on));
     }
     app.entry_mut().model.apply(spp_fix(now));
     app.entry_mut()
@@ -2238,7 +2246,7 @@ fn open_session() -> (App, std::sync::mpsc::Receiver<Command>) {
 fn the_box_of_processed_starts_the_calculation() {
     let (mut app, commands) = open_session();
     app.view = View::Rtklib2;
-    let at = spoken(&mut app, "rtklib2 SPP");
+    let at = spoken(&mut app, "rtklib2 position");
     click(&mut app, at);
     let of_the_view: Vec<Command> = commands.try_iter().collect();
     assert_eq!(of_the_view.len(), 2);
@@ -2930,6 +2938,7 @@ impl Bench {
         let mut output = self.ctx.run_ui(input, |ui| {
             egui::CentralPanel::default().show(ui, |ui| {
                 let tracks = crate::panels::map::Tracks {
+                    bases: &[],
                     moment: None,
                     playing: false,
                     compared: Default::default(),
@@ -3907,7 +3916,8 @@ fn the_painted_lines_of_the_difference_plot_end_at_the_mark() {
         for age in [300, 299, 298] {
             app.entry_mut().model.history.push_difference(ago(age), old);
         }
-        app.entry_mut().model.history.mark_weight(ago(150), true);
+        let history = &mut app.entry_mut().model.history;
+        history.mark_run(ago(150), single(false), single(true));
         if let Some(first) = new_age {
             for age in [first, first - 1, first - 2] {
                 app.entry_mut().model.history.push_difference(ago(age), new);

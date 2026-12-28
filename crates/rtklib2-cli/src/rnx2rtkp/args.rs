@@ -134,8 +134,8 @@ pub(crate) const HELP_TEXT: &str = "
      -u               time in UTC [GPST]
      -d col           decimals of the time [3]
      -s sep           field separator [blank]
-     -r x y z         reference position, ECEF (m), also the rover position of the
-                      fixed modes [mean of the single point solutions]
+     -r x y z         reference position, ECEF (m) [mean of the single point
+                      solutions]; also the rover position of the mode fixed
      -l lat lon hgt   the same as latitude, longitude (deg) and height (m)
      --rover list     rover names for %r in file names, blanks between [none]
      --base list      base station names for %b, blanks between [none]

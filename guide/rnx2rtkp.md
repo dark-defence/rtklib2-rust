@@ -1,6 +1,6 @@
 # Compute positions from RINEX files
 
-This guide is for version 0.2.0. The guide of each release stays on the branch
+This guide is for version 0.3.0. The guide of each release stays on the branch
 `release/<version>` of the repository.
 
 Pages: [library](library.md), [convbin](convbin.md), [str2str](str2str.md),
@@ -71,7 +71,7 @@ a whole is an error.
 | `-ts y/m/d h:m:s` | Start time, GPST |
 | `-te y/m/d h:m:s` | End time, GPST. A date with no day is the last day of the month |
 | `-ti tint` | Time step (s) [each epoch] |
-| `-p mode` | 0 single, 2 kinematic, 3 static, 4 static start, as number or word [2] |
+| `-p mode` | 0 single, 1 DGPS, 2 kinematic, 3 static, 4 static start, 6 fixed, as number or word [2] |
 | `-m mask` | Elevation mask (deg) [15] |
 | `-sys G,R,E,J,C,I` | Systems [G,R,E,C] |
 | `-f freq` | Frequencies of the relative modes: 1 L1, 2 L1+L2, 3 L1+L2+L5, 4 with L6 [2] |
@@ -81,10 +81,11 @@ a whole is an error.
 | `-i` | Instantaneous integer ambiguity search |
 | `-h` | Fix and hold integer ambiguity search [on] |
 | `-bl len std` | Baseline length and its deviation (m) |
-| `-r x y z` | Base position, ECEF (m) |
-| `-l lat lon hgt` | Base position, latitude and longitude (deg), height (m) |
+| `-r x y z` | Base position, ECEF (m); it sets the rover position of the mode fixed too |
+| `-l lat lon hgt` | As `-r`, latitude and longitude (deg), height (m) |
 | `-e` | ECEF positions |
 | `-a` | East, north, up from the base station (relative runs) |
+| `-n` | NMEA sentences in place of solution lines ([NMEA output](#nmea-output)) |
 | `-g` | Degrees, minutes, seconds |
 | `-t` | Time as date and time of day [week and seconds] |
 | `-u` | Time in UTC [GPST] |
@@ -134,6 +135,27 @@ A relative run takes the base position from `-r` or `-l`. Without them it comes 
 With `-k`, an option file without the key `ant2-postype` has `llh`.
 
 `rtcm` is refused. The line `ref pos` of the output shows the position that was used.
+
+## Modes `dgps` and `fixed`
+
+`-p 1` (`pos1-posmode` `dgps`) uses the code measurements only; its solutions have the
+status DGPS (Q=4).
+
+`-p 6` (`fixed`) takes the position of the rover as known. Each solution line shows that
+position; the filter estimates the other values, such as the ambiguities and the
+atmosphere, and the status file holds them. A fixed solution (Q=1) can differ from it by a
+very small amount. The rover position comes from `ant1-postype` of an option file:
+
+| `ant1-postype` | Rover position |
+| --- | --- |
+| `llh`, `xyz` | `ant1-pos1` to `ant1-pos3` |
+| `single` | Mean of the single point solutions of the rover |
+| `posfile` | The station position file of `file-staposfile`, with the marker name of the rover file, else the first 4 characters of its file name |
+| `rinexhead` | The header of the rover file; the antenna height of the header is not added |
+
+`rtcm` is refused. A run with no rover position ends with an error and writes no output.
+`-r` and `-l` give one position to both receivers, so the baseline is zero: for two
+receivers, give both positions in an option file.
 
 ## Option file
 
@@ -200,6 +222,29 @@ type with no entry in the file is named on standard error, and the delta alone i
   error. A combined run writes the lines of the forward pass and then those of the
   backward pass.
 
+## NMEA output
+
+`-n` (`out-solformat` `nmea`) writes NMEA 0183 sentences in place of solution lines.
+
+- Each epoch gives three sentences: RMC, GGA and GST. There is no header. Times are UTC and
+  positions latitude and longitude. The command writes no GSA and GSV; the library does
+  (see [NMEA output](library.md#nmea-output)).
+- `out-nmeaintv1` of an option file is the interval of the sentences (s): 0 writes every
+  epoch, a positive number the epochs at a multiple of it, a number below 0 none.
+  `out-maxsolstd` leaves out epochs with a larger deviation.
+- `out-nmeaintv2` is the interval of the GSA and GSV sentences. The command writes
+  neither, so it changes nothing there. A GSA sentence names at most 12 satellites.
+- The events file holds the three sentences of each time mark that has a position, also at a
+  time that is not a multiple of the interval, and the line of words of a mark without one.
+  A positive interval leaves no mark out.
+- The speed of RMC is the horizontal speed. Below 1 m/s the course is that of the last
+  faster epoch of the file. The mode letter is `A` for a single point, `D` for a DGPS, `F`
+  for a float and `R` for a fixed RTK solution.
+- The RMS field of GST is always 0.000 and the HDOP field of GGA always 1.0, as in
+  RTKLIB-EX. The angle of GST is the direction of the longer axis of the error ellipse,
+  from north. In the mode `fixed` the position is given: the axes print as 0.0001 and the
+  angle says nothing.
+
 ## Exit codes and stop
 
 | Code | Meaning |
@@ -236,8 +281,7 @@ rtklib2 rnx2rtkp -ts 2005/4/2 0:00:00 -te 2005/4/2 6:00:00 --rover "0759 3040" \
 
 This version refuses, each with a message:
 
-- the modes `dgps`, `movingbase`, `fixed` and PPP (`-p 1`, `5` to `9`);
-- NMEA output (`-n`);
+- the modes `movingbase` and PPP (`-p 5`, `7` to `9`);
 - the other values of the [list of option values that are not
   supported](library.md#option-values-that-are-not-supported), for example precise
   ephemerides.

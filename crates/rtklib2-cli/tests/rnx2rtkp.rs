@@ -1,12 +1,14 @@
 //! Runs built `rtklib2 rnx2rtkp` against the files of the C program `rnx2rtkp`
 //! built from the reference commit. Commands of the stored files:
-//! `testdata/reference/commands.txt`, sections 6, 9, 37, 42 and 50. Files of runs
-//! that a stable covariance update changes are those of section 45.
+//! `testdata/reference/commands.txt`, sections 6, 9, 37, 42, 50 and 66. Files of
+//! runs that a stable covariance update changes are those of section 45, those of
+//! the modes `dgps` and `fixed` are of section 67.
 //!
 //! In a release build on macOS ARM64 a whole file must equal the C file but for
-//! the program line. In every other build the header must be equal, and each
-//! solution line must have the time, Q and ns of C and positions and deviations
-//! within the bounds of the library tests.
+//! the program line. The files of `ZERO_SIGN_FILES` may differ in the sign of a
+//! covariance that prints as zero. In every other build the header must be equal,
+//! and each solution line must have the time, Q and ns of C and positions and
+//! deviations within the bounds of the library tests.
 //!
 //! Two single point runs are not compared as whole text: known difference K10 of
 //! `rtklib2_formats::pos` (RTKLIB-EX stores the covariance in single precision)
@@ -24,6 +26,10 @@ mod common;
 mod forms;
 #[path = "rnx2rtkp_names/mod.rs"]
 mod names;
+#[path = "rnx2rtkp_nmea/mod.rs"]
+mod nmea_runs;
+#[path = "../../rtklib2-formats/tests/nmea_text/mod.rs"]
+mod nmea_text;
 #[path = "../../rtklib2-formats/tests/rtk_harness/mod.rs"]
 mod rtk_harness;
 mod shared;
@@ -35,7 +41,8 @@ use std::process::Stdio;
 
 use common::{
     BASE_LINE_DEVIATION_BOUND, DEVIATION_BOUND, RTK_RATIO_BOUND, STORED_OUTPUT_HOST,
-    assert_printed_position, read_reference_text, read_stable_or_original_text,
+    ZERO_SIGN_FILES, assert_printed_position, assert_zero_sign_text, read_reference_text,
+    read_stable_or_original_text,
 };
 use shared::{TempDir, program};
 use status_text::{VELOCITY_FIELDS, check_status_text};
@@ -118,12 +125,19 @@ fn number(word: &str) -> f64 {
         .unwrap_or_else(|_| panic!("not a number: {word}"))
 }
 
-/// The stored files that known difference K10 reaches.
+/// The stored files in which known difference K10 changes a digit.
 const K10_FILES: [&str; 2] = ["spp_gps_0759.pos", "spp_qzss_str1.pos"];
 
 /// The rule of a whole file, see the module documentation.
 fn assert_c_file(context: &str, port: &str, c: &str, whole: bool) {
     if whole && STORED_OUTPUT_HOST && !cfg!(debug_assertions) {
+        if ZERO_SIGN_FILES
+            .iter()
+            .any(|file| *file == format!("post_{context}.pos"))
+        {
+            assert_zero_sign_text(context, port, c);
+            return;
+        }
         assert_eq!(port, c, "{context}");
         return;
     }
@@ -227,6 +241,26 @@ fn single_point_runs_give_the_files_of_c() {
     check("spp-multi", &multi, "spp_multi_str1.pos");
     let snr = join(&[&["-k", "testdata/reference/spp_snr.conf"], &multi]);
     check("spp-snr", &snr, "spp_snr_str1.pos");
+}
+
+/// Heights above the geoid in degrees, minutes and seconds, in the southern
+/// hemisphere.
+#[test]
+fn a_run_with_heights_above_the_geoid_gives_the_file_of_c() {
+    let options = [
+        "-k",
+        "testdata/reference/pos_form_geoid.conf",
+        "-p",
+        "0",
+        "-sys",
+        "G,R,E,J,C",
+        "-te",
+        "2026/10/27",
+        "00:04:30",
+        "-g",
+    ];
+    let run = join(&[&options, &[MULTI[0], MULTI[2]]]);
+    check("geoid-dms", &run, "spp_geoid_dms.pos");
 }
 
 #[test]
@@ -470,6 +504,9 @@ fn values_that_the_library_cannot_do_are_listed_and_change_nothing() {
         GPS[1],
         GPS[2],
     ];
+    let folder = TempDir::new("geoid-conf");
+    let geoid = utf8(&folder.file("o.conf"));
+    std::fs::write(&geoid, "out-geoid=egm96\n").unwrap();
     for (name, options, lines) in [
         (
             "kine",
@@ -482,15 +519,15 @@ fn values_that_the_library_cannot_do_are_listed_and_change_nothing() {
             "option not supported: pos1-posmode=movingbase\n",
         ),
         (
-            "nmea",
-            &["-n"],
-            "option not supported: out-solformat=nmea\n",
+            "geoid",
+            &["-k", &geoid, "-n"],
+            "option not supported: out-geoid=egm96\n",
         ),
         (
             "two",
-            &["-p", "7", "-n"],
+            &["-k", &geoid, "-p", "7", "-n"],
             "option not supported: pos1-posmode=ppp-kine\n\
-             option not supported: out-solformat=nmea\n",
+             option not supported: out-geoid=egm96\n",
         ),
     ] {
         assert_eq!(refused(name, &join(&[options, fixed])), lines, "{name}");
@@ -811,7 +848,7 @@ fn the_help_says_that_some_options_are_refused() {
 #[test]
 fn runs_with_a_base_position_from_the_data_give_the_files_of_c() {
     let swapped = [MULTI[1], MULTI[0], MULTI[2]];
-    let runs: [(&str, &[&str], [&str; 3]); 6] = [
+    let runs: [(&str, &[&str], [&str; 3]); 9] = [
         ("base_file", &[], GPS),
         ("base_prefix", &[], MULTI),
         ("base_sinex", &[], MULTI),
@@ -819,6 +856,10 @@ fn runs_with_a_base_position_from_the_data_give_the_files_of_c() {
         ("base_header", &[], swapped),
         // The mean takes the options of the run, here another elevation mask.
         ("base_mask", &["-m", "20"], GPS),
+        // The rover position of the mode `fixed` from the data.
+        ("rover_single", &[], GPS),
+        ("rover_sinex", &[], MULTI),
+        ("rover_header", &[], MULTI),
     ];
     for (name, extra, files) in runs {
         let conf = match name {
@@ -868,6 +909,49 @@ fn runs_with_fix_and_hold_give_the_files_of_c() {
         "0:10:00",
     ];
     check("over", &join(&[&over, &GPS]), "post_flags_over.pos");
+}
+
+/// `-p 1` and `-p 6` give the files of the two new modes: DGPS of a run with
+/// code and phase, and the known rover position of a run that the option file
+/// has in another mode.
+#[test]
+fn the_dgps_and_fixed_modes_of_the_command_line_give_the_files_of_c() {
+    let conf = ["-k", "testdata/reference/rtk_gps_nodyn.conf", "-p", "1"];
+    check("dgps", &join(&[&conf, &GPS]), "rtk_gps_dgps.pos");
+    let folder = TempDir::new("fixed-conf");
+    let path = utf8(&folder.file("o.conf"));
+    let stored = text(&workspace().join("testdata/reference/rtk_gps_fixed_iono.conf"));
+    let changed = stored.replace("pos1-posmode       =fixed", "pos1-posmode       =kinematic");
+    assert_ne!(changed, stored);
+    std::fs::write(&path, changed).unwrap();
+    let args = join(&[&["-k", &path, "-p", "6"], &GPS]);
+    check("fixed", &args, "rtk_gps_fixed_iono.pos");
+}
+
+/// A mode `fixed` with no rover position is refused before the inputs are read,
+/// so that the files that are not there are not reached.
+#[test]
+fn a_fixed_run_without_a_rover_position_is_refused() {
+    let inputs = ["gone.obs", "gone2.obs", "gone.nav"];
+    let conf = ["-k", "testdata/reference/rtk_gps_nodyn.conf", "-p", "6"];
+    let args = join(&[&conf, &inputs]);
+    assert_eq!(
+        refused("no-rover", &args),
+        "no rover position: ant1-pos1, ant1-pos2 and ant1-pos3 give none\n"
+    );
+    let folder = TempDir::new("rover-conf");
+    let path = utf8(&folder.file("o.conf"));
+    std::fs::write(&path, "pos1-posmode=fixed\nant1-postype=posfile\n").unwrap();
+    let args = join(&[&["-k", &path], &inputs]);
+    assert_eq!(
+        refused("no-station-file", &args),
+        "no station file: file-staposfile is empty\n"
+    );
+    std::fs::write(&path, "pos1-posmode=fixed\nant1-postype=rtcm\n").unwrap();
+    assert_eq!(
+        refused("rover-rtcm", &args),
+        "option not supported: ant1-postype=rtcm\n"
+    );
 }
 
 /// A base position of `rtcm` is refused; `posfile` without a station file is
@@ -1057,7 +1141,9 @@ const MARKED: [&str; 3] = [
 ];
 
 /// The line of the mark behind the last epoch, which RTKLIB-EX does not write
-/// (known difference KD-PP15 of `rtklib2_core::post`).
+/// (known difference KD-PP15 of `rtklib2_core::post`). The time is that of the
+/// last record of the observation file, 2008-05-26 05:59:48.5 GPS time; the words
+/// are those of the other lines of RTKLIB-EX.
 const NOT_VALID_LAST: &str = "1481   107988.500   Q=0, Time mark is not valid\n";
 
 /// The lines of an events file against the lines of C and the added line, which

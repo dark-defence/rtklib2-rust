@@ -31,6 +31,9 @@
 //! history or full storage gives a typed terminal event; start a new session to resume.
 //! Ordinary solve errors stay separate. It does no input or output itself.
 //!
+//! The live RTK session ([`rtk_session::RtkSession`]) takes a u-blox rover and an RTCM 3
+//! base in the same way and gives the result of the RTK engine for each rover epoch.
+//!
 //! # Differences from RTKLIB-EX
 //!
 //! In this crate "C" and "RTKLIB-EX" mean RTKLIB-EX 2.5.1 (commit 62d4677), the C
@@ -45,12 +48,13 @@
 //!
 //! [`server`] demonstrates in-memory relay, drain and stop. For external I/O, parse
 //! [`path`] values and call [`stream::open_stream`]. [`stdio`] also accepts readers and
-//! writers supplied by the caller. [`session`] accepts bytes without opening a device.
-//! This crate requires `std`. [`serial`] documents OS-specific port limits.
-//! Protocol support does not imply hardware validation. No TLS transport is supplied.
-//! For local cross-crate navigation, build core and formats docs before this crate.
+//! writers supplied by the caller. [`session`] accepts bytes without opening a device,
+//! and [`rtk_session`] does the same for a rover and a base. This crate requires `std`.
+//! [`serial`] documents OS-specific port limits. Protocol support does not imply hardware
+//! validation. No TLS transport is supplied. For local cross-crate navigation, build core
+//! and formats docs before this crate.
 //!
-#![doc(html_root_url = "https://docs.rs/rtklib2-stream/0.2.0")]
+#![doc(html_root_url = "https://docs.rs/rtklib2-stream/0.3.0")]
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 // Library code outside tests does not call unwrap, expect, panic! or a print macro:
@@ -70,6 +74,10 @@ mod error;
 mod file_replay;
 mod file_write;
 mod read_result;
+
+mod rover_input;
+
+pub mod rtk_session;
 
 pub mod serial;
 pub mod session;

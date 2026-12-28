@@ -3,6 +3,7 @@
 
 use super::runner::check;
 use proptest::prelude::*;
+use rtklib2_core::coord::EcefPosition;
 use rtklib2_core::rtk::{
     AmbiguityMode, BaselineConstraint, GlonassAmbiguity, RtkIonosphere, RtkMode, RtkOptions,
     RtkTroposphere,
@@ -215,7 +216,19 @@ impl Draw {
 
 fn rtk_options(draw: &mut Draw) -> RtkOptions {
     let mut options = RtkOptions::default();
-    options.mode = draw.pick(&[RtkMode::Kinematic, RtkMode::Static, RtkMode::StaticStart]);
+    options.mode = draw.pick(&[
+        RtkMode::Kinematic,
+        RtkMode::Static,
+        RtkMode::StaticStart,
+        RtkMode::Dgps,
+        RtkMode::Fixed,
+    ]);
+    if options.mode == RtkMode::Fixed {
+        // Three zeros are read as no position, so the draw is never that.
+        let position = [(); 3].map(|()| draw.number());
+        let known = position != [0.0; 3];
+        options.rover_position = known.then(|| EcefPosition::from_raw(position));
+    }
     options.frequencies = draw.pick(&[1, 2, 3, 4]);
     options.systems = draw.systems();
     options.elevation_mask = draw.angle();

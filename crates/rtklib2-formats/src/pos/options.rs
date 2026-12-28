@@ -12,13 +12,33 @@ const DEFAULT_TIME_DECIMALS: usize = 3;
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PosForm {
-    /// Latitude, longitude and ellipsoidal height, WGS84 (value `llh`).
+    /// Latitude, longitude and height, WGS84 (value `llh`). The height is above the
+    /// ellipsoid or above the geoid, see [`PosOptions::height`].
     #[default]
     Geodetic,
     /// X, y and z in ECEF (value `xyz`).
     Ecef,
     /// East, north and up from the base station (value `enu`).
     Baseline,
+    /// NMEA 0183 sentences in place of lines (value `nmea`): RMC, GGA and GST for each
+    /// solution, and GSA and GSV from
+    /// [`PosWriter::write_satellites`](super::PosWriter::write_satellites). The file has no
+    /// header, no legend and no option lines; times are UTC and positions latitude and
+    /// longitude. The other options of the columns have no effect.
+    Nmea,
+}
+
+/// The height of the position columns of [`PosForm::Geodetic`] (option `out-height` of
+/// RTKLIB).
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PosHeight {
+    /// Height above the WGS84 ellipsoid (value `ellipsoidal`).
+    #[default]
+    Ellipsoidal,
+    /// Height above the geoid (value `geodetic`): the height above the ellipsoid minus
+    /// [`geoid_height`](rtklib2_core::geoid::geoid_height), the built-in model of RTKLIB-EX.
+    Geodetic,
 }
 
 /// How latitude and longitude print (option `out-degform` of RTKLIB).
@@ -64,9 +84,12 @@ pub enum PosTimeForm {
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq)]
 pub struct PosOptions {
-    /// Position columns (option `out-solformat`; its values `nmea` and the height
-    /// above the geoid, `out-height=geodetic`, are not written).
+    /// Position columns (option `out-solformat`).
     pub form: PosForm,
+    /// Height of the solution lines of [`PosForm::Geodetic`], also in degrees, minutes and
+    /// seconds (option `out-height`). The other forms do not use it, and the height of the
+    /// line `ref pos` is always above the ellipsoid, as in RTKLIB-EX.
+    pub height: PosHeight,
     /// Degrees with decimals, or degrees, minutes and seconds (option `out-degform`).
     /// It acts on the latitude and longitude of [`PosForm::Geodetic`] and of the base
     /// station line.
@@ -99,6 +122,15 @@ pub struct PosOptions {
     /// deviation that equals the limit within single precision can fall on the other side
     /// than in RTKLIB-EX. `None`, 0, a negative number and NaN are no limit.
     pub max_deviation: Option<f64>,
+    /// Interval of RMC, GGA and GST in [`PosForm::Nmea`], s (option `out-nmeaintv1`). 0
+    /// writes every solution, a positive number those whose time of week is within 0.025
+    /// s of a multiple of it, a number below 0 writes none. A time mark is written
+    /// whatever a positive number says (known difference KD-NM3 of the module
+    /// `rtklib2_formats::pos`).
+    pub nmea_interval: f64,
+    /// Interval of GSA and GSV in [`PosForm::Nmea`], s (option `out-nmeaintv2`), as
+    /// [`PosOptions::nmea_interval`].
+    pub nmea_satellite_interval: f64,
     /// The base station (ECEF, m; options `-r` and `-l` of `rnx2rtkp`): the header line
     /// `ref pos` and the origin of [`PosForm::Baseline`]. The line is written when a
     /// base is set, also without a header. RTKLIB writes it for DGPS, kinematic, static,
@@ -115,6 +147,7 @@ impl Default for PosOptions {
     fn default() -> PosOptions {
         PosOptions {
             form: PosForm::default(),
+            height: PosHeight::default(),
             angle_form: PosAngleForm::default(),
             time_system: PosTimeSystem::default(),
             time_form: PosTimeForm::default(),
@@ -122,6 +155,8 @@ impl Default for PosOptions {
             separator: String::new(),
             velocity: false,
             max_deviation: None,
+            nmea_interval: 0.0,
+            nmea_satellite_interval: 0.0,
             base: None,
             option_lines: Vec::new(),
         }

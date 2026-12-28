@@ -1,10 +1,12 @@
-//! The live rtklib2 SPP solution of the program.
+//! The live rtklib2 SPP solution of the program. The names `Spp...` mean the live
+//! position of rtklib2, by either method: single point or RTK.
 //!
 //! The I/O thread gives each UBX frame also to a [`SppFeed`], which holds one
-//! `UbxSppSession` of `rtklib2-stream`. The feed collects what the session says and the
-//! thread sends it to the window as one [`SppUpdate`] for each read. The window keeps the
-//! newest epoch and pairs each solution with the UBX-NAV-PVT of the same epoch
-//! ([`SppModel`]), so that the panel can show the difference of the two.
+//! `UbxSppSession` of `rtklib2-stream` or the RTK session of [`crate::live_rtk`]. The
+//! feed collects what the session says and the thread sends it to the window as one
+//! [`SppUpdate`] for each read. The window keeps the newest epoch and pairs each
+//! solution with the UBX-NAV-PVT of the same epoch ([`SppModel`]), so that the panel can
+//! show the difference of the two.
 //!
 //! The file holds:
 //!
@@ -30,16 +32,19 @@ use rtklib2_core::Error;
 use rtklib2_core::coord::EcefPosition;
 use rtklib2_core::ephemeris::{LiveNavigationError, Navigation};
 use rtklib2_core::sat::{Satellite, System};
-use rtklib2_core::spp::{Solution, SppOptions};
+use rtklib2_core::spp::{Solution, SolutionStatus, SppOptions};
 use rtklib2_core::time::Time;
+use rtklib2_formats::rtcm3::Rtcm3Frame;
 use rtklib2_formats::ubx::Frame;
 use rtklib2_formats::ubx::nav::FixType;
 use rtklib2_stream::session::{SessionEvent, SessionStats, UbxSppSession};
 
 use crate::compare::{Difference, difference};
 use crate::history::{GeoPoint, SHORTEST_MEASUREMENT_PERIOD};
+use crate::live_rtk::{BaseFacts, RtkEngine, rtk_options};
 use crate::message::{LiveData, STALE_LIMIT, is_stale};
 use crate::session::{MessageSet, Request};
+use crate::track::{SolutionKind, receiver_kind};
 
 /// The longest time without a copy of the broadcast records in an update. The window
 /// drops updates while it does not run, so a record that it missed comes again.
@@ -58,18 +63,40 @@ pub(crate) const OPEN_BUFFER: usize = 16;
 pub(crate) const PAIR_GAP: Duration =
     Duration::from_micros((SHORTEST_MEASUREMENT_PERIOD.as_micros() / 2) as u64);
 
-/// A run of the SPP session: a number and the options. Each start and each change of
-/// the options has a new number, so that the window can drop an event of an earlier run.
+/// How a run computes the position of rtklib2.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Method {
+    /// The single point solution of this receiver.
+    Single {
+        /// The weight by signal strength is on.
+        weighted: bool,
+    },
+    /// RTK with the base data of a caster.
+    Rtk,
+}
+
+/// A run of rtklib2: a number and the method. Each start and each change of the method
+/// has a new number, so that the window can drop an event of an earlier run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct SppRun {
     number: u32,
-    weighted: bool,
+    method: Method,
 }
 
 impl SppRun {
+    /// The method of the run.
+    pub(crate) fn method(self) -> Method {
+        self.method
+    }
+
+    /// True when both runs use the same kind of session.
+    fn same_kind(self, other: SppRun) -> bool {
+        (self.method == Method::Rtk) == (other.method == Method::Rtk)
+    }
+
     /// True when the run weights by signal strength.
     pub(crate) fn is_weighted(self) -> bool {
-        self.weighted
+        self.method == Method::Single { weighted: true }
     }
 
     /// A run with this number and no signal strength weight, for tests.
@@ -78,10 +105,18 @@ impl SppRun {
         SppRun::test_with(number, false)
     }
 
+    /// An RTK run with this number, for tests.
+    #[cfg(test)]
+    pub(crate) fn test_rtk(number: u32) -> SppRun {
+        let method = Method::Rtk;
+        SppRun { number, method }
+    }
+
     /// A run with this number and this weight, for tests.
     #[cfg(test)]
     pub(crate) fn test_with(number: u32, weighted: bool) -> SppRun {
-        SppRun { number, weighted }
+        let method = Method::Single { weighted };
+        SppRun { number, method }
     }
 }
 
@@ -195,6 +230,8 @@ pub(crate) struct SppUpdate {
     /// The counters of the session. The field `reader` is zero: the feed cuts the frames
     /// itself and uses `push_frame`.
     pub(crate) stats: SessionStats,
+    /// What is known of the base; `None` for a single point run.
+    pub(crate) base: Option<BaseFacts>,
     /// When the bytes of this update arrived.
     pub(crate) arrived: Instant,
     /// A copy of the broadcast records of the session: in the first update, after a new
@@ -211,14 +248,55 @@ impl SppUpdate {
     }
 }
 
-/// The SPP session of the I/O thread and the events that it has not sent yet.
+/// The session of the method of a run.
+#[derive(Clone)]
+enum Engine {
+    Single(Box<UbxSppSession>),
+    Rtk(Box<RtkEngine>),
+}
+
+impl Engine {
+    fn new(method: Method) -> Engine {
+        match method {
+            Method::Single { weighted } => {
+                Engine::Single(Box::new(UbxSppSession::new(spp_options(weighted))))
+            }
+            Method::Rtk => Engine::Rtk(Box::new(RtkEngine::new())),
+        }
+    }
+
+    fn stats(&self) -> SessionStats {
+        match self {
+            Engine::Single(session) => session.stats(),
+            Engine::Rtk(engine) => engine.stats(),
+        }
+    }
+
+    fn base(&self) -> Option<BaseFacts> {
+        match self {
+            Engine::Single(_) => None,
+            Engine::Rtk(engine) => Some(engine.facts()),
+        }
+    }
+
+    fn navigation(&self) -> &Navigation {
+        match self {
+            Engine::Single(session) => session.navigation(),
+            Engine::Rtk(engine) => engine.navigation(),
+        }
+    }
+}
+
+/// The session of the I/O thread and the events that it has not sent yet.
 #[derive(Clone)]
 pub(crate) struct SppFeed {
     run: SppRun,
-    session: UbxSppSession,
+    engine: Engine,
     events: Vec<SessionEvent>,
     /// The counters of the last update that was taken.
     last_stats: SessionStats,
+    /// The facts of the base of the last update that was taken.
+    last_base: Option<BaseFacts>,
     /// When the last copy of the records went into an update.
     copied: Option<Instant>,
     /// A record came, and its event went before a copy was made.
@@ -230,9 +308,11 @@ pub(crate) struct SppFeed {
 impl SppFeed {
     /// A feed with a new session and an empty store.
     pub(crate) fn new(run: SppRun) -> SppFeed {
+        let engine = Engine::new(run.method());
         SppFeed {
             run,
-            session: UbxSppSession::new(spp_options(run.is_weighted())),
+            last_base: engine.base(),
+            engine,
             events: Vec::new(),
             last_stats: SessionStats::default(),
             copied: None,
@@ -242,13 +322,21 @@ impl SppFeed {
         }
     }
 
-    /// Goes on as `run`: the next epochs use its options. The navigation data stays;
-    /// events that were not taken go.
+    /// True when the feed can go on as `run`: its session is of the same kind.
+    pub(crate) fn keeps(&self, run: SppRun) -> bool {
+        self.run.same_kind(run)
+    }
+
+    /// Goes on as `run`, of the same kind: the next epochs use its options. The
+    /// navigation data stays; events that were not taken go.
     pub(crate) fn change(&mut self, run: SppRun) {
         self.run = run;
         self.record_dropped |= self.has_record_event();
         self.events.clear();
-        self.session.set_options(spp_options(run.is_weighted()));
+        // An RTK run has no option that can change.
+        if let Engine::Single(session) = &mut self.engine {
+            session.set_options(spp_options(run.is_weighted()));
+        }
     }
 
     /// True when an event that was not taken tells of a new record.
@@ -264,13 +352,19 @@ impl SppFeed {
         if self.stopped_by_test {
             return true;
         }
-        self.session.stopped().is_some()
+        match &self.engine {
+            Engine::Single(session) => session.stopped().is_some(),
+            Engine::Rtk(engine) => engine.is_stopped(),
+        }
     }
 
-    /// The session, for tests.
+    /// The single point session, for tests.
     #[cfg(test)]
     pub(crate) fn session(&self) -> &UbxSppSession {
-        &self.session
+        match &self.engine {
+            Engine::Single(session) => session,
+            Engine::Rtk(_) => panic!("an RTK feed"),
+        }
     }
 
     /// Makes [`SppFeed::is_stopped`] true, for tests. The stop of the session itself is
@@ -282,17 +376,30 @@ impl SppFeed {
 
     /// Gives one frame to the session. The session does no input or output.
     pub(crate) fn push_frame(&mut self, frame: &Frame) {
-        self.session.push_frame(frame, &mut self.events);
+        match &mut self.engine {
+            Engine::Single(session) => session.push_frame(frame, &mut self.events),
+            Engine::Rtk(engine) => engine.push_rover(frame, &mut self.events),
+        }
+    }
+
+    /// Gives the messages of the caster connection `connection` to the RTK session. A
+    /// single point feed takes no base data.
+    pub(crate) fn push_base(&mut self, connection: u32, frames: &[Rtcm3Frame]) {
+        if let Engine::Rtk(engine) = &mut self.engine {
+            engine.push_base(connection, frames, &mut self.events);
+        }
     }
 
     /// The update of the frames since the last call, or `None` when they gave no event
-    /// and no counter changed. `arrived` is the time of the read.
+    /// and no counter or fact of the base changed. `arrived` is the time of the read.
     pub(crate) fn take_update(&mut self, arrived: Instant) -> Option<SppUpdate> {
-        let stats = self.session.stats();
-        if self.events.is_empty() && stats == self.last_stats {
+        let stats = self.engine.stats();
+        let base = self.engine.base();
+        if self.events.is_empty() && stats == self.last_stats && base == self.last_base {
             return None;
         }
         self.last_stats = stats;
+        self.last_base = base;
         let records = (self.record_dropped
             || self.has_record_event()
             || self
@@ -301,13 +408,14 @@ impl SppFeed {
         .then(|| {
             self.copied = Some(arrived);
             self.record_dropped = false;
-            RecordsCopy(Box::new(self.session.navigation().clone()))
+            RecordsCopy(Box::new(self.engine.navigation().clone()))
         });
         Some(SppUpdate {
             run: self.run,
             events: std::mem::take(&mut self.events),
-            store: StoreSummary::of(self.session.navigation()),
+            store: StoreSummary::of(self.engine.navigation()),
             stats,
+            base,
             arrived,
             records,
         })
@@ -332,6 +440,8 @@ pub(crate) enum SwitchStep {
 #[derive(Clone, Debug)]
 pub(crate) struct SppSwitch {
     on: bool,
+    /// RTK is chosen. The weight box keeps its state while it is.
+    rtk: bool,
     weighted: bool,
     last_run: u32,
 }
@@ -341,12 +451,29 @@ impl SppSwitch {
     pub(crate) fn new() -> SppSwitch {
         SppSwitch {
             on: false,
+            rtk: false,
             weighted: WEIGHT_AT_START,
             last_run: 0,
         }
     }
 
-    /// True when the weight by signal strength is on.
+    /// The method that the boxes give the next run.
+    pub(crate) fn method(&self) -> Method {
+        if self.rtk {
+            Method::Rtk
+        } else {
+            Method::Single {
+                weighted: self.weighted,
+            }
+        }
+    }
+
+    /// True when RTK is chosen.
+    pub(crate) fn is_rtk(&self) -> bool {
+        self.rtk
+    }
+
+    /// True when the box of the weight by signal strength is on.
     pub(crate) fn is_weighted(&self) -> bool {
         self.weighted
     }
@@ -362,18 +489,36 @@ impl SppSwitch {
         self.last_run = self.last_run.wrapping_add(1);
         SppRun {
             number: self.last_run,
-            weighted: self.weighted,
+            method: self.method(),
         }
     }
 
-    /// The user sets the weight by signal strength to `on`. With the switch on and a
-    /// port open the running session gets the new options. No request goes to the
-    /// receiver.
+    /// The user chooses RTK (`rtk`) or single point. With the switch on and a port open
+    /// a new run starts. No request goes to the receiver.
+    pub(crate) fn set_method(&mut self, rtk: bool, has_session: bool) -> Vec<SwitchStep> {
+        if rtk == self.rtk {
+            return Vec::new();
+        }
+        self.rtk = rtk;
+        self.change_steps(has_session)
+    }
+
+    /// The user sets the weight by signal strength to `on`. With the switch on, single
+    /// point chosen and a port open the running session gets the new options. With RTK
+    /// only the value is kept. No request goes to the receiver.
     pub(crate) fn set_weight(&mut self, on: bool, has_session: bool) -> Vec<SwitchStep> {
         if on == self.weighted {
             return Vec::new();
         }
         self.weighted = on;
+        if self.rtk {
+            return Vec::new();
+        }
+        self.change_steps(has_session)
+    }
+
+    /// The step of a change of the options while a run exists.
+    fn change_steps(&mut self, has_session: bool) -> Vec<SwitchStep> {
         if self.on && has_session {
             vec![SwitchStep::Change(self.next_run())]
         } else {
@@ -418,6 +563,7 @@ impl SppSwitch {
 struct StoredFix {
     itow_ms: u32,
     fix_type: FixType,
+    kind: SolutionKind,
     point: GeoPoint,
     arrived: Instant,
 }
@@ -449,6 +595,8 @@ fn fix_dt(solution_time: Time, itow_ms: u32) -> Option<f64> {
 pub(crate) struct PairView {
     /// The fix type of the NAV-PVT.
     pub(crate) fix_type: FixType,
+    /// The kind of the receiver's solution: fix, float, with corrections or other.
+    pub(crate) kind: SolutionKind,
     /// The position of the NAV-PVT.
     pub(crate) receiver: GeoPoint,
     /// The time of the solution minus the time of the fix, in s.
@@ -476,6 +624,8 @@ pub(crate) struct Newest {
 pub(crate) struct EpochCounts {
     /// Epochs with a solution.
     pub(crate) with_solution: u64,
+    /// Those of them whose solution is a fix.
+    pub(crate) fixed: u64,
     /// Epochs without a solution.
     pub(crate) without_solution: u64,
     /// Solutions that have a pair.
@@ -504,8 +654,16 @@ pub(crate) enum SppState {
     WaitsForMeasurements,
     /// The newest epoch has a solution.
     Solution,
+    /// RTK: the newest epoch had no base data.
+    WaitsForBase,
+    /// RTK: the newest epoch had no position of the base.
+    WaitsForBasePosition,
+    /// RTK: the newest epoch had base data too old to use.
+    BaseTooOld,
     /// The newest epoch has no solution and no orbit of a used system is known.
     WaitsForOrbits,
+    /// RTK: orbits are known, and the rover and the base data gave no solution.
+    NoBaseSolution,
     /// The newest epoch has no solution though orbits are known.
     NoSolution,
 }
@@ -518,6 +676,7 @@ pub(crate) struct SppModel {
     stopped: Option<LiveNavigationError>,
     store: StoreSummary,
     stats: Option<SessionStats>,
+    base: Option<BaseFacts>,
     newest: Option<Newest>,
     counts: EpochCounts,
     /// The last [`FIX_BUFFER`] fixes, in order of arrival.
@@ -537,6 +696,7 @@ impl SppModel {
             stopped: None,
             store: StoreSummary::default(),
             stats: None,
+            base: None,
             newest: None,
             counts: EpochCounts::default(),
             fixes: VecDeque::new(),
@@ -577,12 +737,18 @@ impl SppModel {
         self.stats
     }
 
-    /// The number of satellites of the used systems that have an orbit.
+    /// What is known of the base; `None` for a single point run.
+    pub(crate) fn base(&self) -> Option<BaseFacts> {
+        self.base
+    }
+
+    /// The number of satellites of the systems of the method that have an orbit.
     pub(crate) fn orbits(&self) -> usize {
-        LIVE_SYSTEMS
-            .iter()
-            .map(|&system| self.store.count(system))
-            .sum()
+        let count = |systems: &[System]| systems.iter().map(|&s| self.store.count(s)).sum();
+        match self.run.map(SppRun::method) {
+            Some(Method::Rtk) => count(&rtk_options().rtk.systems),
+            _ => count(&LIVE_SYSTEMS),
+        }
     }
 
     /// Where the solution stands with the switch `switch_on` and a port open
@@ -600,7 +766,25 @@ impl SppModel {
         match &self.newest {
             None => SppState::WaitsForMeasurements,
             Some(Newest { result: Ok(_), .. }) => SppState::Solution,
+            // Only an RTK session gives the errors of the base. This is the one place
+            // that says which cause the view and the list show.
+            Some(Newest {
+                result: Err(Error::NoBaseObservations),
+                ..
+            }) => SppState::WaitsForBase,
+            Some(Newest {
+                result: Err(Error::BasePositionUnknown),
+                ..
+            }) => SppState::WaitsForBasePosition,
+            Some(Newest {
+                result: Err(Error::AgeOfDifferential { .. }),
+                ..
+            }) => SppState::BaseTooOld,
             Some(_) if self.orbits() == 0 => SppState::WaitsForOrbits,
+            Some(Newest {
+                result: Err(Error::NoCommonSatellites | Error::TooFewDoubleDifferences { .. }),
+                ..
+            }) => SppState::NoBaseSolution,
             Some(_) => SppState::NoSolution,
         }
     }
@@ -639,6 +823,7 @@ impl SppModel {
         }
         self.store = update.store;
         self.stats = Some(update.stats);
+        self.base = update.base;
         let mut pairs = Vec::new();
         for event in update.events {
             match event {
@@ -647,6 +832,7 @@ impl SppModel {
                 }
                 SessionEvent::Stopped { error } => {
                     self.stopped = Some(error);
+                    self.base = None;
                     self.newest = None;
                     self.fixes.clear();
                     self.open.clear();
@@ -686,6 +872,7 @@ impl SppModel {
             Err(_) => self.counts.without_solution += 1,
             Ok(solution) => {
                 self.counts.with_solution += 1;
+                self.counts.fixed += u64::from(solution.status == SolutionStatus::Fix);
                 match self.nearest_fix(solution.time) {
                     Some((index, dt_s)) => {
                         let fix = self.fixes[index];
@@ -756,6 +943,7 @@ impl SppModel {
         let fix = StoredFix {
             itow_ms: value.itow_ms,
             fix_type: value.fix_type,
+            kind: receiver_kind(value),
             point: GeoPoint {
                 lat_deg: position.lat_deg,
                 lon_deg: position.lon_deg,
@@ -801,6 +989,7 @@ impl SppModel {
 fn pair_of(position: &EcefPosition, fix: &StoredFix, dt_s: f64) -> PairView {
     PairView {
         fix_type: fix.fix_type,
+        kind: fix.kind,
         receiver: fix.point,
         dt_s,
         difference: difference(position.as_array(), fix.point),
@@ -869,6 +1058,7 @@ pub(crate) mod tests {
             events,
             store: StoreSummary::default(),
             stats: SessionStats::default(),
+            base: None,
             arrived,
             records: None,
         }
@@ -1030,18 +1220,72 @@ pub(crate) mod tests {
 
     const MS: f64 = 1e-3;
 
+    // RTK: what it waits for, the fixes among its solutions and the facts of the base.
+    // A stop keeps no facts and no solution.
+    #[test]
+    fn an_rtk_run_waits_for_the_base_and_counts_its_fixes() {
+        let at = Instant::now();
+        let mut model = SppModel::new();
+        model.start(SppRun::test_rtk(1));
+        let mut give = |events: Vec<SessionEvent>, facts| {
+            let mut update = update(1, events, at);
+            update.run = SppRun::test_rtk(1);
+            update.base = Some(facts);
+            model.on_update(update);
+            (model.state(true, true), model.counts(), model.base())
+        };
+        let none = BaseFacts::default();
+        let (state, ..) = give(vec![failed(1.0, Error::NoBaseObservations)], none);
+        assert_eq!(state, SppState::WaitsForBase);
+        let (state, ..) = give(vec![failed(2.0, Error::BasePositionUnknown)], none);
+        assert_eq!(state, SppState::WaitsForBasePosition);
+        let mut fix = solution(epoch_time(3.0), north_point());
+        fix.status = SolutionStatus::Fix;
+        let fix = SessionEvent::Epoch {
+            time: fix.time,
+            result: Ok(fix),
+        };
+        let facts = BaseFacts {
+            satellites: Some(9),
+            ..none
+        };
+        let (state, counts, base) = give(vec![fix, solved(4.0, north_point())], facts);
+        assert_eq!(state, SppState::Solution);
+        assert_eq!((counts.with_solution, counts.fixed), (2, 1));
+        assert_eq!(base, Some(facts));
+        let error = LiveNavigationError::InvalidTime;
+        let (state, _, base) = give(vec![SessionEvent::Stopped { error }], facts);
+        assert_eq!((state, base), (SppState::Stopped, None));
+        assert!(model.newest().is_none());
+    }
+
+    // The orbits are those of the systems of the method: QZSS is not one of RTK.
+    #[test]
+    fn the_orbits_are_those_of_the_systems_of_the_method() {
+        for (run, orbits) in [(SppRun::test(1), 3), (SppRun::test_rtk(1), 2)] {
+            let mut model = SppModel::new();
+            model.start(run);
+            let mut update = update(1, Vec::new(), Instant::now());
+            update.run = run;
+            update.store.systems = vec![(System::Gps, 2), (System::Qzss, 1)];
+            model.on_update(update);
+            assert_eq!(model.orbits(), orbits);
+        }
+    }
+
     // ---- the switch and the receiver rule -------------------------------------------
 
-    /// The actions: the user sets the switch or the weight (to on or off, with or without
-    /// a session), or a session opens.
+    /// The actions: the user sets the switch, the weight or the method (to on or off,
+    /// with or without a session), or a session opens.
     #[derive(Clone, Copy, Debug)]
     enum Action {
         Set(bool, bool),
         Weight(bool, bool),
+        Method(bool, bool),
         Connect,
     }
 
-    const ACTIONS: [Action; 9] = [
+    const ACTIONS: [Action; 13] = [
         Action::Set(true, true),
         Action::Set(true, false),
         Action::Set(false, true),
@@ -1050,6 +1294,10 @@ pub(crate) mod tests {
         Action::Weight(true, false),
         Action::Weight(false, true),
         Action::Weight(false, false),
+        Action::Method(true, true),
+        Action::Method(true, false),
+        Action::Method(false, true),
+        Action::Method(false, false),
         Action::Connect,
     ];
 
@@ -1102,7 +1350,10 @@ pub(crate) mod tests {
                             steps
                         }
                         Action::Weight(on, has_session) => {
-                            let changes = on != switch.is_weighted() && was_on && has_session;
+                            let changes = on != switch.is_weighted()
+                                && !switch.is_rtk()
+                                && was_on
+                                && has_session;
                             let steps = switch.set_weight(on, has_session);
                             if changes {
                                 assert!(matches!(steps[..], [SwitchStep::Change(_)]), "{steps:?}");
@@ -1110,6 +1361,18 @@ pub(crate) mod tests {
                                 assert!(steps.is_empty(), "{action:?}");
                             }
                             assert_eq!(switch.is_weighted(), on);
+                            assert_eq!(switch.is_on(), was_on);
+                            steps
+                        }
+                        Action::Method(rtk, has_session) => {
+                            let changes = rtk != switch.is_rtk() && was_on && has_session;
+                            let steps = switch.set_method(rtk, has_session);
+                            if changes {
+                                assert!(matches!(steps[..], [SwitchStep::Change(_)]), "{steps:?}");
+                            } else {
+                                assert!(steps.is_empty(), "{action:?}");
+                            }
+                            assert_eq!(switch.is_rtk(), rtk);
                             assert_eq!(switch.is_on(), was_on);
                             steps
                         }
@@ -1130,16 +1393,19 @@ pub(crate) mod tests {
                             steps
                         }
                     };
+                    let weight = switch.is_weighted() && !switch.is_rtk();
                     for (index, step) in steps.iter().enumerate() {
                         match step {
                             SwitchStep::Change(run) => {
                                 assert!(run.number > last_run, "the runs grow");
-                                assert_eq!(run.is_weighted(), switch.is_weighted());
+                                assert_eq!(run.is_weighted(), weight);
+                                assert_eq!(run.method == Method::Rtk, switch.is_rtk());
                                 last_run = run.number;
                             }
                             SwitchStep::Start(run) => {
                                 assert!(run.number > last_run, "the runs grow");
-                                assert_eq!(run.is_weighted(), switch.is_weighted());
+                                assert_eq!(run.is_weighted(), weight);
+                                assert_eq!(run.method == Method::Rtk, switch.is_rtk());
                                 last_run = run.number;
                                 assert_eq!(steps.get(index + 1), Some(&SwitchStep::RawOutputsOn));
                             }
@@ -1154,8 +1420,8 @@ pub(crate) mod tests {
                 }
             }
         }
-        // 9 + 81 + 729 + 6561 sequences, with 1, 2, 3 and 4 actions each.
-        assert_eq!(checked, 9 + 2 * 81 + 3 * 729 + 4 * 6561);
+        // 13 + 169 + 2197 + 28561 sequences, with 1, 2, 3 and 4 actions each.
+        assert_eq!(checked, 13 + 2 * 169 + 3 * 2197 + 4 * 28561);
     }
 
     // The weight stays when a port opens and when the switch goes off and on.
@@ -1177,6 +1443,23 @@ pub(crate) mod tests {
                 .collect();
             assert_eq!(runs, [weighted; 3]);
         }
+    }
+
+    // The box of the weight keeps its state over a visit to RTK.
+    #[test]
+    fn the_weight_survives_a_visit_to_rtk() {
+        let mut switch = SppSwitch::new();
+        let _ = switch.set(true, true);
+        let _ = switch.set_method(true, true);
+        assert!(
+            switch.set_weight(false, true).is_empty(),
+            "RTK has no weight"
+        );
+        let steps = switch.set_method(false, true);
+        let [SwitchStep::Change(run)] = steps[..] else {
+            panic!("{steps:?}");
+        };
+        assert_eq!(run.method, Method::Single { weighted: false });
     }
 
     // ---- the pairing ----------------------------------------------------------------

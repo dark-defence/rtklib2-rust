@@ -782,6 +782,8 @@ Local record file
   <name>_b: runs on the combined codes and without SBAS. A premise that does not hold
   on a set gives a skip line with the place of the premise. A test fails when a set
   fails or when no set runs the check to its end.
+  A block named local_set_, digits and _rtk is a set of the live RTK checks of crate
+  rtklib2-stream; it has the counts R01 to R11.
 
 Parse templates (line kinds that tests read)
   All C lines are in src/rinex.c at the reference commit unless said otherwise. A
@@ -4176,8 +4178,8 @@ RMC line (outnmea_rmc, line 1302), one GGA line (outnmea_gga, line 1347), one GS
 (outnmea_gst, line 1381). The file has no header line. The time of every line is UTC (the
 GPS time of the solution, gpst2utc, lines 1318, 1364 and 1386); a time field with a fraction
 of 0.995 s or more goes to the next second (lines 1319, 1365, 1387). Each line ends with
-"*" and two hex digits (XOR of the bytes between "$" and "*") and CR LF. Tests read only the
-GGA lines. The RMC and GST lines are kept as C wrote them.
+"*" and two hex digits (XOR of the bytes between "$" and "*") and CR LF. Tests read all three
+kinds of lines.
 
   (a) $GPGGA,<hhmmss.ss>,<ddmm.mmmmmmm>,<N|S>,<dddmm.mmmmmmm>,<E|W>,<q>,<ns>,<hdop>,<alt>,M,<sep>,M,<age>,<id>*<cs>
               hhmmss.ss: UTC time of day, %02.0f%02.0f%05.2f.
@@ -11066,13 +11068,13 @@ patch alone has 918984 bytes; its own bytes depend on the folder of the sources.
 
 (b) Commands
 
-Two shell scripts (sh), both with the working folder at the repository root. Their arguments
-are <bin>, the folder of the changed program, and <out>, a new empty folder. Run both into the
-same <out>: 77 files are left. 75 of them are files of stable/; the other six post_ files of
-stable/ are made by the commands of later sections. The other two are trace extracts of runs
-that store no trace, rtk_gps_ar_default_trace.txt and rtk_multi_ar_slip_trace.txt. A script
-keeps a file only when it differs from the file of the unchanged program in
-testdata/reference/, or when there is no such file.
+Two shell scripts (sh), both with the working folder at the repository root. Their
+arguments are <bin>, the folder of the changed program, and <out>, a new empty folder. Run
+both into the same <out>: 77 files are left. 75 of them are files of stable/; the other
+files of stable/ are made by the commands of later sections. The other two are trace
+extracts of runs that store no trace, rtk_gps_ar_default_trace.txt and
+rtk_multi_ar_slip_trace.txt. A script keeps a file only when it differs from the file of
+the unchanged program in testdata/reference/, or when there is no such file.
 
 The first script makes the files of the RTK runs (option files rtk_*.conf):
 
@@ -12225,3 +12227,390 @@ The line of the session that ends there is a float solution (s1.pos, then s2.pos
 No file of these runs is stored.
 
 Tests: crates/rtklib2-stream/tests/post_files/plan.rs.
+
+
+66. Heights above the geoid: rnx2rtkp, GGA requests of str2str, the table of the model
+
+Date of the runs: 2026-12-26. Platform: as section 3. Programs: rnx2rtkp of section 2 and
+str2str of section 21, unchanged. The working folder is the repository root; <bin> is the
+folder of the programs and <out> a new folder. Every run was made twice.
+
+(a) Solution file with heights above the geoid, southern hemisphere, degrees, minutes and
+seconds. The option file is that of run pos_form_geoid (section 39): out-height=geodetic.
+
+  <bin>/rnx2rtkp -k testdata/reference/pos_form_geoid.conf -p 0 -sys G,R,E,J,C -te 2026/10/27 00:04:30 -g -o <out>/spp_geoid_dms.pos testdata/rinex/STR100AUS_R_20263000000_01H_30S_MO.rnx testdata/rinex/STR100AUS_R_20263000000_01D_MN.rnx
+
+Exit code 0. Both runs gave the same bytes. Stored: testdata/reference/spp_geoid_dms.pos,
+18 lines (10 solutions), 1909 bytes, SHA-256
+4f175ea077883fd75811077f04ee62b7832a1cc2dacc3a665f9a06cd0708a8d7. Not stored:
+<out>/spp_geoid_dms_events.pos.
+
+(b) GGA requests of str2str (strsendnmea, src/stream.c lines 3189-3198) at 13 positions:
+each side of the equator and of Greenwich, longitude 180, both poles, and one position
+within a degree of each pole. A sender (-n 1000 -p) writes its GGA to its input, a
+listener on 127.0.0.1 stores the bytes. The first line of each position is kept. Script,
+run as: sh gga.sh <bin>/str2str <out> (take away the two blanks at the start of each line)
+
+  bin=$1; out=$2; n=0
+  mkdir -p "$out" || exit 1
+  while read -r lat lon height; do
+    n=$((n+1)); f="$out/point_$n.txt"
+    "$bin" -in tcpsvr://127.0.0.1:24101 -out "file://$f" -s 60000 -r 60000 -d 100 > "$out/listen_$n.log" 2>&1 &
+    a=$!
+    sleep 1
+    "$bin" -in tcpcli://127.0.0.1:24101 -out "file://$out/unused_$n.bin" -n 1000 -p $lat $lon $height -d 100 > "$out/send_$n.log" 2>&1 &
+    b=$!
+    i=0
+    while [ "$(wc -l < "$f" 2>/dev/null || echo 0)" -lt 2 ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done
+    kill -INT $b; wait $b; eb=$?
+    kill -INT $a; wait $a; ea=$?
+    echo "$n exit $ea $eb lines $(wc -l < "$f" | tr -d ' ')"
+    head -n 1 "$f" >> "$out/str2str_gga_points.txt"
+  done <<P
+  35.27 139.63 100
+  35.27 -120.37 100
+  -35.27 149.13 100
+  -35.27 -70.37 100
+  0 0 100
+  51.48 -0.37 100
+  -17.23 179.63 100
+  -17.23 -179.63 100
+  -17.23 180 100
+  90 0 100
+  -90 0 100
+  89.63 -45.37 100
+  -89.63 45.37 100
+  P
+
+Every program ended with exit code 0. Stored: testdata/reference/str2str_gga_points.txt,
+13 lines with CR LF in the order of the list, 1150 bytes, SHA-256
+23e565e40996f227d3838303c190883b67a5ba8283ed2c287c0672f5ef4fca5c. The time field is the
+clock of the computer, so another run has other times and check sums; every other field was
+equal in the second run.
+
+(c) The table of the model. crates/rtklib2-core/src/geoid/egm96.rs holds the table
+"geoid" of src/geoid.c (lines 270-7490) as whole millimetres: one row for each degree of
+longitude from 0 to 359, first the height at the south pole, then the step to each next
+degree of latitude. The row of 360 degrees equals that of 0 and is left out. Script
+geoid_table.py:
+
+  import re, struct, sys
+
+  LONGITUDES, LATITUDES = 361, 181
+
+
+  def heights(source):
+      """The values of `geoid` in geoid.c as whole millimetres, one row per degree east."""
+      text = open(source, encoding="latin-1").read()
+      body = text.split("static const float geoid[361][181]={", 1)[1].split("};", 1)[0]
+      words = re.findall(r"-?\d+\.\d+", re.sub(r"/\*.*?\*/", "", body, flags=re.S))
+      assert len(words) == LONGITUDES * LATITUDES, len(words)
+      assert all(len(word.split(".")[1]) == 3 for word in words)
+      values = [int(word.replace(".", "")) for word in words]
+      single = lambda x: struct.pack("<f", x)
+      assert all(single(float(w)) == single(v / 1000) for w, v in zip(words, values))
+      return [values[i : i + LATITUDES] for i in range(0, len(values), LATITUDES)]
+
+
+  def steps(rows):
+      """The first height of each row, then the steps to the next degree north."""
+      return [[b - a for a, b in zip([0] + row, row)] for row in rows]
+
+
+  def rust_rows(rows):
+      return ["    [" + ", ".join(map(str, row)) + "]," for row in steps(rows)]
+
+
+  rows = heights(sys.argv[2])
+  assert rows[0] == rows[360]
+  if sys.argv[1] == "make":
+      print("\n".join(rust_rows(rows[:360])))
+  else:
+      text = open(sys.argv[3], encoding="utf-8").read()
+      found = [line for line in text.splitlines() if line.startswith("    [")]
+      table = [[int(word) for word in line.strip(" [],").split(",")] for line in found]
+      decoded = [[sum(row[: j + 1]) for j in range(len(row))] for row in table]
+      assert decoded + decoded[:1] == rows
+      value = 0xCBF29CE484222325
+      for byte in b"".join(struct.pack("<f", v / 1000) for row in rows for v in row):
+          value = (value ^ byte) * 0x100000001B3 % 2**64
+      print("values equal:", sum(map(len, rows)), "FNV-1a 64: %#018x" % value)
+
+  python3 -I geoid_table.py make <ref>/src/geoid.c
+prints the 360 rows (393140 bytes, SHA-256
+8bfe045f62feff3f1271695b601f6bb9e8b7221938b5743836fa216e63891983).
+  python3 -I geoid_table.py check <ref>/src/geoid.c crates/rtklib2-core/src/geoid/egm96.rs
+compares each of the 361 x 181 values, and prints
+  values equal: 65341 FNV-1a 64: 0xf44a374044cf9cbd
+The check sum is over the values as float, little-endian, in the order of the C table.
+These 261364 bytes stand in the programs rnx2rtkp and str2str as they are.
+
+Tests: crates/rtklib2-core/src/geoid.rs, crates/rtklib2-formats/tests/nmea_reference.rs,
+crates/rtklib2-formats/tests/pos_write_reference.rs, crates/rtklib2-cli/tests/rnx2rtkp.rs,
+crates/rtklib2-stream/src/server/tests.rs.
+
+
+67. Runs of rnx2rtkp in the modes dgps and fixed
+
+Date of the runs: 2026-12-26. Platform: as section 3. Programs: rnx2rtkp of section 2 (the
+unchanged program) and the changed program of section 45 (with both of its changes). The
+files under testdata/reference/ are those of the unchanged program, the files under
+testdata/reference/stable/ those of the changed one. The working folder is the repository
+root; <bin> is the folder of the program, <conf> the folder of the option files and <out> a
+new folder. Run the commands with sh, not zsh: the variables must be split into words.
+
+(a) Option files
+
+Each option file is a start file of testdata/reference with the lines that are given here in
+place of its lines of the same key, or added at the end. make_conf.py writes all 14 files;
+run it with python3 -I make_conf.py <conf>:
+
+  # working folder: repository root; argument: output folder
+  import pathlib, sys
+  OUT, REF = pathlib.Path(sys.argv[1]), pathlib.Path("testdata/reference")
+  G = ["ant1-postype=xyz", "ant1-pos1=-3976219.6634", "ant1-pos2=3382372.5400", "ant1-pos3=3652513.0504"]
+  M = ["ant1-postype=xyz", "ant1-pos1=-4467103.1437", "ant1-pos2=2683039.4493", "ant1-pos3=-3666948.7079"]
+  D, F, C = ["pos1-posmode=dgps"], ["pos1-posmode=fixed"], ["pos1-soltype=combined"]
+  RUNS = {
+      "rtk_gps_dgps": ("rtk_gps_nodyn", D),
+      "rtk_gps_dgps_reject": ("rtk_gps_reject", D),
+      "rtk_multi_dgps_iono": ("rtk_multi_kin", D + ["pos1-ionoopt=est-stec", "pos1-tropopt=est-ztdgrad"]),
+      "rtk_gps_fixed_iono": ("rtk_gps_ar_iono", F + G),
+      "rtk_gps_fixed_dyn": ("rtk_gps_ar_default", F + G),
+      "rtk_multi_fixed_ar": ("rtk_multi_ar_cont", F + M),
+      "rtk_gps_dgps_dyn": ("rtk_gps_kin", D),
+      "rtk_multi_dgps_auto": ("rtk_multi_ar_auto", D),
+      "post_dgps_comb": ("rtk_gps_kin", D + C),
+      "post_fixed_comb": ("rtk_gps_ar_cont", F + C + G),
+      "post_fixed_comb_dyn": ("rtk_gps_ar_default", F + C + G),
+      "post_rover_single": ("post_base_single", F + ["ant1-postype=single"]),
+      "post_rover_sinex": ("post_base_sinex", F + ["ant1-postype=posfile"]),
+      "post_rover_header": ("post_base_header", F + ["ant1-postype=rinexhead"]),
+  }
+  for name, (start, changes) in RUNS.items():
+      lines = (REF / f"{start}.conf").read_text().splitlines()
+      for change in changes:
+          key, value = change.split("=", 1)
+          new = f"{key:<19}={value}"
+          at = [i for i, line in enumerate(lines) if line.split("=")[0].strip() == key]
+          if at:
+              lines[at[0]] = new
+          else:
+              lines.append(new)
+      (OUT / f"{name}.conf").write_text("\n".join(lines) + "\n")
+
+(b) Commands
+
+runs.sh <bin>/rnx2rtkp <conf> <out>, run with sh:
+
+  # runs.sh <program> <conf folder> <new output folder>; working folder: repository root
+  bin=$1; conf=$2; out=$3; r=testdata/rinex
+  GPS="$r/07590920.05o $r/30400920.05o $r/07590920.05n"
+  STR="$r/STR100AUS_R_20263000000_01H_30S_MO.rnx $r/STR200AUS_R_20263000000_01H_30S_MO.rnx $r/STR100AUS_R_20263000000_01D_MN.rnx"
+  for n in gps_dgps gps_dgps_reject gps_fixed_iono gps_fixed_dyn gps_dgps_dyn; do
+    "$bin" -k $conf/rtk_$n.conf -o $out/rtk_$n.pos -y 2 $GPS || echo "exit $? $n"
+  done
+  for n in multi_dgps_iono multi_fixed_ar; do
+    "$bin" -k $conf/rtk_$n.conf -o $out/rtk_$n.pos -y 2 -ti 300 $STR || echo "exit $? $n"
+  done
+  "$bin" -k $conf/rtk_multi_dgps_auto.conf -o $out/rtk_multi_dgps_auto.pos $STR || echo "exit $?"
+  for n in dgps_comb fixed_comb fixed_comb_dyn; do
+    "$bin" -k $conf/post_$n.conf -o $out/post_$n.pos $GPS || echo "exit $? $n"
+  done
+  "$bin" -k $conf/post_rover_single.conf -o $out/post_rover_single.pos -ti 900 $GPS || echo "exit $?"
+  for n in rover_sinex rover_header; do
+    "$bin" -k $conf/post_$n.conf -o $out/post_$n.pos -ti 900 $STR || echo "exit $? $n"
+  done
+
+Each command ends with exit code 0. The events file of a run holds the header only and is
+not stored, and neither are the status files of the runs without -y 2 (rtk_multi_dgps_auto
+and the post_ runs). For both programs the files of a run are equal, but for
+rtk_gps_dgps_dyn.pos (2 of 120 lines differ), rtk_multi_dgps_auto.pos (120 of 120 lines) and
+post_dgps_comb.pos (5 of 120 lines).
+
+Size and SHA-256:
+
+7874043cc5ff7d47c267a5385c4ec3685bc47481d75330195420149b0cb66e33 1980 rtk_gps_dgps.conf
+f708563d06386f8ba22374c33122007205b16f51bbe419cb93bbfad2ad0e6ec2 15986 rtk_gps_dgps.pos
+91185dc468e726d5d2d32af70b6e49f4d47dffc427cfc81e803e5bdd18927d81 161407 rtk_gps_dgps.pos.stat
+31675989e3b9a192b907b3232db6864fab2f858ec4c53e2d87cf92db22d44754 1982 rtk_gps_dgps_reject.conf
+78bd93f4fbcf5ea5b3a02ed2c21b959c1139dc662df898f91547f0442efd8806 15986 rtk_gps_dgps_reject.pos
+539b53a8f1ef4e19228bbc5148ba8c8f2a63c9de0a5eebcfa7da4aa85d123b74 161410 rtk_gps_dgps_reject.pos.stat
+18978aacb47e627bc0298df94bbd67bb4d8a170eb79ff221e8785978017fe1b1 1993 rtk_multi_dgps_iono.conf
+33b3ba758ca1692d6ee50a6ab6e272fa9795ce7496c6f8a55a7df0e22bc83242 2258 rtk_multi_dgps_iono.pos
+a23e82e4bab9a9996256ae750dacb486ee5bb51ee1b655c217d9bf1cce4532fe 102961 rtk_multi_dgps_iono.pos.stat
+e3d0bad51dc3eae3ea76ee29c126b43a3649f4e3cd2c9b086fbc254a3f555992 2416 rtk_gps_fixed_iono.conf
+5c13db084cc89cb573256acd3ff56be19ddf1041b8fbc8e3831385f2734f6724 15986 rtk_gps_fixed_iono.pos
+14f37b0b45dc98f61d82e01dffd2cc50e7ccd1dcfa2df88373f1264584a3da89 216612 rtk_gps_fixed_iono.pos.stat
+86729edf575a4407a8031ad0731bb2e5048b9ceaf4c55956e5cf62e4d7a957fd 2413 rtk_gps_fixed_dyn.conf
+3f2608d34a135dd83fd0a74dca1b4d59b7deb4d8ad9810d54123887e80be4797 16656 rtk_gps_fixed_dyn.pos
+82217bd74a82f6c9aa79ecd54361969977849d76bdb44ecaa3b3f2ad260eb7e2 185125 rtk_gps_fixed_dyn.pos.stat
+9a2f9e2c4c39d88858c30bbb440e5eb6bfbf097ea7e2c53e0121f76659e9a37f 2412 rtk_multi_fixed_ar.conf
+5a77d02087700788f4b3f706c92d5b25378e4c59163d885a545b0243a4c47b76 2258 rtk_multi_fixed_ar.pos
+72f4b5774ef63e20fbdd091e2f3dc80e57d2543f17dcb1ea6ec99c6f25ccb627 82653 rtk_multi_fixed_ar.pos.stat
+9501c6c0d5b4f697edc24e5d03edc8cdd3a5ea2dbd91bf0b8e12966e36b3afca 1979 rtk_gps_dgps_dyn.conf
+5166086982ce0b5ab435340059c622f318970e1e49a64af96aac5a248c4e186d 16656 rtk_gps_dgps_dyn.pos
+bd811bedf3b55aef8f42605ae745e9ffbf16482f994d0b0cee6fe0498428c925 167610 rtk_gps_dgps_dyn.pos.stat
+6d0b120e3af98503b80f97538ccab19ec0297ed4e44f54afbd6d8db1c7099697 2320 rtk_multi_dgps_auto.conf
+ecbf194d39e189bead17fb1868af1cf7b4fd775c5440aafe562c0112c7d6212e 16730 rtk_multi_dgps_auto.pos
+c269339c02eae11cbe8c1e198fcf53b02389f1adb7e4446570b2ff7da6da8174 1980 post_dgps_comb.conf
+6a18f28b75d0fb0772b6c28aea9e0597950519b4fdc3b41c456c440551d65215 16656 post_dgps_comb.pos
+33ede9f537ff65d79539710d9b20cca55cd1ca7909a6ed1223b6d2dd9d7a7577 2413 post_fixed_comb.conf
+bf90ca38e18d21fd7d7e9cc2132ff734de733df2e9acbbe7c63b55d7abb4394a 15986 post_fixed_comb.pos
+aeac0b757f799fa0220d706f93a57db8d37d844269d98985ea389530457a69a3 2414 post_fixed_comb_dyn.conf
+ace8e43086966bf4245dc6643c3fc2d9356996593dfc317cded449c7e5ebffbd 576 post_fixed_comb_dyn.pos
+dd8ddff9d05c98a6602d0d539078a816c446f6927245611688d3619d7d1a433a 1987 post_rover_single.conf
+145af8328348c0f3c0226198a83bc4d856b28d768d9a41072c40da7d925b1d2c 1112 post_rover_single.pos
+d6ed344cc7eb95709bb13069d2a66effd0259e2e0fa880da4b0ae79ffbcd3320 2046 post_rover_sinex.conf
+7f2111b7252a1775acb18962d79de48299314a460f365f9226d04178ce951f33 1186 post_rover_sinex.pos
+7f16833e43507edee29104f732e3b8ca842c779f9a896429b187e427ab4e1d98 1994 post_rover_header.conf
+f688f5fb803f76387dc9d4e0e8783d7fbce4d5f46dd310660aace1c4103eb576 1186 post_rover_header.pos
+b4f7d7f900aa6779a57f582cba652dcdf7da602265fd999a31fe70c20dbfc1ab 16656 stable/rtk_gps_dgps_dyn.pos
+ee5a0d371e75c98226d1e175b2005c3697f54fd1cbd3d04f8aa7650691843e3a 16730 stable/rtk_multi_dgps_auto.pos
+2284d1e8dd806029d9111692b9ce5d0b0ca3add605ea8822fb475b3154737110 16656 stable/post_dgps_comb.pos
+
+Tests: crates/rtklib2-formats/tests/rtk_mode_reference.rs, post_run_reference.rs,
+rtk_reference_data.rs, post_reference_data.rs; crates/rtklib2-stream/tests/post_files.rs;
+crates/rtklib2-cli/tests/rnx2rtkp.rs.
+
+
+68. Runs of rnx2rtkp with NMEA output
+
+Date of the runs: 2026-12-26, of the last two lines of (a) 2026-12-27. Platform: as section
+3. Programs: rnx2rtkp of section 2 and str2str of section 21, unchanged, and in (b) rnx2rtkp
+of section 45. The working folder is the repository root. Every run was made twice and gave
+the same bytes.
+
+(a) Runs of the unchanged rnx2rtkp. <bin> is the folder of the program, <out> a new folder.
+Run the lines with bash (zsh does not split a variable into words).
+
+  B=<bin>/rnx2rtkp; O=<out>; r=testdata/rinex; u=testdata/reference
+  GPS="$r/07590920.05o $r/30400920.05o $r/07590920.05n"
+  MULTI="$r/STR100AUS_R_20263000000_01H_30S_MO.rnx $r/STR200AUS_R_20263000000_01H_30S_MO.rnx $r/STR100AUS_R_20263000000_01D_MN.rnx"
+  MOVE="$r/WUT000XXX_R_20253310857_05M_01S_MO.rnx $r/JOZE3310_cut.25P"
+  UBX="$u/ubx_20080526_tm2_304.obs $u/ubx_20080526_304.nav"
+  $B -p 0 -sys G,E,C -n -o $O/spp_move.nmea $MOVE
+  $B -k $u/rtk_gps_ar_inst.conf -n -o $O/rtk_gps_ar_inst.nmea $GPS
+  $B -k $u/rtk_multi_ar_inst.conf -n -o $O/rtk_multi_ar_inst.nmea $MULTI
+  $B -k $u/rtk_gps_kin.conf -n -te 2005/04/02 00:09:59 -o $O/nmea_hold.nmea $GPS
+  sed 's/^out-solformat .*/out-solformat      =xyz/;s/^out-outvel .*/out-outvel         =on/' $u/rtk_gps_kin.conf > $O/xyz.conf
+  $B -k $O/xyz.conf -te 2005/04/02 00:09:59 -o $O/nmea_hold_xyz.txt $GPS
+  printf 'out-solformat=nmea\nout-nmeaintv1=600\nout-maxsolstd=7\n' > $O/nmea_interval.conf
+  $B -k $O/nmea_interval.conf -p 0 -sys G -o $O/nmea_interval.nmea $r/07590920.05o $r/07590920.05n
+  $B -k $u/post_mark_single.conf -n -o $O/nmea_mark_single.nmea $UBX
+  $B -k $u/post_mark_bad.conf -n -o $O/nmea_mark_bad.nmea $UBX
+  printf 'out-solformat=llh\nout-outvel=on\nout-outhead=off\nout-outopt=off\n' > $O/vel.conf
+  $B -k $O/vel.conf -p 0 -sys G,E,C -o $O/spp_move_vel.txt $MOVE
+  $B -k $u/rtk_gps_dgps.conf -n -o $O/rtk_gps_dgps.nmea $GPS
+  $B -k $u/rtk_multi_fixed_ar.conf -n -ti 300 -o $O/rtk_multi_fixed_ar.nmea $MULTI
+
+(b) Runs of the rnx2rtkp of section 45, with $B set to that program:
+
+  $B -k $u/rtk_gps_ar_inst.conf -n -o $O/stable/rtk_gps_ar_inst.nmea $GPS
+  $B -k $u/rtk_multi_ar_inst.conf -n -o $O/stable/rtk_multi_ar_inst.nmea $MULTI
+
+The program of section 45 gives the same bytes as the unchanged one for rtk_gps_dgps.nmea and
+rtk_multi_fixed_ar.nmea, so stable/ has no file of these two runs. In the run of the mode
+fixed every GST line has the angle 0.000.
+
+(c) GGA requests of str2str at 8 positions of which a minute lies half a print step from a
+digit. The script is that of section 66 (b) with this list (latitude, longitude, height);
+its file str2str_gga_points.txt is stored as str2str_gga_half_digits.txt.
+
+  -43.20948471416 -167.84453158836 100
+  46.09181241583 121.29148039476 100
+  28.3022674897 -72.03219938917 100
+  -55.0093600625 -127.92842029367 100
+  -71.09495547458 39.09798083417 100
+  -37.4437344675 -48.02977427869 100
+  -56.7493574303 -48.02633778251 100
+  -1.11083858917 156.22181273804 100
+
+Ends of files. The program names a file of time marks <name>_events.pos. The two that are
+stored end with .nmea here, with the same bytes. The files of marks of runs without marks
+are empty and are not stored, nor is nmea_mark_bad.nmea. The marks of the input are made up
+(section 25).
+
+The files nmea_hold.nmea and nmea_hold_xyz.txt are one run in two forms. A test reads the
+solutions of the second file and writes their sentences again, so the run is a check of the
+writer also where its motion is not real.
+
+Size and SHA-256:
+
+3b1b3e0412c656147703639509a1615f1578600e3dceb4525a0e3e1458aa46af 72542 spp_move.nmea
+5c7023c681ba52d0f2200d7a7583fab2ba5d527ddbc110da633bdb23727168ab 27330 rtk_gps_ar_inst.nmea
+dca617968b5062ca041643317b8d50f80e1d263831963ee2079c5d263261713e 28622 rtk_multi_ar_inst.nmea
+5879e88b9f8a36d3146ee854aad4a63b2b2e4c767ab43118809fd16c717692e0 4821 nmea_hold.nmea
+84cbdc5d29267f773173dd34d472bfc5bfc96acd14bbd684d15c4a3c4e69e96c 5187 nmea_hold_xyz.txt
+8830ea660477aaee0f6af64874ce205d43b74156c570a3321a3b0da11ec6f9fc 952 nmea_interval.nmea
+12da10e4ee3f28b0c878f429e25b1b4dcf0a593d039bea6ce284819d5acc493e 5736 nmea_mark_single.nmea
+4a3d84ab282ab63b2c55565b2b749d88a41b3e0727399ddca6c8f3d6abba1f2b 1195 nmea_mark_single_events.nmea
+54f95cfa58a2191690e8c59ebf409f2072f2941ec9acf944bb13135c36d6121e 433 nmea_mark_bad_events.nmea
+9c26095e0c8b62ca7c2f827399cc20b568452a74db0cc00c112c5ec68e277d62 69230 spp_move_vel.txt
+76def9be621b4f9ebb4c1df5f54ce0bcf64fae3003b52ae043df8f05e8a38baa 27330 rtk_gps_dgps.nmea
+3896e679fadf96b42c0d6db6e90035e5ed1d982463278d0047a0b7fb50bfad2f 2856 rtk_multi_fixed_ar.nmea
+6d933cbbb3a23ffac1f55746a6e487b320063cadfbe50e41e48bf2f7fcac7ff2 709 str2str_gga_half_digits.txt
+2408cfa3de378fd63c9f1b8fb2acc596cc8c64a5fc0f367a798e7d5d4d235e1e 27330 stable/rtk_gps_ar_inst.nmea
+e4c104013531cccffb845d86ef098969215ca7a47ec8097c8bd1bbb19d1bf0f6 28622 stable/rtk_multi_ar_inst.nmea
+
+Tests: crates/rtklib2-formats/tests/nmea_reference.rs, nmea_sentences_reference.rs,
+rtk_reference_data.rs; crates/rtklib2-cli/tests/rnx2rtkp.rs.
+
+
+69. GSA and GSV sentences of a small C program
+
+Date of the runs: 2026-12-27. Platform and compiler: as section 3. The programs of sections
+2 and 21 and the converter do not write GSA and GSV: src/solution.c writes them in
+outnmea_gsa and outnmea_gsv, both only called by outsolexs, and outsolexs only by the
+real-time server (src/rtksvr.c) and by outsolex, which no program calls. So a program of 85
+lines calls outsolex for satellites that a text names. Its source is not stored here; this
+section says all that it does. All sentences are those of outsolex, with the sources of
+RTKLIB-EX unchanged. Working folder: repository root; <ref> as in section 2.
+
+  cc -O2 -ffp-contract=off -w -std=c99 -I<ref>/src -DTRACE -DENAGLO -DENAQZS -DENAGAL -DENACMP -DENAIRN -DNFREQ=4 -DNEXOBS=3 -o nmea_sat nmea_sat.c <ref>/src/solution.c <ref>/src/rtkcmn.c <ref>/src/trace.c <ref>/src/geoid.c -lm
+  ./nmea_sat < testdata/reference/nmea_satellites.txt > <out>/nmea_satellites.txt
+
+The stored file is input and output in one. The program skips input lines that start with
+"$", writes every other line as it is, and after the lines of a case the sentences of that
+case. So the command above gives the stored file again. Input lines end with LF, sentences
+with CR LF. Two kinds of input lines, fields parted by one blank:
+
+  case <name> <status> <time of week> <deviation> <limit> <interval>
+  <id> <used> <azimuth> <elevation> <signal strength>
+
+What the program sets for a case: an array of MAXSAT ssat_t and one sol_t, all bytes 0; then
+sol.time = gpst2time(2200, time of week), sol.stat = status, sol.qr[0], qr[1] and qr[2] =
+deviation squared (m^2); options = solopt_default with posf = SOLF_NMEA, maxsolstd = limit
+(m) and nmeaintv[1] = interval (s). For a satellite, at the place of satid2no(id): sys, vs =
+used, azel[0] = azimuth * D2R, azel[1] = elevation * D2R, snr_rover[0] = signal strength
+(dB-Hz). Angles are in degrees. A value "-" is unknown: the field keeps its 0. Then
+outsolex(stdout, &sol, ssat, &opt).
+
+Cases (26, with 367 satellite lines and 128 sentences: 31 GSA, 97 GSV):
+
+  measured_first_epoch, measured_14_beidou_used: the satellites of frequency 1 of the epochs
+    172800 and 174000 of rtk_multi_static.pos.stat (section 14), five systems
+  all_systems: seven systems, 109 satellites; in view 32 of GPS with 6 of SBAS and 40 of
+    BeiDou; used 16 with 6, and 15
+  gps_and_sbas (SBAS first in the input), gps_12_used, gps_13_used, sbas, glonass, galileo,
+    beidou_37_in_view, qzss, navic: one group each
+  no_satellite_used (no GSA), no_satellite (no text), no_solution (status 0: mode 1)
+  four_above_horizon, three_above_horizon: used satellites at, below and without an
+    elevation too; four satellites are the fewest that give DOP values
+  unknown_signal_strength, azimuths, elevations, signal_strengths: rounding edges, negative
+    azimuths, azimuths that print as 360
+  interval_reached, interval_not_reached, interval_negative, below_limit, above_limit: the
+    second NMEA interval and the limit of the deviation; the second, third and last give no
+    text
+
+All values but those of the first two cases are made up. The run rtk_multi_static has at most
+14 satellites of one system at an epoch, so it does not reach the cut at 36.
+
+Exit code 0. The run was made twice with equal bytes; a build with the address and undefined
+behaviour checks of the compiler gave no report and the same bytes.
+
+Size and SHA-256:
+
+241ab58fc9f1aa9e7057f7d628b26c22d54e797c09bfbfec371141fdd6ac6e96 16466 nmea_satellites.txt
+
+Tests: crates/rtklib2-formats/tests/nmea_satellites_reference.rs.

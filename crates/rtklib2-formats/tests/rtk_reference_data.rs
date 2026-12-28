@@ -626,11 +626,21 @@ fn code_change_message_that_cannot_be_parsed_panics() {
 
 /// The runs of `stable/` that the base line test leaves out: in the runs of 30 s epochs with
 /// dynamics the unchanged program is far off.
-const NO_BASE_LINE: [&str; 3] = [
+const NO_BASE_LINE: [&str; 4] = [
     "rtk_gps_ar_default.pos",
     "rtk_gps_kin.pos",
     "rtk_multi_ar_dyn.pos",
+    // the channel step moves all lines of this run
+    "rtk_multi_dgps_auto.pos",
 ];
+
+/// In this run the deviations of the two programs differ by up to 0.1193 m, on lines whose
+/// deviations are metres. This bound compares the two programs of the reference, never the
+/// port with one of them.
+const DYNAMICS_DGPS_RUN: &str = "rtk_gps_dgps_dyn.pos";
+
+/// Largest difference of a deviation (m) in `DYNAMICS_DGPS_RUN`, with a float margin.
+const DYNAMICS_DGPS_DEVIATION_BOUND: f64 = 0.12;
 
 /// In this run, with auto calibration, the changed program also takes another channel step, so
 /// its float lines move from those of the unchanged program.
@@ -644,7 +654,7 @@ const CHANNEL_STEP_BOUND: f64 = 2e-3;
 const METRES_PER_DEGREE: f64 = 111_000.0;
 
 /// Number of solution files of `stable/` that the base line test compares.
-const BASE_LINE_RUNS: usize = 30;
+const BASE_LINE_RUNS: usize = 31;
 
 /// Largest difference of latitude and longitude in the base line test (deg): one print step of
 /// 9 decimals, with a float margin.
@@ -661,7 +671,7 @@ fn stable_solution_files() -> Vec<String> {
 #[test]
 fn every_stable_file_has_a_file_of_the_unchanged_program_and_differs_from_it() {
     let names = stable_file_names();
-    assert_eq!(names.len(), 81, "files of stable/");
+    assert_eq!(names.len(), 86, "files of stable/");
     for name in names {
         let stable = read_bytes(&format!("reference/stable/{name}"));
         assert_ne!(stable, read_bytes(&format!("reference/{name}")), "{name}");
@@ -688,6 +698,11 @@ fn stable_solution_files_are_near_the_files_of_the_unchanged_program() {
             );
             // The file prints 4 decimals of the height, so its step is POSITION_BOUND.
             let float_of_step_run = name == CHANNEL_STEP_RUN && old.q == 2;
+            let deviation_bound = if name == DYNAMICS_DGPS_RUN {
+                DYNAMICS_DGPS_DEVIATION_BOUND
+            } else {
+                BASE_LINE_DEVIATION_BOUND
+            };
             let (north, east, up) = if float_of_step_run {
                 let north = CHANNEL_STEP_BOUND / METRES_PER_DEGREE;
                 let east = north / old.latitude.to_radians().cos();
@@ -709,10 +724,7 @@ fn stable_solution_files_are_near_the_files_of_the_unchanged_program() {
                 (line.sdeu, old.sdeu),
                 (line.sdun, old.sdun),
             ] {
-                assert!(
-                    (a - b).abs() <= BASE_LINE_DEVIATION_BOUND,
-                    "{at}: deviation {a} {b}"
-                );
+                assert!((a - b).abs() <= deviation_bound, "{at}: deviation {a} {b}");
             }
             assert!(
                 (line.ratio - old.ratio).abs() <= RTK_RATIO_BOUND,
@@ -787,6 +799,8 @@ fn files_of_the_changed_program_have_the_listed_sizes() {
         "\n58. Run of rnx2rtkp",
         "\n61. Runs of rnx2rtkp",
         "\n62. Combined runs of rnx2rtkp",
+        "\n67. Runs of rnx2rtkp",
+        "\n68. Runs of rnx2rtkp",
     ] {
         let later = commands
             .split_once(section)

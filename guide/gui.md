@@ -1,6 +1,6 @@
 # Desktop program rtklib2-gui
 
-This guide is for version 0.2.0. The guide of each release stays on the branch
+This guide is for version 0.3.0. The guide of each release stays on the branch
 `release/<version>` of the repository.
 
 Pages: [library](library.md), [convbin](convbin.md), [rnx2rtkp](rnx2rtkp.md),
@@ -52,12 +52,12 @@ Read this section before you choose **Connect**.
   recording starts successfully, the program requests two message outputs on USB, in
   RAM: RXM-RAWX and RXM-SFRBX. Clear this box before you choose **Record** if you do not
   want this change.
-- The switch **rtklib2 SPP** in the view **rtklib2** starts off. If you turn it on, also
-  with the box **Processed** in the block **Receivers**, the program requests the same two
-  raw outputs in RAM, independently of the two boxes above. If you leave it on, the next
-  connection requests them again. Keep it off if you do not want this change, also when
-  both boxes in the left panel are clear. The box **Weight by signal strength** of that
-  view sends nothing to the receiver.
+- The switch **rtklib2 position** in the view **rtklib2** starts off. If you turn it on,
+  also with the box **Processed** in the block **Receivers**, the program requests the same
+  two raw outputs in RAM, independently of the two boxes above. If you leave it on, the
+  next connection requests them again. Keep it off if you do not want this change, also
+  when both boxes in the left panel are clear. The choice **Single point** or **RTK** and
+  the box **Weight by signal strength** of that view send nothing to the receiver.
 
 These requests can fail. The status bar shows the outcome of the latest request to the
 selected receiver: acknowledged by the receiver, rejected by the receiver, no answer
@@ -74,6 +74,13 @@ connection.
 The view **Configuration** writes only what you choose: see
 [Configuration](#configuration).
 
+The corrections of a caster go to the receiver only while the box **Send the corrections
+to the receiver** of the view [Corrections](#corrections) is on. The box starts off. The
+program then writes the RTCM 3 messages of the caster to the serial port. It changes no
+setting of the receiver for this. While the box is on, the program also reads one
+setting, the age limit of the receiver for corrections, and repeats this every 30
+seconds. The status bar does not show this read.
+
 ## What leaves your computer
 
 - **Map pictures.** While the view **Map** is open with **Satellite pictures** (the choice
@@ -82,8 +89,13 @@ The view **Configuration** writes only what you choose: see
   of the Earth that the map shows, and the name and version of the program. **World, built
   in** asks nobody. See [Map](#map), also for proxies.
 - **Powered by Esri** on the map opens the page of Esri in your web browser.
-- **The receiver** gets the requests and the settings that this guide names, over its
-  serial port.
+- **An NTRIP caster** that you name in the view [Corrections](#corrections). After
+  **Get the list** or **Connect** the caster gets the address from which you connect, the
+  user name and the password, **without encryption**, and with **Connect** the name of
+  the mountpoint. It gets the position of the receiver only while the box **Send my
+  position to the caster (GGA)** is on.
+- **The receiver** gets the requests and the settings that this guide names, and the
+  corrections while their box is on, over its serial port.
 
 The program opens no other network connection, and it sends no file that you open. It
 writes the recordings and the RINEX files that you ask for, and no settings file of its
@@ -99,6 +111,14 @@ own.
    file and leaves it unchanged.
 3. Choose **Record** to save the bytes that the program receives. Choose **Stop
    recording** to close the file.
+
+While the receiver has a connection to a [caster](#corrections), a recording also saves
+the corrections, in a file of their own beside the first one. A leading `ubx_` of the
+name becomes `rtcm_` and the ending `.ubx` becomes `.rtcm3`, so
+`ubx_20260101_120000.ubx` gets `rtcm_20260101_120000.rtcm3`. A name with another ending
+gets `.rtcm3` behind it. The file holds every byte that came from the caster while the
+recording ran. Without such bytes no file is made. An existing file stays unchanged: the
+view **Corrections** then says why, and the recording of the receiver goes on.
 
 The program proposes a file name with the date and time (UTC). With two receivers or
 more, the name of the receiver stands behind them, such as
@@ -119,10 +139,10 @@ has its own line.
 
 The block **Receivers** at the top of the left panel lists the receivers. The program
 starts with one, **Receiver 1**, and at least one stays. **Add** makes the next one, up to
-eight. It is selected, not connected, and takes the boxes **rtklib2 SPP** and **Weight by
-signal strength** of the one that was selected before. Click a receiver to select it;
-double-click it to see its track on the map. With two receivers or more, the selected one
-has a filled background.
+eight. It is selected, not connected, and takes the boxes **rtklib2 position** and
+**Weight by signal strength** and the method (**Single point** or **RTK**) of the one that
+was selected before. Click a receiver to select it; double-click it to see its track on
+the map. With two receivers or more, the selected one has a filled background.
 
 The menu **...** of a receiver renames it, shows it on the map, copies the latitude and
 longitude of its newest position, moves it up or down, and removes it. **Go to** and the
@@ -137,18 +157,20 @@ data; its recorded files stay.
 Each receiver keeps its own port, baud rate, record file and data. **Connect** and
 **Record** work on the selected one. One port serves one receiver: the program refuses a
 port that another receiver uses, and the list of ports shows who has it. A receiver that
-lost its connection says why under its name until its next **Connect**.
+lost its connection says why under its name until its next **Connect**. Each receiver has
+its own fields and its own connection in the view [Corrections](#corrections), one caster
+at a time. A receiver with such a connection cannot be removed: disconnect it first.
 
 With two receivers or more, the views **Fix and sky**, **Signals**, **Dashboard**,
-**Device**, **Configuration**, **Messages** and **rtklib2** start with the line
-**Receiver** that names the one shown and lets you choose another. The status bar and the
-dialogs of **Configuration** name the receiver too. The view **Map** shows all receivers;
-the view **Plots** shows solution files and [recordings](#recordings), not a connected
-receiver. The map shows each receiver with its own name and at most two tracks: **Raw**,
-the position that the receiver reports, and **Processed**, the position that rtklib2
-computes from its measurements. A [recording](#recordings) can have a third one, **No
-weight**. **Go to receiver** and **Follow** take the selected receiver. The order of the
-list is the order on the map: the first lies on top.
+**Device**, **Corrections**, **Configuration**, **Messages** and **rtklib2** start with
+the line **Receiver** that names the one shown and lets you choose another. The status bar
+and the dialogs of **Configuration** name the receiver too. The view **Map** shows all
+receivers; the view **Plots** shows solution files and [recordings](#recordings), not a
+connected receiver. The map shows each receiver with its own name and at most two tracks:
+**Raw**, the position that the receiver reports, and **Processed**, the position that
+rtklib2 computes from its measurements. A [recording](#recordings) can have a third one,
+**No weight**. **Go to receiver** and **Follow** take the selected receiver. The order of
+the list is the order on the map: the first lies on top.
 
 With two receivers or more, the head of the view **Map** has **All receivers:** with the
 boxes **raw** and **processed**. They show or hide that position of every receiver that
@@ -210,8 +232,15 @@ position**. Processed needs raw measurements in the recording. To have them, tur
 shows the first and last time (GPS time), the size, the number of positions, **Make
 RINEX...** and **Close**. Close takes the entry away; the file stays.
 
-The position of **Processed** is computed with the weight by signal strength (see [The
-live single point solution](#the-live-single-point-solution)). **Compute without weight**
+A recording is computed by single point; its view **rtklib2** shows no choice of the
+method. To compute RTK from a recording and the file of its corrections, convert both files
+with `rtklib2 convbin`, compute with [`rtklib2 rnx2rtkp`](rnx2rtkp.md) and open the `.pos`
+file in the program. Give `rnx2rtkp` the base position with `-r`: without it, the mean of
+single point solutions of the base is used, and its error shifts all positions. An RTCM 3
+log holds no full date: give its start time with `-tr`, see [Time](convbin.md#time).
+
+The position of **Processed** is computed with the weight by signal strength (see [Single
+point](#single-point)). **Compute without weight**
 in the block **Recording** computes it again from the same file without that weight. The
 first track stays. While this runs, the row **No weight** shows how far it is and
 **Cancel**. Then the row has its own mark, box and distance, like the two others, and the
@@ -232,9 +261,10 @@ into RINEX files.
 
 ### Solution files
 
-The program reads the solution files that rtklib2 and RTKLIB write. Lines that cannot be
-read are counted and named; the other lines are used. A file of time marks that have no
-position says so.
+The program reads the `.pos` solution files that rtklib2 and RTKLIB write. It does not
+read files of NMEA sentences (`rtklib2 rnx2rtkp -n`). Lines that cannot be read are
+counted and named; the other lines are used. A file of time marks that have no position
+says so.
 
 A file of east, north and up values from a base station has a place on the map only when
 the file names the base station; its plots work without it. A height above the geoid is
@@ -335,7 +365,7 @@ file with a place on the map, the distance shows when you point at its row. Whil
 A recording can have the third row **No weight**, see [Recordings](#recordings).
 
 The box of a row shows or hides the track on the map. The box **Processed** also starts the
-calculation of rtklib2: it does what the switch **rtklib2 SPP** of the view **rtklib2**
+calculation of rtklib2: it does what the switch **rtklib2 position** of the view **rtklib2**
 does, and so turns on raw measurements in the RAM of the receiver. Unticking it only hides
 the track: the calculation goes on. While the calculation is off, the row says **off** and
 the map does not show the track. A click before **Connect** starts the calculation at the
@@ -359,7 +389,7 @@ several fit, the first one counts:
 | **not connected** | no port is open |
 | **no fix** | the receiver says that it has no fix |
 | **waiting** | no position since **Connect**, or since the calculation started again |
-| **no solution** | rtklib2 had a solution before, but its newest epoch, not older than 3 seconds, has none |
+| **no solution** | the newest epoch of rtklib2, not older than 3 seconds, has no solution. Before the first solution only RTK says so: too few satellites with orbits are common to the receiver and the base |
 | **no data for 12 s** | the newest position is older than 3 seconds; from two minutes on in whole minutes |
 | **base point** | the receiver is in base mode, see below |
 | **live** | new positions come |
@@ -379,11 +409,14 @@ this point.
 
 **Processed** has no position at first. rtklib2 takes the orbits of the satellites from
 their signals after each start, not from the memory of the receiver. This can take about a
-minute. The row says what it waits for, and until then the map shows only **Raw**.
+minute. With RTK orbits can also come from the base, and **Processed** can also wait for
+base data or for the position of the base. While the row says **waiting**, it usually
+names what is missing. The map shows only **Raw** until the first solution.
 
 **Connect** starts new tracks of the receiver; open files stay. The tracks stay after a
-disconnect until the next **Connect**. Each new run of **rtklib2 SPP** starts a new track
-of rtklib2, and so does a change of the box **Weight by signal strength**. A track keeps
+disconnect until the next **Connect**. Each new run of **rtklib2 position** starts a new
+track of rtklib2, and so does a change between **Single point** and **RTK** or of the box
+**Weight by signal strength**. A track keeps
 the newest 1,000,000 points, almost 28 hours at 10 points a second. All tracks of the
 receivers together keep at most 4,000,000 points: with more than four tracks each keeps
 an equal part, for example 250,000 with 16 tracks. When a track comes, the others lose
@@ -402,16 +435,15 @@ six rows grey.
 ## Views
 
 The views are **Map**, **Plots**, **Fix and sky**, **Signals**, **Dashboard**, **Device**,
-**Configuration**, **Messages** and **rtklib2**. After the cards of the start, **Connect**
-shows **Fix and sky**, and opening a solution file shows **Plots** unless **Map** is
-shown. Opening a file whose name ends in `.kml` or `.kmz` shows **Map**.
+**Corrections**, **Configuration**, **Messages** and **rtklib2**. After the cards of the
+start, **Connect** shows **Fix and sky**, and opening a solution file shows **Plots**
+unless **Map** is shown. Opening a file whose name ends in `.kml` or `.kmz` shows **Map**.
 
 - **Fix and sky**, **Signals**, **Dashboard**, **Device** and **Messages** show what the
   receiver sends.
 - **Configuration** shows the settings of the receiver with plain names and changes them.
-- **rtklib2** shows a live single point solution that the library computes from the raw
-  messages, next to the NAV-PVT solution of the receiver. It compares the two. It does
-  no RTK.
+- **rtklib2** shows a live position that the library computes from the raw messages,
+  single point or RTK, next to the NAV-PVT solution of the receiver. It compares the two.
 
 Most live values and plots turn grey when their newest data is more than 3 seconds old.
 With a recording, the views show the moment of the time bar.
@@ -468,6 +500,75 @@ The first line counts bytes, frames, skipped bytes, bad checksums, frames that c
 too long, and events that the program dropped because it could not keep up. The table has
 one row for each message type: class and id in hex, name, count, rate per second over the
 last 5 seconds and the time since the last one in seconds.
+
+### Corrections
+
+This view takes corrections (RTCM 3) from an NTRIP caster for the selected receiver. It
+shows what comes in, and it can send it to the receiver. A recording has no receiver to
+correct.
+
+The view **rtklib2** can use the same data for its own [RTK](#rtk) position. The box **Send
+the corrections to the receiver** need not be on for this.
+
+Fill **Caster** (the name or address of the server), **Port** (2101 at the start),
+**User** and **Password** (the password is shown masked). **Get the list** reads the
+mountpoints of the caster. The list shows the mountpoint, format, systems and country of
+each, its **Distance** from the receiver, and whether it **Wants position**. With a
+position of the receiver the nearest stand first and those without a place last; without
+one the order is that of the caster. Point at a row for its further texts. A click on a
+row takes its **Mountpoint** and sets the box for the position as the row says; you can
+change both. You can also type the mountpoint. **Connect** asks for it, **Disconnect**
+ends the connection or the reading of the list. The fields cannot change in the meantime.
+
+A mark and words tell the state:
+
+| Words | Meaning |
+| --- | --- |
+| **Not connected** | No connection |
+| **Connecting...** | The request is under way |
+| **Connected** | Data came in the last 3 seconds |
+| **Connected, waiting for data** | The caster took the request and no data came yet |
+| **Connected, no new data** | No data for 3 seconds. A dead network can stay like this: **Disconnect** and connect again |
+| **Ended:** and a reason | The connection ended. The values stay as they were |
+
+The boxes:
+
+- **Send my position to the caster (GGA)** sends the position of the receiver every 10
+  seconds. Nothing is sent while the receiver has no fix.
+- **Send the corrections to the receiver** starts off. Only RTCM 3 messages with a good
+  checksum go to the receiver. The line below counts messages that are sent, that are
+  waiting and that were left out. When the serial port is too slow, the oldest waiting
+  messages are left out. A warning comes below when the age limit of the receiver for
+  corrections, `CFG-NAVSPG-CONSTR_DGNSSTO`, is 0 seconds: the receiver then takes the
+  messages and does not use them. The program never changes this setting. Disconnect and
+  set it with another program, such as u-center, for example to 60 seconds. There is no
+  warning when the receiver refuses to tell the limit or does not answer. The program
+  asks again when you switch the box off and on, and after a new connection.
+
+Below them stand the file of the corrections (see
+[Connect and record](#connect-and-record)), the bytes, bad checksums and skipped bytes,
+and the pictures and tables:
+
+- **Data rate (5 s)**: bytes per second over the last 5 seconds. A break of less than
+  5 seconds is only a dip here.
+- **Messages over time**: one row for each message number and a tick where a message
+  came (messages less than 0.1 s apart can share one), so a single lost message shows as
+  a hole in the short range. Numbers beyond the rows of the picture are counted in the
+  table only.
+- A table of the message numbers with count, rate and time since the last one.
+- **Base station**: station id, place, height above the ellipsoid, distance to the
+  receiver, antenna and receiver, as far as the station sends them.
+- **Satellites from the base**: the satellites in the newest observations of the base,
+  by system. A filled mark is a satellite that the receiver has a signal of too, an
+  outline one that only the base has. The program needs the time of your computer to
+  read them: with a wrong clock this part can be empty or wrong.
+
+**Show the last** chooses 2 or 10 minutes for the two pictures.
+
+Limits: NTRIP 1.0 only, without encryption and without a proxy. The program does not
+connect again by itself; a caster can block an address after repeated failed attempts.
+Each receiver has one connection at a time. The fields are not saved. They are kept in
+memory until the program ends.
 
 ## Map
 
@@ -548,6 +649,12 @@ names of places. A file that is one place never shows as a ring: its dot carries
 of the place, or the name of the file when the place has none. The same holds when the
 list leaves one place of a file ticked. When a view holds more than the program draws, a
 line at the top says **Zoom in to see all lines and areas.**
+
+The base station of the [corrections](#corrections) of a receiver is a triangle named
+**Base of** and the name of the receiver. A dashed line goes from the receiver to it, and
+the name gives the distance. The box **Base station** under the receiver in the left panel
+takes the mark and the line off the map; it starts on. Both are left out while the
+satellites are drawn.
 
 The tracks of the left panel lie on the map. When the view opens for the first time with a
 track or a KML file, it goes there. **Show all** goes there again. Points that fall
@@ -914,7 +1021,7 @@ also after a new connection, take its USB cable out and put it back.
 
 In the ready programs of 0.1.0 and 0.1.1, this view shows the layer values of four rows
 below wrong headers: `CFG-RATE-MEAS`, `CFG-RATE-NAV`, `CFG-NAVSPG-INFIL_MINELEV` and
-`CFG-NAVSPG-INFIL_MINCNO`. Version 0.2.0 shows them below the right headers.
+`CFG-NAVSPG-INFIL_MINCNO`. Since version 0.2.0 they stand below the right headers.
 
 ### Rover and base
 
@@ -974,20 +1081,24 @@ until power off.
 
 When the USB port is set to send no corrections, the card says so and can switch them on.
 
-## The live single point solution
+## The live position of rtklib2
 
 The view **rtklib2** keeps a bounded navigation history for each satellite. If required
 history is missing, if the storage is full and nothing can be removed safely, or if the
 live input is invalid, the calculation stops and the view shows the reason. The receiver
 connection and the recording go on.
 
-To start a new calculation run, turn the switch **rtklib2 SPP** off and then on. Turning
+To start a new calculation run, turn the switch **rtklib2 position** off and then on. Turning
 it on requests the raw USB outputs in RAM again. An ordinary positioning error is not a
 stop.
 
 The plot **rtklib2 minus receiver** shows the last 10 minutes of the difference between the
 two solutions of the same epoch, in metres: **H** is the horizontal distance, **U** is the
 height of rtklib2 minus the height of the receiver. The title gives the newest values.
+
+### Single point
+
+Single point uses only the measurements of this receiver.
 
 The box **Weight by signal strength** gives weak signals less weight. It adds a term to the
 part of the variance of a pseudorange that depends on the elevation, before the ratio of
@@ -999,8 +1110,37 @@ switch the box off for that default.
 A change of the box during a run starts a new run: the track and the counts start again,
 and the navigation data stays. The difference plot goes on. A vertical line marks the
 change: solid with the label **weight on**, dashed with the label **weight off**. The
-points after it come from the new run. Turning **rtklib2 SPP** off and on starts the plot
-again. The line below the boxes names the active weight.
+points after it come from the new run. Turning **rtklib2 position** off and on starts the
+plot again. The line below the boxes names the active weight.
+
+### RTK
+
+Choose **RTK** to compute the position relative to a base station. You need raw measurements
+of the receiver and a connection in the view [Corrections](#corrections). The receiver
+itself can be in any mode, and the corrections need not go to it.
+
+The base has to send its observations and its position (message 1005 or 1006). The view says
+what is missing.
+
+A solution is **fix** or **float**. With too few carrier phases it is **corrected**: code
+measurements only. The row **ratio** shows how clear the choice of the whole numbers of
+cycles is; a fix needs 3.0. With a base far away the solution can stay float. A fix
+can be wrong too.
+
+The row **base** shows the age of the base data, the number of satellites and the distance.
+Base data older than 30 seconds are not used: then there is no solution.
+
+The position is in the reference frame of the position that the base sends. The receiver can
+use another one without corrections. The two can differ, and the program does not convert
+them.
+
+The program uses the default options of the library: kinematic, GPS, GLONASS, Galileo and
+BeiDou, two frequencies, elevation mask 15 degrees. They cannot be changed in the window.
+
+A change between **Single point** and **RTK** starts a new run. The orbits of the satellites
+are collected again, which can take about a minute. The difference plot goes on, and a
+vertical line marks the change, with the label **RTK** or **single point**. A new connection
+to a caster starts the filter again.
 
 ## Hardware scope
 

@@ -1,6 +1,6 @@
 # Defects of the C code that rtklib2 fixes
 
-This guide is for version 0.2.0. The guide of each release stays on the branch
+This guide is for version 0.3.0. The guide of each release stays on the branch
 `release/<version>` of the repository.
 
 Pages: [library](library.md), [convbin](convbin.md), [rnx2rtkp](rnx2rtkp.md),
@@ -32,7 +32,7 @@ row is complete on its own. Unless a row says so, it makes no claim that the cas
 happens in real data. A row says when a stored run of the tests reaches the case.
 
 Areas of this page, in order: Time and coordinates (1); Navigation data (2); RTK (23);
-Post-processing (8); Solution and text formats (20); Option files (6); RINEX (12);
+Post-processing (8); Solution and text formats (26); Option files (6); RINEX (12);
 RTCM 3 (17); UBX (11); Converter (5); Streams and stream server (9); NTRIP (5);
 Programs (8).
 
@@ -294,9 +294,11 @@ Programs (8).
   rows of the first frequency C takes the step of the second frequency (0.4375 MHz for
   0.5625 MHz), so these rows see 9/7 of the right bias.
 - rtklib2 does: Takes the step of the frequency of the row, for phase and code alike.
-- Effect: Runs with the GLONASS mode auto calibration. In the stored run with it the
-  positions move by at most 0.002 m, all before the first fix. With a large start variance
-  of the bias the effect is larger: in a trial run of RTKLIB-EX up to 0.009 m.
+- Effect: Runs with the GLONASS mode auto calibration. In the stored run with phase and
+  code the positions move by at most 0.002 m, all before the first fix; with a large start
+  variance of the bias by more: in a trial run of RTKLIB-EX up to 0.009 m. In the mode
+  `dgps`, where all rows are code rows, every line of the stored run moves, by at most
+  0.0128 m.
 
 ### D20
 
@@ -661,13 +663,14 @@ Programs (8).
 - Kind: a printed value that cannot exist.
 - Defined in: `rtklib2_formats::nmea` (file `crates/rtklib2-formats/src/nmea.rs`).
 - C place: `src/rtkcmn.c`: function `deg2dms`, lines 2094-2102.
-- C place: `src/solution.c`: function `outnmea_gga`, lines 1371-1374.
+- C place: `src/solution.c`: function `outnmea_gga`, lines 1371-1374; function
+  `outnmea_rmc`, lines 1335-1341.
 - C does: C rounds the arc seconds and carries only arc seconds that round to 60. The
   sum of minutes and arc seconds can still print as `60.0000000`: latitude 48.9999999999
   deg gives `4860.0000000`.
 - rtklib2 does: Carries minutes that print as 60 into the degree and gives
   `4900.0000000`.
-- Effect: A GGA sentence never has minute 60.
+- Effect: A GGA or RMC sentence never has minute 60.
 
 ### KD-KW1
 
@@ -892,6 +895,85 @@ Programs (8).
 - Effect: Every file in east, north and up with the velocity on. Stored runs of the
   tests show it.
 
+### KD-NM1
+
+- Kind: a value computed from the wrong input.
+- Defined in: `rtklib2_formats::nmea` (file `crates/rtklib2-formats/src/nmea.rs`).
+- C place: `src/solution.c`: function `outnmea_rmc`, lines 1304 and 1324-1331.
+- C does: Below 1 m/s a RMC sentence prints the last course of a faster epoch. C holds it
+  in one variable of the program, which all outputs share: the sentence of a time mark
+  in the events file changes the course that the next slow epoch of the solution file
+  prints. Read from the C source; no file with time marks and motion was found.
+- rtklib2 does: Holds the course for each output. A slow time mark prints the course of the
+  solution file at that place. A time mark never changes the solution file.
+- Effect: The solution file is the same with and without time marks.
+
+### KD-NM2
+
+- Kind: a printed value that cannot exist.
+- Defined in: `rtklib2_formats::nmea` (file `crates/rtklib2-formats/src/nmea.rs`).
+- C place: `src/solution.c`: function `outnmea_rmc`, lines 1337-1341; function
+  `outnmea_gsv`, lines 1519 and 1522.
+- C does: A course from 359.995 deg prints as `360.00`, an azimuth from 359.5 deg as `360`.
+  Stored text of the C writer with made-up satellites has six such azimuths. No stored run
+  has such a value.
+- rtklib2 does: Prints `0.00` and `000`.
+- Effect: Course and azimuth stay below 360.
+
+### KD-NM3
+
+- Kind: data loss or damage of a file.
+- Defined in: `rtklib2_formats::pos` (file `crates/rtklib2-formats/src/pos.rs`).
+- C place: `src/solution.c`: function `outsols`, lines 1741-1744; `src/postpos.c`:
+  function `procpos`, line 495; function `combres`, line 662.
+- C does: The interval `out-nmeaintv1` holds for time marks too. A mark whose time is no
+  multiple of the interval gets no sentence and no other line.
+- rtklib2 does: Writes the sentences of every time mark that has a position. The interval
+  holds for the epochs. An interval below 0 gives no sentences at all, as in C.
+- Effect: With an interval of 10 s, five marks of a test file stay; C writes none of them.
+  The marks of that file are made up.
+
+### KD-NM4
+
+- Kind: output that breaks the cited standard or the rule of the format.
+- Defined in: `rtklib2_formats::nmea::RmcWriter::sentence` (file
+  `crates/rtklib2-formats/src/nmea/rmc.rs`).
+- C place: `src/solution.c`: function `outnmea_rmc`, line 1333.
+- C does: Prints the mode letter `R` for a float and for a fixed RTK solution. In NMEA 0183
+  `R` means fixed integers and `F` means float. The GGA sentence of the same epoch says
+  float (quality 5).
+- rtklib2 does: Prints `F` for a float solution and `R` for a fixed one.
+- Effect: A program that reads RMC can tell float from fixed. Every float line of the
+  stored RTK runs has the case.
+
+### KD-NM5
+
+- Kind: a value computed from the wrong input.
+- Defined in: `rtklib2_formats::nmea::RmcWriter` (file
+  `crates/rtklib2-formats/src/nmea/rmc.rs`).
+- C place: `src/solution.c`: function `outnmea_rmc`, lines 1323-1324.
+- C does: Takes the length of the whole velocity, vertical part included, as speed over
+  ground and for the limit of 1 m/s of the course.
+- rtklib2 does: Takes the horizontal part for both.
+- Effect: On a stored drive of 300 s the C speed is up to 4.3 knots too high, with a
+  median of 0.0008 knots; 72 of 300 lines print another number. A receiver that only
+  climbs has ground speed 0 and keeps its course.
+
+### KD-NM6
+
+- Kind: output that breaks the cited standard or the rule of the format.
+- Defined in: `rtklib2_formats::nmea::gst` (file
+  `crates/rtklib2-formats/src/nmea/gst.rs`).
+- C place: `src/solution.c`: function `outnmea_gst`, lines 1412-1415.
+- C does: When the variances north and east differ by less than 1e-6 m^2, leaves the
+  covariance between them out. It prints the angle 0.000, and the deviation of the
+  latitude as the longer axis even when it is the shorter one.
+- rtklib2 does: Uses one formula for every solution.
+- Effect: The angle and the axes are those of the error ellipse. In a stored fixed run C
+  has the case in 48 of 120 lines; its axes are at most 0.5 mm off there and the true
+  angle is 4 to 42 degrees away from 0. In the mode `fixed` C has the case in every line of
+  the stored run. Both axes are 0.1 mm long there, so the angle says nothing.
+
 ## Option files
 
 ### KD-OF1
@@ -1022,14 +1104,15 @@ Programs (8).
   when the second has a blank value with LLI bits. A type list label of the other main
   version is ignored, and a blank type name does not end the list.
 - Effect: A file with such records gives data that follows the documents. The two values
-  of one code in the extra slot of RINEX 2.11 are not kept: only the first value is
-  read, as the positioning of C uses it. The last printed digit of a velocity from the
-  Doppler can differ. In each status file of three stored runs, 12 of 120 velocity lines
-  differ by 0.0001 m/s (measured on macOS on ARM64). C drops the epoch after a time mark
-  where the step in time changes there, as at a gap of the file or at the first epoch of
-  the time span, so one computed position after such a mark is missing and the position of
-  the mark is drawn from other epochs; rtklib2 keeps it. This case was seen
-  only in a made-up test file (2 of 22 positions are missing there), in no real recording.
+  of one code in the extra slot of RINEX 2.11 are not kept: only the first value is read,
+  as the positioning of C uses it. The last printed digit of a velocity from the Doppler
+  can differ, and the last digit of speed or course in a RMC sentence. In each status file
+  of three stored runs, 12 of 120 velocity lines differ by 0.0001 m/s (measured on macOS
+  on ARM64). C drops the epoch after a time mark where the step in time changes there, as
+  at a gap of the file or at the first epoch of the time span, so one computed position
+  after such a mark is missing and the position of the mark is drawn from other epochs;
+  rtklib2 keeps it. This case was seen only in a made-up test file (2 of 22 positions are
+  missing there), in no real recording.
 
 ### D4
 

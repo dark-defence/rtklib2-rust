@@ -1,6 +1,6 @@
 # Use the library
 
-This guide is for version 0.2.0. The guide of each release stays on the branch
+This guide is for version 0.3.0. The guide of each release stays on the branch
 `release/<version>` of the repository.
 
 Pages: [convbin](convbin.md), [rnx2rtkp](rnx2rtkp.md), [str2str](str2str.md), [GUI](gui.md),
@@ -19,7 +19,8 @@ The release has five packages: four library packages and the program package
 1. `rtklib2-core`: time, coordinates, measurements, broadcast satellite states, single
    point positioning (SPP) and RTK.
 2. `rtklib2-formats`: RINEX, UBX, RTCM 3, conversion and protocol text.
-3. `rtklib2-stream`: serial, files, standard I/O, TCP, UDP, NTRIP and the stream server.
+3. `rtklib2-stream`: serial, files, standard I/O, TCP, UDP, NTRIP, the stream server and
+   the live sessions for single point and RTK.
 4. `rtklib2`: one public entry to the three libraries above.
 5. `rtklib2-cli`: the program `rtklib2` with the commands `convbin`, `str2str` and
    `rnx2rtkp`.
@@ -33,7 +34,7 @@ Most users add only `rtklib2`. It re-exports the modules of `rtklib2-core` and
 Add the library with this command.
 
 ```sh
-cargo add rtklib2@0.2.0
+cargo add rtklib2@0.3.0
 ```
 
 The three other library packages have the same version number. All versions are listed at
@@ -95,7 +96,8 @@ Check every solve result. `Rtk::solve` can give these outcomes.
 - `Float`: a float solution.
 - `Fix`: a solution with fixed integer ambiguities. It comes only when the search is on, as
   it is by default.
-- `Dgps`: used when fewer than four satellites have a valid phase.
+- `Dgps`: used when fewer than four satellites have a valid phase, and in the mode
+  `RtkMode::Dgps`.
 - `Single`: only when the option `output_single` is on, and the relative step ends early
   or its iteration fails. If the single point step was skipped, an earlier status and
   earlier values can remain.
@@ -158,7 +160,9 @@ span.
 `BasePosition` says where the base position of a relative run comes from: your own
 (`Given`), the header of the base file (`Header`), a station position file
 (`StationFile`) or the mean of the single point solutions of the base
-(`MeanOfSinglePoints`). The [documentation of the module](../crates/rtklib2-stream/src/post_files.rs)
+(`MeanOfSinglePoints`). In the mode `RtkMode::Fixed` the same values say where the
+position of the rover comes from, with `rover_position` in the `prepare` closure. The
+[documentation of the module](../crates/rtklib2-stream/src/post_files.rs)
 has the rules.
 
 A file name may hold `*`. For names with time keywords (`%Y`, `%n`, `%h` and the others of
@@ -233,6 +237,19 @@ line with its fields and units.
 With the GLONASS mode auto calibration the file has the receiver bias lines (`$HWBIAS`),
 and with the mode fix-and-hold each satellite line has the channel bias that the holds
 learned.
+
+## Modes `Dgps` and `Fixed`
+
+`RtkMode::Dgps` uses the code measurements only. There are no phase bias states and no
+integer search, and a solved epoch has the status `Dgps`.
+
+`RtkMode::Fixed` takes the position of the rover as known: set `options.rover_position`.
+`Rtk::new` gives `Error::RoverPositionUnknown` when it is `None` or three zeros. The
+position of each solution is that value; the other states, such as the ambiguities and the
+atmosphere, are estimated, so the mode is a check of the data against a known place. A
+fixed solution (Q=1) can differ from it by a very small amount. Over files,
+`rtklib2_stream::post_files::rover_position` finds the position in the same sources as the
+base position.
 
 ## Fixed ambiguities
 
@@ -366,12 +383,13 @@ Positioning:
   The checks against RTKLIB-EX cover GPS, GLONASS, Galileo, BeiDou and QZSS. SBAS type 9
   broadcast records can supply the positions of SBAS satellites. SBAS corrections are
   not applied.
-- Relative positioning with a fixed base, static, kinematic or static start, on one to
-  four frequencies, over stored epochs forward, backward or combined. An integer ambiguity
-  search in each epoch, continuous, instantaneous or fix-and-hold (the default), can fix the
-  solution. Options include base interpolation, cycle slip checks, a baseline length
-  constraint, an estimated ionosphere or the ionosphere-free combination, and a troposphere
-  model or estimation with gradients.
+- Relative positioning with a fixed base: static, kinematic, static start, DGPS with code
+  only, or a check against a known rover position, on one to four frequencies, over stored
+  epochs forward, backward or combined. An integer ambiguity search in each epoch,
+  continuous, instantaneous or fix-and-hold (the default), can fix the solution. Options
+  include base interpolation, cycle slip checks, a baseline length constraint, an
+  estimated ionosphere or the ionosphere-free combination, and a troposphere model or
+  estimation with gradients.
 
 Receiver data:
 
@@ -394,9 +412,24 @@ Messages 1001, 1003, 1009, 1011 and MSM1 to MSM3 are read for their headers only
 message can finish an epoch without adding measurements. The encoder has 55 message
 numbers. That count does not mean that all these messages can be decoded.
 
-Other protocol parts: NMEA GGA output (`rtklib2::nmea::gga`), time tag files
-(`rtklib2::timetag`), path keywords (`rtklib2::keywords::replace_keywords`) and receiver
-command files (`rtklib2::stream::command`).
+Other protocol parts: NMEA sentences RMC, GGA, GST, GSA and GSV (`rtklib2::nmea`), time
+tag files (`rtklib2::timetag`), path keywords (`rtklib2::keywords::replace_keywords`) and
+receiver command files (`rtklib2::stream::command`). A GGA sentence whose
+`geoid_separation` is `None` takes it from the built-in geoid model, so its altitude is
+above the geoid; `Some(x)` gives an own separation.
+
+`rtklib2::geoid::geoid_height` gives the height of the geoid above the ellipsoid from the
+built-in model, EGM96 on a grid of 1 degree. There are no other models and no model files.
+
+### NMEA output
+
+`PosOptions::form` `PosForm::Nmea` makes `PosWriter` write sentences and no header.
+`PosWriter::write` writes RMC, GGA and GST of a solution, at the interval
+`PosOptions::nmea_interval` (s; 0 every solution, below 0 none).
+`PosWriter::write_satellites` writes GSA and GSV of its satellites, at
+`PosOptions::nmea_satellite_interval`; GSA names at most 12 satellites of each group of
+systems, as RTKLIB-EX does. The course of RMC below 1 m/s is that of the last faster
+solution of the writer.
 
 Solution files:
 
@@ -413,9 +446,10 @@ Solution files:
   NMEA sentences and solution status lines give an error.
 
 `PosWriter::new` gives the default form of `rnx2rtkp`. `PosWriter::with_options` takes
-`PosOptions` for the others. A baseline needs the base station; an error tells when it is
-missing. A separator that holds a digit, a sign, a point, `/`, `:`, a letter or a line
-end can give a file that no reader can read back.
+`PosOptions` for the others. `PosOptions::height` chooses heights above the ellipsoid or
+above the geoid, as `out-height` does. A baseline needs the base station; an error tells
+when it is missing. A separator that holds a digit, a sign, a point, `/`, `:`, a letter or
+a line end can give a file that no reader can read back.
 
 This program writes an XYZ file and a file of east, north and up from a base station.
 
@@ -484,6 +518,34 @@ positioning errors are separate from this stop.
 
 `UbxSppSession::set_options` changes the options of a running session. The navigation data
 stays, and the next epoch starts from no position. A stopped session stays stopped.
+
+## Live RTK positioning
+
+`rtklib2::stream::rtk_session::RtkSession` takes the data of a rover and of a base as they
+come and gives one RTK result for each rover epoch. It opens nothing: the caller reads the
+two inputs.
+
+- In: u-blox bytes, frames or decoded events of the rover, and RTCM 3 bytes, frames or
+  decoded events of the base.
+- Out: events. The main one has the time of the rover epoch, the solution or the reason
+  why there is none, and the time of the base epoch that was used.
+- Order: push the base data first. A rover epoch uses the last complete base epoch that
+  was pushed before it.
+- Base position: from the station messages 1005 and 1006, or a fixed position from
+  `RtkSessionOptions::base_position`. The antenna height of message 1006 is not added.
+- Time: base observations need the time of a rover epoch, or a time from
+  `RtkSession::set_base_time`. When this time jumps by more than half a day, or the base
+  is silent for more than half a day, the session starts a new RTCM decoder, and the
+  filter starts again with the first base epoch of the new decoder. Base data as decoded
+  events do not start the filter again.
+- `clear_base` drops all data of the base, for a change of the base station. The filter
+  starts again.
+- The navigation history is that of the live single point session. After a stop, which
+  `stopped` shows, start a fresh session.
+- Do not run the base for hours without rover epochs, or make a new session: the records
+  of the base alone can fill the history.
+
+The session says nothing about accuracy. See [limits and differences](differences.md).
 
 ## Read an option file
 
@@ -634,25 +696,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 The set keeps every value. The engines and the position writer cannot do the values
 below; the methods that give options list them.
 
-- `pos1-posmode`: `dgps`, `movingbase`, `fixed` and the three PPP modes (`rtk_options`
-  also `single`).
+- `pos1-posmode`: `movingbase` and the three PPP modes (`rtk_options` also `single`).
 - `pos1-soltype`, for `rtk_options` only: `backward`, `combined` and
   `combined-nophasereset`, because the engine alone runs forward. `post_options` takes each
   of them.
 - Antenna types (`ant1-anttype`, `ant2-anttype`) for `rtk_options` and `post_options`: a
   type needs an antenna file. `rtk_options_with_antennas` takes it; the antenna deltas and
   `pos1-posopt2` are in the options of each method.
-- A base position from RTCM (`ant2-postype` `rtcm`). For the engine alone
-  (`rtk_options`), each `ant2-postype` but `llh` and `xyz`: it takes no position from
-  data.
+- A base position from RTCM (`ant2-postype` `rtcm`), and in the mode `fixed` a rover
+  position from it (`ant1-postype`). For the engine alone (`rtk_options`), each of these
+  keys but `llh` and `xyz`: it takes no position from data.
 - Precise ephemerides and SBAS or SSR corrections (`pos1-sateph`), tide corrections
   (`pos1-tidecorr`), receiver options (`misc-rnxopt1`, `misc-rnxopt2`) and code bias
   files (`file-dcbfile`).
 - For the single point solution: an ionosphere other than `brdc` and `qzs-brdc`, and
   the troposphere `off` and `sbas`.
 - A latitude or longitude out of range in a position, and a negative count.
-- Keys of the solution file: `out-solformat` `nmea` and `out-height` `geodetic`.
-  `pos_options` and `unsupported` list them.
+- Keys of the solution file: where the file has heights above the geoid (`out-height`
+  `geodetic`, or `out-solformat` `nmea`), every `out-geoid` but `internal`, because only the
+  built-in geoid model is there. `pos_options` and `unsupported` list them.
 
 The list does not name `out-outstat`, and no method takes it into options. A program that
 wants a status file reads the key with `get` and writes the file with
@@ -731,6 +793,49 @@ writer put them in the digit after a value, as RTKLIB-EX `convbin` does with the
 `-RCVSTDS`. Ordinary RINEX files hold the signal strength indicator there, and the reader
 reads it as a deviation (a digit 7 after a pseudorange gives 40.96 m), so leave the factor
 at 0 for them.
+
+## Changes in version 0.3.0
+
+These notes are for code that used version 0.2.0. No public item is removed or renamed.
+
+### Code and results that change
+
+- `rtklib2::nmea::gga` with `geoid_separation: None` takes the separation from the
+  built-in geoid model. The altitude is then above the geoid. Version 0.2.0 wrote the
+  height above the ellipsoid and a separation of 0. `Some(0.0)` gives these numbers, and
+  `Some(x)` your own separation. `StreamServer` writes its GGA sentence with `None`.
+- The seventh decimal of the minutes in a GGA sentence can differ by one. It is now
+  rounded as in RTKLIB-EX.
+- `OptionSet` gives engine and writer options for `pos1-posmode` `dgps` and `fixed`,
+  `out-solformat` `nmea` and `out-height` `geodetic`. They are no longer in the lists of
+  unsupported options. Code that ignored these lists gets other results with such a file.
+  `out-nmeaintv1` and `out-nmeaintv2` now set the intervals of NMEA output. New in the
+  lists: `out-geoid` other than `internal` when the file has heights above the geoid, and
+  `ant1-postype` `rtcm` in the mode `fixed` (for `rtk_options` each value but `llh` and
+  `xyz`).
+- `SolutionStatus::Dgps` is also the status of the solutions of the mode `RtkMode::Dgps`;
+  with `output_single` a solution can be `Single`.
+
+### New parts
+
+- `rtklib2::stream::rtk_session` computes live RTK from a rover and a base: `RtkSession`
+  with `RtkSessionOptions`, `BasePosition`, `NavigationSource`, `RtkSessionEvent` and
+  `RtkSessionStats`. See [Live RTK positioning](#live-rtk-positioning).
+- `RtkMode::Dgps` and `RtkMode::Fixed`, with the field `RtkOptions::rover_position`. See
+  [Modes `Dgps` and `Fixed`](#modes-dgps-and-fixed).
+  `rtklib2::stream::post_files::rover_position` finds the rover position over files, and
+  `PostError::NoRoverSinglePoint` says that the data give none.
+- `rtklib2::nmea` writes RMC (`RmcWriter`, and `rmc_empty` for no solution), GST (`gst`),
+  GSA (`gsa`) and GSV (`gsv`, both from `NmeaSatellite`). `GgaFix::from_solution` makes
+  the input of `gga` from a solution.
+- `PosForm::Nmea` writes a solution file of NMEA sentences, at the intervals
+  `PosOptions::nmea_interval` and `nmea_satellite_interval`. `PosWriter::write_satellites`
+  writes GSA and GSV. `PosWriter::course` and `set_course` carry the course of RMC from
+  one writer to the next. See [NMEA output](#nmea-output).
+- `rtklib2::geoid::geoid_height` gives the height of the geoid above the ellipsoid, and
+  `PosOptions::height` with `PosHeight::Geodetic` writes heights above the geoid.
+- `rtklib2::ubx::cfg::keys::NAVSPG_CONSTR_DGNSSTO` names the receiver setting for the
+  greatest age of corrections. It is not in the list `ALL`.
 
 ## Changes in version 0.2.0
 

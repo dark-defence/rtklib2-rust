@@ -231,7 +231,9 @@ pub enum PostMethod {
     /// Single point positions of the rover ([`Spp`]). The base is not used and the run is
     /// always forward, as in RTKLIB-EX.
     Single(Box<SppOptions>),
-    /// Positions of the rover relative to the base ([`Rtk`]).
+    /// Positions of the rover relative to the base ([`Rtk`]). The mode [`RtkMode::Fixed`]
+    /// takes the known rover position from [`RtkOptions::rover_position`];
+    /// [`PostInput::base_position`] stays that of the base.
     Relative(Box<RtkOptions>),
 }
 

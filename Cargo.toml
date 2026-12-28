@@ -5,7 +5,7 @@ exclude = ["crates/rtklib2-fuzz"]
 resolver = "3"
 
 [workspace.package]
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 rust-version = "1.89"
 license = "BSD-2-Clause"
@@ -15,6 +15,21 @@ repository = "https://github.com/dark-defence/rtklib2-rust"
 
 [workspace.dependencies]
 proptest = { version = "=1.12.0", default-features = false, features = ["std"] }
+
+# Tests without --release: light optimization of the numeric crates and of
+# the packages from crates.io. The runs of stored data take many times longer
+# without it. The other crates stay unoptimized: they would build longer than
+# they save. Debug assertions and overflow checks stay on everywhere, as in
+# the dev profile. `cargo test --profile dev` runs the same tests with no
+# optimization; two CI jobs do so.
+[profile.test.package.rtklib2-core]
+opt-level = 1
+
+[profile.test.package.rtklib2-formats]
+opt-level = 1
+
+[profile.test.package."*"]
+opt-level = 1
 
 # Lints of every crate of the workspace, also tests. CI runs clippy with
 # -D warnings, so a warning here fails CI. The lints for library code outside

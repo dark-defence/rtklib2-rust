@@ -83,8 +83,8 @@ pub(crate) enum PositionState {
     NotConnected,
     /// The receiver sends that it has no fix.
     NoFix,
-    /// The run had a solution, but the newest epoch of rtklib2 has none and is not
-    /// stale.
+    /// The newest epoch of rtklib2 has no solution and is not stale. The run had one
+    /// before, or it is RTK with too few common satellites.
     NoSolution,
     /// No point since the connect, or since the calculation started again.
     Waiting,
@@ -218,13 +218,25 @@ pub(crate) fn processed_state(
         SppState::Off => PositionState::Off,
         SppState::Stopped => PositionState::Stopped,
         _ if !connected => PositionState::NotConnected,
-        SppState::NotStarted | SppState::WaitsForMeasurements | SppState::WaitsForOrbits => {
+        SppState::NotStarted
+        | SppState::WaitsForMeasurements
+        | SppState::WaitsForBase
+        | SppState::WaitsForBasePosition
+        | SppState::WaitsForOrbits => PositionState::Waiting,
+        // Orbits come one by one, and base data can be old at the start: no solution
+        // before the first one is a start then.
+        SppState::NoSolution | SppState::BaseTooOld if !calculation.solved => {
             PositionState::Waiting
         }
-        // Orbits come one by one: no solution before the first one is a start.
-        SppState::NoSolution if !calculation.solved => PositionState::Waiting,
-        SppState::NoSolution if calculation.fresh => PositionState::NoSolution,
-        SppState::NoSolution | SppState::Solution => by_age(newest, now),
+        SppState::NoSolution | SppState::BaseTooOld | SppState::NoBaseSolution
+            if calculation.fresh =>
+        {
+            PositionState::NoSolution
+        }
+        SppState::NoSolution
+        | SppState::BaseTooOld
+        | SppState::NoBaseSolution
+        | SppState::Solution => by_age(newest, now),
     }
 }
 
@@ -260,7 +272,9 @@ mod tests {
 
     #[test]
     fn the_state_of_the_position_of_rtklib2() {
-        use SppState::{NoSolution, NotStarted, Off, Solution, Stopped};
+        use SppState::{
+            BaseTooOld, NoBaseSolution, NoSolution, NotStarted, Off, Solution, Stopped,
+        };
         let base = Instant::now();
         let text = |solution, solved, fresh, connected, point, ms| {
             let calculation = Calculation {
@@ -282,7 +296,16 @@ mod tests {
         assert_eq!(text(waits, false, false, true, None, 0), "waiting");
         let waits = SppState::WaitsForOrbits;
         assert_eq!(text(waits, false, true, true, None, 0), "waiting");
+        for waits in [SppState::WaitsForBase, SppState::WaitsForBasePosition] {
+            assert_eq!(text(waits, true, true, true, point, 0), "waiting");
+        }
         assert_eq!(text(NoSolution, false, true, true, None, 0), "waiting");
+        assert_eq!(text(BaseTooOld, false, true, true, None, 0), "waiting");
+        assert_eq!(text(BaseTooOld, true, true, true, point, 0), "no solution");
+        assert_eq!(
+            text(NoBaseSolution, false, true, true, None, 0),
+            "no solution"
+        );
         assert_eq!(
             text(NoSolution, true, true, true, point, 60_000),
             "no solution"

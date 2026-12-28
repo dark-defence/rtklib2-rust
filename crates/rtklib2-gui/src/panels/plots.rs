@@ -80,7 +80,7 @@ const COLUMNS_PER_MARK: usize = 2;
 const MARK_RADIUS: f32 = 1.5;
 
 /// Width left of each plot for its axis, so that the three time axes are in line.
-const Y_AXIS_WIDTH: f32 = 84.0;
+pub(crate) const Y_AXIS_WIDTH: f32 = 84.0;
 
 /// Radius of a mark in the ground plot, in points.
 fn marker_radius() -> f32 {
@@ -500,6 +500,12 @@ fn kinds_of(files: &[PlotFile<'_>]) -> Vec<SolutionKind> {
 }
 
 impl PlotsView {
+    /// Whether a thread works out the position of the files.
+    #[cfg(all(test, debug_assertions))]
+    pub(crate) fn computing(&self) -> bool {
+        self.position.computing()
+    }
+
     /// The heights of the plots of the last frame.
     #[cfg(all(test, debug_assertions))]
     pub(crate) fn heights(&self) -> [f32; AXES.len()] {

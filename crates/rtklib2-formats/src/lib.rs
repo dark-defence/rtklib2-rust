@@ -8,7 +8,7 @@
 //! The module [`ubx`] has the frame codec of the u-blox UBX protocol.
 //! The module [`navmsg`] decodes the navigation messages of the satellites (GPS and QZSS
 //! LNAV, GLONASS, Galileo I/NAV, BeiDou D1/D2 and SBAS); all receiver formats share it.
-//! The module [`nmea`] writes the NMEA GGA sentence.
+//! The module [`nmea`] writes the NMEA sentences GGA, RMC, GST, GSA and GSV.
 //! The module [`rtcm3`] reads RTCM 3 frames and decodes the messages that its doc lists.
 //! The module [`timetag`] reads and writes the time-tag file (`.tag`) of RTKLIB as bytes.
 //! The module [`keywords`] replaces date, time and station keywords in file paths.
@@ -45,7 +45,7 @@
 //! This crate requires `std`. Byte codecs take slices. File helpers do I/O.
 //! For local cross-crate navigation, build core docs before this crate's docs.
 //!
-#![doc(html_root_url = "https://docs.rs/rtklib2-formats/0.2.0")]
+#![doc(html_root_url = "https://docs.rs/rtklib2-formats/0.3.0")]
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 // Library code outside tests does not call unwrap, expect, panic! or a print macro:

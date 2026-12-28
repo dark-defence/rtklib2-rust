@@ -17,9 +17,9 @@ use rtklib2_formats::keywords::{
 };
 
 use super::{
-    BasePosition, Observer, PosOptions, PostData, PostError, PostFiles, PostOutput, PostReport,
-    PostSpan, STATUS_SUFFIX, Sink, Text, events_name, obs_options, prepare_run, read_receiver,
-    write_lines,
+    BasePosition, Course, Observer, PosOptions, PostData, PostError, PostFiles, PostOutput,
+    PostReport, PostSpan, STATUS_SUFFIX, Sink, Text, events_name, obs_options, prepare_run,
+    read_receiver, write_lines,
 };
 use crate::patterns::expand;
 
@@ -629,7 +629,8 @@ pub fn run_planned_to_writer(
         head: true,
     };
     let solved = prepared.solve(text, None, None, observer)?;
-    write_lines(out, None, &prepared.pos, &solved.lines)?;
+    let mut course = Course::default();
+    write_lines(out, None, &prepared.pos, &solved.lines, &mut course)?;
     let mut report = solved.report;
     report.missing_files = found.missing;
     Ok(report)

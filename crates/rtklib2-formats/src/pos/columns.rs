@@ -3,11 +3,12 @@
 //! The columns of a solution line after the time, and the base station line: their
 //! names, widths and texts for each position form.
 
-use super::{PosAngleForm, PosForm, PosOptions};
+use super::{PosAngleForm, PosForm, PosHeight, PosOptions};
 use crate::angle::{self, SEXAGESIMAL_STEP};
 use rtklib2_core::coord::{
     EcefPosition, EcefVector, covariance_roots, covariance_to_enu, ecef_to_enu, ecef_to_geodetic,
 };
+use rtklib2_core::geoid::geoid_height;
 use rtklib2_core::spp::Solution;
 
 /// Width and decimals of latitude and longitude in degrees.
@@ -129,9 +130,12 @@ const VELOCITY_DECIMALS: usize = 5;
 
 /// The word of the legend line that names the position form.
 /// RTKLIB-EX value.
-pub(super) fn legend_word(form: PosForm) -> &'static str {
+pub(super) fn legend_word(form: PosForm, height: PosHeight) -> &'static str {
     match form {
-        PosForm::Geodetic => "lat/lon/height=WGS84/ellipsoidal",
+        PosForm::Geodetic | PosForm::Nmea => match height {
+            PosHeight::Ellipsoidal => "lat/lon/height=WGS84/ellipsoidal",
+            PosHeight::Geodetic => "lat/lon/height=WGS84/geodetic",
+        },
         PosForm::Ecef => "x/y/z-ecef=WGS84",
         PosForm::Baseline => "e/n/u-baseline=WGS84",
     }
@@ -140,13 +144,17 @@ pub(super) fn legend_word(form: PosForm) -> &'static str {
 /// The names of the columns after the time, each right-aligned in its width.
 pub(super) fn names(options: &PosOptions) -> Vec<String> {
     let (position, deviations) = match (options.form, options.angle_form) {
-        (PosForm::Geodetic, PosAngleForm::Degrees) => (GEODETIC_NAMES, GEODETIC_DEVIATIONS),
-        (PosForm::Geodetic, PosAngleForm::DegreesMinutesSeconds) => (DMS_NAMES, DMS_DEVIATIONS),
+        (PosForm::Geodetic | PosForm::Nmea, PosAngleForm::Degrees) => {
+            (GEODETIC_NAMES, GEODETIC_DEVIATIONS)
+        }
+        (PosForm::Geodetic | PosForm::Nmea, PosAngleForm::DegreesMinutesSeconds) => {
+            (DMS_NAMES, DMS_DEVIATIONS)
+        }
         (PosForm::Ecef, _) => (ECEF_NAMES, ECEF_DEVIATIONS),
         (PosForm::Baseline, _) => (BASELINE_NAMES, BASELINE_DEVIATIONS),
     };
     let velocity = match options.form {
-        PosForm::Geodetic => ENU_VELOCITY_NAMES,
+        PosForm::Geodetic | PosForm::Nmea => ENU_VELOCITY_NAMES,
         PosForm::Ecef => ECEF_VELOCITY_NAMES,
         PosForm::Baseline => BASELINE_VELOCITY_NAMES,
     };
@@ -202,6 +210,7 @@ fn dms_fields(angle_deg: f64, degrees_width: usize) -> [String; 3] {
 fn geodetic_fields(
     position: &EcefPosition,
     angle_form: PosAngleForm,
+    height: PosHeight,
     widths: [usize; 2],
 ) -> Vec<String> {
     let position = ecef_to_geodetic(position);
@@ -217,7 +226,11 @@ fn geodetic_fields(
             }
         }
     }
-    fields.push(number(position.height_m(), HEIGHT_WIDTH, LENGTH_DECIMALS));
+    let height_m = match height {
+        PosHeight::Ellipsoidal => position.height_m(),
+        PosHeight::Geodetic => position.height_m() - geoid_height(&position),
+    };
+    fields.push(number(height_m, HEIGHT_WIDTH, LENGTH_DECIMALS));
     fields
 }
 
@@ -249,11 +262,12 @@ fn position_and_deviations(solution: &Solution, options: &PosOptions) -> (Vec<St
             )
         }
         // A writer of a baseline has a base station.
-        (PosForm::Geodetic | PosForm::Baseline, _) => {
+        (PosForm::Geodetic | PosForm::Baseline | PosForm::Nmea, _) => {
             let d = solution.enu_deviations();
             let fields = geodetic_fields(
                 &solution.position,
                 options.angle_form,
+                options.height,
                 match options.angle_form {
                     PosAngleForm::Degrees => [ANGLE_WIDTH; 2],
                     PosAngleForm::DegreesMinutesSeconds => [DMS_DEGREES_WIDTH; 2],
@@ -287,7 +301,7 @@ fn velocity_values(solution: &Solution, options: &PosOptions) -> [f64; 9] {
             six(enu.into_array(), axes, cross)
         }),
         // A writer of a baseline has a base station.
-        (PosForm::Geodetic | PosForm::Baseline, _) => {
+        (PosForm::Geodetic | PosForm::Baseline | PosForm::Nmea, _) => {
             let parts = solution
                 .velocity_enu()
                 .zip(solution.velocity_enu_deviations());
@@ -330,5 +344,5 @@ pub(super) fn base_fields(base: &EcefPosition, options: &PosOptions) -> Vec<Stri
         PosAngleForm::Degrees => BASE_ANGLE_WIDTHS,
         PosAngleForm::DegreesMinutesSeconds => [BASE_DMS_LATITUDE_WIDTH, DMS_DEGREES_WIDTH],
     };
-    geodetic_fields(base, options.angle_form, widths)
+    geodetic_fields(base, options.angle_form, PosHeight::Ellipsoidal, widths)
 }

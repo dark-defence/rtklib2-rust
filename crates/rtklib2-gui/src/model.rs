@@ -2,19 +2,22 @@
 //! connection. It has no thread and no port and reads no clock: times come with the
 //! events or as an argument.
 
+mod age_limit;
 mod survey;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::Instant;
 
+#[cfg(test)]
+pub(crate) use age_limit::AGE_LIMIT_PERIOD;
 use rtklib2_formats::ubx::cfg::{AckOutcome, DEFAULT_ACK_TIMEOUT};
 use rtklib2_formats::ubx::mon::MonVer;
 
 use crate::config_model::ConfigModel;
 use crate::history::History;
 use crate::live_spp::{NewPair, SppModel, SppRun};
-use crate::message::{Decoded, LiveData, MessageCounts};
+use crate::message::{Counts, Decoded, LiveData};
 use crate::position::{Calculation, States, processed_state, raw_state};
 use crate::receivers::ReceiverId;
 use crate::recording_clock::time_of_week;
@@ -28,6 +31,9 @@ use crate::track::{TrackOrigin, TrackStore, receiver_point, receiver_time, solut
 
 /// Text of the status bar while no receiver is connected.
 pub(crate) const STATUS_NOT_CONNECTED: &str = "Not connected";
+
+/// Text of the status bar once the port of the receiver is open.
+pub(crate) const STATUS_CONNECTED: &str = "Connected";
 
 /// What the status bar calls the write of the messages of the panels.
 const PURPOSE_GUI_MESSAGES: &str = "GUI messages in RAM";
@@ -55,7 +61,7 @@ pub(crate) struct Model {
     /// The answer to the version poll.
     pub(crate) mon_ver: Option<MonVer>,
     /// Counts of the messages.
-    pub(crate) counts: MessageCounts,
+    pub(crate) counts: Counts<(u8, u8)>,
     /// The last counters of the stream.
     pub(crate) stats: Option<StreamStats>,
     /// The file that is recorded now.
@@ -69,7 +75,7 @@ pub(crate) struct Model {
     pub(crate) history: History,
     /// Every position of the connection, of the receiver and of rtklib2.
     pub(crate) tracks: TrackStore,
-    /// The live rtklib2 SPP solution and its pairs with NAV-PVT.
+    /// The live position of rtklib2 and its pairs with NAV-PVT.
     pub(crate) spp: SppModel,
     /// The time of the receiver and the broadcast records of the session, for the
     /// places of the satellites.
@@ -89,6 +95,8 @@ pub(crate) struct Model {
     outbox: Vec<(Tag, Request)>,
     /// The output of the survey progress.
     survey: survey::SurveyOutput,
+    /// What is known of the age limit of the receiver for corrections.
+    age_limit: age_limit::AgeLimit,
 }
 
 impl Model {
@@ -105,7 +113,7 @@ impl Model {
             connected: false,
             status: STATUS_NOT_CONNECTED.to_owned(),
             mon_ver: None,
-            counts: MessageCounts::default(),
+            counts: Counts::default(),
             stats: None,
             recording: None,
             recorded_bytes: 0,
@@ -121,6 +129,7 @@ impl Model {
             config: ConfigModel::new(),
             outbox: Vec::new(),
             survey: survey::SurveyOutput::default(),
+            age_limit: age_limit::AgeLimit::default(),
         }
     }
 
@@ -183,7 +192,7 @@ impl Model {
     /// Takes the report of a request: the status text, and the data of the
     /// configuration screen.
     fn on_report(&mut self, report: &RequestReport) {
-        if self.on_survey_read(report) {
+        if self.on_age_limit_read(report) || self.on_survey_read(report) {
             return;
         }
         if let Some(effect) = self.config.on_report(&mut self.tags, report) {
@@ -263,12 +272,14 @@ impl Model {
         self.history.clear_differences();
     }
 
-    /// Goes on with `run`, which has another signal strength weight, after a change at
-    /// `at`: the data and the track of the run before go, its differences stay and get
-    /// a mark.
+    /// Goes on with `run`, which has another method, after a change at `at`: the data
+    /// and the track of the run before go, its differences stay and get a mark.
     pub(crate) fn change_spp(&mut self, run: SppRun, at: Instant) {
+        let before = self.spp.run().map(SppRun::method);
         self.restart_spp(run);
-        self.history.mark_weight(at, run.is_weighted());
+        if let Some(before) = before {
+            self.history.mark_run(at, before, run.method());
+        }
     }
 
     /// What every new run clears: its data and its track.
@@ -325,10 +336,9 @@ impl Model {
     /// Takes one event of the I/O thread. Returns `true` when it was the last one.
     pub(crate) fn apply(&mut self, event: Event) -> bool {
         match event {
-            Event::Opened => self.status = "Connected".to_owned(),
+            Event::Opened => self.status = STATUS_CONNECTED.to_owned(),
             Event::Message(decoded, at) => {
-                let (class, id) = decoded.class_id();
-                self.counts.record(class, id, at);
+                self.counts.record(decoded.class_id(), at);
                 // Without a valid date and time the last time of the receiver stays.
                 if let Decoded::NavPvt(pvt) = &decoded
                     && let Some(time) = receiver_time(pvt)
@@ -352,7 +362,8 @@ impl Model {
                 };
                 match decoded {
                     Decoded::MonVer(ver) => self.mon_ver = Some(ver),
-                    Decoded::AckNak(nak) => {
+                    // The refusal of the silent read of the age limit is no news.
+                    Decoded::AckNak(nak) if !self.refuses_age_limit_read(nak.class, nak.id) => {
                         self.status = format!(
                             "The receiver rejected message 0x{:02x} 0x{:02x}",
                             nak.class, nak.id
@@ -365,7 +376,8 @@ impl Model {
             // The SPP path makes no status text: no position and no difference
             // ever goes into `status`.
             Event::Spp(mut update) => {
-                // Records are what the receiver sent: they count for every run.
+                // Records are what the receiver sent, with RTK also what the base
+                // sent: they count for every run.
                 if let Some(records) = update.records.take() {
                     self.satellites.on_records(*records.0);
                 }
@@ -406,6 +418,8 @@ impl Model {
                 self.recording = None;
                 return true;
             }
+            // The state of the caster connection takes these events.
+            Event::Corrections(_) => (),
         }
         false
     }

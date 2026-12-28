@@ -1,12 +1,13 @@
 //! Runs over files (`rtklib2_stream::post_files`) against the files of the C program.
 //!
 //! Source of every expected file: the C program `rnx2rtkp` built from the reference commit,
-//! run as `testdata/reference/commands.txt` says (sections 42, 38, 44, 49 and 59). The
-//! option files of those runs give the options of the port.
+//! run as `testdata/reference/commands.txt` says (sections 42, 38, 44, 49, 59 and 67).
+//! The option files of those runs give the options of the port.
 //!
-//! In a release build on macOS ARM64 a file must equal the C file byte for byte. In every
-//! other build the header must be equal and every solution line within the bounds of the
-//! other RTK tests.
+//! In a release build on macOS ARM64 a file must equal the C file byte for byte. The
+//! files of `ZERO_SIGN_FILES` may differ in the sign of a covariance that prints as zero.
+//! In every other build the header must be equal and every solution line within the bounds
+//! of the other RTK tests.
 
 #[path = "../../rtklib2-formats/tests/common/mod.rs"]
 mod common;
@@ -25,20 +26,22 @@ use std::sync::Once;
 use rtklib2_core::coord::{EcefPosition, Geodetic, ecef_to_geodetic, geodetic_to_ecef};
 use rtklib2_core::ephemeris::Navigation;
 use rtklib2_core::post::{Direction, PostMethod, PostOptions, mean_position};
+use rtklib2_core::rtk::{RtkMode, RtkOptions};
 use rtklib2_core::spp::SppOptions;
 use rtklib2_core::time::{CalendarFields, Time};
 use rtklib2_formats::options::read_options_file;
 use rtklib2_formats::pos::PosForm;
 use rtklib2_formats::status::StatusLevel;
 use rtklib2_stream::post_files::{
-    BasePosition, PostError, PostFiles, PostOutput, PostReport, PostSpan, read_data, run_to_files,
-    run_to_writer,
+    BasePosition, PostError, PostFiles, PostOutput, PostReport, PostSpan, read_data,
+    rover_position, run_to_files, run_to_writer,
 };
 
 use common::{
     BASE_LINE_DEVIATION_BOUND, DEVIATION_BOUND, Largest, POSITION_BOUND, RTK_RATIO_BOUND,
-    assert_pos_values, assert_printed_position, conf_entries, conf_value, parse_pos_lines,
-    read_reference_text, read_stable_or_original_text, testdata,
+    ZERO_SIGN_FILES, assert_pos_values, assert_printed_position, assert_zero_sign_text,
+    conf_entries, conf_value, parse_pos_lines, read_reference_text, read_stable_or_original_text,
+    testdata,
 };
 use rtk_harness::{
     RtkRun, WHOLE_C_TEXT_RULE, navsys_systems, pair_options, solution_from_pos_line,
@@ -112,9 +115,25 @@ fn options(name: &str) -> (PostOptions, Vec<(String, String)>) {
         .trim()
         .parse()
         .expect("a mask");
+    // `pair_options` of the harness takes a rover position of `xyz` only. A rover
+    // position from data is set per run (`rover_source`), and stands over these zeros.
+    let mut harness_conf = conf.clone();
+    let types = harness_conf
+        .iter_mut()
+        .filter(|(key, value)| key == "ant1-postype" && value.trim() != "xyz");
+    let mut from_data = false;
+    for (_, value) in types {
+        *value = "xyz".to_string();
+        from_data = true;
+    }
+    if from_data {
+        for axis in 1..=3 {
+            harness_conf.push((format!("ant1-pos{axis}"), "0".to_string()));
+        }
+    }
     let run = RtkRun {
         systems: navsys_systems(mask),
-        conf: conf.clone(),
+        conf: harness_conf,
         rover: Vec::new(),
         base: Vec::new(),
         nav: Navigation::new(Vec::new(), None),
@@ -154,6 +173,18 @@ fn source(conf: &[(String, String)]) -> BasePosition {
         }
         "rinexhead" => BasePosition::Header,
         _ => BasePosition::Given(base_position(conf)),
+    }
+}
+
+/// Where the option file `conf` takes the rover position of the mode `fixed` from.
+fn rover_source(conf: &[(String, String)]) -> BasePosition {
+    match conf_value(conf, "ant1-postype").trim() {
+        "single" => BasePosition::MeanOfSinglePoints,
+        "posfile" => {
+            BasePosition::StationFile(conf_value(conf, "file-staposfile").trim().to_string())
+        }
+        "rinexhead" => BasePosition::Header,
+        other => panic!("ant1-postype {other:?}"),
     }
 }
 
@@ -1384,6 +1415,121 @@ fn the_mean_position_leaves_out_epochs_between_whole_seconds() {
     let again = mean_position(&doubled, &data.navigation, &spp).expect("a mean");
     let bits = |position: EcefPosition| position.into_array().map(f64::to_bits);
     assert_eq!(bits(mean), bits(again));
+}
+
+/// The mode `fixed` with a rover position from the data: the mean of its single point
+/// solutions, a station file and the header of its observation file.
+#[test]
+fn a_rover_position_from_the_data_gives_the_files_of_c() {
+    at_root();
+    let temp = Temp::new("rover-files");
+    for (name, inputs) in [
+        ("rover_single", GPS),
+        ("rover_sinex", MULTI),
+        ("rover_header", MULTI),
+    ] {
+        let (options, conf) = options(&format!("post_{name}.conf"));
+        let rover = rover_source(&conf);
+        let files = files(&inputs);
+        let out = temp.name(&format!("{name}.pos"));
+        run_to_files(
+            &files,
+            &span(None, None, 900.0),
+            &source(&conf),
+            &output(),
+            &out,
+            &mut |data, _| {
+                let mut options = options.clone();
+                let PostMethod::Relative(rtk) = &mut options.method else {
+                    panic!("a relative run")
+                };
+                rtk.rover_position = Some(rover_position(&rover, &files, data, rtk)?);
+                Ok(options)
+            },
+            &mut |_| ControlFlow::Continue(()),
+        )
+        .expect("run");
+        let text = std::fs::read_to_string(&out).expect("output file");
+        let c = read_stable_or_original_text(&format!("post_{name}.pos"));
+        let file = format!("post_{name}.pos");
+        if WHOLE_C_TEXT_RULE && ZERO_SIGN_FILES.contains(&file.as_str()) {
+            assert_zero_sign_text(name, &text, &c);
+        } else {
+            assert_file(name, &text, &c);
+        }
+    }
+}
+
+/// A rover position of the mode `fixed` that cannot be found stops the run before any
+/// output, with an error that names the rover.
+#[test]
+fn a_run_without_a_rover_position_names_why_and_makes_no_file() {
+    at_root();
+    let temp = Temp::new("rover-position");
+    let name = temp.name("out.pos");
+    std::fs::write(&name, "old").expect("old output");
+    let other = temp.name("other.pos");
+    std::fs::write(&other, "1 2 3 OTHER\n").expect("station file");
+    let bare = temp.name("bare.05o");
+    let text = std::fs::read_to_string(GPS[0]).expect("rover file");
+    let lines: Vec<&str> = text
+        .split_inclusive('\n')
+        .filter(|line| !line.contains("APPROX POSITION XYZ"))
+        .collect();
+    std::fs::write(&bare, lines.concat()).expect("copy");
+    let (options, conf) = options("post_base_llh.conf");
+    let PostMethod::Relative(mut rtk) = options.method.clone() else {
+        panic!("a relative run")
+    };
+    rtk.mode = RtkMode::Fixed;
+    let refused = |rover: &str, source: BasePosition, rtk: &RtkOptions| {
+        let before = folder(&temp);
+        let inputs = files(&[rover, GPS[1], GPS[2]]);
+        let error = run_to_files(
+            &inputs,
+            &PostSpan::default(),
+            &BasePosition::Given(base_position(&conf)),
+            &output(),
+            &name,
+            &mut |data, _| {
+                let mut rtk = rtk.clone();
+                rtk.rover_position = Some(rover_position(&source, &inputs, data, &rtk)?);
+                Ok(PostOptions::relative(rtk))
+            },
+            &mut |_| panic!("no epoch is solved"),
+        )
+        .expect_err("a run that fails");
+        assert_eq!(folder(&temp), before, "{error}");
+        error.to_string()
+    };
+    let text = refused(&bare, BasePosition::Header, &rtk);
+    assert_eq!(text, format!("{bare}: no position in the header"));
+    let text = refused(GPS[0], BasePosition::StationFile(other.clone()), &rtk);
+    assert_eq!(text, format!("no position of 0759 in {other}"));
+    let mut high = (*rtk).clone();
+    high.elevation_mask = 89.0_f64.to_radians();
+    let text = refused(GPS[0], BasePosition::MeanOfSinglePoints, &high);
+    let expected = "no rover position: no single point solution of the rover";
+    assert_eq!(text, expected);
+}
+
+/// The header and the mean of the single point solutions give the rover its own position,
+/// not that of the base; a given position comes back as it is. The run `rover_sinex` checks
+/// the station file.
+#[test]
+fn the_rover_position_comes_from_the_data_of_the_rover() {
+    at_root();
+    let inputs = files(&MULTI);
+    let data = read_data(&inputs, &PostSpan::default()).expect("data");
+    let rtk = RtkOptions::default();
+    let position =
+        |source: &BasePosition| rover_position(source, &inputs, &data, &rtk).expect("a position");
+    let header = data.rover_station.position.expect("a header position");
+    assert_eq!(position(&BasePosition::Header), header);
+    assert_ne!(Some(header), data.base_station.position);
+    let mean = mean_position(&data.rover, &data.navigation, &rtk.single_point_options());
+    assert_eq!(Some(position(&BasePosition::MeanOfSinglePoints)), mean);
+    assert_eq!(position(&BasePosition::Given(header)), header);
 }
 
 /// A base position that cannot be found stops the run before any output, with an error that

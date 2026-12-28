@@ -1,6 +1,6 @@
 # Limits and differences from RTKLIB-EX
 
-This guide is for version 0.2.0. The guide of each release stays on the branch
+This guide is for version 0.3.0. The guide of each release stays on the branch
 `release/<version>` of the repository.
 
 Pages: [library](library.md), [convbin](convbin.md), [rnx2rtkp](rnx2rtkp.md),
@@ -8,8 +8,8 @@ Pages: [library](library.md), [convbin](convbin.md), [rnx2rtkp](rnx2rtkp.md),
 
 The rows of this page are listed by area, in this order: Time and coordinates (4);
 Navigation data (18); Positioning (3); RTK (9); Post-processing (7); Solution and text
-formats (12); Option files (2); RINEX (14); RTCM 3 (12); UBX (11); Converter (8);
-Streams and stream server (58); NTRIP (20); Programs (14). The group "Kept as in C"
+formats (10); Option files (2); RINEX (14); RTCM 3 (12); UBX (11); Converter (8);
+Streams and stream server (61); NTRIP (20); Programs (14). The group "Kept as in C"
 follows them.
 
 ## Reference and what "match" means
@@ -46,7 +46,8 @@ changes do not prove that the current version agrees on those targets.
 - The single point solution uses the broadcast ionosphere model with the values of GPS
   or QZSS, the broadcast ephemeris and the Saastamoinen troposphere, with no other
   choice. It has no code bias files.
-- The position writer has no NMEA sentences and no heights above the geoid.
+- An NMEA solution file has RMC, GGA and GST, as in RTKLIB-EX. GSA and GSV come from the
+  library only.
 - The solution status file is written for RTK and single point runs: it has no lines of
   PPP, and there is no reader of it.
 - Positioning from files takes no packed input files (`.gz`, `.Z`, `.zip`, `.tar`,
@@ -99,9 +100,9 @@ changed branch has a stored comparison on real data.
 
 ## Differences in files and messages
 
-- **GGA input.** The caller supplies the UTC calendar fields and the geoid separation.
-  Without a separation, the GGA altitude is the ellipsoidal height and the separation is
-  zero. GGA keeps its own rules for second rounding and the final digit.
+- **GGA input.** The caller supplies the UTC calendar fields. Without an own geoid
+  separation, the built-in geoid model gives it, as in RTKLIB-EX. GGA keeps its own rules
+  for second rounding and for minutes that would print as 60.
 - **GLONASS channels.** Without an ephemeris, the channel of an observation header
   cannot supply the G1 and G2 frequency here. With an elevation mask at or below zero, C
   can still create a phase-bias state with that channel. Without the ionosphere-free
@@ -146,6 +147,11 @@ changed branch has a stored comparison on real data.
   C. The group delay comes from the first record in stable sorted order, which a late
   earlier record can replace. C uses the current record of the server. These choices can
   change live results.
+- The live RTK session uses for a rover epoch the last complete base epoch with records
+  that was pushed before it. The C real-time server uses the first base epoch of one read
+  of its streams, so the two can pair epochs in another way. No test compares with C a run
+  in which every rover epoch uses a base epoch about 1 s older, as a live run with a delay
+  of the base data does.
 
 ## Differences by label
 
@@ -237,9 +243,15 @@ Each row below is complete on its own, with the C place at the reference commit.
 - Kind: design choice.
 - Defined in: File `crates/rtklib2-core/src/spp/solution.rs`.
 - C place: `src/pntpos.c`: function `estvel`, lines 622-627.
-- C does: C stores the covariance of the single point solution as `float`.
+- C place: `src/rtkpos.c`: function `relpos`, lines 2176-2180 and 2195-2199.
+- C does: C stores the covariance of a solution as `float`.
 - rtklib2 does: Stores it as `f64`.
-- Effect: More digits. Printed values can differ in the last digit.
+- Effect: More digits. Printed values can differ in the last digit, also a deviation in a
+  GST sentence. A covariance that prints as zero keeps its sign, and this sign can differ
+  from the C file (`-0.0000` against `0.0000`). It happens in the mode `fixed`, where the
+  covariances of the position are very small. A solution right at a limit can fall on the
+  other side than in C: the limit `out-maxsolstd`, and the check of the two directions of
+  a combined run. Read from the source; no stored run shows it.
 
 ### KB4
 
@@ -659,7 +671,10 @@ Each row below is complete on its own, with the C place at the reference commit.
 - rtklib2 does: Takes the whole forward solution of that epoch, also when one of the two
   solutions has no velocity in a run with dynamics.
 - Effect: The epoch stays in the result. For a missing velocity C can give the mean
-  position instead. Read from the source; no stored data has such an epoch.
+  position instead; read from the source, no stored data has such an epoch. In a combined
+  run of the mode `fixed` with dynamics the velocity covariance is zero and has no inverse:
+  RTKLIB-EX writes no solution line, rtklib2 gives the forward solution of each epoch
+  (120 lines in the stored run).
 
 ### KD-PP8
 
@@ -682,12 +697,13 @@ Each row below is complete on its own, with the C place at the reference commit.
   names above 1,000 files are cut.
 - rtklib2 does: Ends the run with an error that names the file, before any output is made.
   The same holds for a file that is not a RINEX file of the kind of its list. A receiver
-  with no epoch in the span is an error too. With names and station lists: an empty list
-  for a keyword, several names that no input takes and a time keyword with no start are
-  errors (one name of a list fills the output name also when no input takes it); the span
-  is not split at 100 days; more than 100,000 names are an error. In a call with several
-  `.pos` files the error is the result of that file, and the others are done, as with
-  RTKLIB-EX.
+  with no epoch in the span is an error too. In the mode `fixed`, a rover with no position
+  is an error, where C writes a file with the header only. With names and station lists: an
+  empty list for a keyword, several names that no input takes and a time keyword with no
+  start are errors (one name of a list fills the output name also when no input takes it);
+  the span is not split at 100 days; more than 100,000 names are an error. In a call with
+  several `.pos` files the error is the result of that file, and the others are done, as
+  with RTKLIB-EX.
 - Effect: A run over a wrong file name gives an error where C gives a solution from fewer
   files.
 
@@ -776,19 +792,6 @@ Each row below is complete on its own, with the C place at the reference commit.
 - rtklib2 does: Returns the text, and the error `Error::PathKeyword` for the case -1.
 - Effect: The post-processing runs compare the output names instead.
 
-### KD-R37-1
-
-- Kind: design choice.
-- Defined in: `rtklib2_formats::nmea` (file `crates/rtklib2-formats/src/nmea.rs`).
-- C place: `src/geoid.c`: function `geoidh`, line 240.
-- C place: `src/solution.c`: function `outnmea_gga`, lines 1368 and 1375.
-- C does: C takes the geoid separation of the GGA sentence from its geoid model.
-- rtklib2 does: Has no geoid model: the caller gives the separation in
-  `GgaFix::geoid_separation`, and `None` means 0. The altitude is `height - separation`,
-  as in C.
-- Effect: With `None` the altitude is the ellipsoidal height and the separation field is
-  0.000.
-
 ### KD-R37-2
 
 - Kind: design choice.
@@ -797,16 +800,7 @@ Each row below is complete on its own, with the C place at the reference commit.
 - C does: The writer converts GPS time to UTC.
 - rtklib2 does: The caller gives UTC as `CalendarFields` in `GgaFix::utc`.
 - Effect: Use `Time::gps_to_utc` and `Time::to_calendar` of `rtklib2-core` first.
-
-### KD-R37-3
-
-- Kind: design choice.
-- Defined in: `rtklib2_formats::nmea` (file `crates/rtklib2-formats/src/nmea.rs`).
-- C place: `src/rtkcmn.c`: function `deg2dms`, lines 2088-2092.
-- C does: The unit of the last digit of the arc seconds is `pow(0.1, 7)`.
-- rtklib2 does: Uses the constant `1e-7`.
-- Effect: The two values can differ in the last bits. A printed digit changes only on a
-  rounding edge of the 7th decimal.
+  `GgaFix::from_solution` converts the time by itself.
 
 ### KD-R37-4
 
@@ -827,7 +821,8 @@ Each row below is complete on its own, with the C place at the reference commit.
 - rtklib2 does: The calendar second has lost low bits, so the carry test uses 0.995
   minus 2^-47 s (about 7.1e-15 s).
 - Effect: A fraction within 7.1e-15 s below 0.995 carries here and not in C. Every carry
-  of C is a carry here.
+  of C is a carry here. This holds for a caller that gives calendar time to `gga`. A
+  sentence made from a solution carries on the time itself, as C.
 
 ### K12
 
@@ -2176,6 +2171,53 @@ Each row below is complete on its own, with the C place at the reference commit.
 - rtklib2 does: An epoch uses only the navigation data of the frames before it.
 - Effect: Results can differ from C for an epoch in a read that holds navigation data
   after the epoch.
+
+### LD10
+
+- Kind: design choice.
+- Defined in: `rtklib2_stream::rtk_session` (file `crates/rtklib2-stream/src/rtk_session.rs`).
+- C place: `src/rtksvr.c`: function `rtksvrthread`, lines 689-720; function `decoderaw`,
+  lines 443-456; function `update_obs`, lines 160-178.
+- C does: Decodes all bytes of one read of every stream first. Then each rover epoch of
+  the read uses the first base epoch of the read. That epoch stays until a later read has
+  a base epoch. A base epoch without records replaces it too.
+- rtklib2 does: A rover epoch uses the last complete base epoch with records that was
+  pushed before it, and the base position and navigation data that were pushed before it.
+- Effect: With at most one base epoch in each read the pairs are the same, when the base
+  data come first. In other cases the age and the solution can differ. The result here
+  does not depend on the size of the pieces. When two base epochs come between two rover
+  epochs, the slip flags of the first are not used (C uses one base epoch of each read,
+  too).
+
+### LD11
+
+- Kind: design choice.
+- Defined in: `rtklib2_stream::rtk_session` (file `crates/rtklib2-stream/src/rtk_session.rs`).
+- C place: `src/rtksvr.c`: function `rtksvrstart`, lines 1034-1039.
+- C does: Starts the RTCM decoder with the time of the computer, for a file stream with the
+  time of the file.
+- rtklib2 does: Takes the time from the rover epochs, or from `RtkSession::set_base_time`.
+  Base messages that need a time and come before it give no data and are counted. A base
+  time more than half a day away is replaced with a new decoder, and the filter starts
+  again with the first base epoch of the new decoder.
+- Effect: The first base epochs can be missing. With RTCM 3 base data, the ambiguities are
+  estimated again after such a jump of the base time, or after more than half a day
+  without base data. Base data as decoded events do not start the filter again. The
+  result never depends on the clock of the computer.
+
+### LD12
+
+- Kind: design choice.
+- Defined in: `rtklib2_stream::rtk_session` (file `crates/rtklib2-stream/src/rtk_session.rs`).
+- C place: `src/rtksvr.c`: function `update_antpos`, lines 271-275 and 278-310; function
+  `rtksvrthread`, lines 701-712.
+- C does: Can take the mean of single point positions as the base position. With antenna
+  type `*` it takes the antenna type, delta and height of the base from the stream. It can
+  also take the fixed position of the rover from the rover stream.
+- rtklib2 does: Takes the base position from messages 1005 and 1006 or from the options.
+  Antenna values and the fixed position of the rover come only from the options.
+- Effect: A base without a position message needs a fixed position. The height of message
+  1006 is shown and not applied.
 
 ### KD-P1
 

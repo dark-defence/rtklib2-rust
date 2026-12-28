@@ -109,6 +109,7 @@ fn rows_with(
         moment: marks.as_deref(),
         playing,
         shows: None,
+        bases: &[],
         compared: Compared {
             at,
             end: end.map(|end| midnight() + end),

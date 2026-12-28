@@ -151,6 +151,19 @@ fn relative_negative(set: &OptionSet, run: Run, key: &str) -> bool {
     run != Run::Single && set.whole(key) < 0
 }
 
+/// A geoid model that is not the built-in one, in a solution file that has geoid heights:
+/// latitude and longitude with `out-height` `geodetic`, or NMEA sentences. RTKLIB-EX takes
+/// the built-in model with no word when `file-geoidfile` is empty; the key is listed also
+/// then.
+fn geoid_model_not_built_in(set: &OptionSet) -> bool {
+    set.word("out-geoid") != "internal"
+        && match set.word("out-solformat") {
+            "llh" => set.word("out-height") == "geodetic",
+            "nmea" => true,
+            _ => false,
+        }
+}
+
 /// A latitude or a longitude (degrees) out of range, of a position in the `llh` form.
 fn bad_angle(set: &OptionSet, run: Run, type_key: &str, key: &str, latitude: bool) -> bool {
     let angle = set.real(key).to_radians();
@@ -163,7 +176,7 @@ fn bad_angle(set: &OptionSet, run: Run, type_key: &str, key: &str, latitude: boo
 }
 
 fn position_mode(set: &OptionSet, run: Run) -> bool {
-    let supported = ["kinematic", "static", "static-start"];
+    let supported = ["kinematic", "dgps", "static", "static-start", "fixed"];
     run != Run::Single && !supported.contains(&set.word("pos1-posmode"))
 }
 
@@ -181,6 +194,19 @@ fn base_position_type(set: &OptionSet, run: Run) -> bool {
         Run::Rtk => !["llh", "xyz"].contains(&word),
         Run::Post => word == "rtcm",
     }
+}
+
+/// The source of the known rover position, read in the mode `fixed` only. A run over
+/// whole files finds it in the data for each word but `rtcm`; the engine alone needs a
+/// position, so `llh` or `xyz`.
+fn rover_position_type(set: &OptionSet, run: Run) -> bool {
+    let word = set.word("ant1-postype");
+    set.word("pos1-posmode") == "fixed"
+        && match run {
+            Run::Single => false,
+            Run::Rtk => !["llh", "xyz"].contains(&word),
+            Run::Post => word == "rtcm",
+        }
 }
 
 use State::{Field, Judged, NoEffect, NoField, Output};
@@ -243,7 +269,7 @@ const STATES: [(&str, State); 128] = [
     ("pos2-niter", Judged(|s, r| relative_negative(s, r, "pos2-niter"))),
     ("pos2-baselen", Field),
     ("pos2-basesig", Field),
-    ("out-solformat", Output(|s| s.word("out-solformat") == "nmea")),
+    ("out-solformat", Field),
     ("out-outhead", Field),
     ("out-outopt", Field),
     ("out-outvel", Field),
@@ -254,11 +280,11 @@ const STATES: [(&str, State); 128] = [
     ("out-fieldsep", Field),
     ("out-outsingle", Field),
     ("out-maxsolstd", Field),
-    ("out-height", Output(|s| s.word("out-height") == "geodetic")),
-    ("out-geoid", NoEffect(BEHIND)),
+    ("out-height", Field),
+    ("out-geoid", Output(geoid_model_not_built_in)),
     ("out-solstatic", Field),
-    ("out-nmeaintv1", NoEffect(BEHIND)),
-    ("out-nmeaintv2", NoEffect(BEHIND)),
+    ("out-nmeaintv1", Field),
+    ("out-nmeaintv2", Field),
     ("out-outstat", NoEffect(NO_SOLUTION)),
     ("stats-eratio1", Field),
     ("stats-eratio2", Field),
@@ -281,7 +307,7 @@ const STATES: [(&str, State); 128] = [
     ("stats-prntrop", Field),
     ("stats-prnpos", NoEffect(PPP)),
     ("stats-clkstab", Field),
-    ("ant1-postype", Field),
+    ("ant1-postype", Judged(rover_position_type)),
     ("ant1-pos1", Judged(|s, r| bad_angle(s, r, "ant1-postype", "ant1-pos1", true))),
     ("ant1-pos2", Judged(|s, r| bad_angle(s, r, "ant1-postype", "ant1-pos2", false))),
     ("ant1-pos3", Field),
@@ -414,8 +440,9 @@ impl OptionSet {
     /// An angle of the file is in degrees, the options hold radians. A key in the list
     /// leaves its field, if it has one, at the default of the engine. The engine runs
     /// forward, so each other `pos1-soltype` is in the list, and it takes no position of
-    /// the base from data, so each `ant2-postype` but `llh` and `xyz` is in the list too;
-    /// see [`OptionSet::post_options`] for a run over whole files. A value that the engine
+    /// the base from data, so each `ant2-postype` but `llh` and `xyz` is in the list too
+    /// (in the mode `fixed` the same holds for `ant1-postype`); see
+    /// [`OptionSet::post_options`] for a run over whole files. A value that the engine
     /// refuses, as `pos2-niter` 0, is passed on: [`Rtk::new`] gives the error.
     /// `pos1-navsys` 0 gives an empty list of systems, and a run then has no solution.
     ///
@@ -458,10 +485,16 @@ impl OptionSet {
     fn engine_options(&self) -> RtkOptions {
         let mut options = RtkOptions::default();
         options.mode = match self.word("pos1-posmode") {
+            "dgps" => RtkMode::Dgps,
             "static" => RtkMode::Static,
             "static-start" => RtkMode::StaticStart,
+            "fixed" => RtkMode::Fixed,
             _ => RtkMode::Kinematic,
         };
+        // The other modes do not read the key; see `OptionSet::rover_position` for its forms.
+        if options.mode == RtkMode::Fixed {
+            options.rover_position = self.rover_position();
+        }
         // The number of the word is the number of frequencies.
         options.frequencies = count(self.whole("pos1-frequency"), 0) as usize;
         options.systems = self.systems();
@@ -597,7 +630,8 @@ const BASE: PositionKeys = PositionKeys {
 
 impl OptionSet {
     /// The ECEF position of the rover antenna (m) from `ant1-postype` and `ant1-pos1`
-    /// to `ant1-pos3`; see [`OptionSet::base_position`].
+    /// to `ant1-pos3`; see [`OptionSet::base_position`]. The engine options take it for the
+    /// mode `fixed` only.
     pub fn rover_position(&self) -> Option<EcefPosition> {
         self.position(&ROVER)
     }
@@ -644,7 +678,8 @@ impl OptionSet {
     /// [`PostOptions::one_solution`], which a run takes note of in a static mode only. With
     /// the `ant2-postype` `single`, `posfile` or `rinexhead`, [`OptionSet::base_position`]
     /// gives `None`: the run over files (`post_files` of the crate `rtklib2-stream`) finds
-    /// the position.
+    /// the position. The same holds for `ant1-postype` and [`OptionSet::rover_position`] in
+    /// the mode `fixed`.
     pub fn post_options(&self) -> (PostOptions, Vec<UnsupportedOption>) {
         if self.word("pos1-posmode") == "single" {
             let (options, unsupported) = self.spp_options();

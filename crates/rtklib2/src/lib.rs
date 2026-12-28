@@ -105,7 +105,7 @@
 //!   messages with [`navmsg`].
 //! - Read and write RTCM 3 frames and messages
 //!   ([`rtcm3::Rtcm3Decoder`], [`rtcm3::Rtcm3Encoder`]).
-//! - Write NMEA GGA sentences ([`nmea::gga`]), replace path keywords
+//! - Write NMEA sentences RMC, GGA, GST, GSA and GSV ([`nmea`]), replace path keywords
 //!   ([`keywords::replace_keywords`]) and read or write time-tag bytes ([`timetag`]).
 //! - Build and parse NTRIP 1.0 protocol messages without I/O ([`ntrip`]). Use
 //!   [`stream::ntrip`] for NTRIP connections.
@@ -121,6 +121,9 @@
 //!   It uses bounded [`ephemeris::LiveNavigation`] and stops with a typed
 //!   [`ephemeris::LiveNavigationError`] when the full answer cannot be kept. Read
 //!   [`stream::session::UbxSppSession::stopped`] and start a fresh session to resume.
+//! - Feed rover and base data into a live RTK session
+//!   ([`stream::rtk_session::RtkSession`]): u-blox bytes of the rover and RTCM 3 bytes of
+//!   the base give one result of the RTK engine for each rover epoch.
 //!
 //! The tests compare solutions epoch by epoch with the stored output of the C program
 //! RTKLIB-EX. The single point tests use GPS data and one hour of station STR1 with
@@ -251,7 +254,7 @@
 //! }
 //! ```
 
-#![doc(html_root_url = "https://docs.rs/rtklib2/0.2.0")]
+#![doc(html_root_url = "https://docs.rs/rtklib2/0.3.0")]
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 // Library code outside tests does not call unwrap, expect, panic! or a print macro:
@@ -269,8 +272,8 @@
 
 pub use rtklib2_core::Error as CoreError;
 pub use rtklib2_core::{
-    antenna, atmos, consts, coord, ephemeris, geometry, lambda, obs, post, rtk, sat, signal, spp,
-    time,
+    antenna, atmos, consts, coord, ephemeris, geoid, geometry, lambda, obs, post, rtk, sat, signal,
+    spp, time,
 };
 pub use rtklib2_formats::Error as FormatsError;
 pub use rtklib2_formats::{

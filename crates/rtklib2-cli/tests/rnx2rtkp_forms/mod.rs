@@ -207,9 +207,9 @@ const GUIDE_ENTRIES: usize = 8;
 /// The names in the list that no case below holds: values that other tests refuse, and
 /// the keys, values and methods that the list names to say what is taken.
 const GUIDE_OTHERS: &[&str] = &[
-    // The modes, the solution types and antenna types, `rtcm` and `nmea`.
+    // The modes, the solution types and antenna types, `rtcm`, `nmea` and the built-in
+    // geoid model, `internal`.
     "pos1-posmode",
-    "dgps",
     "movingbase",
     "fixed",
     "single",
@@ -219,9 +219,11 @@ const GUIDE_OTHERS: &[&str] = &[
     "combined-nophasereset",
     "ant1-anttype",
     "ant2-anttype",
+    "ant1-postype",
     "rtcm",
     "out-solformat",
     "nmea",
+    "internal",
     // What is taken.
     "pos1-posopt2",
     "llh",
@@ -255,9 +257,10 @@ fn guide_entries() -> Vec<String> {
 }
 
 /// One value of each entry of the list in `guide/library.md` is refused by the command;
-/// the modes, `nmea` and `ant2-postype=rtcm` are in other tests. All values of the list
-/// are held by the unit tests of `rtklib2_formats::options`. The names that the list has
-/// are those of the cases and of [`GUIDE_OTHERS`], so a new one in the guide is seen.
+/// the modes, `out-geoid` and `ant2-postype=rtcm` are in other tests. All values of the
+/// list are held by the unit tests of `rtklib2_formats::options`. The names that the
+/// list has are those of the cases and of [`GUIDE_OTHERS`], so a new one in the guide
+/// is seen.
 #[test]
 fn a_value_of_each_entry_of_the_guide_list_is_refused() {
     let cases: &[(&str, &str, &str, &[&str])] = &[
@@ -293,9 +296,9 @@ fn a_value_of_each_entry_of_the_guide_list_is_refused() {
         ),
         (
             "kinematic",
-            "out-height=geodetic",
-            "out-height=geodetic",
-            &["out-height", "geodetic"],
+            "out-height=geodetic\nout-geoid=egm96",
+            "out-geoid=egm96",
+            &["out-height", "geodetic", "out-geoid"],
         ),
         ("kinematic", "pos2-niter=-1", "pos2-niter=-1", &[]),
         (

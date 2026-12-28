@@ -3,9 +3,9 @@
 //! Every key has its name, Key ID, type, scale and unit as in the configuration item
 //! tables of 6.9: RATE (6.9.18), SIGNAL (6.9.23), NAVSPG (6.9.14), NAVHPG (6.9.13),
 //! USBINPROT (6.9.38), USBOUTPROT (6.9.39), MSGOUT (6.9.11), TMODE (6.9.28) and ITFM
-//! (6.9.8). [`ALL`] lists them, the settings of a receiver. One key stands beside the
+//! (6.9.8). [`ALL`] lists them, the settings of a receiver. Two keys stand beside the
 //! list: [`MSGOUT_UBX_NAV_SVIN_USB`], which a program turns on only while it watches a
-//! survey.
+//! survey, and [`NAVSPG_CONSTR_DGNSSTO`], which a program only reads.
 //!
 //! [`value_names`] and [`value_name`] give the constant names of the coded values of
 //! five keys, [`constellation_enable`] gives the constellation key of a signal key, and
@@ -136,6 +136,16 @@ pub const MSGOUT_UBX_NAV_SVIN_USB: KeyInfo = KeyInfo {
     kind: ValueKind::U1,
     scale: None,
     unit: None,
+};
+
+/// CFG-NAVSPG-CONSTR_DGNSSTO: Key ID 0x201100c4, type U1 (group CFG-NAVSPG). The age
+/// limit of the receiver for corrections, in seconds. It is not in [`ALL`].
+pub const NAVSPG_CONSTR_DGNSSTO: KeyInfo = KeyInfo {
+    name: "CFG-NAVSPG-CONSTR_DGNSSTO",
+    id: KeyId::new(0x2011_00c4),
+    kind: ValueKind::U1,
+    scale: None,
+    unit: Some("s"),
 };
 
 /// CFG-NAVHPG-DGNSSMODE, Table 23 (6.9.13). The names are the Constant column.

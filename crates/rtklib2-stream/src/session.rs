@@ -124,21 +124,24 @@
 //! ```
 
 use rtklib2_core::Error;
+#[cfg(doc)]
+use rtklib2_core::ephemeris::LiveNavigation;
 pub use rtklib2_core::ephemeris::LiveNavigationError;
-use rtklib2_core::ephemeris::{LiveNavigation, Navigation};
+use rtklib2_core::ephemeris::Navigation;
 use rtklib2_core::obs::ObsEpoch;
 use rtklib2_core::sat::Satellite;
 use rtklib2_core::spp::{Solution, Spp, SppOptions};
 use rtklib2_core::time::Time;
 use rtklib2_formats::navmsg::NavEvent;
+#[cfg(doc)]
 use rtklib2_formats::navmsg::sbas::SbasNav;
 use rtklib2_formats::raw::RawEvent;
 pub use rtklib2_formats::ubx::decoder::EARLY_SUBFRAME_LIMIT;
+#[cfg(any(doc, test))]
 use rtklib2_formats::ubx::decoder::UbxDecoder;
-use rtklib2_formats::ubx::{FRAME_OVERHEAD, Frame, FrameReader, MAX_PAYLOAD, ReaderStats};
+use rtklib2_formats::ubx::{Frame, ReaderStats};
 
-/// One maximum frame per feed piece; no unbounded caller chunk stays in the reader.
-const FEED_LIMIT: usize = MAX_PAYLOAD + FRAME_OVERHEAD;
+use crate::rover_input::{FEED_LIMIT, NavStore, Stored, UbxInput};
 
 /// One result of the session. See the module documentation for the order.
 #[non_exhaustive]
@@ -199,10 +202,8 @@ pub struct SessionStats {
 /// A clone is independent: what one of the two takes does not reach the other.
 #[derive(Clone, Debug)]
 pub struct UbxSppSession {
-    reader: FrameReader,
-    decoder: UbxDecoder,
-    navigation: LiveNavigation,
-    sbas: SbasNav,
+    input: UbxInput,
+    navigation: NavStore,
     spp: Spp,
 }
 
@@ -210,10 +211,8 @@ impl UbxSppSession {
     /// A session with an empty store. `options` go to the [`Spp`] of the session.
     pub fn new(options: SppOptions) -> UbxSppSession {
         UbxSppSession {
-            reader: FrameReader::new(),
-            decoder: UbxDecoder::new(),
-            navigation: LiveNavigation::new(),
-            sbas: SbasNav::new(),
+            input: UbxInput::new(),
+            navigation: NavStore::new(),
             spp: Spp::new(options),
         }
     }
@@ -235,8 +234,8 @@ impl UbxSppSession {
             return;
         }
         for piece in bytes.chunks(FEED_LIMIT) {
-            self.reader.push(piece);
-            while let Some(frame) = self.reader.next_frame() {
+            self.input.push(piece);
+            while let Some(frame) = self.input.next_frame() {
                 self.push_frame(&frame, out);
                 if self.stopped().is_some() {
                     return;
@@ -251,8 +250,7 @@ impl UbxSppSession {
         if self.stopped().is_some() {
             return;
         }
-        let mut raw = Vec::new();
-        self.decoder.push_frame(frame, &mut raw);
+        let raw = self.input.decode(frame);
         self.apply_raw_events(raw, out);
     }
 
@@ -268,14 +266,7 @@ impl UbxSppSession {
 
     /// The counters of the session.
     pub fn stats(&self) -> SessionStats {
-        let stats = self.decoder.stats();
-        SessionStats {
-            reader: self.reader.stats(),
-            bad_messages: stats.bad_messages,
-            rawx_without_epoch: stats.rawx_without_epoch,
-            dropped_subframes: stats.dropped_subframes,
-            rxm_raw_without_epoch: stats.rxm_raw_without_epoch,
-        }
+        self.input.stats()
     }
 
     /// Applies the events of the decoder in order: a navigation event goes into the
@@ -295,49 +286,18 @@ impl UbxSppSession {
         }
     }
 
-    /// Puts the result of a navigation decoder into the store (the one `match` on
-    /// [`NavEvent`] of the library outside the decoders).
+    /// Puts the result of a navigation decoder into the store.
     fn apply_nav_event(&mut self, event: NavEvent, out: &mut Vec<SessionEvent>) {
         if self.stopped().is_some() {
             return;
         }
-        let result = match event {
-            NavEvent::Ephemeris(ephemeris) => {
-                let satellite = ephemeris.satellite;
-                self.navigation
-                    .insert(ephemeris)
-                    .map(|()| SessionEvent::Ephemeris { satellite })
+        match self.navigation.store_nav_event(event) {
+            Ok(Some(Stored::Ephemeris(satellite))) => {
+                out.push(SessionEvent::Ephemeris { satellite });
             }
-            NavEvent::Klobuchar(klobuchar) => self
-                .navigation
-                .set_klobuchar(klobuchar)
-                .map(|()| SessionEvent::Klobuchar),
-            NavEvent::QzssKlobuchar(klobuchar) => self
-                .navigation
-                .set_qzss_klobuchar(klobuchar)
-                .map(|()| SessionEvent::QzssKlobuchar),
-            NavEvent::GlonassEphemeris(ephemeris) => {
-                let satellite = ephemeris.satellite;
-                self.navigation
-                    .insert_glonass(ephemeris)
-                    .map(|()| SessionEvent::Ephemeris { satellite })
-            }
-            NavEvent::SbasMessage(message) => {
-                let Some(satellite) = self.sbas.push(&message).map(|record| record.satellite)
-                else {
-                    return;
-                };
-                self.navigation
-                    .replace_sbas(self.sbas.records().cloned())
-                    .map(|()| SessionEvent::Ephemeris { satellite })
-            }
-            // `NavEvent` is `#[non_exhaustive]` and lives in another crate, so the match
-            // needs this arm. A variant that is added later is ignored until an arm for
-            // it is added here.
-            _ => return,
-        };
-        match result {
-            Ok(event) => out.push(event),
+            Ok(Some(Stored::Klobuchar)) => out.push(SessionEvent::Klobuchar),
+            Ok(Some(Stored::QzssKlobuchar)) => out.push(SessionEvent::QzssKlobuchar),
+            Ok(None) => {}
             Err(error) => out.push(SessionEvent::Stopped { error }),
         }
     }

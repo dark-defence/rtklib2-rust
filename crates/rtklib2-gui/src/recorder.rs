@@ -33,11 +33,22 @@ pub(crate) fn time_from_unix_seconds(unix_seconds: u64) -> Option<Time> {
 /// The default file name for the system clock now (UTC, second resolution). It is
 /// [`FALLBACK_FILE_NAME`] when the clock gives no usable time.
 pub(crate) fn default_file_name_now() -> String {
+    utc_now().map_or_else(|| FALLBACK_FILE_NAME.to_owned(), default_file_name)
+}
+
+/// The time of the system clock in UTC, to the second; `None` when the clock
+/// gives no usable time.
+fn utc_now() -> Option<Time> {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .ok()
         .and_then(|elapsed| time_from_unix_seconds(elapsed.as_secs()))
-        .map_or_else(|| FALLBACK_FILE_NAME.to_owned(), default_file_name)
+}
+
+/// The time of the system clock in GPST, to the second; `None` when the clock
+/// gives no usable time.
+pub(crate) fn gpst_now() -> Option<Time> {
+    utc_now().map(Time::utc_to_gps)
 }
 
 /// The default file name `ubx_YYYYMMDD_HHMMSS.ubx` for `time` (UTC).
@@ -72,6 +83,33 @@ pub(crate) fn named_for(plain: &str, receiver: Option<(&str, usize)>) -> String 
     }
     let stem = plain.strip_suffix(FILE_NAME_EXTENSION).unwrap_or(plain);
     format!("{stem}_{part}{FILE_NAME_EXTENSION}")
+}
+
+/// Start of the file name of the corrections that stands for [`FILE_NAME_PREFIX`].
+const CORRECTIONS_NAME_PREFIX: &str = "rtcm_";
+
+/// Extension of the file of the corrections, with the dot.
+const CORRECTIONS_EXTENSION: &str = ".rtcm3";
+
+/// The file of the corrections that belongs to the recording `path`, in the same
+/// folder: a leading `ubx_` of the name becomes `rtcm_` and the ending `.ubx`
+/// becomes `.rtcm3`; a name with another ending gets `.rtcm3` behind it.
+pub(crate) fn corrections_name(path: &Path) -> PathBuf {
+    let Some(name) = path.file_name() else {
+        return path.to_path_buf();
+    };
+    // A name that is not Unicode stays as it is, with the extension behind it.
+    let Some(name) = name.to_str() else {
+        let mut whole = name.to_os_string();
+        whole.push(CORRECTIONS_EXTENSION);
+        return path.with_file_name(whole);
+    };
+    let (prefix, rest) = match name.strip_prefix(FILE_NAME_PREFIX) {
+        Some(rest) => (CORRECTIONS_NAME_PREFIX, rest),
+        None => ("", name),
+    };
+    let stem = rest.strip_suffix(FILE_NAME_EXTENSION).unwrap_or(rest);
+    path.with_file_name(format!("{prefix}{stem}{CORRECTIONS_EXTENSION}"))
 }
 
 /// Writes the bytes of the stream to a sink.
@@ -193,6 +231,30 @@ mod tests {
         ] {
             let expected = format!("ubx_20260101_120000_{part}.ubx");
             assert_eq!(named_for(plain, Some((name, 3))), expected);
+        }
+    }
+
+    // Names written by hand: with the name of a receiver, a name of the user, no
+    // ending, another ending.
+    #[test]
+    fn the_file_of_the_corrections_stands_beside_the_recording() {
+        for (given, expected) in [
+            (
+                "ubx_20260101_120000_Rover.ubx",
+                "rtcm_20260101_120000_Rover.rtcm3",
+            ),
+            ("ubx_20260101_120000.ubx", "rtcm_20260101_120000.rtcm3"),
+            ("mine.ubx", "mine.rtcm3"),
+            ("log", "log.rtcm3"),
+            ("ubx_log", "rtcm_log.rtcm3"),
+            ("log.bin", "log.bin.rtcm3"),
+        ] {
+            let folder = Path::new("a").join("ubx_b.ubx");
+            assert_eq!(
+                corrections_name(&folder.join(given)),
+                folder.join(expected),
+                "{given}"
+            );
         }
     }
 

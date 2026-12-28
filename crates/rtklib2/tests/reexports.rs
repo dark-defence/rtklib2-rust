@@ -311,6 +311,13 @@ fn format_modules() -> Result<(), Box<dyn std::error::Error>> {
     let navigation = rtklib2::navmsg::galileo_inav::GalileoInav::new();
     assert!(navigation.ionosphere().is_none());
     assert!(rtklib2::nmea::gga_empty().starts_with("$GPGGA,"));
+    assert!(rtklib2::nmea::rmc_empty().starts_with("$GPRMC,"));
+    let _: fn() -> rtklib2::nmea::RmcWriter = rtklib2::nmea::RmcWriter::new;
+    let _: fn(&rtklib2::spp::Solution) -> String = rtklib2::nmea::gst;
+    let satellites: [rtklib2::nmea::NmeaSatellite; 0] = [];
+    assert_eq!(rtklib2::nmea::gsa(false, &satellites), "");
+    assert_eq!(rtklib2::nmea::gsv(&satellites), "");
+    assert_ne!(rtklib2::pos::PosForm::Nmea, rtklib2::pos::PosForm::Geodetic);
 
     let mut decoder = rtklib2::ubx::decoder::UbxDecoder::new();
     let mut events: Vec<rtklib2::raw::RawEvent> = Vec::new();
@@ -478,11 +485,11 @@ fn option_files() -> Result<(), rtklib2::FormatsError> {
     assert_eq!(set.get("pos1-elmask"), Some(&OptionValue::Number(10.0)));
     set.set("pos1-elmask", "15")?;
     assert_eq!(set, OptionSet::default());
-    set.set("pos1-posmode", "dgps")?;
+    set.set("pos1-posmode", "movingbase")?;
     let (options, unsupported): (rtklib2::post::PostOptions, Vec<UnsupportedOption>) =
         set.post_options();
     assert_eq!(options.direction, rtklib2::post::Direction::Forward);
-    assert_eq!(unsupported[0].to_string(), "pos1-posmode=dgps");
+    assert_eq!(unsupported[0].to_string(), "pos1-posmode=movingbase");
     let mut file = Vec::new();
     set.write(&mut file, "")?;
     assert_eq!(read_options(&file[..])?.0, set);
@@ -576,4 +583,11 @@ fn post_processing_over_files() -> std::io::Result<()> {
     assert!(PostSpan::default().start.is_none() && PostOutput::default().header);
     assert_eq!(rtklib2::rinex::read_file_type(&b""[..])?, None);
     Ok(())
+}
+
+#[test]
+fn geoid_height_signature() {
+    use rtklib2::coord::Geodetic;
+
+    let _: fn(&Geodetic) -> f64 = rtklib2::geoid::geoid_height;
 }
