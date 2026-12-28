@@ -1,6 +1,9 @@
 //! The desktop program of rtklib2 for u-blox receivers.
 
 #![forbid(unsafe_code)]
+// Without it, Windows opens a text window beside the window of the program. A test
+// program keeps the text window, so that its results are shown.
+#![cfg_attr(not(test), windows_subsystem = "windows")]
 
 mod against;
 mod app;
