@@ -178,7 +178,7 @@ fn what_the_files_do_not_give_is_named() {
     let complete = run(erp, blq);
     assert_eq!(complete.1, "");
 
-    let none = "tides: no ERP data: UT1-UTC and the pole are 0";
+    let none = "tides: no ERP data: UT1-UTC is 0 and there is no pole tide";
     let without = run("", blq);
     assert_eq!(without.1, none);
     assert_eq!(run("no-such-file.erp", blq), without);
@@ -268,7 +268,23 @@ fn an_erp_file_that_cannot_be_read_is_named() {
     let (_, messages) = run_conf(&folder, &conf, &[]);
     let start = format!("{}: ERP file not readable: ", utf8(&link));
     assert!(messages.starts_with(&start), "{messages}");
-    assert!(messages.ends_with("\ntides: no ERP data: UT1-UTC and the pole are 0"));
+    let end = "\ntides: no ERP data: UT1-UTC is 0 and there is no pole tide";
+    assert!(messages.ends_with(end), "{messages}");
+}
+
+/// KD-TD1: the pole tide with no ERP file gives the lines of the C run without tides.
+#[test]
+fn no_pole_tide_without_erp_records() {
+    let folder = TempDir::new("tides-no-pole");
+    let conf = with_files("static4", "", "");
+    let (_, messages) = run_conf(&folder, &conf, &[]);
+    assert_eq!(
+        messages,
+        "tides: no ERP data: UT1-UTC is 0 and there is no pole tide"
+    );
+    let c = read_reference_text("rtk_tides_static0.pos");
+    let port = as_c_program(&text(&folder.file("out.pos")), &c);
+    assert_lines("no records", &port, &c, false);
 }
 
 /// The files are read only for a tide that is on, and a single point run has no tides.

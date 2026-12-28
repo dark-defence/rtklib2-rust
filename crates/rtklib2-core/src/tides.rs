@@ -27,6 +27,9 @@
 //!
 //! # Known differences from RTKLIB-EX
 //!
+//! * KD-TD1: there is no pole tide without Earth orientation records. RTKLIB-EX then takes
+//!   a pole of 0 and moves the station by the distance of its secular pole from 0, up to
+//!   14 mm in height in 2026.
 //! * KD-TD3: no value of the ocean loading computation is kept from one call for the next.
 //!   RTKLIB-EX keeps the arguments of the time for each thread and uses them again for a
 //!   time within 1 ms; its first call near 1970-01-01 takes arguments of 0.
@@ -74,9 +77,11 @@ pub struct TideOptions {
     /// Ocean tide loading. It needs the [`OceanLoading`] of the station. RTKLIB-EX option
     /// `pos1-tidecorr`, bit 2.
     pub ocean: bool,
-    /// The pole tide. RTKLIB-EX option `pos1-tidecorr`, bit 4.
+    /// The pole tide. It needs records in [`TideOptions::earth_orientation`]: without one
+    /// there is none (KD-TD1). RTKLIB-EX option `pos1-tidecorr`, bit 4.
     pub pole: bool,
-    /// The Earth orientation values: the pole and UT1-UTC. When it is empty, they are 0.
+    /// The Earth orientation values: the pole and UT1-UTC. When it is empty, UT1-UTC is 0
+    /// and there is no pole tide.
     /// RTKLIB-EX option `file-eopfile`.
     pub earth_orientation: EarthOrientationTable,
 }
@@ -99,11 +104,11 @@ impl TideOptions {
     /// use rtklib2_core::time::Time;
     ///
     /// let mut tides = TideOptions::default();
-    /// tides.pole = true;
+    /// tides.solid = true;
     /// let position = EcefPosition::from_raw([-3957198.431, 3310198.621, 3737713.474]);
     /// let time = Time::from_mjd(55354.0)?;
     /// let moved = tides.displacement(time, position, None).into_array();
-    /// assert!(moved.iter().all(|m| m.abs() < 0.1));
+    /// assert!(moved.iter().all(|m| m.abs() < 0.5));
     /// # Ok::<(), rtklib2_core::Error>(())
     /// ```
     pub fn displacement(
@@ -117,10 +122,9 @@ impl TideOptions {
             return EcefVector::from_raw(sum);
         }
         let utc = time.gps_to_utc();
-        let orientation = self
-            .earth_orientation
-            .at(utc.utc_to_gps())
-            .unwrap_or_default();
+        // `None` for a table with no record.
+        let record = self.earth_orientation.at(utc.utc_to_gps());
+        let orientation = record.unwrap_or_default();
         if self.solid {
             let bodies = sun_moon_positions(utc, &orientation);
             let part = solid::displacement(
@@ -137,7 +141,7 @@ impl TideOptions {
             let local = EnuVector::from_raw([-west, -south, up]);
             add(&mut sum, enu_to_ecef(&geodetic, &local));
         }
-        if self.pole {
+        if self.pole && record.is_some() {
             let geodetic = ecef_to_geodetic(&position);
             let local = pole::displacement(utc, &geodetic, &orientation);
             add(&mut sum, enu_to_ecef(&geodetic, &local));

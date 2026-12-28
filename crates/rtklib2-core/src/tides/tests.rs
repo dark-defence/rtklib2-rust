@@ -2,7 +2,8 @@
 //! the formulas, or are published test cases.
 
 use super::*;
-use crate::earth::EarthOrientation;
+use crate::earth::{EarthOrientation, EarthOrientationRecord};
+use alloc::vec;
 
 /// J2000.0 (GPS time), where the secular pole is (55.0, 320.5) mas.
 fn j2000() -> Time {
@@ -65,13 +66,42 @@ fn no_part_and_no_position_give_zero() {
     assert_ne!(at_station.into_array(), [0.0; 3]);
 }
 
+/// A table of one record with a pole of 0 and no rates: its values hold at every time.
+fn pole_of_zero() -> EarthOrientationTable {
+    let record = EarthOrientationRecord {
+        mjd: 51544.5,
+        xp: 0.0,
+        yp: 0.0,
+        xp_rate: 0.0,
+        yp_rate: 0.0,
+        ut1_utc: 0.0,
+        lod: 0.0,
+    };
+    EarthOrientationTable::try_new(vec![record]).unwrap()
+}
+
+/// KD-TD1: the pole tide needs a record, also a record that says the pole is 0.
+#[test]
+fn no_pole_tide_without_a_record() {
+    let here = EcefPosition::from_raw([-3957198.431, 3310198.621, 3737713.474]);
+    let mut tides = TideOptions {
+        pole: true,
+        ..TideOptions::default()
+    };
+    let without = tides.displacement(j2000(), here, None);
+    assert_eq!(without.into_array(), [0.0; 3]);
+    tides.earth_orientation = pole_of_zero();
+    let moved = tides.displacement(j2000(), here, None).into_array();
+    assert!(crate::coord::norm(&moved) > 1e-3, "{moved:?}");
+}
+
 #[test]
 fn values_outside_any_station_give_finite_results() {
     let tides = TideOptions {
         solid: true,
         ocean: true,
         pole: true,
-        ..TideOptions::default()
+        earth_orientation: pole_of_zero(),
     };
     let loading = OceanLoading {
         amplitudes_m: [[f64::MAX; 3]; CONSTITUENTS],

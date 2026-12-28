@@ -204,7 +204,7 @@ those of the marks without tides. A single point run applies no tide.
   number 2 in `pos1-tidecorr`.
 - What the files do not give is named on standard error, after the name of the output, and
   the run goes on without it: an ERP file that cannot be read; no ERP data at all, then
-  UT1-UTC and the pole are 0; a run more than 1 day outside the dates of the ERP data; and
+  UT1-UTC is 0 and there is no pole tide; a run more than 1 day outside the dates of the ERP data; and
   for each of rover and base an empty `file-blqfile`, a file that cannot be read or a
   marker with no values.
 

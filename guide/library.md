@@ -407,6 +407,7 @@ weight of the ocean tides (ocean loading) and with the motion of the pole (pole 
 - The pole and UT1-UTC come from `TideOptions::earth_orientation`: ERP records of
   `rtklib2::erp::read_erp`, or of the files of a path with
   `rtklib2::stream::product_files::read_earth_orientation`.
+  Without records UT1-UTC is 0 and there is no pole tide.
 - The ocean loading values of a station come from `rtklib2::blq::find_ocean_loading`.
   Without them a station has no ocean part.
 - An option set gives the three flags from `pos1-tidecorr`. It reads neither

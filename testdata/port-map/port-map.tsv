@@ -1606,7 +1606,7 @@ src/tides.c	797	recurs	Earth models, geoid, datums	Done	crates/rtklib2-core/src/
 src/tides.c	827	hardisp	Earth models, geoid, datums	Done	crates/rtklib2-core/src/tides/ocean.rs::displacement	crates/rtklib2-formats/tests/tide_reference.rs::ocean_loading crates/rtklib2-formats/tests/tide_reference.rs::ocean_loading_of_the_time_0_first_on_a_new_thread	known difference KD-TD3 (module doc of tides.rs)	
 src/tides.c	907	iers_secular_pole	Earth models, geoid, datums	Done	crates/rtklib2-core/src/tides/pole.rs::secular_pole	crates/rtklib2-formats/tests/tide_reference.rs::pole_tide		
 src/tides.c	916	tide_pole	Earth models, geoid, datums	Done	crates/rtklib2-core/src/tides/pole.rs::displacement	crates/rtklib2-formats/tests/tide_reference.rs::pole_tide		
-src/tides.c	961	tidedisp	Earth models, geoid, datums	Done	crates/rtklib2-core/src/tides.rs::displacement	crates/rtklib2-formats/tests/tide_reference.rs::all_parts		yes
+src/tides.c	961	tidedisp	Earth models, geoid, datums	Done	crates/rtklib2-core/src/tides.rs::displacement	crates/rtklib2-formats/tests/tide_reference.rs::all_parts	known difference KD-TD1 (module doc of tides.rs)	yes
 src/tle.c	43	SGP4_STR3	Broadcast orbits, almanac, TLE	New				
 src/tle.c	273	chop	Broadcast orbits, almanac, TLE	New				
 src/tle.c	282	checksum	Broadcast orbits, almanac, TLE	New				

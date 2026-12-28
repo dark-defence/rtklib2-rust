@@ -281,7 +281,7 @@ fn set_earth_orientation(
     let (Some(first), Some(last)) = (records.first(), records.last()) else {
         let _ = writeln!(
             messages,
-            "{output}tides: no ERP data: UT1-UTC and the pole are 0"
+            "{output}tides: no ERP data: UT1-UTC is 0 and there is no pole tide"
         );
         return;
     };
