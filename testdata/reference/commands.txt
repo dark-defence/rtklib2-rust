@@ -12925,3 +12925,99 @@ fae82a241492e820344e77eb6140f92066712112bf86ce9a07f7a41d7505f3e5 24349 testdata/
 d76deff2e862ced061d5416a5c5eee335cdeb2dae61b28ca014f1527ac7a37e6 368398 satellite_antennas.txt
 8c1bb594aed441c1a8abc3e872ce42bfb92d68aa2dc8c1f9c30f85a96138e092 20386 testdata/tides/longa.obs
 097544b7c9d5d1d10f7fa4790a156d29f5fd5c187ba1601f8148028b613b64c3 22086 testdata/tides/longb.obs
+
+## 73. Displacement of a station by tides (2026-12-28)
+
+Linux x86-64, gcc 13.3.0 (Ubuntu 13.3.0-6ubuntu2~24.04.2). Output of RTKLIB-EX 2.5.1
+(commit 62d4677) with unchanged sources, in testdata/reference/tides.txt. A small driver,
+not stored, calls the functions of the library; no program prints these values. C = the
+source folder of the reference commit. Run in the root folder of the repository:
+
+  F="-O2 -ffp-contract=off -w -std=c99 -I$C/src -DTRACE -DENAGLO -DENAQZS -DENAGAL -DENACMP -DENAIRN -DNFREQ=4 -DNEXOBS=3"
+  gcc $F -o tide_driver tide_driver.c $C/src/tides.c $C/src/rtkcmn.c $C/src/trace.c -lm
+  ./tide_driver . > testdata/reference/tides.txt
+
+The models of the solid earth tide and of ocean loading are from the IERS Conventions
+software (IERS Conventions Center), as RTKLIB-EX holds it in src/tides.c, and the values
+of this section were made with it.
+
+What the driver does, one line for each case, numbers as %.17g, a time (GPS time) as
+whole seconds since 1970-01-01 and the fraction:
+
+  <part> <time> <position x y z> <station or -> <erp file or -> <dx dy dz>
+
+tidedisp of the time in UTC, with the option bits 1 (solid), 2 (ocean), 4 (pole) or 7
+(all). The position and the result are in m, Earth-fixed axes. A station is one of
+testdata/tides/loading.blq, read with readblq. An erp file is a path below testdata/,
+read with readerp; "-" gives no records. Before each case the driver calls tidedisp for a
+time years away, so that no stored angle or matrix is used again.
+
+Cases: 10 times from 1995 to 2035 and 10 positions, latitudes -89.9 to 89.9 degrees,
+longitude 180 degrees, one station in Japan and two points 1e-9 m from the axis of the
+Earth, at its two ends. Lines: 100 solid, 100 ocean, 100 pole, 50 all, and at the end 2
+ocean at the time 0 (1970-01-01) for the Japan station with each of the two loadings. A
+file of records is given only where its leap second count is that of the asked time,
+except for the part pole, which does not use UT1-UTC.
+
+A second build of the driver moved the position and each result of sin, cos, tan, atan,
+atan2, asin and acos by one unit in the last place, 300 times for each case: the largest
+change of a result was 8.9e-16 m.
+
+Input files, all made up: testdata/tides/eop2026_1.erp and eop2026_2.erp (IGS ERP,
+version 2, two records each around 2026-10-27), testdata/tides/loading.blq (BLQ form, the
+two markers of section 72). testdata/earth/igs17127.erp: section 70.
+
+Runs of rnx2rtkp, the program of section 71, with the files of section 72:
+
+  <bin>/rnx2rtkp -k testdata/reference/rtk_tides_<run>.conf -o <out>/rtk_tides_<run>.pos testdata/tides/longa.obs testdata/tides/longb.obs testdata/rinex/STR100AUS_R_20263000000_01D_MN.rnx
+
+The option files are rtk_satant_static.conf with pos1-sateph=brdc, without
+file-satantfile, and with file-eopfile=testdata/tides/eop2026_*.erp and
+file-blqfile=testdata/tides/loading.blq. The runs are static0, static1, static2, static4,
+static7 and kinematic7: the mode and pos1-tidecorr. kinematic7 has pos1-dynamics=off: with
+dynamics on the deviations of the reference are not stable on these data.
+
+A seventh run, thinned7, has a base every 90 s. Its base file, testdata/tides/longb_90s.obs,
+is not stored: it is testdata/tides/longb.obs with only the first epoch of each three, the
+header unchanged (7 epochs, from 00:00:00, 00:01:30, ... to 00:09:00). The test makes it.
+Its option file is rtk_tides_static7.conf with misc-timeinterp=on, pos2-maxage=300,
+pos2-niter=3 and pos2-rejphase=0.12:
+
+  <bin>/rnx2rtkp -k testdata/reference/rtk_tides_thinned7.conf -o <out>/rtk_tides_thinned7.pos testdata/tides/longa.obs testdata/tides/longb_90s.obs testdata/rinex/STR100AUS_R_20263000000_01D_MN.rnx
+
+19 solution lines of 20 epochs, all Q 2 with 10 satellites. In a build whose tides differ
+in one of these places the run gives other lines: tides applied twice to the saved base
+epoch (up to 0.47 m), the time of the rover for the tides of a base epoch (1.8 mm), no
+tides after the first filter iteration (up to 0.73 m), and no tides in the post-fit pass
+(9 satellites, not 10).
+
+The same perturbation in a build of rnx2rtkp (also exp and log) changed no line of the
+five static runs. In the kinematic run it changed the last digit of a deviation in 9 of
+20 lines and no position. In 300 runs of the run thinned7 by a build that moved each
+result of sin, cos, tan, atan, asin, acos, atan2, exp and log by up to one unit in the last
+place, with another seed for each, no line changed by more than one step of the printed
+height, and no other value changed.
+
+Exit code 0. Each run was made twice with equal bytes; a build of the driver with the
+address and undefined behaviour checks of the compiler gave no report and the same bytes.
+
+Size and SHA-256:
+
+63aeb7f20966431ec0995902845d29255ef708cd8edbccd0f9200c67f67c919f 52196 testdata/reference/tides.txt
+5f71095df3ff95bcb5f1daaa7546edcad187d6fb221877b9eca5e5555a2b641b 2078 testdata/reference/rtk_tides_static0.conf
+369f3ac52946d5a019efdb46cd8498644bee1c9f13a633ebc9d5f5f294a1cabb 3272 testdata/reference/rtk_tides_static0.pos
+623b1d9be2865534ae0f442c79c83b9f6b63b19b20c677da85624e26a18f2e98 2078 testdata/reference/rtk_tides_static1.conf
+3be0c5752063ff8fef5f44d19ddfa66871fea536b354dbc4dc452d4cfb2da5fc 3272 testdata/reference/rtk_tides_static1.pos
+1a29c06e4ce4d1312e169b9142380eb33c295c0b3830fd0982d5735f923e5c49 2078 testdata/reference/rtk_tides_static2.conf
+390b3a3ec280f365b91522f274361d128f686514b648cfa5d96276c0ad9f1a9f 3272 testdata/reference/rtk_tides_static2.pos
+14090c36eab8dffaf29c1853dd3667e0dd0ce04dc9a9cda6e0b3b768570b3436 2078 testdata/reference/rtk_tides_static4.conf
+7597ba93b27790183dbbeeff8be21e6906319eabd0efe503c8d31543452199f0 3272 testdata/reference/rtk_tides_static4.pos
+b6e4647a1a5d3bb9d9e4e79d281b4a42e688ae7cd01dce26c2979b5921f59a29 2078 testdata/reference/rtk_tides_static7.conf
+958a1486cd53a2cd176dda92216fe6ad52f4cdc3fa45807644ea51950d567219 3272 testdata/reference/rtk_tides_static7.pos
+1dcc9729bd3efa3658fcd876101e27553f38465865465887e4561618f5169172 2082 testdata/reference/rtk_tides_kinematic7.conf
+6d527839864883520c96837b2094d322e8c47657897f03368f16b30b34c59019 3272 testdata/reference/rtk_tides_kinematic7.pos
+b28eb8a86527b1e5a3046d78eedc4aed2468e40aec2465f682bedb832affa6f3 2081 testdata/reference/rtk_tides_thinned7.conf
+bcfdcc49cd5465d89af2c9a0c24d4db62bed286b68d336960fecd992a418b028 3142 testdata/reference/rtk_tides_thinned7.pos
+ad7029d39557e5f80dfc903cb1d23e3fa483db951b951d1e71560036ccab681a 412 testdata/tides/eop2026_1.erp
+e5d32278670533f098930a91e8901599c0a234d9a3251992aa9c36b980f16298 412 testdata/tides/eop2026_2.erp
+c82a09751d38cde0eaabb97736c879018663f006595080289aeae43f3df63b97 1195 testdata/tides/loading.blq
