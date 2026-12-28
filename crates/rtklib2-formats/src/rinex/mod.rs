@@ -6,6 +6,7 @@
 //! helpers work on bytes, because a RINEX line can hold bytes that are not UTF-8 (for
 //! example in a `COMMENT` line), and a column position can cut a multi-byte character.
 
+mod clock;
 mod nav;
 mod obs;
 mod obs_select;
@@ -16,6 +17,7 @@ pub mod write_obs;
 
 pub mod write_nav;
 
+pub use clock::read_clock;
 pub use header_text::run_date_text;
 pub use nav::{read_nav, read_nav_file};
 pub use obs::{ObsStation, RinexObs, read_obs, read_obs_file, read_obs_with};
@@ -200,8 +202,9 @@ pub(crate) fn field_text(field: &[u8]) -> String {
 /// The most bytes that [`read_file_type`] keeps of the first line.
 const FIRST_LINE_LIMIT: usize = 1024;
 
-/// The file type letter (`O`, `N`, `G`, ...) of a RINEX file, from its first line
-/// `RINEX VERSION / TYPE`. `None` when the first line is not that line, or there is none.
+/// The file type letter (`O`, `N`, `G`, `C`, ...) of a RINEX file, from its first line
+/// `RINEX VERSION / TYPE`. A clock file of version 3.04 or later may have the letter `C`
+/// one column later. `None` when the first line is not that line, or there is none.
 /// It reads the first line only and keeps at most 1024 bytes of it.
 ///
 /// # Errors
@@ -220,7 +223,33 @@ pub fn read_file_type<R: std::io::BufRead>(reader: R) -> std::io::Result<Option<
     let mut line = Vec::new();
     let read = Lines::new(reader).read_bounded(&mut line, FIRST_LINE_LIMIT)?;
     let version = read.is_some() && label_has(header_label(&line), "RINEX VERSION / TYPE");
-    Ok(version.then(|| char::from(file_type_letter(&line))))
+    Ok(version.then(|| {
+        let letter = file_type_letter(&line);
+        let clock = version_number(&line)
+            .is_some_and(|number| clock_file_type_letter(&line, number) == b'C');
+        char::from(if letter == b' ' && clock {
+            b'C'
+        } else {
+            letter
+        })
+    }))
+}
+
+/// The version of the line `RINEX VERSION / TYPE`, `None` when it does not parse.
+pub(crate) fn version_number(line: &[u8]) -> Option<f64> {
+    parse_number(field(line, VERSION_COLUMN, VERSION_WIDTH))
+        .ok()
+        .flatten()
+}
+
+/// The file type letter of a clock file: from version 3.04 on a `C` in column 21 counts,
+/// else the letter of column 20.
+pub(crate) fn clock_file_type_letter(line: &[u8], version: f64) -> u8 {
+    if version >= clock::LONG_NAME_VERSION && line.get(FILE_TYPE_COLUMN + 1) == Some(&b'C') {
+        b'C'
+    } else {
+        file_type_letter(line)
+    }
 }
 
 /// The file type letter of the line `RINEX VERSION / TYPE` (column 20): a blank for a
@@ -257,19 +286,26 @@ pub(crate) fn parse_version_line_up_to(
     file_type: u8,
     last: f64,
 ) -> Result<f64, Error> {
-    let found = file_type_letter(&line.bytes);
+    parse_version_of_type(line, file_type_letter(&line.bytes), file_type, last)
+}
+
+/// [`parse_version_line_up_to`] for a reader that finds the file type letter `found`
+/// itself.
+pub(crate) fn parse_version_of_type(
+    line: &Line,
+    found: u8,
+    file_type: u8,
+    last: f64,
+) -> Result<f64, Error> {
     if found != file_type {
         return Err(Error::WrongFileType {
             found: char::from(found),
         });
     }
-    let version = parse_number(field(&line.bytes, VERSION_COLUMN, VERSION_WIDTH))
-        .ok()
-        .flatten()
-        .ok_or(Error::Header {
-            line: line.number,
-            reason: "the RINEX version does not parse",
-        })?;
+    let version = version_number(&line.bytes).ok_or(Error::Header {
+        line: line.number,
+        reason: "the RINEX version does not parse",
+    })?;
     if !(FIRST_VERSION..=last).contains(&version)
         || (version > LAST_VERSION && version < FIRST_VERSION_3)
     {

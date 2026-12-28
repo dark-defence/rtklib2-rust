@@ -107,6 +107,7 @@ crates/rtklib2-formats/src/pos/columns.rs	none	new
 crates/rtklib2-formats/src/pos/options.rs	none	new
 crates/rtklib2-formats/src/pos/read.rs	none	new
 crates/rtklib2-formats/src/raw.rs	99	measured
+crates/rtklib2-formats/src/rinex/clock.rs	none	new
 crates/rtklib2-formats/src/rinex/header_text.rs	97	measured
 crates/rtklib2-formats/src/rinex/mod.rs	99	measured
 crates/rtklib2-formats/src/rinex/nav.rs	95	measured

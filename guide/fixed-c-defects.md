@@ -32,7 +32,7 @@ row is complete on its own. Unless a row says so, it makes no claim that the cas
 happens in real data. A row says when a stored run of the tests reaches the case.
 
 Areas of this page, in order: Time and coordinates (1); Earth rotation and ocean loading
-(5); Navigation data (2); Precise orbits and clocks (6);
+(5); Navigation data (2); Precise orbits and clocks (7);
 RTK (23);
 Post-processing (8); Solution and text formats (26); Option files (6); RINEX (12);
 RTCM 3 (17); UBX (11); Converter (5); Streams and stream server (9); NTRIP (5);
@@ -193,6 +193,19 @@ Programs (8).
   in C.
 - Effect: Measured with made-up time system words on a real product: C is 59.1 km off for
   G05 with TAI and 43.6 km with BDT.
+
+### KD-PC1
+
+- Kind: a value computed from the wrong input.
+- Defined in: `rtklib2_formats::rinex::read_clock` (file
+  `crates/rtklib2-formats/src/rinex/clock.rs`).
+- C place: `src/rinex.c`: function `readrnxh`, lines 657-733; function `readrnxclk`,
+  lines 1575-1606.
+- C does: The header line `TIME SYSTEM ID` of a clock file is not read, so the times of
+  every file count as GPS time.
+- rtklib2 does: Moves the times of `TAI` (19 s), `BDT` (14 s) and `UTC` to GPS time.
+  `GLO` and the other words count as GPS time.
+- Effect: A file in GPS time gives the same values. Seen in made-up files only.
 
 ### KD-PE1
 
