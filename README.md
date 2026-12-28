@@ -361,9 +361,9 @@ Crate doc of `rtklib2` (`crates/rtklib2/src/lib.rs`) says what the library does 
 
 GitHub Actions runs the Cargo checks on Linux and Windows, each on x86-64 and ARM64, and
 on macOS x86-64. On macOS ARM64 the same checks run on a Mac of this project before a
-change is merged; that run has no public log. The tests run in a debug and in a release
-build. The libraries build for Android and iOS; nothing is linked or run there. The
-crate `rtklib2-core` also builds without `std` (feature `libm`) for the bare-metal
+change is merged; that run has no public log. The tests run with debug assertions and in
+a release build. The libraries build for Android and iOS; nothing is linked or run there.
+The crate `rtklib2-core` also builds without `std` (feature `libm`) for the bare-metal
 target `thumbv7em-none-eabihf`; nothing runs there.
 
 <details>

@@ -476,7 +476,16 @@ fn the_head_of_the_table_keeps_the_tails_and_stays_over_the_rows() {
     // In the narrow window the table stands below the plots.
     for width in [800.0, 1280.0] {
         let size = egui::vec2(width, 900.0);
-        texts(&mut app, size);
+        // The scatter plot comes with the end of a computation and moves the table.
+        let end = Instant::now() + Duration::from_secs(60);
+        loop {
+            texts(&mut app, size);
+            if !app.plots.computing() {
+                break;
+            }
+            assert!(Instant::now() < end, "a computation runs");
+            std::thread::sleep(Duration::from_millis(1));
+        }
         // The pointer is over the strips: over a plot the wheel zooms the time.
         scroll_down(&mut app, size, egui::pos2(width - 200.0, 127.0));
         let found = texts(&mut app, size);

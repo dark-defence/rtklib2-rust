@@ -72,6 +72,10 @@ jobs:
             # Why: the build check of rtklib2-core without std. See the step
             # "Build rtklib2-core for a bare-metal target".
             nostd: thumbv7em-none-eabihf
+            # Why: the test profile in Cargo.toml optimizes the numeric crates.
+            # This job shows that the tests also pass with no optimization. It has
+            # no GUI crate, so it has the time for it.
+            test_profile: --profile dev
           - os: ubuntu-22.04
             toolchain: stable
             desktop_target: x86_64-unknown-linux-gnu
@@ -98,6 +102,11 @@ jobs:
           # crate too. Cargo.toml of the GUI crate says rust-version 1.95.
           - toolchain: "1.89"
             exclude_gui: --exclude rtklib2-gui
+    # Why: no job uses incremental data, and a backtrace needs only line numbers.
+    # Without the rest the build is shorter and its cache smaller.
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
     # Why the anchor: the job check-macos-arm64 runs the same steps.
     steps: &check_steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -128,6 +137,36 @@ jobs:
       # Why: the lines "host:" and "release:" show the system, the CPU type and the
       # Rust version that this job really used.
       - run: rustc -vV
+      # Why: the packages from crates.io take most of the build time, and they
+      # change only with Cargo.lock. The cache holds their build output, never the
+      # one of the crates of this repository. The key names the system image, the
+      # toolchain and the manifests; Cargo itself builds again what does not fit.
+      # There is no restore-keys, so another key builds from zero.
+      # A run that builds the archives uses no cache: they come from a clean build.
+      # Only a push to dev and a run by hand write the cache. A pull request to dev
+      # reads the one of dev and writes none, so that it cannot push the caches of
+      # dev out of the storage limit. A run by hand on a branch can.
+      - name: Name the build cache
+        id: build_cache
+        if: inputs.desktop_archives != true
+        env:
+          MANIFESTS: ${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/*/Cargo.toml') }}
+        run: |
+          rust=$(rustc -vV | git hash-object --stdin)
+          echo "key=build-${{ matrix.os }}-$ImageOS-${{ matrix.toolchain }}-$rust-$MANIFESTS" >> "$GITHUB_OUTPUT"
+          case "$GITHUB_EVENT_NAME $GITHUB_REF" in
+            "push refs/heads/dev"|workflow_dispatch\ *) echo "save=true" >> "$GITHUB_OUTPUT";;
+          esac
+      - name: Restore the build cache
+        id: build_cache_restore
+        if: steps.build_cache.outputs.key
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target
+          key: ${{ steps.build_cache.outputs.key }}
       # Why: .github/desktop.py needs Python 3.11 or newer (module tomllib). The
       # python3 of Ubuntu 22.04 is 3.10. The runner image holds newer versions in
       # its tool cache.
@@ -142,7 +181,7 @@ jobs:
         run: python3 -B -m unittest discover -s .github -p test_desktop.py -v
       - run: cargo fmt --check
       - run: cargo clippy --locked --workspace ${{ matrix.exclude_gui }} --all-targets -- -D warnings
-      - run: cargo test --locked --workspace ${{ matrix.exclude_gui }}
+      - run: cargo test --locked --workspace ${{ matrix.exclude_gui }} ${{ matrix.test_profile }}
       # Why: the feature libm is the path without std for small boards. The
       # default build tests the std math only. These two steps run the lints and
       # the tests of the core on the libm path on every host. The results can
@@ -151,7 +190,7 @@ jobs:
       # library crates with the ones of the GUI crate and could hide a feature
       # that the core misses. This also needs no --exclude rtklib2-gui.
       - run: cargo clippy --locked -p rtklib2-core --all-targets --no-default-features --features libm -- -D warnings
-      - run: cargo test --locked -p rtklib2-core --no-default-features --features libm
+      - run: cargo test --locked -p rtklib2-core --no-default-features --features libm ${{ matrix.test_profile }}
       # Why --lib and not "cargo check": "cargo check" stops before code
       # generation, so it does not prove that the code compiles to machine code of
       # the target. "cargo build --lib" does, and it does not link, so it needs no
@@ -193,6 +232,28 @@ jobs:
       # No run on a pull request or a push has macOS ARM64: see the job
       # check-macos-arm64.
       - run: cargo test --locked --workspace ${{ matrix.exclude_gui }} --release
+      # Why: without this step the cache would hold the test programs of this
+      # repository: gigabytes that no later run can use. A key is written once.
+      - name: Leave only packages from crates.io in the build folder
+        if: steps.build_cache.outputs.save && steps.build_cache_restore.outputs.cache-hit != 'true'
+        run: |
+          rm -rf target/tmp target/*-*-*
+          for p in crates/*/Cargo.toml; do
+            name=$(sed -n 's/^name = "\(.*\)"$/\1/p' "$p" | head -n 1)
+            test "$name" != rtklib2-fuzz || continue
+            cargo clean --locked -p "$name"
+            cargo clean --locked --release -p "$name"
+          done
+          du -sh target
+      - name: Save the build cache
+        if: steps.build_cache.outputs.save && steps.build_cache_restore.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target
+          key: ${{ steps.build_cache.outputs.key }}
       - name: Build temporary desktop archives
         if: >-
           github.repository == 'dark-defence/rtklib2-rust' &&
