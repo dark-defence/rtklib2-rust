@@ -22,8 +22,10 @@
 //! are the north, east and up values of the file, m), the variation at the nadir angles
 //! 0 to 18 degrees and the time for which each entry holds;
 //! [`AntennaFile::satellite_antennas`] gives the antennas of one time. Of a variation row
-//! (`NOAZI`) 1 to 19 values are read and the last one holds further on; as in RTKLIB-EX,
-//! a row shorter than 60 columns is skipped.
+//! (`NOAZI`) the values of the whole degrees are read: 1 to 19 of them when the zenith
+//! step is 1 degree, every 2nd number of the row for a step of 0.5 degrees, and so on
+//! down to every 10th for 0.1 degrees. The last number of a shorter row holds further
+//! on. As in RTKLIB-EX, a row shorter than 60 columns is skipped.
 //! An entry of a satellite above the satellite numbers of this library is left out
 //! without a note.
 //!
@@ -53,9 +55,12 @@
 //!   left out without a note. ANTEX also allows a satellite entry with a blank serial
 //!   field (a whole satellite type); it is read as a receiver antenna, as in RTKLIB-EX.
 //! - KD-AN3: a receiver entry whose zenith grid does not start at 0 with a step of 5
-//!   degrees, and a satellite entry whose grid does not start at 0 with a step of 1
-//!   degree, is left out and named in the notes. RTKLIB-EX does not read the grid and
-//!   takes the values as if it had these numbers.
+//!   degrees is left out and named in the notes. A satellite entry whose grid starts at
+//!   0 with a step of 1/n degrees (n a whole number from 1 to 10) takes the values at
+//!   the whole degrees. With another grid it keeps its offsets and its dates, has no
+//!   variations (all zero), and is named in the notes; the same when a line with a step
+//!   below 1 degree comes after a variation row. RTKLIB-EX does not read the grid: it
+//!   takes the first 19 numbers of a satellite row as the values at 0 to 18 degrees.
 //! - KD-AN4: an entry with a value that is not a finite number, with missing numbers, a
 //!   satellite entry with a date that cannot be read, or an entry with no end is left out
 //!   and named in the notes. RTKLIB-EX reads 0 for a text that is no number, takes a
@@ -79,7 +84,7 @@
 //!
 //! # Memory and time
 //!
-//! A reader takes the file line by line. It keeps at most 1024 bytes of one line, and
+//! A reader takes the file line by line. It keeps at most 2048 bytes of one line, and
 //! the rest of a longer line is skipped. The time grows with the size of the file, and
 //! the memory of the result grows in proportion to it (a few times its size at most).
 //!
@@ -129,9 +134,10 @@ pub use satellites::SatelliteAntennaEntry;
 use satellites::satellite_slot;
 pub use setup::{AntennaMatch, AntennaSetup, set_up_antenna};
 
-/// Longest line that a reader keeps (bytes). The longest line of a calibration file is
-/// an azimuth row of ANTEX, far below this.
-const LINE_LIMIT: usize = 1024;
+/// Longest line that a reader keeps (bytes). A variation row of a satellite with a step
+/// of 0.1 degrees up to 18 degrees has 1456; the other lines of a calibration file are
+/// far shorter.
+const LINE_LIMIT: usize = 2048;
 
 /// Metres of one millimetre, the unit of the calibration files.
 const MM_TO_M: f64 = 1e-3;
@@ -155,8 +161,12 @@ const SATELLITE_ID_LENGTH: usize = 3;
 /// Start of the zenith grid that is read (degrees).
 const GRID_START_DEG: f64 = 0.0;
 
-/// Step of the nadir grid of a satellite antenna that is read (degrees).
-const SATELLITE_STEP_DEG: f64 = 1.0;
+/// Largest number of grid steps in one degree of the nadir grid of a satellite antenna:
+/// ANTEX writes the step with one decimal (ANTEX 1.4).
+const MAX_STEPS_PER_DEGREE: f64 = 10.0;
+
+/// Largest difference from one degree of the whole steps that make it up.
+const STEP_TOLERANCE_DEG: f64 = 1e-9;
 
 /// Width of the date and the time of a validity line.
 const DATE_WIDTH: usize = 43;
@@ -183,21 +193,22 @@ pub struct AntennaFile {
     pub antennas: Vec<CalibratedAntenna>,
     /// The satellite antenna entries, in the order of the file. NGS files have none.
     pub satellites: Vec<SatelliteAntennaEntry>,
-    /// The entries that were left out.
+    /// What was left out: whole entries, and the variations of a satellite entry
+    /// ([`AntennaNoteKind::OtherSatelliteGrid`]).
     pub notes: Vec<AntennaNote>,
 }
 
-/// An entry that a reader left out, with the line where it was seen.
+/// What a reader left out, with the line where it was seen.
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq)]
 pub struct AntennaNote {
     /// Line number in the file, from 1.
     pub line: usize,
-    /// Why the entry was left out.
+    /// Why it was left out.
     pub kind: AntennaNoteKind,
 }
 
-/// Why an entry was left out.
+/// Why something was left out.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AntennaNoteKind {
@@ -207,7 +218,9 @@ pub enum AntennaNoteKind {
     Unfinished,
     /// The zenith grid does not start at 0 with a step of 5 degrees.
     OtherGrid,
-    /// The zenith grid of a satellite does not start at 0 with a step of 1 degree.
+    /// The zenith grid of a satellite does not start at 0 with a step that goes a whole
+    /// number of times, at most 10, into 1 degree, or such a step below 1 degree comes
+    /// after a variation row. Only the variations are left out; the entry stays.
     OtherSatelliteGrid,
     /// A validity date of a satellite cannot be read.
     BadDate,
@@ -222,11 +235,15 @@ impl fmt::Display for AntennaNote {
                 "the zenith grid does not start at 0 with a step of 5 degrees"
             }
             AntennaNoteKind::OtherSatelliteGrid => {
-                "the zenith grid of a satellite does not start at 0 with a step of 1 degree"
+                "the zenith grid of a satellite does not give its values at whole degrees"
             }
             AntennaNoteKind::BadDate => "a validity date cannot be read",
         };
-        write!(f, "antenna entry left out at line {}: {reason}", self.line)
+        let what = match self.kind {
+            AntennaNoteKind::OtherSatelliteGrid => "antenna variations",
+            _ => "antenna entry",
+        };
+        write!(f, "{what} left out at line {}: {reason}", self.line)
     }
 }
 
@@ -291,8 +308,15 @@ struct Block {
     /// The slot of the frequency section that is open.
     slot: Option<usize>,
     phase_centers: Vec<PhaseCenter>,
+    /// Numbers of a variation row of a satellite from one whole degree to the next, as
+    /// the grid says. `None`: no grid line, which reads as a step of 1 degree.
+    stride: Option<usize>,
+    /// A variation row of a satellite has been read.
+    row_read: bool,
     /// The first reason to leave the entry out.
     problem: Option<AntennaNote>,
+    /// The zenith grid of a satellite is another one: its variations are left out.
+    other_grid: Option<AntennaNote>,
 }
 
 impl Block {
@@ -333,18 +357,29 @@ impl Block {
             .split(u8::is_ascii_whitespace)
             .filter(|token| !token.is_empty())
             .map(|token| parse_number(token).ok().flatten());
-        let (want, other) = if self.satellite {
-            (SATELLITE_STEP_DEG, AntennaNoteKind::OtherSatelliteGrid)
-        } else {
-            (VARIATION_STEP_DEG, AntennaNoteKind::OtherGrid)
-        };
         match (degrees.next(), degrees.next(), degrees.next()) {
             (Some(Some(start)), Some(Some(_)), Some(Some(step))) => {
-                if start != GRID_START_DEG || step != want {
-                    self.fail(number, other);
+                if self.satellite {
+                    self.read_satellite_grid(start, step, number);
+                } else if start != GRID_START_DEG || step != VARIATION_STEP_DEG {
+                    self.fail(number, AntennaNoteKind::OtherGrid);
                 }
             }
             _ => self.fail(number, AntennaNoteKind::NotANumber),
+        }
+    }
+
+    /// Takes the stride of the variation rows from the grid of a satellite, or notes a
+    /// grid that has none.
+    fn read_satellite_grid(&mut self, start: f64, step: f64, number: usize) {
+        // A row read before this line was read with a stride of 1.
+        let stride = steps_per_degree(step)
+            .filter(|&stride| start == GRID_START_DEG && (stride == 1 || !self.row_read));
+        if stride.is_some() {
+            self.stride = stride;
+        } else {
+            let kind = AntennaNoteKind::OtherSatelliteGrid;
+            self.other_grid = Some(AntennaNote { line: number, kind });
         }
     }
 
@@ -373,26 +408,36 @@ impl Block {
     }
 
     fn read_variation(&mut self, slot: usize, data: &[u8], number: usize) {
+        // A receiver row holds one number for each value.
+        let stride = self.stride.filter(|_| self.satellite).unwrap_or(1);
+        let wanted = (VARIATION_VALUES - 1) * stride + 1;
         let mut variation = [0.0; VARIATION_VALUES];
         let mut count = 0_usize;
-        for (value, token) in variation.iter_mut().zip(millimetres(data)) {
-            let Some(token) = token else {
+        let mut last = 0.0;
+        for (index, token) in millimetres(data).take(wanted).enumerate() {
+            let Some(value) = token else {
                 return self.fail(number, AntennaNoteKind::NotANumber);
             };
-            *value = token;
-            count += 1;
+            if index % stride == 0
+                && let Some(kept) = variation.get_mut(index / stride)
+            {
+                *kept = value;
+            }
+            last = value;
+            count = index + 1;
         }
-        // A short row repeats its last value up to the horizon.
-        let Some(last) = count.checked_sub(1).and_then(|i| variation.get(i).copied()) else {
+        if count == 0 {
             return self.fail(number, AntennaNoteKind::NotANumber);
-        };
-        for value in variation.iter_mut().skip(count) {
+        }
+        // The last number of a short row holds up to the horizon.
+        for value in variation.iter_mut().skip(count.div_ceil(stride)) {
             *value = last;
         }
         if !self.satellite {
             self.center(slot).variation = variation;
         } else if let Some(row) = self.antenna.variations.get_mut(slot) {
             *row = variation;
+            self.row_read = true;
         }
     }
 
@@ -439,6 +484,11 @@ impl Block {
         if let Some(note) = self.problem {
             file.notes.push(note);
         } else {
+            if let Some(note) = self.other_grid {
+                // The values belong to other angles. The offsets do not depend on them.
+                self.antenna.variations = SatelliteAntenna::default().variations;
+                file.notes.push(note);
+            }
             self.antenna.satellite_type = self.name;
             file.satellites.push(SatelliteAntennaEntry {
                 satellite,
@@ -476,6 +526,16 @@ fn is_satellite_id(serial: &str) -> bool {
     serial.len() == SATELLITE_ID_LENGTH
         && chars.next().and_then(System::from_letter).is_some()
         && chars.all(|c| c.is_ascii_digit())
+}
+
+/// The number of grid steps of `step` degrees in one degree, when it is a whole number
+/// from 1 to [`MAX_STEPS_PER_DEGREE`].
+fn steps_per_degree(step: f64) -> Option<usize> {
+    let steps = (1.0 / step).round();
+    let whole = (1.0..=MAX_STEPS_PER_DEGREE).contains(&steps)
+        && (steps * step - 1.0).abs() <= STEP_TOLERANCE_DEG;
+    // A whole number from 1 to 10 converts exactly.
+    whole.then_some(steps as usize)
 }
 
 /// The slot of a `START OF FREQUENCY` line, for the sections of GPS.

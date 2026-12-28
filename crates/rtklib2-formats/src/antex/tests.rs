@@ -115,8 +115,8 @@ fn another_zenith_grid_leaves_the_entry_out() {
 
 #[test]
 fn a_satellite_antenna_is_never_a_receiver_antenna() {
-    // A satellite grid has a step of 1 degree, so this one makes the entry broken.
-    let grid = labelled("     0.0  13.0   5.0", "ZEN1 / ZEN2 / DZEN");
+    // A date that cannot be read makes the entry of a satellite broken.
+    let date = labelled("  2015    13     1     0     0    0.0000000", "VALID FROM");
     let bad = section("G01", "      NORTH     2.00      3.00", &row(1.0));
     let good = section("G01", "      1.00      2.00      3.00", &row(1.0));
     // E51 to C61 are above the satellite numbers of this library; S20 is the letter
@@ -132,7 +132,7 @@ fn a_satellite_antenna_is_never_a_receiver_antenna() {
         };
         let field = format!("{serial:<20}{numbers}");
         let text = [
-            antenna("BLOCK IIA", &field, &[grid.as_str(), &bad].concat()),
+            antenna("BLOCK IIA", &field, &[date.as_str(), &bad].concat()),
             antenna("A               NONE", "", &good),
             labelled("", "START OF ANTENNA"),
             labelled(&format!("{:<20}{field}", "BLOCK IIA"), "TYPE / SERIAL NO"),
@@ -341,7 +341,6 @@ fn satellite_entries_keep_their_values_and_their_dates() {
 fn a_bad_satellite_entry_is_named_in_the_notes() {
     let offset = satellite_section("G01", "      1.00      2.00      3.00");
     for (first, kind) in [
-        (grid("5.0"), AntennaNoteKind::OtherSatelliteGrid),
         (
             labelled("  2015    13     1     0     0    0.0000000", "VALID FROM"),
             AntennaNoteKind::BadDate,
@@ -368,6 +367,113 @@ fn a_bad_satellite_entry_is_named_in_the_notes() {
     let file = read(&open);
     assert!(file.satellites.is_empty());
     assert_eq!(file.notes[0].kind, AntennaNoteKind::Unfinished);
+}
+
+// Expected values: the offsets of the made-up entry; its variations belong to angles
+// that the grid does not give (KD-AN3).
+#[test]
+fn a_satellite_entry_with_another_grid_keeps_its_offsets_only() {
+    let offset = satellite_section("G01", "      1.00      2.00      3.00");
+    for first in [
+        grid("5.0"),
+        grid("2.0"),
+        grid("0.3"),
+        grid("0.0"),
+        grid("-0.5"),
+        // 20 steps in a degree.
+        grid("0.05"),
+        labelled("     1.0  14.0   1.0", "ZEN1 / ZEN2 / DZEN"),
+        labelled("     0.5  14.0   0.5", "ZEN1 / ZEN2 / DZEN"),
+    ] {
+        // Also with the grid line behind the values.
+        for body in [format!("{first}{offset}"), format!("{offset}{first}")] {
+            let file = read(&antenna("GALILEO-2", "G01", &body));
+            let [entry] = &file.satellites[..] else {
+                panic!("one entry: {:?}", file.satellites);
+            };
+            let up = (entry.antenna.offsets[0][2] * 1e9).round();
+            assert_eq!(up, 3e6);
+            let variations = entry.antenna.variations;
+            assert_eq!(variations, SatelliteAntenna::default().variations);
+            let [note] = &file.notes[..] else {
+                panic!("one note: {:?}", file.notes);
+            };
+            assert_eq!(note.kind, AntennaNoteKind::OtherSatelliteGrid);
+            assert!(note.to_string().starts_with("antenna variations left out"));
+        }
+    }
+}
+
+/// The numbers of a variation row; the number at the place `i` is `i + 0.5` mm. A short
+/// row is filled with blanks up to the column of a label.
+fn numbered_row(count: u32) -> String {
+    let values: String = (0..count)
+        .map(|i| format!("{:8.2}", f64::from(i) + 0.5))
+        .collect();
+    format!("{values:<52}")
+}
+
+// Expected values: the number that the made-up row holds at the angle of each whole
+// degree, place `degree * n` for a step of 1/n degrees; the last number further on.
+#[test]
+fn a_satellite_grid_of_part_degrees_gives_the_values_at_whole_degrees() {
+    for (step, n, count) in [
+        ("1.0", 1, 15),
+        ("1.0", 1, 25),
+        ("0.5", 2, 1),
+        // Ends at 14 degrees, at 14.5 degrees and at 18 degrees, and goes further.
+        ("0.5", 2, 29),
+        ("0.5", 2, 30),
+        ("0.5", 2, 37),
+        ("0.5", 2, 41),
+        ("0.25", 4, 73),
+        ("0.2", 5, 72),
+        // The longest row that is used, 181 numbers.
+        ("0.1", 10, 181),
+    ] {
+        let offset = "      1.00      2.00      3.00";
+        let body = format!(
+            "{}{}",
+            grid(step),
+            section("G01", offset, &numbered_row(count))
+        );
+        let file = read(&antenna("GALILEO-2", "G01", &body));
+        assert_eq!(file.notes, [], "{step} {count}");
+        let got = file.satellites[0].antenna.variations[0];
+        for (degree, got) in (0_u32..).zip(got) {
+            let place = (degree * n).min(count - 1);
+            let want = (f64::from(place) + 0.5) * 1e-3;
+            assert_eq!(got, want, "{step} {count}: {degree} degrees");
+        }
+    }
+}
+
+// Expected values: a row before the grid line has been read with a step of 1 degree,
+// so only that step holds for it.
+#[test]
+fn a_grid_line_behind_a_row_holds_only_with_a_step_of_one_degree() {
+    for (step, notes) in [("1.0", 0), ("0.5", 1)] {
+        let offset = satellite_section("G01", "      1.00      2.00      3.00");
+        let body = format!("{offset}{}", grid(step));
+        let file = read(&antenna("GALILEO-2", "G01", &body));
+        assert_eq!(file.notes.len(), notes, "{step}");
+        let zero = file.satellites[0].antenna.variations == [[0.0; 19]; 4];
+        assert_eq!(zero, notes == 1, "{step}");
+    }
+}
+
+// Expected value: the kind of the note of a row with a text that is no number.
+#[test]
+fn a_bad_number_between_two_whole_degrees_is_named() {
+    let bad = numbered_row(9).replace("1.50", "1.5x");
+    let body = format!(
+        "{}{}",
+        grid("0.5"),
+        section("G01", "      1.00      2.00      3.00", &bad)
+    );
+    let file = read(&antenna("GALILEO-2", "G01", &body));
+    assert!(file.satellites.is_empty());
+    assert_eq!(file.notes[0].kind, AntennaNoteKind::NotANumber);
 }
 
 // Expected values: the dates of the made-up entries; the rule of the first entry that

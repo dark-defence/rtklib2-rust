@@ -682,10 +682,13 @@ Programs (8).
   the variation values as values at 0, 5, ... 90 degrees, those of a satellite as values
   at the nadir angles 0, 1, ... 18 degrees. With another step they apply at wrong angles.
 - rtklib2 does: Leaves out a receiver antenna with a grid that does not start at 0 with a
-  step of 5 degrees and a satellite antenna with a grid that does not start at 0 with a
-  step of 1 degree, and names its line.
+  step of 5 degrees, and names its line. A satellite antenna with a grid that starts at 0
+  with a step of 1/n degrees (n from 1 to 10) takes the values at the whole degrees. With
+  another grid it keeps its offsets, gets no variations, and is named.
 - Effect: No correction with values at wrong angles. All 382 receiver antennas of the
-  IGS file `igs14.atx` start at 0 with a step of 5 degrees.
+  IGS file `igs14.atx` start at 0 with a step of 5 degrees. Satellite antennas of that
+  file, such as those of `E01` and `J02`, have a step of 0.5 degrees: their offsets are
+  those of C, their nadir variations differ.
 
 ### KD-AN5
 
