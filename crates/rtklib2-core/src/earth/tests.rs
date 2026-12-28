@@ -36,6 +36,29 @@ const MATRIX: [MatrixLine; 4] = [
      1.759936017569093),
 ];
 
+type BodiesLine = (i64, f64, [f64; 3], [f64; 3], [f64; 3]);
+
+/// Lines of kind `bodies`: time, xp, yp, UT1-UTC, sun, moon.
+#[rustfmt::skip]
+const BODIES: [BodiesLine; 4] = [
+    (920505600, 0.0, [3.2676442106782727e-07, 1.1981200501259963e-06, 0.64923200000000003],
+     [-147108887575.82053, -7626667438.3398867, -17297062662.7286],
+     [365347531.22229868, 152074010.71061382, 14646947.847759338]),
+    (1293782950, 0.0, [0.0, 0.0, 0.0],
+     [70514086098.109329, 115501268724.95883, -57676433937.928879],
+     [350404068.95626569, 30730626.083315987, -136977554.94753098]),
+    (1782030240, 0.0, [2.9088820866572157e-06, -2.9088820866572157e-06, 0.89000000000000001],
+     [80308736056.556854, 114045909878.76323, 60468039409.50367],
+     [-286369225.57033807, 257394565.85300216, 5564081.2542382944]),
+    (1483228800, 0.10000000000000001, [0.0, 0.0, -0.34999999999999998],
+     [-135401503252.02631, -2640482027.3636975, -57428863770.568237],
+     [-316095980.06025279, -206614131.89296478, -102618883.51826647]),
+];
+
+/// Bounds of a coordinate of the sun and of the moon (m), for the same reason.
+const SUN_BOUND_M: f64 = 0.01;
+const MOON_BOUND_M: f64 = 1e-5;
+
 /// Bound of an element of the matrix: the sine and the cosine of another math library can
 /// differ by a unit in the last place.
 const MATRIX_BOUND: f64 = 5e-15;
@@ -72,6 +95,21 @@ fn rotation_matrix_of_the_stored_lines() {
         let got = eci_to_ecef(time(secs, frac), &orientation(erp));
         assert_eq!(got.gmst.to_bits(), want_gmst.to_bits());
         assert_matrix(&got.matrix, &want);
+    }
+}
+
+#[test]
+fn sun_and_moon_of_the_stored_lines() {
+    for (secs, frac, erp, sun, moon) in BODIES {
+        let utc = time(secs, frac);
+        let got = sun_moon_positions(utc, &orientation(erp));
+        for (value, want) in got.sun.into_array().iter().zip(sun) {
+            assert!((value - want).abs() <= SUN_BOUND_M, "sun {value} {want}");
+        }
+        for (value, want) in got.moon.into_array().iter().zip(moon) {
+            assert!((value - want).abs() <= MOON_BOUND_M, "moon {value} {want}");
+        }
+        assert_eq!(got.gmst.to_bits(), gmst(utc, erp[2]).to_bits());
     }
 }
 

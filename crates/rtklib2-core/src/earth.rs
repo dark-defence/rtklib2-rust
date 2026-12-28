@@ -1,6 +1,7 @@
 // Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu. BSD 2-Clause license, see LICENSE.
 
-//! Earth rotation: sidereal time and the matrix from inertial to Earth-fixed axes.
+//! Earth rotation: sidereal time, the matrix from inertial to Earth-fixed axes, and the
+//! positions of the sun and the moon.
 //!
 //! The inertial axes are the mean equator and equinox of J2000. The Earth-fixed axes are
 //! those of the terrestrial reference frame of the Earth orientation values. The matrix
@@ -30,12 +31,15 @@
 //! ```
 
 mod nutation;
+mod sun_moon;
 
 use crate::consts::AS2R;
+use crate::coord::EcefPosition;
 use crate::math;
 use crate::time::{SECS_PER_DAY, SECS_PER_MIN, Time};
 use core::f64::consts::PI;
 use nutation::nutation;
+pub use sun_moon::sun_moon_positions;
 
 /// Days of a Julian century.
 const DAYS_PER_CENTURY: f64 = 36525.0;
@@ -123,6 +127,18 @@ pub struct EarthOrientation {
 pub struct EciToEcef {
     /// Rows of the matrix: `ecef[i]` is the sum of `matrix[i][j] * eci[j]`.
     pub matrix: [[f64; 3]; 3],
+    /// Greenwich mean sidereal time (rad), as [`gmst`] gives it.
+    pub gmst: f64,
+}
+
+/// Positions of the sun and the moon in Earth-fixed axes at one time, as
+/// [`sun_moon_positions`] gives them.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SunMoon {
+    /// Sun (m).
+    pub sun: EcefPosition,
+    /// Moon (m).
+    pub moon: EcefPosition,
     /// Greenwich mean sidereal time (rad), as [`gmst`] gives it.
     pub gmst: f64,
 }

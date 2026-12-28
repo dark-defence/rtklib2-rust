@@ -2845,6 +2845,22 @@ Each row below is complete on its own, with the C place at the reference commit.
 
 These behaviors of the C code are kept on purpose.
 
+### Sun and moon position
+
+- Kind: kept as RTKLIB-EX.
+- Defined in: `rtklib2_core::earth::sun_moon_positions` (file
+  `crates/rtklib2-core/src/earth/sun_moon.rs`).
+- C place: `src/rtkcmn.c`: functions `sunpos_eci` and `moonpos_eci`, lines 3966-4071;
+  function `sunmoonpos`, lines 4082-4104.
+- C does: The low-precision series give coordinates of date. `eci2ecef` then applies the
+  precession from J2000 to them again.
+- rtklib2 does: The same, so that results can be compared with those of RTKLIB-EX.
+- Effect: Against the DE405 values of the unit test `t_ppp.c` for 2010-12-31 the sun is
+  0.15 degrees and the moon 0.14 degrees off. The mean error of the sun grows: 0.21 degrees
+  in 2015, 0.30 in 2021, 0.38 in 2027. A solid earth tide computed from these positions
+  changes by at most 3.6 mm (mean 0.9 mm, 1,440 hours of 2026, against the build of
+  RTKLIB-EX with the SOFA routines).
+
 ### Antenna corrections
 
 - Kind: kept as in C.
