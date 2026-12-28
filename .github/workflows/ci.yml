@@ -178,7 +178,7 @@ jobs:
           echo "$bin" >> "$GITHUB_PATH"
       - name: Check desktop build rules
         if: matrix.toolchain == 'stable'
-        run: python3 -B -m unittest discover -s .github -p test_desktop.py -v
+        run: python3 -B -m unittest discover -s .github -p 'test_*.py' -v
       - run: cargo fmt --check
       - run: cargo clippy --locked --workspace ${{ matrix.exclude_gui }} --all-targets -- -D warnings
       - run: cargo test --locked --workspace ${{ matrix.exclude_gui }} ${{ matrix.test_profile }}
