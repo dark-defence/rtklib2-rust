@@ -135,6 +135,16 @@ SETUP_SCRIPT = desktop.ROOT / ".github/setup.iss"
 SETUP_COMPILER = "Inno Setup 6/ISCC.exe"
 SETUP_BUILD_CHECKS = ["programs equal those of their archives, with the header of their CPU type",
                       "license texts of both archives are complete"]
+# No window and no question, for the setup program and for the removal.
+SETUP_SILENT = ("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART")
+SETUP_TIMEOUT_SECONDS = 300
+# The program that removes starts a copy of itself and can end before the copy is done.
+REMOVAL_SECONDS = 60
+UNINSTALL_KEY = r"Software\Microsoft\Windows\CurrentVersion\Uninstall"
+ENTRY_VALUES = ("DisplayName", "DisplayVersion", "DisplayIcon", "InstallLocation", "UninstallString")
+UNINSTALLER_FILES = {"unins000.exe", "unins000.dat"}
+SHORTCUT_SCRIPT = ("$link = (New-Object -ComObject WScript.Shell).CreateShortcut($env:SHORTCUT); "
+                   "ConvertTo-Json @($link.TargetPath, $link.WorkingDirectory)")
 
 # Environment names of the signing values. All five, or none.
 SIGNING_NAMES = ("MACOS_CERTIFICATE_P12", "MACOS_CERTIFICATE_PASSWORD", "MACOS_NOTARY_KEY",
@@ -668,6 +678,113 @@ def make_windows(args):
                         tools=[compiler], checks=SETUP_BUILD_CHECKS)
 
 
+def find_setup(folder, head, sources):
+    """The downloaded setup program and its record. The download makes a folder for
+    each artifact only when there is more than one: then the newest attempt counts."""
+    record_name = "packages-windows.json"
+    if not (folder / record_name).is_file():
+        found = [(int(match[1]), path) for path in folder.iterdir()
+                 if (match := re.fullmatch(r"package-windows-\d+-(\d+)", path.name))]
+        require(found, "missing setup program")
+        folder = max(found)[1]
+    record = json.loads(desktop.regular_bytes(folder / record_name))
+    require(record["head"] == head and record["version"] == desktop.VERSION
+            and [item["sha256"] for item in record["sources"]] == [source["sha256"] for source in sources],
+            "the setup program is from another run")
+    package = folder / setup_name()
+    data = desktop.regular_bytes(package)
+    require(record["package"] == dict(name=package.name, bytes=len(data), sha256=sha256(data)),
+            "setup program sum differs")
+    require(desktop.regular_bytes(folder / (package.name + ".sha256"))
+            == f"{sha256(data)}  {package.name}\n".encode(), "setup program checksum file differs")
+    return package, record
+
+
+def installed_places():
+    """Folder of the program and its Start menu file, for the current user."""
+    folder = Path(os.environ["LOCALAPPDATA"]) / "Programs" / TITLE
+    menu = Path(os.environ["APPDATA"]) / "Microsoft/Windows/Start Menu/Programs"
+    return folder, menu / f"{TITLE}.lnk"
+
+
+def installed_entry():
+    """The entry of the list of installed apps of the current user, or None."""
+    import winreg  # Only Windows has it.
+
+    script = SETUP_SCRIPT.read_text(encoding="utf-8")
+    app_id = re.search(r"^AppId=([0-9A-F-]+)$", script, re.M)[1]
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, f"{UNINSTALL_KEY}\\{app_id}_is1") as key:
+            return {name: winreg.QueryValueEx(key, name)[0] for name in ENTRY_VALUES}
+    except FileNotFoundError:
+        return None
+
+
+def same_path(first, second):
+    first, second = (os.path.normcase(os.path.normpath(path)) for path in (first, second))
+    return first == second
+
+
+def check_installed(source, texts):
+    """The installed program, texts, menu file and entry. Returns the entry."""
+    folder, shortcut = installed_places()
+    name = program_name(source["target"])
+    program = folder / name
+    found = {path.relative_to(folder).as_posix(): path.read_bytes() for path in folder.rglob("*")
+             if path.is_file()}
+    require(UNINSTALLER_FILES <= set(found), "no program for the removal")
+    require({key: data for key, data in found.items() if key not in UNINSTALLER_FILES}
+            == {**texts, name: source["files"][name]}, "installed files differ from the archive")
+    result = desktop.command([str(program), "--version"], timeout=desktop.STARTUP_TIMEOUT_SECONDS)
+    require(result.stdout.replace(b"\r\n", b"\n") == f"{PROGRAM} {desktop.VERSION}\n".encode(),
+            "wrong version output of the installed program")
+    require(shortcut.is_file(), "no Start menu entry")
+    result = desktop.command(["powershell", "-NoProfile", "-NonInteractive", "-Command", SHORTCUT_SCRIPT],
+                             timeout=desktop.STARTUP_TIMEOUT_SECONDS,
+                             env=dict(os.environ, SHORTCUT=str(shortcut)))
+    target, working = json.loads(result.stdout)
+    require(same_path(target, program) and same_path(working, os.environ["USERPROFILE"]),
+            "wrong Start menu entry")
+    entry = installed_entry()
+    require(entry is not None, "no entry in the installed apps")
+    require(entry["DisplayName"] == TITLE and entry["DisplayVersion"] == desktop.VERSION
+            and same_path(entry["DisplayIcon"], program) and same_path(entry["InstallLocation"], folder),
+            "wrong entry in the installed apps")
+    return entry
+
+
+def left_over():
+    folder, shortcut = installed_places()
+    places = [("program folder", folder.exists()), ("Start menu entry", shortcut.exists()),
+              ("entry in the installed apps", installed_entry() is not None)]
+    return [what for what, there in places if there]
+
+
+def remove_setup(entry):
+    run_logged([entry["UninstallString"].strip('"'), *SETUP_SILENT], SETUP_TIMEOUT_SECONDS)
+    deadline = time.monotonic() + REMOVAL_SECONDS
+    while left := left_over():
+        require(time.monotonic() < deadline, "the removal left: " + ", ".join(left))
+        time.sleep(1)
+
+
+def check_setup(args):
+    """Installs, starts and removes the setup program on the CPU type of the target."""
+    sources = [read_source(args.artifacts, target, args.head) for target in WINDOWS_TARGETS]
+    source = sources[WINDOWS_TARGETS.index(args.target)]
+    package, record = find_setup(args.packages, args.head, sources)
+    texts = package_texts(sources)
+    require(not left_over(), "the program is installed before the check")
+    install = [str(package), *SETUP_SILENT, "/SP-"]
+    run_logged(install, SETUP_TIMEOUT_SECONDS)
+    check_installed(source, texts)
+    # A second install over the first one writes the program again.
+    (installed_places()[0] / program_name(args.target)).write_bytes(b"old program")
+    run_logged(install, SETUP_TIMEOUT_SECONDS)
+    remove_setup(check_installed(source, texts))
+    return record
+
+
 def main(arguments=None):
     parser = argparse.ArgumentParser(description=__doc__)
     systems = parser.add_subparsers(dest="system", required=True)
@@ -679,18 +796,27 @@ def main(arguments=None):
     macos.set_defaults(make=make_macos)
     windows = systems.add_parser("windows", help="Build the Windows setup program.")
     windows.set_defaults(make=make_windows)
+    for system in (deb, macos, windows):
+        system.add_argument("--output", type=Path, required=True)
+    check = systems.add_parser("check-setup", help="Install, start and remove the Windows setup program.")
+    check.add_argument("--target", required=True, choices=WINDOWS_TARGETS)
+    check.add_argument("--packages", type=Path, required=True)
+    check.set_defaults(make=check_setup, output=None)
     for system in systems.choices.values():
         system.add_argument("--artifacts", type=Path, required=True)
         system.add_argument("--head", required=True)
-        system.add_argument("--output", type=Path, required=True)
     args = parser.parse_args(arguments)
     if args.system == "macos":
         # Before any other program starts.
         args.signing = signing_values(os.environ)
         args.scratch = args.scratch.resolve()
-    args.artifacts, args.output = args.artifacts.resolve(), args.output.resolve()
+    elif args.system == "check-setup":
+        args.packages = args.packages.resolve()
+    args.artifacts = args.artifacts.resolve()
     desktop.source_head(args.head)
-    require(not args.output.exists(), "package output folder already exists")
+    if args.output is not None:
+        args.output = args.output.resolve()
+        require(not args.output.exists(), "package output folder already exists")
     record = args.make(args)
     print(json.dumps(dict(result="PASS", head=args.head, package=record["package"])))
 
