@@ -12,7 +12,7 @@
 //! | `convbin` | A UBX log, through both passes of the converter to RINEX, in memory. |
 //! | `ntrip` | A request or an answer; after a 0 byte, the caster's mountpoint and login. |
 //! | `options` | An option file (`.conf`) and the options that a run takes of it. |
-//! | `pos` | A solution file (`.pos`) and its solutions; also a station file. |
+//! | `pos` | A solution file (`.pos`) and its solutions; also a station, ERP and BLQ file. |
 //! | `rtcm3_stream` | A byte stream, pushed in chunks into the RTCM 3 reader and decoder. |
 //! | `rtcm3_messages` | Payloads packed into valid RTCM 3 frames (CRC passes). |
 //! | `ubx_stream` | A byte stream, pushed in chunks into the UBX reader and decoders. |
@@ -60,13 +60,16 @@
 use std::io::Read;
 
 use rtklib2_core::coord::EnuVector;
+use rtklib2_core::earth::EarthOrientationTable;
 use rtklib2_core::sat::System;
 use rtklib2_core::signal::Code;
 use rtklib2_core::time::Time;
 use rtklib2_formats::antex::{AntennaFile, read_antex, read_ngs, set_up_antenna};
+use rtklib2_formats::blq::find_ocean_loading;
 use rtklib2_formats::convert::options::{ConvertInput, ConvertOptions, InputFormat};
 use rtklib2_formats::convert::scan::scan;
 use rtklib2_formats::convert::write::{RinexOutputs, write_rinex};
+use rtklib2_formats::erp::read_erp;
 use rtklib2_formats::ntrip::{Answer, CasterDecision};
 use rtklib2_formats::options::{OptionSet, read_options};
 use rtklib2_formats::pos::PosReader;
@@ -455,12 +458,29 @@ pub fn ntrip(data: &[u8]) -> usize {
 /// those of the stored station files, and an empty one.
 const STATION_NAMES: [&str; 3] = ["3040", "STR200AUS", ""];
 
+/// A date of the stored ERP files, for the value of a table (Modified Julian Date).
+const ERP_TIME_MJD: f64 = 56228.75;
+
+/// ERP reader, then the value of its table at a time.
+fn earth_rotation(data: &[u8]) {
+    let table = read_erp(data)
+        .ok()
+        .and_then(|records| EarthOrientationTable::try_new(records).ok());
+    let time = Time::from_mjd(ERP_TIME_MJD);
+    if let (Some(table), Ok(time)) = (table, time) {
+        let _ = table.at(time);
+    }
+}
+
 /// Solution file reader. Gives the number of records; each one is also turned into
-/// the common solution. The bytes are also searched as a station position file.
+/// the common solution. The bytes are also searched as a station position file and
+/// a BLQ file, and read as an ERP file.
 pub fn pos(data: &[u8]) -> usize {
     for name in STATION_NAMES {
         let _ = find_station(data, name);
+        let _ = find_ocean_loading(data, name);
     }
+    earth_rotation(data);
     let Ok(reader) = PosReader::new(data) else {
         return 0;
     };
