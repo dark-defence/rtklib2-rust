@@ -8,10 +8,10 @@
 //!
 //! # License
 //!
-//! The source of the solid tide module is a derived work of software of the IERS
-//! Conventions Center, under the IERS Conventions Software License, not only the BSD
-//! 2-Clause license: see the file `LICENSE`. It is not IERS Conventions software, and the
-//! Center has neither distributed nor endorsed it.
+//! The sources of the solid tide module and of the table of tide constituents are derived
+//! works of software of the IERS Conventions Center, under the IERS Conventions Software
+//! License, not only the BSD 2-Clause license: see the file `LICENSE`. They are not IERS
+//! Conventions software, and the Center has neither distributed nor endorsed them.
 //!
 //! # Parts
 //!
@@ -33,6 +33,7 @@
 //! * Earth orientation records serve dates far outside their own too: the pole goes on
 //!   with the last rates, with no limit. See [`EarthOrientationTable::at`].
 
+mod constituents;
 mod pole;
 mod solid;
 #[cfg(test)]

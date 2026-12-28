@@ -30,6 +30,7 @@ IERS Conventions Software License
 The part of the license file below covers these files and no other:
 
   crates/rtklib2-core/src/tides/solid.rs
+  crates/rtklib2-core/src/tides/constituents.rs
 
 These files are derived works of software of the IERS Conventions Center. They are
 not IERS Conventions software, and the Center has neither distributed nor endorsed
