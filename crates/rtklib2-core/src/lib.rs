@@ -15,8 +15,8 @@
 //!   release build can give results that differ in the last bits. The C program
 //!   RTKLIB-EX, built with `-O2` on macOS ARM64, makes the same call. With default `std`
 //!   math on macOS ARM64, release tests require every solution line of all stored RTK
-//!   float runs but two to equal the whole stored C `.pos` text. This check excludes the
-//!   headers. Two runs use separate checks. In `multi_dop`, the changed choice of
+//!   float runs with broadcast ephemeris but two to equal the whole stored C `.pos` text.
+//!   This check excludes the headers. Two runs use separate checks. In `multi_dop`, the changed choice of
 //!   reference satellite can alter deviation digits. In `gps_iflc`, the changed
 //!   ionosphere-free variance and bias units move positions and deviations. The position
 //!   check for this run allows 0.15 m per axis from C. Its deviations are only printed

@@ -25,7 +25,7 @@ use common::{
     DEVIATION_BOUND, Largest, POSITION_BOUND, assert_pos_values, parse_pos_lines, print_largest,
     read_bytes, read_reference_text, str1_epochs, str1_nav, testdata,
 };
-use rtk_harness::{check_post_lines, read_obs_step};
+use rtk_harness::{check_post_values, read_obs_step};
 use rtklib2_core::consts::CLIGHT;
 use rtklib2_core::coord::EcefPosition;
 use rtklib2_core::ephemeris::{EphemerisSource, GroupDelay, Navigation};
@@ -623,12 +623,14 @@ fn solve_rtk(
     result.solutions
 }
 
+/// The stored file comes from a Linux build of RTKLIB-EX (section 71), so the whole text
+/// of its lines is no rule on any platform.
 #[test]
 fn precise_rtk_run_equals_c() {
     let (rover, base, options, base_position) = precise_rtk_run();
     let solutions = solve_rtk(&rover, &base, &options, base_position, &precise_nav());
     assert_eq!(solutions.len(), 120);
-    check_post_lines(
+    check_post_values(
         "rtk_precise_static.pos",
         &read_reference_text("rtk_precise_static.pos"),
         &solutions,
