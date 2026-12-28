@@ -14,8 +14,18 @@ serial port when a receiver is used. On macOS it needs macOS 11 or newer.
 
 ## Start the program
 
-Use the program from the archive of your system, or build it from a source checkout. The
-build needs Rust 1.95 or newer and a C compiler. On Windows on ARM64 the program `clang`
+**macOS.** Open the `.dmg` file and drag **rtklib2 GUI** to **Applications**. If the name
+of the file has `unsigned` in it, macOS stops the first start. Open **System Settings**,
+then **Privacy & Security**, scroll down, choose **Open Anyway** and then **Open**. This is
+needed once. [What Apple says](https://support.apple.com/102445).
+
+**Ubuntu.** `sudo apt install ./<file>.deb` also installs the libraries that the program
+needs. Remove it with `sudo apt remove rtklib2-gui`.
+
+Before you run a file, you can compare its SHA-256 sum with the `.sha256` file beside it.
+
+You can also use the program from the archive of your system, or build it from a source
+checkout. The build needs Rust 1.95 or newer and a C compiler. On Windows on ARM64 the program `clang`
 must also be on your PATH.
 
 ```sh
