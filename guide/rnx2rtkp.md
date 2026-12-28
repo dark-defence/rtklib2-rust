@@ -1,6 +1,6 @@
 # Compute positions from RINEX files
 
-This guide is for version 0.2.0. The guide of each release stays on the branch
+This guide is for version 0.3.0. The guide of each release stays on the branch
 `release/<version>` of the repository.
 
 Pages: [library](library.md), [convbin](convbin.md), [str2str](str2str.md),
@@ -143,8 +143,8 @@ status DGPS (Q=4).
 
 `-p 6` (`fixed`) takes the position of the rover as known. Each solution line shows that
 position; the filter estimates the other values, such as the ambiguities and the
-atmosphere, and the status file holds them. The rover position comes from
-`ant1-postype` of an option file:
+atmosphere, and the status file holds them. A fixed solution (Q=1) can differ from it by a
+very small amount. The rover position comes from `ant1-postype` of an option file:
 
 | `ant1-postype` | Rover position |
 | --- | --- |

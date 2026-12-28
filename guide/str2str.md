@@ -1,6 +1,6 @@
 # Relay and convert streams
 
-This guide is for version 0.2.0. The guide of each release stays on the branch
+This guide is for version 0.3.0. The guide of each release stays on the branch
 `release/<version>` of the repository.
 
 Pages: [library](library.md), [convbin](convbin.md), [rnx2rtkp](rnx2rtkp.md), [GUI](gui.md),
@@ -128,7 +128,9 @@ and file swap can differ from C. Use the same time rules when you exchange repla
 raised to 1000). A positive cycle needs an explicit fixed position: `-p lat lon hgt`
 (degrees and ellipsoidal height in metres) or `-px x y z` (ECEF in metres). The last
 `-p` or `-px` wins. All numbers must be finite. A position also works with `-n 0` or
-without `-n`. The GGA sentence goes to the input after the periodic commands.
+without `-n`. The GGA sentence goes to the input after the periodic commands. Its
+altitude is above the geoid: the height of `-p` or `-px` minus the value of the built-in
+geoid model, which stands in the sentence too.
 
 ```sh
 rtklib2 str2str -in ntrip://127.0.0.1:2101/MOUNT -n 10000 -p 0 0 0 \

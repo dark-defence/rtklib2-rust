@@ -1,6 +1,6 @@
 # Use the library
 
-This guide is for version 0.2.0. The guide of each release stays on the branch
+This guide is for version 0.3.0. The guide of each release stays on the branch
 `release/<version>` of the repository.
 
 Pages: [convbin](convbin.md), [rnx2rtkp](rnx2rtkp.md), [str2str](str2str.md), [GUI](gui.md),
@@ -19,7 +19,8 @@ The release has five packages: four library packages and the program package
 1. `rtklib2-core`: time, coordinates, measurements, broadcast satellite states, single
    point positioning (SPP) and RTK.
 2. `rtklib2-formats`: RINEX, UBX, RTCM 3, conversion and protocol text.
-3. `rtklib2-stream`: serial, files, standard I/O, TCP, UDP, NTRIP and the stream server.
+3. `rtklib2-stream`: serial, files, standard I/O, TCP, UDP, NTRIP, the stream server and
+   the live sessions for single point and RTK.
 4. `rtklib2`: one public entry to the three libraries above.
 5. `rtklib2-cli`: the program `rtklib2` with the commands `convbin`, `str2str` and
    `rnx2rtkp`.
@@ -33,7 +34,7 @@ Most users add only `rtklib2`. It re-exports the modules of `rtklib2-core` and
 Add the library with this command.
 
 ```sh
-cargo add rtklib2@0.2.0
+cargo add rtklib2@0.3.0
 ```
 
 The three other library packages have the same version number. All versions are listed at
@@ -245,9 +246,10 @@ integer search, and a solved epoch has the status `Dgps`.
 `RtkMode::Fixed` takes the position of the rover as known: set `options.rover_position`.
 `Rtk::new` gives `Error::RoverPositionUnknown` when it is `None` or three zeros. The
 position of each solution is that value; the other states, such as the ambiguities and the
-atmosphere, are estimated, so the mode is a check of the data against a known place. Over
-files, `rtklib2_stream::post_files::rover_position` finds the position in the same sources
-as the base position.
+atmosphere, are estimated, so the mode is a check of the data against a known place. A
+fixed solution (Q=1) can differ from it by a very small amount. Over files,
+`rtklib2_stream::post_files::rover_position` finds the position in the same sources as the
+base position.
 
 ## Fixed ambiguities
 
@@ -382,12 +384,12 @@ Positioning:
   broadcast records can supply the positions of SBAS satellites. SBAS corrections are
   not applied.
 - Relative positioning with a fixed base: static, kinematic, static start, DGPS with code
-  only, or a check against a known rover position, on one to
-  four frequencies, over stored epochs forward, backward or combined. An integer ambiguity
-  search in each epoch, continuous, instantaneous or fix-and-hold (the default), can fix the
-  solution. Options include base interpolation, cycle slip checks, a baseline length
-  constraint, an estimated ionosphere or the ionosphere-free combination, and a troposphere
-  model or estimation with gradients.
+  only, or a check against a known rover position, on one to four frequencies, over stored
+  epochs forward, backward or combined. An integer ambiguity search in each epoch,
+  continuous, instantaneous or fix-and-hold (the default), can fix the solution. Options
+  include base interpolation, cycle slip checks, a baseline length constraint, an
+  estimated ionosphere or the ionosphere-free combination, and a troposphere model or
+  estimation with gradients.
 
 Receiver data:
 
@@ -791,6 +793,49 @@ writer put them in the digit after a value, as RTKLIB-EX `convbin` does with the
 `-RCVSTDS`. Ordinary RINEX files hold the signal strength indicator there, and the reader
 reads it as a deviation (a digit 7 after a pseudorange gives 40.96 m), so leave the factor
 at 0 for them.
+
+## Changes in version 0.3.0
+
+These notes are for code that used version 0.2.0. No public item is removed or renamed.
+
+### Code and results that change
+
+- `rtklib2::nmea::gga` with `geoid_separation: None` takes the separation from the
+  built-in geoid model. The altitude is then above the geoid. Version 0.2.0 wrote the
+  height above the ellipsoid and a separation of 0. `Some(0.0)` gives these numbers, and
+  `Some(x)` your own separation. `StreamServer` writes its GGA sentence with `None`.
+- The seventh decimal of the minutes in a GGA sentence can differ by one. It is now
+  rounded as in RTKLIB-EX.
+- `OptionSet` gives engine and writer options for `pos1-posmode` `dgps` and `fixed`,
+  `out-solformat` `nmea` and `out-height` `geodetic`. They are no longer in the lists of
+  unsupported options. Code that ignored these lists gets other results with such a file.
+  `out-nmeaintv1` and `out-nmeaintv2` now set the intervals of NMEA output. New in the
+  lists: `out-geoid` other than `internal` when the file has heights above the geoid, and
+  `ant1-postype` `rtcm` in the mode `fixed` (for `rtk_options` each value but `llh` and
+  `xyz`).
+- `SolutionStatus::Dgps` is also the status of the solutions of the mode `RtkMode::Dgps`;
+  with `output_single` a solution can be `Single`.
+
+### New parts
+
+- `rtklib2::stream::rtk_session` computes live RTK from a rover and a base: `RtkSession`
+  with `RtkSessionOptions`, `BasePosition`, `NavigationSource`, `RtkSessionEvent` and
+  `RtkSessionStats`. See [Live RTK positioning](#live-rtk-positioning).
+- `RtkMode::Dgps` and `RtkMode::Fixed`, with the field `RtkOptions::rover_position`. See
+  [Modes `Dgps` and `Fixed`](#modes-dgps-and-fixed).
+  `rtklib2::stream::post_files::rover_position` finds the rover position over files, and
+  `PostError::NoRoverSinglePoint` says that the data give none.
+- `rtklib2::nmea` writes RMC (`RmcWriter`, and `rmc_empty` for no solution), GST (`gst`),
+  GSA (`gsa`) and GSV (`gsv`, both from `NmeaSatellite`). `GgaFix::from_solution` makes
+  the input of `gga` from a solution.
+- `PosForm::Nmea` writes a solution file of NMEA sentences, at the intervals
+  `PosOptions::nmea_interval` and `nmea_satellite_interval`. `PosWriter::write_satellites`
+  writes GSA and GSV. `PosWriter::course` and `set_course` carry the course of RMC from
+  one writer to the next. See [NMEA output](#nmea-output).
+- `rtklib2::geoid::geoid_height` gives the height of the geoid above the ellipsoid, and
+  `PosOptions::height` with `PosHeight::Geodetic` writes heights above the geoid.
+- `rtklib2::ubx::cfg::keys::NAVSPG_CONSTR_DGNSSTO` names the receiver setting for the
+  greatest age of corrections. It is not in the list `ALL`.
 
 ## Changes in version 0.2.0
 

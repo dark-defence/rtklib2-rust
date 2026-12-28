@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://raw.githubusercontent.com/dark-defence/rtklib2-rust/3b8f9beebfe7fd5147aa68d4722610f5e03498c2/guide/images/logo.svg" width="120" alt="Logo of rtklib2-rust: a satellite sends its signal to a receiver">
+  <img src="https://raw.githubusercontent.com/dark-defence/rtklib2-rust/95e25f5ad9220f51911130e80b84a57a8ea34dd4/guide/images/logo.svg" width="120" alt="Logo of rtklib2-rust: a satellite sends its signal to a receiver">
 </p>
 
 <h1 align="center">rtklib2-rust</h1>
@@ -27,7 +27,7 @@ Tests compare the results with the C program RTKLIB-EX.
 </p>
 
 <p align="center">
-<a href="https://github.com/dark-defence/rtklib2-rust/blob/main/guide/gui.md"><img src="https://raw.githubusercontent.com/dark-defence/rtklib2-rust/3b8f9beebfe7fd5147aa68d4722610f5e03498c2/guide/images/gui-fix-and-sky.png" width="880" alt="Window of rtklib2-gui with the state of the fix and a sky plot"></a><br>
+<a href="https://github.com/dark-defence/rtklib2-rust/blob/main/guide/gui.md"><img src="https://raw.githubusercontent.com/dark-defence/rtklib2-rust/95e25f5ad9220f51911130e80b84a57a8ea34dd4/guide/images/gui-fix-and-sky.png" width="880" alt="Window of rtklib2-gui with the state of the fix and a sky plot"></a><br>
 The desktop program <code>rtklib2-gui</code>.
 </p>
 
@@ -54,73 +54,84 @@ effort.
 - **Ready programs.** Download `rtklib2` and `rtklib2-gui` for six targets. No Rust
   needed.
 
-**Limits of 0.2.0:** no PPP, no moving base, no NMEA output, no SBAS corrections, no
-RINEX 4, no packed input files. See [limits and differences][guide-differences].
+**Limits of 0.3.0:** no PPP, no moving base, no SBAS corrections, no RINEX 4, no packed
+input files. See [limits and differences][guide-differences].
 
 ## A tour
 
-The desktop program `rtklib2-gui` shows and records the data of a u-blox receiver,
-opens recordings, solution files and KML files, and shows them on a map and in plots.
+The desktop program `rtklib2-gui` shows and records the data of a u-blox receiver, takes
+corrections from an NTRIP caster, opens recordings, solution files and KML files, and
+shows them on a map and in plots.
 
 <table>
 <tr>
 <td width="420" valign="top">
-<img src="https://raw.githubusercontent.com/dark-defence/rtklib2-rust/3b8f9beebfe7fd5147aa68d4722610f5e03498c2/guide/images/gui-map.png" width="420" alt="Ways of two receivers at sea along the coast of New Zealand"><br>
+<img src="https://raw.githubusercontent.com/dark-defence/rtklib2-rust/95e25f5ad9220f51911130e80b84a57a8ea34dd4/guide/images/gui-map.png" width="420" alt="Ways of two receivers at sea along the coast of New Zealand"><br>
 <b>Map.</b> Positions of every receiver.
 </td>
 <td width="420" valign="top">
-<img src="https://raw.githubusercontent.com/dark-defence/rtklib2-rust/3b8f9beebfe7fd5147aa68d4722610f5e03498c2/guide/images/gui-satellites.png" width="420" alt="Satellites with their paths around the globe, one with its values"><br>
+<img src="https://raw.githubusercontent.com/dark-defence/rtklib2-rust/95e25f5ad9220f51911130e80b84a57a8ea34dd4/guide/images/gui-satellites.png" width="420" alt="Satellites with their paths around the globe, one with its values"><br>
 <b>Satellites.</b> Where they are around the Earth.
 </td>
 </tr>
 <tr>
 <td width="420" valign="top">
-<img src="https://raw.githubusercontent.com/dark-defence/rtklib2-rust/3b8f9beebfe7fd5147aa68d4722610f5e03498c2/guide/images/gui-compare.png" width="420" alt="Two tracks and a known point, with distances, lines and an ellipse"><br>
+<img src="https://raw.githubusercontent.com/dark-defence/rtklib2-rust/95e25f5ad9220f51911130e80b84a57a8ea34dd4/guide/images/gui-compare.png" width="420" alt="Two tracks and a known point, with distances, lines and an ellipse"><br>
 <b>Compare.</b> Distances between tracks, or to a known point.
 </td>
 <td width="420" valign="top">
-<img src="https://raw.githubusercontent.com/dark-defence/rtklib2-rust/3b8f9beebfe7fd5147aa68d4722610f5e03498c2/guide/images/gui-plots.png" width="420" alt="East, north and up of two solution files over time"><br>
+<img src="https://raw.githubusercontent.com/dark-defence/rtklib2-rust/95e25f5ad9220f51911130e80b84a57a8ea34dd4/guide/images/gui-plots.png" width="420" alt="East, north and up of two solution files over time"><br>
 <b>Plots.</b> Solution files over time.
 </td>
 </tr>
 <tr>
 <td width="420" valign="top">
-<img src="https://raw.githubusercontent.com/dark-defence/rtklib2-rust/3b8f9beebfe7fd5147aa68d4722610f5e03498c2/guide/images/gui-recording.png" width="420" alt="Three tracks of a recording on a map with a time bar and Play"><br>
+<img src="https://raw.githubusercontent.com/dark-defence/rtklib2-rust/95e25f5ad9220f51911130e80b84a57a8ea34dd4/guide/images/gui-recording.png" width="420" alt="Three tracks of a recording on a map with a time bar and Play"><br>
 <b>Recording.</b> Open it and play it again.
 </td>
 <td width="420" valign="top">
-<img src="https://raw.githubusercontent.com/dark-defence/rtklib2-rust/3b8f9beebfe7fd5147aa68d4722610f5e03498c2/guide/images/gui-rinex.png" width="420" alt="Window that lists the RINEX files to make from a recording"><br>
+<img src="https://raw.githubusercontent.com/dark-defence/rtklib2-rust/95e25f5ad9220f51911130e80b84a57a8ea34dd4/guide/images/gui-rinex.png" width="420" alt="Window that lists the RINEX files to make from a recording"><br>
 <b>Make RINEX files.</b> From a recording.
 </td>
 </tr>
 <tr>
 <td width="420" valign="top">
-<img src="https://raw.githubusercontent.com/dark-defence/rtklib2-rust/3b8f9beebfe7fd5147aa68d4722610f5e03498c2/guide/images/gui-dashboard.png" width="420" alt="Plots of satellites, signal strength, accuracy, PDOP and position scatter"><br>
+<img src="https://raw.githubusercontent.com/dark-defence/rtklib2-rust/95e25f5ad9220f51911130e80b84a57a8ea34dd4/guide/images/gui-dashboard.png" width="420" alt="Plots of satellites, signal strength, accuracy, PDOP and position scatter"><br>
 <b>Dashboard.</b> Ten minutes of the fix as plots.
 </td>
 <td width="420" valign="top">
-<img src="https://raw.githubusercontent.com/dark-defence/rtklib2-rust/3b8f9beebfe7fd5147aa68d4722610f5e03498c2/guide/images/gui-signals.png" width="420" alt="Bars of signal strength for each satellite and signal"><br>
+<img src="https://raw.githubusercontent.com/dark-defence/rtklib2-rust/95e25f5ad9220f51911130e80b84a57a8ea34dd4/guide/images/gui-signals.png" width="420" alt="Bars of signal strength for each satellite and signal"><br>
 <b>Signals.</b> Strength of every signal.
 </td>
 </tr>
 <tr>
 <td width="420" valign="top">
-<img src="https://raw.githubusercontent.com/dark-defence/rtklib2-rust/3b8f9beebfe7fd5147aa68d4722610f5e03498c2/guide/images/gui-messages.png" width="420" alt="Table of UBX messages with count and rate"><br>
+<img src="https://raw.githubusercontent.com/dark-defence/rtklib2-rust/95e25f5ad9220f51911130e80b84a57a8ea34dd4/guide/images/gui-messages.png" width="420" alt="Table of UBX messages with count and rate"><br>
 <b>Messages.</b> What the receiver sends, and how often.
 </td>
 <td width="420" valign="top">
-<img src="https://raw.githubusercontent.com/dark-defence/rtklib2-rust/3b8f9beebfe7fd5147aa68d4722610f5e03498c2/guide/images/gui-device.png" width="420" alt="Version strings and radio state of a receiver"><br>
+<img src="https://raw.githubusercontent.com/dark-defence/rtklib2-rust/95e25f5ad9220f51911130e80b84a57a8ea34dd4/guide/images/gui-device.png" width="420" alt="Version strings and radio state of a receiver"><br>
 <b>Device.</b> Version and radio state.
 </td>
 </tr>
 <tr>
 <td width="420" valign="top">
-<img src="https://raw.githubusercontent.com/dark-defence/rtklib2-rust/3b8f9beebfe7fd5147aa68d4722610f5e03498c2/guide/images/gui-configuration.png" width="420" alt="Receiver settings by name, with a button for rover or base"><br>
+<img src="https://raw.githubusercontent.com/dark-defence/rtklib2-rust/95e25f5ad9220f51911130e80b84a57a8ea34dd4/guide/images/gui-configuration.png" width="420" alt="Receiver settings by name, with a button for rover or base"><br>
 <b>Configuration.</b> Settings by name, rover or base.
 </td>
 <td width="420" valign="top">
-<img src="https://raw.githubusercontent.com/dark-defence/rtklib2-rust/3b8f9beebfe7fd5147aa68d4722610f5e03498c2/guide/images/gui-rtklib2.png" width="420" alt="Position of rtklib2 next to the position of the receiver"><br>
+<img src="https://raw.githubusercontent.com/dark-defence/rtklib2-rust/95e25f5ad9220f51911130e80b84a57a8ea34dd4/guide/images/gui-rtklib2.png" width="420" alt="Position of rtklib2 next to the position of the receiver"><br>
 <b>rtklib2.</b> The library computes its own position, live.
+</td>
+</tr>
+<tr>
+<td width="420" valign="top">
+<img src="https://raw.githubusercontent.com/dark-defence/rtklib2-rust/95e25f5ad9220f51911130e80b84a57a8ea34dd4/guide/images/gui-corrections.png" width="420" alt="NTRIP caster with data rate, messages and base station"><br>
+<b>Corrections.</b> Data of a base station from an NTRIP caster.
+</td>
+<td width="420" valign="top">
+<img src="https://raw.githubusercontent.com/dark-defence/rtklib2-rust/95e25f5ad9220f51911130e80b84a57a8ea34dd4/guide/images/gui-rtk.png" width="420" alt="RTK position of rtklib2 with the state of the base station"><br>
+<b>RTK.</b> A position relative to a base station, live.
 </td>
 </tr>
 </table>
@@ -129,21 +140,21 @@ opens recordings, solution files and KML files, and shows them on a map and in p
 
 | Area | Highlights |
 | --- | --- |
-| Positions | Single point from code, velocity from Doppler. RTK with a fixed base, forward, backward or combined over stored epochs, static, kinematic or static start, one to four frequencies. Integer ambiguity search in each epoch, continuous, instantaneous or fix-and-hold (the default, as in RTKLIB; BeiDou left float unless switched on). GLONASS: on, off, auto calibration or fix-and-hold (the default of the library; `rtklib2 rnx2rtkp` without an option file takes `on`, as RTKLIB). Receiver antennas in RTK (ANTEX and NGS files). Positions at time marks. |
+| Positions | Single point from code, velocity from Doppler. DGPS with code only, or a check against a known rover position. Live RTK of a u-blox rover with an RTCM 3 base. RTK with a fixed base, forward, backward or combined over stored epochs, static, kinematic or static start, one to four frequencies. Integer ambiguity search in each epoch, continuous, instantaneous or fix-and-hold (the default, as in RTKLIB; BeiDou left float unless switched on). GLONASS: on, off, auto calibration or fix-and-hold (the default of the library; `rtklib2 rnx2rtkp` without an option file takes `on`, as RTKLIB). Receiver antennas in RTK (ANTEX and NGS files). Positions at time marks. |
 | Satellites | Single point checks against C cover GPS, GLONASS, Galileo, BeiDou and QZSS. SBAS type 9 orbits. NavIC follows the C rules, no stored data checks it. |
 | RINEX | Reads 2.00 to 2.99 and 3.00 to 3.05. Writes 2.10 to 2.12 and 3.00 to 3.05, also from UBX and RTCM 3 logs (`rtklib2 convbin`). |
 | Receiver data | Decodes UBX and RTCM 3. Encodes RTCM 3. |
 | Streams | Serial, files, TCP, UDP and NTRIP. One input, up to four outputs, relayed or converted (`rtklib2 str2str`). |
-| Results | Writes `.pos` text of RTKLIB (degrees, XYZ, baseline, degrees-minutes-seconds, GPST, UTC, JST), with velocity columns and the lines of the processing options. Writes the solution status file of RTK and single point runs. Reads `.pos` text, with velocity columns, and GSI daily coordinates. Reads and writes option files (`.conf`). Computes `.pos` files from RINEX files (`rtklib2 rnx2rtkp`). |
+| Results | Writes `.pos` text of RTKLIB (degrees, XYZ, baseline, degrees-minutes-seconds, GPST, UTC, JST), with velocity columns and the lines of the processing options. Writes heights above the ellipsoid or above the geoid (EGM96), and NMEA sentences. Writes the solution status file of RTK and single point runs. Reads `.pos` text, with velocity columns, and GSI daily coordinates. Reads and writes option files (`.conf`). Computes `.pos` files from RINEX files (`rtklib2 rnx2rtkp`). |
 | Small targets | `rtklib2-core` builds without `std` (with `alloc`, feature `libm`). |
-| Desktop program | Shows u-blox receivers, recordings, solution and KML files on a globe and in plots, with satellites and comparison. Records, makes RINEX files and changes receiver settings. |
+| Desktop program | Shows u-blox receivers, recordings, solution and KML files on a globe and in plots, with satellites and comparison. Records, makes RINEX files and changes receiver settings. Takes corrections from an NTRIP caster and sends them to the receiver on request. Computes a live position, single point or RTK. |
 
 ## Get rtklib2
 
 ### Programs
 
 The archives are on the [releases list][releases]. They are named
-`rtklib2-0.2.0-<target>.tar.gz` (Windows: `.zip`) and have a `.sha256` file. Each holds
+`rtklib2-0.3.0-<target>.tar.gz` (Windows: `.zip`) and have a `.sha256` file. Each holds
 `rtklib2` and `rtklib2-gui`. The six targets are Linux, macOS and Windows on x86-64 and
 ARM64.
 
@@ -185,12 +196,13 @@ corrections on USB. The receiver rejected the read of BBR. Unit tests check the 
 that view. **Restart** was tried once: the receiver gave no data until its USB cable was
 taken out and put back. Writes to the BBR and Flash layers, the return to defaults and
 the other resets have not been tried on a receiver. No other receiver and no other system
-with a receiver was checked.
+with a receiver was checked. Automated tests check the view **Corrections** and RTK in
+the view **rtklib2**.
 
 ### Library
 
 ```sh
-cargo add rtklib2@0.2.0
+cargo add rtklib2@0.3.0
 ```
 
 See [all versions on crates.io][versions]. API docs on docs.rs, latest published
@@ -256,7 +268,7 @@ The [API docs][docs] have more examples, also for RTK.
 | `rtklib2` | One public entry to the three libraries below. Most users add only this. |
 | `rtklib2-core` | Time, coordinates, broadcast orbits, single point and RTK. No file or network access. |
 | `rtklib2-formats` | RINEX, UBX, RTCM 3, conversion, protocol text. |
-| `rtklib2-stream` | Serial, files, TCP, UDP, NTRIP, stream server. |
+| `rtklib2-stream` | Serial, files, TCP, UDP, NTRIP, stream server, live single point and RTK sessions. |
 | `rtklib2-cli` | Program `rtklib2` with `convbin`, `str2str` and `rnx2rtkp`. |
 | `rtklib2-gui` | Desktop program for u-blox receivers. Not on crates.io. |
 
@@ -413,6 +425,12 @@ fixes. The run with dynamics is also checked against surveyed marks, as a guard 
 jumps, not as a claim of accuracy. See the [tests of fixed
 solutions](https://github.com/dark-defence/rtklib2-rust/blob/main/crates/rtklib2-formats/tests/rtk_fix_reference.rs).
 
+Eight stored runs of the modes `dgps` and `fixed` are compared in the same way. Two of
+them equal the C text only after the covariances are rounded to single precision, as C
+holds them. The NMEA sentences are compared with stored text of the C code, except for the
+fixed defects KD-NM1 to KD-NM6. The live RTK session is compared with two stored runs,
+with their epochs given in order.
+
 See the [RTK reference tests](https://github.com/dark-defence/rtklib2-rust/blob/main/crates/rtklib2-formats/tests/rtk_reference.rs) for current
 checks and bounds. The module doc of [`rtklib2_core::rtk`](https://github.com/dark-defence/rtklib2-rust/blob/main/crates/rtklib2-core/src/rtk.rs)
 describes the known differences. These tests check how closely the port agrees with C.
@@ -423,12 +441,92 @@ information. No whole-line assertion applies there.
 
 </details>
 
-## Version 0.2.0
+## Version 0.3.0
 
-If your project or your computer has version 0.1.0 or 0.1.1, read [Who must
-act](#who-must-act) first.
+If your code writes GGA sentences, or you use `rtklib2 str2str -n`, read [What changes
+for users](#what-changes-for-users) first.
 
 ### What is new
+
+Library:
+
+- Live RTK: `rtklib2::stream::rtk_session::RtkSession` takes the bytes of a u-blox rover
+  and of an RTCM 3 base. It gives a position, or the reason why there is none, for each
+  epoch of the rover. It opens no port and no connection.
+- Mode `RtkMode::Dgps`: a position relative to a base from code measurements only.
+- Mode `RtkMode::Fixed`: the position of the rover is given, to check data against a known
+  place.
+- NMEA sentences RMC, GGA, GST, GSA and GSV, one by one or as a solution file
+  (`PosForm::Nmea`).
+- Heights above the geoid from a built-in model, EGM96 on a grid of 1 degree
+  (`rtklib2::geoid`, `PosOptions::height`).
+- Option files take the values for these modes, for NMEA and for heights above the geoid.
+
+Command:
+
+- `rtklib2 rnx2rtkp` has the modes `-p 1` (DGPS) and `-p 6` (fixed), NMEA output with
+  `-n`, and heights above the geoid with `out-height` `geodetic` in an option file.
+  [Guide][guide-rnx2rtkp].
+- NMEA output fixes six defects of RTKLIB-EX: KD-NM1 to KD-NM6 in the [list of fixed
+  defects][guide-fixed-c-defects].
+
+GUI program `rtklib2-gui`:
+
+- New view **Corrections**: takes RTCM 3 data from an NTRIP caster, one connection for
+  each receiver. It lists the mountpoints and shows the state, the data rate, the
+  messages, the base station and its satellites.
+- Sends the corrections to the receiver while a box is on. The box starts off. A warning
+  comes when the receiver ignores corrections because its age limit is 0. Sends the
+  position of the receiver to the caster only while a second box is on. This box goes on
+  by itself when you pick a mountpoint that asks for the position.
+- A recording also saves the corrections, in a file of their own (`.rtcm3`).
+- The map shows the base station, with a line to the receiver and the distance.
+- RTK in the view **rtklib2**, beside single point, with the data of the caster.
+
+### What changes for users
+
+- **Altitude in GGA.** Without a geoid separation of your own (`GgaFix::geoid_separation`
+  is `None`), the altitude is now above the geoid, and the separation comes from the
+  built-in model. Version 0.2.0 wrote the height above the ellipsoid and 0. This also
+  changes the sentence that `rtklib2 str2str -n` and `StreamServer` send. `Some(0.0)`
+  gives the altitude and the separation of before. The command has no option for the old
+  altitude.
+- **Last digit in GGA.** The seventh decimal of the minutes can differ by one: it is now
+  rounded as in RTKLIB-EX.
+- **Option files.** The values `dgps` and `fixed` of `pos1-posmode`, `nmea` of
+  `out-solformat` and `geodetic` of `out-height` now take effect. Version 0.2.0 listed
+  them as not supported, and `rtklib2 rnx2rtkp` refused them.
+- **Status `Dgps`.** It is also the status of the solutions of the new mode
+  `RtkMode::Dgps` (with the option `output_single` a solution can be `Single`).
+- **Take the new version.** `cargo update` does not take 0.3.0 into a project that says
+  `rtklib2 = "0.2"`: write `rtklib2 = "0.3"` or run `cargo add rtklib2@0.3.0`. No public
+  item is removed or renamed. See the [library
+  guide](https://github.com/dark-defence/rtklib2-rust/blob/main/guide/library.md#changes-in-version-030).
+- **GUI program:** the box **rtklib2 SPP** is now **rtklib2 position**.
+
+### Limits
+
+No PPP and no precise orbits. No moving base. RTK with the ionosphere-free combination
+stays float. With a base far away the solution can stay float. No geoid model from a file.
+`rtklib2 rnx2rtkp` writes no GSA and no GSV sentences. NMEA sentences are written, not
+read. No packed RINEX files, no SBAS corrections, no RINEX 4. The single point solution
+has no other choice of ionosphere model (only the values of GPS or QZSS) or of troposphere
+model, and no antenna correction. Antenna files give one GPS value for all systems. No
+earth tides. Live RTK takes a u-blox rover and an RTCM 3 base, and it has no command of
+its own. The base must send its position (message 1005 or 1006), or your code gives it.
+Base data older than 30 seconds are not used by default. The position is in the reference
+frame of the base; nothing converts it. No test compares with RTKLIB-EX a live run whose
+base data are always about 1 second old. In the GUI program: NTRIP 1.0 without encryption,
+no automatic reconnect, the options of RTK cannot be changed, and recordings are computed
+by single point only. A fix can be wrong; no test measures the rate of wrong fixes.
+
+<details>
+<summary>Version 0.2.0</summary>
+
+If your project or your computer has version 0.1.0 or 0.1.1, read **Who must act** below
+first.
+
+**What is new**
 
 Library:
 
@@ -477,7 +575,7 @@ GUI program `rtklib2-gui`:
 - Its own icon. The weight by signal strength is on at the start, so the first live
   position differs from that of 0.1.1.
 
-### Who must act
+**Who must act**
 
 - **Float RTK of 0.1.0 and 0.1.1 with dynamics on (the default) and 15 s or more between
   epochs can give wrong positions.** Take 0.2.0. `cargo update` does not take 0.2.0 into
@@ -493,7 +591,7 @@ GUI program `rtklib2-gui`:
   guide](https://github.com/dark-defence/rtklib2-rust/blob/main/guide/library.md#changes-in-version-020).
 - **GUI program on an Intel Mac:** it needs macOS 11 or newer.
 
-### Limits
+**Limits**
 
 No PPP and no precise orbits. No moving base and no `dgps` or `fixed` mode. RTK with the
 ionosphere-free combination stays float. No NMEA output and no height above the geoid
@@ -502,6 +600,8 @@ solution has no other choice of ionosphere model (only the values of GPS or QZSS
 troposphere model, and no antenna correction. Antenna files give one GPS value for all
 systems. No earth tides. The live position of the GUI program is single point only. No
 test measures the rate of wrong fixes.
+
+</details>
 
 <details>
 <summary>Version 0.1.1</summary>

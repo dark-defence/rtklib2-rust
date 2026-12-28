@@ -25,7 +25,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 TARGETS = {
     "x86_64-unknown-linux-gnu": "tar.gz",
     "aarch64-unknown-linux-gnu": "tar.gz",

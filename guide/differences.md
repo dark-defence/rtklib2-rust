@@ -1,6 +1,6 @@
 # Limits and differences from RTKLIB-EX
 
-This guide is for version 0.2.0. The guide of each release stays on the branch
+This guide is for version 0.3.0. The guide of each release stays on the branch
 `release/<version>` of the repository.
 
 Pages: [library](library.md), [convbin](convbin.md), [rnx2rtkp](rnx2rtkp.md),
@@ -102,7 +102,7 @@ changed branch has a stored comparison on real data.
 
 - **GGA input.** The caller supplies the UTC calendar fields. Without an own geoid
   separation, the built-in geoid model gives it, as in RTKLIB-EX. GGA keeps its own rules
-  for second rounding and the final digit.
+  for second rounding and for minutes that would print as 60.
 - **GLONASS channels.** Without an ephemeris, the channel of an observation header
   cannot supply the G1 and G2 frequency here. With an elevation mask at or below zero, C
   can still create a phase-bias state with that channel. Without the ionosphere-free
@@ -149,7 +149,9 @@ changed branch has a stored comparison on real data.
   change live results.
 - The live RTK session uses for a rover epoch the last complete base epoch with records
   that was pushed before it. The C real-time server uses the first base epoch of one read
-  of its streams, so the two can pair epochs in another way.
+  of its streams, so the two can pair epochs in another way. No test compares with C a run
+  in which every rover epoch uses a base epoch about 1 s older, as a live run with a delay
+  of the base data does.
 
 ## Differences by label
 
