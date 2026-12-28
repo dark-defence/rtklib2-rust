@@ -812,9 +812,11 @@ Each row below is complete on its own, with the C place at the reference commit.
   lines 2490-2535; function `readantex`, lines 2556-2564, 2590-2592 and 2597-2601.
 - C does: A value of an antenna file that is no number is 0. An offset row with fewer
   than three numbers is skipped, so the offset is 0. The numbers that a variation row of
-  an NGS file does not have are 0. An entry that has no end is dropped with no word.
+  an NGS file does not have are 0. A validity date of a satellite antenna that cannot be
+  read is taken as no date. An entry that has no end is dropped with no word.
 - rtklib2 does: Leaves out an entry with a value that is not a finite number, with a
-  missing number or with no end, and names its line. An ANTEX variation row that ends
+  missing number, a satellite antenna with such a date, or an entry with no end, and
+  names its line. An ANTEX variation row that ends
   before 90 degrees is kept with its last value up to 90 degrees, as in C.
 - Effect: A damaged antenna file gives no values of zero. No stored file has such an
   entry.

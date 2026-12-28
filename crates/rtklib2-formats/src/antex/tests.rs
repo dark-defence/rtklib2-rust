@@ -113,7 +113,7 @@ fn another_zenith_grid_leaves_the_entry_out() {
 }
 
 #[test]
-fn a_satellite_antenna_is_skipped_without_a_note() {
+fn a_satellite_antenna_is_never_a_receiver_antenna() {
     let grid = labelled("     0.0  13.0   1.0", "ZEN1 / ZEN2 / DZEN");
     let bad = section("G01", "      NORTH     2.00      3.00", &row(1.0));
     let good = section("G01", "      1.00      2.00      3.00", &row(1.0));
@@ -139,7 +139,12 @@ fn a_satellite_antenna_is_skipped_without_a_note() {
         let file = read(&text);
         let names: Vec<&str> = file.antennas.iter().map(|a| a.name.as_str()).collect();
         assert_eq!(names, ["A               NONE"], "{serial}");
-        assert!(file.notes.is_empty(), "{serial}");
+        assert!(file.satellites.is_empty(), "{serial}");
+        // The broken entry and the one with no end of a satellite that the library has
+        // are named; those above its numbers are left out without a note.
+        let above = serial.starts_with("E5") || serial.starts_with("C5") || serial == "C60";
+        let above = above || serial == "C61";
+        assert_eq!(file.notes.len(), if above { 0 } else { 2 }, "{serial}");
     }
 }
 
@@ -288,4 +293,77 @@ fn a_name_with_no_rows_gives_no_entry_and_no_note() {
     ]
     .concat();
     assert_eq!(read_ngs_text(&text), AntennaFile::default());
+}
+
+/// A frequency section of a satellite antenna with a variation row of one value.
+fn satellite_section(code: &str, offset: &str) -> String {
+    section(code, offset, &row(1.0))
+}
+
+fn grid(step: &str) -> String {
+    labelled(&format!("     0.0  14.0{step:>6}"), "ZEN1 / ZEN2 / DZEN")
+}
+
+#[test]
+fn satellite_entries_keep_their_values_and_their_dates() {
+    let body = [
+        grid("1.0"),
+        labelled("  2015     1     1     0     0    0.0000000", "VALID FROM"),
+        labelled("  2015    12    31    23    59   59.9999999", "VALID UNTIL"),
+        satellite_section("G01", "      1.00      2.00      3.00"),
+        satellite_section("G02", "      4.00      5.00      6.00"),
+        satellite_section("G05", "      7.00      8.00      9.00"),
+    ]
+    .concat();
+    let file = read(&antenna("BLOCK IIF", "G01", &body));
+    assert!(file.antennas.is_empty() && file.notes.is_empty());
+    let [entry] = &file.satellites[..] else {
+        panic!("one entry: {:?}", file.satellites);
+    };
+    assert_eq!(entry.satellite.to_string(), "G01");
+    assert_eq!(entry.antenna.satellite_type, "BLOCK IIF");
+    // North, east and up of the file are x, y and z.
+    let offsets = entry.antenna.offsets.map(|o| o.map(|m| (m * 1e9).round()));
+    assert_eq!(offsets, [[1e6, 2e6, 3e6], [4e6, 5e6, 6e6]]);
+    for row in &entry.antenna.variations[..3] {
+        assert!(row.iter().all(|&v| (v - 0.001).abs() < 1e-15), "{row:?}");
+    }
+    assert_eq!(entry.antenna.variations[3], [0.0; VARIATION_VALUES]);
+    let from = entry.valid_from.map(Time::secs);
+    let until = entry.valid_until.map(|t| (t.secs(), t.frac() > 0.999));
+    assert_eq!(from, Some(1_420_070_400));
+    assert_eq!(until, Some((1_451_606_399, true)));
+}
+
+#[test]
+fn a_bad_satellite_entry_is_named_in_the_notes() {
+    let offset = satellite_section("G01", "      1.00      2.00      3.00");
+    for (first, kind) in [
+        (grid("5.0"), AntennaNoteKind::OtherSatelliteGrid),
+        (
+            labelled("  2015    13     1     0     0    0.0000000", "VALID FROM"),
+            AntennaNoteKind::BadDate,
+        ),
+        (
+            labelled("  2015     1     1", "VALID UNTIL"),
+            AntennaNoteKind::BadDate,
+        ),
+        (
+            satellite_section("G02", "      1.00       nan      3.00"),
+            AntennaNoteKind::NotANumber,
+        ),
+    ] {
+        let body = [first.as_str(), offset.as_str()].concat();
+        let file = read(&antenna("BLOCK IIF", "G01", &body));
+        assert!(file.satellites.is_empty(), "{kind:?}");
+        let kinds: Vec<_> = file.notes.iter().map(|note| note.kind).collect();
+        assert_eq!(kinds, [kind]);
+        // A satellite above the numbers of the library is left out without a note.
+        let file = read(&antenna("GALILEO-2", "E51", &body));
+        assert_eq!(file, AntennaFile::default(), "{kind:?}");
+    }
+    let open = antenna("BLOCK IIF", "G01", &offset).replace("END OF ANTENNA", "COMMENT");
+    let file = read(&open);
+    assert!(file.satellites.is_empty());
+    assert_eq!(file.notes[0].kind, AntennaNoteKind::Unfinished);
 }

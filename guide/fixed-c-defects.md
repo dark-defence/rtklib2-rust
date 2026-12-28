@@ -648,7 +648,8 @@ Programs (8).
   numbers of RTKLIB-EX stays in the list as a receiver antenna with no offset.
 - rtklib2 does: An entry is a satellite antenna only when this field is a system letter
   and two digits, with any number. A receiver with such a serial number (for example
-  `G12`) is left out without a note.
+  `G12`) is not read as a receiver antenna. A satellite above the satellite numbers of
+  this library is left out without a note.
 - Effect: An individual calibration with a numeric serial number keeps its GPS offsets.
   The IGS file `igs14.atx` has 382 receiver antennas, none with a serial number, and 326
   satellite antennas; 8 of these (`E51`, `E52`, `C56` to `C61`) are above the numbers of
@@ -661,10 +662,11 @@ Programs (8).
 - C place: `src/rtkcmn.c`: function `readantex`, lines 2597-2601; function `interpvar`,
   lines 3902-3908.
 - C does: Does not read the zenith grid of an antenna (`ZEN1 / ZEN2 / DZEN`) and takes
-  the variation values as values at 0, 5, ... 90 degrees. With another step they apply
-  at wrong angles.
+  the variation values as values at 0, 5, ... 90 degrees, those of a satellite as values
+  at the nadir angles 0, 1, ... 18 degrees. With another step they apply at wrong angles.
 - rtklib2 does: Leaves out a receiver antenna with a grid that does not start at 0 with a
-  step of 5 degrees, and names its line.
+  step of 5 degrees and a satellite antenna with a grid that does not start at 0 with a
+  step of 1 degree, and names its line.
 - Effect: No correction with values at wrong angles. All 382 receiver antennas of the
   IGS file `igs14.atx` start at 0 with a step of 5 degrees.
 
