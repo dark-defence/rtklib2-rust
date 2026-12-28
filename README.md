@@ -166,10 +166,10 @@ To start the desktop program, take the file for your system from the
 system then warns before the first start: [what to do][guide-gui-start]. Each file has a
 `.sha256` file beside it.
 
-For the command line, other Linux systems and scripts there are archives, on
-the same list. They are named `rtklib2-0.3.0-<target>.tar.gz` (Windows: `.zip`) and have
-a `.sha256` file. Each holds `rtklib2` and `rtklib2-gui`. The six targets are Linux, macOS and Windows on x86-64 and
-ARM64.
+For the command line, other Linux systems and scripts there are archives, on the same
+list. They are named `rtklib2-0.3.0-<target>.tar.gz` (Windows: `.zip`) and have a
+`.sha256` file. Each holds `rtklib2` and `rtklib2-gui`. The six targets are Linux, macOS
+and Windows on x86-64 and ARM64.
 
 - `rtklib2 str2str` relays one input to up to four outputs. Selected outputs convert UBX
   or RTCM 3 to RTCM 3, with message lists, station metadata and visible loss counts.

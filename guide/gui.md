@@ -29,8 +29,8 @@ needs. Remove it with `sudo apt remove rtklib2-gui`.
 Before you run a file, you can compare its SHA-256 sum with the `.sha256` file beside it.
 
 You can also use the program from the archive of your system, or build it from a source
-checkout. The build needs Rust 1.95 or newer and a C compiler. On Windows on ARM64 the program `clang`
-must also be on your PATH.
+checkout. The build needs Rust 1.95 or newer and a C compiler. On Windows on ARM64 the
+program `clang` must also be on your PATH.
 
 ```sh
 rtklib2-gui
