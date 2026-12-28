@@ -12614,3 +12614,64 @@ Size and SHA-256:
 241ab58fc9f1aa9e7057f7d628b26c22d54e797c09bfbfec371141fdd6ac6e96 16466 nmea_satellites.txt
 
 Tests: crates/rtklib2-formats/tests/nmea_satellites_reference.rs.
+
+## 70. Earth rotation, sun and moon, ERP and BLQ files (2026-12-28)
+
+Linux x86-64, gcc 13.3.0 (Ubuntu 13.3.0-6ubuntu2~24.04.2). Output of RTKLIB-EX 2.5.1
+(commit 62d4677) with unchanged sources, in testdata/reference/earth_rotation.txt. A small
+driver, not stored, calls the functions of the library; no program prints these values.
+C = the source folder of the reference commit. Run in the root folder of the repository:
+
+  gcc -O2 -ffp-contract=off -w -std=c99 -I$C/src -DTRACE -DENAGLO -DENAQZS -DENAGAL -DENACMP -DENAIRN -DNFREQ=4 -DNEXOBS=3 -o earth_driver earth_driver.c $C/src/rtkcmn.c $C/src/trace.c -lm
+  ./earth_driver > testdata/reference/earth_rotation.txt
+
+What the driver does, one line for each case, numbers as %.17g, a time as whole seconds
+since 1970-01-01 and the fraction:
+
+  gmst <time> <ut1_utc> <value>                                  utc2gmst
+  matrix <time> <xp> <yp> <ut1_utc> <9 values by rows> <gmst>    eci2ecef
+  bodies <time> <xp> <yp> <ut1_utc> <sun 3> <moon 3>             sunmoonpos
+  erp <file> <mjd xp yp xpr ypr ut1_utc lod>                     readerp, each record
+  at <file> <time> <xp yp ut1_utc lod>                           geterp
+  blq <file> <station> <status> <66 values>                      readblq
+
+The values of eci2ecef are stored in the function: a call for a time less than 10 ms away
+gives them again. So the driver calls it for a time years away before each matrix and
+bodies case. eci2ecef stores a matrix by columns; the driver prints it by rows. geterp
+takes GPS time; the time of an at line is the GPS time of a UTC Modified Julian Date.
+readblq gets an array of zeros. The 66 values are two arrays (amplitudes, then phases) of
+11 constituents with 3 components each.
+
+Cases: 41 UTC times from 1980 to 2099; gmst with UT1-UTC 0, 0.649232, -0.35 and 0.89 s;
+matrix and bodies with zeros, with the values of test/utest/t_ppp.c and with 0.6 arcsec and
+0.89 s, and with UT1-UTC -0.35 s at 0.1 s after midnight; all records of the seven ERP
+files; values at times of igs17127.erp and of the files with the leap second of
+2016-12-31; 14 station names of cases.blq. 126 matrix, 126 bodies, 164 gmst, 27 erp, 22 at
+and 14 blq lines.
+
+geterp of the reference reads UT1-UTC across the leap second as a slope. leap.erp is the
+file for the check of the port; leap_before.erp has its second record 1 s lower and
+leap_after.erp its first record 1 s higher, so that the reference gives the values without
+the step, before and after the leap second. leap_one.erp and leap_one_after.erp do the same
+with one record.
+
+Input files in testdata/earth/: igs17127.erp is a copy of test/data/tle/igs17127.erp of the
+reference tree, an Earth rotation product of the International GNSS Service (IGS). The other
+files (cases.erp, cases.blq and the leap files) are made up.
+
+Exit code 0. The run was made twice with equal bytes; a build with the address and undefined
+behaviour checks of the compiler gave no report and the same bytes.
+
+Size and SHA-256:
+
+0dae6ce64b4aebdf12193f17b403a2daad1d22680072f3a77dc9a8f1568b0515 87328 earth_rotation.txt
+f3464446a8da7b832457e9911a8dd2d440b57b0f051938479624e0b39cb37464 4783 testdata/earth/cases.blq
+2d0d07b36deca9d43bee7288228cba0d948d7f3f8d0bccc0880a73d74a19925f 1292 testdata/earth/cases.erp
+4deced2b92ce5449bb37e71b89fc3f069d55147c15a8677364aba2fbd1f44bf6 1173 testdata/earth/igs17127.erp
+6ce47d0ab3ef87d00e2bbe4414f480542eb335fcb8225590d81fd98c71abc195 304 testdata/earth/leap.erp
+7a6666fb807cea5839722504f3fcd1f17f3ccad510116d393debba5a373eb8ad 304 testdata/earth/leap_after.erp
+9b927b0cdba6db71cce52c06e03ee8866b6353e514eec86e6274d768aaabbd64 304 testdata/earth/leap_before.erp
+17f22eb5198c1f3a5bdd5319a7043093cd695287e3817a8d55ab29123f035b43 206 testdata/earth/leap_one.erp
+5f89331b2250f20db934b306d0f836845becf2b2aefc758ba9dccbe274f47ae2 206 testdata/earth/leap_one_after.erp
+
+Tests: crates/rtklib2-formats/tests/earth_reference.rs.
