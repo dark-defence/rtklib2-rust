@@ -276,12 +276,12 @@
 
 pub use rtklib2_core::Error as CoreError;
 pub use rtklib2_core::{
-    antenna, atmos, consts, coord, earth, ephemeris, geoid, geometry, lambda, obs, post, rtk, sat,
-    signal, spp, tides, time,
+    antenna, atmos, consts, coord, earth, ephemeris, geoid, geometry, lambda, obs, post, precise,
+    rtk, sat, signal, spp, tides, time,
 };
 pub use rtklib2_formats::Error as FormatsError;
 pub use rtklib2_formats::{
-    antex, blq, convert, erp, keywords, navmsg, nmea, ntrip, options, pos, raw, rinex, rtcm3,
+    antex, blq, convert, erp, keywords, navmsg, nmea, ntrip, options, pos, raw, rinex, rtcm3, sp3,
     station, status, timetag, ubx,
 };
 #[doc(inline)]

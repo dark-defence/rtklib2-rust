@@ -33,7 +33,8 @@ changes do not prove that the current version agrees on those targets.
 
 - No moving base.
 - With the ionosphere-free combination RTK stays float.
-- No PPP and no positioning with precise products.
+- No PPP. The library takes precise orbits and clocks in the single point and RTK
+  engines; the programs do not. GLONASS needs a broadcast record for its channel.
 - Antenna corrections are applied by the RTK engine only, for receiver antennas. One GPS
   value of a frequency slot serves all systems, there are no values that depend on the
   azimuth, a slot without calibration (L5 of most antennas, and the fourth frequency) gets
@@ -44,8 +45,8 @@ changes do not prove that the current version agrees on those targets.
   satellites only at a hold of fixed integers, with the GLONASS mode `fix-and-hold`. Its
   ionosphere options are off, ionosphere-free combination and estimate only.
 - The single point solution uses the broadcast ionosphere model with the values of GPS
-  or QZSS, the broadcast ephemeris and the Saastamoinen troposphere, with no other
-  choice. It has no code bias files.
+  or QZSS and the Saastamoinen troposphere, with no other choice. It takes broadcast or
+  precise satellite states. It has no code bias files.
 - An NMEA solution file has RMC, GGA and GST, as in RTKLIB-EX. GSA and GSV come from the
   library only.
 - The solution status file is written for RTK and single point runs: it has no lines of
@@ -2931,8 +2932,11 @@ These behaviors of the C code are kept on purpose.
   `pephclk` gives the one of the orbit file.
   An SP3 file has accuracy codes in its `++` header lines; C does not read them. Times
   of an SP3 file in the system `GLO` count as GPS time.
+  With precise products the engines do not look at the health flags of the broadcast
+  ephemeris, and they still apply its group delay.
 - rtklib2 does: The same. A state with such a clock of 0 has no clock.
-- Effect: Add the files of the days before and after a run.
+- Effect: Add the files of the days before and after a run. Leave out an unhealthy
+  satellite with the satellite options.
 
 ### Antenna corrections
 
