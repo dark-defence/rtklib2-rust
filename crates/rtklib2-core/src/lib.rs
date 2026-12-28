@@ -100,6 +100,7 @@ pub mod antenna;
 pub mod atmos;
 pub mod consts;
 pub mod coord;
+pub mod earth;
 pub mod ephemeris;
 pub mod geoid;
 pub mod geometry;

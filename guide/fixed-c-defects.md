@@ -31,7 +31,8 @@ holds the label, or the source file of a private module, or the program. The tex
 row is complete on its own. Unless a row says so, it makes no claim that the case
 happens in real data. A row says when a stored run of the tests reaches the case.
 
-Areas of this page, in order: Time and coordinates (1); Navigation data (2); RTK (23);
+Areas of this page, in order: Time and coordinates (1); Earth rotation and ocean loading
+(1); Navigation data (2); RTK (23);
 Post-processing (8); Solution and text formats (26); Option files (6); RINEX (12);
 RTCM 3 (17); UBX (11); Converter (5); Streams and stream server (9); NTRIP (5);
 Programs (8).
@@ -53,6 +54,23 @@ Programs (8).
   rounds up. The time lines of the RINEX files have no carry.
 - rtklib2 does: Rounds first and carries then, so a printed second is always below 60.
 - Effect: A printed time never has second 60.
+
+## Earth rotation and ocean loading
+
+### KD-EO1
+
+- Kind: a value computed from the wrong input.
+- Defined in: `rtklib2_core::earth` (file `crates/rtklib2-core/src/earth.rs`).
+- C place: `src/rtkcmn.c`: function `eci2ecef`, lines 2400-2401 and 2410-2415.
+- C does: The function keeps the last matrix and gives it again when the time differs by
+  less than 10 ms, also when the Earth rotation values differ. A first call within 10 ms
+  of 1970 gives a matrix of zeros. PPP calls the function with values of zero for the
+  eclipse test and with the real values for the tides at the same time (`src/ppp.c`, lines
+  1246-1252), so the tides get the matrix of the values of zero when the eclipse option is
+  on.
+- rtklib2 does: Computes the matrix on each call.
+- Effect: Measured with `igs17127.erp` over 144 hours at 45 N 10 E: C has matrix elements
+  wrong by up to 2.4e-5 and a solid earth tide wrong by up to 6.7e-6 m.
 
 ## Navigation data
 

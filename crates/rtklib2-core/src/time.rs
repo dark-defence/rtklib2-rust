@@ -32,7 +32,7 @@ pub(crate) const SECS_PER_DAY: i64 = 86_400;
 const SECS_PER_HOUR: i64 = 3_600;
 
 /// Seconds of a minute.
-const SECS_PER_MIN: i64 = 60;
+pub(crate) const SECS_PER_MIN: i64 = 60;
 
 /// Days of a GPS week.
 const DAYS_PER_WEEK: i64 = 7;
