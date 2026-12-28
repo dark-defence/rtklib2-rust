@@ -32,7 +32,7 @@ row is complete on its own. Unless a row says so, it makes no claim that the cas
 happens in real data. A row says when a stored run of the tests reaches the case.
 
 Areas of this page, in order: Time and coordinates (1); Earth rotation and ocean loading
-(3); Navigation data (2); RTK (23);
+(4); Navigation data (2); RTK (23);
 Post-processing (8); Solution and text formats (26); Option files (6); RINEX (12);
 RTCM 3 (17); UBX (11); Converter (5); Streams and stream server (9); NTRIP (5);
 Programs (8).
@@ -97,6 +97,20 @@ Programs (8).
 - rtklib2 does: Sorts the records of the table by date.
 - Effect: Such a set of files gives the values of the right records. Seen in made-up files
   only.
+
+### KD-ER1
+
+- Kind: a value computed from the wrong input.
+- Defined in: `rtklib2_formats::erp` (file `crates/rtklib2-formats/src/erp.rs`).
+- C place: `src/rtkcmn.c`: function `readerp`, lines 2832-2847 and 2888-2893.
+- C does: The first line after the version line that holds one of 14 words is taken as the
+  header, and `TAI` or `tai` anywhere in that line means that the file holds UT1-TAI.
+- rtklib2 does: The last of the column names `UT1TAI`, `UT1-TAI`, `UT1_TAI`, `UT1UTC`,
+  `UT1-UTC` and `UT1_UTC` (any case) between the version line and the first record decides.
+  Without such a name the header line decides as in C.
+- Effect: With the comment "This file contains daily values", C gives UT1-UTC 35.3469742 s
+  for 0.3469742 s. With a line "SOURCE: Xpole,Ypole,LOD" before a UT1-TAI header, C gives
+  -34.6548808 s for about 0.345 s. Seen in made-up files only.
 
 ## Navigation data
 
