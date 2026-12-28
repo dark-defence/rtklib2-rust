@@ -1,9 +1,14 @@
 """Package rules from made-up archives, file trees and mocked system tools."""
 
+import argparse
+import base64
+from contextlib import redirect_stdout
+import io
 import json
 from pathlib import Path
 import plistlib
 import struct
+import subprocess
 import tempfile
 import unittest
 from unittest import mock
@@ -215,6 +220,117 @@ class MacTests(unittest.TestCase):
         self.assertEqual(data[16:], png)
         with self.assertRaisesRegex(ValueError, "icon"):
             packages.icns((packages.ASSETS / "icon_256.png").read_bytes())
+
+def signing_environment():
+    values = {name: "secret-" + name.lower() for name in packages.SIGNING_NAMES}
+    values["MACOS_CERTIFICATE_P12"] = base64.b64encode(b"certificate").decode()
+    return values
+
+
+class Tools:
+    """Stands for the tools of macOS. Keeps the order of the calls."""
+
+    def __init__(self, status="Accepted"):
+        self.status, self.calls, self.files = status, [], []
+
+    def __call__(self, args, **kwargs):
+        args = [str(arg) for arg in args]
+        name = " ".join(args[:3]) if args[0] == "xcrun" else " ".join(args[:2])
+        self.calls.append(name)
+        out = b""
+        if args[0] == "lipo":
+            x86, arm = (Path(arg).read_bytes() for arg in args[2:4])
+            Path(args[-1]).write_bytes(universal((0x01000007, x86), (0x0100000C, arm)))
+        elif args[0] == "arch":
+            out = f"rtklib2-gui {desktop.VERSION}\n".encode()
+        elif args[:2] == ["hdiutil", "create"]:
+            self.stage = Path(args[args.index("-srcfolder") + 1])
+            Path(args[-1]).write_bytes(b"image")
+        elif args[0] == "ditto":
+            app = self.stage / packages.APP
+            for name, data in packages.app_files(app).items():
+                packages.write_tree(Path(args[2]), {name: (data, 0o644)})
+        elif args[:2] == ["security", "find-identity"]:
+            out = b'  1) ' + b"AB" * 20 + b' "Developer ID Application: Example (TEAM)"\n'
+        elif args[:2] == ["security", "import"]:
+            self.files.append(Path(args[2]))
+        elif args[:3] == ["xcrun", "notarytool", "submit"]:
+            self.files.append(Path(args[args.index("--key") + 1]))
+            out = json.dumps(dict(id="1234", status=self.status)).encode()
+        elif args[:3] == ["xcrun", "stapler", "staple"]:
+            with open(args[-1], "ab") as image:
+                image.write(b" and the answer of Apple")
+        return subprocess.CompletedProcess(args, 0, stdout=out, stderr=b"")
+
+
+class SigningTests(unittest.TestCase):
+    def make(self, values, tools):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        root = Path(folder.name)
+        for target in MAC_TARGETS:
+            write_artifact(root / "artifacts", target)
+        args = argparse.Namespace(artifacts=root / "artifacts", head=HEAD, output=root / "out",
+                                  scratch=root / "scratch", signing=values)
+        with mock.patch("desktop.command", side_effect=tools), \
+                mock.patch("subprocess.run", side_effect=tools), \
+                mock.patch("os.symlink"), redirect_stdout(io.StringIO()):
+            record = packages.make_macos(args)
+        return root, record
+
+    def test_all_five_values_or_none(self):
+        self.assertIsNone(packages.signing_values({}))
+        self.assertIsNone(packages.signing_values(dict.fromkeys(packages.SIGNING_NAMES, "")))
+        environment = dict(signing_environment(), HOME="kept")
+        self.assertEqual(packages.signing_values(environment), signing_environment())
+        self.assertEqual(environment, dict(HOME="kept"))
+        for missing in packages.SIGNING_NAMES:
+            values = dict(signing_environment(), **{missing: ""})
+            with self.subTest(missing=missing), self.assertRaises(ValueError) as caught:
+                packages.signing_values(values)
+            self.assertIn(missing, str(caught.exception))
+            self.assertNotIn("secret-", str(caught.exception))
+
+    def test_unsigned_image_says_so_in_its_name(self):
+        tools = Tools()
+        root, record = self.make(None, tools)
+        name = f"rtklib2-gui-{desktop.VERSION}-macos-universal-unsigned.dmg"
+        self.assertEqual((record["package"]["name"], record["signed"]), (name, False))
+        self.assertIn("codesign --force", tools.calls)
+        self.assertFalse([call for call in tools.calls if "notarytool" in call or call.startswith("security")])
+
+    def test_signed_image_and_its_sum(self):
+        tools = Tools()
+        root, record = self.make(signing_environment(), tools)
+        name = f"rtklib2-gui-{desktop.VERSION}-macos-universal.dmg"
+        self.assertEqual((record["package"]["name"], record["signed"]), (name, True))
+        image = (root / "out" / name).read_bytes()
+        self.assertEqual(image, b"image and the answer of Apple")
+        self.assertEqual((root / "out" / (name + ".sha256")).read_bytes(),
+                         f"{desktop.sha256(image)}  {name}\n".encode())
+        order = ["codesign --force", "codesign --verify", "hdiutil create", "codesign --force",
+                 "xcrun notarytool submit", "xcrun stapler staple", "xcrun stapler validate",
+                 "hdiutil attach", "spctl --assess"]
+        calls = iter(tools.calls)
+        self.assertTrue(all(step in calls for step in order), tools.calls)
+        self.assertIn("security delete-keychain", tools.calls)
+        self.assertEqual([file.exists() for file in tools.files], [False, False])
+
+    def test_refused_by_apple_with_exit_code_0(self):
+        tools = Tools(status="Invalid")
+        with self.assertRaisesRegex(ValueError, "did not accept the image: Invalid"):
+            self.make(signing_environment(), tools)
+        self.assertNotIn("xcrun stapler staple", tools.calls)
+        self.assertIn("security delete-keychain", tools.calls)
+        self.assertEqual([file.exists() for file in tools.files], [False, False])
+
+    def test_no_error_shows_a_password(self):
+        expired = subprocess.TimeoutExpired(["security", "-P", "secret-password"], 1)
+        for error in (expired, ValueError("command failed: security")):
+            with mock.patch("desktop.command", side_effect=error), self.assertRaises(ValueError) as caught:
+                packages.security("import", "file", "-P", "secret-password")
+            self.assertEqual(str(caught.exception), "command failed: security import")
+            self.assertTrue(caught.exception.__suppress_context__)
 
 
 if __name__ == "__main__":
