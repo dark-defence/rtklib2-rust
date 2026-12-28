@@ -23,8 +23,17 @@
 //! standard deviations of records that have none in their file can depend on the order of
 //! the files.
 //!
+//! [`PreciseProducts`] holds both stores and gives the values at a time. An orbit is a
+//! polynomial through the 11 epochs around the time, at most 900 s outside the records.
+//!
 //! # Differences from RTKLIB-EX
 //!
+//! - KD-PE1: RTKLIB-EX has no test of gaps between orbit epochs: the 11 epochs of the
+//!   polynomial may span a hole of hours, and the position can then be thousands of
+//!   kilometres off with a variance of metres. In rtklib2 a step above 3600 s ends a run
+//!   of epochs, and the orbit, its variance and its clock come from one run alone: the
+//!   one that holds the time or ends within 900 s of it. A run of fewer than 11 epochs
+//!   gives no orbit.
 //! - KD-PE4: RTKLIB-EX fills the standard deviations of clock files before it sorts the
 //!   records by time, so a file of an earlier day that is read after a later one can get
 //!   deviations that are not a number. rtklib2 fills after the sort.
@@ -49,6 +58,7 @@
 //! # Ok::<(), rtklib2_core::Error>(())
 //! ```
 
+mod state;
 mod store;
 
 use crate::Error;
@@ -263,6 +273,16 @@ fn fill_sigmas(times: &[Time], run: &mut [ClockValue]) {
             value.std = std;
         }
     }
+}
+
+/// Precise orbits and clocks, and their values at a time.
+#[non_exhaustive]
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PreciseProducts {
+    /// Records of orbit files.
+    pub orbits: PreciseOrbits,
+    /// Records of clock files.
+    pub clocks: PreciseClocks,
 }
 
 #[cfg(test)]

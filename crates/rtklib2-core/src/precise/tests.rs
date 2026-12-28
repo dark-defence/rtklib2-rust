@@ -141,3 +141,46 @@ fn a_file_of_an_earlier_time_is_filled_after_the_sort() {
     // A quarter of the way from 9 back to 1 in variance: 81 - 3 * (81 - 1) / 4 = 21.
     assert_eq!(deviations(&clocks), [9.0, 21_f32.sqrt(), 1.0]);
 }
+
+/// Products of one orbit file with the given epoch times (s) and one satellite at a
+/// fixed position with a clock of 1 s.
+fn products(times: &[f64]) -> PreciseProducts {
+    let epochs = times
+        .iter()
+        .map(|&t| epoch(t, vec![record(1, 2.0e7, 1.0)]))
+        .collect();
+    let mut products = PreciseProducts::default();
+    products.orbits.add(epochs).unwrap();
+    products
+}
+
+/// `count` epochs of 900 s from `start`.
+fn every_900(start: f64, count: u32) -> Vec<f64> {
+    (0..count).map(|k| start + 900.0 * f64::from(k)).collect()
+}
+
+// Source: KD-PE1 of the module documentation: the steps of 3600 s and 900 s of extrapolation,
+// and 11 epochs of one run.
+#[test]
+fn a_step_above_an_hour_ends_a_run_of_epochs() {
+    let has = |products: &PreciseProducts, t: f64| products.clock(satellite(1), time(t)).is_some();
+    // Two runs, 3601 s apart: 9000 is the last epoch of the first one.
+    let mut times = every_900(0.0, 11);
+    times.extend(every_900(12601.0, 11));
+    let two = products(&times);
+    for t in [-900.0, 0.0, 9000.0, 9900.0, 11701.0, 12601.0, 22501.0] {
+        assert!(has(&two, t), "{t}");
+    }
+    for t in [-901.0, 9901.0, 11700.0, 22502.0] {
+        assert!(!has(&two, t), "{t}");
+    }
+    // A step of 3600 s does not end a run.
+    let mut times = every_900(0.0, 6);
+    times.extend(every_900(8100.0, 5));
+    assert!(has(&products(&times), 6300.0));
+    // A run of 10 epochs gives nothing, also next to a run of 11.
+    let mut times = every_900(0.0, 10);
+    times.extend(every_900(20000.0, 11));
+    let short = products(&times);
+    assert!(!has(&short, 4500.0) && has(&short, 24500.0));
+}

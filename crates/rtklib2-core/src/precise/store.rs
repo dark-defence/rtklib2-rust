@@ -119,7 +119,6 @@ impl<V: Copy + Default> Store<V> {
 
     /// The values of a satellite, one for each time. `None` for a satellite that no
     /// epoch names.
-    #[cfg(test)]
     pub(super) fn values(&self, satellite: Satellite) -> Option<&[V]> {
         let column = self.satellites.binary_search(&satellite).ok()?;
         self.values.get(column).map(Vec::as_slice)

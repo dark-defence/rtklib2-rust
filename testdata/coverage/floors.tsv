@@ -36,6 +36,7 @@ crates/rtklib2-core/src/post/marks.rs	none	new
 crates/rtklib2-core/src/post/one.rs	none	new
 crates/rtklib2-core/src/post/pairs.rs	none	new
 crates/rtklib2-core/src/precise.rs	none	new
+crates/rtklib2-core/src/precise/state.rs	none	new
 crates/rtklib2-core/src/precise/store.rs	none	new
 crates/rtklib2-core/src/rtk.rs	99	measured
 crates/rtklib2-core/src/rtk/ambiguity.rs	none	new
