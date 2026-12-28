@@ -112,3 +112,14 @@ fn a_read_error_is_returned() {
     let reader = std::io::BufReader::new(Broken);
     assert!(matches!(read_sp3(reader), Err(Error::Io(_))));
 }
+
+// The limit is on the bytes of the line without its end.
+#[test]
+fn a_line_of_1024_bytes_is_read_and_a_longer_one_is_left_out() {
+    let padded = |length: usize| format!("{RECORD:<length$}\r\n");
+    for (length, count) in [(1_024, 1), (1_025, 0)] {
+        let line = padded(length);
+        let read = epochs("GPS", &[EPOCH, &line]);
+        assert_eq!(read.len(), count, "{length}");
+    }
+}

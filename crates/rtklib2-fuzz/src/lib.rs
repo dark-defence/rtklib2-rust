@@ -61,6 +61,7 @@ use std::io::Read;
 
 use rtklib2_core::coord::EnuVector;
 use rtklib2_core::earth::EarthOrientationTable;
+use rtklib2_core::precise::{PreciseProducts, SatelliteAntenna};
 use rtklib2_core::sat::System;
 use rtklib2_core::signal::Code;
 use rtklib2_core::time::Time;
@@ -75,6 +76,7 @@ use rtklib2_formats::options::{OptionSet, read_options};
 use rtklib2_formats::pos::PosReader;
 use rtklib2_formats::rinex::{NavFileKind, ObsStation};
 use rtklib2_formats::rtcm3::{Rtcm3Decoder, Rtcm3Frame, Rtcm3Options, Rtcm3Reader};
+use rtklib2_formats::sp3::read_sp3;
 use rtklib2_formats::station::find_station;
 use rtklib2_formats::timetag::{self, PositionSize};
 use rtklib2_formats::ubx::ack::{AckAck, AckNak};
@@ -671,8 +673,40 @@ pub fn rinex_obs(data: &[u8]) -> usize {
     usize::from(rinex::read_obs(data).is_ok())
 }
 
-/// RINEX navigation file reader. Gives 1 when the file is read.
+/// SP3 reader and RINEX clock reader, then the stores and the values at the first time
+/// of each file. Gives the number of records of the two readers.
+fn precise_files(data: &[u8]) -> usize {
+    let mut products = PreciseProducts::default();
+    let mut records = 0;
+    let mut first = Vec::new();
+    if let Ok(epochs) = read_sp3(data) {
+        records += epochs.iter().map(|e| e.records.len()).sum::<usize>();
+        let start = epochs
+            .iter()
+            .find_map(|e| e.records.first().map(|r| (r.satellite, e.time)));
+        first.extend(start);
+        let _ = products.orbits.add(epochs);
+    }
+    if let Ok(epochs) = rinex::read_clock(data) {
+        records += epochs.iter().map(|e| e.records.len()).sum::<usize>();
+        let start = epochs
+            .iter()
+            .find_map(|e| e.records.first().map(|r| (r.satellite, e.time)));
+        first.extend(start);
+        let _ = products.clocks.add(epochs);
+    }
+    let antenna = SatelliteAntenna::new([[1.0; 3]; 2]);
+    for (satellite, time) in first {
+        let _ = products.clock(satellite, time);
+        let _ = products.state(satellite, time, Some(&antenna));
+    }
+    records
+}
+
+/// RINEX navigation file reader. Gives 1 when the file is read. The bytes are also read
+/// as an SP3 file and a RINEX clock file.
 pub fn rinex_nav(data: &[u8]) -> usize {
+    precise_files(data);
     usize::from(rinex::read_nav(data).is_ok())
 }
 

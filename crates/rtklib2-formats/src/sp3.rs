@@ -17,7 +17,9 @@
 //! An epoch line starts with `*` and gives the time from column 3. The records up to the
 //! next epoch line, a line that starts with `EOF` or the end of the text belong to it;
 //! their number need not match the header. An epoch line with a time that does not parse
-//! drops its records. An epoch without any value is left out.
+//! drops its records. An epoch without any value is left out. A line of more than 1,024
+//! bytes, without its line end, is left out; a long epoch line counts as one with a time
+//! that does not parse.
 //!
 //! A position record starts with `P`, the system letter (a blank is GPS) and the number
 //! of the satellite in columns 2 and 3. The values are x, y and z (km) and the clock

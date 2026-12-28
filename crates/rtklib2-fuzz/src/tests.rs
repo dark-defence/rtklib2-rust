@@ -151,6 +151,15 @@ fn each_target_reaches_its_decoder() {
     }
 }
 
+// The target `rinex_nav` reads with the SP3 reader and the clock reader too: the two
+// stored files have 8 orbit records and more than 100 clock records.
+#[test]
+fn rinex_nav_target_reaches_the_precise_readers() {
+    assert!(precise_files(&testdata("precise/gps.sp3")) >= 8);
+    assert!(precise_files(&testdata("precise/esa15253.clk")) > 100);
+    assert_eq!(rinex_nav(&testdata("precise/gps.sp3")), 0);
+}
+
 // The target reads with both antenna readers; an NGS file has no ANTEX label.
 #[test]
 fn antex_target_reads_an_ngs_file() {
