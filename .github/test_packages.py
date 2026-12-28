@@ -19,11 +19,20 @@ import packages
 
 HEAD = "a" * 40
 LINUX = "x86_64-unknown-linux-gnu"
+WINDOWS = ("x86_64-pc-windows-msvc", "aarch64-pc-windows-msvc")
 
 
 def fake_program(target, mark=b""):
     """A header that passes the check of the program type, then some bytes."""
     arm = target.startswith("aarch64-")
+    if "windows" in target:
+        # "MZ", offset of the PE header at 0x3c, then the COFF header and PE32+.
+        data = bytearray(512)
+        data[:2], data[128:132] = b"MZ", b"PE\0\0"
+        struct.pack_into("<I", data, 0x3C, 128)
+        desktop.COFF_HEADER.pack_into(data, 132, 0xAA64 if arm else 0x8664, 0, 0, 0, 0, 240, 2)
+        struct.pack_into("<H", data, 152, 0x20B)
+        return bytes(data) + b"program " + target.encode() + mark
     if "linux" in target:
         ident = b"\x7fELF\x02\x01\x01".ljust(16, b"\0")
         header = desktop.ELF_HEADER.pack(ident, 2, 183 if arm else 62, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
@@ -44,7 +53,7 @@ def archive_files(target):
     report = dict(head=HEAD, version=desktop.VERSION, target=target,
                   programs=[dict(package="rtklib2-gui", glibc="2.34")])
     return {"LICENSE": b"license", "notices.json": json.dumps(catalog).encode(), **notices,
-            "build.json": json.dumps(report).encode(), "rtklib2-gui": fake_program(target)}
+            "build.json": json.dumps(report).encode(), packages.program_name(target): fake_program(target)}
 
 
 def write_artifact(folder, target, attempt=1, run=7, files=None, head=HEAD, **change):
@@ -331,6 +340,37 @@ class SigningTests(unittest.TestCase):
                 packages.security("import", "file", "-P", "secret-password")
             self.assertEqual(str(caught.exception), "command failed: security import")
             self.assertTrue(caught.exception.__suppress_context__)
+
+class SetupScriptTests(unittest.TestCase):
+    def test_fixed_values_of_the_setup_script(self):
+        text = packages.SETUP_SCRIPT.read_text(encoding="utf-8")
+        lines = text.splitlines()
+        for line in ["AppId=585F161B-47F7-4A09-984E-6A9BEB902A41", "PrivilegesRequired=lowest",
+                     "ArchitecturesAllowed=x64compatible or arm64", f"UninstallDisplayName={packages.TITLE}",
+                     "UninstallDisplayIcon={app}\\rtklib2-gui.exe"]:
+            self.assertIn(line, lines)
+        files = [line for line in lines if line.startswith("Source: ")]
+        self.assertEqual(len(files), 3)
+        for line in files:
+            self.assertIn("ignoreversion", line)
+        self.assertRegex(files[0], r'\\x86_64\\rtklib2-gui\.exe".*Check: not IsArm64$')
+        self.assertRegex(files[1], r'\\aarch64\\rtklib2-gui\.exe".*Check: IsArm64$')
+        icon = [line for line in lines if line.startswith("Name: ")]
+        self.assertEqual(icon, ['Name: "{autoprograms}\\rtklib2 GUI"; Filename: "{app}\\rtklib2-gui.exe"; '
+                                'WorkingDir: "{%USERPROFILE}"'])
+        self.assertIn("Flags: postinstall nowait skipifsilent", text)
+
+    def test_the_entry_is_read_by_the_id_of_the_script(self):
+        registry = mock.MagicMock()
+        registry.QueryValueEx.side_effect = lambda key, name: (name.lower(), 1)
+        with mock.patch.dict("sys.modules", winreg=registry):
+            self.assertEqual(packages.installed_entry()["DisplayName"], "displayname")
+            self.assertEqual(registry.OpenKey.call_args.args[1],
+                             "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\"
+                             "585F161B-47F7-4A09-984E-6A9BEB902A41_is1")
+            registry.OpenKey.side_effect = FileNotFoundError
+            self.assertIsNone(packages.installed_entry())
+
 
 class WorkflowTests(unittest.TestCase):
     def jobs(self):
