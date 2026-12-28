@@ -517,7 +517,8 @@ class WorkflowTests(unittest.TestCase):
 
     def test_package_jobs_run_only_by_hand_with_archives(self):
         _, jobs = self.jobs()
-        for name, needs in [("packages", "check"), ("package-macos", "[check, check-macos-arm64]")]:
+        for name, needs in [("packages", "check"), ("package-macos", "[check, check-macos-arm64]"),
+                            ("check-setup", "packages")]:
             job = jobs[name]
             gate = desktop.re.findall(r"^    if: >-\n((?:      [^\n]+\n)+)", job, desktop.re.M)
             self.assertEqual([" ".join(block.split()) for block in gate],
@@ -525,15 +526,29 @@ class WorkflowTests(unittest.TestCase):
                               "github.event_name == 'workflow_dispatch' && inputs.desktop_archives == true && "
                               "inputs.fuzz_seconds == '0'"])
             self.assertIn(f"\n    needs: {needs}\n", job)
-            for line in ["retention-days: 1", "if-no-files-found: error", "overwrite: false",
-                         "pattern: desktop-*-${{ github.run_id }}-*", "persist-credentials: false",
-                         "${{ github.run_id }}-${{ github.run_attempt }}"]:
+            lines = ["pattern: desktop-*-${{ github.run_id }}-*", "persist-credentials: false"]
+            if name == "check-setup":
+                lines.append("pattern: package-windows-${{ github.run_id }}-*")
+                self.assertNotIn("upload-artifact", job)
+            else:
+                lines += ["retention-days: 1", "if-no-files-found: error", "overwrite: false",
+                          "${{ github.run_id }}-${{ github.run_attempt }}"]
+            for line in lines:
                 self.assertIn(line + "\n", job)
             uses = desktop.re.findall(r"uses: (\S+)", job)
             self.assertEqual(len(uses), 3)
             for action in uses:
                 self.assertRegex(action, r"@[0-9a-f]{40}$")
             self.assertNotIn("cargo", job)
+
+    def test_the_setup_program_is_built_and_checked_on_windows(self):
+        _, jobs = self.jobs()
+        self.assertIn("- { os: windows-2025, package: windows }\n", jobs["packages"])
+        self.assertIn("name: package-${{ matrix.package }}-${{ github.run_id }}-", jobs["packages"])
+        self.assertIn("packages.py windows --head", jobs["packages"])
+        self.assertEqual(desktop.re.findall(r"os: (windows[\w-]+), target: (\w+)", jobs["check-setup"]),
+                         [("windows-2025", "x86_64"), ("windows-11-arm", "aarch64")])
+        self.assertIn("packages.py check-setup --target", jobs["check-setup"])
 
     def test_secrets_only_in_the_signing_step(self):
         text, jobs = self.jobs()
