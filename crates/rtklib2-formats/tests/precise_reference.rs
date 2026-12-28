@@ -58,6 +58,15 @@ const VELOCITY_BOUNDS_M_PER_S: [f64; 2] = [2e-4, 5e-2];
 const CLOCK_BOUNDS_S: [f64; 2] = [1e-13, 2e-11];
 const DRIFT_BOUND: f64 = 1e-15;
 
+/// Bound of the change that an antenna makes to the clock bias of a state (s). The errors of
+/// the clock itself and of the velocity cancel in the change. What stays: a few units in the
+/// last place of a clock (about 1e-19 s), and twice the offset times the velocity error
+/// over `c^2` (about 5e-19 s at the outer epochs).
+const ANTENNA_CLOCK_BOUND_S: f64 = 1e-17;
+
+/// The largest of these changes in the reference is above this (s).
+const ANTENNA_CLOCK_SEEN_S: f64 = 1e-14;
+
 /// Bound of an antenna offset (m).
 const OFFSET_BOUND_M: f64 = 1e-9;
 
@@ -441,6 +450,43 @@ fn states() {
         assert_state(products, line, right_drift(line, &lines), &case);
     }
     assert_eq!(nonsense, 10, "drifts of KD-PE2");
+}
+
+/// The relativity term of the clock takes the position that the state gives, so an antenna
+/// changes the clock. Each case stands twice in the reference, without and with it.
+#[test]
+fn antenna_changes_the_clock_of_a_state() {
+    let lines = state_lines();
+    let mut loaded = BTreeMap::new();
+    let mut compared = 0;
+    let (mut deviation, mut seen) = (0.0f64, 0.0f64);
+    let (pairs, rest) = lines.as_chunks::<2>();
+    assert!(rest.is_empty());
+    for [without, with] in pairs {
+        assert_eq!(
+            (&without.set, without.satellite, without.time),
+            (&with.set, with.satellite, with.time)
+        );
+        assert!(!without.antenna && with.antenna);
+        if [without, with]
+            .iter()
+            .any(|line| !line.status || line.values[6] == 0.0)
+        {
+            continue;
+        }
+        let products = loaded
+            .entry(without.set.clone())
+            .or_insert_with(|| products(&without.set));
+        let bias = |line| state(products, line).unwrap().clock.unwrap().0;
+        let got = bias(with) - bias(without);
+        let want = with.values[6] - without.values[6];
+        deviation = deviation.max((got - want).abs());
+        seen = seen.max(want.abs());
+        compared += 1;
+    }
+    assert_eq!(compared, 282);
+    assert!(seen > ANTENNA_CLOCK_SEEN_S, "{seen:e}");
+    assert!(deviation <= ANTENNA_CLOCK_BOUND_S, "{deviation:e}");
 }
 
 // KD-PE1: two files of one day with a hole of 17 hours between them give what each file

@@ -343,7 +343,7 @@ src/preceph.c	567	pephpos	Precise products and antennas	Done	crates/rtklib2-core
 src/preceph.c	652	pephclk1	Precise products and antennas	Done	crates/rtklib2-core/src/precise/state.rs::file_clock	crates/rtklib2-formats/tests/precise_reference.rs::clocks		
 src/preceph.c	711	pephclk	Precise products and antennas	Done	crates/rtklib2-core/src/precise/state.rs::clock	crates/rtklib2-formats/tests/precise_reference.rs::clocks		yes
 src/preceph.c	738	satantoff	Precise products and antennas	Done	crates/rtklib2-core/src/precise/antenna.rs::offset	crates/rtklib2-formats/tests/precise_reference.rs::antenna_offsets	known difference KD-PE3 (rustdoc of precise.rs)	yes
-src/preceph.c	815	peph2pos	Precise products and antennas	Done	crates/rtklib2-core/src/precise/state.rs::state	crates/rtklib2-formats/tests/precise_reference.rs::states	known difference KD-PE2 (rustdoc of precise.rs)	yes
+src/preceph.c	815	peph2pos	Precise products and antennas	Done	crates/rtklib2-core/src/precise/state.rs::state	crates/rtklib2-formats/tests/precise_reference.rs::states crates/rtklib2-formats/tests/precise_reference.rs::antenna_changes_the_clock_of_a_state	known difference KD-PE2 (rustdoc of precise.rs)	yes
 src/rcv/binex.c	58	U2	Receiver: other makers	New				
 src/rcv/binex.c	66	U4	Receiver: other makers	New				
 src/rcv/binex.c	74	I4	Receiver: other makers	New				
