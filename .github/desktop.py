@@ -50,6 +50,12 @@ GLIBC_LIMIT = (2, 35)
 MACH_HEADER = struct.Struct("<IIIIIIII")
 MACH_LOAD_COMMAND = struct.Struct("<II")
 PE_HEADER_OFFSET = 0x3C
+# Microsoft PE format: field Subsystem of the optional header, and its values.
+PE_SUBSYSTEM_OFFSET = 68
+PE_SUBSYSTEM_GUI = 2
+PE_SUBSYSTEM_CONSOLE = 3
+# Starts of the DLL names of the Microsoft C runtime, in lower case.
+PE_RUNTIME_DLLS = ("vcruntime", "msvcp", "api-ms-win-crt-")
 PE_SIGNATURE_SIZE = 4
 COFF_HEADER = struct.Struct("<HHIIIHH")
 PE_IMPORT_RVA_OFFSET = 120
@@ -676,7 +682,24 @@ def build_messages(data, packages, program, target, target_dir):
 def release_options(program, target):
     if program == "rtklib2-gui" and target in ("x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"):
         return ["--config", "profile.release.lto=true"]
+    # The C runtime is linked into the Windows programs, so that they start on a PC
+    # with no Visual C++ package.
+    if target in ("x86_64-pc-windows-msvc", "aarch64-pc-windows-msvc"):
+        return ["--config", f'target.{target}.rustflags=["-C", "target-feature=+crt-static"]']
     return []
+
+
+def check_windows_program(program, data, libraries, target):
+    """A Windows program has the expected kind and needs no C runtime DLL."""
+    if "windows" not in target:
+        return
+    offset = struct.unpack_from("<I", data, PE_HEADER_OFFSET)[0]
+    field = offset + PE_SIGNATURE_SIZE + COFF_HEADER.size + PE_SUBSYSTEM_OFFSET
+    subsystem = struct.unpack_from("<H", data, field)[0]
+    expected = PE_SUBSYSTEM_GUI if program == "rtklib2-gui" else PE_SUBSYSTEM_CONSOLE
+    require(subsystem == expected, f"wrong Windows subsystem: {program}")
+    needed = [name for name in libraries if name.lower().startswith(PE_RUNTIME_DLLS)]
+    require(not needed, f"program needs a C runtime DLL: {', '.join(needed)}")
 
 
 def linked_packages(base, locked, program, target, packages, cwd=ROOT, env=None):
@@ -725,10 +748,12 @@ def build_program(program, binary, target, scratch, catalog, checksums, offline=
     data = regular_bytes(executable)
     header = executable_header(data, target)
     glibc = {"glibc": glibc_version(data)} if "linux" in target else {}
+    libraries = native_libraries(data, target)
+    check_windows_program(program, data, libraries, target)
     return dict(data=data, compiled=compiled, generated=generated, links=links, material=material,
                 packages={f"{p['name']}@{p['version']}": p for p in inputs}, executable=executable,
                 report=dict(package=program, binary=executable.name, bytes=len(data), sha256=sha256(data),
-                            header=header, native_libraries=native_libraries(data, target), build_options=options, **glibc))
+                            header=header, native_libraries=libraries, build_options=options, **glibc))
 
 
 def patch_flags(directory):

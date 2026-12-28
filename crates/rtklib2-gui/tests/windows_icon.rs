@@ -1,4 +1,4 @@
-//! Windows itself reads the icon from the program file.
+//! What Windows reads from the program file: the icon and the kind of the program.
 #![cfg(all(windows, target_env = "msvc"))]
 
 use std::process::Command;
@@ -26,6 +26,32 @@ const WHITE: [&str; 4] = ["64 192", "174 82", "137.2 45.2", "210.8 118.8"];
 
 /// Black parts of the plate.
 const BLACK: [&str; 2] = ["40 40", "128 240"];
+
+/// Where a PE file holds the offset of its PE header (Microsoft PE format, MS-DOS
+/// stub).
+const PE_OFFSET_AT: usize = 0x3c;
+
+/// From the PE header to the field `Subsystem`: the signature (4 bytes), the COFF
+/// header (20 bytes) and 68 bytes of the optional header (Microsoft PE format,
+/// optional header, Windows-specific fields).
+const SUBSYSTEM_AT: usize = 4 + 20 + 68;
+
+/// `IMAGE_SUBSYSTEM_WINDOWS_GUI`: Windows opens no text window for the program
+/// (Microsoft PE format, Windows subsystem).
+const SUBSYSTEM_GUI: u16 = 2;
+
+#[test]
+fn windows_opens_no_text_window_for_the_program() {
+    let program = std::fs::read(env!("CARGO_BIN_EXE_rtklib2-gui")).expect("the program file");
+    let offset: [u8; 4] = program[PE_OFFSET_AT..PE_OFFSET_AT + 4]
+        .try_into()
+        .expect("four bytes");
+    let header = u32::from_le_bytes(offset) as usize;
+    assert_eq!(&program[header..header + 4], b"PE\0\0");
+    let field = header + SUBSYSTEM_AT;
+    let subsystem = u16::from_le_bytes([program[field], program[field + 1]]);
+    assert_eq!(subsystem, SUBSYSTEM_GUI);
+}
 
 #[test]
 fn windows_reads_the_mark_from_the_program_file() {
