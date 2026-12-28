@@ -9,6 +9,7 @@ use super::{
 use crate::options::table::TABLE;
 use crate::options::{row_of, slot, value};
 use rtklib2_core::coord::EcefPosition;
+use rtklib2_core::ephemeris::EphemerisSource;
 use rtklib2_core::rtk::{
     AmbiguityMode, GlonassAmbiguity, RtkIonosphere, RtkMode, RtkOptions, RtkTroposphere,
 };
@@ -83,6 +84,15 @@ impl OptionSet {
         }
     }
 
+    /// The word of `pos1-sateph`; a later variant has no word here.
+    fn put_ephemeris(&mut self, source: EphemerisSource) {
+        match source {
+            EphemerisSource::Broadcast => self.put("pos1-sateph", "brdc"),
+            EphemerisSource::Precise => self.put("pos1-sateph", "precise"),
+            _ => {}
+        }
+    }
+
     /// Sets the keys of the options of the single point solution, and `pos1-posmode` to
     /// `single`: the way back from [`OptionSet::spp_options`].
     ///
@@ -103,6 +113,7 @@ impl OptionSet {
         self.put("pos1-elmask", degrees(options.elevation_mask));
         self.put_systems(&options.systems);
         self.switch("pos1-posopt5", options.raim);
+        self.put_ephemeris(options.ephemeris);
         self.put("stats-errphase", options.phase_error);
         self.put("stats-errphaseel", options.phase_error_elevation);
         self.put("stats-eratio1", options.error_ratio);
@@ -124,7 +135,7 @@ impl OptionSet {
     /// written in the mode `fixed` only, as `ant1-postype` `xyz` and three coordinates
     /// (m); with no position the three are 0. A key with no field that
     /// decides what an engine can do gets the value that stands for the engine:
-    /// `pos1-soltype` `forward`, `pos1-sateph` `brdc`, `pos1-tidecorr` 0, and empty
+    /// `pos1-soltype` `forward`, `pos1-tidecorr` 0, and empty
     /// antenna types, receiver options and code bias file. All other keys
     /// stay: those of the solution file, the positions, those of precise point
     /// positioning.
@@ -191,6 +202,7 @@ impl OptionSet {
         self.put("pos1-elmask", degrees(options.elevation_mask));
         self.switch("pos1-dynamics", options.dynamics);
         self.switch("pos1-posopt5", options.raim);
+        self.put_ephemeris(options.ephemeris);
         self.switch("pos1-posopt2", options.antenna_variation);
         for (keys, antenna) in [
             (&ROVER_ANTENNA, &options.antenna_rover),
