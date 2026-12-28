@@ -178,7 +178,7 @@ jobs:
           echo "$bin" >> "$GITHUB_PATH"
       - name: Check desktop build rules
         if: matrix.toolchain == 'stable'
-        run: python3 -B -m unittest discover -s .github -p test_desktop.py -v
+        run: python3 -B -m unittest discover -s .github -p 'test_*.py' -v
       - run: cargo fmt --check
       - run: cargo clippy --locked --workspace ${{ matrix.exclude_gui }} --all-targets -- -D warnings
       - run: cargo test --locked --workspace ${{ matrix.exclude_gui }} ${{ matrix.test_profile }}
@@ -502,3 +502,127 @@ jobs:
       - run: cargo install cargo-deny --locked --version 0.22.3
       - run: cargo deny --locked --workspace --config .github/deny.toml check licenses bans sources
       - run: cargo deny --locked --manifest-path crates/rtklib2-fuzz/Cargo.toml --config .github/deny.toml check licenses bans sources
+
+  # Why: the packages take the archives that this run built and checked. Nothing is
+  # compiled here. Only a run by hand with desktop_archives.
+  packages:
+    name: packages (${{ matrix.os }})
+    needs: check
+    if: >-
+      github.repository == 'dark-defence/rtklib2-rust' &&
+      github.event_name == 'workflow_dispatch' && inputs.desktop_archives == true &&
+      inputs.fuzz_seconds == '0'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, target: x86_64-unknown-linux-gnu, package: linux-amd64 }
+          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu, package: linux-arm64 }
+          # One setup program for both CPU types of Windows.
+          - { os: windows-2025, package: windows }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      # Why the wide pattern: with one match this action writes no folder with the
+      # name of the artifact, and the script reads target and attempt from it.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          pattern: desktop-*-${{ github.run_id }}-*
+          path: ${{ runner.temp }}/archives
+      - name: Build and check the .deb
+        if: runner.os == 'Linux'
+        run: >-
+          python3 -B .github/packages.py deb --target "${{ matrix.target }}" --head "$GITHUB_SHA"
+          --artifacts "$RUNNER_TEMP/archives" --output "$RUNNER_TEMP/packages"
+      - name: Build the Windows setup program
+        if: runner.os == 'Windows'
+        run: >-
+          python3 -B .github/packages.py windows --head "$GITHUB_SHA"
+          --artifacts "$RUNNER_TEMP/archives" --output "$RUNNER_TEMP/packages"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: package-${{ matrix.package }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/packages/
+          retention-days: 1
+          if-no-files-found: error
+          overwrite: false
+
+  # Why: the setup program of the job "packages" is installed, started and removed
+  # on both CPU types of Windows. Nothing is uploaded.
+  check-setup:
+    name: check setup (${{ matrix.os }})
+    needs: packages
+    if: >-
+      github.repository == 'dark-defence/rtklib2-rust' &&
+      github.event_name == 'workflow_dispatch' && inputs.desktop_archives == true &&
+      inputs.fuzz_seconds == '0'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-2025, target: x86_64-pc-windows-msvc }
+          - { os: windows-11-arm, target: aarch64-pc-windows-msvc }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          pattern: desktop-*-${{ github.run_id }}-*
+          path: ${{ runner.temp }}/archives
+      # With one match the files are in this folder itself, else in one folder for
+      # each attempt. The script takes both.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          pattern: package-windows-${{ github.run_id }}-*
+          path: ${{ runner.temp }}/setup
+      - name: Install, start and remove the Windows setup program
+        run: >-
+          python3 -B .github/packages.py check-setup --target "${{ matrix.target }}" --head "$GITHUB_SHA"
+          --artifacts "$RUNNER_TEMP/archives" --packages "$RUNNER_TEMP/setup"
+
+  # Why this machine: it can start the parts of both CPU types. The signing values
+  # are secrets of the environment "release-signing", which GitHub gives only to
+  # the branches main and dev. Other branches get an environment with no secrets,
+  # and the disk image is then not signed.
+  package-macos:
+    name: package (macOS universal)
+    needs: [check, check-macos-arm64]
+    if: >-
+      github.repository == 'dark-defence/rtklib2-rust' &&
+      github.event_name == 'workflow_dispatch' && inputs.desktop_archives == true &&
+      inputs.fuzz_seconds == '0'
+    runs-on: macos-26
+    timeout-minutes: 90
+    environment: ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && 'release-signing' || 'trial-packages' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          pattern: desktop-*-${{ github.run_id }}-*
+          path: ${{ runner.temp }}/archives
+      - name: Build, sign and check the disk image
+        env:
+          MACOS_CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          MACOS_NOTARY_KEY: ${{ secrets.MACOS_NOTARY_KEY }}
+          MACOS_NOTARY_KEY_ID: ${{ secrets.MACOS_NOTARY_KEY_ID }}
+          MACOS_NOTARY_ISSUER_ID: ${{ secrets.MACOS_NOTARY_ISSUER_ID }}
+        run: >-
+          python3 -B .github/packages.py macos --head "$GITHUB_SHA"
+          --artifacts "$RUNNER_TEMP/archives" --scratch "$RUNNER_TEMP/package-work"
+          --output "$RUNNER_TEMP/packages"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: package-macos-universal-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/packages/
+          retention-days: 1
+          if-no-files-found: error
+          overwrite: false
