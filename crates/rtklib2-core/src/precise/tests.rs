@@ -81,3 +81,63 @@ fn a_value_that_is_not_finite_changes_nothing() {
         assert_eq!(orbits, before);
     }
 }
+
+fn clock_epoch(seconds: f64, bias: f64, std: f32) -> ClockEpoch {
+    let record = ClockRecord {
+        satellite: satellite(1),
+        bias,
+        std,
+    };
+    ClockEpoch {
+        time: time(seconds),
+        records: vec![record],
+    }
+}
+
+/// The filled standard deviations of the only satellite.
+fn deviations(clocks: &PreciseClocks) -> Vec<f32> {
+    let values = clocks.store.values(satellite(1)).unwrap();
+    values.iter().map(|v| v.std).collect()
+}
+
+// Source: the fill rule of the module documentation. The variance at a quarter of the
+// way from 1 to 9 is 1 + (81 - 1) / 4 = 21 (the values are squares of 1 and 9).
+#[test]
+fn missing_clock_deviations_are_filled_in_variance() {
+    let mut clocks = PreciseClocks::default();
+    assert!(clocks.is_empty());
+    clocks
+        .add(vec![
+            clock_epoch(0.0, 1.0, 0.0),
+            clock_epoch(30.0, 1.0, 1.0),
+            clock_epoch(60.0, 1.0, 0.0),
+            clock_epoch(90.0, 0.0, 0.0),
+            clock_epoch(150.0, 1.0, 9.0),
+            clock_epoch(180.0, 1.0, 0.0),
+            clock_epoch(210.0, 0.0, 0.0),
+        ])
+        .unwrap();
+    assert_eq!(
+        deviations(&clocks),
+        [1.0, 1.0, 21_f32.sqrt(), 0.0, 9.0, 9.0, 0.0]
+    );
+    let bad = vec![clock_epoch(300.0, f64::NAN, 0.0)];
+    assert_eq!(clocks.add(bad), Err(Error::NotFinite));
+    assert_eq!(clocks.times().len(), 7);
+}
+
+// Source: KD-PE4 of the module documentation: a later file of an earlier time gives
+// finite values, as linear in variance as between two records of one file.
+#[test]
+fn a_file_of_an_earlier_time_is_filled_after_the_sort() {
+    let mut clocks = PreciseClocks::default();
+    clocks.add(vec![clock_epoch(600.0, 1.0, 1.0)]).unwrap();
+    clocks
+        .add(vec![
+            clock_epoch(0.0, 1.0, 9.0),
+            clock_epoch(450.0, 1.0, 0.0),
+        ])
+        .unwrap();
+    // A quarter of the way from 9 back to 1 in variance: 81 - 3 * (81 - 1) / 4 = 21.
+    assert_eq!(deviations(&clocks), [9.0, 21_f32.sqrt(), 1.0]);
+}

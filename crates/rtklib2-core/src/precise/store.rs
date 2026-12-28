@@ -110,6 +110,13 @@ impl<V: Copy + Default> Store<V> {
         self.values = values;
     }
 
+    /// Gives the times and the values of each satellite to `change`.
+    pub(super) fn for_each_run(&mut self, mut change: impl FnMut(&[Time], &mut [V])) {
+        for run in &mut self.values {
+            change(&self.times, run);
+        }
+    }
+
     /// The values of a satellite, one for each time. `None` for a satellite that no
     /// epoch names.
     #[cfg(test)]

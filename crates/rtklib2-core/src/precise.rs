@@ -3,7 +3,8 @@
 //! Precise satellite orbits and clocks.
 //!
 //! The records of one file go to a store with one call of `add`: [`PreciseOrbits`] holds
-//! the records of orbit files (SP3). Positions are those of the centre of mass of the
+//! the records of orbit files (SP3), [`PreciseClocks`] those of RINEX clock files.
+//! Positions are those of the centre of mass of the
 //! satellite in the Earth-fixed frame of the file (m), clocks are clock biases (s)
 //! without the relativity term, and times are GPS time. A value of exactly 0 stands for
 //! a missing one, also in the input of `add`.
@@ -11,7 +12,22 @@
 //! When two records of one satellite have the same time (they differ by less than
 //! 1 ns), the record that was added later wins, with all its values, as in RTKLIB-EX:
 //! a later record with a position and no clock removes the clock of the earlier one. A
-//! later record with no position and no clock changes nothing.
+//! later record with no position and no clock changes nothing. Of clock records, a later
+//! one with a clock bias of 0 changes nothing.
+//!
+//! A clock file may give a standard deviation at some times only. After each `add` of
+//! [`PreciseClocks`] the missing ones are filled, over all records of each satellite:
+//! before the first given one with its value, after the last one with its value, and
+//! between two with a variance that is linear in time. A record with no clock bias gets
+//! none. A filled value counts as a given one at the next `add`, as in RTKLIB-EX, so the
+//! standard deviations of records that have none in their file can depend on the order of
+//! the files.
+//!
+//! # Differences from RTKLIB-EX
+//!
+//! - KD-PE4: RTKLIB-EX fills the standard deviations of clock files before it sorts the
+//!   records by time, so a file of an earlier day that is read after a later one can get
+//!   deviations that are not a number. rtklib2 fills after the sort.
 //!
 //! ```
 //! use rtklib2_core::coord::EcefPosition;
@@ -37,6 +53,7 @@ mod store;
 
 use crate::Error;
 use crate::coord::EcefPosition;
+use crate::math;
 use crate::sat::Satellite;
 use crate::time::Time;
 use alloc::vec::Vec;
@@ -67,7 +84,28 @@ pub struct OrbitEpoch {
     pub records: Vec<OrbitRecord>,
 }
 
-/// The values that the store keeps for a satellite and a time; 0 is missing.
+/// Clock bias of one satellite at one time of a clock file.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ClockRecord {
+    /// The satellite.
+    pub satellite: Satellite,
+    /// Clock bias (s); 0 is missing.
+    pub bias: f64,
+    /// Standard deviation of the clock bias (s); 0 is unknown.
+    pub std: f32,
+}
+
+/// The records of one time of a clock file.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ClockEpoch {
+    /// Time of the records (GPS time).
+    pub time: Time,
+    /// Records, at most one for each satellite (a later one of a satellite replaces an
+    /// earlier one).
+    pub records: Vec<ClockRecord>,
+}
+
+/// The values that the orbit store keeps for a satellite and a time; 0 is missing.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct OrbitValue {
     position: [f64; 3],
@@ -136,6 +174,94 @@ impl PreciseOrbits {
     /// The times of the epochs (GPS time), in ascending order.
     pub fn times(&self) -> &[Time] {
         self.store.times()
+    }
+}
+
+/// The values that the clock store keeps; a bias of 0 is missing.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct ClockValue {
+    bias: f64,
+    std: f32,
+}
+
+/// Precise clock records in the order of their times. See the
+/// [module documentation](self).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PreciseClocks {
+    store: Store<ClockValue>,
+}
+
+impl PreciseClocks {
+    /// Adds the epochs of one file. Call it once for each file, in the order of the
+    /// files.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::NotFinite`] when a value is not finite. Nothing changes then.
+    pub fn add(&mut self, epochs: Vec<ClockEpoch>) -> Result<(), Error> {
+        let mut new = Vec::with_capacity(epochs.len());
+        for epoch in &epochs {
+            let mut values = Vec::with_capacity(epoch.records.len());
+            for &ClockRecord {
+                satellite,
+                bias,
+                std,
+            } in &epoch.records
+            {
+                if !(bias.is_finite() && std.is_finite()) {
+                    return Err(Error::NotFinite);
+                }
+                values.push((satellite, ClockValue { bias, std }));
+            }
+            new.push((epoch.time, values));
+        }
+        self.store.add(new, |value| value.bias != 0.0);
+        self.store.for_each_run(fill_sigmas);
+        Ok(())
+    }
+
+    /// Whether the store has no epoch.
+    pub fn is_empty(&self) -> bool {
+        self.store.times().is_empty()
+    }
+
+    /// The times of the epochs (GPS time), in ascending order.
+    pub fn times(&self) -> &[Time] {
+        self.store.times()
+    }
+}
+
+/// Fills the missing standard deviations of the values of one satellite (see the
+/// [module documentation](self)).
+fn fill_sigmas(times: &[Time], run: &mut [ClockValue]) {
+    // Index and standard deviation of the last record that has one.
+    let mut last: Option<(usize, f32)> = None;
+    for i in 0..run.len() {
+        let Some(std) = run.get(i).map(|v| v.std).filter(|&s| s > 0.0) else {
+            continue;
+        };
+        let gap = last.map_or(0, |(l, _)| l + 1)..i;
+        for (value, &time) in run.iter_mut().zip(times).take(gap.end).skip(gap.start) {
+            if value.bias == 0.0 {
+                continue;
+            }
+            value.std = match (last, times.get(i)) {
+                (Some((l, before)), Some(&end)) => {
+                    let (std, before) = (f64::from(std), f64::from(before));
+                    let t0 = times.get(l).map_or(0.0, |&start| time - start);
+                    let t1 = time - end;
+                    let variance = (std * std * t0 - before * before * t1) / (t0 - t1);
+                    math::sqrt(variance) as f32
+                }
+                _ => std,
+            };
+        }
+        last = Some((i, std));
+    }
+    if let Some((l, std)) = last {
+        for value in run.iter_mut().skip(l + 1).filter(|v| v.bias != 0.0) {
+            value.std = std;
+        }
     }
 }
 

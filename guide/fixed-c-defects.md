@@ -32,7 +32,8 @@ row is complete on its own. Unless a row says so, it makes no claim that the cas
 happens in real data. A row says when a stored run of the tests reaches the case.
 
 Areas of this page, in order: Time and coordinates (1); Earth rotation and ocean loading
-(5); Navigation data (2); RTK (23);
+(5); Navigation data (2); Precise orbits and clocks (1);
+RTK (23);
 Post-processing (8); Solution and text formats (26); Option files (6); RINEX (12);
 RTCM 3 (17); UBX (11); Converter (5); Streams and stream server (9); NTRIP (5);
 Programs (8).
@@ -162,6 +163,22 @@ Programs (8).
 - rtklib2 does: The second record gives `None`, `false` and 0.0.
 - Effect: No read of memory that was never set. It needs two records of one satellite in
   an epoch.
+
+## Precise orbits and clocks
+
+### KD-PE4
+
+- Kind: a value computed from the wrong input.
+- Defined in: `rtklib2_core::precise` (file `crates/rtklib2-core/src/precise.rs`).
+- C place: `src/rinex.c`: function `readrnxclk`, lines 1611-1642; function `readrnxc`,
+  lines 1889-1905.
+- C does: The missing clock standard deviations are filled after each file, over the
+  records in the order in which they were read; the records are sorted by time only
+  after all files. With a file of a later day before one of an earlier day, the
+  interpolation runs backwards and can take the root of a negative variance.
+- rtklib2 does: Sorts the records and then fills.
+- Effect: With two made-up files of two days in the wrong order, C gives a standard
+  deviation that is not a number. Seen in made-up files only.
 
 ## RTK
 
