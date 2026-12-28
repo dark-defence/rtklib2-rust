@@ -117,6 +117,7 @@ impl TideOptions {
         if self.solid {
             let bodies = sun_moon_positions(utc, &orientation);
             let part = solid::displacement(
+                utc,
                 position.into_array(),
                 bodies.sun.into_array(),
                 bodies.moon.into_array(),

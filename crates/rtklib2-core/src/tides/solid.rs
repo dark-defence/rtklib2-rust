@@ -106,11 +106,15 @@
 //! * Vectors are arrays of `f64`. The time is the time type of this library; the hour of
 //!   day is that of UTC.
 //! * The permanent tide is not put back (as in RTKLIB-EX): the result is tide free.
-//! * The frequency-dependent corrections come in a later step.
+//! * The fundamental arguments of the frequency-dependent corrections are the same in
+//!   both bands, but each band computes its own, as the original does.
 //! * A station on the axis of the Earth gets longitude 0 (known difference KD-TD2).
+
+use core::f64::consts::PI;
 
 use crate::coord::norm;
 use crate::math;
+use crate::time::Time;
 
 /// Nominal Love and Shida numbers of degree 2.
 const H2_NOMINAL: f64 = 0.6078;
@@ -123,6 +127,58 @@ const SUN_MASS_RATIO: f64 = 332946.0482;
 const MOON_MASS_RATIO: f64 = 0.0123000371;
 /// Equator radius of the Earth of these terms (m).
 const EARTH_RADIUS: f64 = 6378136.6;
+/// Degrees to radians.
+const D2R: f64 = PI / 180.0;
+
+/// Rows of the long period band: five multipliers of the fundamental arguments, then the
+/// radial and transverse amplitudes in and out of phase (mm), in the order of the
+/// formulas below.
+#[rustfmt::skip]
+const LONG_PERIOD_ROWS: [[f64; 9]; 5] = [
+    [0.0, 0.0, 0.0, 1.0, 0.0, 0.47, 0.23, 0.16, 0.07],
+    [0.0, 2.0, 0.0, 0.0, 0.0, -0.2, -0.12, -0.11, -0.05],
+    [1.0, 0.0, -1.0, 0.0, 0.0, -0.11, -0.08, -0.09, -0.04],
+    [2.0, 0.0, 0.0, 0.0, 0.0, -0.13, -0.11, -0.15, -0.07],
+    [2.0, 0.0, 0.0, 1.0, 0.0, -0.05, -0.05, -0.06, -0.03],
+];
+
+/// Rows of the diurnal band: five multipliers of the fundamental arguments, then the
+/// radial and transverse amplitudes in and out of phase (mm), in the order of the
+/// formulas below.
+#[rustfmt::skip]
+const DIURNAL_ROWS: [[f64; 9]; 31] = [
+    [-3.0, 0.0, 2.0, 0.0, 0.0, -0.01, 0.0, 0.0, 0.0],
+    [-3.0, 2.0, 0.0, 0.0, 0.0, -0.01, 0.0, 0.0, 0.0],
+    [-2.0, 0.0, 1.0, -1.0, 0.0, -0.02, 0.0, 0.0, 0.0],
+    [-2.0, 0.0, 1.0, 0.0, 0.0, -0.08, 0.0, -0.01, 0.01],
+    [-2.0, 2.0, -1.0, 0.0, 0.0, -0.02, 0.0, 0.0, 0.0],
+    [-1.0, 0.0, 0.0, -1.0, 0.0, -0.10, 0.0, 0.0, 0.0],
+    [-1.0, 0.0, 0.0, 0.0, 0.0, -0.51, 0.0, -0.02, 0.03],
+    [-1.0, 2.0, 0.0, 0.0, 0.0, 0.01, 0.0, 0.0, 0.0],
+    [0.0, -2.0, 1.0, 0.0, 0.0, 0.01, 0.0, 0.0, 0.0],
+    [0.0, 0.0, -1.0, 0.0, 0.0, 0.02, 0.0, 0.0, 0.0],
+    [0.0, 0.0, 1.0, 0.0, 0.0, 0.06, 0.0, 0.0, 0.0],
+    [0.0, 0.0, 1.0, 1.0, 0.0, 0.01, 0.0, 0.0, 0.0],
+    [0.0, 2.0, -1.0, 0.0, 0.0, 0.01, 0.0, 0.0, 0.0],
+    [1.0, -3.0, 0.0, 0.0, 1.0, -0.06, 0.0, 0.0, 0.0],
+    [1.0, -2.0, 0.0, -1.0, 0.0, 0.01, 0.0, 0.0, 0.0],
+    [1.0, -2.0, 0.0, 0.0, 0.0, -1.23, -0.07, 0.06, 0.01],
+    [1.0, -1.0, 0.0, 0.0, -1.0, 0.02, 0.0, 0.0, 0.0],
+    [1.0, -1.0, 0.0, 0.0, 1.0, 0.04, 0.0, 0.0, 0.0],
+    [1.0, 0.0, 0.0, -1.0, 0.0, -0.22, 0.01, 0.01, 0.0],
+    [1.0, 0.0, 0.0, 0.0, 0.0, 12.00, -0.80, -0.67, -0.03],
+    [1.0, 0.0, 0.0, 1.0, 0.0, 1.73, -0.12, -0.10, 0.0],
+    [1.0, 0.0, 0.0, 2.0, 0.0, -0.04, 0.0, 0.0, 0.0],
+    [1.0, 1.0, 0.0, 0.0, -1.0, -0.50, -0.01, 0.03, 0.0],
+    [1.0, 1.0, 0.0, 0.0, 1.0, 0.01, 0.0, 0.0, 0.0],
+    [0.0, 1.0, 0.0, 1.0, -1.0, -0.01, 0.0, 0.0, 0.0],
+    [1.0, 2.0, -2.0, 0.0, 0.0, -0.01, 0.0, 0.0, 0.0],
+    [1.0, 2.0, 0.0, 0.0, 0.0, -0.11, 0.01, 0.01, 0.0],
+    [2.0, -2.0, 1.0, 0.0, 0.0, -0.01, 0.0, 0.0, 0.0],
+    [2.0, 0.0, -1.0, 0.0, 0.0, -0.02, 0.0, 0.0, 0.0],
+    [3.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+    [3.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+];
 
 /// The sines and cosines of the geocentric latitude and longitude of a station.
 pub(super) struct Angles {
@@ -183,8 +239,13 @@ fn add(sum: &mut [f64; 3], part: [f64; 3]) {
 }
 
 /// The solid earth tide of the station `station` with the sun at `sun` and the moon at
-/// `moon` (all ECEF, m).
-pub(super) fn displacement(station: [f64; 3], sun: [f64; 3], moon: [f64; 3]) -> [f64; 3] {
+/// `moon` (all ECEF, m) at the time `utc`.
+pub(super) fn displacement(
+    utc: Time,
+    station: [f64; 3],
+    sun: [f64; 3],
+    moon: [f64; 3],
+) -> [f64; 3] {
     let square = |v: [f64; 3]| v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
     let radius = math::sqrt(square(station));
     let sun_distance = math::sqrt(square(sun));
@@ -244,7 +305,102 @@ pub(super) fn displacement(station: [f64; 3], sun: [f64; 3], moon: [f64; 3]) -> 
     add(&mut sum, out_of_phase_diurnal(&angles, &sun, &moon));
     add(&mut sum, out_of_phase_semidiurnal(&angles, &sun, &moon));
     add(&mut sum, latitude_terms(&angles, &sun, &moon));
+
+    // The frequency-dependent terms take the radius of the main term.
+    let angles = Angles::new(station, radius);
+    let calendar = utc.to_calendar();
+    let hours = calendar.hour() + calendar.minute() / 60.0 + calendar.second() / 3600.0;
+    // Julian centuries of terrestrial time from J2000.0.
+    let centuries = (utc.utc_to_gps() - super::j2000_gps()) / 86400.0 / 36525.0;
+    let longitude = if angles.cosphi == 0.0 {
+        0.0
+    } else {
+        math::atan2(station[1], station[0])
+    };
+    add(&mut sum, diurnal_band(&angles, longitude, hours, centuries));
+    add(&mut sum, long_period_band(&angles, centuries));
     sum
+}
+
+/// The fundamental arguments (degrees, not reduced) at `t` Julian centuries from J2000.0:
+/// mean longitude of the moon without precession, precession, mean longitude of the sun,
+/// of the perigee of the moon, of its node with the sign changed, and of the perigee of
+/// the sun.
+fn arguments(t: f64) -> [f64; 6] {
+    let s = ((t * 1.85139e-6 - 0.0014663889) * t + 481267.88194) * t + 218.31664563;
+    let precession = (((t * 7e-9 + 2.1e-8) * t + 3.08889e-4) * t + 1.396971278) * t;
+    let h = (((t * -6.54e-9 + 2e-8) * t + 3.0322222e-4) * t + 36000.7697489) * t + 280.46645;
+    let p =
+        (((t * 5.263e-8 - 1.24991e-5) * t - 0.01032172222) * t + 4069.01363525) * t + 83.35324312;
+    let node =
+        (((t * 1.65e-8 - 2.13944e-6) * t - 0.00207561111) * t + 1934.13626197) * t + 234.95544499;
+    let ps =
+        (((t * -3.34e-9 - 1.778e-8) * t + 4.5688889e-4) * t + 1.71945766667) * t + 282.93734098;
+    [s, precession, h, p, node, ps]
+}
+
+/// The corrections of the diurnal band, in and out of phase.
+pub(super) fn diurnal_band(a: &Angles, longitude: f64, hours: f64, t: f64) -> [f64; 3] {
+    let [s, precession, h, p, node, ps] = arguments(t);
+    let tau =
+        hours * 15.0 + 280.4606184 + ((t * -2.58e-8 + 3.8793e-4) * t + 36000.7700536) * t + (-s);
+    let s = (s + precession) % 360.0;
+    let tau = tau % 360.0;
+    let [h, p, node, ps] = [h, p, node, ps].map(|v| v % 360.0);
+    let Angles { sinphi, cosphi, .. } = *a;
+    let cos2phi = cosphi * cosphi - sinphi * sinphi;
+    let mut sum = [0.0; 3];
+    for row in &DIURNAL_ROWS {
+        let [
+            ks,
+            kh,
+            kp,
+            kn,
+            kps,
+            radial_in,
+            radial_out,
+            transverse_in,
+            transverse_out,
+        ] = *row;
+        let theta = (tau + ks * s + kh * h + kp * p + kn * node + kps * ps) * D2R;
+        let angle = theta + longitude;
+        let (sin, cos) = (math::sin(angle), math::cos(angle));
+        let dr = radial_in * 2.0 * sinphi * cosphi * sin + radial_out * 2.0 * sinphi * cosphi * cos;
+        let dn = transverse_in * cos2phi * sin + transverse_out * cos2phi * cos;
+        let de = transverse_in * sinphi * cos - transverse_out * sinphi * sin;
+        add(&mut sum, a.to_ecef(dr, dn, de));
+    }
+    sum.map(|v| v / 1e3)
+}
+
+/// The corrections of the long period band, in and out of phase.
+pub(super) fn long_period_band(a: &Angles, t: f64) -> [f64; 3] {
+    let [s, precession, h, p, node, ps] = arguments(t);
+    let s = (s + precession) % 360.0;
+    let [h, p, node, ps] = [h, p, node, ps].map(|v| v % 360.0);
+    let Angles { sinphi, cosphi, .. } = *a;
+    let mut sum = [0.0; 3];
+    for row in &LONG_PERIOD_ROWS {
+        let [
+            ks,
+            kh,
+            kp,
+            kn,
+            kps,
+            radial_in,
+            north_in,
+            radial_out,
+            north_out,
+        ] = *row;
+        let theta = (ks * s + kh * h + kp * p + kn * node + kps * ps) * D2R;
+        let (sin, cos) = (math::sin(theta), math::cos(theta));
+        let dr = radial_in * (sinphi * sinphi * 3.0 - 1.0) / 2.0 * cos
+            + radial_out * (sinphi * sinphi * 3.0 - 1.0) / 2.0 * sin;
+        let dn =
+            north_in * (cosphi * sinphi * 2.0) * cos + north_out * (cosphi * sinphi * 2.0) * sin;
+        add(&mut sum, a.to_ecef(dr, dn, 0.0));
+    }
+    sum.map(|v| v / 1e3)
 }
 
 /// Out-of-phase part of the Love numbers in the diurnal band.

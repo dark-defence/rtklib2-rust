@@ -155,3 +155,91 @@ fn solid_tide_on_the_axis_is_that_beside_it() {
         }
     }
 }
+
+#[test]
+fn frequency_dependent_bands_of_the_published_cases() {
+    let angles = solid::Angles::new(STATION_1, crate::coord::norm(&STATION_1));
+    let centuries = 0.1059411362080767;
+    let longitude = STATION_1[1].atan2(STATION_1[0]);
+    assert_close(
+        solid::diurnal_band(&angles, longitude, 0.0, centuries),
+        [
+            0.4193085327321285e-2,
+            0.0014566812410146074,
+            0.5123366597450317e-2,
+        ],
+        1e-15,
+    );
+    assert_close(
+        solid::long_period_band(&angles, centuries),
+        [
+            -0.9780962849562108e-4,
+            -2.2363496999327343e-05,
+            0.3561945821351566e-3,
+        ],
+        1e-15,
+    );
+}
+
+#[test]
+fn solid_tide_of_the_published_cases() {
+    // (date, station, sun, moon, displacement), all at 0 h.
+    let cases = [
+        (
+            [2009.0, 4.0, 13.0],
+            STATION_1,
+            SUN_1,
+            MOON_1,
+            [
+                0.07700420357108126,
+                0.06304056321824967,
+                0.05516568152597247,
+            ],
+        ),
+        (
+            [2012.0, 7.0, 13.0],
+            [1112189.660, -4842955.026, 3985352.284],
+            [-54537460436.2357, 130244288385.279, 56463429031.5996],
+            [300396716.912, 243238281.451, 120548075.939],
+            [
+                -0.02036831479592076,
+                0.05658254776225973,
+                -0.07597679676871742,
+            ],
+        ),
+        (
+            [2015.0, 7.0, 15.0],
+            [1112200.5696, -4842957.8511, 3985345.9122],
+            [100210282451.6279, 103055630398.316, 56855096480.4475],
+            [369817604.4348, 1897917.5258, 120804980.8284],
+            [
+                0.0050957086917236384,
+                0.08286630259835287,
+                -0.06366349254041896,
+            ],
+        ),
+    ];
+    for ([year, month, day], station, sun, moon, want) in cases {
+        let fields = crate::time::CalendarFields::from_raw([year, month, day, 0.0, 0.0, 0.0]);
+        let utc = Time::from_calendar(fields).unwrap();
+        assert_close(solid::displacement(utc, station, sun, moon), want, 1e-12);
+    }
+}
+
+#[test]
+fn solid_tide_agrees_with_the_upstream_unit_test() {
+    // test/utest/t_ppp.c of RTKLIB-EX, with its bound.
+    let fields = crate::time::CalendarFields::from_raw([2010.0, 6.0, 7.0, 1.0, 2.0, 3.0]);
+    // The upstream test gives this time to the function as UTC.
+    let time = Time::from_calendar(fields).unwrap().utc_to_gps();
+    let tides = TideOptions {
+        solid: true,
+        ..TideOptions::default()
+    };
+    let position = EcefPosition::from_raw([-3957198.431, 3310198.621, 3737713.474]);
+    assert_close(
+        tides.displacement(time, position, None).into_array(),
+        [-0.05294, 0.075607, 0.03644],
+        1.5e-3,
+    );
+}
