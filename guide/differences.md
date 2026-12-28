@@ -2891,6 +2891,22 @@ These behaviors of the C code are kept on purpose.
 - Effect: A file with another spelling of the version line gives no record. Values far from
   the records can be far from the true ones.
 
+### Precise orbits and clocks
+
+- Kind: kept as in C.
+- Defined in: `rtklib2_core::precise` (file `crates/rtklib2-core/src/precise.rs`).
+- C place: `src/preceph.c`: function `combpeph`, lines 270-297; function `pephclk1`,
+  lines 652-699; function `pephpos`, lines 567-649; function `peph2pos`, lines 815-854;
+  `src/rinex.c`: function `combpclk`, lines 1836-1868.
+- C does: Of two records of one satellite and time the later one wins with all its
+  values, so a record with no clock removes the clock of the earlier one. The clock files
+  have no test of gaps. Near the ends of the orbit records the polynomial is less exact.
+  On an epoch of the clock files, and outside them, a satellite whose record there has no
+  clock gets a clock of 0 in `peph2pos`, also when the orbit file has one, while
+  `pephclk` gives the one of the orbit file.
+- rtklib2 does: The same. A state with such a clock of 0 has no clock.
+- Effect: Add the files of the days before and after a run.
+
 ### Antenna corrections
 
 - Kind: kept as in C.

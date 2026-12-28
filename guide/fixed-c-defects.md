@@ -32,7 +32,7 @@ row is complete on its own. Unless a row says so, it makes no claim that the cas
 happens in real data. A row says when a stored run of the tests reaches the case.
 
 Areas of this page, in order: Time and coordinates (1); Earth rotation and ocean loading
-(5); Navigation data (2); Precise orbits and clocks (3);
+(5); Navigation data (2); Precise orbits and clocks (4);
 RTK (23);
 Post-processing (8); Solution and text formats (26); Option files (6); RINEX (12);
 RTCM 3 (17); UBX (11); Converter (5); Streams and stream server (9); NTRIP (5);
@@ -181,6 +181,20 @@ Programs (8).
   gives errors up to 2.4 m and one of 17 hours thousands of kilometres, with a variance
   of metres, in C. Up to 3600 s the error over the step stays below 2 cm. Data with no
   step above 3600 s gives the same values.
+
+### KD-PE2
+
+- Kind: a value computed from the wrong input.
+- Defined in: `rtklib2_core::precise` (file `crates/rtklib2-core/src/precise.rs`).
+- C place: `src/preceph.c`: function `peph2pos`, lines 829-850.
+- C does: The clock drift is the clock 1 ms later minus the clock now, divided by 1 ms.
+  When the later clock is missing, it counts as 0; when it comes from the other kind of
+  file (clock file or orbit file), the two clocks are of different products.
+- rtklib2 does: Takes the change per second of the two records around the time, from the
+  files of the first clock; 0 when one of the two has no clock.
+- Effect: With real 15 minute products C gives drifts up to -7.7e7 m/s in 15 of 6144
+  states at the epochs of one set of files. Needed is a time less than 1 ms before the
+  last clock of a satellite, or before a change of the source.
 
 ### KD-PE3
 

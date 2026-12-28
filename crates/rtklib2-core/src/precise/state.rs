@@ -1,10 +1,10 @@
 // Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu. BSD 2-Clause license, see LICENSE.
 
-//! Orbit and clock of a satellite at a time.
+//! Position, velocity and clock of a satellite at a time.
 
-use super::{ClockValue, OrbitValue, PreciseProducts};
+use super::{ClockValue, OrbitValue, PreciseProducts, SatelliteAntenna};
 use crate::consts::{CLIGHT, OMGE};
-use crate::coord::norm;
+use crate::coord::{EcefPosition, norm};
 use crate::math;
 use crate::sat::Satellite;
 use crate::time::Time;
@@ -26,12 +26,28 @@ const ORBIT_EXTRAPOLATION_M_PER_S2: f64 = 5e-7;
 /// Error of a clock away from a record: this value times the distance (m/s).
 const CLOCK_EXTRAPOLATION_M_PER_S: f64 = 0.4e-3;
 
+/// The velocity and the clock drift are differences over this time (s).
+const RATE_STEP_S: f64 = 1e-3;
+
+/// Position, velocity and clock of a satellite, from [`PreciseProducts::state`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PreciseState {
+    /// Position (m) in the Earth-fixed frame of the orbit files: of the antenna phase
+    /// center when an antenna was given, else of the centre of mass.
+    pub position: EcefPosition,
+    /// Velocity of the centre of mass in the Earth-fixed frame (m/s): the difference of
+    /// the positions at the time and 1 ms later, divided by 1 ms.
+    pub velocity: [f64; 3],
+    /// Clock bias (s), with the relativity term `-2 r.v/c^2` of the position and velocity
+    /// above and without a group delay, and clock drift (s/s). `None` when there is no
+    /// clock at the time.
+    pub clock: Option<(f64, f64)>,
+    /// Variance of the position and the clock (m^2).
+    pub variance: f64,
+}
+
 /// Orbit and clock of an orbit file at a time.
-#[allow(
-    dead_code,
-    reason = "the position and its variance are read by the satellite state"
-)]
-pub(super) struct Orbit {
+struct Orbit {
     /// Position of the centre of mass (m).
     position: [f64; 3],
     /// Variance of the position (m^2).
@@ -42,6 +58,22 @@ pub(super) struct Orbit {
     clock_variance: f64,
 }
 
+/// Where a clock bias comes from.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ClockSource {
+    ClockFiles,
+    OrbitFiles,
+}
+
+/// Orbit and clock at a time, from both kinds of files.
+struct Sample {
+    orbit: Orbit,
+    /// Clock bias (s), 0 when there is none.
+    clock: f64,
+    clock_variance: f64,
+    source: ClockSource,
+}
+
 /// The clock of the clock files at a time.
 enum FileClock {
     Found {
@@ -50,7 +82,6 @@ enum FileClock {
     },
     /// The record next to the time has no value. RTKLIB-EX then writes a clock of 0 over
     /// the one of the orbit file.
-    #[allow(dead_code, reason = "read by the satellite state")]
     Zero,
     /// No value, and the clock of the orbit file stays.
     NotFound,
@@ -233,13 +264,112 @@ impl PreciseProducts {
         }
     }
 
+    /// Orbit at a time with the clock that goes with it: the one of the clock files,
+    /// else the one of the orbit files.
+    fn sample(&self, satellite: Satellite, time: Time) -> Option<Sample> {
+        let orbit = self.orbit(satellite, time)?;
+        let (clock, clock_variance, source) = match self.file_clock(satellite, time) {
+            FileClock::Found { bias, variance } => (bias, variance, ClockSource::ClockFiles),
+            FileClock::Zero => (0.0, orbit.clock_variance, ClockSource::ClockFiles),
+            FileClock::NotFound => (orbit.clock, orbit.clock_variance, ClockSource::OrbitFiles),
+        };
+        Some(Sample {
+            orbit,
+            clock,
+            clock_variance,
+            source,
+        })
+    }
+
+    /// Change per second of the clock between the two records around `time`; 0 when one
+    /// of them has no clock.
+    fn clock_slope(&self, source: ClockSource, satellite: Satellite, time: Time) -> Option<f64> {
+        let (times, pair) = match source {
+            ClockSource::ClockFiles => {
+                let times = self.clocks.store.times();
+                let index = index_before(times, time);
+                let values = self.clocks.store.values(satellite)?;
+                let pair = [values.get(index)?.bias, values.get(index + 1)?.bias];
+                (times.get(index..index + 2)?, pair)
+            }
+            ClockSource::OrbitFiles => {
+                let store = &self.orbits.store;
+                let range = run(store.times(), time)?;
+                let times = store.times().get(range.clone())?;
+                let index = index_before(times, time);
+                let values = store.values(satellite)?.get(range)?;
+                let pair = [values.get(index)?.clock, values.get(index + 1)?.clock];
+                (times.get(index..index + 2)?, pair)
+            }
+        };
+        let &[from, to] = times else {
+            return None;
+        };
+        let [c0, c1] = pair;
+        Some(if c0 != 0.0 && c1 != 0.0 {
+            (c1 - c0) / (to - from)
+        } else {
+            0.0
+        })
+    }
+
+    /// Position, velocity and clock of a satellite at `time` (GPS time). With `antenna`
+    /// the position is the one of its antenna phase center, else of the centre of mass.
+    ///
+    /// The position is a polynomial through the 11 epochs around the time (KD-PE1 of
+    /// [`crate::precise`]). The clock comes from the clock files, else from the orbit
+    /// files; see [`clock`](Self::clock). The drift is the difference of the clock biases
+    /// at the time and 1 ms later, divided by 1 ms (KD-PE2).
+    ///
+    /// Gives `None` when the orbit of the satellite is not known at the time or 1 ms
+    /// later: the time is more than 900 s outside the records, the run of epochs is
+    /// shorter than 11, or one of the 11 epochs has no position.
+    pub fn state(
+        &self,
+        satellite: Satellite,
+        time: Time,
+        antenna: Option<&SatelliteAntenna>,
+    ) -> Option<PreciseState> {
+        let now = self.sample(satellite, time)?;
+        let later = self.sample(satellite, time + RATE_STEP_S)?;
+        let center = now.orbit.position;
+        let offset = antenna.map_or([0.0; 3], |antenna| {
+            let center = EcefPosition::from_raw(center);
+            antenna.offset(satellite, time, center).into_array()
+        });
+        let position = [0, 1, 2].map(|i| center[i] + offset[i]);
+        let velocity = [0, 1, 2].map(|i| (later.orbit.position[i] - center[i]) / RATE_STEP_S);
+        let clock = (now.clock != 0.0).then(|| {
+            let [x, y, z] = position;
+            let [vx, vy, vz] = velocity;
+            let bias = now.clock - 2.0 * (x * vx + y * vy + z * vz) / CLIGHT / CLIGHT;
+            // KD-PE2: a later clock of another source, or none, gives no difference.
+            let drift = if later.clock != 0.0 && later.source == now.source {
+                (later.clock - now.clock) / RATE_STEP_S
+            } else {
+                self.clock_slope(now.source, satellite, time).unwrap_or(0.0)
+            };
+            (bias, drift)
+        });
+        Some(PreciseState {
+            position: EcefPosition::from_raw(position),
+            velocity,
+            clock,
+            variance: now.orbit.position_variance + now.clock_variance,
+        })
+    }
+
     /// Clock bias (s) of a satellite at a time and its variance (m^2): from the clock
     /// files, else from the orbit files. The bias has no relativity term and no group
     /// delay.
     ///
     /// A clock of the clock files is linear between two records and constant up to 900 s
     /// outside them, with no test of gaps inside. The one of an orbit file needs the
-    /// orbit of the satellite at the time, as the satellite position does.
+    /// orbit of the satellite at the time, as [`state`](Self::state) does.
+    ///
+    /// On an epoch of the clock files, and outside them, a satellite whose record there
+    /// has no clock gets the one of the orbit file here, but no clock in
+    /// [`state`](Self::state), as in RTKLIB-EX.
     pub fn clock(&self, satellite: Satellite, time: Time) -> Option<(f64, f64)> {
         match self.file_clock(satellite, time) {
             FileClock::Found { bias, variance } => Some((bias, variance)),

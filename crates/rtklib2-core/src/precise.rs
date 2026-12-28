@@ -28,6 +28,18 @@
 //! [`SatelliteAntenna`] gives the offset of the antenna of a satellite from its centre of
 //! mass.
 //!
+//! # Kept as in RTKLIB-EX
+//!
+//! - The clock files have no test of gaps: the clock between two records is linear
+//!   however far apart they are, and its variance grows with the distance (1.4 m per
+//!   hour).
+//! - Near the ends of the orbit records the polynomial is less exact (4 cm at 150 s
+//!   outside, 0.84 m at 750 s for one tested orbit): add the files of the days before
+//!   and after.
+//! - [`PreciseProducts::state`] gives no clock for a satellite that has none in the
+//!   clock files on one of their epochs or outside them, also when the orbit file has
+//!   one; [`PreciseProducts::clock`] gives that one.
+//!
 //! # Differences from RTKLIB-EX
 //!
 //! - KD-PE1: RTKLIB-EX has no test of gaps between orbit epochs: the 11 epochs of the
@@ -36,6 +48,10 @@
 //!   of epochs, and the orbit, its variance and its clock come from one run alone: the
 //!   one that holds the time or ends within 900 s of it. A run of fewer than 11 epochs
 //!   gives no orbit.
+//! - KD-PE2: the drift is a difference over 1 ms. RTKLIB-EX takes it also when the clock
+//!   1 ms later is missing or comes from the other kind of file, and the drift is then
+//!   nonsense. rtklib2 takes the change per second of the two records around the time,
+//!   0 when one of them has no clock.
 //! - KD-PE3: RTKLIB-EX computes the factors of the GLONASS combination of the antenna
 //!   offset from the channel of the satellite. A satellite with no known channel gets
 //!   factors, a position and a clock that are not a number, also with offsets of zero.
@@ -77,6 +93,7 @@ use alloc::vec::Vec;
 use store::Store;
 
 pub use antenna::SatelliteAntenna;
+pub use state::PreciseState;
 
 /// Values of one satellite at one time of an orbit file.
 #[derive(Clone, Copy, Debug, PartialEq)]
