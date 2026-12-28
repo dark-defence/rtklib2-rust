@@ -17,7 +17,10 @@
 //! deviations must equal the text of the C file, so one step in the last digit of
 //! a position fails. The deviations are held within their bound.
 //!
-//! Errors, messages and exit codes follow the known differences KD-RX1 to KD-RX9
+//! The files of the runs with tides (section 73) come from Linux: they are compared
+//! within the bounds on every host, see `rnx2rtkp_tides`.
+//!
+//! Errors, messages and exit codes follow the known differences KD-RX1 to KD-RX10
 //! of `../src/rnx2rtkp/mod.rs`.
 
 #[path = "../../rtklib2-formats/tests/common/mod.rs"]
@@ -35,6 +38,8 @@ mod rtk_harness;
 mod shared;
 #[path = "../../rtklib2-formats/tests/status_text/mod.rs"]
 mod status_text;
+#[path = "rnx2rtkp_tides/mod.rs"]
+mod tides;
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -149,6 +154,14 @@ fn assert_c_file(context: &str, port: &str, c: &str, whole: bool) {
 /// release build on the host of the stored files every word but a deviation must
 /// also equal that of `c`.
 fn assert_c_lines(context: &str, port: &str, c: &str) {
+    let exact = STORED_OUTPUT_HOST && !cfg!(debug_assertions);
+    assert_lines(context, port, c, exact);
+}
+
+/// The solution lines of `port` against those of `c`, within the bounds; with `exact`
+/// every word but a deviation must also equal that of `c`. A file that was not made on
+/// the host of the stored files is compared without `exact`.
+fn assert_lines(context: &str, port: &str, c: &str, exact: bool) {
     let (port, c) = (lines_of(port, false), lines_of(c, false));
     assert_eq!(port.len(), c.len(), "{context}: solution lines");
     for (index, (port, c)) in port.iter().zip(&c).enumerate() {
@@ -159,7 +172,7 @@ fn assert_c_lines(context: &str, port: &str, c: &str) {
         assert_eq!(port.len(), c.len(), "{at}: words");
         let q = 2 + assert_printed_position(&at, &port, &c);
         let deviations = q + 2..q + 8;
-        if STORED_OUTPUT_HOST && !cfg!(debug_assertions) {
+        if exact {
             for column in (0..c.len()).filter(|column| !deviations.contains(column)) {
                 assert_eq!(port[column], c[column], "{at}: word {column}");
             }

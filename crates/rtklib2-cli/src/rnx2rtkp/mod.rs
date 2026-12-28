@@ -66,6 +66,13 @@
 //!   names must give one run; RTKLIB-EX writes the texts of all runs one after
 //!   another.
 //!
+//! - KD-RX10: a relative run with a tide of `pos1-tidecorr` names on standard error what
+//!   its files do not give, and goes on with the values that RTKLIB-EX would take: no
+//!   ERP data (no `file-eopfile`, or no file or record of it), an ERP file that cannot be
+//!   read, a run more than 1 day outside the dates of the ERP data, no ocean loading of
+//!   the marker of rover or base in the BLQ file, and a BLQ file that cannot be read.
+//!   RTKLIB-EX goes on with no message. The files are read only for a tide that is on.
+//!
 //! An output that names an input, two stations that would write one file, the
 //! other inputs that a run refuses and the status file have their labels in
 //! `rtklib2_stream::post_files`; that of the status file is KD-ST6 of
@@ -291,9 +298,16 @@ fn attempt(
         true => None,
         false => setup::antenna_file(&set, messages)?,
     };
-    let runs = template(config, &set)
-        .and_then(|template| plan(&template))
-        .map_err(|error| error_text(&error, false))?;
+    let planned =
+        |template: &PlanTemplate| plan(template).map_err(|error| error_text(&error, false));
+    let mut names = template(config, &set).map_err(|error| error_text(&error, false))?;
+    let mut runs = planned(&names)?;
+    let starts = runs.iter().map(|run| run.span().start);
+    let tide_files = setup::tide_files(&set, &options, starts);
+    if !tide_files.is_empty() {
+        names.files.protected.extend(tide_files);
+        runs = planned(&names)?;
+    }
     let failed = |error| match error {
         PostError::SameOutput { name, .. } => same_output(&name, config),
         error => error_text(&error, false),
@@ -331,6 +345,14 @@ fn attempt(
         let setups = antennas.as_ref().and_then(|file| {
             setup::set_antennas(&set, data, file, &output, &mut options, messages)
         });
+        setup::set_tides(
+            &set,
+            run.span().start,
+            data,
+            &output,
+            &mut options,
+            messages,
+        );
         if set.writes_option_lines() {
             pos.option_lines = set.option_lines(setups.as_ref());
         }

@@ -9,7 +9,7 @@ Pages: [library](library.md), [convbin](convbin.md), [rnx2rtkp](rnx2rtkp.md),
 The rows of this page are listed by area, in this order: Time and coordinates (4);
 Navigation data (18); Positioning (3); RTK (9); Post-processing (7); Solution and text
 formats (10); Option files (2); RINEX (14); RTCM 3 (12); UBX (11); Converter (8);
-Streams and stream server (61); NTRIP (20); Programs (14). The group "Kept as in C"
+Streams and stream server (61); NTRIP (20); Programs (15). The group "Kept as in C"
 follows them.
 
 ## Reference and what "match" means
@@ -2869,6 +2869,22 @@ Each row below is complete on its own, with the C place at the reference commit.
   names must give one run.
 - Effect: No file with a key word in its name, and no call that does nothing without a
   word. A script sees 0 only when every output was made. Read from the C source.
+
+### KD-RX10
+
+- Kind: design choice.
+- Defined in: program `rtklib2 rnx2rtkp` (file `crates/rtklib2-cli/src/rnx2rtkp/mod.rs`).
+- C place: `src/postpos.c`: function `readotl`, lines 987-995; function `execses`, lines
+  1076-1085; `src/rtkcmn.c`: function `geterp`, lines 2913-2956.
+- C does: A BLQ file that is not there, or has no record of the marker, gives no message,
+  and the ocean loading is 0. A missing ERP file gives the message `no erp data` only
+  when a file is named. The Earth orientation values of a run far from the dates of the
+  file go on with the last rates, with no message.
+- rtklib2 does: A relative run with a tide of `pos1-tidecorr` names on standard error: no
+  ERP data, an ERP file that cannot be read, a run more than 1 day outside the dates of
+  the ERP data, no ocean loading of the marker of rover or base, and a BLQ file that
+  cannot be read. The run goes on.
+- Effect: A wrong file, marker name or date is seen. The solutions are those of C.
 
 ### KD-ST6
 
