@@ -1,8 +1,8 @@
 """Package rules from made-up archives, file trees and mocked system tools."""
 
-import hashlib
 import json
 from pathlib import Path
+import plistlib
 import struct
 import tempfile
 import unittest
@@ -174,6 +174,47 @@ class DebTests(unittest.TestCase):
             self.assertRegex(image, r"@sha256:[0-9a-f]{64}$")
         for library in packages.LINUX_LIBRARIES:
             self.assertIn(library, packages.DEB_CHECK_SCRIPT)
+
+MAC_TARGETS = ("x86_64-apple-darwin", "aarch64-apple-darwin")
+
+
+def universal(*programs):
+    """A universal program from (cpu type, bytes) pairs, as lipo lays it out."""
+    offset = packages.FAT_HEADER.size + len(programs) * packages.FAT_ARCH.size
+    head, body = packages.FAT_HEADER.pack(packages.FAT_MAGIC, len(programs)), b""
+    for cpu, data in programs:
+        head += packages.FAT_ARCH.pack(cpu, 0, offset + len(body), len(data), 0)
+        body += data
+    return head + body
+
+
+class MacTests(unittest.TestCase):
+    sources = [dict(target=target, files={"rtklib2-gui": fake_program(target)}) for target in MAC_TARGETS]
+    parts = [(0x01000007, fake_program(MAC_TARGETS[0])), (0x0100000C, fake_program(MAC_TARGETS[1]))]
+
+    def test_each_part_equals_its_archive(self):
+        packages.check_universal(universal(*self.parts), self.sources)
+        (first, x86), (second, arm) = self.parts
+        for message, parts in [("differs", [(first, arm), (second, x86)]),
+                               ("differs", [(first, x86), (second, arm[:-1] + b"?")]),
+                               ("CPU types", [*self.parts, (7, b"third")]),
+                               ("CPU types", self.parts[:1])]:
+            with self.subTest(parts=[cpu for cpu, _ in parts]), self.assertRaisesRegex(ValueError, message):
+                packages.check_universal(universal(*parts), self.sources)
+
+    def test_list_and_icon_of_the_bundle(self):
+        info = plistlib.loads(packages.info_plist())
+        self.assertEqual(info["CFBundleExecutable"], packages.PROGRAM)
+        self.assertEqual(info["CFBundleShortVersionString"], desktop.VERSION)
+        self.assertEqual(info["CFBundleIdentifier"], "io.github.dark-defence.rtklib2-gui")
+        self.assertEqual(info["LSMinimumSystemVersion"], "11.0")
+        self.assertTrue(info["NSHighResolutionCapable"])
+        png = (packages.ASSETS / "icon_macos.png").read_bytes()
+        data = packages.icns(png)
+        self.assertEqual((data[:4], data[8:12], struct.unpack(">I", data[4:8])[0]), (b"icns", b"ic09", len(data)))
+        self.assertEqual(data[16:], png)
+        with self.assertRaisesRegex(ValueError, "icon"):
+            packages.icns((packages.ASSETS / "icon_256.png").read_bytes())
 
 
 if __name__ == "__main__":
