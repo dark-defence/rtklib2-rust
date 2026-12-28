@@ -954,3 +954,31 @@ fn the_fixed_mode_solves_at_the_given_position() {
         assert_eq!(velocity.covariance, [[0.0; 3]; 3]);
     }
 }
+
+/// Ocean loading values that are not finite are refused, for rover and base.
+#[test]
+fn new_refuses_ocean_loading_that_is_not_finite() {
+    let loading = |amplitude: f64, phase: f64| {
+        Some(crate::tides::OceanLoading {
+            amplitudes_m: [[amplitude; 3]; crate::tides::CONSTITUENTS],
+            phases_deg: [[phase; 3]; crate::tides::CONSTITUENTS],
+        })
+    };
+    for bad in [loading(f64::NAN, 0.0), loading(0.0, f64::INFINITY)] {
+        for rover in [true, false] {
+            let mut options = RtkOptions::default();
+            let place = if rover {
+                &mut options.ocean_loading_rover
+            } else {
+                &mut options.ocean_loading_base
+            };
+            place.clone_from(&bad);
+            assert_eq!(Rtk::new(options).unwrap_err(), Error::InvalidOptions);
+        }
+    }
+    let options = RtkOptions {
+        ocean_loading_rover: loading(0.01, 20.0),
+        ..RtkOptions::default()
+    };
+    assert!(Rtk::new(options).is_ok());
+}

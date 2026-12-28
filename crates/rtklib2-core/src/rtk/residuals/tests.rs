@@ -15,6 +15,7 @@ use crate::rtk::slip::tests::{c_cycle_length, c_iono_free};
 use crate::rtk::{BaselineConstraint, RtkIonosphere, RtkTroposphere};
 use crate::signal::Code;
 use crate::spp::SnrMask;
+use crate::tides::{CONSTITUENTS, OceanLoading, TideOptions};
 
 fn sat(system: System, prn: u8) -> Satellite {
     Satellite::new(system, prn).unwrap()
@@ -2534,4 +2535,54 @@ fn an_auto_calibration_bias_reduces_phase_and_code_rows() {
         );
         assert!(plain.rows[k].h.iter().all(|(held, _)| *held != key));
     }
+}
+
+/// With a tide on, the residuals are those of the position that the tide moved, with the
+/// ocean loading of that receiver.
+#[test]
+fn the_tides_move_the_receiver_before_its_residuals() {
+    let rr = EcefPosition::from_raw(position_of_geodetic());
+    let loading = |amplitude: f64| OceanLoading {
+        amplitudes_m: [[amplitude; 3]; CONSTITUENTS],
+        phases_deg: [[0.0; 3]; CONSTITUENTS],
+    };
+    let tides = TideOptions {
+        solid: true,
+        ocean: true,
+        ..TideOptions::default()
+    };
+    // Far larger than real loading values, so that the latitude and the height move.
+    let with = RtkOptions {
+        tides: tides.clone(),
+        ocean_loading_rover: Some(loading(5.0)),
+        ocean_loading_base: Some(loading(-3.0)),
+        ..options()
+    };
+    let records = vec![record(g(1))];
+    let states = vec![Some(state(point(&rr.into_array(), 0.3, 0.9), 0.0, 0))];
+    let run = |receiver, position: &EcefPosition, options: &RtkOptions| {
+        zero_difference(receiver, &records, &states, position, options, &nav()).unwrap()
+    };
+    for (receiver, loading) in [
+        (Receiver::Rover, &with.ocean_loading_rover),
+        (Receiver::Base, &with.ocean_loading_base),
+    ] {
+        let by = tides
+            .displacement(epoch(), rr, loading.as_ref())
+            .into_array();
+        assert!(by.iter().any(|v| v.abs() > 1.0), "{by:?}");
+        let mut moved = rr.into_array();
+        for (value, add) in moved.iter_mut().zip(by) {
+            *value += add;
+        }
+        let moved = EcefPosition::from_raw(moved);
+        let out = run(receiver, &rr, &with);
+        assert!(out[0].phase[0].is_some());
+        assert_eq!(out, run(receiver, &moved, &options()));
+        assert_ne!(out, run(receiver, &rr, &options()));
+    }
+}
+
+fn position_of_geodetic() -> [f64; 3] {
+    geodetic_to_ecef(&geodetic()).into_array()
 }
