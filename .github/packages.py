@@ -55,6 +55,53 @@ Terminal=false
 Categories=Science;Geoscience;
 StartupWMClass={PROGRAM}
 """
+# Test systems, never part of a package: official Ubuntu images by digest.
+UBUNTU_IMAGES = (
+    "ubuntu:22.04@sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f",
+    "ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd",
+)
+CONTAINER_TIMEOUT_SECONDS = 900
+DEB_CHECKS = ["install with no recommended packages", "libraries found", "version of the installed program",
+              "desktop file and icons", "window under Xvfb, class of the window, still running after 10 s",
+              "removal"]
+# Runs as root in a clean container. Arguments: package file, version.
+DEB_CHECK_SCRIPT = f"""set -euo pipefail
+export DEBIAN_FRONTEND=noninteractive
+apt-get update -q
+apt-get install -y -q --no-install-recommends "/pkg/$1"
+loaded=$(ldconfig -p)
+for library in {" ".join(LINUX_LIBRARIES)}; do
+  grep -qF -- "$library (" <<< "$loaded" || {{ echo "missing library: $library"; exit 1; }}
+done
+test "$({PROGRAM} --version)" = "{PROGRAM} $2"
+# Tools of the check come after the checks of what the package itself pulls in.
+apt-get install -y -q --no-install-recommends desktop-file-utils xvfb x11-utils
+desktop-file-validate /usr/share/applications/{PROGRAM}.desktop
+grep -qx 'Name={TITLE}' /usr/share/applications/{PROGRAM}.desktop
+for size in {" ".join(map(str, ICON_SIZES))}; do
+  test -s "/usr/share/icons/hicolor/${{size}}x${{size}}/apps/{PROGRAM}.png"
+done
+Xvfb :99 -screen 0 1280x800x24 > /tmp/xvfb.log 2>&1 &
+export DISPLAY=:99
+for attempt in $(seq 30); do xdpyinfo > /dev/null 2>&1 && break; sleep 1; done
+{PROGRAM} > /tmp/program.log 2>&1 &
+program=$!
+shown=
+for attempt in $(seq 60); do
+  kill -0 "$program" 2> /dev/null || break
+  if [[ $(xwininfo -name '{TITLE}' 2> /dev/null) == *IsViewable* ]]; then shown=1; break; fi
+  sleep 1
+done
+cat /tmp/program.log
+test -n "$shown" || {{ echo "the window did not come up"; exit 1; }}
+sleep 10
+kill -0 "$program"
+xprop -name '{TITLE}' WM_CLASS | grep -F '"{PROGRAM}"'
+kill "$program"
+timeout 60 apt-get remove -y -q {PROGRAM}
+test ! -e /usr/bin/{PROGRAM}
+test ! -e /usr/share/applications/{PROGRAM}.desktop
+"""
 
 
 def find_artifact(folder, target):
@@ -246,3 +293,47 @@ def build_deb(source, output):
         desktop.command(["dpkg-deb", "--root-owner-group", "-Zxz", "--build", str(tree), str(package)])
     check_deb_files(desktop.command(["dpkg-deb", "--fsys-tarfile", str(package)]).stdout, files)
     return package
+
+
+def run_logged(args, timeout):
+    """Like desktop.command, but the output goes to the log. Never for secrets."""
+    result = subprocess.run(args, timeout=timeout)
+    require(result.returncode == 0, f"command failed: {Path(args[0]).name}")
+
+
+def check_deb(package, image):
+    run_logged(["docker", "run", "--rm", "--volume", f"{package.parent}:/pkg:ro", image,
+                "bash", "-c", DEB_CHECK_SCRIPT, "check", package.name, desktop.VERSION], CONTAINER_TIMEOUT_SECONDS)
+
+
+def make_deb(args):
+    source = read_source(args.artifacts, args.target, args.head)
+    args.output.mkdir()
+    package = build_deb(source, args.output)
+    for image in UBUNTU_IMAGES:
+        check_deb(package, image)
+    tool = desktop.command(["dpkg-deb", "--version"]).stdout.decode().splitlines()[0]
+    return write_record(args.output, "linux", args.head, package, [source], signed=False,
+                        tools=[tool], images=list(UBUNTU_IMAGES), checks=DEB_CHECKS)
+
+
+def main(arguments=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    systems = parser.add_subparsers(dest="system", required=True)
+    deb = systems.add_parser("deb", help="Build and check the .deb of one CPU type.")
+    deb.add_argument("--target", required=True, choices=DEB_CPU)
+    deb.set_defaults(make=make_deb)
+    for system in systems.choices.values():
+        system.add_argument("--artifacts", type=Path, required=True)
+        system.add_argument("--head", required=True)
+        system.add_argument("--output", type=Path, required=True)
+    args = parser.parse_args(arguments)
+    args.artifacts, args.output = args.artifacts.resolve(), args.output.resolve()
+    desktop.source_head(args.head)
+    require(not args.output.exists(), "package output folder already exists")
+    record = args.make(args)
+    print(json.dumps(dict(result="PASS", head=args.head, package=record["package"])))
+
+
+if __name__ == "__main__":
+    main()

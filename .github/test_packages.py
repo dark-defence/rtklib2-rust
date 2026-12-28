@@ -130,6 +130,51 @@ class SourceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "relink"):
             packages.package_texts([source])
 
+class DebTests(unittest.TestCase):
+    def source(self, target=LINUX):
+        files = archive_files(target)
+        report = json.loads(files["build.json"])
+        return dict(target=target, files=files, report=report)
+
+    def test_files_modes_and_libraries(self):
+        files = packages.deb_files(self.source())
+        doc = "usr/share/doc/rtklib2-gui/"
+        icons = [f"usr/share/icons/hicolor/{n}x{n}/apps/rtklib2-gui.png" for n in (16, 32, 48, 256)]
+        texts = ["LICENSE", "copyright", "notices.json", "notices/terms.txt", "notices/rust.html",
+                 "notices/extra.txt", "notices/rebuild.txt", "notices/kde-blur.xml"]
+        self.assertEqual(sorted(files), sorted(["usr/bin/rtklib2-gui", "usr/share/applications/rtklib2-gui.desktop",
+                                                *icons, *(doc + name for name in texts)]))
+        self.assertEqual({name for name, (_, mode) in files.items() if mode == 0o755}, {"usr/bin/rtklib2-gui"})
+        self.assertEqual({mode for _, mode in files.values()}, {0o644, 0o755})
+        self.assertEqual(files["usr/bin/rtklib2-gui"][0], fake_program(LINUX))
+        control = dict(line.split(": ", 1) for line in packages.deb_control(self.source(), files).splitlines()
+                       if not line.startswith(" "))
+        self.assertEqual(control["Architecture"], "amd64")
+        self.assertEqual(control["Depends"].split(", "),
+                         ["libx11-6", "libx11-xcb1", "libxcursor1", "libxi6", "libxcb1", "libxkbcommon0",
+                          "libxkbcommon-x11-0", "libwayland-client0", "libwayland-egl1", "libegl1",
+                          "libfontconfig1", "libdbus-1-3", "libgcc-s1", "libc6 (>= 2.34)"])
+        self.assertIn("libvulkan1", control["Recommends"])
+
+    def test_one_name_for_the_window_and_the_desktop_file(self):
+        main = (desktop.ROOT / "crates/rtklib2-gui/src/main.rs").read_text(encoding="utf-8")
+        self.assertIn('const APP_ID: &str = "rtklib2-gui";', main)
+        self.assertIn(".with_app_id(APP_ID)", main)
+        entry = packages.deb_files(self.source())["usr/share/applications/rtklib2-gui.desktop"][0].decode()
+        self.assertIn("\nStartupWMClass=rtklib2-gui\n", entry)
+        self.assertIn("\nTerminal=false\n", entry)
+
+    def test_the_check_runs_in_both_systems_by_digest(self):
+        with mock.patch("packages.run_logged") as run:
+            for image in packages.UBUNTU_IMAGES:
+                packages.check_deb(Path("out") / "a.deb", image)
+        images = [call.args[0][5] for call in run.call_args_list]
+        self.assertEqual([image.split("@")[0] for image in images], ["ubuntu:22.04", "ubuntu:26.04"])
+        for image in images:
+            self.assertRegex(image, r"@sha256:[0-9a-f]{64}$")
+        for library in packages.LINUX_LIBRARIES:
+            self.assertIn(library, packages.DEB_CHECK_SCRIPT)
+
 
 if __name__ == "__main__":
     unittest.main()
