@@ -97,8 +97,10 @@
 //!   file ([`station::find_station`]).
 //! - Read Earth rotation files (ERP, [`erp::read_erp`]) and ocean tide loading files (BLQ,
 //!   [`blq::find_ocean_loading`]), and compute the matrix from inertial to Earth-fixed
-//!   axes and the positions of the sun and the moon ([`earth`]). No engine applies a
-//!   tide.
+//!   axes and the positions of the sun and the moon ([`earth`]).
+//! - Compute the solid earth tide, ocean loading and pole tide of a station
+//!   ([`tides::TideOptions`]). The RTK engine applies them when its options say so; the
+//!   single point engine applies none.
 //! - Write RINEX 2 and RINEX 3 observation and navigation text
 //!   ([`rinex::write_obs_header`], [`rinex::write_obs_epoch`],
 //!   [`rinex::write_nav_header`], [`rinex::write_ephemeris`],

@@ -369,8 +369,8 @@ options.antenna_variation = true;
 `rtklib2::earth` gives the sidereal time, the matrix from inertial to Earth-fixed axes and
 the positions of the sun and the moon. The pole, UT1-UTC and the length of day come from
 ERP records: build a table of them, also of several files, and ask for a time (GPS time).
-The positions take UTC. The engines apply no tides, and no option of a run reads these
-files.
+The positions take UTC. These functions read no file. The RTK engine takes ERP records
+for its [tides](#tides).
 
 This program prints the position of the sun.
 
@@ -392,6 +392,51 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 ```
+
+## Tides
+
+The ground under a mark moves with the sun and the moon (solid earth tide), with the
+weight of the ocean tides (ocean loading) and with the motion of the pole (pole tide).
+`rtklib2::tides::TideOptions` says which of these three to compute.
+
+- The RTK engine takes them from `RtkOptions::tides`, with the ocean loading values in
+  `RtkOptions::ocean_loading_rover` and `ocean_loading_base`. It moves rover and base by
+  their tides in its residuals. The positions of the solutions stay those of the marks
+  without tides. `post::process` and `RtkSession` run the same engine. All tides are off by
+  default, and the single point engine has none.
+- The pole and UT1-UTC come from `TideOptions::earth_orientation`: ERP records of
+  `rtklib2::erp::read_erp`, or of the files of a path with
+  `rtklib2::stream::product_files::read_earth_orientation`.
+- The ocean loading values of a station come from `rtklib2::blq::find_ocean_loading`.
+  Without them a station has no ocean part.
+- An option set gives the three flags from `pos1-tidecorr`. It reads neither
+  `file-eopfile` nor `file-blqfile`: put their values into the options yourself. The
+  command [`rtklib2 rnx2rtkp`](rnx2rtkp.md#tides) reads both.
+- `TideOptions::displacement` gives the sum of the parts that are on (ECEF, m) at a GPS
+  time. Add it to the position of the mark.
+
+This program prints the solid earth tide of a station.
+
+```rust
+use rtklib2::coord::EcefPosition;
+use rtklib2::tides::TideOptions;
+use rtklib2::time::{CalendarFields, Time};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut tides = TideOptions::default();
+    tides.solid = true;
+    let mark = EcefPosition::try_new(-3_978_242.437, 3_382_841.172, 3_649_902.767)?;
+    let time = Time::from_calendar(CalendarFields::try_new(2026, 10, 27, 0, 0, 0.0)?)?;
+    let displacement = tides.displacement(time, mark, None);
+    println!("{:?}", displacement);
+    Ok(())
+}
+```
+
+The sources of the solid tide and of ocean loading are derived from software of the IERS
+Conventions Center, under the IERS Conventions Software License. A program with this code
+must come with the source of the three files `solid.rs`, `ocean.rs` and `constituents.rs`
+of `crates/rtklib2-core/src/tides/`: see the file `LICENSE`.
 
 ## Precise orbits and clocks
 
@@ -544,7 +589,8 @@ built-in model, EGM96 on a grid of 1 degree. There are no other models and no mo
 
 Earth rotation and tide files: `rtklib2::erp::read_erp` reads IGS ERP files (version 2) and
 `rtklib2::blq::find_ocean_loading` the ocean tide loading values of one station from a BLQ
-file. The library writes neither. See [Earth rotation, sun and moon](#earth-rotation-sun-and-moon).
+file. The library writes neither. See [Earth rotation, sun and moon](#earth-rotation-sun-and-moon)
+and [Tides](#tides).
 
 ### NMEA output
 

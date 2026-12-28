@@ -45,9 +45,10 @@ changes do not prove that the current version agrees on those targets.
   of the caller. A satellite has one yaw attitude, with no rules by type and no limit of
   the yaw rate, as in RTKLIB-EX. The programs read no satellite antenna file
   (`file-satantfile`).
-- RTK has no earth tide correction. It learns a channel bias of single GLONASS and SBAS
-  satellites only at a hold of fixed integers, with the GLONASS mode `fix-and-hold`. Its
-  ionosphere options are off, ionosphere-free combination and estimate only.
+- RTK applies the tides of `pos1-tidecorr`, in relative positioning only. RTK learns a
+  channel bias of single GLONASS and SBAS satellites only at a hold of fixed integers,
+  with the GLONASS mode `fix-and-hold`. Its ionosphere options are off, ionosphere-free
+  combination and estimate only.
 - The single point solution uses the broadcast ionosphere model with the values of GPS
   or QZSS and the Saastamoinen troposphere, with no other choice. It takes broadcast or
   precise satellite states. It has no code bias files.

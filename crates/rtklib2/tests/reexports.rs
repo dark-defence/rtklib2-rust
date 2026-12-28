@@ -594,10 +594,25 @@ fn geoid_height_signature() {
 
 #[test]
 fn earth_rotation_and_tide_values() {
+    use rtklib2::coord::{EcefPosition, EcefVector};
     use rtklib2::earth::{EarthOrientation, EarthOrientationRecord, EarthOrientationTable};
     use rtklib2::earth::{EciToEcef, SunMoon, eci_to_ecef, gmst, sun_moon_positions};
-    use rtklib2::tides::{CONSTITUENTS, OceanLoading};
+    use rtklib2::rtk::RtkOptions;
+    use rtklib2::stream::product_files::{ProductError, read_earth_orientation};
+    use rtklib2::tides::{CONSTITUENTS, OceanLoading, TideOptions};
     use rtklib2::time::Time;
+
+    let _: fn(&TideOptions, Time, EcefPosition, Option<&OceanLoading>) -> EcefVector =
+        TideOptions::displacement;
+    let options = RtkOptions::default();
+    let _: (&TideOptions, &Option<OceanLoading>, &Option<OceanLoading>) = (
+        &options.tides,
+        &options.ocean_loading_rover,
+        &options.ocean_loading_base,
+    );
+    let _ = |path: &str| -> Result<usize, ProductError> {
+        Ok(read_earth_orientation(path, None)?.paths.len())
+    };
 
     let _: fn(Time, f64) -> f64 = gmst;
     let _: fn(Time, &EarthOrientation) -> EciToEcef = eci_to_ecef;
