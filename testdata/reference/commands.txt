@@ -12787,4 +12787,40 @@ a472adf1ce0a27e6df3761041b1d1622889de4a2daaad9230072e728eac015c6 1505 testdata/p
 66c842da37386dddfe89cf25bfd9a1fc3bc51a2df18bc3cae6a2e326d51d8ac9 6840 testdata/precise/velocity.sp3
 a0ac19ca2b76fb5d86bc1079672611e26371363e228535faac14326f82769161 615120 testdata/reference/precise_products.txt
 
+Runs of rnx2rtkp with precise products. The program is built on this platform with the
+command of section 2 and gcc 13.3.0 in place of cc. Its sources are those of the
+reference commit. <obs>, <base> and <nav> are
+testdata/rinex/STR100AUS_R_20263000000_01H_30S_MO.rnx,
+testdata/rinex/STR200AUS_R_20263000000_01H_30S_MO.rnx and
+testdata/rinex/STR100AUS_R_20263000000_01D_MN.rnx.
+
+spp_precise.conf holds two lines:
+
+  printf 'out-timeform       =tow\npos1-sateph        =precise\n' > testdata/reference/spp_precise.conf
+
+rtk_precise_static.conf is rtk_multi_static.conf with the one line pos1-sateph set to
+precise.
+
+  <bin>/rnx2rtkp -k testdata/reference/spp_precise.conf -p 0 -sys G,R,E,J,C -o <out>/spp_precise_str1.pos <obs> <nav> testdata/precise/str1_made_up.sp3
+  <bin>/rnx2rtkp -k testdata/reference/rtk_precise_static.conf -o <out>/rtk_precise_static.pos <obs> <base> <nav> testdata/precise/str1_made_up.sp3
+
+Each file has one solution line for each of the 120 epochs: Q 5 with 34 to 37
+satellites, and Q 2. A second run gave equal bytes. The *_events.pos files are not
+stored.
+
+The files hold on another math library within the bounds of the tests. Measured with the
+same program and every call of sin, cos, atan, asin, acos, atan2, exp, log, log10 and pow
+taken from the Rust crate libm: no line of the RTK run changed, and one line of the single
+point run changed, its height by one step of the last printed digit. The clock of a state
+has the relativity term of a velocity that is a difference over 1 ms, so it carries the
+rounding of the orbit interpolation. With the results of half of all calls of cos moved by
+one unit in the last place, the height of the RTK run moved by up to 0.0002 m.
+
+Size and SHA-256:
+
+1af86490a99c51c136facf7bb6402c554e6227a2415689909cddf62a45439897 52 testdata/reference/spp_precise.conf
+61fd1f6d78bc34dcdd6f63c4dbbf5694a8d1b763676574aa0486f8bcb5ac5722 16656 testdata/reference/spp_precise_str1.pos
+13b25e2428268d2b779756e24bc6be37d5d09f750fe8c773966add46cfca8193 1986 testdata/reference/rtk_precise_static.conf
+d17a7feebf98ad3933445fa6150c395a0590b78b1c28dff05772caa696f44ac5 16778 testdata/reference/rtk_precise_static.pos
+
 Tests: crates/rtklib2-formats/tests/precise_reference.rs.

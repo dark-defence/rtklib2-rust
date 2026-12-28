@@ -8,19 +8,36 @@
 //! which its values are right.
 //!
 //! Second source: the broadcast records of the same day for a GLONASS satellite.
+//!
+//! The engines: `spp_precise_str1.pos` and `rtk_precise_static.pos` of
+//! `testdata/reference/`, made by the program `rnx2rtkp` of RTKLIB-EX with the option
+//! files `spp_precise.conf` and `rtk_precise_static.conf` and the orbit file
+//! `testdata/precise/str1_made_up.sp3` (`commands.txt`, section 71). That file holds
+//! positions and clocks made from the broadcast records of the station STR1.
 
 mod common;
+mod rtk_harness;
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::ControlFlow;
 
-use common::{read_bytes, read_reference_text, testdata};
+use common::{
+    DEVIATION_BOUND, Largest, POSITION_BOUND, assert_pos_values, parse_pos_lines, print_largest,
+    read_bytes, read_reference_text, str1_epochs, str1_nav, testdata,
+};
+use rtk_harness::{check_post_lines, read_obs_step};
 use rtklib2_core::consts::CLIGHT;
 use rtklib2_core::coord::EcefPosition;
+use rtklib2_core::ephemeris::{EphemerisSource, GroupDelay, Navigation};
+use rtklib2_core::obs::ObsEpoch;
+use rtklib2_core::post::{PostInput, PostMethod, PostOptions, process};
 use rtklib2_core::precise::{
     ClockEpoch, OrbitEpoch, PreciseProducts, PreciseState, SatelliteAntenna,
 };
-use rtklib2_core::sat::Satellite;
+use rtklib2_core::sat::{Satellite, System};
+use rtklib2_core::spp::{Solution, Spp, SppOptions};
 use rtklib2_core::time::{CalendarFields, Time};
+use rtklib2_formats::options::{OptionSet, read_options_file};
 use rtklib2_formats::rinex::{read_clock, read_file_type, read_nav_file};
 use rtklib2_formats::sp3::read_sp3;
 
@@ -521,4 +538,190 @@ fn glonass_against_broadcast_records() {
             .sqrt();
         assert!(difference < BROADCAST_BOUND_M, "{minute}: {difference}");
     }
+}
+
+/// The navigation data of the station STR1 with the products of the made-up orbit file.
+fn precise_nav() -> Navigation {
+    let mut nav = str1_nav();
+    nav.set_precise(Some(products("str1_made_up.sp3")));
+    nav
+}
+
+fn option_set(name: &str) -> OptionSet {
+    let (set, notes) = read_options_file(testdata("reference").join(name)).unwrap();
+    assert_eq!(notes, [], "{name}");
+    set
+}
+
+/// The options of `spp_precise.conf` with the systems of its run, `-sys G,R,E,J,C`.
+fn precise_spp_options() -> SppOptions {
+    let (mut options, unsupported) = option_set("spp_precise.conf").spp_options();
+    assert_eq!(unsupported, []);
+    assert_eq!(options.ephemeris, EphemerisSource::Precise);
+    options.systems = vec![
+        System::Gps,
+        System::Glonass,
+        System::Galileo,
+        System::Qzss,
+        System::BeiDou,
+    ];
+    options
+}
+
+fn solve_spp(options: SppOptions, epochs: &[ObsEpoch], nav: &Navigation) -> Vec<Solution> {
+    let mut spp = Spp::new(options);
+    epochs
+        .iter()
+        .enumerate()
+        .map(|(index, epoch)| {
+            spp.solve(epoch, nav)
+                .unwrap_or_else(|error| panic!("epoch {index}: {error:?}"))
+        })
+        .collect()
+}
+
+#[test]
+fn precise_spp_run_equals_c() {
+    let solutions = solve_spp(precise_spp_options(), &str1_epochs(), &precise_nav());
+    let lines = parse_pos_lines(&read_reference_text("spp_precise_str1.pos"));
+    assert_eq!((lines.len(), solutions.len()), (120, 120));
+    let mut largest = Largest::default();
+    for (index, (solution, line)) in solutions.iter().zip(&lines).enumerate() {
+        assert_pos_values(
+            "spp_precise_str1.pos: ",
+            index,
+            solution,
+            line,
+            &mut largest,
+            POSITION_BOUND,
+            DEVIATION_BOUND,
+        );
+    }
+    print_largest(&largest);
+}
+
+/// The rover and base epochs of the static run and its options and base position.
+fn precise_rtk_run() -> (Vec<ObsEpoch>, Vec<ObsEpoch>, PostOptions, EcefPosition) {
+    let set = option_set("rtk_precise_static.conf");
+    let (options, unsupported) = set.post_options();
+    assert_eq!(unsupported, []);
+    let rover = str1_epochs();
+    let base = read_obs_step("rinex/STR200AUS_R_20263000000_01H_30S_MO.rnx", None).epochs;
+    (rover, base, options, set.base_position().unwrap())
+}
+
+fn solve_rtk(
+    rover: &[ObsEpoch],
+    base: &[ObsEpoch],
+    options: &PostOptions,
+    base_position: EcefPosition,
+    nav: &Navigation,
+) -> Vec<Solution> {
+    let input = PostInput::relative(rover, base, base_position, nav);
+    let result = process(&input, options, &mut |_| ControlFlow::Continue(())).unwrap();
+    assert!(!result.stopped);
+    result.solutions
+}
+
+#[test]
+fn precise_rtk_run_equals_c() {
+    let (rover, base, options, base_position) = precise_rtk_run();
+    let solutions = solve_rtk(&rover, &base, &options, base_position, &precise_nav());
+    assert_eq!(solutions.len(), 120);
+    check_post_lines(
+        "rtk_precise_static.pos",
+        &read_reference_text("rtk_precise_static.pos"),
+        &solutions,
+        DEVIATION_BOUND,
+    );
+}
+
+/// A GLONASS satellite needs no broadcast record for its state with precise products
+/// (KD-PE3): the states are those of the store with records, which the runs above compare
+/// with RTKLIB-EX. The single point run solves each epoch without the GLONASS records; it
+/// leaves GLONASS out, which has no channel then.
+#[test]
+fn glonass_runs_without_broadcast_records() {
+    let with = precise_nav();
+    let mut without = Navigation::new(with.ephemerides().to_vec(), with.klobuchar().copied());
+    without.set_precise(with.precise().cloned());
+    assert!(!with.glonass_ephemerides().is_empty());
+    let options = precise_spp_options();
+
+    let epochs = str1_epochs();
+    let mut compared = 0;
+    for observed in &epochs[0].satellites {
+        let satellite = observed.satellite;
+        if satellite.system() != System::Glonass {
+            continue;
+        }
+        let at = epochs[0].time;
+        let state = |nav: &Navigation| {
+            let source = EphemerisSource::Precise;
+            nav.satellite_state_from(source, satellite, at, at, 2.2e7)
+        };
+        let Some(got) = state(&without) else {
+            continue;
+        };
+        let want = state(&with).unwrap();
+        assert_eq!(
+            (got.position, got.velocity, got.clock_bias, got.variance),
+            (want.position, want.velocity, want.clock_bias, want.variance)
+        );
+        compared += 1;
+    }
+    assert!(compared >= 5, "{compared}");
+
+    let solutions = solve_spp(options.clone(), &epochs, &without);
+    let records = solve_spp(options, &epochs, &with);
+    assert_eq!(solutions.len(), 120);
+    for (got, want) in solutions.iter().zip(&records) {
+        assert!(got.satellites < want.satellites);
+        // Fewer satellites and no group delay of GLONASS: some metres.
+        for (a, b) in got
+            .position
+            .into_array()
+            .iter()
+            .zip(want.position.into_array())
+        {
+            assert!((a - b).abs() < 30.0, "{a} {b}");
+        }
+    }
+}
+
+/// Each step of the RTK engine takes the precise states, also the states of the base
+/// epoch before, which the interpolation of the base reads. A store with no broadcast
+/// record gives the same solutions as one with records whose group delays are 0 (all that
+/// a precise state takes from a record of GPS): a step that still read the broadcast
+/// records would have no state there.
+#[test]
+fn precise_rtk_with_an_interpolated_base_needs_no_broadcast_record() {
+    let (rover, base, mut options, base_position) = precise_rtk_run();
+    let PostMethod::Relative(rtk) = &mut options.method else {
+        panic!("a relative run");
+    };
+    // GPS alone: a GLONASS phase needs the channel of a broadcast record.
+    rtk.systems = vec![System::Gps];
+    let base: Vec<ObsEpoch> = base.into_iter().step_by(2).collect();
+    let stored = precise_nav();
+    let records = stored.ephemerides().iter().map(|record| {
+        let mut record = record.clone();
+        record.group_delay = GroupDelay::Tgd(0.0);
+        record
+    });
+    let klobuchar = stored.klobuchar().copied();
+    let mut with = Navigation::new(records.collect(), klobuchar);
+    with.set_precise(stored.precise().cloned());
+    let mut only = Navigation::new(Vec::new(), klobuchar);
+    only.set_precise(stored.precise().cloned());
+
+    let plain = solve_rtk(&rover, &base, &options, base_position, &with);
+    let PostMethod::Relative(rtk) = &mut options.method else {
+        panic!("a relative run");
+    };
+    rtk.interpolate_base = true;
+    let interpolated = solve_rtk(&rover, &base, &options, base_position, &with);
+    assert_ne!(plain, interpolated, "the interpolation must change results");
+    let alone = solve_rtk(&rover, &base, &options, base_position, &only);
+    assert_eq!(alone, interpolated);
 }
