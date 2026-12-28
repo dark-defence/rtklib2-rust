@@ -111,6 +111,7 @@ pub mod post;
 pub mod sat;
 pub mod signal;
 pub mod spp;
+pub mod tides;
 pub mod time;
 
 pub mod rtk;

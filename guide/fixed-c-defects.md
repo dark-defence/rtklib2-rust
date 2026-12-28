@@ -32,7 +32,7 @@ row is complete on its own. Unless a row says so, it makes no claim that the cas
 happens in real data. A row says when a stored run of the tests reaches the case.
 
 Areas of this page, in order: Time and coordinates (1); Earth rotation and ocean loading
-(4); Navigation data (2); RTK (23);
+(5); Navigation data (2); RTK (23);
 Post-processing (8); Solution and text formats (26); Option files (6); RINEX (12);
 RTCM 3 (17); UBX (11); Converter (5); Streams and stream server (9); NTRIP (5);
 Programs (8).
@@ -111,6 +111,25 @@ Programs (8).
 - Effect: With the comment "This file contains daily values", C gives UT1-UTC 35.3469742 s
   for 0.3469742 s. With a line "SOURCE: Xpole,Ypole,LOD" before a UT1-TAI header, C gives
   -34.6548808 s for about 0.345 s. Seen in made-up files only.
+
+### KD-OL1
+
+- Kind: a field read from or written to the wrong place.
+- Defined in: `rtklib2_formats::blq` (file `crates/rtklib2-formats/src/blq.rs`).
+- C place: `src/rtkcmn.c`: function `readblqrecord`, lines 2730-2745; function `readblq`,
+  lines 2756-2785.
+- C does: The record of a station is the next six lines with 11 numbers, also lines of the
+  next station, and a short line is passed over, so the rows shift. A number with other
+  characters after it and a value that is not finite are taken. A record that the end of
+  the file cuts gives status 0, but the values that were read stay in the output, and
+  `readotl` (`src/postpos.c`, lines 987-994) ignores the status. A line of more than 255
+  bytes is read in pieces.
+- rtklib2 does: A record is six lines of at least 11 finite whole numbers, with only blank
+  and `$$` lines between them. Else it gives no value, and the line that broke it is tried
+  as a station line. A Fortran `D` of an exponent is read. A line of more than 1,024 bytes
+  is no row.
+- Effect: A damaged record gives no value in place of values of the wrong rows. Seen in
+  made-up files only.
 
 ## Navigation data
 

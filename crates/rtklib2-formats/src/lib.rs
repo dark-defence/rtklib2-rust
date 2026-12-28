@@ -103,4 +103,6 @@ pub mod station;
 
 pub mod erp;
 
+pub mod blq;
+
 pub use error::Error;
