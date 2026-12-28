@@ -364,6 +364,35 @@ options.antenna_variation = true;
 - For an option set, `rtk_options_with_antennas` does both set-ups from
   `ant1-anttype`, `ant2-anttype`, the antenna deltas and the two headers.
 
+## Earth rotation, sun and moon
+
+`rtklib2::earth` gives the sidereal time, the matrix from inertial to Earth-fixed axes and
+the positions of the sun and the moon. The pole, UT1-UTC and the length of day come from
+ERP records: build a table of them, also of several files, and ask for a time (GPS time).
+The positions take UTC. The engines apply no tides, and no option of a run reads these
+files.
+
+This program prints the position of the sun.
+
+```rust
+use rtklib2::earth::{EarthOrientationTable, sun_moon_positions};
+use rtklib2::erp::read_erp;
+use rtklib2::time::{CalendarFields, Time};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let text = "version 2\n\
+                MJD X Y UT1-UTC LOD\n\
+                56228.50 145507 311622 3469742 10253\n\
+                56229.50 144461 311497 3460025 9177\n";
+    let table = EarthOrientationTable::try_new(read_erp(text.as_bytes())?)?;
+    let utc = Time::from_calendar(CalendarFields::try_new(2012, 10, 29, 0, 0, 0.0)?)?;
+    let orientation = table.at(utc.utc_to_gps()).unwrap_or_default();
+    let bodies = sun_moon_positions(utc, &orientation);
+    println!("{:?}", bodies.sun);
+    Ok(())
+}
+```
+
 ## What the libraries read and write
 
 Antenna files: read ANTEX (`.atx`) and NGS files for receiver antennas. Satellite antennas
@@ -420,6 +449,10 @@ above the geoid; `Some(x)` gives an own separation.
 
 `rtklib2::geoid::geoid_height` gives the height of the geoid above the ellipsoid from the
 built-in model, EGM96 on a grid of 1 degree. There are no other models and no model files.
+
+Earth rotation and tide files: `rtklib2::erp::read_erp` reads IGS ERP files (version 2) and
+`rtklib2::blq::find_ocean_loading` the ocean tide loading values of one station from a BLQ
+file. The library writes neither. See [Earth rotation, sun and moon](#earth-rotation-sun-and-moon).
 
 ### NMEA output
 

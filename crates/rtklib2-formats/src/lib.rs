@@ -16,6 +16,8 @@
 //! The module [`options`] reads and writes the option files (`.conf`) of RTKLIB.
 //! The module [`status`] writes the status file (`.stat`) of RTK and single point runs.
 //! The module [`station`] finds the position of a station in a station list or SINEX file.
+//! The module [`erp`] reads Earth rotation files (ERP), the module [`blq`] ocean tide
+//! loading files (BLQ).
 //! Module [`rinex`] also writes RINEX 2 and RINEX 3 observation and navigation text
 //! ([`rinex::write_obs_header`], [`rinex::write_obs_epoch`], [`rinex::write_nav_header`],
 //! [`rinex::write_ephemeris`], [`rinex::write_glonass_ephemeris`],
@@ -100,5 +102,9 @@ pub mod convert;
 pub mod status;
 
 pub mod station;
+
+pub mod erp;
+
+pub mod blq;
 
 pub use error::Error;
