@@ -51,7 +51,7 @@ pub(crate) fn asin(x: f64) -> f64 {
     return libm::asin(x);
 }
 
-/// Arc tangent, in radians.
+/// Arc cosine, in radians.
 #[inline]
 pub(crate) fn acos(x: f64) -> f64 {
     #[cfg(feature = "std")]
@@ -60,6 +60,7 @@ pub(crate) fn acos(x: f64) -> f64 {
     return libm::acos(x);
 }
 
+/// Arc tangent, in radians.
 #[inline]
 pub(crate) fn atan(x: f64) -> f64 {
     #[cfg(feature = "std")]
