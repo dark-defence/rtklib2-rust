@@ -2,11 +2,14 @@
 
 import argparse
 import base64
+import contextlib
 from contextlib import redirect_stdout
 import io
 import json
+import os
 from pathlib import Path
 import plistlib
+import shutil
 import struct
 import subprocess
 import tempfile
@@ -370,6 +373,140 @@ class SetupScriptTests(unittest.TestCase):
                              "585F161B-47F7-4A09-984E-6A9BEB902A41_is1")
             registry.OpenKey.side_effect = FileNotFoundError
             self.assertIsNone(packages.installed_entry())
+
+
+class FakeWindows:
+    """Stands for the compiler, the setup program and the system around them."""
+
+    def __init__(self, root, installs, late_removal=0):
+        self.folder = root / "local" / "Programs" / packages.TITLE
+        self.shortcut = root / "roaming/Microsoft/Windows/Start Menu/Programs/rtklib2 GUI.lnk"
+        self.profile, self.installs, self.late_removal = str(root / "home"), installs, late_removal
+        self.environment = dict(LOCALAPPDATA=str(root / "local"), APPDATA=str(root / "roaming"),
+                                USERPROFILE=self.profile, **{"ProgramFiles(x86)": str(root / "x86")})
+        self.entry, self.calls, self.waits = None, [], None
+
+    def __call__(self, args, **kwargs):
+        args = [str(arg) for arg in args]
+        self.calls.append(args)
+        name, out = Path(args[0]).name, b""
+        if name == "ISCC.exe":
+            self.staged = packages.app_files(Path(args[2].removeprefix("/DStage=")))
+            (Path(args[3].removeprefix("/O")) / (args[4].removeprefix("/F") + ".exe")).write_bytes(b"setup")
+            out = b"Compiler engine version: Inno Setup 6.7.1\r\n"
+        elif name == packages.setup_name():
+            packages.write_tree(self.folder, {path: (data, 0o644) for path, data in self.installs.items()})
+            packages.write_tree(self.shortcut.parent, {self.shortcut.name: (b"link", 0o644)})
+            self.entry = dict(DisplayName=packages.TITLE, DisplayVersion=desktop.VERSION,
+                              DisplayIcon=str(self.folder / "rtklib2-gui.exe"),
+                              InstallLocation=str(self.folder) + os.sep,
+                              UninstallString=f'"{self.folder / "unins000.exe"}"')
+        elif name == "unins000.exe":
+            self.waits = self.late_removal
+            self.sleep(0)
+        elif name == "powershell":
+            out = json.dumps([str(self.folder / "rtklib2-gui.exe"), self.profile]).encode()
+        else:
+            out = f"rtklib2-gui {desktop.VERSION}\r\n".encode()
+        return subprocess.CompletedProcess(args, 0, stdout=out, stderr=b"")
+
+    def sleep(self, seconds):
+        """The copy of the removal program ends after some waits."""
+        if self.waits == 0:
+            shutil.rmtree(self.folder)
+            self.shortcut.unlink()
+            self.entry = None
+        if self.waits is not None:
+            self.waits -= 1
+
+    @contextlib.contextmanager
+    def patched(self):
+        with mock.patch.dict(os.environ, self.environment), mock.patch("subprocess.run", side_effect=self), \
+                mock.patch("packages.installed_entry", side_effect=lambda: self.entry), \
+                mock.patch("time.sleep", side_effect=self.sleep), redirect_stdout(io.StringIO()):
+            yield
+
+
+class SetupTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        for target in WINDOWS:
+            write_artifact(self.root / "artifacts", target)
+        self.sources = [packages.read_source(self.root / "artifacts", target, HEAD) for target in WINDOWS]
+        self.texts = packages.package_texts(self.sources)
+
+    def build(self, output):
+        compiler = self.root / "x86" / packages.SETUP_COMPILER
+        compiler.parent.mkdir(parents=True, exist_ok=True)
+        compiler.write_bytes(b"compiler")
+        args = argparse.Namespace(artifacts=self.root / "artifacts", head=HEAD, output=output)
+        windows = FakeWindows(self.root, {})
+        with windows.patched():
+            return windows, packages.make_windows(args)
+
+    def installed(self, target):
+        return {**self.texts, "rtklib2-gui.exe": fake_program(target),
+                "unins000.exe": b"remove", "unins000.dat": b"list"}
+
+    def check(self, windows, target=WINDOWS[1], packages_folder="out"):
+        args = argparse.Namespace(artifacts=self.root / "artifacts", head=HEAD, target=target,
+                                  packages=self.root / packages_folder)
+        with windows.patched():
+            return packages.check_setup(args)
+
+    def test_both_programs_and_texts_go_into_an_unsigned_setup_program(self):
+        windows, record = self.build(self.root / "out")
+        name = f"rtklib2-gui-{desktop.VERSION}-windows-setup-unsigned.exe"
+        self.assertEqual((record["package"]["name"], record["signed"]), (name, False))
+        self.assertEqual(record["tools"], ["Inno Setup 6.7.1"])
+        self.assertEqual({path: data for path, data in windows.staged.items() if not path.startswith("texts/")},
+                         {"x86_64/rtklib2-gui.exe": fake_program(WINDOWS[0]),
+                          "aarch64/rtklib2-gui.exe": fake_program(WINDOWS[1])})
+        self.assertIn("texts/notices-x86_64.json", windows.staged)
+        self.assertIn("texts/notices-aarch64.json", windows.staged)
+        self.assertEqual([list(source["program_sha256_before_signing"]) for source in record["sources"]],
+                         [["rtklib2-gui.exe"]] * 2)
+        os.remove(self.root / "x86" / packages.SETUP_COMPILER)
+        with FakeWindows(self.root, {}).patched(), self.assertRaisesRegex(ValueError, "Inno Setup"):
+            packages.build_setup(self.sources, self.root / "out")
+
+    def test_install_twice_and_wait_for_a_late_removal(self):
+        self.build(self.root / "out")
+        windows = FakeWindows(self.root, self.installed(WINDOWS[1]), late_removal=3)
+        self.check(windows)
+        setup = [call for call in windows.calls if call[0].endswith("setup-unsigned.exe")]
+        self.assertEqual([call[1:] for call in setup],
+                         [["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-"]] * 2)
+        self.assertLess(windows.waits, 0)
+        self.assertFalse(windows.folder.exists())
+
+    def test_wrong_install_or_removal_is_refused(self):
+        self.build(self.root / "out")
+        cases = [("differ from the archive", self.installed(WINDOWS[0])),
+                 ("differ from the archive", dict(self.installed(WINDOWS[1]), **{"more.dll": b""})),
+                 ("differ from the archive", {name: data for name, data in self.installed(WINDOWS[1]).items()
+                                              if name != "LICENSE"})]
+        for message, files in cases:
+            with self.subTest(files=sorted(files)), self.assertRaisesRegex(ValueError, message):
+                self.check(FakeWindows(self.root, files))
+            shutil.rmtree(self.root / "local")
+            shutil.rmtree(self.root / "roaming")
+        windows = FakeWindows(self.root, self.installed(WINDOWS[1]), late_removal=10**6)
+        with mock.patch("packages.REMOVAL_SECONDS", 0), self.assertRaisesRegex(ValueError, "removal left"):
+            self.check(windows)
+
+    def test_one_or_two_downloaded_setup_artifacts(self):
+        (self.root / "two").mkdir()
+        for attempt in (9, 10):
+            self.build(self.root / f"two/package-windows-7-{attempt}")
+        package, _ = packages.find_setup(self.root / "two", HEAD, self.sources)
+        self.assertEqual(package.parent.name, "package-windows-7-10")
+        self.assertEqual(packages.find_setup(package.parent, HEAD, self.sources)[0], package)
+        package.write_bytes(b"changed")
+        with self.assertRaisesRegex(ValueError, "sum differs"):
+            packages.find_setup(self.root / "two", HEAD, self.sources)
 
 
 class WorkflowTests(unittest.TestCase):
