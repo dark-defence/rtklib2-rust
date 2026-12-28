@@ -1289,3 +1289,26 @@ fn bdt_week_counts_from_2006() {
         (-1, 604_790.0)
     );
 }
+
+// Source of the expected values: the Modified Julian Date is the Julian Date minus
+// 2400000.5 (IAU 1997, resolution B1), and 2000-01-01 12:00 is the Julian Date 2451545.0.
+#[test]
+fn modified_julian_date() {
+    let at = |fields| Time::from_calendar(CalendarFields::from_raw(fields)).unwrap();
+    for (mjd, fields) in [
+        (51544.5, [2000.0, 1.0, 1.0, 12.0, 0.0, 0.0]),
+        (44244.0, [1980.0, 1.0, 6.0, 0.0, 0.0, 0.0]),
+        (57754.0, [2017.0, 1.0, 1.0, 0.0, 0.0, 0.0]),
+        (40587.25, [1970.0, 1.0, 1.0, 6.0, 0.0, 0.0]),
+    ] {
+        assert_eq!(Time::from_mjd(mjd).unwrap(), at(fields));
+        assert_eq!(at(fields).to_mjd(), mjd);
+    }
+    // Before 1970 and a fraction of a second.
+    let early = Time::from_mjd(40586.999999).unwrap();
+    assert_eq!(early.secs(), -1);
+    assert!((0.0..1.0).contains(&early.frac()));
+    for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 1e300, -1e300] {
+        assert_eq!(Time::from_mjd(bad), Err(Error::InvalidTime));
+    }
+}

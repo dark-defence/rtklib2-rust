@@ -62,6 +62,12 @@ const GPST_MINUS_BDT: f64 = 14.0;
 /// Half a day (s).
 const HALF_DAY: f64 = (SECS_PER_DAY / 2) as f64;
 
+/// Seconds from 1970-01-01 00:00:00 to 2000-01-01 12:00:00, the epoch J2000.
+const J2000_SECS: i64 = 946_728_000;
+
+/// Modified Julian Date of 2000-01-01 12:00:00 (days).
+const J2000_MJD: f64 = 51544.5;
+
 /// One row of the leap second table: the first day of the row as year, month and day
 /// (hour, minute and second are 0), and `UTC - GPST` (s) from that day on.
 struct LeapRow {
@@ -609,6 +615,47 @@ impl Time {
         }
         Ok(Time { secs, frac })
     }
+
+    /// Time of a Modified Julian Date (days), in the time scale of that date. A day has
+    /// 86,400 s here: the date of a UTC time has no leap second.
+    ///
+    /// Returns [`Error::InvalidTime`] when `mjd` is not finite or the time does not fit
+    /// [`Time`].
+    ///
+    /// ```
+    /// use rtklib2_core::time::Time;
+    ///
+    /// let j2000 = Time::from_mjd(51544.5)?;
+    /// assert_eq!(j2000.format(0), "2000/01/01 12:00:00");
+    /// assert_eq!(j2000.to_mjd(), 51544.5);
+    /// # Ok::<(), rtklib2_core::Error>(())
+    /// ```
+    pub fn from_mjd(mjd: f64) -> Result<Time, Error> {
+        let dt = (mjd - J2000_MJD) * SECS_PER_DAY as f64;
+        // Both limits of `i64` as `f64`; the upper one is outside.
+        if !(i64::MIN as f64..i64::MAX as f64).contains(&dt) {
+            return Err(Error::InvalidTime);
+        }
+        let whole = math::floor(dt);
+        let secs = J2000_SECS
+            .checked_add(whole as i64)
+            .ok_or(Error::InvalidTime)?;
+        Ok(Time {
+            secs,
+            frac: dt - whole,
+        })
+    }
+
+    /// Modified Julian Date (days) of the time, in the time scale of the time.
+    pub fn to_mjd(self) -> f64 {
+        J2000_MJD + (self - Time::J2000) / SECS_PER_DAY as f64
+    }
+
+    /// 2000-01-01 12:00:00, in the time scale of the caller.
+    pub(crate) const J2000: Time = Time {
+        secs: J2000_SECS,
+        frac: 0.0,
+    };
 
     /// Moves the time by one week so that it is at most half a week from `reference`.
     ///
