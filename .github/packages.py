@@ -7,10 +7,13 @@ import io
 import json
 import os
 from pathlib import Path
+import plistlib
 import re
+import struct
 import subprocess
 import tarfile
 import tempfile
+import time
 import zipfile
 
 import desktop
@@ -102,6 +105,25 @@ timeout 60 apt-get remove -y -q {PROGRAM}
 test ! -e /usr/bin/{PROGRAM}
 test ! -e /usr/share/applications/{PROGRAM}.desktop
 """
+
+MAC_TARGETS = ("x86_64-apple-darwin", "aarch64-apple-darwin")
+# Fixed after the first release: macOS knows the program by it.
+BUNDLE_ID = "io.github.dark-defence.rtklib2-gui"
+APP = f"{TITLE}.app"
+MINIMUM_MACOS = "11.0"
+# Apple mach-o/fat.h: the header of a program for more than one CPU type, and one
+# entry for each type (cpu type, cpu subtype, offset, size, alignment).
+FAT_MAGIC = 0xCAFEBABE
+FAT_HEADER = struct.Struct(">II")
+FAT_ARCH = struct.Struct(">IIIII")
+# XNU mach/machine.h, and the name that the tool "arch" uses for the type.
+MACHO_CPU = {"x86_64-apple-darwin": (0x01000007, "x86_64"), "aarch64-apple-darwin": (0x0100000C, "arm64")}
+# Icon file of macOS: type of a PNG picture of 512 by 512 pixels.
+ICNS_TYPE_512 = b"ic09"
+ICNS_SIDE = 512
+# hdiutil fails at times with "Resource busy".
+IMAGE_TRIES = 3
+IMAGE_RETRY_SECONDS = 10
 
 
 def find_artifact(folder, target):
@@ -317,12 +339,161 @@ def make_deb(args):
                         tools=[tool], images=list(UBUNTU_IMAGES), checks=DEB_CHECKS)
 
 
+def fat_parts(data):
+    """The program of each CPU type inside a universal program."""
+    require(len(data) >= FAT_HEADER.size, "short universal program")
+    magic, count = FAT_HEADER.unpack_from(data)
+    require(magic == FAT_MAGIC and FAT_HEADER.size + count * FAT_ARCH.size <= len(data),
+            "not a universal program")
+    parts = {}
+    for index in range(count):
+        cpu, _, offset, size, _ = FAT_ARCH.unpack_from(data, FAT_HEADER.size + index * FAT_ARCH.size)
+        require(cpu not in parts and offset + size <= len(data), "bad part of the universal program")
+        parts[cpu] = data[offset:offset + size]
+    return parts
+
+
+def check_universal(data, sources):
+    """Each part is, byte for byte, the program of the archive of its CPU type."""
+    parts = fat_parts(data)
+    expected = {MACHO_CPU[source["target"]][0]: source["files"][PROGRAM] for source in sources}
+    require(set(parts) == set(expected), "wrong CPU types in the universal program")
+    require(parts == expected, "a part of the universal program differs from its archive")
+
+
+def icns(png):
+    """An icon file with one picture (Apple icon image format)."""
+    require(png[:8] == b"\x89PNG\r\n\x1a\n" and png[12:16] == b"IHDR"
+            and struct.unpack_from(">II", png, 16) == (ICNS_SIDE, ICNS_SIDE), "wrong icon picture")
+    entry = ICNS_TYPE_512 + struct.pack(">I", 8 + len(png)) + png
+    return b"icns" + struct.pack(">I", 8 + len(entry)) + entry
+
+
+def info_plist():
+    return plistlib.dumps(dict(
+        CFBundleDevelopmentRegion="en", CFBundleDisplayName=TITLE, CFBundleExecutable=PROGRAM,
+        CFBundleIconFile=f"{PROGRAM}.icns", CFBundleIdentifier=BUNDLE_ID,
+        CFBundleInfoDictionaryVersion="6.0", CFBundleName=TITLE, CFBundlePackageType="APPL",
+        CFBundleShortVersionString=desktop.VERSION, CFBundleVersion=desktop.VERSION,
+        LSMinimumSystemVersion=MINIMUM_MACOS, NSHighResolutionCapable=True))
+
+
+def build_app(sources, stage, scratch):
+    """The bundle in the folder of the disk image, not signed."""
+    contents = stage / APP / "Contents"
+    files = {"Info.plist": (info_plist(), 0o644),
+             f"Resources/{PROGRAM}.icns": (icns(desktop.regular_bytes(ASSETS / "icon_macos.png")), 0o644)}
+    for name, data in package_texts(sources).items():
+        files[f"Resources/{desktop.safe_name(name)}"] = (data, 0o644)
+    write_tree(contents, files)
+    thin = []
+    for source in sources:
+        path = scratch / f"{PROGRAM}-{source['target']}"
+        path.write_bytes(source["files"][PROGRAM])
+        thin.append(str(path))
+    program = contents / "MacOS" / PROGRAM
+    program.parent.mkdir()
+    desktop.command(["lipo", "-create", *thin, "-output", str(program)])
+    program.chmod(0o755)
+    check_universal(desktop.regular_bytes(program), sources)
+    return stage / APP
+
+
+def app_files(app):
+    return {path.relative_to(app).as_posix(): path.read_bytes() for path in app.rglob("*") if path.is_file()}
+
+
+def sign_ad_hoc(app):
+    """A signature with no identity: without it macOS calls the bundle damaged."""
+    desktop.command(["codesign", "--force", "--sign", "-", str(app)])
+
+
+def check_app(app):
+    """The list and the signature of a bundle are good, and both parts start."""
+    desktop.command(["plutil", "-lint", str(app / "Contents/Info.plist")])
+    desktop.command(["codesign", "--verify", "--deep", "--strict", str(app)])
+    program = str(app / "Contents/MacOS" / PROGRAM)
+    for _, cpu in MACHO_CPU.values():
+        result = desktop.command(["arch", f"-{cpu}", program, "--version"],
+                                 timeout=desktop.STARTUP_TIMEOUT_SECONDS)
+        require(result.stdout == f"{PROGRAM} {desktop.VERSION}\n".encode(), f"wrong version output: {cpu}")
+
+
+def signed_sums(app):
+    data = desktop.regular_bytes(app / "Contents/MacOS" / PROGRAM)
+    parts = fat_parts(data)
+    return dict(universal=sha256(data),
+                **{cpu: sha256(parts[number]) for number, cpu in MACHO_CPU.values()})
+
+
+def build_image(stage, image):
+    os.symlink("/Applications", stage / "Applications")
+    for attempt in range(IMAGE_TRIES):
+        try:
+            desktop.command(["hdiutil", "create", "-volname", TITLE, "-srcfolder", str(stage),
+                             "-format", "UDZO", "-ov", str(image)])
+            return
+        except ValueError:
+            if attempt == IMAGE_TRIES - 1:
+                raise
+            print("hdiutil failed, tried again", flush=True)
+            time.sleep(IMAGE_RETRY_SECONDS)
+
+
+def check_image(image, app, scratch):
+    """Take the program out of the mounted image, as a user does, and start it."""
+    mount, copy = scratch / "mount", scratch / "copy" / APP
+    mount.mkdir()
+    desktop.command(["hdiutil", "attach", "-nobrowse", "-readonly", "-mountpoint", str(mount), str(image)])
+    try:
+        desktop.command(["ditto", str(mount / APP), str(copy)])
+    finally:
+        desktop.command(["hdiutil", "detach", str(mount)])
+    require(app_files(copy) == app_files(app), "the bundle in the disk image differs")
+    check_app(copy)
+    desktop.command(["open", "-n", "-W", str(copy), "--args", "--version"],
+                    timeout=desktop.STARTUP_TIMEOUT_SECONDS)
+    return copy
+
+
+def image_name(signed):
+    mark = "" if signed else "-unsigned"
+    return f"{PROGRAM}-{desktop.VERSION}-macos-universal{mark}.dmg"
+
+
+MAC_CHECKS = ["both parts equal the programs of their archives", "plutil -lint",
+              "codesign --verify --deep --strict", "version of both parts, from the bundle and from the "
+              "mounted image", "start through LaunchServices"]
+
+
+def make_macos(args):
+    sources = [read_source(args.artifacts, target, args.head) for target in MAC_TARGETS]
+    args.scratch.mkdir()
+    args.output.mkdir()
+    stage = args.scratch / "image"
+    stage.mkdir()
+    app = build_app(sources, stage, args.scratch)
+    sign_ad_hoc(app)
+    check_app(app)
+    programs = signed_sums(app)
+    image = args.output / image_name(signed=False)
+    build_image(stage, image)
+    check_image(image, app, args.scratch)
+    print("No signing values: the disk image has no certificate and no check by Apple.", flush=True)
+    tool = desktop.command(["sw_vers", "-productVersion"]).stdout.decode().strip()
+    return write_record(args.output, "macos", args.head, image, sources, signed=False,
+                        program_sha256_after_signing=programs, tools=[f"macOS {tool}"], checks=MAC_CHECKS)
+
+
 def main(arguments=None):
     parser = argparse.ArgumentParser(description=__doc__)
     systems = parser.add_subparsers(dest="system", required=True)
     deb = systems.add_parser("deb", help="Build and check the .deb of one CPU type.")
     deb.add_argument("--target", required=True, choices=DEB_CPU)
     deb.set_defaults(make=make_deb)
+    macos = systems.add_parser("macos", help="Build and check the universal disk image.")
+    macos.add_argument("--scratch", type=Path, required=True, help="A new folder for work files.")
+    macos.set_defaults(make=make_macos)
     for system in systems.choices.values():
         system.add_argument("--artifacts", type=Path, required=True)
         system.add_argument("--head", required=True)
@@ -331,6 +502,8 @@ def main(arguments=None):
     args.artifacts, args.output = args.artifacts.resolve(), args.output.resolve()
     desktop.source_head(args.head)
     require(not args.output.exists(), "package output folder already exists")
+    if args.system == "macos":
+        args.scratch = args.scratch.resolve()
     record = args.make(args)
     print(json.dumps(dict(result="PASS", head=args.head, package=record["package"])))
 
