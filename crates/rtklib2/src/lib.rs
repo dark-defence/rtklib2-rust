@@ -95,6 +95,10 @@
 //!   ([`status::StatusWriter`]).
 //! - Find the position of a station by its name in a station position file or a SINEX
 //!   file ([`station::find_station`]).
+//! - Read Earth rotation files (ERP, [`erp::read_erp`]) and ocean tide loading files (BLQ,
+//!   [`blq::find_ocean_loading`]), and compute the matrix from inertial to Earth-fixed
+//!   axes and the positions of the sun and the moon ([`earth`]). No engine applies a
+//!   tide.
 //! - Write RINEX 2 and RINEX 3 observation and navigation text
 //!   ([`rinex::write_obs_header`], [`rinex::write_obs_epoch`],
 //!   [`rinex::write_nav_header`], [`rinex::write_ephemeris`],
@@ -272,13 +276,13 @@
 
 pub use rtklib2_core::Error as CoreError;
 pub use rtklib2_core::{
-    antenna, atmos, consts, coord, ephemeris, geoid, geometry, lambda, obs, post, rtk, sat, signal,
-    spp, time,
+    antenna, atmos, consts, coord, earth, ephemeris, geoid, geometry, lambda, obs, post, rtk, sat,
+    signal, spp, tides, time,
 };
 pub use rtklib2_formats::Error as FormatsError;
 pub use rtklib2_formats::{
-    antex, convert, keywords, navmsg, nmea, ntrip, options, pos, raw, rinex, rtcm3, station,
-    status, timetag, ubx,
+    antex, blq, convert, erp, keywords, navmsg, nmea, ntrip, options, pos, raw, rinex, rtcm3,
+    station, status, timetag, ubx,
 };
 #[doc(inline)]
 pub use rtklib2_stream as stream;

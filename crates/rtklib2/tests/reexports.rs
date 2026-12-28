@@ -591,3 +591,25 @@ fn geoid_height_signature() {
 
     let _: fn(&Geodetic) -> f64 = rtklib2::geoid::geoid_height;
 }
+
+#[test]
+fn earth_rotation_and_tide_values() {
+    use rtklib2::earth::{EarthOrientation, EarthOrientationRecord, EarthOrientationTable};
+    use rtklib2::earth::{EciToEcef, SunMoon, eci_to_ecef, gmst, sun_moon_positions};
+    use rtklib2::tides::{CONSTITUENTS, OceanLoading};
+    use rtklib2::time::Time;
+
+    let _: fn(Time, f64) -> f64 = gmst;
+    let _: fn(Time, &EarthOrientation) -> EciToEcef = eci_to_ecef;
+    let _: fn(Time, &EarthOrientation) -> SunMoon = sun_moon_positions;
+    let _: fn(&EarthOrientationTable, Time) -> Option<EarthOrientation> = EarthOrientationTable::at;
+    let records: Result<Vec<EarthOrientationRecord>, rtklib2::FormatsError> =
+        rtklib2::erp::read_erp(&b""[..]);
+    assert!(records.is_ok_and(|records| records.is_empty()));
+    let loading: Result<Option<OceanLoading>, rtklib2::FormatsError> =
+        rtklib2::blq::find_ocean_loading(&b""[..], "A");
+    assert!(matches!(loading, Ok(None)));
+    assert_eq!(CONSTITUENTS, 11);
+    assert_eq!(rtklib2::consts::AU, 149_597_870_691.0);
+    assert_eq!(rtklib2::consts::AS2R, std::f64::consts::PI / 648_000.0);
+}

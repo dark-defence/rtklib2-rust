@@ -57,7 +57,8 @@
 //! [`post::process`] runs one of these engines over all epochs: RTK forward, backward or
 //! combined, single point always forward. [`atmos`] supplies atmosphere models.
 //! [`geoid`] gives the height of the geoid above the ellipsoid. [`geometry`] gives
-//! range, look angles and DOP. [`lambda`] solves the integer least squares step of
+//! range, look angles and DOP. [`earth`] gives the Earth rotation matrix and sun and
+//! moon positions, [`tides`] the ocean loading values of a station. [`lambda`] solves the integer least squares step of
 //! carrier phase ambiguities. [`consts`] defines physical constants. [`Error`] describes
 //! failed inputs and solves. Values retain their source frame and epoch. Caller must
 //! supply compatible data. [`antenna`] corrects ranges for the antenna of a receiver.
