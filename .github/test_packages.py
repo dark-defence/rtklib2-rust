@@ -332,6 +332,42 @@ class SigningTests(unittest.TestCase):
             self.assertEqual(str(caught.exception), "command failed: security import")
             self.assertTrue(caught.exception.__suppress_context__)
 
+class WorkflowTests(unittest.TestCase):
+    def jobs(self):
+        text = (desktop.ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        blocks = desktop.re.split(r"^  (?=[a-z0-9-]+:\n)", text.split("\njobs:\n", 1)[1], flags=desktop.re.M)
+        return text, {block.split(":", 1)[0]: block for block in blocks if block.strip()}
+
+    def test_package_jobs_run_only_by_hand_with_archives(self):
+        _, jobs = self.jobs()
+        for name, needs in [("packages", "check"), ("package-macos", "[check, check-macos-arm64]")]:
+            job = jobs[name]
+            gate = desktop.re.findall(r"^    if: >-\n((?:      [^\n]+\n)+)", job, desktop.re.M)
+            self.assertEqual([" ".join(block.split()) for block in gate],
+                             ["github.repository == 'dark-defence/rtklib2-rust' && "
+                              "github.event_name == 'workflow_dispatch' && inputs.desktop_archives == true && "
+                              "inputs.fuzz_seconds == '0'"])
+            self.assertIn(f"\n    needs: {needs}\n", job)
+            for line in ["retention-days: 1", "if-no-files-found: error", "overwrite: false",
+                         "pattern: desktop-*-${{ github.run_id }}-*", "persist-credentials: false",
+                         "${{ github.run_id }}-${{ github.run_attempt }}"]:
+                self.assertIn(line + "\n", job)
+            uses = desktop.re.findall(r"uses: (\S+)", job)
+            self.assertEqual(len(uses), 3)
+            for action in uses:
+                self.assertRegex(action, r"@[0-9a-f]{40}$")
+            self.assertNotIn("cargo", job)
+
+    def test_secrets_only_in_the_signing_step(self):
+        text, jobs = self.jobs()
+        step = jobs["package-macos"].split("      - name: Build, sign and check the disk image\n", 1)[1]
+        step = step.split("      - ", 1)[0]
+        self.assertEqual(desktop.re.findall(r"secrets\.(\w+)", step), list(packages.SIGNING_NAMES))
+        self.assertEqual(text.count("secrets."), len(packages.SIGNING_NAMES))
+        self.assertIn("\n    environment: ${{ (github.ref == 'refs/heads/main' || github.ref == "
+                      "'refs/heads/dev') && 'release-signing' || 'trial-packages' }}\n", jobs["package-macos"])
+        self.assertEqual(text.count("environment:"), 1)
+
 
 if __name__ == "__main__":
     unittest.main()
