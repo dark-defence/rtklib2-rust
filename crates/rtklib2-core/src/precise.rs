@@ -313,5 +313,15 @@ pub struct PreciseProducts {
     pub antennas: Vec<(Satellite, SatelliteAntenna)>,
 }
 
+impl PreciseProducts {
+    /// The first antenna of `satellite` in [`PreciseProducts::antennas`].
+    pub(crate) fn antenna(&self, satellite: Satellite) -> Option<&SatelliteAntenna> {
+        self.antennas
+            .iter()
+            .find(|(held, _)| *held == satellite)
+            .map(|(_, antenna)| antenna)
+    }
+}
+
 #[cfg(test)]
 mod tests;

@@ -148,7 +148,13 @@ Programs (8).
   needs a clock bias of exactly 0.0, for example an SBAS record with `af0` and `af1`
   both 0. A Kepler record with `a <= 0` also reaches the branch: C `eph2pos` writes a
   zero position and a zero clock for it (`src/ephemeris.c`, lines 232-235). rtklib2
-  gives no position for that record.
+  gives no position for that record. With precise products
+  (`EphemerisSource::Precise`) C takes the broadcast clock, without the relativity
+  term, when the products give no clock at the transmission time (the same lines);
+  rtklib2 gives no state for that satellite. The case needs a clock before the time
+  moves by that clock and none after it: at a limit of the clock records, or for a
+  satellite that the clock files lack on one of their epochs or outside them while the
+  orbit file has its clock.
 
 ### K13
 

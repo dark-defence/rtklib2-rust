@@ -24,6 +24,7 @@ use crate::atmos::Klobuchar;
 use crate::consts::{CLIGHT, OMGE};
 use crate::coord::EcefPosition;
 use crate::math;
+use crate::precise::PreciseProducts;
 use crate::sat::{Satellite, System};
 use crate::time::Time;
 use alloc::collections::BTreeSet;
@@ -597,7 +598,21 @@ pub fn sisa_variance(index: u8) -> f64 {
     value * value
 }
 
-/// Navigation data: the broadcast ephemeris records and the ionosphere parameters.
+/// Where the engines take the position and clock of a satellite from, for
+/// [`Navigation::satellite_state_from`]. RTKLIB-EX option `pos1-sateph`.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum EphemerisSource {
+    /// The broadcast records of the store. RTKLIB-EX value `brdc`.
+    #[default]
+    Broadcast,
+    /// The precise orbits and clocks of [`Navigation::precise`] (see
+    /// [`crate::precise`]). RTKLIB-EX value `precise`.
+    Precise,
+}
+
+/// Navigation data: the broadcast ephemeris records and the ionosphere parameters, and
+/// precise orbits and clocks when [`Navigation::set_precise`] gave some.
 ///
 /// [`Navigation::new`] sorts the records and removes duplicates (see there for the known
 /// difference D11 from C); [`Navigation::insert`] and [`Navigation::merge`] add records
@@ -686,6 +701,7 @@ pub struct Navigation {
     sbas: Vec<SbasEphemeris>,
     klobuchar: Option<Klobuchar>,
     qzss_klobuchar: Option<Klobuchar>,
+    precise: Option<PreciseProducts>,
     index: Option<NavigationIndex>,
 }
 
@@ -741,6 +757,7 @@ impl PartialEq for Navigation {
             && self.sbas == other.sbas
             && self.klobuchar == other.klobuchar
             && self.qzss_klobuchar == other.qzss_klobuchar
+            && self.precise == other.precise
     }
 }
 
@@ -982,6 +999,7 @@ impl Navigation {
             sbas: Vec::new(),
             klobuchar,
             qzss_klobuchar: None,
+            precise: None,
             index: None,
         }
     }
@@ -1076,7 +1094,8 @@ impl Navigation {
     /// SBAS record, the SBAS list of `self` stays as it is, also in the order that
     /// [`Navigation::replace_sbas`] gave. The Klobuchar parameters of `other` replace those of
     /// `self` when `other` has some; otherwise `self` keeps its own. The same holds for the
-    /// parameters of QZSS ([`Navigation::qzss_klobuchar`]), each set on its own.
+    /// parameters of QZSS ([`Navigation::qzss_klobuchar`]), each set on its own, and for
+    /// the precise products ([`Navigation::precise`]).
     ///
     /// RTKLIB-EX reads the navigation files one after the other and each header with
     /// ionosphere parameters overwrites the earlier ones, so the last file that has them
@@ -1085,6 +1104,9 @@ impl Navigation {
     /// `self`.
     pub fn merge(&mut self, other: Navigation) {
         self.index = None;
+        if other.precise.is_some() {
+            self.precise = other.precise;
+        }
         let mut all = core::mem::take(&mut self.ephemerides);
         all.extend(other.ephemerides);
         sort_unique(&mut all, compare_ephemeris, duplicate_key);
@@ -1262,6 +1284,92 @@ impl Navigation {
         self.glonass_records(satellite)
             .find(|held| held.satellite == satellite)
             .map(|held| held.channel)
+    }
+
+    /// The precise orbits and clocks, when [`Navigation::set_precise`] or
+    /// [`Navigation::merge`] gave some.
+    pub fn precise(&self) -> Option<&PreciseProducts> {
+        self.precise.as_ref()
+    }
+
+    /// Replaces the precise orbits and clocks; `None` removes them.
+    pub fn set_precise(&mut self, products: Option<PreciseProducts>) {
+        self.precise = products;
+    }
+
+    /// Satellite state at the signal transmission time from the source `source`.
+    ///
+    /// [`EphemerisSource::Broadcast`] is [`Navigation::satellite_state_at`].
+    ///
+    /// [`EphemerisSource::Precise`] takes the orbit and the clock from
+    /// [`Navigation::precise`], with the steps of RTKLIB-EX: the transmission time
+    /// `t = time - pseudorange / CLIGHT`; the clock bias `dt` of
+    /// [`PreciseProducts::clock`] at `t`; `t = t - dt`; then [`PreciseProducts::state`]
+    /// at `t` with the antenna of the satellite. So `position` is the one of the antenna
+    /// phase center when [`PreciseProducts::antennas`] has the satellite, else of the
+    /// centre of mass, and `clock_bias` has the relativity term. `selection_time` is not
+    /// read by the orbit and the clock. `health` is 0: the health of a broadcast record
+    /// is not looked at. The group delay is the one of the first broadcast record of the
+    /// satellite (see [`SatState::group_delay`]), `Tgd(0.0)` when the store has none, so
+    /// a GLONASS satellite needs no broadcast record.
+    ///
+    /// Precise gives `None` without products, without a clock at one of the two times
+    /// and without an orbit at the transmission time. A pseudorange that is NaN or
+    /// infinite gives `None` too.
+    ///
+    /// Known difference K2 from C: when the precise products give no clock at the
+    /// transmission time, C takes the broadcast clock, without the relativity term, and
+    /// a fixed variance. This function gives `None`. The case needs a clock at `t` and
+    /// none at the corrected time: the step over a limit of the clock records, or a
+    /// satellite that the clock files lack on one of their epochs or outside them, when
+    /// the orbit file has its clock (see [`crate::precise`]).
+    pub fn satellite_state_from(
+        &self,
+        source: EphemerisSource,
+        satellite: Satellite,
+        selection_time: Time,
+        time: Time,
+        pseudorange: f64,
+    ) -> Option<SatState> {
+        match source {
+            EphemerisSource::Broadcast => {
+                self.satellite_state_at(satellite, selection_time, time, pseudorange)
+            }
+            EphemerisSource::Precise => self.precise_state(satellite, time, pseudorange),
+        }
+    }
+
+    fn precise_state(
+        &self,
+        satellite: Satellite,
+        time: Time,
+        pseudorange: f64,
+    ) -> Option<SatState> {
+        let products = self.precise.as_ref()?;
+        let t = time + (-pseudorange / CLIGHT);
+        let (dt, _) = products.clock(satellite, t)?;
+        let transmit_time = t + (-dt);
+        let state = products.state(satellite, transmit_time, products.antenna(satellite))?;
+        let (clock_bias, clock_drift) = state.clock?;
+        let group_delay = if satellite.system() == System::Glonass {
+            self.glonass_records(satellite)
+                .find(|held| held.satellite == satellite)
+                .map(|held| GroupDelay::Glonass { dtaun: held.dtaun })
+        } else {
+            self.kepler_records(satellite)
+                .find(|held| held.satellite == satellite)
+                .map(|held| held.group_delay)
+        };
+        Some(SatState {
+            transmit_time,
+            position: state.position,
+            velocity: state.velocity,
+            clock_bias,
+            clock_drift,
+            variance: state.variance,
+            health: 0,
+            group_delay: group_delay.unwrap_or(GroupDelay::Tgd(0.0)),
+        })
     }
 
     /// Satellite state at the signal transmission time for one observation.

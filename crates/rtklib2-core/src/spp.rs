@@ -293,7 +293,8 @@ impl Spp {
     ///
     /// Records of other systems and of [`SppOptions::excluded_satellites`] are dropped
     /// first, also before the rule for duplicated records. The satellite states come from
-    /// [`Navigation::satellite_state`] at the observation time with the transmission
+    /// [`Navigation::satellite_state_from`] with the source of
+    /// [`SppOptions::ephemeris`], at the observation time with the transmission
     /// pseudorange.
     ///
     /// The pseudorange of a satellite and its code are those of the slot 0, and the
@@ -516,7 +517,10 @@ impl Spp {
         let selection = epoch.code_selection.as_ref();
         let mut sats = Vec::new();
         for (obs, range) in self.enabled_observations(epoch) {
-            let state = range.and_then(|pr| nav.satellite_state(obs.satellite, epoch.time, pr));
+            let state = range.and_then(|pr| {
+                let time = epoch.time;
+                nav.satellite_state_from(self.options.ephemeris, obs.satellite, time, time, pr)
+            });
             sats.push(SatData {
                 satellite: obs.satellite,
                 state,

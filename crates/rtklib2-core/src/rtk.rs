@@ -352,6 +352,7 @@
 
 use crate::antenna::ReceiverAntenna;
 use crate::coord::EcefPosition;
+use crate::ephemeris::EphemerisSource;
 use crate::ephemeris::Navigation;
 use crate::error::Error;
 use crate::obs::ObsEpoch;
@@ -1166,6 +1167,11 @@ pub struct RtkOptions {
     /// Apply the phase center variation of both antennas. RTKLIB-EX option
     /// `pos1-posopt2`, default off. The offsets and the deltas do not depend on it.
     pub antenna_variation: bool,
+    /// Where the satellite positions and clocks of the rover and the base come from,
+    /// RTKLIB-EX option `pos1-sateph`. Default: [`EphemerisSource::Broadcast`]. The single
+    /// point position of the rover takes it too ([`SppOptions::ephemeris`], which says
+    /// what [`EphemerisSource::Precise`] needs).
+    pub ephemeris: EphemerisSource,
 }
 
 impl Default for RtkOptions {
@@ -1222,6 +1228,7 @@ impl Default for RtkOptions {
             antenna_rover: ReceiverAntenna::default(),
             antenna_base: ReceiverAntenna::default(),
             antenna_variation: false,
+            ephemeris: spp.ephemeris,
         }
     }
 }
@@ -1252,6 +1259,7 @@ impl RtkOptions {
             // the single point positions of a relative run take the values of GPS, as in
             // RTKLIB-EX
             ionosphere: SppIonosphere::Broadcast,
+            ephemeris: self.ephemeris,
         }
     }
 

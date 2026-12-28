@@ -1,6 +1,7 @@
 // Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu. BSD 2-Clause license, see LICENSE.
 
 use super::snr::SnrMask;
+use crate::ephemeris::EphemerisSource;
 use crate::sat::{Satellite, System};
 use alloc::vec;
 use alloc::vec::Vec;
@@ -190,6 +191,15 @@ pub struct SppOptions {
     /// The values of the broadcast ionosphere model. Default: [`SppIonosphere::Broadcast`],
     /// the values of GPS.
     pub ionosphere: SppIonosphere,
+    /// Where the satellite positions and clocks come from, RTKLIB-EX option
+    /// `pos1-sateph`. Default: [`EphemerisSource::Broadcast`]. With
+    /// [`EphemerisSource::Precise`] the store needs the products of
+    /// [`Navigation::set_precise`]; a satellite with no precise state is not used (see
+    /// [`Navigation::satellite_state_from`]).
+    ///
+    /// [`Navigation::set_precise`]: crate::ephemeris::Navigation::set_precise
+    /// [`Navigation::satellite_state_from`]: crate::ephemeris::Navigation::satellite_state_from
+    pub ephemeris: EphemerisSource,
 }
 
 impl Default for SppOptions {
@@ -218,6 +228,7 @@ impl Default for SppOptions {
             receiver_error: DEFAULT_RECEIVER_ERROR,
             doppler_error: DEFAULT_DOPPLER_ERROR,
             ionosphere: SppIonosphere::default(),
+            ephemeris: EphemerisSource::Broadcast,
         }
     }
 }
