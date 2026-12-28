@@ -129,6 +129,13 @@ ICNS_SIDE = 512
 IMAGE_TRIES = 3
 IMAGE_RETRY_SECONDS = 10
 
+WINDOWS_TARGETS = ("x86_64-pc-windows-msvc", "aarch64-pc-windows-msvc")
+SETUP_SCRIPT = desktop.ROOT / ".github/setup.iss"
+# Place of the command line compiler of Inno Setup 6 below the 32-bit program folder.
+SETUP_COMPILER = "Inno Setup 6/ISCC.exe"
+SETUP_BUILD_CHECKS = ["programs equal those of their archives, with the header of their CPU type",
+                      "license texts of both archives are complete"]
+
 # Environment names of the signing values. All five, or none.
 SIGNING_NAMES = ("MACOS_CERTIFICATE_P12", "MACOS_CERTIFICATE_PASSWORD", "MACOS_NOTARY_KEY",
                  "MACOS_NOTARY_KEY_ID", "MACOS_NOTARY_ISSUER_ID")
@@ -137,6 +144,11 @@ IDENTITY = re.compile(r'\b([0-9A-F]{40}) "Developer ID Application: ')
 KEYCHAIN_OPEN_SECONDS = 21600
 NOTARY_WAIT = "45m"
 NOTARY_TIMEOUT_SECONDS = 3000
+
+
+def program_name(target):
+    """File name of the program in the archive of a target."""
+    return PROGRAM + (".exe" if desktop.TARGETS[target] == "zip" else "")
 
 
 def find_artifact(folder, target):
@@ -203,7 +215,7 @@ def read_source(artifacts, target, head):
     report = json.loads(files["build.json"])
     require(report["head"] == head and report["version"] == desktop.VERSION and report["target"] == target,
             "program build is from another run")
-    desktop.executable_header(files[PROGRAM], target)
+    desktop.executable_header(files[program_name(target)], target)
     return dict(target=target, files=files, report=report, run=run, attempt=attempt,
                 archive=name, sha256=digest)
 
@@ -237,7 +249,8 @@ def package_texts(sources):
 
 
 def source_record(source):
-    programs = {PROGRAM: sha256(source["files"][PROGRAM])}
+    name = program_name(source["target"])
+    programs = {name: sha256(source["files"][name])}
     return dict(target=source["target"], run=source["run"], attempt=source["attempt"],
                 archive=source["archive"], sha256=source["sha256"], program_sha256_before_signing=programs)
 
@@ -614,6 +627,47 @@ def make_macos(args):
                         checks=MAC_CHECKS + (SIGNED_CHECKS if signed else []))
 
 
+def setup_files(sources):
+    """Files that the setup script takes, as path: (bytes, mode)."""
+    files = {}
+    for source in sources:
+        name = program_name(source["target"])
+        files[f"{source['target'].split('-')[0]}/{name}"] = (source["files"][name], 0o755)
+    for name, data in package_texts(sources).items():
+        files[f"texts/{desktop.safe_name(name)}"] = (data, 0o644)
+    return files
+
+
+def setup_name():
+    return f"{PROGRAM}-{desktop.VERSION}-windows-setup-unsigned.exe"
+
+
+def build_setup(sources, output):
+    """Runs the compiler of Inno Setup. Returns the package and the compiler version."""
+    folder = os.environ.get("ProgramFiles(x86)", "")
+    compiler = Path(folder) / SETUP_COMPILER
+    require(folder and compiler.is_file(), "Inno Setup 6 is not on this machine")
+    package = output / setup_name()
+    with tempfile.TemporaryDirectory(prefix="setup-") as stage:
+        write_tree(Path(stage), setup_files(sources))
+        result = subprocess.run([str(compiler), f"/DVersion={desktop.VERSION}", f"/DStage={stage}",
+                                 f"/O{output}", f"/F{package.stem}", str(SETUP_SCRIPT)],
+                                capture_output=True, timeout=desktop.BUILD_TIMEOUT_SECONDS)
+    log = (result.stdout + result.stderr).decode(errors="replace")
+    print(log, flush=True)
+    version = re.search(r"Compiler engine version: ([^\r\n]+)", log)
+    require(result.returncode == 0 and version, "the setup program was not built")
+    return package, version[1]
+
+
+def make_windows(args):
+    sources = [read_source(args.artifacts, target, args.head) for target in WINDOWS_TARGETS]
+    args.output.mkdir()
+    package, compiler = build_setup(sources, args.output)
+    return write_record(args.output, "windows", args.head, package, sources, signed=False,
+                        tools=[compiler], checks=SETUP_BUILD_CHECKS)
+
+
 def main(arguments=None):
     parser = argparse.ArgumentParser(description=__doc__)
     systems = parser.add_subparsers(dest="system", required=True)
@@ -623,6 +677,8 @@ def main(arguments=None):
     macos = systems.add_parser("macos", help="Build and check the universal disk image.")
     macos.add_argument("--scratch", type=Path, required=True, help="A new folder for work files.")
     macos.set_defaults(make=make_macos)
+    windows = systems.add_parser("windows", help="Build the Windows setup program.")
+    windows.set_defaults(make=make_windows)
     for system in systems.choices.values():
         system.add_argument("--artifacts", type=Path, required=True)
         system.add_argument("--head", required=True)
