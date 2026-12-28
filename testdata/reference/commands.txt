@@ -12706,7 +12706,9 @@ peph2pos adds the antenna offset. The values of a state line with status 0 are 0
 stores its last matrix and gives it again for a time less than 10 ms away, so the driver
 calls it for a time years away before each call that needs the sun position. The driver
 sets made-up antenna offsets for every satellite and a frequency channel for every GLONASS
-slot.
+slot. The last two offset lines put the satellite on the line from the centre of the Earth
+to the sun, where the y axis is the direction of rounding noise: the test does not compare
+their values, only that the result is finite and of a possible size.
 
 The state and pclk times are counted from the first or the last orbit epoch of the set:
 times in the middle and on an epoch, the first and the last hour, 899, 900 and 901 s

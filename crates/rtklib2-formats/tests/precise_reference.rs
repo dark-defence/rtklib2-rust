@@ -26,8 +26,9 @@ use common::{
     read_bytes, read_reference_text, str1_epochs, str1_nav, testdata,
 };
 use rtk_harness::{check_post_values, read_obs_step};
-use rtklib2_core::consts::CLIGHT;
+use rtklib2_core::consts::{CLIGHT, FREQL1, FREQL2};
 use rtklib2_core::coord::EcefPosition;
+use rtklib2_core::earth::{EarthOrientation, sun_moon_positions};
 use rtklib2_core::ephemeris::{EphemerisSource, GroupDelay, Navigation};
 use rtklib2_core::obs::ObsEpoch;
 use rtklib2_core::post::{PostInput, PostMethod, PostOptions, process};
@@ -69,6 +70,16 @@ const ANTENNA_CLOCK_SEEN_S: f64 = 1e-14;
 
 /// Bound of an antenna offset (m).
 const OFFSET_BOUND_M: f64 = 1e-9;
+
+/// An `offset` line whose satellite is nearer than this angle (rad) to the line through
+/// the centre of the Earth and the sun has no value to compare. The y axis of the body
+/// is normal to the directions to the Earth and to the sun. Its direction has the
+/// rounding error of those two (taken as 1e-13 rad; one unit in the last place of each
+/// sine and cosine moves the sun by 3e-14 rad) divided by the sine of the angle between
+/// them. With offsets of 5.5 m in the combination, an angle of 1e-3 rad keeps the error
+/// below 6e-10 m, under [`OFFSET_BOUND_M`]. On the line itself the axis is rounding
+/// noise: another platform gives another one.
+const SUN_LINE_RAD: f64 = 1e-3;
 
 /// A drift of RTKLIB-EX above this is one of KD-PE2: the clocks of these files drift by
 /// about 1e-11.
@@ -533,8 +544,37 @@ fn clocks() {
     }
 }
 
+/// The sine of the angle at the satellite between the direction to the centre of the
+/// Earth and the direction to the sun. Not a number for a satellite at that centre.
+fn sun_line_sine(at: Time, position: [f64; 3]) -> f64 {
+    let sun = sun_moon_positions(at.gps_to_utc(), &EarthOrientation::default()).sun;
+    let [sx, sy, sz] = sun.into_array();
+    let [x, y, z] = position;
+    let [u, v, w] = [sx - x, sy - y, sz - z];
+    let cross = [y * w - z * v, z * u - x * w, x * v - y * u];
+    let length = |a: [f64; 3]| a.iter().map(|c| c * c).sum::<f64>().sqrt();
+    length(cross) / length(position) / length([u, v, w])
+}
+
+/// The largest size of a component of an offset (m): the factors of the combination of
+/// the system times the sum of the sizes of the three offsets of each frequency. It holds
+/// for any three axes of a length of 1 at most, also when they are not normal to each
+/// other, as on the line to the sun.
+fn largest_component(system: System, offsets: [[f64; 3]; 2]) -> f64 {
+    let (first, second) = match system {
+        System::Gps => (FREQL1, FREQL2),
+        other => panic!("no factors for {other:?}"),
+    };
+    let (f1, f2) = (first * first, second * second);
+    let [a, b] = offsets.map(|offset| offset.iter().map(|v| v.abs()).sum::<f64>());
+    (f1 * a + f2 * b) / (f1 - f2) * (1.0 + 1e-12)
+}
+
+/// On the line to the sun (see [`SUN_LINE_RAD`]) the result is held to be finite and of a
+/// possible size; everywhere else it is the one of RTKLIB-EX.
 #[test]
 fn antenna_offsets() {
+    let (mut compared, mut on_line) = (0, 0);
     for words in lines("offset", 142) {
         let values = numbers(&words[3..]);
         let position = EcefPosition::try_new(values[0], values[1], values[2]).unwrap();
@@ -543,14 +583,24 @@ fn antenna_offsets() {
             [values[6], values[7], values[8]],
         ];
         let antenna = SatelliteAntenna::new(offsets);
-        let got = antenna.offset(satellite(&words[0]), time(&words[1..3]), position);
-        assert_near(
-            got.as_array(),
-            &values[9..],
-            OFFSET_BOUND_M,
-            &words.join(" "),
-        );
+        let (satellite, at) = (satellite(&words[0]), time(&words[1..3]));
+        let got = antenna.offset(satellite, at, position);
+        let case = words.join(" ");
+        if sun_line_sine(at, position.into_array()) < SUN_LINE_RAD {
+            let largest = largest_component(satellite.system(), offsets);
+            for value in got.into_array() {
+                assert!(
+                    value.is_finite() && value.abs() <= largest,
+                    "{case}: {value}"
+                );
+            }
+            on_line += 1;
+        } else {
+            assert_near(got.as_array(), &values[9..], OFFSET_BOUND_M, &case);
+            compared += 1;
+        }
     }
+    assert_eq!((compared, on_line), (140, 2));
 }
 
 /// A GLONASS satellite has no channel here (KD-PE3): its state is finite, and near the
