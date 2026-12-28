@@ -32,7 +32,7 @@ row is complete on its own. Unless a row says so, it makes no claim that the cas
 happens in real data. A row says when a stored run of the tests reaches the case.
 
 Areas of this page, in order: Time and coordinates (1); Earth rotation and ocean loading
-(5); Navigation data (2); Precise orbits and clocks (4);
+(5); Navigation data (2); Precise orbits and clocks (6);
 RTK (23);
 Post-processing (8); Solution and text formats (26); Option files (6); RINEX (12);
 RTCM 3 (17); UBX (11); Converter (5); Streams and stream server (9); NTRIP (5);
@@ -165,6 +165,34 @@ Programs (8).
   an epoch.
 
 ## Precise orbits and clocks
+
+### KD-SP1
+
+- Kind: a field read from or written to the wrong place.
+- Defined in: `rtklib2_formats::sp3` (file `crates/rtklib2-formats/src/sp3.rs`).
+- C place: `src/preceph.c`: function `readsp3h`, lines 127 and 149-150; function `readsp3b`,
+  lines 181 and 212.
+- C does: The records of an epoch are read by their count: one line for each satellite of
+  the header for the versions c and d, two lines for every other version. A file of
+  version a with positions only, `EP` lines, a comment inside an epoch and a wrong count
+  of the header make the reader take lines of the next epoch.
+- rtklib2 does: Reads the records up to the next epoch line.
+- Effect: Measured with a real product written as version a: C reads 48 of 96 epochs, and
+  1488 of 1536 positions are those of the next epoch, up to 2,959 km off, with status 1.
+  With `EP` lines half of the satellites are lost. A file that C reads right gives the
+  same values.
+
+### KD-SP2
+
+- Kind: a value computed from the wrong input.
+- Defined in: `rtklib2_formats::sp3` (file `crates/rtklib2-formats/src/sp3.rs`).
+- C place: `src/preceph.c`: function `readsp3b`, line 196.
+- C does: Only the times of a file in `UTC` are moved to GPS time. Times in `TAI` and in
+  BeiDou time (`BDT`) count as GPS time.
+- rtklib2 does: Moves `TAI` (19 s), `BDT` (14 s) and `UTC`. `GLO` counts as GPS time, as
+  in C.
+- Effect: Measured with made-up time system words on a real product: C is 59.1 km off for
+  G05 with TAI and 43.6 km with BDT.
 
 ### KD-PE1
 

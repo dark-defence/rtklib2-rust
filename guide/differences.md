@@ -507,6 +507,31 @@ Each row below is complete on its own, with the C place at the reference commit.
   week before the GPS origin differs by the row K4 (time)). Only a hand-built message
   reaches the case. This page does not claim that real data holds one.
 
+## Precise orbits and clocks
+
+### KD-SP3
+
+- Kind: design choice.
+- Defined in: `rtklib2_formats::sp3` (file `crates/rtklib2-formats/src/sp3.rs`).
+- C place: `src/preceph.c`: function `readsp3b`, lines 222-255.
+- C does: The reader stores the velocity records and tests the prediction flags. No
+  function that uses the precise orbits reads the velocities.
+- rtklib2 does: Does not keep velocity records and flags.
+- Effect: Positions and clocks are the same.
+
+### KD-SP4
+
+- Kind: stricter input check.
+- Defined in: `rtklib2_formats::sp3` (file `crates/rtklib2-formats/src/sp3.rs`).
+- C place: `src/preceph.c`: function `readsp3b`, lines 174-261.
+- C does: An axis of a position that is missing is 0 in the position. A number is the
+  longest prefix of its field that parses. A line of more than 1,023 bytes is read in
+  pieces.
+- rtklib2 does: A position with a missing axis is no position. A field that is no whole
+  finite number is a missing value, and a line of more than 1,024 bytes is left out.
+- Effect: Only damaged files and records with a missing axis differ. Seen in made-up
+  files only.
+
 ## Positioning
 
 ### K11
@@ -2904,6 +2929,8 @@ These behaviors of the C code are kept on purpose.
   On an epoch of the clock files, and outside them, a satellite whose record there has no
   clock gets a clock of 0 in `peph2pos`, also when the orbit file has one, while
   `pephclk` gives the one of the orbit file.
+  An SP3 file has accuracy codes in its `++` header lines; C does not read them. Times
+  of an SP3 file in the system `GLO` count as GPS time.
 - rtklib2 does: The same. A state with such a clock of 0 has no clock.
 - Effect: Add the files of the days before and after a run.
 
