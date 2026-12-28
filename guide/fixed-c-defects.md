@@ -32,7 +32,7 @@ row is complete on its own. Unless a row says so, it makes no claim that the cas
 happens in real data. A row says when a stored run of the tests reaches the case.
 
 Areas of this page, in order: Time and coordinates (1); Earth rotation and ocean loading
-(5); Navigation data (2); Precise orbits and clocks (7);
+(5); Navigation data (2); Precise orbits and clocks (8);
 RTK (23);
 Post-processing (8); Solution and text formats (26); Option files (6); RINEX (12);
 RTCM 3 (17); UBX (11); Converter (5); Streams and stream server (9); NTRIP (5);
@@ -271,6 +271,20 @@ Programs (8).
 - rtklib2 does: Sorts the records and then fills.
 - Effect: With two made-up files of two days in the wrong order, C gives a standard
   deviation that is not a number. Seen in made-up files only.
+
+### KD-WU1
+
+- Kind: a value computed from the wrong input.
+- Defined in: `rtklib2_core::attitude` (file `crates/rtklib2-core/src/attitude.rs`).
+- C place: `src/ppp.c`: function `sat_yaw`, lines 276-277.
+- C does: Two angles of the satellite attitude are arc cosines of the product of two
+  unit vectors. Rounding can give a product just above 1, the arc cosine is then not a
+  number, and so is the phase wind-up. The stored wind-up of the satellite stays not a
+  number in the epochs after it.
+- rtklib2 does: Holds the two products within -1 and 1 before the arc cosine.
+- Effect: Every other value is the same. Seen with made-up satellite positions in the
+  direction of the sun within the orbit plane only; a moving satellite is there for
+  less than a millisecond in an orbit.
 
 ## RTK
 

@@ -21,6 +21,13 @@
 //!   no limit of the yaw rate and no orbit-normal mode.
 //! - The sun is the one of [`sun_moon_positions`] with UT1-UTC and pole zero.
 //!
+//! # Differences from RTKLIB-EX
+//!
+//! - KD-WU1: two angles of the attitude are arc cosines of the product of two unit
+//!   vectors, which rounding can put just above 1 or below -1. RTKLIB-EX then gets a
+//!   wind-up that is not a number; this is so for a satellite in the direction of the sun
+//!   within its orbit plane. rtklib2 takes the value at 1 or -1.
+//!
 //! ```
 //! use rtklib2_core::attitude::phase_windup;
 //! use rtklib2_core::coord::EcefPosition;
@@ -93,8 +100,9 @@ fn satellite_axes(
     let normal = cross(position, inertial);
     let node = cross(sun, normal);
     let (satellite, sun, normal, node) = (unit(position)?, unit(sun)?, unit(normal)?, unit(node)?);
-    let beta = FRAC_PI_2 - math::acos(dot(sun, normal));
-    let angle = math::acos(dot(satellite, node));
+    // KD-WU1: the cosines of unit vectors, held within their range.
+    let beta = FRAC_PI_2 - math::acos(dot(sun, normal).clamp(-1.0, 1.0));
+    let angle = math::acos(dot(satellite, node).clamp(-1.0, 1.0));
     let mut mu = FRAC_PI_2
         + if dot(satellite, sun) <= 0.0 {
             -angle

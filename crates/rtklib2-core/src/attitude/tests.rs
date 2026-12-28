@@ -43,3 +43,30 @@ fn no_attitude_or_no_direction_gives_nothing() {
         assert_eq!(windup(satellite, [value; 3], receiver, 0.0), None);
     }
 }
+
+// A satellite in the direction of the sun within its orbit plane, at 03:00 GPS time of
+// 2026-10-27: the cosine of its orbit angle rounds to above 1. A position 1 m to the
+// side has no such rounding, and its wind-up differs by far less than the bound.
+#[test]
+fn an_orbit_angle_at_the_sun_gives_a_wind_up() {
+    let time = Time::from_gps_week(2442, 183_600.0).unwrap();
+    let receiver = position(
+        -4_467_485.784_236_867,
+        2_684_336.273_813_391,
+        -3_665_542.927_568_842_7,
+    );
+    let velocity = [
+        -2_032.816_386_636_421_8,
+        1_769.016_195_086_703,
+        -863.477_223_866_642_9,
+    ];
+    let at = |x: f64| {
+        let satellite = position(x, 6_378_742.434_504_767, -21_262_474.781_682_56);
+        phase_windup(time, satellite, velocity, receiver, 0.0)
+    };
+    let x = 14_582_606.458_125_424;
+    let (here, beside) = (at(x), at(x + 1.0));
+    assert!(here.is_some() && beside.is_some(), "{here:?} {beside:?}");
+    let difference = here.unwrap_or_default() - beside.unwrap_or_default();
+    assert!(difference.abs() < 1e-6, "{difference}");
+}
