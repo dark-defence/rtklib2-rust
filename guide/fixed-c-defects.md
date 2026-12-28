@@ -32,7 +32,7 @@ row is complete on its own. Unless a row says so, it makes no claim that the cas
 happens in real data. A row says when a stored run of the tests reaches the case.
 
 Areas of this page, in order: Time and coordinates (1); Earth rotation and ocean loading
-(1); Navigation data (2); RTK (23);
+(3); Navigation data (2); RTK (23);
 Post-processing (8); Solution and text formats (26); Option files (6); RINEX (12);
 RTCM 3 (17); UBX (11); Converter (5); Streams and stream server (9); NTRIP (5);
 Programs (8).
@@ -71,6 +71,32 @@ Programs (8).
 - rtklib2 does: Computes the matrix on each call.
 - Effect: Measured with `igs17127.erp` over 144 hours at 45 N 10 E: C has matrix elements
   wrong by up to 2.4e-5 and a solid earth tide wrong by up to 6.7e-6 m.
+
+### KD-EO2
+
+- Kind: a value computed from the wrong input.
+- Defined in: `rtklib2_core::earth` (file `crates/rtklib2-core/src/earth.rs`).
+- C place: `src/rtkcmn.c`: function `geterp`, lines 2913-2956.
+- C does: UT1-UTC is interpolated across a leap second as if the step of 1 s were a slope.
+  Extrapolation past a leap second misses the step.
+- rtklib2 does: Moves each record that it uses to the leap second count of the asked time,
+  and interpolates or extrapolates then. A record of the same count stays bit for bit.
+- Effect: With records of -0.408 s on 2016-12-31 12:00 and +0.591 s on 2017-01-01 12:00,
+  C gives -0.0084 s at 2016-12-31 21:36 (right: about -0.408 s) and 0.191 s at 2017-01-01
+  02:24 (right: about 0.591 s). Only spans with a leap second differ.
+
+### KD-EO3
+
+- Kind: a value computed from the wrong input.
+- Defined in: `rtklib2_core::earth` (file `crates/rtklib2-core/src/earth.rs`).
+- C place: `src/rtkcmn.c`: function `readerp`, lines 2792-2905; function `geterp`, lines
+  2913-2956.
+- C does: Records stay in the order of the files. With several files whose names are not in
+  the order of their dates, the range test and the search use wrong records, with no
+  message.
+- rtklib2 does: Sorts the records of the table by date.
+- Effect: Such a set of files gives the values of the right records. Seen in made-up files
+  only.
 
 ## Navigation data
 

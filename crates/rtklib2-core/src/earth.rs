@@ -11,13 +11,21 @@
 //! [`Time::gps_to_utc`](crate::time::Time::gps_to_utc).
 //!
 //! [`EarthOrientation`] holds pole, UT1-UTC and length of day of one moment. Without
-//! such values use the default (all zero).
+//! such values use the default (all zero). [`EarthOrientationTable`] holds the records
+//! of ERP files and gives the values at a time.
 //!
 //! # Differences from RTKLIB-EX
 //!
 //! - KD-EO1: RTKLIB-EX keeps the last matrix and gives it again for a time less than 10 ms
 //!   away, also when the Earth orientation values differ; a first call within 10 ms of
 //!   1970-01-01 gives a matrix of zeros. rtklib2 computes each call from its inputs.
+//! - KD-EO2: RTKLIB-EX reads UT1-UTC across a leap second as a slope, and extrapolation
+//!   past a leap second misses the step of 1 s. rtklib2 moves each record that it uses
+//!   to the leap second count of the asked time, so a value near a leap second can differ
+//!   by up to 1 s. All other values are equal.
+//! - KD-EO3: RTKLIB-EX keeps records in the order of the files, so with several files
+//!   whose order is not that of their dates it uses wrong records, with no message.
+//!   rtklib2 sorts the records by date. Seen in made-up files only.
 //!
 //! ```
 //! use rtklib2_core::earth::{EarthOrientation, eci_to_ecef};
@@ -31,6 +39,7 @@
 //! ```
 
 mod nutation;
+mod orientation;
 mod sun_moon;
 
 use crate::consts::AS2R;
@@ -39,6 +48,7 @@ use crate::math;
 use crate::time::{SECS_PER_DAY, SECS_PER_MIN, Time};
 use core::f64::consts::PI;
 use nutation::nutation;
+pub use orientation::{EarthOrientationRecord, EarthOrientationTable};
 pub use sun_moon::sun_moon_positions;
 
 /// Days of a Julian century.

@@ -686,12 +686,24 @@ impl Time {
     /// # Ok::<(), rtklib2_core::Error>(())
     /// ```
     pub fn utc_to_gps(self) -> Time {
-        for row in &LEAPS {
-            if row.start().is_some_and(|start| self - start >= 0.0) {
-                return self + -row.utc_minus_gpst;
-            }
+        match self.leap_row() {
+            Some(row) => self + -row.utc_minus_gpst,
+            None => self,
         }
-        self
+    }
+
+    /// The row of the leap second table of the time in UTC: the first one (newest first)
+    /// whose start is not after it.
+    fn leap_row(self) -> Option<&'static LeapRow> {
+        LEAPS
+            .iter()
+            .find(|row| row.start().is_some_and(|start| self - start >= 0.0))
+    }
+
+    /// GPS time minus UTC (s) at the time, which is in UTC: the offset of
+    /// [`Time::utc_to_gps`].
+    pub(crate) fn gps_minus_utc(self) -> f64 {
+        self.leap_row().map_or(0.0, |row| -row.utc_minus_gpst)
     }
 
     /// Converts GPS time to UTC, with the leap seconds of 1981-07-01 and later.
