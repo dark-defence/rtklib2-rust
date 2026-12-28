@@ -63,6 +63,7 @@ crates/rtklib2-core/src/spp/solution.rs	none	new
 crates/rtklib2-core/src/spp/velocity.rs	none	new
 crates/rtklib2-core/src/tides.rs	none	new
 crates/rtklib2-core/src/tides/pole.rs	none	new
+crates/rtklib2-core/src/tides/solid.rs	none	new
 crates/rtklib2-core/src/time.rs	99	measured
 crates/rtklib2-formats/src/angle.rs	none	new
 crates/rtklib2-formats/src/antex.rs	none	new

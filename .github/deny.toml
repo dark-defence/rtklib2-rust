@@ -20,6 +20,10 @@ targets = [
 [licenses]
 allow = ["MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "Zlib"]
 confidence-threshold = 0.8
+# rtklib2-core has a license file and no "license" value: three of its files are also
+# under the IERS Conventions Software License, which has no SPDX name; the file LICENSE
+# holds its terms. For this one crate the policy checks the license of the rest.
+clarify = [{ crate = "rtklib2-core", expression = "BSD-2-Clause", license-files = [] }]
 # Other licenses: only these crates. All are in the tree of the GUI program
 # (publish = false) or of the fuzz build (publish = false), never in a library
 # crate. An entry names the crate, not the crate that pulls it in.
