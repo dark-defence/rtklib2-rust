@@ -3,12 +3,16 @@
 Python 3 standard library only. Nothing is compiled here."""
 
 import argparse
+import base64
+import contextlib
 import io
 import json
 import os
 from pathlib import Path
 import plistlib
 import re
+import secrets
+import shutil
 import struct
 import subprocess
 import tarfile
@@ -124,6 +128,15 @@ ICNS_SIDE = 512
 # hdiutil fails at times with "Resource busy".
 IMAGE_TRIES = 3
 IMAGE_RETRY_SECONDS = 10
+
+# Environment names of the signing values. All five, or none.
+SIGNING_NAMES = ("MACOS_CERTIFICATE_P12", "MACOS_CERTIFICATE_PASSWORD", "MACOS_NOTARY_KEY",
+                 "MACOS_NOTARY_KEY_ID", "MACOS_NOTARY_ISSUER_ID")
+# The kind of certificate for programs that are given out outside the App Store.
+IDENTITY = re.compile(r'\b([0-9A-F]{40}) "Developer ID Application: ')
+KEYCHAIN_OPEN_SECONDS = 21600
+NOTARY_WAIT = "45m"
+NOTARY_TIMEOUT_SECONDS = 3000
 
 
 def find_artifact(folder, target):
@@ -408,6 +421,107 @@ def sign_ad_hoc(app):
     desktop.command(["codesign", "--force", "--sign", "-", str(app)])
 
 
+def signing_values(environment):
+    """Takes the signing values out of the environment, so that no child process
+    gets them. None when there are none; some of the five is an error."""
+    values = {name: environment.pop(name, "") for name in SIGNING_NAMES}
+    missing = [name for name in SIGNING_NAMES if not values[name].strip()]
+    if len(missing) == len(SIGNING_NAMES):
+        return None
+    require(not missing, "signing values are missing: " + ", ".join(missing))
+    return values
+
+
+def security(*args):
+    """The tool "security". Its command line can hold a password, so an error
+    names only the action."""
+    try:
+        return desktop.command(["security", *args], timeout=desktop.STARTUP_TIMEOUT_SECONDS).stdout.decode()
+    except (ValueError, subprocess.TimeoutExpired):
+        raise ValueError(f"command failed: security {args[0]}") from None
+
+
+def write_private(file, data):
+    """A new file that only this user can read."""
+    with os.fdopen(os.open(file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as out:
+        out.write(data)
+    return file
+
+
+class Signer:
+    """Signing with the certificate and the check of the image by Apple."""
+
+    def __init__(self, values, keychain, identity, key):
+        self.values, self.keychain, self.identity, self.key = values, keychain, identity, key
+
+    def sign(self, path, *options):
+        desktop.command(["codesign", "--force", *options, "--timestamp", "--sign", self.identity,
+                         "--keychain", str(self.keychain), str(path)])
+
+    def sign_app(self, app):
+        self.sign(app, "--options", "runtime")
+
+    def access(self):
+        return ["--key", str(self.key), "--key-id", self.values["MACOS_NOTARY_KEY_ID"],
+                "--issuer", self.values["MACOS_NOTARY_ISSUER_ID"]]
+
+    def notarize(self, image):
+        """Sends the image to Apple and attaches the answer to it. The answer itself
+        decides, not only the exit code."""
+        try:
+            result = subprocess.run(["xcrun", "notarytool", "submit", str(image), *self.access(), "--wait",
+                                     "--timeout", NOTARY_WAIT, "--output-format", "json"],
+                                    capture_output=True, timeout=NOTARY_TIMEOUT_SECONDS)
+        except subprocess.TimeoutExpired:
+            raise ValueError("no answer of Apple in time") from None
+        try:
+            answer = json.loads(result.stdout)
+            status, submission = str(answer.get("status")), str(answer.get("id"))
+        except (ValueError, AttributeError):
+            raise ValueError(f"no readable answer of Apple, exit code {result.returncode}") from None
+        if result.returncode != 0 or status != "Accepted":
+            # The report of Apple names the files and what is wrong with them.
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                report = subprocess.run(["xcrun", "notarytool", "log", submission, *self.access()],
+                                        capture_output=True, timeout=desktop.STARTUP_TIMEOUT_SECONDS)
+                print(report.stdout.decode(errors="replace"), flush=True)
+            raise ValueError(f"Apple did not accept the image: {status}, submission {submission}")
+        desktop.command(["xcrun", "stapler", "staple", str(image)])
+        desktop.command(["xcrun", "stapler", "validate", str(image)])
+
+
+@contextlib.contextmanager
+def open_signer(values):
+    """A keychain and key files for this job only, removed at its end."""
+    try:
+        certificate = base64.b64decode(values["MACOS_CERTIFICATE_P12"])
+    except ValueError:
+        raise ValueError("MACOS_CERTIFICATE_P12 is not base64 text") from None
+    folder = Path(tempfile.mkdtemp(prefix="signing-"))
+    keychain, password = folder / "signing.keychain-db", secrets.token_hex(24)
+    before = [line.strip().strip('"') for line in security("list-keychains", "-d", "user").splitlines()]
+    try:
+        file = write_private(folder / "certificate.p12", certificate)
+        security("create-keychain", "-p", password, str(keychain))
+        security("set-keychain-settings", "-lut", str(KEYCHAIN_OPEN_SECONDS), str(keychain))
+        security("unlock-keychain", "-p", password, str(keychain))
+        security("import", str(file), "-k", str(keychain), "-f", "pkcs12",
+                 "-P", values["MACOS_CERTIFICATE_PASSWORD"], "-T", "/usr/bin/codesign")
+        security("set-key-partition-list", "-S", "apple-tool:,apple:", "-s", "-k", password, str(keychain))
+        security("list-keychains", "-d", "user", "-s", str(keychain), *before)
+        found = set(IDENTITY.findall(security("find-identity", "-v", "-p", "codesigning", str(keychain))))
+        require(len(found) == 1, "the certificate file needs one valid Developer ID Application identity")
+        key = write_private(folder / "notary.p8", values["MACOS_NOTARY_KEY"].encode())
+        yield Signer(values, keychain, found.pop(), key)
+    finally:
+        for args in (("list-keychains", "-d", "user", "-s", *before), ("delete-keychain", str(keychain))):
+            try:
+                security(*args)
+            except ValueError as error:
+                print(error, flush=True)
+        shutil.rmtree(folder)
+
+
 def check_app(app):
     """The list and the signature of a bundle are good, and both parts start."""
     desktop.command(["plutil", "-lint", str(app / "Contents/Info.plist")])
@@ -464,6 +578,7 @@ def image_name(signed):
 MAC_CHECKS = ["both parts equal the programs of their archives", "plutil -lint",
               "codesign --verify --deep --strict", "version of both parts, from the bundle and from the "
               "mounted image", "start through LaunchServices"]
+SIGNED_CHECKS = ["answer of Apple is Accepted", "stapler validate", "spctl --assess of the bundle and the image"]
 
 
 def make_macos(args):
@@ -472,17 +587,31 @@ def make_macos(args):
     args.output.mkdir()
     stage = args.scratch / "image"
     stage.mkdir()
-    app = build_app(sources, stage, args.scratch)
-    sign_ad_hoc(app)
-    check_app(app)
-    programs = signed_sums(app)
-    image = args.output / image_name(signed=False)
-    build_image(stage, image)
-    check_image(image, app, args.scratch)
-    print("No signing values: the disk image has no certificate and no check by Apple.", flush=True)
+    signed = args.signing is not None
+    with open_signer(args.signing) if signed else contextlib.nullcontext() as signer:
+        app = build_app(sources, stage, args.scratch)
+        if signed:
+            signer.sign_app(app)
+        else:
+            sign_ad_hoc(app)
+        check_app(app)
+        programs = signed_sums(app)
+        image = args.output / image_name(signed)
+        build_image(stage, image)
+        if signed:
+            signer.sign(image)
+            signer.notarize(image)
+        copy = check_image(image, app, args.scratch)
+        if signed:
+            desktop.command(["spctl", "--assess", "--type", "execute", str(copy)])
+            desktop.command(["spctl", "--assess", "--type", "open", "--context", "context:primary-signature",
+                             str(image)])
+        else:
+            print("No signing values: the disk image has no certificate and no check by Apple.", flush=True)
     tool = desktop.command(["sw_vers", "-productVersion"]).stdout.decode().strip()
-    return write_record(args.output, "macos", args.head, image, sources, signed=False,
-                        program_sha256_after_signing=programs, tools=[f"macOS {tool}"], checks=MAC_CHECKS)
+    return write_record(args.output, "macos", args.head, image, sources, signed=signed,
+                        program_sha256_after_signing=programs, tools=[f"macOS {tool}"],
+                        checks=MAC_CHECKS + (SIGNED_CHECKS if signed else []))
 
 
 def main(arguments=None):
@@ -499,11 +628,13 @@ def main(arguments=None):
         system.add_argument("--head", required=True)
         system.add_argument("--output", type=Path, required=True)
     args = parser.parse_args(arguments)
+    if args.system == "macos":
+        # Before any other program starts.
+        args.signing = signing_values(os.environ)
+        args.scratch = args.scratch.resolve()
     args.artifacts, args.output = args.artifacts.resolve(), args.output.resolve()
     desktop.source_head(args.head)
     require(not args.output.exists(), "package output folder already exists")
-    if args.system == "macos":
-        args.scratch = args.scratch.resolve()
     record = args.make(args)
     print(json.dumps(dict(result="PASS", head=args.head, package=record["package"])))
 
