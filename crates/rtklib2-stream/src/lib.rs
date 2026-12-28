@@ -22,6 +22,9 @@
 //!
 //! [`patterns`] lists the files of a name with `*`.
 //!
+//! [`product_files`] reads the files that an option names with a path, such as the Earth
+//! orientation files of the tides.
+//!
 //! [`post_files`] runs a post-processing run over files: from the names of RINEX files
 //! to a `.pos` file and a status file.
 //!
@@ -102,6 +105,7 @@ pub mod command;
 
 pub mod patterns;
 pub mod post_files;
+pub mod product_files;
 pub mod rinex_files;
 
 pub use error::Error;

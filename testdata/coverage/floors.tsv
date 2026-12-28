@@ -172,6 +172,7 @@ crates/rtklib2-stream/src/path.rs	93	measured
 crates/rtklib2-stream/src/patterns.rs	none	new
 crates/rtklib2-stream/src/post_files.rs	none	new
 crates/rtklib2-stream/src/post_files/plan.rs	none	new
+crates/rtklib2-stream/src/product_files.rs	none	new
 crates/rtklib2-stream/src/read_result.rs	89	measured
 crates/rtklib2-stream/src/rinex_files.rs	none	new
 crates/rtklib2-stream/src/rover_input.rs	none	new
