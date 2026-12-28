@@ -272,12 +272,6 @@ fn a_value_of_each_entry_of_the_guide_list_is_refused() {
         ),
         (
             "kinematic",
-            "pos1-tidecorr=1",
-            "pos1-tidecorr=1",
-            &["pos1-tidecorr"],
-        ),
-        (
-            "kinematic",
             "misc-rnxopt1=-GL1X",
             "misc-rnxopt1=-GL1X",
             &["misc-rnxopt1"],

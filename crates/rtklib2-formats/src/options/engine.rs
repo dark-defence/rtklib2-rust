@@ -143,7 +143,8 @@ enum State {
 
 const NOT_READ: &str = "RTKLIB-EX does not read it";
 const REAL_TIME: &str = "for real time programs only";
-const PPP: &str = "precise point positioning and tides only: the mode or pos1-tidecorr is listed";
+const PPP: &str = "precise point positioning only: the mode is listed";
+const TIDE_FILE: &str = "a file of the tides: the program that runs the data reads it";
 const ANTENNA_FILE: &str = "the file of the antenna types: rtk_options_with_antennas takes it read";
 const BEHIND: &str = "acts only with a value of another key that is listed";
 const NO_SOLUTION: &str = "no effect on a solution";
@@ -230,7 +231,7 @@ const STATES: [(&str, State); 128] = [
     ("pos1-snrmask_L5", Field),
     ("pos1-snrmask_L6", Field),
     ("pos1-dynamics", Field),
-    ("pos1-tidecorr", NoField(|s, r| r != Run::Single && s.whole("pos1-tidecorr") != 0)),
+    ("pos1-tidecorr", Field),
     ("pos1-ionoopt", Judged(|s, r| r == Run::Single && !["brdc", "qzs-brdc"].contains(&s.word("pos1-ionoopt")))),
     ("pos1-tropopt", Judged(|s, r| r == Run::Single && ["off", "sbas"].contains(&s.word("pos1-tropopt")))),
     // The engines take precise products; the programs open none, so a run of a whole
@@ -343,8 +344,8 @@ const STATES: [(&str, State); 128] = [
     ("file-geoidfile", NoEffect(BEHIND)),
     ("file-ionofile", NoEffect(BEHIND)),
     ("file-dcbfile", NoField(|s, _| !s.text("file-dcbfile").is_empty())),
-    ("file-eopfile", NoEffect(PPP)),
-    ("file-blqfile", NoEffect(PPP)),
+    ("file-eopfile", NoEffect(TIDE_FILE)),
+    ("file-blqfile", NoEffect(TIDE_FILE)),
     ("file-tempdir", NoEffect(NO_SOLUTION)),
     ("file-geexefile", NoEffect(NO_SOLUTION)),
     ("file-solstatfile", NoEffect(REAL_TIME)),
@@ -459,6 +460,11 @@ impl OptionSet {
     }
 }
 
+/// The bits of `pos1-tidecorr`: solid earth tide, ocean loading and pole tide.
+const TIDE_SOLID: i32 = 1;
+const TIDE_OCEAN: i32 = 2;
+const TIDE_POLE: i32 = 4;
+
 /// A whole number for a field without sign; a negative one gives the default.
 fn count(number: i32, default: u32) -> u32 {
     u32::try_from(number).unwrap_or(default)
@@ -476,6 +482,10 @@ impl OptionSet {
     /// refuses, as `pos2-niter` 0, is passed on: [`Rtk::new`] gives the error.
     /// `pos1-navsys` 0 gives an empty list of systems, and a run then has no solution.
     /// `pos1-sateph` `precise` is taken as by [`OptionSet::spp_options`].
+    ///
+    /// `pos1-tidecorr` sets the flags of [`RtkOptions::tides`]. No file is read here: the
+    /// caller adds the Earth orientation records (`file-eopfile`) and the ocean loading
+    /// values of rover and base (`file-blqfile`), as it adds precise products.
     ///
     /// [`Rtk::new`]: rtklib2_core::rtk::Rtk::new
     pub fn rtk_options(&self) -> (RtkOptions, Vec<UnsupportedOption>) {
@@ -544,6 +554,11 @@ impl OptionSet {
         options.raim = self.on("pos1-posopt5");
         options.ephemeris = self.ephemeris();
         options.antenna_variation = self.on("pos1-posopt2");
+        // Other bits have no tide.
+        let tides = self.whole("pos1-tidecorr");
+        options.tides.solid = tides & TIDE_SOLID != 0;
+        options.tides.ocean = tides & TIDE_OCEAN != 0;
+        options.tides.pole = tides & TIDE_POLE != 0;
         options.antenna_rover.delta = self.antenna_delta(&ROVER_ANTENNA);
         options.antenna_base.delta = self.antenna_delta(&BASE_ANTENNA);
         options.max_outage = count(self.whole("pos2-aroutcnt"), options.max_outage);
@@ -706,7 +721,8 @@ impl OptionSet {
     /// [`OptionSet::rtk_options`], and `forward`, `backward`, `combined` and
     /// `combined-nophasereset` of `pos1-soltype` give [`Direction::Forward`],
     /// [`Direction::Backward`], [`Direction::Combined`] and
-    /// [`Direction::CombinedKeepFilter`]. `out-solstatic` `single` gives
+    /// [`Direction::CombinedKeepFilter`]. The tides of `pos1-tidecorr` have flags only, as
+    /// [`OptionSet::rtk_options`] says. `out-solstatic` `single` gives
     /// [`PostOptions::one_solution`], which a run takes note of in a static mode only. With
     /// the `ant2-postype` `single`, `posfile` or `rinexhead`, [`OptionSet::base_position`]
     /// gives `None`: the run over files (`post_files` of the crate `rtklib2-stream`) finds

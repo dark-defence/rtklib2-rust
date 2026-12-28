@@ -831,7 +831,7 @@ below; the methods that give options list them.
 - A base position from RTCM (`ant2-postype` `rtcm`), and in the mode `fixed` a rover
   position from it (`ant1-postype`). For the engine alone (`rtk_options`), each of these
   keys but `llh` and `xyz`: it takes no position from data.
-- SBAS and SSR corrections (`pos1-sateph`), tide corrections (`pos1-tidecorr`), receiver
+- SBAS and SSR corrections (`pos1-sateph`), receiver
   options (`misc-rnxopt1`, `misc-rnxopt2`) and code bias files (`file-dcbfile`). The
   engine options take `pos1-sateph` `precise`; the list of `unsupported` names it too,
   because the programs read no precise products.
