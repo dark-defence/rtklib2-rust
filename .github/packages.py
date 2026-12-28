@@ -138,6 +138,8 @@ SETUP_BUILD_CHECKS = ["programs equal those of their archives, with the header o
 # No window and no question, for the setup program and for the removal.
 SETUP_SILENT = ("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART")
 SETUP_TIMEOUT_SECONDS = 300
+# The first start of PowerShell on a new ARM64 machine can take more than 30 s.
+SHELL_TIMEOUT_SECONDS = 300
 # The program that removes starts a copy of itself and can end before the copy is done.
 REMOVAL_SECONDS = 60
 UNINSTALL_KEY = r"Software\Microsoft\Windows\CurrentVersion\Uninstall"
@@ -740,7 +742,7 @@ def check_installed(source, texts):
             "wrong version output of the installed program")
     require(shortcut.is_file(), "no Start menu entry")
     result = desktop.command(["powershell", "-NoProfile", "-NonInteractive", "-Command", SHORTCUT_SCRIPT],
-                             timeout=desktop.STARTUP_TIMEOUT_SECONDS,
+                             timeout=SHELL_TIMEOUT_SECONDS,
                              env=dict(os.environ, SHORTCUT=str(shortcut)))
     target, working = json.loads(result.stdout)
     require(same_path(target, program) and same_path(working, os.environ["USERPROFILE"]),
