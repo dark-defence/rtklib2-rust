@@ -382,6 +382,28 @@ class ProgramTests(unittest.TestCase):
             changed[index] = bad
             self.assertFalse(desktop.allowed(*changed))
 
+    @staticmethod
+    def windows_program(subsystem):
+        data = bytearray(512)
+        struct.pack_into("<I", data, 0x3C, 128)
+        # PE signature (4), COFF header (20), then field 68 of the optional header.
+        struct.pack_into("<H", data, 128 + 4 + 20 + 68, subsystem)
+        return bytes(data)
+
+    def test_windows_subsystem_and_runtime_libraries(self):
+        check = desktop.check_windows_program
+        for target in ["x86_64-pc-windows-msvc", "aarch64-pc-windows-msvc"]:
+            for program, good, bad in [("rtklib2-gui", 2, 3), ("rtklib2-cli", 3, 2)]:
+                check(program, self.windows_program(good), ["KERNEL32.dll", "ws2_32.dll"], target)
+                with self.assertRaisesRegex(ValueError, "subsystem"):
+                    check(program, self.windows_program(bad), ["KERNEL32.dll"], target)
+                for library in ["VCRUNTIME140.dll", "vcruntime140.dll", "MSVCP140.dll",
+                                "api-ms-win-crt-math-l1-1-0.dll", "API-MS-WIN-CRT-heap-l1-1-0.dll"]:
+                    with self.subTest(target=target, library=library), \
+                            self.assertRaisesRegex(ValueError, "runtime DLL"):
+                        check(program, self.windows_program(good), ["KERNEL32.dll", library], target)
+        check("rtklib2-gui", b"", ["libc.so.6"], "x86_64-unknown-linux-gnu")
+
     def test_wrong_version_and_failed_program(self):
         with mock.patch("desktop.command") as run:
             run.return_value.stdout = b"rtklib2 0.0.0\n"
@@ -478,6 +500,8 @@ class LinuxPackagingTests(unittest.TestCase):
                             tree += "wayland-protocols-plasma v0.3.12\n"
                         compiled = {f"{p['name']}@{p['version']}": [] for p in packages}
                         options = ["--config", "profile.release.lto=true"] if linux_gui else []
+                        if "windows" in target:
+                            options = ["--config", f'target.{target}.rustflags=["-C", "target-feature=+crt-static"]']
                         responses = [desktop.subprocess.CompletedProcess([], 0, stdout=desktop.json_bytes(dict(packages=packages))),
                                      desktop.subprocess.CompletedProcess([], 0, stdout=tree.encode())]
                         executable = scratch / program / "target" / target / "release" / binary
@@ -488,6 +512,7 @@ class LinuxPackagingTests(unittest.TestCase):
                              mock.patch("desktop.regular_bytes", return_value=b"program"), \
                              mock.patch("desktop.executable_header", return_value="fixture"), \
                              mock.patch("desktop.native_libraries", return_value=[]), \
+                             mock.patch("desktop.check_windows_program"), \
                              mock.patch("desktop.glibc_version", return_value="fixture-glibc"):
                             result = desktop.build_program(program, binary, target, scratch,
                                        dict(packages={"wayland-protocols-plasma@0.3.12": {}}), {},
