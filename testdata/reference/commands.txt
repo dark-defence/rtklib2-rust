@@ -12826,3 +12826,78 @@ Size and SHA-256:
 d17a7feebf98ad3933445fa6150c395a0590b78b1c28dff05772caa696f44ac5 16778 testdata/reference/rtk_precise_static.pos
 
 Tests: crates/rtklib2-formats/tests/precise_reference.rs.
+
+## 72. Satellite antennas, nadir variation and phase wind-up (2026-12-28)
+
+Linux x86-64, gcc 13.3.0 (Ubuntu 13.3.0-6ubuntu2~24.04.2). Output of RTKLIB-EX 2.5.1
+(commit 62d4677) with unchanged sources, in testdata/reference/satellite_antennas.txt. A
+small driver, not stored, includes src/ppp.c, so that it can call its static functions,
+and calls the functions of the library; no program prints these values. C = the source
+folder of the reference commit. Run in the root folder of the repository:
+
+  F="-O2 -ffp-contract=off -w -std=c99 -I$C/src -DTRACE -DENAGLO -DENAQZS -DENAGAL -DENACMP -DENAIRN -DNFREQ=4 -DNEXOBS=3"
+  S="rtkcmn trace preceph ephemeris rinex sbas lambda pntpos ionex tides ppp_ar sofa rtkpos solution geoid postpos options rtcm rtcm2 rtcm3 rtcm3e"
+  gcc $F -o antenna_driver antenna_driver.c $(for s in $S; do echo $C/src/$s.c; done) -lm
+  ./antenna_driver testdata/antenna > testdata/reference/satellite_antennas.txt
+
+What the driver does, one line for each case, numbers as %.17g, a time (GPS time) as whole
+seconds since 1970-01-01 and the fraction, <file> one of sat_cases.atx and sat_twin.atx:
+
+  entry <file> <time> <sat> <found> [<offsets of 3 slots 9> <variations of 3 slots 57>
+    <type>]                                                     readpcv, searchpcv
+  offset <file> <time> <sat> <pos 3> <result 3>                 satantoff
+  nadir <file> <time> <sat> <angle> <sat pos 3> <rcv pos 3> <values of 3 slots>
+                                                                satantpcv, antmodel_s
+  windup <time> <sat pos 3> <vel 3> <rcv pos 3> <previous> <status> <result>
+                                                                model_phw with option 2
+
+The offsets and variations are in m, the angle of a nadir line in degrees (-1: the
+receiver at the satellite, -2: the satellite at the centre of the Earth), the wind-up in
+cycles; the result of a wind-up with status 0 is 0. The times of the entry lines are the
+day of the runs and dates around the limits of the entries of G01 and G06. model_phw and
+satantoff take the sun from matrices that the library stores, so the driver calls them for
+a time years away before each call. The driver sets a GLONASS channel of 0 for every
+slot. The receiver of the wind-up lines is at 35.3 degrees south, 149 east, 800 m; the
+four orbits are made-up circles, 144 times 600 s each, with the result of the line before
+as the previous value, and every eighth also with 0, 1000 and -7.5. 54 entry, 128 offset,
+476 nadir and 796 wind-up lines.
+
+For some positions of a satellite in the direction of the sun within its orbit plane the
+reference takes an arc cosine of a value that rounding put above 1, and gives a wind-up
+that is not a number. No stored line is such a case.
+
+Input files, all made up: testdata/antenna/sat_cases.atx (entries of all systems with
+dates, gaps, a short variation row, azimuth rows and a satellite above the numbers of
+RTKLIB-EX; the offsets of C19, I01 and J01 are those of the IGS file igs14.atx for one
+satellite of the same type, the other values are not from a file) and sat_twin.atx, the
+same entries, but for BeiDou, NavIC, QZSS, GLONASS and SBAS only the sections that belong
+by carrier to the first three slots, with the frequency numbers 1, 2 and 5 that
+RTKLIB-EX puts into those slots. sat_run.atx holds made-up antennas of the GPS and
+Galileo satellites of the run below.
+
+testdata/tides/longa.obs and longb.obs are made up: 20 epochs of 30 s from 2026-10-27
+00:00 of two stations about 3,500 km apart, GPS and Galileo, made by a small program, not
+stored, from the broadcast records of
+testdata/rinex/STR100AUS_R_20263000000_01D_MN.rnx with the satpos, geodist, tropmodel
+and tropmapf functions of the library.
+
+Run of rnx2rtkp, the program of section 71, with rtk_precise_static.conf, the base
+position of longb.obs and the line file-satantfile:
+
+  <bin>/rnx2rtkp -k testdata/reference/rtk_satant_static.conf -o <out>/rtk_satant_static.pos testdata/tides/longa.obs testdata/tides/longb.obs testdata/rinex/STR100AUS_R_20263000000_01D_MN.rnx testdata/precise/str1_made_up.sp3
+
+20 solution lines, all Q 2. Without the antenna file every line changes, by up to 0.046 m.
+
+Exit code 0. Each run was made twice with equal bytes; a build of the driver with the
+address and undefined behaviour checks of the compiler gave no report and the same bytes.
+
+Size and SHA-256:
+
+78acd62068397747eac4a3f9a340f8dc480a4fe784938e367c9d9a98562773ea 29959 testdata/antenna/sat_cases.atx
+3b0adc90869b5429981498a2c7be424343ce4397862b25054f79d31c1bebf158 24857 testdata/antenna/sat_run.atx
+279fcc87f55faf00f806a267234242857907fa189b08e15bdc140b31aae9888f 27418 testdata/antenna/sat_twin.atx
+19b119d90ce60c7c3832c1379ce32838cd1e40883e8e29bf173e66b4faf671c6 2034 rtk_satant_static.conf
+3ad88d8d812e35e1036fa82fb70c148bb225279a3ce6d8f908ee7d0b60b7c822 3320 rtk_satant_static.pos
+a67eb1c91787ef5dcbe84b40cc00446c20cc1b4e89e08c08dc77428a9f5218c6 342614 satellite_antennas.txt
+8c1bb594aed441c1a8abc3e872ce42bfb92d68aa2dc8c1f9c30f85a96138e092 20386 testdata/tides/longa.obs
+097544b7c9d5d1d10f7fa4790a156d29f5fd5c187ba1601f8148028b613b64c3 22086 testdata/tides/longb.obs
