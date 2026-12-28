@@ -115,7 +115,8 @@ fn another_zenith_grid_leaves_the_entry_out() {
 
 #[test]
 fn a_satellite_antenna_is_never_a_receiver_antenna() {
-    let grid = labelled("     0.0  13.0   1.0", "ZEN1 / ZEN2 / DZEN");
+    // A satellite grid has a step of 1 degree, so this one makes the entry broken.
+    let grid = labelled("     0.0  13.0   5.0", "ZEN1 / ZEN2 / DZEN");
     let bad = section("G01", "      NORTH     2.00      3.00", &row(1.0));
     let good = section("G01", "      1.00      2.00      3.00", &row(1.0));
     // E51 to C61 are above the satellite numbers of this library; S20 is the letter
@@ -406,4 +407,23 @@ fn the_first_entry_that_holds_at_the_time_counts() {
     ] {
         assert_eq!(at(year, seconds), want, "{year} {seconds}");
     }
+}
+
+// Expected values: the carrier of each frequency number (ANTEX 1.4) and the slot of
+// that carrier in an observation.
+#[test]
+fn a_frequency_section_of_a_satellite_goes_to_the_slot_of_its_carrier() {
+    let body = [
+        satellite_section("C01", "      1.00      1.00      1.00"),
+        satellite_section("C02", "      2.00      2.00      2.00"),
+        satellite_section("C07", "      7.00      7.00      7.00"),
+        satellite_section("C08", "      8.00      8.00      8.00"),
+        satellite_section("G01", "      9.00      9.00      9.00"),
+    ]
+    .concat();
+    let file = read(&antenna("BEIDOU-3M", "C19", &body));
+    let antenna = &file.satellites[0].antenna;
+    let offsets = antenna.offsets.map(|o| (o[2] * 1e9).round());
+    assert_eq!(offsets, [2e6, 7e6]);
+    assert_eq!(antenna.variations[2..], [[0.0; VARIATION_VALUES]; 2]);
 }

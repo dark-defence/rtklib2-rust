@@ -33,7 +33,7 @@ happens in real data. A row says when a stored run of the tests reaches the case
 
 Areas of this page, in order: Time and coordinates (1); Earth rotation and ocean loading
 (5); Navigation data (2); Precise orbits and clocks (8);
-RTK (23);
+RTK (24);
 Post-processing (8); Solution and text formats (26); Option files (6); RINEX (12);
 RTCM 3 (17); UBX (11); Converter (5); Streams and stream server (9); NTRIP (5);
 Programs (8).
@@ -683,6 +683,24 @@ Programs (8).
   step of 1 degree, and names its line.
 - Effect: No correction with values at wrong angles. All 382 receiver antennas of the
   IGS file `igs14.atx` start at 0 with a step of 5 degrees.
+
+### KD-AN5
+
+- Kind: a field read from or written to the wrong place.
+- Defined in: `rtklib2_formats::antex` (file `crates/rtklib2-formats/src/antex.rs`).
+- C place: `src/rtkcmn.c`: function `readantex`, lines 2579-2586.
+- C does: The frequency sections of a satellite antenna go to its slots by the frequency
+  number 1, 2 or 5 for every system, and number 7 of Galileo to the second slot. For
+  BeiDou the two slots of the ionosphere-free combination hold the values of B1C (`C01`)
+  and B1I (`C02`) in place of B1I and B2I (`C07`). For NavIC the values of L5 (`I05`)
+  stand in the third slot and those of S (`I09`) are not read, so the offset is zero.
+- rtklib2 does: Puts each section into the slot of its carrier: BeiDou `C02`, `C07`,
+  `C05`, `C06`; NavIC `I05`, `I09`, `I01`; GLONASS also `R03`; QZSS also `J06`; Galileo
+  also `E06`; SBAS `S01`, `S05`.
+- Effect: The IGS file `igs14.atx` has sections of these numbers, so real files reach
+  the case. Measured with made-up files that hold the offsets of one BeiDou-3 satellite
+  and one NavIC satellite of that file: the offset of C is 0.58 m off for BeiDou (C19)
+  and 1.28 m off for NavIC (I01). GPS, GLONASS, Galileo and QZSS offsets are the same.
 
 ## Post-processing
 

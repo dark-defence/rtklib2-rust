@@ -21,12 +21,21 @@
 //! [`AntennaFile::satellites`] holds the satellite antennas, with the offsets (x, y and z
 //! are the north, east and up values of the file, m), the variation at the nadir angles
 //! 0 to 18 degrees and the time for which each entry holds;
-//! [`AntennaFile::satellite_antennas`] gives the antennas of one time. The frequency numbers 1, 2
-//! and 5 of every system go to the slots 0, 1 and 2, and the number 7 of Galileo to the
-//! slot 1, as in RTKLIB-EX. Of a variation row (`NOAZI`) 1 to 19 values are read and the
-//! last one holds further on; as in RTKLIB-EX, a row shorter than 60 columns is skipped.
+//! [`AntennaFile::satellite_antennas`] gives the antennas of one time. Of a variation row
+//! (`NOAZI`) 1 to 19 values are read and the last one holds further on; as in RTKLIB-EX,
+//! a row shorter than 60 columns is skipped.
 //! An entry of a satellite above the satellite numbers of this library is left out
 //! without a note.
+//!
+//! # Frequencies of a satellite
+//!
+//! - KD-AN5: a frequency section of a satellite goes to the slot of its carrier. The
+//!   frequency numbers of the slots 0, 1, 2 and 3 are: GPS 1, 2, 5; GLONASS 1, 2, 3;
+//!   Galileo 1, 7, 5, 6; QZSS 1, 2, 5, 6; BeiDou 2, 7, 5, 6; NavIC 5, 9, 1; SBAS 1, 5.
+//!   Other numbers, such as `C01` (B1C) and `C08`, and sections of another system than
+//!   that of the satellite are not used. RTKLIB-EX puts the numbers 1, 2 and 5 of every
+//!   system into the slots 0, 1 and 2, and 7 of Galileo into the slot 1. So the offsets
+//!   of BeiDou come from B1C and B1I in place of B1I and B2I, and NavIC has no offset.
 //!
 //! # Bad entries
 //!
@@ -478,8 +487,12 @@ fn frequency_slot(line: &[u8]) -> Option<usize> {
     SLOT_FREQUENCIES.iter().position(|&f| f == frequency)
 }
 
-/// The slot of a `START OF FREQUENCY` line of the satellite `serial`.
+/// The slot of a `START OF FREQUENCY` line of the satellite `serial`, for the sections
+/// of its system.
 fn satellite_frequency_slot(line: &[u8], serial: &str) -> Option<usize> {
+    if line.get(SYSTEM_COLUMN) != serial.as_bytes().first() {
+        return None;
+    }
     let system = serial.chars().next().and_then(System::from_letter)?;
     satellite_slot(system, frequency_number(line)?)
 }

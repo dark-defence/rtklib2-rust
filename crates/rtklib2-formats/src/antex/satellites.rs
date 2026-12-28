@@ -8,12 +8,6 @@ use rtklib2_core::time::Time;
 
 use super::AntennaFile;
 
-/// The frequency numbers of the slots 0, 1 and 2 of a satellite antenna.
-const SATELLITE_FREQUENCIES: [u32; 3] = [1, 2, 5];
-
-/// The frequency number of E5b, which takes the slot 1 of a Galileo satellite.
-const GALILEO_E5B: u32 = 7;
-
 /// One satellite antenna entry of an ANTEX file: an antenna and the time for which it
 /// holds.
 #[non_exhaustive]
@@ -77,10 +71,18 @@ impl AntennaFile {
 }
 
 /// The slot of the frequency number of a satellite of a system, `None` for a number
-/// that is not used.
+/// that is not used (KD-AN5 of the [module documentation](super)). The numbers stand
+/// in the order of the slots of the observations: the slot is that of the carrier.
 pub(super) fn satellite_slot(system: System, frequency: u32) -> Option<usize> {
-    if system == System::Galileo && frequency == GALILEO_E5B {
-        return Some(1);
-    }
-    SATELLITE_FREQUENCIES.iter().position(|&f| f == frequency)
+    let slots: &[u32] = match system {
+        System::Gps => &[1, 2, 5],
+        System::Glonass => &[1, 2, 3],
+        System::Galileo => &[1, 7, 5, 6],
+        System::Qzss => &[1, 2, 5, 6],
+        System::BeiDou => &[2, 7, 5, 6],
+        System::Navic => &[5, 9, 1],
+        System::Sbas => &[1, 5],
+        _ => &[],
+    };
+    slots.iter().position(|&f| f == frequency)
 }

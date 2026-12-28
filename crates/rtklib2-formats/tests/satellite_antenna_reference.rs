@@ -3,7 +3,10 @@
 //! `testdata/reference/satellite_antennas.txt` holds the values that the functions of
 //! RTKLIB-EX (commit 62d4677, unchanged) gave for the made-up antenna files
 //! `testdata/antenna/sat_cases.atx` and `sat_twin.atx`, and for made-up satellite orbits
-//! (`testdata/reference/commands.txt`, section 72). `rtk_satant_static.pos` is the file
+//! (`testdata/reference/commands.txt`, section 72). The twin holds the sections of the
+//! cases that belong by carrier to the slots 0, 1 and 2, with the frequency numbers that
+//! RTKLIB-EX puts into those slots. For the known difference KD-AN5 the port reads the
+//! cases, and its values must be those of RTKLIB-EX for the twin. `rtk_satant_static.pos` is the file
 //! that its program `rnx2rtkp` wrote with the antennas of `sat_run.atx` for the made-up
 //! observations of two stations 3,500 km apart.
 
@@ -28,8 +31,11 @@ use rtklib2_formats::sp3::read_sp3;
 /// The file of the values of RTKLIB-EX.
 const REFERENCE: &str = "satellite_antennas.txt";
 
-/// The made-up antenna file of the values.
+/// The made-up antenna file that the port reads.
 const CASES: &str = "sat_cases.atx";
+
+/// The twin of [`CASES`], whose values of RTKLIB-EX are those of the port (KD-AN5).
+const TWIN: &str = "sat_twin.atx";
 
 /// Bound of an antenna offset (m). The largest difference seen is 0 on the platform of
 /// the values.
@@ -120,10 +126,10 @@ fn assert_entry(got: Option<SatelliteAntenna>, want: &[String], case: &str) {
     assert_eq!(got.satellite_type, want[67..].join(" "), "{case}");
 }
 
-/// The entry lines of the day of the runs, or of the other times.
-fn entry_lines(of_the_run_day: bool) -> Vec<Vec<String>> {
+/// The entry lines of one file, of the day of the runs or of the other times.
+fn entry_lines(file: &str, of_the_run_day: bool) -> Vec<Vec<String>> {
     let day = "1793059200";
-    lines_of("entry", CASES)
+    lines_of("entry", file)
         .into_iter()
         .filter(|words| (words[0] == day) == of_the_run_day)
         .collect()
@@ -132,7 +138,7 @@ fn entry_lines(of_the_run_day: bool) -> Vec<Vec<String>> {
 #[test]
 fn entries() {
     let file = cases();
-    let lines = entry_lines(true);
+    let lines = entry_lines(TWIN, true);
     assert_eq!(lines.len(), 16);
     for words in lines {
         let got = antenna_at(&file, &words[2], time(&words[..2]));
@@ -140,10 +146,33 @@ fn entries() {
     }
 }
 
+/// The slot 3, which RTKLIB-EX does not have, holds the variation of its section, in mm
+/// in the file: the expected values are the first numbers of those rows of the cases
+/// (KD-AN5).
+#[test]
+fn the_fourth_slot_takes_its_own_section() {
+    let file = cases();
+    let day = Time::from_parts(1_793_059_200, 0.0).unwrap();
+    for (satellite, first_mm) in [
+        ("J01", 8.0),
+        ("E01", 5.0),
+        ("C06", 7.0),
+        ("C19", 6.0),
+        ("C25", 5.0),
+    ] {
+        let antenna = antenna_at(&file, satellite, day).unwrap();
+        let got = antenna.variations[3][0];
+        assert_eq!(got, first_mm * 1e-3, "{satellite}");
+    }
+    let antenna = antenna_at(&file, "G03", day).unwrap();
+    assert_eq!(antenna.variations[3], [0.0; 19]);
+}
+
 #[test]
 fn choice_by_time() {
     let file = cases();
-    let lines = entry_lines(false);
+    // Only GPS entries have more than one time: the same in both files.
+    let lines = entry_lines(CASES, false);
     assert_eq!(lines.len(), 22);
     for words in lines {
         let got = antenna_at(&file, &words[2], time(&words[..2]));
@@ -154,7 +183,7 @@ fn choice_by_time() {
 #[test]
 fn antenna_offsets() {
     let file = cases();
-    let lines = lines_of("offset", CASES);
+    let lines = lines_of("offset", TWIN);
     assert_eq!(lines.len(), 64);
     let mut largest = 0.0_f64;
     for words in lines {
@@ -176,7 +205,7 @@ fn antenna_offsets() {
 #[test]
 fn nadir_variation() {
     let file = cases();
-    let lines = lines_of("nadir", CASES);
+    let lines = lines_of("nadir", TWIN);
     assert_eq!(lines.len(), 238);
     let mut largest = 0.0_f64;
     for words in lines {
