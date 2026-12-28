@@ -8,8 +8,9 @@
 //! this crate applies it: add the cycles to the phases of a method that needs them, such
 //! as precise point positioning.
 //!
-//! The y axis of the satellite is normal to the direction of the Earth and to the
-//! velocity part of the yaw angle, and the x axis points away from the sun. This is
+//! The x and y axes of the satellite are normal to the direction of the Earth. The
+//! nominal yaw angle turns them in that plane, from the direction of motion, by the
+//! place of the sun. The x axis comes out on the side away from the sun. This is
 //! opposite to the body axes of
 //! [`SatelliteAntenna`](crate::precise::SatelliteAntenna), whose x axis is on the side
 //! of the sun. The difference is half a cycle for every satellite at every time, so it
@@ -25,8 +26,11 @@
 //!
 //! - KD-WU1: two angles of the attitude are arc cosines of the product of two unit
 //!   vectors, which rounding can put just above 1 or below -1. RTKLIB-EX then gets a
-//!   wind-up that is not a number; this is so for a satellite in the direction of the sun
-//!   within its orbit plane. rtklib2 takes the value at 1 or -1.
+//!   wind-up that is not a number. The orbit angle is so for a satellite in the direction
+//!   of the sun within its orbit plane. The angle of the sun above the orbit plane is so
+//!   for a sun along the normal of that plane; the orbits of navigation satellites do not
+//!   reach this (their inclination plus 23.4 degrees is below 90). rtklib2 takes the
+//!   value at 1 or -1.
 //!
 //! ```
 //! use rtklib2_core::attitude::phase_windup;
@@ -73,6 +77,12 @@ fn unit(a: [f64; 3]) -> Option<[f64; 3]> {
     (length > 0.0).then(|| a.map(|v| v / length))
 }
 
+/// The angle between two unit vectors (rad). Rounding can put their product outside -1
+/// to 1; the value at the limit then counts (KD-WU1).
+fn angle_between(a: [f64; 3], b: [f64; 3]) -> f64 {
+    math::acos(dot(a, b).clamp(-1.0, 1.0))
+}
+
 /// The yaw angle of the nominal attitude (rad) for the angle `beta` of the sun above the
 /// orbit plane and the orbit angle `mu` from the point opposite to the sun (rad).
 fn nominal_yaw(beta: f64, mu: f64) -> f64 {
@@ -100,9 +110,8 @@ fn satellite_axes(
     let normal = cross(position, inertial);
     let node = cross(sun, normal);
     let (satellite, sun, normal, node) = (unit(position)?, unit(sun)?, unit(normal)?, unit(node)?);
-    // KD-WU1: the cosines of unit vectors, held within their range.
-    let beta = FRAC_PI_2 - math::acos(dot(sun, normal).clamp(-1.0, 1.0));
-    let angle = math::acos(dot(satellite, node).clamp(-1.0, 1.0));
+    let beta = FRAC_PI_2 - angle_between(sun, normal);
+    let angle = angle_between(satellite, node);
     let mut mu = FRAC_PI_2
         + if dot(satellite, sun) <= 0.0 {
             -angle
