@@ -124,7 +124,7 @@ impl ReceiverAntenna {
 }
 
 /// Variation (m) at a zenith angle (degrees), linear between the values of each step.
-fn interpolate(zenith_deg: f64, variation: &[f64; VARIATION_VALUES]) -> f64 {
+pub(crate) fn interpolate(zenith_deg: f64, variation: &[f64; VARIATION_VALUES]) -> f64 {
     let position = zenith_deg / VARIATION_STEP_DEG;
     // Truncates toward zero: a position in (-1, 0) is in the first interval.
     let index = position as i64;

@@ -201,3 +201,45 @@ fn antenna_offset_cases() {
     // z points to the centre of the Earth.
     assert_eq!(at(System::Glonass, 3, position), [-1.0, 0.0, 0.0]);
 }
+
+/// A receiver seen from a satellite on the x axis at the nadir angle `nadir_deg`.
+fn seen_at(nadir_deg: f64) -> (EcefPosition, EcefPosition) {
+    let (radius, distance) = (26_560_000.0, 22_000_000.0);
+    let angle = nadir_deg.to_radians();
+    let position = |x, y| EcefPosition::try_new(x, y, 0.0).unwrap();
+    let receiver = position(
+        radius - distance * crate::math::cos(angle),
+        distance * crate::math::sin(angle),
+    );
+    (position(radius, 0.0), receiver)
+}
+
+// Expected values: linear interpolation of a zenith grid with a step of 1 degree
+// (ANTEX 1.4), by hand. Value i of slot 0 is i millimetres, of slot 3 -2 i.
+#[test]
+fn nadir_variation_is_linear_in_the_angle() {
+    let mut antenna = SatelliteAntenna::new([[1.0; 3]; 2]);
+    for (i, value) in antenna.variations[0].iter_mut().enumerate() {
+        *value = i as f64 * 0.001;
+    }
+    antenna.variations[3] = antenna.variations[0].map(|v| -2.0 * v);
+    for (nadir, want) in [
+        (0.0, 0.0),
+        (0.5, 0.0005),
+        (13.75, 0.01375),
+        (17.5, 0.0175),
+        (18.0, 0.018),
+        (40.0, 0.018),
+    ] {
+        let (satellite, receiver) = seen_at(nadir);
+        let got = antenna.range_corrections(satellite, receiver);
+        // An angle near 0 has the rounding of its arc cosine.
+        assert!((got[0] - want).abs() < 1e-8, "nadir {nadir}: {got:?}");
+        assert_eq!(got[1..3], [0.0; 2]);
+        assert!((got[3] + 2.0 * want).abs() < 2e-8, "nadir {nadir}: {got:?}");
+    }
+    let (satellite, _) = seen_at(5.0);
+    let centre = EcefPosition::try_new(0.0, 0.0, 0.0).unwrap();
+    assert_eq!(antenna.range_corrections(satellite, satellite), [0.0; 4]);
+    assert_eq!(antenna.range_corrections(centre, satellite), [0.0; 4]);
+}
