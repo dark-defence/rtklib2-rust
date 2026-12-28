@@ -278,13 +278,16 @@ Programs (8).
 - Defined in: `rtklib2_core::attitude` (file `crates/rtklib2-core/src/attitude.rs`).
 - C place: `src/ppp.c`: function `sat_yaw`, lines 276-277.
 - C does: Two angles of the satellite attitude are arc cosines of the product of two
-  unit vectors. Rounding can give a product just above 1, the arc cosine is then not a
-  number, and so is the phase wind-up. The stored wind-up of the satellite stays not a
-  number in the epochs after it.
+  unit vectors: the orbit angle and the angle of the sun above the orbit plane. Rounding
+  can give a product just above 1 or below -1, the arc cosine is then not a number, and
+  so is the phase wind-up. The stored wind-up of the satellite stays not a number in the
+  epochs after it.
 - rtklib2 does: Holds the two products within -1 and 1 before the arc cosine.
-- Effect: Every other value is the same. Seen with made-up satellite positions in the
-  direction of the sun within the orbit plane only; a moving satellite is there for
-  less than a millisecond in an orbit.
+- Effect: Every other value is the same. Seen with made-up satellite positions only.
+  The orbit angle needs a satellite in the direction of the sun within its orbit plane;
+  a moving satellite is there for less than a millisecond in an orbit. The other angle
+  needs a sun along the normal of the orbit plane; the orbits of navigation satellites
+  do not reach this (their inclination plus 23.4 degrees is below 90).
 
 ## RTK
 
@@ -694,9 +697,11 @@ Programs (8).
   BeiDou the two slots of the ionosphere-free combination hold the values of B1C (`C01`)
   and B1I (`C02`) in place of B1I and B2I (`C07`). For NavIC the values of L5 (`I05`)
   stand in the third slot and those of S (`I09`) are not read, so the offset is zero.
+  In the entry of a satellite C takes the sections of any system letter, so a `G02`
+  section of a BeiDou entry counts as number 2.
 - rtklib2 does: Puts each section into the slot of its carrier: BeiDou `C02`, `C07`,
   `C05`, `C06`; NavIC `I05`, `I09`, `I01`; GLONASS also `R03`; QZSS also `J06`; Galileo
-  also `E06`; SBAS `S01`, `S05`.
+  also `E06`; SBAS `S01`, `S05`. Takes only the sections of the system of the satellite.
 - Effect: The IGS file `igs14.atx` has sections of these numbers, so real files reach
   the case. Measured with made-up files that hold the offsets of one BeiDou-3 satellite
   and one NavIC satellite of that file: the offset of C is 0.58 m off for BeiDou (C19)
