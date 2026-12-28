@@ -31,7 +31,8 @@ holds the label, or the source file of a private module, or the program. The tex
 row is complete on its own. Unless a row says so, it makes no claim that the case
 happens in real data. A row says when a stored run of the tests reaches the case.
 
-Areas of this page, in order: Time and coordinates (1); Navigation data (2); RTK (23);
+Areas of this page, in order: Time and coordinates (1); Earth rotation and ocean loading
+(5); Navigation data (2); RTK (23);
 Post-processing (8); Solution and text formats (26); Option files (6); RINEX (12);
 RTCM 3 (17); UBX (11); Converter (5); Streams and stream server (9); NTRIP (5);
 Programs (8).
@@ -53,6 +54,82 @@ Programs (8).
   rounds up. The time lines of the RINEX files have no carry.
 - rtklib2 does: Rounds first and carries then, so a printed second is always below 60.
 - Effect: A printed time never has second 60.
+
+## Earth rotation and ocean loading
+
+### KD-EO1
+
+- Kind: a value computed from the wrong input.
+- Defined in: `rtklib2_core::earth` (file `crates/rtklib2-core/src/earth.rs`).
+- C place: `src/rtkcmn.c`: function `eci2ecef`, lines 2400-2401 and 2410-2415.
+- C does: The function keeps the last matrix and gives it again when the time differs by
+  less than 10 ms, also when the Earth rotation values differ. A first call within 10 ms
+  of 1970 gives a matrix of zeros. PPP calls the function with values of zero for the
+  eclipse test and with the real values for the tides at the same time (`src/ppp.c`, lines
+  1246-1252), so the tides get the matrix of the values of zero when the eclipse option is
+  on.
+- rtklib2 does: Computes the matrix on each call.
+- Effect: Measured with `igs17127.erp` over 144 hours at 45 N 10 E: C has matrix elements
+  wrong by up to 2.4e-5 and a solid earth tide wrong by up to 6.7e-6 m.
+
+### KD-EO2
+
+- Kind: a value computed from the wrong input.
+- Defined in: `rtklib2_core::earth` (file `crates/rtklib2-core/src/earth.rs`).
+- C place: `src/rtkcmn.c`: function `geterp`, lines 2913-2956.
+- C does: UT1-UTC is interpolated across a leap second as if the step of 1 s were a slope.
+  Extrapolation past a leap second misses the step.
+- rtklib2 does: Moves each record that it uses to the leap second count of the asked time,
+  and interpolates or extrapolates then. A record of the same count stays bit for bit.
+- Effect: With records of -0.408 s on 2016-12-31 12:00 and +0.591 s on 2017-01-01 12:00,
+  C gives -0.0084 s at 2016-12-31 21:36 (right: about -0.408 s) and 0.191 s at 2017-01-01
+  02:24 (right: about 0.591 s). Only spans with a leap second differ.
+
+### KD-EO3
+
+- Kind: a value computed from the wrong input.
+- Defined in: `rtklib2_core::earth` (file `crates/rtklib2-core/src/earth.rs`).
+- C place: `src/rtkcmn.c`: function `readerp`, lines 2792-2905; function `geterp`, lines
+  2913-2956.
+- C does: Records stay in the order of the files. With several files whose names are not in
+  the order of their dates, the range test and the search use wrong records, with no
+  message.
+- rtklib2 does: Sorts the records of the table by date.
+- Effect: Such a set of files gives the values of the right records. Seen in made-up files
+  only.
+
+### KD-ER1
+
+- Kind: a value computed from the wrong input.
+- Defined in: `rtklib2_formats::erp` (file `crates/rtklib2-formats/src/erp.rs`).
+- C place: `src/rtkcmn.c`: function `readerp`, lines 2832-2847 and 2888-2893.
+- C does: The first line after the version line that holds one of 14 words is taken as the
+  header, and `TAI` or `tai` anywhere in that line means that the file holds UT1-TAI.
+- rtklib2 does: The last of the column names `UT1TAI`, `UT1-TAI`, `UT1_TAI`, `UT1UTC`,
+  `UT1-UTC` and `UT1_UTC` (any case) between the version line and the first record decides.
+  Without such a name the header line decides as in C.
+- Effect: With the comment "This file contains daily values", C gives UT1-UTC 35.3469742 s
+  for 0.3469742 s. With a line "SOURCE: Xpole,Ypole,LOD" before a UT1-TAI header, C gives
+  -34.6548808 s for about 0.345 s. Seen in made-up files only.
+
+### KD-OL1
+
+- Kind: a field read from or written to the wrong place.
+- Defined in: `rtklib2_formats::blq` (file `crates/rtklib2-formats/src/blq.rs`).
+- C place: `src/rtkcmn.c`: function `readblqrecord`, lines 2730-2745; function `readblq`,
+  lines 2756-2785.
+- C does: The record of a station is the next six lines with 11 numbers, also lines of the
+  next station, and a short line is passed over, so the rows shift. A number with other
+  characters after it and a value that is not finite are taken. A record that the end of
+  the file cuts gives status 0, but the values that were read stay in the output, and
+  `readotl` (`src/postpos.c`, lines 987-994) ignores the status. A line of more than 255
+  bytes is read in pieces.
+- rtklib2 does: A record is six lines of at least 11 finite whole numbers, with only blank
+  and `$$` lines between them. Else it gives no value, and the line that broke it is tried
+  as a station line. A Fortran `D` of an exponent is read. A line of more than 1,024 bytes
+  is no row.
+- Effect: A damaged record gives no value in place of values of the wrong rows. Seen in
+  made-up files only.
 
 ## Navigation data
 

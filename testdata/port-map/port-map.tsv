@@ -1205,8 +1205,8 @@ src/rtkcmn.c	1914	gpst2utc	Time and coordinates	Done	crates/rtklib2-core/src/tim
 src/rtkcmn.c	1931	utc2gpst	Time and coordinates	Done	crates/rtklib2-core/src/time.rs::utc_to_gps	crates/rtklib2-core/src/time/tests.rs::utest8_round_trip	C utest8 is the round trip with gpst2utc	yes
 src/rtkcmn.c	1948	gpst2bdt	Time and coordinates	Done	crates/rtklib2-core/src/time.rs::gps_to_bdt	crates/rtklib2-formats/tests/rinex_nav_writer.rs::local_rinex_nav_writer_roundtrip		yes
 src/rtkcmn.c	1958	bdt2gpst	Time and coordinates	Done	crates/rtklib2-core/src/time.rs::bdt_to_gps	crates/rtklib2-formats/tests/rinex3_nav_reference.rs::str1_satellite_states_match_the_c_trace		yes
-src/rtkcmn.c	1963	time2sec	Earth models, geoid, datums	New				
-src/rtkcmn.c	1978	utc2gmst	Earth models, geoid, datums	New				yes
+src/rtkcmn.c	1963	time2sec	Earth models, geoid, datums	Done	crates/rtklib2-core/src/earth.rs::seconds_of_day	crates/rtklib2-formats/tests/earth_reference.rs::sidereal_time		
+src/rtkcmn.c	1978	utc2gmst	Earth models, geoid, datums	Done	crates/rtklib2-core/src/earth.rs::gmst	crates/rtklib2-formats/tests/earth_reference.rs::sidereal_time		yes
 src/rtkcmn.c	2000	time2str	Time and coordinates	Done	crates/rtklib2-core/src/time.rs::format	crates/rtklib2-core/src/time/tests.rs::utest9_format		yes
 src/rtkcmn.c	2016	time2doy	Time and coordinates	Done	crates/rtklib2-core/src/time.rs::day_of_year	crates/rtklib2-core/src/time/tests.rs::day_of_year_matches_utest11		yes
 src/rtkcmn.c	2029	adjgpsweek	Time and coordinates	Done	crates/rtklib2-formats/src/navmsg/gps_lnav.rs::full_week	crates/rtklib2-formats/tests/rtcm3_eph_reference.rs::gps_records_equal_c_navigation_file	the port uses a given time (of the receiver or of the RTCM 3 decoder), not the computer clock; known difference LD1 (module doc of crates/rtklib2-stream/src/session.rs) and KD-RE1 (rustdoc of rtcm3/eph.rs); the formula is the same; no C check for: the lower bound of the week (w<1560)	yes
@@ -1221,9 +1221,9 @@ src/rtkcmn.c	2174	ecef2enu	Time and coordinates	Done	crates/rtklib2-core/src/coo
 src/rtkcmn.c	2188	enu2ecef	Post-processing (rnx2rtkp)	Done	crates/rtklib2-core/src/coord.rs::enu_to_ecef	crates/rtklib2-core/src/coord.rs::utest3_enu_to_ecef		yes
 src/rtkcmn.c	2202	covenu	Time and coordinates	Done	crates/rtklib2-core/src/coord.rs::covariance_to_enu	crates/rtklib2-formats/tests/spp_reference.rs::reference_run_agrees_with_the_c_program	the six deviation columns of the .pos lines are made with this function	yes
 src/rtkcmn.c	2217	covecef	Time and coordinates	Done	crates/rtklib2-core/src/coord.rs::covariance_to_ecef	crates/rtklib2-formats/tests/rtk_reference.rs::rtk_gps_kin_agrees_with_the_c_program	used in the dynamics noise of the RTK filter; the run gps_kin (dynamics on) is compared in every line, on every target	yes
-src/rtkcmn.c	2242	ast_args	Earth models, geoid, datums	New				
-src/rtkcmn.c	2262	nut_iau1980	Earth models, geoid, datums	New				
-src/rtkcmn.c	2397	eci2ecef	Earth models, geoid, datums	New				yes
+src/rtkcmn.c	2242	ast_args	Earth models, geoid, datums	Done	crates/rtklib2-core/src/earth.rs::fundamental_arguments	crates/rtklib2-formats/tests/earth_reference.rs::rotation_matrix		
+src/rtkcmn.c	2262	nut_iau1980	Earth models, geoid, datums	Done	crates/rtklib2-core/src/earth/nutation.rs::nutation	crates/rtklib2-formats/tests/earth_reference.rs::rotation_matrix		
+src/rtkcmn.c	2397	eci2ecef	Earth models, geoid, datums	Done	crates/rtklib2-core/src/earth.rs::eci_to_ecef	crates/rtklib2-formats/tests/earth_reference.rs::rotation_matrix	known difference KD-EO1 (rustdoc of earth.rs)	yes
 src/rtkcmn.c	2462	decodef	Precise products and antennas	Done	crates/rtklib2-formats/src/antex.rs::numbers	crates/rtklib2-formats/tests/antenna_reference.rs::range_corrections_agree_with_the_c_program		
 src/rtkcmn.c	2474	addpcv	Precise products and antennas	Out			replaced by Rust means: push on the list of antennas	
 src/rtkcmn.c	2490	readngspcv	Precise products and antennas	Done	crates/rtklib2-formats/src/antex/ngs.rs::read_ngs	crates/rtklib2-formats/tests/rtk_antenna_reference.rs::antennas_of_an_ngs_file		
@@ -1231,10 +1231,10 @@ src/rtkcmn.c	2537	readantex	Precise products and antennas	Partly	crates/rtklib2-
 src/rtkcmn.c	2617	readpcv	Precise products and antennas	Partly	crates/rtklib2-formats/src/antex.rs::read_antenna_file	crates/rtklib2-formats/tests/antenna_reference.rs::range_corrections_agree_with_the_c_program crates/rtklib2-formats/tests/rtk_antenna_reference.rs::variation_with_an_integer_search	missing: satellite antennas	yes
 src/rtkcmn.c	2649	searchpcv	Precise products and antennas	Partly	crates/rtklib2-formats/src/antex/setup.rs::find	crates/rtklib2-formats/tests/antenna_search.rs::names_and_deltas_agree_with_the_header_of_the_c_program	missing: satellite antennas	yes
 src/rtkcmn.c	2699	readpos	Post-processing (rnx2rtkp)	Out			dead code in C: no function calls it	yes
-src/rtkcmn.c	2730	readblqrecord	Earth models, geoid, datums	New				
-src/rtkcmn.c	2756	readblq	Earth models, geoid, datums	New				yes
-src/rtkcmn.c	2792	readerp	Earth models, geoid, datums	New				yes
-src/rtkcmn.c	2913	geterp	Earth models, geoid, datums	New				yes
+src/rtkcmn.c	2730	readblqrecord	Earth models, geoid, datums	Done	crates/rtklib2-formats/src/blq.rs::read_record	crates/rtklib2-formats/tests/earth_reference.rs::ocean_loading	known difference KD-OL1 (rustdoc of blq.rs)	
+src/rtkcmn.c	2756	readblq	Earth models, geoid, datums	Done	crates/rtklib2-formats/src/blq.rs::find_ocean_loading	crates/rtklib2-formats/tests/earth_reference.rs::ocean_loading	known difference KD-OL1 (rustdoc of blq.rs)	yes
+src/rtkcmn.c	2792	readerp	Earth models, geoid, datums	Partly	crates/rtklib2-formats/src/erp.rs::read_erp	crates/rtklib2-formats/tests/earth_reference.rs::earth_rotation_records	missing: wild-cards in the path, several files, the filter by file name extension	yes
+src/rtkcmn.c	2913	geterp	Earth models, geoid, datums	Done	crates/rtklib2-core/src/earth/orientation.rs::at	crates/rtklib2-formats/tests/earth_reference.rs::values_at_a_time	known difference KD-EO2, KD-EO3 (rustdoc of earth.rs)	yes
 src/rtkcmn.c	2958	cmpeph	Broadcast orbits, almanac, TLE	Partly	crates/rtklib2-core/src/ephemeris.rs::compare_ephemeris crates/rtklib2-core/src/ephemeris.rs::is_galileo_fnav		no test checks it against C: the order of ephemeris records; known difference K9 (rustdoc of Navigation::new): stable sort, seconds compared exactly (C casts the difference to int)	
 src/rtkcmn.c	2972	uniqeph	Broadcast orbits, almanac, TLE	Partly	crates/rtklib2-core/src/ephemeris.rs::sort_unique crates/rtklib2-core/src/ephemeris.rs::duplicate_key	crates/rtklib2-formats/tests/rinex_nav_reference.rs::stored_file_has_162_records_and_the_ionosphere_lines crates/rtklib2-formats/tests/rinex3_nav_reference.rs::str1_counts_match_the_c_trace	known difference D11 (rustdoc of Navigation::new): a duplicate is found in the whole sorted list, C compares only with the last kept record; STR1 keeps 3002 records, C keeps 3010 (the 8 removed are later twins of Galileo I/NAV pairs and do not change the states)	
 src/rtkcmn.c	3008	cmpgeph	Broadcast orbits, almanac, TLE	Partly	crates/rtklib2-core/src/ephemeris.rs::compare_glonass		no test checks it against C: the order of GLONASS records; known difference K9 (rustdoc of Navigation::insert_glonass): seconds compared exactly, stable sort	
@@ -1272,9 +1272,9 @@ src/rtkcmn.c	3902	interpvar	Precise products and antennas	Done	crates/rtklib2-co
 src/rtkcmn.c	3919	antmodel	Precise products and antennas	Done	crates/rtklib2-core/src/antenna.rs::range_corrections	crates/rtklib2-formats/tests/antenna_reference.rs::range_corrections_agree_with_the_c_program crates/rtklib2-formats/tests/rtk_antenna_reference.rs::offsets_of_two_antennas_with_names_from_the_headers		yes
 src/rtkcmn.c	3945	antmodel_s	Precise products and antennas	Planned			satellite antenna variation	yes
 src/rtkcmn.c	3957	free_pcvs	Common utilities	Out			replaced by Rust means: Drop frees the memory	yes
-src/rtkcmn.c	3966	sunpos_eci	Earth models, geoid, datums	New				
-src/rtkcmn.c	4018	moonpos_eci	Earth models, geoid, datums	New				
-src/rtkcmn.c	4082	sunmoonpos	Earth models, geoid, datums	New				yes
+src/rtkcmn.c	3966	sunpos_eci	Earth models, geoid, datums	Done	crates/rtklib2-core/src/earth/sun_moon.rs::sun_position	crates/rtklib2-formats/tests/earth_reference.rs::sun_and_moon		
+src/rtkcmn.c	4018	moonpos_eci	Earth models, geoid, datums	Done	crates/rtklib2-core/src/earth/sun_moon.rs::moon_position	crates/rtklib2-formats/tests/earth_reference.rs::sun_and_moon		
+src/rtkcmn.c	4082	sunmoonpos	Earth models, geoid, datums	Done	crates/rtklib2-core/src/earth/sun_moon.rs::sun_moon_positions	crates/rtklib2-formats/tests/earth_reference.rs::sun_and_moon		yes
 src/rtkcmn.c	4114	rtk_uncompress	Common utilities	New			starts outside programs; execcmd is also used by the FTP stream	yes
 src/rtkcmn.c	4185	getstapos	Post-processing (rnx2rtkp)	Done	crates/rtklib2-formats/src/station.rs::find_station	crates/rtklib2-stream/tests/post_files.rs::the_base_position_comes_from_the_header_a_station_file_or_the_mean	known difference KD-PP18 (rustdoc of station.rs); no C check for: a SINEX line that is too short, a station that the file does not have	yes
 src/rtkcmn.c	4297	showmsg	Common utilities	Out			empty callbacks for library builds; each C program has its own (rnx2rtkp.c, convbin.c)	

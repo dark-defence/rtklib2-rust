@@ -236,6 +236,20 @@ Each row below is complete on its own, with the C place at the reference commit.
   the time is the same up to the rounding of the fraction. The case of an input outside
   the ranges is not measured on real data.
 
+## Earth rotation and ocean loading
+
+### KD-ER2
+
+- Kind: stricter input check.
+- Defined in: `rtklib2_formats::erp` (file `crates/rtklib2-formats/src/erp.rs`).
+- C place: `src/rtkcmn.c`: function `readerp`, lines 2819-2869.
+- C does: A line of more than 255 bytes is read in pieces, and a piece can give a record.
+  A number with two points, such as `1.2.3`, is read as two numbers, and a number that is
+  too large as infinity.
+- rtklib2 does: Reads a line of up to 1,024 bytes and leaves out a longer one. A number with
+  two points, or one that is too large for a finite value, ends the numbers of its line.
+- Effect: Only damaged lines differ. Seen in made-up files only.
+
 ## Navigation data
 
 ### K10
@@ -2844,6 +2858,38 @@ Each row below is complete on its own, with the C place at the reference commit.
 ## Kept as in C
 
 These behaviors of the C code are kept on purpose.
+
+### Sun and moon position
+
+- Kind: kept as RTKLIB-EX.
+- Defined in: `rtklib2_core::earth::sun_moon_positions` (file
+  `crates/rtklib2-core/src/earth/sun_moon.rs`).
+- C place: `src/rtkcmn.c`: functions `sunpos_eci` and `moonpos_eci`, lines 3966-4071;
+  function `sunmoonpos`, lines 4082-4104.
+- C does: The low-precision series give coordinates of date. `eci2ecef` then applies the
+  precession from J2000 to them again.
+- rtklib2 does: The same, so that results can be compared with those of RTKLIB-EX.
+- Effect: Against the DE405 values of the unit test `t_ppp.c` for 2010-12-31 the sun is
+  0.15 degrees and the moon 0.14 degrees off. The mean error of the sun grows: 0.21 degrees
+  in 2015, 0.30 in 2021, 0.38 in 2027. A solid earth tide computed from these positions
+  changes by at most 3.6 mm (mean 0.9 mm, 1,440 hours of 2026, against the build of
+  RTKLIB-EX with the SOFA routines).
+
+### Earth rotation files
+
+- Kind: kept as in C.
+- Defined in: `rtklib2_formats::erp` (file `crates/rtklib2-formats/src/erp.rs`),
+  `rtklib2_core::earth::EarthOrientationTable` (file
+  `crates/rtklib2-core/src/earth/orientation.rs`) and `rtklib2_core::earth::gmst` (file
+  `crates/rtklib2-core/src/earth.rs`).
+- C place: `src/rtkcmn.c`: function `readerp`, lines 2823-2831; function `geterp`, lines
+  2925-2940; function `utc2gmst`, lines 1978-1992.
+- C does: A version line counts only as `version 2` or `VERSION 2`. Before the first record
+  and after the last one the values are extrapolated with no limit of the distance. The
+  sidereal time is negative before 2000.
+- rtklib2 does: The same.
+- Effect: A file with another spelling of the version line gives no record. Values far from
+  the records can be far from the true ones.
 
 ### Antenna corrections
 

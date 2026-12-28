@@ -24,6 +24,9 @@ mod station;
 #[path = "properties/station_file.rs"]
 mod station_file;
 
+#[path = "properties/earth_files.rs"]
+mod earth_files;
+
 #[path = "properties/ephemeris.rs"]
 mod ephemeris;
 

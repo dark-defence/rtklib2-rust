@@ -67,3 +67,9 @@ pub const FREQ2_CMP: f64 = 1.20714E9;
 
 /// BeiDou B3 frequency (Hz).
 pub const FREQ3_CMP: f64 = 1.26852E9;
+
+/// Astronomical unit (m). RTKLIB-EX value.
+pub const AU: f64 = 149597870691.0;
+
+/// One arc second (rad).
+pub const AS2R: f64 = core::f64::consts::PI / 180.0 / 3600.0;
