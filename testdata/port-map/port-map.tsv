@@ -281,9 +281,9 @@ src/postpos.c	733	readobsnav	Post-processing (rnx2rtkp)	Partly	crates/rtklib2-fo
 src/postpos.c	800	freeobsnav	Post-processing (rnx2rtkp)	Out			replaced by Rust means: Drop frees the memory	
 src/postpos.c	810	avepos	Post-processing (rnx2rtkp)	Done	crates/rtklib2-core/src/post.rs::mean_position	crates/rtklib2-stream/tests/post_files.rs::the_base_position_comes_from_the_header_a_station_file_or_the_mean	no C check for: base epochs between whole seconds, a base without a solution	
 src/postpos.c	852	antpos	Post-processing (rnx2rtkp)	Partly	crates/rtklib2-stream/src/post_files.rs::run_to_files	crates/rtklib2-stream/tests/post_files.rs::the_base_position_comes_from_the_header_a_station_file_or_the_mean crates/rtklib2-stream/tests/post_files.rs::a_rover_position_from_the_data_gives_the_files_of_c	base and rover position done; missing: antenna offset of the header	
-src/postpos.c	896	openses	Post-processing (rnx2rtkp)	Partly	crates/rtklib2-formats/src/antex.rs::read_antenna_file		the caller reads the receiver antenna file and gives it to the run; missing: satellite antennas, geoid model files; no test checks it against C: the opening of these files	
+src/postpos.c	896	openses	Post-processing (rnx2rtkp)	Partly	crates/rtklib2-formats/src/antex.rs::read_antenna_file		the caller reads the antenna files and gives them to the run; missing: a satellite antenna file in the programs, geoid model files; no test checks it against C: the opening of these files	
 src/postpos.c	924	closeses	Post-processing (rnx2rtkp)	Out			replaced by Rust means: files close when their value is dropped	
-src/postpos.c	943	setpcv	Precise products and antennas	Partly	crates/rtklib2-formats/src/antex/setup.rs::set_up_antenna	crates/rtklib2-formats/tests/antenna_search.rs::names_and_deltas_agree_with_the_header_of_the_c_program crates/rtklib2-formats/tests/rtk_antenna_reference.rs::delta_of_the_header_without_an_antenna	missing: satellite antennas	
+src/postpos.c	943	setpcv	Precise products and antennas	Done	crates/rtklib2-formats/src/antex/setup.rs::set_up_antenna crates/rtklib2-formats/src/antex/satellites.rs::satellite_antennas	crates/rtklib2-formats/tests/antenna_search.rs::names_and_deltas_agree_with_the_header_of_the_c_program crates/rtklib2-formats/tests/rtk_antenna_reference.rs::delta_of_the_header_without_an_antenna crates/rtklib2-formats/tests/satellite_antenna_reference.rs::choice_by_time		
 src/postpos.c	987	readotl	Earth models, geoid, datums	New				
 src/postpos.c	996	outhead	Post-processing (rnx2rtkp)	Done	crates/rtklib2-stream/src/post_files.rs::run_to_files	crates/rtklib2-stream/tests/post_files.rs::a_run_with_a_step_and_a_span_gives_the_files_of_c		
 src/postpos.c	1019	openfile	Post-processing (rnx2rtkp)	Out			replaced by Rust means: a run keeps its output open, so no file is opened again to append	
@@ -295,10 +295,10 @@ src/postpos.c	1381	postpos	Post-processing (rnx2rtkp)	Done	crates/rtklib2-stream
 src/ppp.c	121	STD	PPP	Planned				
 src/ppp.c	127	pppoutstat	PPP	Planned				yes
 src/ppp.c	207	testeclipse	PPP	Planned				
-src/ppp.c	243	yaw_nominal	PPP	Planned			phase wind-up and satellite antenna variation	
-src/ppp.c	249	yaw_angle	PPP	Planned			phase wind-up and satellite antenna variation	
-src/ppp.c	259	sat_yaw	PPP	Planned			phase wind-up and satellite antenna variation	
-src/ppp.c	296	model_phw	PPP	Planned			phase wind-up and satellite antenna variation	
+src/ppp.c	243	yaw_nominal	PPP	Done	crates/rtklib2-core/src/attitude.rs::nominal_yaw	crates/rtklib2-formats/tests/satellite_antenna_reference.rs::phase_windup_equals_c		
+src/ppp.c	249	yaw_angle	PPP	Done	crates/rtklib2-core/src/attitude.rs::nominal_yaw	crates/rtklib2-formats/tests/satellite_antenna_reference.rs::phase_windup_equals_c		
+src/ppp.c	259	sat_yaw	PPP	Done	crates/rtklib2-core/src/attitude.rs::satellite_axes	crates/rtklib2-formats/tests/satellite_antenna_reference.rs::phase_windup_equals_c		
+src/ppp.c	296	model_phw	PPP	Done	crates/rtklib2-core/src/attitude.rs::phase_windup	crates/rtklib2-formats/tests/satellite_antenna_reference.rs::phase_windup_equals_c		
 src/ppp.c	336	varerr	PPP	Planned				
 src/ppp.c	382	initx	PPP	Planned				
 src/ppp.c	391	gfmeas	PPP	Planned				
@@ -314,7 +314,7 @@ src/ppp.c	667	udiono_ppp	PPP	Planned
 src/ppp.c	742	uddcb_ppp	PPP	Planned				
 src/ppp.c	753	udbias_ppp	PPP	Planned				
 src/ppp.c	844	udstate_ppp	PPP	Planned				
-src/ppp.c	870	satantpcv	PPP	Planned			phase wind-up and satellite antenna variation	
+src/ppp.c	870	satantpcv	PPP	Done	crates/rtklib2-core/src/precise/antenna.rs::range_corrections	crates/rtklib2-formats/tests/satellite_antenna_reference.rs::nadir_variation		
 src/ppp.c	889	trop_model_prec	PPP	Planned				
 src/ppp.c	917	model_trop	PPP	Planned				
 src/ppp.c	941	model_iono	PPP	Planned				
@@ -332,7 +332,7 @@ src/preceph.c	174	readsp3b	Precise products and antennas	Done	crates/rtklib2-for
 src/preceph.c	263	cmppeph	Precise products and antennas	Done	crates/rtklib2-core/src/precise/store.rs::add	crates/rtklib2-formats/tests/precise_reference.rs::combined_orbits		
 src/preceph.c	270	combpeph	Precise products and antennas	Done	crates/rtklib2-core/src/precise/store.rs::add	crates/rtklib2-formats/tests/precise_reference.rs::combined_orbits		
 src/preceph.c	312	readsp3	Precise products and antennas	Partly	crates/rtklib2-formats/src/sp3.rs::read_sp3	crates/rtklib2-formats/tests/precise_reference.rs::sp3_records	missing: wild-cards, extension filter	yes
-src/preceph.c	362	readsap	Precise products and antennas	Planned			satellite antenna parameters from ANTEX	yes
+src/preceph.c	362	readsap	Precise products and antennas	Done	crates/rtklib2-formats/src/antex.rs::read_antenna_file crates/rtklib2-formats/src/antex/satellites.rs::satellite_antennas	crates/rtklib2-formats/tests/satellite_antenna_reference.rs::choice_by_time		yes
 src/preceph.c	384	readdcbf	Precise products and antennas	New				
 src/preceph.c	428	sys2ix	Precise products and antennas	New				
 src/preceph.c	446	code2bias	Precise products and antennas	New				yes
@@ -1227,9 +1227,9 @@ src/rtkcmn.c	2397	eci2ecef	Earth models, geoid, datums	Done	crates/rtklib2-core/
 src/rtkcmn.c	2462	decodef	Precise products and antennas	Done	crates/rtklib2-formats/src/antex.rs::numbers	crates/rtklib2-formats/tests/antenna_reference.rs::range_corrections_agree_with_the_c_program		
 src/rtkcmn.c	2474	addpcv	Precise products and antennas	Out			replaced by Rust means: push on the list of antennas	
 src/rtkcmn.c	2490	readngspcv	Precise products and antennas	Done	crates/rtklib2-formats/src/antex/ngs.rs::read_ngs	crates/rtklib2-formats/tests/rtk_antenna_reference.rs::antennas_of_an_ngs_file		
-src/rtkcmn.c	2537	readantex	Precise products and antennas	Partly	crates/rtklib2-formats/src/antex.rs::read_antex	crates/rtklib2-formats/tests/antenna_reference.rs::range_corrections_agree_with_the_c_program crates/rtklib2-formats/tests/rtk_antenna_reference.rs::variation_with_an_integer_search	missing: satellite antennas	
-src/rtkcmn.c	2617	readpcv	Precise products and antennas	Partly	crates/rtklib2-formats/src/antex.rs::read_antenna_file	crates/rtklib2-formats/tests/antenna_reference.rs::range_corrections_agree_with_the_c_program crates/rtklib2-formats/tests/rtk_antenna_reference.rs::variation_with_an_integer_search	missing: satellite antennas	yes
-src/rtkcmn.c	2649	searchpcv	Precise products and antennas	Partly	crates/rtklib2-formats/src/antex/setup.rs::find	crates/rtklib2-formats/tests/antenna_search.rs::names_and_deltas_agree_with_the_header_of_the_c_program	missing: satellite antennas	yes
+src/rtkcmn.c	2537	readantex	Precise products and antennas	Done	crates/rtklib2-formats/src/antex.rs::read_antex	crates/rtklib2-formats/tests/antenna_reference.rs::range_corrections_agree_with_the_c_program crates/rtklib2-formats/tests/rtk_antenna_reference.rs::variation_with_an_integer_search crates/rtklib2-formats/tests/satellite_antenna_reference.rs::entries		
+src/rtkcmn.c	2617	readpcv	Precise products and antennas	Done	crates/rtklib2-formats/src/antex.rs::read_antenna_file	crates/rtklib2-formats/tests/antenna_reference.rs::range_corrections_agree_with_the_c_program crates/rtklib2-formats/tests/rtk_antenna_reference.rs::variation_with_an_integer_search crates/rtklib2-formats/tests/satellite_antenna_reference.rs::entries		yes
+src/rtkcmn.c	2649	searchpcv	Precise products and antennas	Done	crates/rtklib2-formats/src/antex/setup.rs::find crates/rtklib2-formats/src/antex/satellites.rs::satellite_antennas	crates/rtklib2-formats/tests/antenna_search.rs::names_and_deltas_agree_with_the_header_of_the_c_program crates/rtklib2-formats/tests/satellite_antenna_reference.rs::choice_by_time		yes
 src/rtkcmn.c	2699	readpos	Post-processing (rnx2rtkp)	Out			dead code in C: no function calls it	yes
 src/rtkcmn.c	2730	readblqrecord	Earth models, geoid, datums	Done	crates/rtklib2-formats/src/blq.rs::read_record	crates/rtklib2-formats/tests/earth_reference.rs::ocean_loading	known difference KD-OL1 (rustdoc of blq.rs)	
 src/rtkcmn.c	2756	readblq	Earth models, geoid, datums	Done	crates/rtklib2-formats/src/blq.rs::find_ocean_loading	crates/rtklib2-formats/tests/earth_reference.rs::ocean_loading	known difference KD-OL1 (rustdoc of blq.rs)	yes
@@ -1270,7 +1270,7 @@ src/rtkcmn.c	3813	nmf	Atmosphere models	Done	crates/rtklib2-core/src/atmos.rs::n
 src/rtkcmn.c	3871	tropmapf	Atmosphere models	Done	crates/rtklib2-core/src/atmos.rs::niell_mapping	crates/rtklib2-core/src/atmos.rs::utest4_niell_mapping crates/rtklib2-formats/tests/rtk_reference.rs::rtk_gps_ztd_agrees_with_the_c_program	the IERS_MODEL branch (GMF) is not ported; the reference build does not define it; no C check for: the height guard (below -1000 m or above 20000 m)	yes
 src/rtkcmn.c	3902	interpvar	Precise products and antennas	Done	crates/rtklib2-core/src/antenna.rs::interpolate	crates/rtklib2-formats/tests/antenna_reference.rs::range_corrections_agree_with_the_c_program crates/rtklib2-formats/tests/rtk_antenna_reference.rs::variation_with_an_integer_search		
 src/rtkcmn.c	3919	antmodel	Precise products and antennas	Done	crates/rtklib2-core/src/antenna.rs::range_corrections	crates/rtklib2-formats/tests/antenna_reference.rs::range_corrections_agree_with_the_c_program crates/rtklib2-formats/tests/rtk_antenna_reference.rs::offsets_of_two_antennas_with_names_from_the_headers		yes
-src/rtkcmn.c	3945	antmodel_s	Precise products and antennas	Planned			satellite antenna variation	yes
+src/rtkcmn.c	3945	antmodel_s	Precise products and antennas	Done	crates/rtklib2-core/src/precise/antenna.rs::range_corrections	crates/rtklib2-formats/tests/satellite_antenna_reference.rs::nadir_variation		yes
 src/rtkcmn.c	3957	free_pcvs	Common utilities	Out			replaced by Rust means: Drop frees the memory	yes
 src/rtkcmn.c	3966	sunpos_eci	Earth models, geoid, datums	Done	crates/rtklib2-core/src/earth/sun_moon.rs::sun_position	crates/rtklib2-formats/tests/earth_reference.rs::sun_and_moon		
 src/rtkcmn.c	4018	moonpos_eci	Earth models, geoid, datums	Done	crates/rtklib2-core/src/earth/sun_moon.rs::moon_position	crates/rtklib2-formats/tests/earth_reference.rs::sun_and_moon		
