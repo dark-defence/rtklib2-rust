@@ -500,6 +500,12 @@ fn kinds_of(files: &[PlotFile<'_>]) -> Vec<SolutionKind> {
 }
 
 impl PlotsView {
+    /// Whether a thread works out the position of the files.
+    #[cfg(all(test, debug_assertions))]
+    pub(crate) fn computing(&self) -> bool {
+        self.position.computing()
+    }
+
     /// The heights of the plots of the last frame.
     #[cfg(all(test, debug_assertions))]
     pub(crate) fn heights(&self) -> [f32; AXES.len()] {
