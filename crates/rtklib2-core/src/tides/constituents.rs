@@ -99,11 +99,6 @@
 //! How it is based on the original and differs from it: the numbers are those of the
 //! translation into C in RTKLIB-EX, written into Rust arrays by a script; amplitude and
 //! multipliers of a constituent stand in one row.
-#![allow(
-    dead_code,
-    reason = "the ocean loading computation comes in the next step"
-)]
-
 /// Amplitude of each constituent (Cartwright and Edden, with its sign) and its
 /// multipliers of the six Doodson variables.
 #[rustfmt::skip]

@@ -32,7 +32,7 @@ row is complete on its own. Unless a row says so, it makes no claim that the cas
 happens in real data. A row says when a stored run of the tests reaches the case.
 
 Areas of this page, in order: Time and coordinates (1); Earth rotation and ocean loading
-(6); Navigation data (2); Precise orbits and clocks (8);
+(7); Navigation data (2); Precise orbits and clocks (8);
 RTK (24);
 Post-processing (8); Solution and text formats (26); Option files (6); RINEX (12);
 RTCM 3 (17); UBX (11); Converter (5); Streams and stream server (9); NTRIP (5);
@@ -144,6 +144,18 @@ Programs (8).
 - rtklib2 does: Takes longitude 0 there.
 - Effect: The value is that of a station 1 nm beside the axis. Seen with made-up positions
   only.
+
+### KD-TD3
+
+- Kind: a value computed from the wrong input.
+- Defined in: `rtklib2_core::tides` (file `crates/rtklib2-core/src/tides.rs`).
+- C place: `src/tides.c`: function `tdfrph`, lines 516-572.
+- C does: The function keeps the arguments of the last time for each thread and takes them
+  again for a time less than 1 ms away. A first call within 1 ms of 1970-01-01 finds the
+  values of 0 that the program starts with.
+- rtklib2 does: Computes the arguments for each call.
+- Effect: At 1970 the ocean loading of C differs by millimetres. Elsewhere the difference
+  is some nanometres. Seen with made-up times only.
 
 ## Navigation data
 

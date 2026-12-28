@@ -243,3 +243,73 @@ fn solid_tide_agrees_with_the_upstream_unit_test() {
         1.5e-3,
     );
 }
+
+/// The loading values of the published case of the station Onsala: amplitudes (m) and
+/// lags (degrees) of the radial, west and south components.
+fn onsala() -> OceanLoading {
+    let amplitudes = [
+        [
+            0.00352, 0.00123, 0.00080, 0.00032, 0.00187, 0.00112, 0.00063, 0.00003, 0.00082,
+            0.00044, 0.00037,
+        ],
+        [
+            0.00144, 0.00035, 0.00035, 0.00008, 0.00053, 0.00049, 0.00018, 0.00009, 0.00012,
+            0.00005, 0.00006,
+        ],
+        [
+            0.00086, 0.00023, 0.00023, 0.00006, 0.00029, 0.00028, 0.00010, 0.00007, 0.00004,
+            0.00002, 0.00001,
+        ],
+    ];
+    let lags = [
+        [
+            -64.7, -52.0, -96.2, -55.2, -58.8, -151.4, -65.6, -138.1, 8.4, 5.2, 2.1,
+        ],
+        [
+            85.5, 114.5, 56.5, 113.6, 99.4, 19.1, 94.1, -10.4, -167.4, -170.0, -177.7,
+        ],
+        [
+            109.5, 147.0, 92.7, 148.8, 50.5, -55.1, 36.4, -170.4, -15.0, 2.3, 5.2,
+        ],
+    ];
+    OceanLoading {
+        amplitudes_m: core::array::from_fn(|i| core::array::from_fn(|c| amplitudes[c][i])),
+        phases_deg: core::array::from_fn(|i| core::array::from_fn(|c| -lags[c][i])),
+    }
+}
+
+#[test]
+fn ocean_loading_of_the_published_case() {
+    let fields = crate::time::CalendarFields::from_raw([2009.0, 6.0, 25.0, 1.0, 10.0, 45.0]);
+    let start = Time::from_calendar(fields).unwrap();
+    // Up, south and west of the first six hours, as printed.
+    let want = [
+        [0.003094, -0.001538, -0.000895],
+        [0.001812, -0.000950, -0.000193],
+        [0.000218, -0.000248, 0.000421],
+        [-0.001104, 0.000404, 0.000741],
+        [-0.001668, 0.000863, 0.000646],
+        [-0.001209, 0.001042, 0.000137],
+    ];
+    let loading = onsala();
+    for (hour, [up, south, west]) in want.into_iter().enumerate() {
+        let time = start + 3600.0 * hour as f64;
+        assert_close(ocean::displacement(time, &loading), [up, west, south], 5e-7);
+    }
+}
+
+#[test]
+fn frequency_and_phase_of_the_published_case() {
+    // M2 on day 176 of 2009.
+    let m2 = [2, 0, 0, 0, 0, 0];
+    for (hour, minute, second, frequency, phase) in [
+        (0.0, 0.0, 0.0, 1.93227361605688, 303.343338720297),
+        (12.0, 1.0, 45.0, 1.93227361605689, 291.997959322689),
+    ] {
+        let fields = [2009.0, 6.0, 25.0, hour, minute, second];
+        let time = Time::from_calendar(crate::time::CalendarFields::from_raw(fields)).unwrap();
+        let (got_frequency, got_phase) = ocean::Variables::at(time).constituent(&m2);
+        assert!((got_frequency - frequency).abs() < 1e-13, "{got_frequency}");
+        assert!((got_phase - phase).abs() < 1e-6, "{got_phase}");
+    }
+}

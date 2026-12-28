@@ -8,7 +8,8 @@
 //!
 //! # License
 //!
-//! The sources of the solid tide module and of the table of tide constituents are derived
+//! The sources of the modules of the solid tide and of ocean loading (with its table of
+//! constituents) are derived
 //! works of software of the IERS Conventions Center, under the IERS Conventions Software
 //! License, not only the BSD 2-Clause license: see the file `LICENSE`. They are not IERS
 //! Conventions software, and the Center has neither distributed nor endorsed them.
@@ -18,11 +19,17 @@
 //! * Solid earth tide: the deformation by the sun and the moon (IERS Conventions 2010,
 //!   section 7.1.1). The permanent part of the tide is not put back: the result is that of
 //!   the tide-free system of the IERS Conventions.
+//! * Ocean tide loading: the deformation by the weight of the ocean tides, from the
+//!   [`OceanLoading`] values of the station, 342 constituents (IERS Conventions 2010,
+//!   section 7.1.2).
 //! * Pole tide: the deformation by the motion of the pole of the Earth away from its
 //!   secular path (IERS Conventions 2010, equation 7.26).
 //!
 //! # Known differences from RTKLIB-EX
 //!
+//! * KD-TD3: no value of the ocean loading computation is kept from one call for the next.
+//!   RTKLIB-EX keeps the arguments of the time for each thread and uses them again for a
+//!   time within 1 ms; its first call near 1970-01-01 takes arguments of 0.
 //! * KD-TD2: a station exactly on the axis of the Earth gets the solid tide of longitude
 //!   0. RTKLIB-EX divides 0 by 0 there and gives values that are not numbers.
 //!
@@ -34,12 +41,13 @@
 //!   with the last rates, with no limit. See [`EarthOrientationTable::at`].
 
 mod constituents;
+mod ocean;
 mod pole;
 mod solid;
 #[cfg(test)]
 mod tests;
 
-use crate::coord::{EcefPosition, EcefVector, ecef_to_geodetic, enu_to_ecef, norm};
+use crate::coord::{EcefPosition, EcefVector, EnuVector, ecef_to_geodetic, enu_to_ecef, norm};
 use crate::earth::{EarthOrientationTable, sun_moon_positions};
 use crate::time::Time;
 
@@ -113,8 +121,6 @@ impl TideOptions {
             .earth_orientation
             .at(utc.utc_to_gps())
             .unwrap_or_default();
-        // The ocean part comes in a later step.
-        let _ = ocean;
         if self.solid {
             let bodies = sun_moon_positions(utc, &orientation);
             let part = solid::displacement(
@@ -124,6 +130,12 @@ impl TideOptions {
                 bodies.moon.into_array(),
             );
             add(&mut sum, EcefVector::from_raw(part));
+        }
+        if let (true, Some(loading)) = (self.ocean, ocean) {
+            let [up, west, south] = ocean::displacement(utc + orientation.ut1_utc, loading);
+            let geodetic = ecef_to_geodetic(&position);
+            let local = EnuVector::from_raw([-west, -south, up]);
+            add(&mut sum, enu_to_ecef(&geodetic, &local));
         }
         if self.pole {
             let geodetic = ecef_to_geodetic(&position);
