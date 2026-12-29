@@ -3,14 +3,15 @@
 //! `crates/rtklib2-formats/tests/ppp_ionosphere_reference.rs`.
 
 use super::ionosphere::{slant, update_ionosphere};
-use super::residuals::{EpochData, Pass, residuals};
+use super::residuals::{EpochData, Pass, measurement_variance, residuals};
 use super::slip::update_biases;
 use super::tests::{gps, options, record, seen, states_at_place};
 use super::track::Tracks;
 use super::*;
+use crate::antenna::PhaseCenter;
 use crate::atmos::klobuchar_delay;
 use crate::consts::CLIGHT;
-use crate::coord::{EcefPosition, Geodetic, geodetic_to_ecef};
+use crate::coord::{EcefPosition, EnuVector, Geodetic, geodetic_to_ecef};
 use crate::ephemeris::{GlonassEphemeris, Navigation};
 use crate::rtk::state::{ObsRecord, StateKey, States};
 use crate::signal::Code;
@@ -428,4 +429,116 @@ fn a_slip_of_the_slot_of_the_glonass_combination_starts_the_bias() {
         let expected = if restarts { start } else { start + 7.0 };
         assert_eq!(states.value(key), expected, "slot {slot}");
     }
+}
+
+/// With 4 slots the code delay is only in the code row of the third slot (index 2), and only
+/// that slot has 10 times the error: the fourth slot has neither.
+#[test]
+fn the_fourth_slot_has_no_code_delay_and_no_third_slot_factor() {
+    let mut o = estimate();
+    o.frequencies = 4;
+    o.error_ratio = [100.0; 4];
+    let (mut r, state) = seen(System::Gps, 1, 0.0, 30.0);
+    r.code = [Code::L1C, Code::L2W, Code::L5Q, Code::L1L].map(Some);
+    for (f, frequency) in [F1, F2, 1.17645E9, F1].into_iter().enumerate() {
+        r.pseudorange[f] = r.pseudorange[0];
+        r.phase[f] = r.pseudorange[0].map(|p| p * frequency / CLIGHT);
+    }
+    let id = r.satellite;
+    let records = [r];
+    let mut states = states_at_place(&records);
+    for f in 1..4 {
+        states.init(StateKey::Bias(f, id), 1e-9, 1.0);
+    }
+    states.init(StateKey::Ionosphere(id), 2.0, 1.0);
+    let nav = Navigation::new(Vec::new(), None);
+    let mut tracks = Tracks::default();
+    tracks.track_mut(id).spp_valid = true;
+    let satellites = [Some(state)];
+    let data = EpochData {
+        time: records[0].time,
+        records: &records,
+        satellites: &satellites,
+        options: &o,
+        nav: &nav,
+        tide: [0.0; 3],
+    };
+    let out = residuals(
+        &data,
+        Pass::Predicted(0),
+        &states,
+        &mut tracks,
+        &mut [false],
+        &mut Vec::new(),
+    );
+    assert_eq!(out.rows.len(), 8);
+    for (row, measurement) in out.rows.iter().enumerate() {
+        let delayed = measurement.h.iter().any(|(k, _)| *k == StateKey::CodeDelay);
+        assert_eq!(delayed, row == 5, "row {row}");
+    }
+    // 0.003 m and 0.003 m / sine, the troposphere 0.3 m, the orbit 1 m^2
+    let expected = |factor: f64| {
+        let a: f64 = factor * 0.003;
+        a * a + a * a / 0.25 + 0.09 + 1.0
+    };
+    for (row, factor) in [(4, 10.0), (5, 1000.0), (6, 1.0), (7, 100.0)] {
+        let got = out.variances[row];
+        assert!((got - expected(factor)).abs() < 1e-9, "row {row}: {got}");
+    }
+}
+
+/// The variance of slot `f` takes the values of slot `f`: `varerr` of RTKLIB-EX computed by
+/// hand. At 30 degrees the sine is 0.5.
+#[test]
+fn each_slot_has_the_variance_of_its_own_values() {
+    let mut o = estimate();
+    o.error_ratio = [100.0, 200.0, 300.0, 400.0];
+    (o.phase_error, o.phase_error_elevation) = (0.004, 0.003);
+    (o.snr_max, o.snr_error, o.receiver_error) = (52.0, 0.002, 0.5);
+    let mut r = record(1, 2.0e7, 0.0);
+    r.snr = [42.0, 32.0, 22.0, 12.0].map(Some);
+    r.pseudorange_std = [2.0, 4.0, 6.0, 8.0];
+    r.phase_std = [4.0, 8.0, 12.0, 16.0];
+    let elevation = 30.0_f64.to_radians();
+    // For the factor 1: 0.004^2 + 0.003^2 / 0.25 = 5.2e-5, and the signal strength part is
+    // 0.002^2 * 10^(f + 1). Both take the square of the factor: 1, 1, 10, 1 for a phase;
+    // the error ratio times that for a code. The receiver adds (0.5 * std * 0.2)^2 to a
+    // phase and (0.5 * std)^2 to a code.
+    let phase = [0.160092, 0.640452, 1.8452, 2.600052];
+    let code = [1.92, 22.08, 36477.0, 6424.32];
+    for f in 0..4 {
+        for (is_code, expected) in [(false, phase[f]), (true, code[f])] {
+            let got = measurement_variance(&o, &r, elevation, f, is_code);
+            assert!(
+                (got - expected).abs() < 1e-9 * expected.max(1.0),
+                "slot {f} code {is_code}: {got} {expected}"
+            );
+        }
+    }
+}
+
+/// A bias starts from the raw phase and code: the phase has no wind-up and no correction of
+/// the receiver antenna, also with both options on.
+#[test]
+fn a_bias_starts_without_antenna_correction_and_wind_up() {
+    let mut o = estimate();
+    o.phase_windup = true;
+    o.antenna_rover.delta = EnuVector::from_raw([0.3, -0.2, 2.0]);
+    o.antenna_rover.phase_centers = [0, 1]
+        .map(|slot| PhaseCenter {
+            slot,
+            offset: EnuVector::from_raw([0.1, 0.2, 0.5]),
+            variation: [0.0; 19],
+        })
+        .to_vec();
+    let (delay, cycles) = (5.0, [1000.0, -700.0]);
+    let mut states = States::new();
+    let mut tracks = Tracks::default();
+    let track = tracks.track_mut(gps(1));
+    (track.azel, track.windup) = (Some([1.0, 0.8]), 0.75);
+    bias_update(&mut states, &mut tracks, &[delayed(1, delay, cycles)], &o);
+    let first = 1000.0 * CLIGHT / F1 - 2.0 * delay;
+    let second = -700.0 * CLIGHT / F2;
+    assert!((bias(&states, 0, 1) - first).abs() < 1e-6);
+    assert!((bias(&states, 1, 1) - second).abs() < 1e-6);
 }

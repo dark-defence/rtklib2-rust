@@ -286,7 +286,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 `PppMode::Fixed` takes the position as known and estimates the other states.
 With `PppIonosphere::Estimate` the engine has one vertical ionosphere delay for each
 satellite; with `PppIonosphere::Broadcast` it takes the model of the navigation file, which
-also works with 1 frequency.
+also works with 1 frequency. The start of a delay of `Estimate` needs the codes of slot 0
+and of the second slot of the combination (slot index 2 with 1 or with 3 and more
+frequencies, slot 1 for GLONASS and with 2 frequencies), so L1/L2 data needs `frequencies`
+2, as in RTKLIB-EX.
 `Ppp::states` gives the clocks, the ionosphere delays, the zenith delay and the gradients of the troposphere,
 `Ppp::satellites` the residuals and the phase biases, and `Ppp::events` the cycle slips and
 the rejected satellites of the last epoch. To process backward, give the epochs from the

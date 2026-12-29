@@ -184,7 +184,10 @@ pub enum PppIonosphere {
     /// `dual-freq`).
     IonoFree,
     /// One vertical delay state (m, at L1) for each satellite, with each frequency slot on
-    /// its own (`est-stec`).
+    /// its own (`est-stec`). The start of a delay needs the codes of slot 0 and of the second
+    /// slot of the combination (slot index 2 with 1 or with 3 and more frequencies, slot 1
+    /// for GLONASS and with 2 frequencies), so L1/L2 data needs
+    /// [`PppOptions::frequencies`] 2, as in RTKLIB-EX.
     Estimate,
     /// The broadcast model of GPS (`brdc`), the default: each frequency slot on its own,
     /// also with 1 frequency.
