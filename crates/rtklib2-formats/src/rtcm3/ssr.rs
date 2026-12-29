@@ -121,6 +121,8 @@ const PHASE_SYSTEMS: [System; 6] = [
 
 /// The message of the IGS.
 pub(super) const TYPE_4076: u16 = 4076;
+/// The subtype of message 4076 with the content of message 1264.
+const IGS_VTEC: u8 = 201;
 /// The subtypes of message 4076 of each system start here.
 const IGS_BLOCKS: [(u8, System); 6] = [
     (21, System::Gps),
@@ -204,6 +206,8 @@ struct Layout {
 ///   not move the time. RTKLIB-EX reads bytes of an earlier message.
 /// - KD-RS4: a layer of degree or order 16 keeps its values. RTKLIB-EX writes past its
 ///   arrays of 16.
+/// - KD-RS5: message 4076 with the subtype 201, the VTEC message of the IGS, is read.
+///   RTKLIB-EX reports it as unsupported.
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq)]
 pub struct SsrMessage {
@@ -435,18 +439,21 @@ impl Rtcm3Decoder {
     /// Decodes a message of state space corrections.
     pub(super) fn decode_ssr(&mut self, frame: &Rtcm3Frame) -> Result<Rtcm3Output, Error> {
         let mut fields = Fields::new(frame);
+        let mut subtype = None;
         let layout = if frame.number() == TYPE_4076 {
             // The version is not looked at.
             if !fields.has(VERSION_BITS + SUBTYPE_BITS + 1) {
                 return Err(length_error(TYPE_4076));
             }
             fields.unsigned(VERSION_BITS)?;
-            Layout::of_subtype(fields.unsigned(SUBTYPE_BITS)? as u8)
+            let value = fields.unsigned(SUBTYPE_BITS)? as u8;
+            subtype = Some(value);
+            Layout::of_subtype(value)
         } else {
             Layout::of_number(frame.number())
         };
-        if frame.number() == TYPE_1264 {
-            return self.decode_vtec(fields, None);
+        if frame.number() == TYPE_1264 || subtype == Some(IGS_VTEC) {
+            return self.decode_vtec(fields, subtype);
         }
         match layout {
             Some(layout) => self.decode_records(layout, fields),

@@ -1894,6 +1894,19 @@ Programs (8).
 - Effect: Up to degree and order 15 the values are the same. Seen with made-up messages
   only.
 
+### KD-RS5
+
+- Kind: data loss or damage of a file.
+- Defined in: `rtklib2_formats::rtcm3::SsrMessage` (file
+  `crates/rtklib2-formats/src/rtcm3/ssr.rs`).
+- C place: `src/rtcm3.c`: function `decode_type4076`, lines 2663-2724.
+- C does: Passes no subtype 201 of message 4076, the VTEC message of the IGS, to the VTEC
+  decoder, which has its form.
+- rtklib2 does: Reads it as message 1264.
+- Effect: An ionosphere correction where C has none. No engine uses it, so no position
+  changes. A conversion takes the message as data: it ends a call and moves the time of
+  the stream. Seen with made-up messages only.
+
 ## UBX
 
 ### KB1

@@ -22,9 +22,6 @@ use rtklib2_formats::rtcm3::{Rtcm3Decoder, Rtcm3Frame, Rtcm3Output, SsrMessage};
 /// Bound of a yaw angle and of its rate (rad, rad/s).
 const YAW_BOUND: f64 = 1e-15;
 
-/// Subtype of message 4076 that has no decoder here, as in RTKLIB-EX.
-const NOT_READ: Option<u8> = Some(201);
-
 /// One message of the reference.
 struct Expected<'a> {
     line: &'a str,
@@ -245,8 +242,7 @@ fn check(file: &str, count: usize) -> Vec<(&'static str, usize)> {
                 continue;
             }
             Ok(Rtcm3Output::NoData) => {
-                assert!(c.result == 0 || c.subtype == NOT_READ, "{line}");
-                assert!(c.lines.is_empty() || c.subtype == NOT_READ, "{line}");
+                assert!(c.result == 0 && c.lines.is_empty(), "{line}");
                 assert_eq!(decoder.time(), before, "{line}");
                 continue;
             }

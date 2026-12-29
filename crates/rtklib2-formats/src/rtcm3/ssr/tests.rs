@@ -277,3 +277,14 @@ fn vtec_of_degree_16() {
     assert_eq!(layer.sine[1][1], 154.0 / 200.0);
     assert_eq!(layer.sine[16][16], 289.0 / 200.0);
 }
+
+/// Subtype 201 of message 4076 gives the content of message 1264 (KD-RS5).
+#[test]
+fn igs_vtec_message_is_read() {
+    let mut fields = vec![(3, 1), (8, 201)];
+    fields.extend(vtec_fields());
+    let got = message(decoder().decode_frame(&frame(4076, &fields)));
+    let rtcm = message(decoder().decode_frame(&frame(1264, &vtec_fields())));
+    assert_eq!((got.number, got.igs_subtype), (4076, Some(201)));
+    assert_eq!(got.ionosphere, rtcm.ionosphere);
+}
