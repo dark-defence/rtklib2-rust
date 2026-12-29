@@ -125,7 +125,7 @@ pub(super) fn update_position(
         return;
     }
     let converged = variance < options.position_variance_limit;
-    transition(states, tt, converged.then(|| (tt * tt) / 2.0));
+    transition(states, tt, converged.then_some((tt * tt) / 2.0));
     acceleration_noise(states, options, tt);
 }
 
