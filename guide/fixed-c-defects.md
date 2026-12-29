@@ -186,6 +186,20 @@ Programs (8).
   and ends within 2 mm with the offset. Stored runs of GPS with other systems differ
   from those of RTKLIB-EX by up to 0.05 m. A run of GPS alone does not change.
 
+### KD-PV6
+
+- Kind: a value computed from the wrong input.
+- Defined in: `rtklib2_core::ppp` (file `crates/rtklib2-core/src/ppp.rs`).
+- C place: `src/ppp.c`: function `udbias_ppp`, line 796.
+- C does: With the ionosphere-free combination and 3 or more frequencies it looks for a
+  cycle slip on the third frequency of every satellite, because it asks for the system of
+  the satellite from a field that PPP never sets. The combination of GLONASS takes the
+  second frequency.
+- rtklib2 does: Looks at the frequency that the combination takes.
+- Effect: PPP with 3 or more frequencies and GLONASS. A slip on G2 that only the loss of
+  lock flag shows starts the phase bias again in the same epoch. No stored run has such a
+  slip.
+
 ### KD-PV8
 
 - Kind: a value computed from the wrong input.

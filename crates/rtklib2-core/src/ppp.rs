@@ -95,6 +95,10 @@
 //!
 //! # Known differences from C
 //!
+//! KD-PV6: a slip of the second slot of the ionosphere-free combination starts the phase
+//! bias again. RTKLIB-EX looks at slot 2 also for GLONASS when there are 3 or more
+//! frequencies, while the combination of GLONASS takes slot 1.
+//!
 //! KD-PV7: a loss of lock flag marks a slip since the epoch before it in time. A run back in
 //! time tests each phase with the flags of the last record with a phase, which is the next
 //! one in time. RTKLIB-EX tests the flags of the current record in both directions.

@@ -237,8 +237,7 @@ fn start(
     let raw = Corrections::default();
     if options.ionosphere == PppIonosphere::IonoFree {
         let (phase, code) = combination(record, options, nav, elevation, &raw);
-        // RTKLIB-EX takes this slot without the system of the satellite
-        let second = if options.frequencies == 2 { 1 } else { 2 };
+        let second = iono_free_slot(options.frequencies, record.satellite.system());
         return (phase - code, track.slip[0] || track.slip[second]);
     }
     let slots = slot_values(record, options, nav, elevation, &raw);

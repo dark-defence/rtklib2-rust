@@ -10,8 +10,8 @@ use super::track::Tracks;
 use super::*;
 use crate::atmos::klobuchar_delay;
 use crate::consts::CLIGHT;
-use crate::coord::{Geodetic, geodetic_to_ecef};
-use crate::ephemeris::Navigation;
+use crate::coord::{EcefPosition, Geodetic, geodetic_to_ecef};
+use crate::ephemeris::{GlonassEphemeris, Navigation};
 use crate::rtk::state::{ObsRecord, StateKey, States};
 use crate::signal::Code;
 
@@ -353,4 +353,58 @@ fn a_code_jump_moves_the_biases_of_each_slot() {
         })
         .collect();
     assert_eq!(slots, [0, 1]);
+}
+
+/// With 3 frequencies the combination of GLONASS takes slot 1, so a flag on that slot
+/// starts the bias again; a flag on slot 2, which the combination does not read, leaves it.
+#[test]
+fn a_slip_of_the_slot_of_the_glonass_combination_starts_the_bias() {
+    let satellite = Satellite::new(System::Glonass, 5).unwrap();
+    let time = record(1, 2.2e7, 0.0).time;
+    let mut nav = Navigation::new(Vec::new(), None);
+    nav.insert_glonass(GlonassEphemeris {
+        satellite,
+        iode: 1,
+        channel: 0,
+        svh: 0,
+        sva: None,
+        age: 0,
+        flags: None,
+        toe: time,
+        tof: time,
+        position: EcefPosition::from_raw([0.0; 3]),
+        velocity: [0.0; 3],
+        acceleration: [0.0; 3],
+        taun: 0.0,
+        gamn: 0.0,
+        dtaun: None,
+    });
+    let range = 2.2e7;
+    let mut r = record(1, range, 0.0);
+    r.satellite = satellite;
+    r.code = [Some(Code::L1C), Some(Code::L2C), Some(Code::L3Q), None];
+    for (f, frequency) in [1.602E9, 1.246E9, 1.202025E9].into_iter().enumerate() {
+        r.pseudorange[f] = Some(range);
+        r.phase[f] = Some(range * frequency / CLIGHT + 100.0);
+    }
+    let mut o = options();
+    o.frequencies = 3;
+    o.slip_threshold_gf = None;
+    let key = StateKey::Bias(0, satellite);
+    for (slot, restarts) in [(1, true), (2, false)] {
+        let mut states = States::new();
+        let mut tracks = Tracks::default();
+        tracks.track_mut(satellite);
+        let update = |states: &mut States, tracks: &mut Tracks, r: ObsRecord| {
+            update_biases(states, tracks, &[r], &o, &nav, 1.0, &mut Vec::new());
+        };
+        update(&mut states, &mut tracks, r.clone());
+        let start = states.value(key);
+        states.init(key, start + 7.0, 1.0);
+        let mut flagged = r.clone();
+        flagged.lli[slot] = 1;
+        update(&mut states, &mut tracks, flagged);
+        let expected = if restarts { start } else { start + 7.0 };
+        assert_eq!(states.value(key), expected, "slot {slot}");
+    }
 }
