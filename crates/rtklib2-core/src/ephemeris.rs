@@ -23,6 +23,7 @@ pub use sbas::SbasEphemeris;
 use crate::atmos::Klobuchar;
 use crate::consts::{CLIGHT, OMGE};
 use crate::coord::EcefPosition;
+use crate::corrections::Corrections;
 use crate::math;
 use crate::precise::PreciseProducts;
 use crate::sat::{Satellite, System};
@@ -611,8 +612,10 @@ pub enum EphemerisSource {
     Precise,
 }
 
-/// Navigation data: the broadcast ephemeris records and the ionosphere parameters, and
-/// precise orbits and clocks when [`Navigation::set_precise`] gave some.
+/// Navigation data: the broadcast ephemeris records and the ionosphere parameters,
+/// precise orbits and clocks when [`Navigation::set_precise`] gave some, and a store of
+/// corrections of the broadcast data when the caller filled one
+/// ([`Navigation::corrections_mut`]).
 ///
 /// [`Navigation::new`] sorts the records and removes duplicates (see there for the known
 /// difference D11 from C); [`Navigation::insert`] and [`Navigation::merge`] add records
@@ -702,6 +705,7 @@ pub struct Navigation {
     klobuchar: Option<Klobuchar>,
     qzss_klobuchar: Option<Klobuchar>,
     precise: Option<PreciseProducts>,
+    corrections: Option<Corrections>,
     index: Option<NavigationIndex>,
 }
 
@@ -758,6 +762,7 @@ impl PartialEq for Navigation {
             && self.klobuchar == other.klobuchar
             && self.qzss_klobuchar == other.qzss_klobuchar
             && self.precise == other.precise
+            && self.corrections == other.corrections
     }
 }
 
@@ -1000,6 +1005,7 @@ impl Navigation {
             klobuchar,
             qzss_klobuchar: None,
             precise: None,
+            corrections: None,
             index: None,
         }
     }
@@ -1095,7 +1101,8 @@ impl Navigation {
     /// [`Navigation::replace_sbas`] gave. The Klobuchar parameters of `other` replace those of
     /// `self` when `other` has some; otherwise `self` keeps its own. The same holds for the
     /// parameters of QZSS ([`Navigation::qzss_klobuchar`]), each set on its own, and for
-    /// the precise products ([`Navigation::precise`]).
+    /// the precise products ([`Navigation::precise`]) and the corrections
+    /// ([`Navigation::corrections`]).
     ///
     /// RTKLIB-EX reads the navigation files one after the other and each header with
     /// ionosphere parameters overwrites the earlier ones, so the last file that has them
@@ -1106,6 +1113,9 @@ impl Navigation {
         self.index = None;
         if other.precise.is_some() {
             self.precise = other.precise;
+        }
+        if other.corrections.is_some() {
+            self.corrections = other.corrections;
         }
         let mut all = core::mem::take(&mut self.ephemerides);
         all.extend(other.ephemerides);
@@ -1295,6 +1305,24 @@ impl Navigation {
     /// Replaces the precise orbits and clocks; `None` removes them.
     pub fn set_precise(&mut self, products: Option<PreciseProducts>) {
         self.precise = products;
+    }
+
+    /// The corrections of the broadcast data, when [`Navigation::corrections_mut`],
+    /// [`Navigation::set_corrections`] or [`Navigation::merge`] gave a store.
+    pub fn corrections(&self) -> Option<&Corrections> {
+        self.corrections.as_ref()
+    }
+
+    /// The store of corrections, to fill it; an empty one is made when there is none.
+    /// A caller with a stream of messages applies each message here before the epoch that
+    /// it is for.
+    pub fn corrections_mut(&mut self) -> &mut Corrections {
+        self.corrections.get_or_insert_with(Corrections::default)
+    }
+
+    /// Replaces the store of corrections; `None` removes it.
+    pub fn set_corrections(&mut self, corrections: Option<Corrections>) {
+        self.corrections = corrections;
     }
 
     /// Satellite state at the signal transmission time from the source `source`.
