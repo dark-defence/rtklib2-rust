@@ -1,8 +1,15 @@
 // Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu. BSD 2-Clause license, see LICENSE.
 
-//! Corrections of satellite orbit and clock in the state space form (SSR).
+//! Corrections of satellite orbit and clock in the state space form (SSR), of code and
+//! phase biases and of the ionosphere.
 
+use alloc::vec::Vec;
+
+use crate::signal::Code;
 use crate::time::Time;
+
+/// Number of degrees and of orders of a layer: 0 to 16.
+const COEFFICIENTS: usize = 17;
 
 /// Accuracy (m) of a correction with the accuracy index 0. RTKLIB-EX value.
 const DEFAULT_ACCURACY: f64 = 0.15;
@@ -142,6 +149,125 @@ impl RangeAccuracy {
         };
         deviation * deviation
     }
+}
+
+/// The code biases of a satellite.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq)]
+pub struct CodeBiases {
+    /// The time of the values.
+    pub validity: Validity,
+    /// The bias (m) of each code that the source gives. A decoder gives one value for a
+    /// code, in the order of [`Code`].
+    pub values: Vec<(Code, f64)>,
+}
+
+impl CodeBiases {
+    /// Makes the code biases.
+    pub const fn new(validity: Validity, values: Vec<(Code, f64)>) -> CodeBiases {
+        CodeBiases { validity, values }
+    }
+}
+
+/// The phase biases of a satellite.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq)]
+pub struct PhaseBiases {
+    /// The time of the values.
+    pub validity: Validity,
+    /// The bias (m) of each code, as [`CodeBiases::values`].
+    pub values: Vec<(Code, f64)>,
+    /// Yaw angle of the satellite (rad).
+    pub yaw_angle: f64,
+    /// Rate of the yaw angle (rad/s).
+    pub yaw_rate: f64,
+}
+
+impl PhaseBiases {
+    /// Makes the phase biases with a yaw angle and rate of 0.
+    pub const fn new(validity: Validity, values: Vec<(Code, f64)>) -> PhaseBiases {
+        PhaseBiases {
+            validity,
+            values,
+            yaw_angle: 0.0,
+            yaw_rate: 0.0,
+        }
+    }
+}
+
+/// One layer of an ionosphere correction: a spherical harmonic expansion of the vertical
+/// total electron content.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq)]
+pub struct IonosphereLayer {
+    /// Height of the layer (m).
+    pub height: f64,
+    /// Largest degree of the expansion, at most 16.
+    pub degree: u8,
+    /// Largest order of the expansion, at most 16.
+    pub order: u8,
+    /// Cosine coefficients (TECU) as `[degree][order]`.
+    pub cosine: [[f64; COEFFICIENTS]; COEFFICIENTS],
+    /// Sine coefficients (TECU) as `[degree][order]`.
+    pub sine: [[f64; COEFFICIENTS]; COEFFICIENTS],
+}
+
+impl IonosphereLayer {
+    /// Makes a layer with all coefficients 0.
+    pub const fn new(height: f64, degree: u8, order: u8) -> IonosphereLayer {
+        IonosphereLayer {
+            height,
+            degree,
+            order,
+            cosine: [[0.0; COEFFICIENTS]; COEFFICIENTS],
+            sine: [[0.0; COEFFICIENTS]; COEFFICIENTS],
+        }
+    }
+}
+
+/// The correction of the ionosphere (vertical total electron content).
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq)]
+pub struct IonosphereCorrection {
+    /// The time of the correction.
+    pub validity: Validity,
+    /// Quality value (TECU).
+    pub quality: f64,
+    /// The layers.
+    pub layers: Vec<IonosphereLayer>,
+}
+
+impl IonosphereCorrection {
+    /// Makes an ionosphere correction.
+    pub const fn new(
+        validity: Validity,
+        quality: f64,
+        layers: Vec<IonosphereLayer>,
+    ) -> IonosphereCorrection {
+        IonosphereCorrection {
+            validity,
+            quality,
+            layers,
+        }
+    }
+}
+
+/// One correction of one satellite.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq)]
+pub enum CorrectionPart {
+    /// An orbit correction.
+    Orbit(OrbitCorrection),
+    /// A clock correction.
+    Clock(ClockCorrection),
+    /// A high-rate clock correction.
+    HighRateClock(HighRateClock),
+    /// The accuracy of the corrections.
+    Accuracy(RangeAccuracy),
+    /// All code biases of the satellite.
+    CodeBiases(CodeBiases),
+    /// All phase biases of the satellite.
+    PhaseBiases(PhaseBiases),
 }
 
 #[cfg(test)]
