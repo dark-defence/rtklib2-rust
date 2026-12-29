@@ -688,7 +688,10 @@ Programs (8).
 - Effect: No correction with values at wrong angles. All 382 receiver antennas of the
   IGS file `igs14.atx` start at 0 with a step of 5 degrees. Satellite antennas of that
   file, such as those of `E01` and `J02`, have a step of 0.5 degrees: their offsets are
-  those of C, their nadir variations differ.
+  those of C, their nadir variations differ. Measured with the sections of that file at
+  the nadir angles 0 to 14 degrees: the variation of C is up to 0.88, 0.12 and 0.27 mm
+  from that of rtklib2 for `E01` (sections `E01`, `E07` and `E05`) and up to 5.64, 0.91
+  and 0.46 mm for `J02` (`J01`, `J02` and `J05`).
 
 ### KD-AN5
 
@@ -706,9 +709,10 @@ Programs (8).
   `C05`, `C06`; NavIC `I05`, `I09`, `I01`; GLONASS also `R03`; QZSS also `J06`; Galileo
   also `E06`; SBAS `S01`, `S05`. Takes only the sections of the system of the satellite.
 - Effect: The IGS file `igs14.atx` has sections of these numbers, so real files reach
-  the case. Measured with made-up files that hold the offsets of one BeiDou-3 satellite
-  and one NavIC satellite of that file: the offset of C is 0.58 m off for BeiDou (C19)
-  and 1.28 m off for NavIC (I01). GPS, GLONASS, Galileo and QZSS offsets are the same.
+  the case. Measured with sections of that file: the antenna offset of C is 0.58 m from
+  that of rtklib2 for BeiDou-3 `C19`, 0.64 m for `C38` and 1.28 m for NavIC `I01`. It
+  is the same for BeiDou-2 `C06`, whose sections `C01`, `C02` and `C07` hold the same
+  offset, and for the GPS, GLONASS, Galileo and QZSS satellites of the comparison.
 
 ## Post-processing
 

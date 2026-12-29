@@ -9,6 +9,14 @@
 //! cases, and its values must be those of RTKLIB-EX for the twin. `rtk_satant_static.pos` is the file
 //! that its program `rnx2rtkp` wrote with the antennas of `sat_run.atx` for the made-up
 //! observations of two stations 3,500 km apart.
+//!
+//! `testdata/antenna/igs14_satellites.atx` holds 13 satellite antennas of the IGS file
+//! `igs14.atx` (section 72). For GPS and GLONASS the port gives the values of
+//! RTKLIB-EX. The entries of `E01` and `J02` have a zenith step of 0.5 degrees: their
+//! offsets and type are those of RTKLIB-EX, and their variations are the values of the
+//! file at the whole degrees, while RTKLIB-EX takes the first 19 numbers of a row as
+//! those values (known difference KD-AN3). For BeiDou and NavIC the expected values are those of the
+//! sections of the file that belong to the carriers (KD-AN5).
 
 mod common;
 mod rtk_harness;
@@ -33,6 +41,9 @@ const REFERENCE: &str = "satellite_antennas.txt";
 
 /// The made-up antenna file that the port reads.
 const CASES: &str = "sat_cases.atx";
+
+/// The antenna file with real satellite sections.
+const REAL: &str = "igs14_satellites.atx";
 
 /// The twin of [`CASES`], whose values of RTKLIB-EX are those of the port (KD-AN5).
 const TWIN: &str = "sat_twin.atx";
@@ -252,6 +263,181 @@ fn phase_windup_equals_c() {
     }
     assert_eq!(without, 3);
     println!("largest difference of a phase wind-up: {largest:e} cycles");
+}
+
+fn real() -> AntennaFile {
+    read_antenna_file(testdata("antenna").join(REAL)).unwrap()
+}
+
+/// Offset (m, x, y, z) and variations (m) of one frequency section of the entry of a
+/// satellite, taken from the text of [`REAL`]; zeros for a section that the entry does
+/// not have. The variation at a whole degree is the number of the row at that angle,
+/// by the zenith step of the entry; the last number of a short row holds further on.
+fn file_section(satellite: &str, code: &str) -> ([f64; 3], [f64; 19]) {
+    let text = std::fs::read_to_string(testdata("antenna").join(REAL)).unwrap();
+    let entry = text
+        .split("START OF ANTENNA")
+        .find(|block| {
+            block.lines().any(|line| {
+                line.ends_with("TYPE / SERIAL NO") && line.get(20..23) == Some(satellite)
+            })
+        })
+        .unwrap();
+    let (mut offset, mut variations) = ([0.0; 3], [0.0; 19]);
+    let grid = entry
+        .lines()
+        .find(|line| line.ends_with("ZEN1 / ZEN2 / DZEN"))
+        .unwrap();
+    let step: f64 = grid.split_whitespace().nth(2).unwrap().parse().unwrap();
+    let steps_per_degree = (1.0 / step).round() as usize;
+    let mut inside = false;
+    for line in entry.lines() {
+        if line.ends_with("START OF FREQUENCY") {
+            inside = line.trim_start().starts_with(code);
+        } else if inside && line.ends_with("NORTH / EAST / UP") {
+            for (value, word) in offset.iter_mut().zip(line.split_whitespace()) {
+                *value = word.parse::<f64>().unwrap() * 1e-3;
+            }
+        } else if inside && line.trim_start().starts_with("NOAZI") {
+            let row: Vec<&str> = line.split_whitespace().skip(1).collect();
+            for (degree, value) in variations.iter_mut().enumerate() {
+                let place = (degree * steps_per_degree).min(row.len() - 1);
+                *value = row[place].parse::<f64>().unwrap() * 1e-3;
+            }
+        }
+    }
+    (offset, variations)
+}
+
+/// Largest difference (m) between the variations of the port and of RTKLIB-EX at the
+/// nadir angles 0 to 14 degrees, those of a receiver on the Earth. Both are linear
+/// between whole degrees, so the largest one is at a whole degree.
+fn largest_to_c(got: &SatelliteAntenna, c_values: &[f64]) -> [f64; 3] {
+    std::array::from_fn(|slot| {
+        let c_row = &c_values[9 + 19 * slot..][..15];
+        got.variations[slot]
+            .iter()
+            .zip(c_row)
+            .map(|(port, c)| (port - c).abs())
+            .fold(0.0, f64::max)
+    })
+}
+
+/// The sections that belong to the slots 0, 1 and 2 by their carriers.
+fn carrier_sections(satellite: &str) -> Option<[&'static str; 3]> {
+    match &satellite[..1] {
+        "C" => Some(["C02", "C07", "C05"]),
+        "I" => Some(["I05", "I09", "I01"]),
+        _ => None,
+    }
+}
+
+/// The sections of the slots 0 to 3 of an entry with a zenith step of 0.5 degrees, and
+/// the difference to RTKLIB-EX (mm) in the slots 0, 1 and 2, as measured.
+fn half_degree_sections(satellite: &str) -> Option<([&'static str; 4], [f64; 3])> {
+    match satellite {
+        "E01" => Some((["E01", "E07", "E05", "E06"], [0.88, 0.12, 0.27])),
+        "J02" => Some((["J01", "J02", "J05", "J06"], [5.64, 0.91, 0.46])),
+        _ => None,
+    }
+}
+
+#[test]
+fn entries_of_real_sections() {
+    let file = real();
+    let notes: Vec<_> = file.notes.iter().map(|note| note.kind).collect();
+    assert_eq!(notes, []);
+    assert_eq!(file.satellites.len(), 13);
+    let lines = lines_of("entry", REAL);
+    assert_eq!(lines.len(), 33);
+    let mut found = 0;
+    for words in lines {
+        let (satellite, want, case) = (words[2].as_str(), &words[3..], words[..3].join(" "));
+        let got = antenna_at(&file, satellite, time(&words[..2]));
+        if want[0] == "0" {
+            assert_eq!(got, None, "{case}");
+            continue;
+        }
+        found += 1;
+        let got = got.unwrap_or_else(|| panic!("no antenna: {case}"));
+        assert_eq!(got.satellite_type, want[67..].join(" "), "{case}");
+        if let Some(codes) = carrier_sections(satellite) {
+            for (slot, code) in codes.into_iter().enumerate() {
+                let (offset, variations) = file_section(satellite, code);
+                if let Some(got) = got.offsets.get(slot) {
+                    assert_eq!(*got, offset, "{case}: offset {code}");
+                }
+                assert_eq!(got.variations[slot], variations, "{case}: {code}");
+            }
+        } else if let Some((codes, apart_mm)) = half_degree_sections(satellite) {
+            let values = numbers(&want[1..67]);
+            assert_eq!(got.offsets.concat(), values[..6], "{case}");
+            for (slot, code) in codes.into_iter().enumerate() {
+                let (_, variations) = file_section(satellite, code);
+                assert_eq!(got.variations[slot], variations, "{case}: {code}");
+            }
+            let apart = largest_to_c(&got, &values);
+            println!("{satellite}: {apart:?} m from the variations of RTKLIB-EX");
+            for (apart, want_mm) in apart.into_iter().zip(apart_mm) {
+                assert!((apart * 1e3 - want_mm).abs() < 1e-9, "{case}: {apart}");
+            }
+        } else {
+            assert_entry(Some(got), want, &case);
+        }
+    }
+    assert_eq!(found, 25);
+}
+
+// The frequencies of B1I and B2I (MHz) give the factor of the second offset in the
+// ionosphere-free combination. The two offsets of BeiDou that RTKLIB-EX takes are
+// those of the sections `C01` and `C02`, so its result differs by that factor times
+// the difference of `C07` and `C02`. For NavIC RTKLIB-EX has no offset, so the
+// difference is the whole offset (both sections are equal).
+#[test]
+fn antenna_offsets_of_real_sections() {
+    let file = real();
+    // The day of the offsets: 2018, and 2026 for `C38`, which starts in 2019.
+    let lines = lines_of("offset", REAL);
+    assert_eq!(lines.len(), 36);
+    let (b1, b2) = (1561.098_f64, 1207.14_f64);
+    let factor = b2 * b2 / (b1 * b1 - b2 * b2);
+    let length = |v: [f64; 3]| v.iter().map(|v| v * v).sum::<f64>().sqrt();
+    for words in lines {
+        let satellite = words[2].as_str();
+        let values = numbers(&words[3..]);
+        let day = if satellite == "C38" {
+            1_793_059_200
+        } else {
+            1_514_764_800
+        };
+        let day = Time::from_parts(day, 0.0).unwrap();
+        let antenna = antenna_at(&file, satellite, day).unwrap();
+        let got = antenna.offset(
+            satellite.parse().unwrap(),
+            time(&words[..2]),
+            position(&values),
+        );
+        let got = got.into_array();
+        let apart = length([0, 1, 2].map(|i| got[i] - values[3 + i]));
+        let want = match satellite {
+            "C19" | "C38" => {
+                let (b1i, _) = file_section(satellite, "C02");
+                let (b2i, _) = file_section(satellite, "C07");
+                factor * length([0, 1, 2].map(|i| b2i[i] - b1i[i]))
+            }
+            "I01" => {
+                assert_eq!(values[3..], [0.0; 3], "{satellite}");
+                length(file_section(satellite, "I05").0)
+            }
+            _ => 0.0,
+        };
+        println!("{satellite}: {apart} m from RTKLIB-EX");
+        assert!(
+            (apart - want).abs() <= OFFSET_BOUND_M,
+            "{apart} {want} {}",
+            words.join(" ")
+        );
+    }
 }
 
 #[test]

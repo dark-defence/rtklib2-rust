@@ -12841,7 +12841,8 @@ folder of the reference commit. Run in the root folder of the repository:
   ./antenna_driver testdata/antenna > testdata/reference/satellite_antennas.txt
 
 What the driver does, one line for each case, numbers as %.17g, a time (GPS time) as whole
-seconds since 1970-01-01 and the fraction, <file> one of sat_cases.atx and sat_twin.atx:
+seconds since 1970-01-01 and the fraction, <file> one of sat_cases.atx, sat_twin.atx and
+igs14_satellites.atx:
 
   entry <file> <time> <sat> <found> [<offsets of 3 slots 9> <variations of 3 slots 57>
     <type>]                                                     readpcv, searchpcv
@@ -12860,13 +12861,35 @@ a time years away before each call. The driver sets a GLONASS channel of 0 for e
 slot. The receiver of the wind-up lines is at 35.3 degrees south, 149 east, 800 m; the
 four orbits are made-up circles, 144 times 600 s each, with the result of the line before
 as the previous value, and every eighth also with 0, 1000 and -7.5. 54 entry, 128 offset,
-476 nadir and 796 wind-up lines.
+476 nadir and 796 wind-up lines for the made-up files.
+
+The lines of igs14_satellites.atx follow them: 33 entry and 36 offset lines. The entry
+lines are those of G01, G06, R01, E01, C06, C19, C38, J02 and I01 on 2018-01-01 and on
+2026-10-27, of G06 before its first section, in each of its four sections, at their ends
+and in the gaps between them, and of G01 before, inside and between its sections. The
+offset lines take the antennas of 2018-01-01, those of C38 (which starts in 2019) the
+ones of 2026-10-27. For E01 and J02, whose zenith step is 0.5 degrees, the reference
+takes the 19 first values of a variation row as if the step were 1 degree; the test
+compares their offsets and type with the reference, their variations with the values of
+the file at the whole degrees, and measures the difference of those variations from the
+reference at 0 to 14 degrees. For BeiDou and NavIC the test takes the values of
+the sections of the file itself (KD-AN5).
+
+testdata/antenna/igs14_satellites.atx (cut): the first three lines (version, absolute
+values, end of header) are made up. The other 276 lines are lines of data/ant/igs14.atx
+of the C repository at the reference commit (18422911 bytes, SHA-256
+d59a419776e68af938af52f4c6f1a09467784cb3d1f530d4415f4b7f1f685d9e), with trailing blanks
+removed (SHA-256 of these lines
+d6c06b215d56d3539ee247c5c696ff3af87d77ed47b43dee471c1fbf48abd6dc): 13 satellite entries,
+G01 (BLOCK IIF and IIR-M), R01, E01, C06, C19, C38, J02, I01 and four of G06. The rows
+with an azimuth are left out in E01 and J02; their DAZI lines stay as they are. No number
+is changed. Origin, terms and citation of the IGS file as for igs14_cut.atx.
 
 For some positions of a satellite in the direction of the sun within its orbit plane the
 reference takes an arc cosine of a value that rounding put above 1, and gives a wind-up
 that is not a number. No stored line is such a case.
 
-Input files, all made up: testdata/antenna/sat_cases.atx (entries of all systems with
+Made-up input files: testdata/antenna/sat_cases.atx (entries of all systems with
 dates, gaps, a short variation row, azimuth rows and a satellite above the numbers of
 RTKLIB-EX; the offsets of C19, I01 and J01 are those of the IGS file igs14.atx for one
 satellite of the same type, the other values are not from a file) and sat_twin.atx, the
@@ -12896,8 +12919,9 @@ Size and SHA-256:
 78acd62068397747eac4a3f9a340f8dc480a4fe784938e367c9d9a98562773ea 29959 testdata/antenna/sat_cases.atx
 3b0adc90869b5429981498a2c7be424343ce4397862b25054f79d31c1bebf158 24857 testdata/antenna/sat_run.atx
 279fcc87f55faf00f806a267234242857907fa189b08e15bdc140b31aae9888f 27418 testdata/antenna/sat_twin.atx
+fae82a241492e820344e77eb6140f92066712112bf86ce9a07f7a41d7505f3e5 24349 testdata/antenna/igs14_satellites.atx
 19b119d90ce60c7c3832c1379ce32838cd1e40883e8e29bf173e66b4faf671c6 2034 rtk_satant_static.conf
 3ad88d8d812e35e1036fa82fb70c148bb225279a3ce6d8f908ee7d0b60b7c822 3320 rtk_satant_static.pos
-a67eb1c91787ef5dcbe84b40cc00446c20cc1b4e89e08c08dc77428a9f5218c6 342614 satellite_antennas.txt
+d76deff2e862ced061d5416a5c5eee335cdeb2dae61b28ca014f1527ac7a37e6 368398 satellite_antennas.txt
 8c1bb594aed441c1a8abc3e872ce42bfb92d68aa2dc8c1f9c30f85a96138e092 20386 testdata/tides/longa.obs
 097544b7c9d5d1d10f7fa4790a156d29f5fd5c187ba1601f8148028b613b64c3 22086 testdata/tides/longb.obs
