@@ -362,6 +362,100 @@ fn a_code_jump_moves_all_biases() {
     }
 }
 
+/// The pseudoranges of a record 1 ms of light longer: a jump of the code of the receiver.
+fn code_jump(record: &ObsRecord) -> ObsRecord {
+    let mut moved = record.clone();
+    for p in moved.pseudorange.iter_mut().flatten() {
+        *p += 0.001 * CLIGHT;
+    }
+    moved
+}
+
+/// Clears the last wide-lane values, so that a jump of the code is no slip.
+fn forget_wide_lanes(tracks: &mut Tracks) {
+    for (_, track) in tracks.iter_mut() {
+        track.wide_lane = Default::default();
+    }
+}
+
+/// The mean of a code jump is that of the satellites without a slip, and it needs two of
+/// them.
+#[test]
+fn a_code_jump_is_the_mean_of_two_satellites_without_a_slip() {
+    let mut o = options();
+    o.slip_threshold_gf = None;
+    let records = [
+        record(1, 2.0e7, 5.0),
+        record(2, 2.1e7, -3.0),
+        record(3, 2.2e7, 1.0),
+    ];
+    for (count, jumped) in [(3, true), (1, false)] {
+        let mut states = States::new();
+        let mut tracks = Tracks::default();
+        biases(&mut states, &mut tracks, &records[..count], &o);
+        let before = bias(&states, 1);
+        forget_wide_lanes(&mut tracks);
+        let mut moved: Vec<ObsRecord> = records[..count].iter().map(code_jump).collect();
+        if let Some(third) = moved.get_mut(2) {
+            third.lli[0] = 1;
+        }
+        let events = biases(&mut states, &mut tracks, &moved, &o);
+        let satellites = events.iter().find_map(|event| match *event {
+            PppEvent::PhaseCodeJump { satellites, .. } => Some(satellites),
+            _ => None,
+        });
+        assert_eq!(satellites, jumped.then_some(2), "{events:?}");
+        if !jumped {
+            assert_eq!(bias(&states, 1), before);
+        }
+    }
+}
+
+#[test]
+fn an_instantaneous_bias_starts_again_in_each_update() {
+    for instantaneous in [false, true] {
+        let mut o = options();
+        o.instantaneous = instantaneous;
+        let mut states = States::new();
+        let mut tracks = Tracks::default();
+        let records = [record(1, 2.0e7, 5.0)];
+        biases(&mut states, &mut tracks, &records, &o);
+        let start = bias(&states, 1);
+        states.add_value(StateKey::Bias(0, gps(1)), 100.0);
+        biases(&mut states, &mut tracks, &records, &o);
+        let expected = if instantaneous { start } else { start + 100.0 };
+        assert!(
+            (bias(&states, 1) - expected).abs() < 1e-6,
+            "{instantaneous}"
+        );
+    }
+}
+
+/// With 3 frequencies the combination of GPS takes slot 2, so a slip of that slot starts
+/// the bias again and a slip of slot 1 alone does not.
+#[test]
+fn a_slip_of_the_second_slot_of_the_combination_starts_the_bias() {
+    let mut o = options();
+    o.frequencies = 3;
+    o.slip_threshold_gf = None;
+    let mut first = record(1, 2.0e7, 5.0);
+    first.code[2] = Some(Code::L5Q);
+    first.phase[2] = Some(2.0e7 * 1.17645E9 / CLIGHT);
+    first.pseudorange[2] = Some(2.0e7);
+    for (slot, again) in [(1, false), (2, true)] {
+        let mut states = States::new();
+        let mut tracks = Tracks::default();
+        biases(&mut states, &mut tracks, core::slice::from_ref(&first), &o);
+        let start = bias(&states, 1);
+        states.add_value(StateKey::Bias(0, gps(1)), 100.0);
+        let mut next = first.clone();
+        next.lli[slot] = 1;
+        biases(&mut states, &mut tracks, &[next], &o);
+        let expected = if again { start } else { start + 100.0 };
+        assert!((bias(&states, 1) - expected).abs() < 1e-6, "slot {slot}");
+    }
+}
+
 #[test]
 fn slips_start_the_bias_again_and_an_outage_removes_it() {
     let mut o = options();
