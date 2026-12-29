@@ -755,7 +755,7 @@ impl Ppp {
             track.azel = record.azel.map(|(azimuth, elevation)| [azimuth, elevation]);
             if record.used {
                 track.spp_valid = true;
-                track.code_residual = nonzero(record.residual);
+                track.code_residual[0] = nonzero(record.residual);
             }
         }
         let single = result.result?;
@@ -883,11 +883,13 @@ impl Ppp {
         let mut used = 0;
         for record in records {
             let track = tracks.track_mut(record.satellite);
-            if track.valid {
-                track.lock = track.lock.wrapping_add(1);
-                track.outage = 0;
-                used += 1;
+            for f in 0..options.frequencies {
+                if track.valid[f] {
+                    track.lock[f] = track.lock[f].wrapping_add(1);
+                    track.outage[f] = 0;
+                }
             }
+            used += usize::from(track.valid[0]);
         }
         kept.satellites = used;
         kept.rr[..3].copy_from_slice(&position(states));
@@ -958,34 +960,34 @@ impl Ppp {
     /// The satellites that the engine has seen, in the order of [`Satellite`], with the
     /// values of the last call of [`Ppp::solve`].
     ///
-    /// Each has one entry for each frequency of [`PppOptions::frequencies`]. The residuals,
-    /// the use, the lock count, the outage count, the rejected residuals and the phase bias
-    /// (m) are those of the ionosphere-free combination and stand in the first entry, except
-    /// that the rejected residuals are counted as in RTKLIB-EX (see
+    /// Each has one entry for each frequency of [`PppOptions::frequencies`]. With
+    /// [`PppIonosphere::IonoFree`] the residuals, the use, the lock count, the outage count
+    /// and the phase bias (m) are those of the combination and stand in the first entry. The
+    /// rejected residuals are counted as in RTKLIB-EX (see
     /// [`PppEvent::OutlierRejected`]): a code residual after the update counts in the second
-    /// entry. The azimuth and elevation are those of the single point position.
+    /// entry. The residuals of the entries after the first keep their last value, as in
+    /// RTKLIB-EX. The azimuth and elevation are those of the single point position.
     pub fn satellites(&self) -> Vec<SatelliteStatus> {
         self.tracks
             .iter()
             .map(|(&satellite, track)| {
-                let bias = StateKey::Bias(0, satellite);
                 let frequencies = (0..self.options.frequencies)
                     .map(|f| {
-                        let first = f == 0;
+                        let bias = StateKey::Bias(f, satellite);
                         FrequencyStatus {
-                            code_residual: track.code_residual.filter(|_| first),
-                            phase_residual: track.phase_residual.filter(|_| first),
-                            valid: track.valid && first,
+                            code_residual: track.code_residual[f],
+                            phase_residual: track.phase_residual[f],
+                            valid: track.valid[f],
                             snr_rover: nonzero(f64::from(track.snr[f])),
                             slip: u8::from(track.slip[f]),
-                            lock: if first { track.lock } else { 0 },
+                            lock: track.lock[f],
                             channel_bias: None,
                             ambiguity: AmbiguityUse::NotUsed,
-                            outage: if first { track.outage } else { 0 },
+                            outage: track.outage[f],
                             slip_count: track.slip_count[f],
                             reject_count: track.reject_count[f],
-                            bias: nonzero(self.states.value(bias)).filter(|_| first),
-                            bias_variance: nonzero(self.states.variance(bias)).filter(|_| first),
+                            bias: nonzero(self.states.value(bias)),
+                            bias_variance: nonzero(self.states.variance(bias)),
                         }
                     })
                     .collect();

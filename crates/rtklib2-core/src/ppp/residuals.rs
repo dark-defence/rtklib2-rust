@@ -178,7 +178,7 @@ pub(super) fn residuals(
 ) -> Residuals {
     let options = data.options;
     for (_, track) in tracks.iter_mut() {
-        track.valid = false;
+        track.valid = Default::default();
     }
     let mut out = Residuals {
         accepted: true,
@@ -258,9 +258,9 @@ pub(super) fn residuals(
                 range + states.value(clock) - CLIGHT * state.clock_bias + troposphere.delay + bias;
             let residual = measured - model;
             let stored = if kind == 0 {
-                &mut track.phase_residual
+                &mut track.phase_residual[0]
             } else {
-                &mut track.code_residual
+                &mut track.code_residual[0]
             };
             *stored = Some(residual);
             let elevation = azel[1];
@@ -293,7 +293,7 @@ pub(super) fn residuals(
                 });
             }
             if kind == 0 {
-                track.valid = true;
+                track.valid[0] = true;
             }
             out.rows.push(Measurement { v: residual, h });
             out.variances.push(variance);

@@ -496,13 +496,13 @@ fn slips_start_the_bias_again_and_an_outage_removes_it() {
     assert!(bias(&states, 1) != start);
     assert_eq!(states.variance(StateKey::Bias(0, gps(1))), 3600.0);
     // without records the bias stays for max_outage updates
-    tracks.iter_mut().for_each(|(_, t)| t.outage = 0);
+    tracks.iter_mut().for_each(|(_, t)| t.outage[0] = 0);
     biases(&mut states, &mut tracks, &[], &o);
     assert!(bias(&states, 1) != 0.0);
     biases(&mut states, &mut tracks, &[], &o);
     assert_eq!(bias(&states, 1), 0.0);
     // a satellite that was never seen has the outage count of all updates
-    assert_eq!(tracks.track_mut(gps(9)).outage, 4);
+    assert_eq!(tracks.track_mut(gps(9)).outage[0], 4);
 }
 
 /// A satellite of `system` at the azimuth and elevation (deg) from `PLACE`, without clock
@@ -618,8 +618,8 @@ fn a_satellite_is_used_only_above_the_mask_and_after_the_point_position() {
     // a phase row and a code row of satellite 1 only
     assert_eq!(out.rows.len(), 2);
     assert_eq!(excluded, [false, true, true, true, true, true]);
-    assert!(tracks.get(gps(1)).valid);
-    assert!(!tracks.get(gps(2)).valid);
+    assert!(tracks.get(gps(1)).valid[0]);
+    assert!(!tracks.get(gps(2)).valid[0]);
     // an unhealthy satellite that is included is used
     o.included_satellites = alloc::vec![gps(4)];
     let mut excluded = [false; 6];

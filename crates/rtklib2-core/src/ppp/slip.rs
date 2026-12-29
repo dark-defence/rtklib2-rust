@@ -208,12 +208,12 @@ pub(super) fn update_biases(
     let key = |satellite| StateKey::Bias(0, satellite);
     let new_day = options.day_boundary_reset && starts_a_day(records);
     for (satellite, track) in tracks.iter_mut() {
-        track.outage = track.outage.wrapping_add(1);
-        if track.outage > options.max_outage || options.instantaneous || new_day {
+        track.outage[0] = track.outage[0].wrapping_add(1);
+        if track.outage[0] > options.max_outage || options.instantaneous || new_day {
             states.init(key(*satellite), 0.0, 0.0);
         }
     }
-    tracks.add_update();
+    tracks.add_update(1);
 
     // the start value of each bias and whether the satellite has a slip
     let starts: Vec<(f64, bool)> = records
