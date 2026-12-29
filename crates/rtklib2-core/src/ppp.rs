@@ -12,8 +12,7 @@
 //! on a stored hour of one station.
 //!
 //! In this version [`Ppp::new`] refuses the estimated and the broadcast ionosphere, the
-//! corrected orbits and tides. The default options are
-//! those of RTKLIB-EX, so a caller sets [`PppOptions::ionosphere`] to
+//! corrected orbits and tides. The default options are those of RTKLIB-EX, so a caller sets [`PppOptions::ionosphere`] to
 //! [`PppIonosphere::IonoFree`]:
 //!
 //! ```
@@ -34,6 +33,19 @@
 //! assert_eq!(ppp.solve(&epoch, &nav), Err(Error::NoObservations));
 //! # Ok::<(), Error>(())
 //! ```
+//!
+//! # Precise products and antennas
+//!
+//! With [`EphemerisSource::Precise`] the orbits and clocks are those of
+//! [`Navigation::precise`]. The standard deviations of the products enter the variance of
+//! every phase and code, as in RTKLIB-EX. A clock file that gives large values (of the order
+//! of 1 m) makes the phases of little use: the position then converges slowly.
+//!
+//! The corrections are the offsets and the variations of the receiver antenna
+//! ([`PppOptions::antenna_rover`], [`PppOptions::antenna_variation`]), the offsets of the
+//! satellite antennas of the products (they move the satellite positions), their variation
+//! ([`PppOptions::satellite_variation`]) and the phase wind-up
+//! ([`PppOptions::phase_windup`]).
 //!
 //! # One epoch
 //!
@@ -244,6 +256,9 @@ pub struct PppOptions {
     /// [`Navigation::precise`]. Their offsets apply to precise orbits also without it.
     /// Default: off.
     pub satellite_variation: bool,
+    /// Correct the phases for the wind-up of the satellite antennas
+    /// ([`crate::attitude::phase_windup`]). Default: off.
+    pub phase_windup: bool,
     /// Start every phase bias again in each epoch (the value `instantaneous` of the
     /// RTKLIB-EX option `pos2-armode`). Default: off.
     pub instantaneous: bool,
@@ -289,6 +304,7 @@ impl Default for PppOptions {
             ocean_loading_rover: rtk.ocean_loading_rover,
             position_noise: 0.0,
             satellite_variation: false,
+            phase_windup: false,
             instantaneous: false,
         }
     }
@@ -765,6 +781,7 @@ impl Ppp {
         // the records of the ephemeris are those of the time of the first observation
         let satellites = satellite_states(rover, rover.time, nav, self.options.ephemeris);
         let data = EpochData {
+            time: self.kept.time.unwrap_or(rover.time),
             records,
             satellites: &satellites,
             options: &self.options,

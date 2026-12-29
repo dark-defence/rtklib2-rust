@@ -13,6 +13,8 @@ pub(super) struct Corrections {
     /// Added to the computed range of a phase or a code (m): the antenna of the satellite
     /// and that of the receiver.
     pub(super) range: [f64; MAX_FREQUENCIES],
+    /// The wind-up of the phases (cycles).
+    pub(super) windup: f64,
 }
 
 /// The corrections of the satellite `state` seen from `place` with the azimuth and
@@ -41,5 +43,5 @@ pub(super) fn corrections(
             .antenna_rover
             .range_corrections(azel[0], azel[1], options.antenna_variation);
     let range = core::array::from_fn(|i| satellite[i] + receiver[i]);
-    Corrections { range }
+    Corrections { range, windup: 0.0 }
 }

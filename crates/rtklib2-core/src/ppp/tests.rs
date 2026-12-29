@@ -556,6 +556,7 @@ fn pass(
         tracks.track_mut(r.satellite).spp_valid = !unused.contains(&r.satellite.prn());
     }
     let data = EpochData {
+        time: records[0].time,
         records,
         satellites,
         options: o,
@@ -772,6 +773,7 @@ fn the_corrections_of_each_slot_come_off_before_the_combination() {
     let plain = super::slip::combination(&r, &options(), &nav, 0.8, &Corrections::default());
     let shift = Corrections {
         range: [1.0, 3.0, 0.0, 0.0],
+        windup: 0.0,
     };
     let moved = super::slip::combination(&r, &options(), &nav, 0.8, &shift);
     // the ionosphere-free factors of L1 and L2
@@ -801,4 +803,22 @@ fn the_receiver_and_the_satellite_antenna_correct_the_range() {
     o.satellite_variation = true;
     let on = corrections(&r, &state, place, zenith, &o, &nav);
     assert_eq!(on.range, [-1.75; 4]);
+}
+
+/// The wind-up comes off the phase only, in cycles of each slot.
+#[test]
+fn the_wind_up_moves_the_phase_and_not_the_code() {
+    let nav = Navigation::new(Vec::new(), None);
+    let r = record(1, 2.0e7, 0.0);
+    let plain = super::slip::combination(&r, &options(), &nav, 0.8, &Corrections::default());
+    let shift = Corrections {
+        range: [0.0; 4],
+        windup: 0.25,
+    };
+    let moved = super::slip::combination(&r, &options(), &nav, 0.8, &shift);
+    // one cycle of each slot: the combination of the two wavelengths
+    let c2 = -F2 * F2 / (F1 * F1 - F2 * F2);
+    let expected = 0.25 * CLIGHT * ((1.0 - c2) / F1 + c2 / F2);
+    assert!((plain.0 - moved.0 - expected).abs() < 1e-7, "{moved:?}");
+    assert_eq!(plain.1, moved.1);
 }

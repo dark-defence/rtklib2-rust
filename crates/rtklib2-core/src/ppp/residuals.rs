@@ -9,6 +9,7 @@ use super::track::Tracks;
 use super::update::{clock_index, position, troposphere_key};
 use super::{PppEvent, PppOptions, PppTroposphere};
 use crate::atmos::{mops_delay, niell_mapping, saastamoinen_delay};
+use crate::attitude::phase_windup;
 use crate::consts::CLIGHT;
 use crate::coord::{EcefPosition, Geodetic, ecef_to_geodetic};
 use crate::ephemeris::{Navigation, SatState};
@@ -53,6 +54,8 @@ pub(super) enum Pass {
 
 /// The data of one epoch that the rounds read.
 pub(super) struct EpochData<'a> {
+    /// The time of the single point position: that of the attitude of the satellites.
+    pub(super) time: Time,
     pub(super) records: &'a [ObsRecord],
     /// The satellite state of each record.
     pub(super) satellites: &'a [Option<SatState>],
@@ -209,7 +212,18 @@ pub(super) fn residuals(
             continue;
         };
         let troposphere = troposphere(record.time, &geodetic, azel, states, options);
-        let shift = corrections(record, state, place, azel, options, data.nav);
+        let mut shift = corrections(record, state, place, azel, options, data.nav);
+        if options.phase_windup {
+            // without an attitude the satellite has no rows, and is not set out
+            let velocity = state.velocity;
+            let Some(cycles) =
+                phase_windup(data.time, state.position, velocity, place, track.windup)
+            else {
+                continue;
+            };
+            track.windup = cycles;
+            shift.windup = cycles;
+        }
         let (phase, code) = combination(record, options, data.nav, azel[1], &shift);
         let clock = StateKey::Clock(clock_index(id.system()));
         for (kind, measured) in [phase, code].into_iter().enumerate() {

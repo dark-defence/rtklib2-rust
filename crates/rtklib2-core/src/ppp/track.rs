@@ -30,6 +30,9 @@ pub(super) struct Track {
     pub(super) reject_count: [u32; MAX_FREQUENCIES],
     pub(super) geometry_free: [f64; MAX_FREQUENCIES - 1], // (m); 0 is none
     pub(super) wide_lane: [f64; MAX_FREQUENCIES - 1],     // (m); 0 is none
+    /// The wind-up of the phases (cycles) of the last computed value; kept for all epochs,
+    /// so that the cycles stay whole.
+    pub(super) windup: f64,
 }
 
 impl Track {
@@ -42,6 +45,7 @@ impl Track {
             .chain(&self.phase_residual)
             .chain(&self.geometry_free)
             .chain(&self.wide_lane)
+            .chain(core::iter::once(&self.windup))
             .all(|v| v.is_finite())
             && self.snr.iter().all(|v| v.is_finite())
     }

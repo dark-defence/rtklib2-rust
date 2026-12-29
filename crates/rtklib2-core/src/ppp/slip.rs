@@ -47,7 +47,8 @@ pub(super) fn combination(
         if frequency[i] == 0.0 || l == 0.0 || p == 0.0 || masked {
             continue;
         }
-        phase[i] = l * CLIGHT / frequency[i] - shift.range[i];
+        let turns = shift.windup * CLIGHT / frequency[i];
+        phase[i] = l * CLIGHT / frequency[i] - shift.range[i] - turns;
         code[i] = p - shift.range[i];
     }
     let (f1, f2) = (frequency[0], frequency[second]);
