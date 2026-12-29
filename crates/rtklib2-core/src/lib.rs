@@ -54,6 +54,7 @@
 //! Use [`time`] and [`coord`] for time scales and coordinate values, [`sat`], [`signal`]
 //! and [`obs`] for measurements, then [`ephemeris::Navigation`] for broadcast records.
 //! [`spp::Spp::solve`] computes Single. [`rtk`] has a runnable Single and Float example.
+//! [`ppp`] computes a precise point position with one receiver.
 //! [`corrections`] holds the corrections of satellite orbits, clocks and biases from a
 //! stream; the engines take those of orbit and clock from a store in the navigation data
 //! ([`ephemeris::EphemerisSource`]). [`post::process`] runs one of these engines over all epochs: RTK forward, backward or

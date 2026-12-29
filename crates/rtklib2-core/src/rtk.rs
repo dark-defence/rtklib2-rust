@@ -172,6 +172,9 @@
 //!
 //! # Known differences from C
 //!
+//! D15, D19, D20 and KD-RK18 below also hold for [`Ppp`](crate::ppp::Ppp), which has no
+//! base station and no double differences.
+//!
 //! K11: a matrix inverse with a value that is not finite (least squares of the single point
 //! position, integer search) is refused, and so is a gain of the measurement update with
 //! such a value; RTKLIB-EX goes on with such values.

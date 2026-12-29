@@ -83,6 +83,9 @@
 //!   estimated, or the ionosphere-free combination), the troposphere (model,
 //!   estimated, with gradients), the slip checks, a known baseline length and the
 //!   time interpolation of the base.
+//! - Compute a precise point position (PPP) with one receiver from the carrier phases
+//!   and the pseudoranges ([`ppp::Ppp`]): kinematic, static or a given position, with
+//!   the ionosphere-free combination and broadcast orbits. The programs do not have it.
 //! - Run the single point or the relative engine over all epochs of a rover and a base
 //!   that are in memory ([`post::process`]): a relative run forward, backward or
 //!   combined, a single point run always forward.
@@ -283,7 +286,7 @@
 pub use rtklib2_core::Error as CoreError;
 pub use rtklib2_core::{
     antenna, atmos, attitude, consts, coord, corrections, earth, ephemeris, geoid, geometry,
-    lambda, obs, post, precise, rtk, sat, signal, spp, tides, time,
+    lambda, obs, post, ppp, precise, rtk, sat, signal, spp, tides, time,
 };
 pub use rtklib2_formats::Error as FormatsError;
 pub use rtklib2_formats::{

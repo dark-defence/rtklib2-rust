@@ -17,7 +17,7 @@ The release has five packages: four library packages and the program package
 `rtklib2-cli`. They are listed in dependency order.
 
 1. `rtklib2-core`: time, coordinates, measurements, broadcast satellite states, single
-   point positioning (SPP) and RTK.
+   point positioning (SPP), RTK and PPP.
 2. `rtklib2-formats`: RINEX, UBX, RTCM 3, conversion and protocol text.
 3. `rtklib2-stream`: serial, files, standard I/O, TCP, UDP, NTRIP, the stream server and
    the live sessions for single point and RTK.
@@ -250,6 +250,44 @@ atmosphere, are estimated, so the mode is a check of the data against a known pl
 fixed solution (Q=1) can differ from it by a very small amount. Over files,
 `rtklib2_stream::post_files::rover_position` finds the position in the same sources as the
 base position.
+
+## Precise point positioning
+
+`rtklib2_core::ppp::Ppp` computes a position from the carrier phases and the pseudoranges
+of one receiver, without a base. This version takes the ionosphere-free combination of two
+frequencies and broadcast orbits and clocks: on a stored hour of one station the position
+is about 1 m from the one in the file header. The
+commands and the option files do not have it. The default ionosphere option is the one of
+RTKLIB-EX, which the engine does not have yet: set `ionosphere` to
+`PppIonosphere::IonoFree`.
+
+```rust,no_run
+use rtklib2::ppp::{Ppp, PppIonosphere, PppMode, PppOptions, PppTroposphere};
+use rtklib2::rinex::{read_nav_file, read_obs_file};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let rover = read_obs_file("rover.obs")?;
+    let nav = read_nav_file("nav.rnx")?;
+    let mut options = PppOptions::default();
+    options.ionosphere = PppIonosphere::IonoFree;
+    options.troposphere = PppTroposphere::EstimateZenith;
+    options.mode = PppMode::Static;
+    let mut ppp = Ppp::new(options)?;
+    for epoch in &rover.epochs {
+        match ppp.solve(epoch, &nav) {
+            Ok(solution) => println!("{:?}", solution.position),
+            Err(error) => println!("no solution: {error}"),
+        }
+    }
+    Ok(())
+}
+```
+
+`PppMode::Fixed` takes the position as known and estimates the other states.
+`Ppp::states` gives the clocks, the zenith delay and the gradients of the troposphere,
+`Ppp::satellites` the residuals and the phase biases, and `Ppp::events` the cycle slips and
+the rejected satellites of the last epoch. To process backward, give the epochs from the
+last to the first.
 
 ## Fixed ambiguities
 

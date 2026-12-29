@@ -8,7 +8,8 @@
 //! ([`PppMode::Fixed`]). The engine takes the ionosphere-free combination of two frequency
 //! slots, broadcast orbits and clocks, and the troposphere models and estimates of
 //! [`PppTroposphere`]. The phase ambiguities stay float: RTKLIB-EX does not fix them
-//! either. With broadcast orbits and clocks the position is good to about a metre.
+//! either. With broadcast orbits and clocks the position is about 1 m from the header position
+//! on a stored hour of one station.
 //!
 //! In this version [`Ppp::new`] refuses the estimated and the broadcast ionosphere, the
 //! precise and the corrected orbits, tides and antenna corrections. The default options are
