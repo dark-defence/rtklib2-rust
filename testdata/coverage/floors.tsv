@@ -11,6 +11,7 @@ crates/rtklib2-cli/src/signals.rs	none	new
 crates/rtklib2-cli/src/str2str.rs	97	measured
 crates/rtklib2-core/src/antenna.rs	none	new
 crates/rtklib2-core/src/atmos.rs	99	measured
+crates/rtklib2-core/src/atmos/mops.rs	none	new
 crates/rtklib2-core/src/attitude.rs	none	new
 crates/rtklib2-core/src/consts.rs	none	no lines
 crates/rtklib2-core/src/coord.rs	97	measured
@@ -38,6 +39,11 @@ crates/rtklib2-core/src/post/combine.rs	none	new
 crates/rtklib2-core/src/post/marks.rs	none	new
 crates/rtklib2-core/src/post/one.rs	none	new
 crates/rtklib2-core/src/post/pairs.rs	none	new
+crates/rtklib2-core/src/ppp.rs	none	new
+crates/rtklib2-core/src/ppp/residuals.rs	none	new
+crates/rtklib2-core/src/ppp/slip.rs	none	new
+crates/rtklib2-core/src/ppp/track.rs	none	new
+crates/rtklib2-core/src/ppp/update.rs	none	new
 crates/rtklib2-core/src/precise.rs	none	new
 crates/rtklib2-core/src/precise/antenna.rs	none	new
 crates/rtklib2-core/src/precise/state.rs	none	new

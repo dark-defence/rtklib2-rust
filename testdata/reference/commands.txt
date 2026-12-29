@@ -13293,7 +13293,7 @@ sim.c:
   int main(int c,char**v){
     nav_t nav={0};obs_t o={0};sta_t s={0};readrnx(v[1],1,"",&o,&nav,&s);uniqnav(&nav);
     readsp3(v[2],&nav,0);readrnxc(v[3],&nav);
-    double pos[3]={atof(v[5])*D2R,atof(v[6])*D2R,atof(v[7])},rr0[3],rr[3];pos2ecef(pos,rr0);
+    double pos[3]={atof(v[5])*D2R,atof(v[6])*D2R,atof(v[7])},mark[3],rr[3];pos2ecef(pos,mark);
     int n=atoi(v[8]);double dt=atof(v[9]);int nfr=atoi(v[10]);
     double zwd=ev("ZWD",0.12),gn=ev("GN",0),ge=ev("GE",0),tec=ev("TEC",20),noise=ev("NOISE",0),kin=ev("KIN",0),dcb=ev("DCB",0),clk0=ev("CLK",3000),isb=ev("ISB",0);
     int tide=(int)ev("TIDE",0);int jk=1<<30;double jm=0;if(getenv("JUMP"))sscanf(getenv("JUMP"),"%d %lf",&jk,&jm);
@@ -13307,7 +13307,7 @@ sim.c:
     #define H(...) {char b[256];sprintf(b,__VA_ARGS__);fprintf(f,"%-60.60s",b);}
     H("     3.04           OBSERVATION DATA    M: MIXED");fprintf(f,"RINEX VERSION / TYPE\n");
     H("MADE");fprintf(f,"MARKER NAME\n");
-    H("%14.4f%14.4f%14.4f",rr0[0],rr0[1],rr0[2]);fprintf(f,"APPROX POSITION XYZ\n");
+    H("%14.4f%14.4f%14.4f",mark[0],mark[1],mark[2]);fprintf(f,"APPROX POSITION XYZ\n");
     H("%14.4f%14.4f%14.4f",0.,0.,0.);fprintf(f,"ANTENNA: DELTA H/E/N\n");
     struct{int sys;const char*cd[3];double fr[3];}T[4]={
      {SYS_GPS,{"1C","2W","5Q"},{FREQL1,FREQL2,FREQL5}},{SYS_GLO,{"1C","2C","3Q"},{0,0,FREQ3_GLO}},
@@ -13319,7 +13319,7 @@ sim.c:
     static double phw[MAXSAT];
     for(int k=0;k<n;k++){gtime_t t=timeadd(t0,dt*k);static char L[96][200];int m=0;
       double cb=clk0+0.37*k; double tr[3]={0};
-      for(int i=0;i<3;i++)rr[i]=rr0[i];
+      for(int i=0;i<3;i++)rr[i]=mark[i];
       if(kin>0){double e_[3]={kin*sin(k*dt/200.0),kin*(1-cos(k*dt/200.0)),0},dx[3];enu2ecef(pos,e_,dx);for(int i=0;i<3;i++)rr[i]+=dx[i];}
       if(tide){double od[2][11][3]={{{0}}};tidedisp(gpst2utc(t),rr,tide,&nav.erp,od,tr);for(int i=0;i<3;i++)rr[i]+=tr[i];}
       double pr[3];ecef2pos(rr,pr);
@@ -13342,7 +13342,7 @@ sim.c:
       }
       double q[6];time2epoch(t,q);fprintf(f,"> %4.0f %02.0f %02.0f %02.0f %02.0f%11.7f  0%3d\n",q[0],q[1],q[2],q[3],q[4],q[5],m);
       for(int i=0;i<m;i++)fprintf(f,"%s\n",L[i]);}
-    fclose(f);printf("%.4f,%.4f,%.4f\n",rr0[0],rr0[1],rr0[2]);return 0;}
+    fclose(f);printf("%.4f,%.4f,%.4f\n",mark[0],mark[1],mark[2]);return 0;}
 
 testdata/reference/ppp_mops.txt: the MOPS model (sbstropcorr) for latitudes at and between
 the steps of its table, both hemispheres, six days of 2026, heights at and beyond its limits
