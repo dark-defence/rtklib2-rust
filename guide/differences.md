@@ -3080,7 +3080,8 @@ These behaviors of the C code are kept on purpose.
   number of the decoded messages, so its correction finds no record.
 - rtklib2 does: Does the same. The antenna offsets of the centre of mass form are used
   when the caller gives antennas; RTKLIB-EX reads no antenna file for a single point run.
-  Two things differ: a negative issue number finds no record, and no phase bias is applied.
+  Two things differ: a negative issue number finds no record, SBAS apart (SBAS takes the
+  nearest record, whatever the number), and no phase bias is applied.
 - Effect: Old corrections stay in use for 90 s. With a RINEX navigation file no BeiDou
   satellite has a corrected state: give BeiDou records from the receiver or from RTCM 3.
   The values were compared with RTKLIB-EX for made-up corrections only.

@@ -235,6 +235,9 @@ impl Navigation {
                     .offset(satellite, transmit_time, state.position)
                     .into_array()
             });
+        if !antenna.iter().all(|v| v.is_finite()) {
+            return None;
+        }
         let [dr, da, dc] = correction.offset;
         state.position = EcefPosition::from_raw([0, 1, 2].map(|i| {
             broadcast[i] + (-(radial[i] * dr + along[i] * da + across[i] * dc) + antenna[i])

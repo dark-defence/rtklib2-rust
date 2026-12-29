@@ -338,6 +338,36 @@ fn a_correction_that_is_not_finite_gives_no_state() {
     assert!(!found((finite.0, finite.1, finite.2, 0.0, f64::INFINITY)));
 }
 
+// Source: known difference D20 in the documentation of `satellite_state_from`: a satellite
+// whose antenna offset is not finite has no state. A finite offset is used as it is.
+#[test]
+fn an_antenna_that_is_not_finite_gives_no_state_of_its_satellite() {
+    let mut second = on_the_x_axis(7);
+    second.satellite = gps(2);
+    let mut nav = Navigation::new(vec![on_the_x_axis(7), second], None);
+    for satellite in [gps(1), gps(2)] {
+        corrected(&mut nav, satellite, 7, at_toe(), [0.0; 3], 0.0);
+    }
+    let mut states = |z: f64| {
+        let antenna = |z: f64| SatelliteAntenna::new([[0.0, 0.0, z]; 2]);
+        nav.set_precise(Some(PreciseProducts {
+            antennas: vec![(gps(1), antenna(z)), (gps(2), antenna(2.0))],
+            ..PreciseProducts::default()
+        }));
+        [gps(1), gps(2)].map(|satellite| {
+            let source = EphemerisSource::CorrectedMass;
+            nav.satellite_state_from(source, satellite, at_toe(), at_toe(), RANGE)
+        })
+    };
+    let [_, other] = states(2.0);
+    assert!(other.is_some());
+    for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        assert_eq!(states(bad), [None, other], "{bad}");
+    }
+    let [huge, _] = states(1e30);
+    assert!(huge.unwrap().position.into_array()[0] < -1e29);
+}
+
 // Source: the documentation of `satellite_state_from`: the orbit and the clock are each at
 // most 90 s from the transmission time, also when their time is after it. The record below
 // has no clock error, so the transmission time is its `toe`.

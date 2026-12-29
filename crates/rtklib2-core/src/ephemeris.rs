@@ -1371,7 +1371,9 @@ impl Navigation {
     ///
     /// Known difference D20 from C: a correction whose offset or clock is not finite is
     /// not usable. RTKLIB-EX gives a state with NaN values. A decoder gives finite values
-    /// only, so this is a rule for a store that the caller fills.
+    /// only, so this is a rule for a store that the caller fills. In the same way Precise
+    /// and `CorrectedMass` give `None` for a satellite whose antenna offset is not finite;
+    /// RTKLIB-EX adds it to the position.
     ///
     /// [`RangeAccuracy::variance`]: crate::corrections::RangeAccuracy::variance
     ///

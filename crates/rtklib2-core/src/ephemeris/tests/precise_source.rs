@@ -13,11 +13,16 @@ const CLOCK: f64 = 1e-4;
 /// Orbit records of `satellite` at 12 epochs of 900 s: a circle in the x-y plane, each
 /// with the clock [`CLOCK`].
 fn products_of(satellite: Satellite) -> PreciseProducts {
+    products_of_all(&[satellite])
+}
+
+/// [`products_of`] for more than one satellite, all on the same circle.
+fn products_of_all(satellites: &[Satellite]) -> PreciseProducts {
     let epochs = (0..12)
         .map(|k| {
             let angle = 0.12 * f64::from(k);
             let position = [2.6e7 * angle.cos(), 2.6e7 * angle.sin(), 1.0e6];
-            let record = OrbitRecord {
+            let record = |&satellite| OrbitRecord {
                 satellite,
                 position: Some(EcefPosition::from_raw(position)),
                 position_std: [0.01; 3],
@@ -26,7 +31,7 @@ fn products_of(satellite: Satellite) -> PreciseProducts {
             };
             OrbitEpoch {
                 time: week_time(900.0 * f64::from(k)),
-                records: vec![record],
+                records: satellites.iter().map(record).collect(),
             }
         })
         .collect();
@@ -82,6 +87,31 @@ fn a_precise_state_follows_the_documented_steps() {
     let phase_center = products.state(gps(1), transmit, Some(&antenna)).unwrap();
     assert_eq!(moved.position, phase_center.position);
     assert_ne!(moved.position, want.position);
+}
+
+// Source: known difference D20 in the documentation of `satellite_state_from` and of
+// `PreciseProducts::state`: a satellite whose antenna offset is not finite has no state. A
+// finite offset is used as it is.
+#[test]
+fn an_antenna_that_is_not_finite_gives_no_precise_state_of_its_satellite() {
+    let time = week_time(4500.0);
+    let antenna = |z: f64| SatelliteAntenna::new([[0.0, 0.0, z]; 2]);
+    let mut products = products_of_all(&[gps(1), gps(2)]);
+    let mut states = |z: f64| {
+        products.antennas = vec![(gps(1), antenna(z)), (gps(2), antenna(2.0))];
+        let nav = navigation_with(products.clone());
+        [gps(1), gps(2)].map(|satellite| precise(&nav, satellite, time))
+    };
+    let [_, other] = states(2.0);
+    assert!(other.is_some());
+    for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        assert_eq!(states(bad), [None, other], "{bad}");
+        let direct = products_of(gps(1)).state(gps(1), time, Some(&antenna(bad)));
+        assert_eq!(direct, None, "{bad}");
+    }
+    let [huge, _] = states(1e30);
+    let norm = crate::coord::norm(&huge.unwrap().position.into_array());
+    assert!(norm > 1e29, "{norm}");
 }
 
 // Source: the documented group delay of a satellite with no broadcast record, and of
