@@ -310,10 +310,11 @@ fn rtk_options_and_base_of_each_stored_rtk_run_are_those_of_the_harness() {
         .iter()
         .filter(|name| name.starts_with("reference/rtk_"))
         .count();
-    // Ten more: `rtk_precise_static.conf`, which `precise_reference.rs` runs,
-    // `rtk_satant_static.conf` of the run with satellite antennas, and the eight
-    // `rtk_tides_*.conf` of the runs with tides.
-    assert_eq!(stored, runs.len() + 10, "stored rtk_*.conf");
+    // Thirteen more: `rtk_precise_static.conf`, which `precise_reference.rs` runs,
+    // `rtk_satant_static.conf` of the run with satellite antennas, the eight
+    // `rtk_tides_*.conf` of the runs with tides and the three `rtk_ssr_*.conf` of the
+    // runs with corrections.
+    assert_eq!(stored, runs.len() + 13, "stored rtk_*.conf");
 }
 
 /// The way back: the options of each stored RTK run that the library can do, set in

@@ -11,20 +11,33 @@
 
 mod common;
 
-use std::collections::BTreeMap;
+mod rtk_harness;
+
+use std::collections::{BTreeMap, VecDeque};
 use std::rc::Rc;
 
-use common::{read_bytes, read_reference_text, read_rtcm3_frames, str1_nav, testdata};
+use common::{
+    DEVIATION_BOUND, Largest, POSITION_BOUND, assert_pos_values, parse_pos_lines, print_largest,
+    read_bytes, read_reference_text, read_rtcm3_frames, str1_epochs, str1_nav, testdata,
+};
+use rtk_harness::{check_post_values, read_obs_step};
+use rtklib2_core::coord::EcefPosition;
 use rtklib2_core::corrections::{
     ClockCorrection, CorrectionPart, Corrections, HighRateClock, OrbitCorrection, RangeAccuracy,
     Validity,
 };
 use rtklib2_core::ephemeris::{EphemerisSource, Navigation, SatState};
+use rtklib2_core::obs::ObsEpoch;
+use rtklib2_core::post::PostMethod;
 use rtklib2_core::precise::PreciseProducts;
+use rtklib2_core::rtk::{Rtk, RtkOptions};
 use rtklib2_core::sat::{Satellite, System};
+use rtklib2_core::spp::{Solution, Spp, SppOptions};
 use rtklib2_core::time::{CalendarFields, Time};
 use rtklib2_formats::antex::read_antenna_file;
-use rtklib2_formats::rtcm3::{Rtcm3Decoder, Rtcm3Output};
+use rtklib2_formats::options::{OptionSet, read_options_file};
+use rtklib2_formats::rtcm3::{Rtcm3Decoder, Rtcm3Output, SsrMessage};
+use rtklib2_formats::sp3::read_sp3;
 
 /// The pseudorange of each observation of the reference (m).
 const RANGE: f64 = 2.2e7;
@@ -55,23 +68,34 @@ fn start() -> Time {
     Time::from_calendar(fields).unwrap()
 }
 
-/// The corrections of the stream up to the epoch `seconds` after the start.
-fn stream_corrections(seconds: f64) -> Corrections {
-    let bytes = read_bytes("rtcm/str1_ssr_60s.rtcm3");
-    let mut decoder = Rtcm3Decoder::new();
-    decoder.set_time(start());
-    let mut store = Corrections::default();
-    for frame in &read_rtcm3_frames(&bytes, 4096).0 {
-        let output = decoder.decode_frame(frame).unwrap();
-        let Rtcm3Output::Corrections(message) = output else {
-            panic!("{output:?}");
-        };
-        if message.time - start() > seconds + 0.5 {
-            break;
-        }
-        message.apply(&mut store);
+/// The messages of the stream, in order.
+struct Stream(VecDeque<SsrMessage>);
+
+impl Stream {
+    fn new() -> Stream {
+        let bytes = read_bytes("rtcm/str1_ssr_60s.rtcm3");
+        let mut decoder = Rtcm3Decoder::new();
+        decoder.set_time(start());
+        let (frames, _) = read_rtcm3_frames(&bytes, 4096);
+        let messages = frames
+            .iter()
+            .map(|frame| match decoder.decode_frame(frame).unwrap() {
+                Rtcm3Output::Corrections(message) => message,
+                other => panic!("{other:?}"),
+            });
+        Stream(messages.collect())
     }
-    store
+
+    /// Applies the messages up to `time` that are not applied yet. The reader of the
+    /// program has at an epoch the messages up to that epoch.
+    fn apply_up_to(&mut self, time: Time, store: &mut Corrections) {
+        while let Some(message) = self.0.front()
+            && message.time - time <= 0.5
+        {
+            message.apply(store);
+            self.0.pop_front();
+        }
+    }
 }
 
 /// The made-up antennas of the reference.
@@ -210,7 +234,7 @@ fn states(file: &str, nav: &Navigation) -> Vec<(Line, Given)> {
                 let given = epochs.entry(line.label.clone()).or_insert_with(|| {
                     let seconds: f64 = number(&line.label);
                     let mut own = nav.clone();
-                    own.set_corrections(Some(stream_corrections(seconds)));
+                    Stream::new().apply_up_to(start() + seconds, own.corrections_mut());
                     (Rc::new(own), start() + (seconds + 7.3))
                 });
                 given.clone()
@@ -304,4 +328,171 @@ fn states_of_records_with_the_numbers_of_the_messages() {
     assert_eq!(compare(&other), (OTHER_STATES, OTHER_NONE));
     let (compared, none) = compare(&beidou);
     assert_eq!((compared + none, none), (BEIDOU_LINES, BEIDOU_NONE));
+}
+
+fn option_set(name: &str) -> OptionSet {
+    let (set, notes) = read_options_file(testdata("reference").join(name)).unwrap();
+    assert_eq!(notes, [], "{name}");
+    set
+}
+
+/// The options of `spp_ssr_apc.conf` with the systems of its run, `-sys G,R,E,J,C`.
+fn spp_options() -> SppOptions {
+    let (mut options, unsupported) = option_set("spp_ssr_apc.conf").spp_options();
+    assert_eq!(unsupported, []);
+    assert_eq!(options.ephemeris, EphemerisSource::CorrectedAntenna);
+    options.systems = vec![
+        System::Gps,
+        System::Glonass,
+        System::Galileo,
+        System::Qzss,
+        System::BeiDou,
+    ];
+    options
+}
+
+/// The single point run of STR1; the store gets the messages before each epoch.
+fn solve_spp(options: SppOptions, mut nav: Navigation) -> Vec<Solution> {
+    let mut stream = Stream::new();
+    let mut spp = Spp::new(options);
+    str1_epochs()
+        .iter()
+        .map(|epoch| {
+            stream.apply_up_to(epoch.time, nav.corrections_mut());
+            spp.solve(epoch, &nav).unwrap()
+        })
+        .collect()
+}
+
+fn check_spp(name: &str, solutions: &[Solution]) {
+    let lines = parse_pos_lines(&read_reference_text(name));
+    assert_eq!((lines.len(), solutions.len()), (120, 120), "{name}");
+    let mut largest = Largest::default();
+    for (index, (solution, line)) in solutions.iter().zip(&lines).enumerate() {
+        assert_pos_values(
+            &format!("{name}: "),
+            index,
+            solution,
+            line,
+            &mut largest,
+            POSITION_BOUND,
+            DEVIATION_BOUND,
+        );
+    }
+    print_largest(&largest);
+}
+
+/// The largest distance between the positions of two runs (m).
+fn apart(a: &[Solution], b: &[Solution]) -> f64 {
+    assert_eq!(a.len(), b.len());
+    a.iter()
+        .zip(b)
+        .map(|(a, b)| distance(a.position.as_array(), b.position.as_array()))
+        .fold(0.0, f64::max)
+}
+
+#[test]
+fn spp_runs_equal_c() {
+    let numbered = solve_spp(spp_options(), numbered_nav());
+    check_spp("spp_ssr_apc.pos", &numbered);
+    let stored = solve_spp(spp_options(), stored_nav());
+    check_spp("spp_ssr_apc_aode.pos", &stored);
+    // BeiDou makes the difference.
+    assert!(apart(&numbered, &stored) > 0.1);
+}
+
+/// The rover and base epochs of a relative run.
+type Pair = (Vec<ObsEpoch>, Vec<ObsEpoch>);
+
+fn static_pair() -> Pair {
+    let base = read_obs_step("rinex/STR200AUS_R_20263000000_01H_30S_MO.rnx", None);
+    (str1_epochs(), base.epochs)
+}
+
+fn long_pair() -> Pair {
+    let rover = read_obs_step("tides/longa.obs", None).epochs;
+    let base = read_obs_step("tides/longb.obs", None).epochs;
+    (rover, base)
+}
+
+/// The options and the base position of a relative run. No option of a file names the
+/// corrections, so the list of all that a run cannot do has the key.
+fn rtk_setup(name: &str) -> (RtkOptions, EcefPosition) {
+    let set = option_set(name);
+    let (options, unsupported) = set.post_options();
+    assert_eq!(unsupported, [], "{name}");
+    assert_eq!(set.unsupported().len(), 1, "{name}");
+    let PostMethod::Relative(rtk) = options.method else {
+        panic!("{name}: a relative run");
+    };
+    (*rtk, set.base_position().unwrap())
+}
+
+fn solve_rtk(name: &str, pair: &Pair, mut nav: Navigation) -> Vec<Solution> {
+    let (options, base_position) = rtk_setup(name);
+    let mut stream = Stream::new();
+    let mut rtk = Rtk::new(options).unwrap();
+    let (rover, base) = pair;
+    assert_eq!(rover.len(), base.len());
+    rover
+        .iter()
+        .zip(base)
+        .map(|(rover, base)| {
+            assert_eq!(rover.time, base.time);
+            stream.apply_up_to(rover.time, nav.corrections_mut());
+            rtk.solve(rover, base, &base_position, &nav).unwrap()
+        })
+        .collect()
+}
+
+fn check_rtk(file: &str, solutions: &[Solution]) {
+    check_post_values(file, &read_reference_text(file), solutions, DEVIATION_BOUND);
+}
+
+#[test]
+fn static_rtk_runs_equal_c() {
+    let (name, pair) = ("rtk_ssr_static.conf", static_pair());
+    let numbered = solve_rtk(name, &pair, numbered_nav());
+    check_rtk("rtk_ssr_static.pos", &numbered);
+    let stored = solve_rtk(name, &pair, stored_nav());
+    check_rtk("rtk_ssr_static_aode.pos", &stored);
+    assert_eq!((numbered.len(), stored.len()), (120, 120));
+    assert!(numbered[119].satellites > stored[119].satellites);
+}
+
+/// On a baseline of 3,500 km the corrections of the satellites move the position by
+/// metres, and the antenna offsets of the centre of mass by centimetres.
+#[test]
+fn long_rtk_runs_equal_c() {
+    let pair = long_pair();
+    let apc = solve_rtk("rtk_ssr_long_apc.conf", &pair, stored_nav());
+    check_rtk("rtk_ssr_long_apc.pos", &apc);
+    let com = solve_rtk("rtk_ssr_long_com.conf", &pair, stored_nav());
+    check_rtk("rtk_ssr_long_com.pos", &com);
+    assert_eq!((apc.len(), com.len()), (20, 20));
+    let moved = apart(&apc, &com);
+    assert!(moved > 0.01 && moved < 0.1, "{moved}");
+}
+
+/// The broadcast and the precise source do not read the store of corrections.
+#[test]
+fn other_sources_ignore_the_corrections() {
+    let precise = || {
+        let mut products = PreciseProducts::default();
+        let orbits = read_sp3(read_bytes("precise/str1_made_up.sp3").as_slice()).unwrap();
+        products.orbits.add(orbits).unwrap();
+        products
+    };
+    for source in [EphemerisSource::Broadcast, EphemerisSource::Precise] {
+        let mut options = spp_options();
+        options.ephemeris = source;
+        let mut nav = str1_nav();
+        nav.set_precise(Some(precise()));
+        let mut spp = Spp::new(options.clone());
+        let without: Vec<Solution> = str1_epochs()
+            .iter()
+            .map(|epoch| spp.solve(epoch, &nav).unwrap())
+            .collect();
+        assert_eq!(solve_spp(options, nav), without, "{source:?}");
+    }
 }
