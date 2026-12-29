@@ -1,7 +1,7 @@
 //! Tests of the PPP engine with made-up input. The stored runs of the C program are compared
 //! in `crates/rtklib2-formats/tests/ppp_reference.rs`.
 
-use super::residuals::{EpochData, Pass, Residuals, residuals};
+use super::residuals::{EpochData, Pass, Residuals, measurement_variance, residuals};
 use super::slip::update_biases;
 use super::track::Tracks;
 use super::update::*;
@@ -16,6 +16,8 @@ use crate::rtk::Receiver;
 use crate::rtk::ResidualKind;
 use crate::rtk::state::{ObsRecord, StateKey, States};
 use crate::signal::Code;
+use crate::spp::{SnrMask, TimeOffset};
+use crate::tides::{CONSTITUENTS, OceanLoading};
 use crate::time::Time;
 
 /// Options that [`Ppp::new`] takes.
@@ -38,7 +40,7 @@ fn refused(change: impl Fn(&mut PppOptions)) -> Option<Error> {
 #[test]
 fn options_that_are_not_valid_or_not_there_are_refused() {
     assert_eq!(refused(|_| ()), None);
-    let invalid: [fn(&mut PppOptions); 14] = [
+    let invalid: [fn(&mut PppOptions); 15] = [
         |o| o.ionosphere = PppIonosphere::Broadcast,
         |o| o.ionosphere = PppIonosphere::Estimate,
         |o| o.ephemeris = EphemerisSource::Precise,
@@ -47,6 +49,12 @@ fn options_that_are_not_valid_or_not_there_are_refused() {
         |o| o.tides.solid = true,
         |o| o.tides.ocean = true,
         |o| o.tides.pole = true,
+        |o| {
+            o.ocean_loading_rover = Some(OceanLoading {
+                amplitudes_m: [[0.0; 3]; CONSTITUENTS],
+                phases_deg: [[0.0; 3]; CONSTITUENTS],
+            });
+        },
         |o| o.frequencies = 0,
         |o| o.frequencies = 5,
         |o| o.bias_noise = -1.0,
@@ -94,6 +102,67 @@ fn the_defaults_are_those_of_c() {
     assert_eq!((o.position_variance_limit, o.position_noise), (0.25, 0.0));
     assert_eq!((o.max_innovation_phase, o.max_innovation_code), (5.0, 30.0));
     assert_eq!(o.slip_threshold_gf, Some(0.05));
+}
+
+#[test]
+fn the_point_position_has_the_mask_only_when_the_rover_mask_is_on() {
+    let mut o = options();
+    o.snr_mask = SnrMask::try_new([[30.0; 9]; 4]).unwrap();
+    o.snr_mask_rover = false;
+    assert_eq!(o.single_point_options().snr_mask, None);
+    o.snr_mask_rover = true;
+    assert_eq!(o.single_point_options().snr_mask, Some(o.snr_mask.clone()));
+}
+
+/// RTKLIB-EX writes the offsets of GLONASS, Galileo and BeiDou from its states and keeps
+/// those of the other systems.
+#[test]
+fn the_offsets_of_navic_and_qzss_stay_those_of_the_point_position() {
+    let mut ppp = Ppp::new(options()).unwrap();
+    let offset = |system, offset| TimeOffset { system, offset };
+    let kept = [offset(System::Qzss, 1e-8), offset(System::Navic, 2e-8)];
+    ppp.kept.time_offsets = kept.to_vec();
+    ppp.store_result(&[]);
+    for expected in kept {
+        assert!(ppp.kept.time_offsets.contains(&expected), "{expected:?}");
+    }
+}
+
+/// The receiver clock of each system, as in RTKLIB-EX.
+#[test]
+fn each_system_has_its_clock() {
+    for (system, clock) in [
+        (System::Gps, 0),
+        (System::Sbas, 0),
+        (System::Qzss, 0),
+        (System::Glonass, 1),
+        (System::Galileo, 2),
+        (System::BeiDou, 3),
+        (System::Navic, 4),
+    ] {
+        assert_eq!(clock_index(system), clock, "{system:?}");
+    }
+}
+
+/// The variance of RTKLIB-EX, computed by hand. At 30 degrees the sine is 0.5.
+#[test]
+fn the_variance_of_a_measurement_has_each_of_its_terms() {
+    let mut o = options();
+    o.error_ratio = [200.0, 100.0, 100.0, 100.0];
+    (o.phase_error, o.phase_error_elevation) = (0.004, 0.003);
+    (o.snr_max, o.snr_error, o.receiver_error) = (52.0, 0.002, 0.5);
+    let mut r = record(1, 2.0e7, 0.0);
+    (r.snr[0], r.snr[1]) = (Some(42.0), Some(22.0));
+    (r.phase_std[0], r.phase_std[1]) = (4.0, 40.0);
+    (r.pseudorange_std[0], r.pseudorange_std[1]) = (2.0, 20.0);
+    let elevation = 30.0_f64.to_radians();
+    // phase: 0.004^2 + 0.003^2 / 0.25 = 5.2e-5; signal strength 0.002^2 * 10 = 4e-5;
+    // receiver (0.5 * 4 * 0.2)^2 = 0.16; the combination takes 9 times the sum
+    // code: 200^2 * 5.2e-5 = 2.08; (200 * 0.002)^2 * 10 = 1.6; (0.5 * 2)^2 = 1
+    for (code, expected) in [(false, 9.0 * 0.160092), (true, 9.0 * 4.68)] {
+        let variance = measurement_variance(&o, &r, elevation, code);
+        assert!((variance - expected).abs() < 1e-9, "{variance} {expected}");
+    }
 }
 
 /// A position near the surface of the earth (m).
@@ -489,9 +558,16 @@ fn rows_have_their_variance_and_limits() {
     let (first, ..) = pass(&records, &satellites, &o, &[], which, &mut excluded);
     assert_eq!((first.rows.len(), excluded), (4, [false; 2]));
     let which = Pass::Predicted(1);
-    let (later, _, events) = pass(&records, &satellites, &o, &[], which, &mut excluded);
+    let (later, tracks, events) = pass(&records, &satellites, &o, &[], which, &mut excluded);
     assert_eq!((later.rows.len(), excluded), (0, [true; 2]));
     assert_eq!(events.len(), 4);
+    // both rows of a satellite are counted
+    assert_eq!(tracks.get(gps(1)).reject_count, [2, 0, 0, 0]);
+    // the limit 0 switches the test off
+    (o.max_innovation_phase, o.max_innovation_code) = (0.0, 0.0);
+    let mut excluded = [false; 2];
+    let (off, ..) = pass(&records, &satellites, &o, &[], which, &mut excluded);
+    assert_eq!((off.rows.len(), excluded), (4, [false; 2]));
 }
 
 /// After the update the largest residual above 4 standard deviations is left out, and it
