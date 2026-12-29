@@ -267,6 +267,18 @@ impl PppOptions {
     }
 }
 
+/// What happened in the last call of the engine besides the solution.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq)]
+pub enum PppEvent {
+    /// The position states were set again from the single point position: their mean
+    /// variance (m^2) was above the limit.
+    PositionReset {
+        /// The mean variance (m^2).
+        variance: f64,
+    },
+}
+
 /// The PPP engine of one receiver.
 ///
 /// Make it with [`Ppp::new`].
@@ -294,6 +306,8 @@ impl Ppp {
         &self.options
     }
 }
+
+mod update;
 
 #[cfg(test)]
 mod tests;

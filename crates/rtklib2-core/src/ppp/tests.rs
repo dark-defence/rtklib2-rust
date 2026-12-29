@@ -1,8 +1,12 @@
 //! Tests of the PPP engine with made-up input. The stored runs of the C program are compared
 //! in `crates/rtklib2-formats/tests/ppp_reference.rs`.
 
+use super::update::*;
 use super::*;
+use crate::consts::CLIGHT;
 use crate::earth::EarthOrientationTable;
+use crate::rtk::state::{StateKey, States};
+use crate::time::Time;
 
 /// Options that [`Ppp::new`] takes.
 fn options() -> PppOptions {
@@ -80,4 +84,116 @@ fn the_defaults_are_those_of_c() {
     assert_eq!((o.position_variance_limit, o.position_noise), (0.25, 0.0));
     assert_eq!((o.max_innovation_phase, o.max_innovation_code), (5.0, 30.0));
     assert_eq!(o.slip_threshold_gf, Some(0.05));
+}
+
+/// A position near the surface of the earth (m).
+const PLACE: [f64; 3] = [-4467103.0, 2683039.0, -3666949.0];
+
+/// The variance of a state of the position block.
+fn variance(states: &States, i: usize) -> f64 {
+    states.variance(StateKey::Position(i))
+}
+
+#[test]
+fn the_position_states_start_and_move_by_the_mode() {
+    let solution = [PLACE[0], PLACE[1], PLACE[2], 1.0, 2.0, 3.0];
+    let mut events = Vec::new();
+    let mut o = options();
+    // fixed: the given position, at once and in each call
+    o.mode = PppMode::Fixed(EcefPosition::from_raw(PLACE));
+    let mut states = States::new();
+    update_position(&mut states, &o, 0.0, &[0.0; 6], &mut events);
+    assert_eq!(position(&states), PLACE);
+    assert_eq!(variance(&states, 0), 1E-8);
+    // static: the single point position once, then the noise only
+    o.mode = PppMode::Static;
+    o.dynamics = false;
+    o.position_noise = 2.0;
+    let mut states = States::new();
+    update_position(&mut states, &o, 0.0, &solution, &mut events);
+    update_position(&mut states, &o, -3.0, &[1.0; 6], &mut events);
+    assert_eq!(position(&states), PLACE);
+    assert_eq!(variance(&states, 1), 3600.0 + 4.0 * 3.0);
+    // kinematic without dynamics: the single point position in each call
+    o.mode = PppMode::Kinematic;
+    update_position(
+        &mut states,
+        &o,
+        1.0,
+        &solution.map(|v| v + 1.0),
+        &mut events,
+    );
+    assert_eq!(position(&states), PLACE.map(|v| v + 1.0));
+    assert_eq!(variance(&states, 1), 3600.0);
+    assert!(events.is_empty());
+}
+
+/// The velocity moves the position, and the acceleration term has the sign of `tt^2` in
+/// both directions of time (the RTK engine turns its sign).
+#[test]
+fn a_converged_position_takes_the_acceleration_in_both_directions() {
+    let mut o = options();
+    o.position_variance_limit = 1e9;
+    let solution = [PLACE[0], PLACE[1], PLACE[2], 1.0, 0.0, 0.0];
+    for tt in [10.0, -10.0] {
+        let mut states = States::new();
+        update_position(&mut states, &o, 0.0, &solution, &mut Vec::new());
+        states.set_value(StateKey::Position(6), 2.0);
+        update_position(&mut states, &o, tt, &solution, &mut Vec::new());
+        // position + velocity * tt + acceleration * tt^2 / 2
+        assert!((position(&states)[0] - (PLACE[0] + tt + 100.0)).abs() < 1e-6);
+    }
+}
+
+#[test]
+fn a_large_position_variance_sets_the_states_again() {
+    let o = options();
+    let solution = [PLACE[0], PLACE[1], PLACE[2], 0.0, 0.0, 0.0];
+    let mut states = States::new();
+    let mut events = Vec::new();
+    update_position(&mut states, &o, 0.0, &solution, &mut events);
+    states.add_variance(StateKey::Position(0), 3.0);
+    update_position(&mut states, &o, 1.0, &solution, &mut events);
+    assert_eq!(events, [PppEvent::PositionReset { variance: 3601.0 }]);
+    assert_eq!(variance(&states, 0), 3600.0);
+}
+
+#[test]
+fn clocks_start_again_and_the_zenith_delay_starts_once() {
+    let mut states = States::new();
+    update_clocks(&mut states, 1e-3, [1e-6, 2e-6, 3e-6, 4e-6]);
+    for i in 0..CLOCKS {
+        let expected = CLIGHT * (1e-3 + i as f64 * 1e-6);
+        assert!(
+            (states.value(StateKey::Clock(i)) - expected).abs() < 1e-6,
+            "clock {i}"
+        );
+        assert_eq!(states.variance(StateKey::Clock(i)), 3600.0);
+    }
+    let mut o = options();
+    o.troposphere = PppTroposphere::EstimateZenithAndGradient;
+    o.troposphere_noise = 0.1;
+    let time = Time::from_gps_week(2300, 0.0).unwrap();
+    update_troposphere(&mut states, &o, 0.0, time, PLACE);
+    let start = states.value(troposphere_key(0));
+    let before = states.variance(troposphere_key(0));
+    assert!(start > 1.0 && start < 3.0, "{start}");
+    update_troposphere(&mut states, &o, -5.0, time, [0.0; 3]);
+    assert_eq!(states.value(troposphere_key(0)), start);
+    assert_eq!(
+        states.variance(troposphere_key(0)),
+        before + (0.1 * 0.1) * 5.0
+    );
+    assert!((states.variance(troposphere_key(2)) - (1e-4 + 0.01 * 0.01 * 5.0)).abs() < 1e-12);
+}
+
+#[test]
+fn the_code_delay_is_there_with_three_frequencies() {
+    let mut o = options();
+    let mut states = States::new();
+    update_code_delay(&mut states, &o);
+    assert!(states.keys().is_empty());
+    o.frequencies = 3;
+    update_code_delay(&mut states, &o);
+    assert_eq!(states.variance(StateKey::CodeDelay), 900.0);
 }
