@@ -103,6 +103,7 @@ fn another_zenith_grid_leaves_the_entry_out() {
         let want = AntennaNote {
             line: 3,
             kind: AntennaNoteKind::OtherGrid,
+            satellite: false,
         };
         assert_eq!(file.notes, [want], "{numbers}");
     }
@@ -175,6 +176,7 @@ fn a_bad_number_leaves_the_entry_out_and_the_next_one_is_read() {
         let want = AntennaNote {
             line,
             kind: AntennaNoteKind::NotANumber,
+            satellite: false,
         };
         assert_eq!(file.notes, [want], "case {case}");
     }
@@ -268,6 +270,7 @@ fn a_bad_ngs_entry_is_named_and_the_next_one_is_read() {
         let want = AntennaNote {
             line,
             kind: AntennaNoteKind::NotANumber,
+            satellite: false,
         };
         assert_eq!(file.notes, [want]);
     }
@@ -279,6 +282,7 @@ fn a_bad_ngs_entry_is_named_and_the_next_one_is_read() {
         .map(|line| AntennaNote {
             line,
             kind: AntennaNoteKind::Unfinished,
+            satellite: false,
         })
         .to_vec();
     assert_eq!(file.notes, want);

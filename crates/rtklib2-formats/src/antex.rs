@@ -206,6 +206,9 @@ pub struct AntennaNote {
     pub line: usize,
     /// Why it was left out.
     pub kind: AntennaNoteKind,
+    /// The entry is one of a satellite antenna. A caller that uses receiver antennas
+    /// only can pass over such a note.
+    pub satellite: bool,
 }
 
 /// Why something was left out.
@@ -379,7 +382,12 @@ impl Block {
             self.stride = stride;
         } else {
             let kind = AntennaNoteKind::OtherSatelliteGrid;
-            self.other_grid = Some(AntennaNote { line: number, kind });
+            let satellite = true;
+            self.other_grid = Some(AntennaNote {
+                line: number,
+                kind,
+                satellite,
+            });
         }
     }
 
@@ -455,7 +463,12 @@ impl Block {
     }
 
     fn fail(&mut self, line: usize, kind: AntennaNoteKind) {
-        self.problem.get_or_insert(AntennaNote { line, kind });
+        let satellite = self.satellite;
+        self.problem.get_or_insert(AntennaNote {
+            line,
+            kind,
+            satellite,
+        });
     }
 
     /// Keeps a complete entry, or its note.
@@ -505,6 +518,7 @@ impl Block {
             file.notes.push(self.problem.unwrap_or(AntennaNote {
                 line,
                 kind: AntennaNoteKind::Unfinished,
+                satellite: self.satellite,
             }));
         }
     }
