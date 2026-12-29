@@ -424,6 +424,59 @@ fn three_outliers_leave_in_three_rounds() {
     assert!(out.result.is_ok(), "{:?}", out.events);
 }
 
+/// A satellite that an epoch does not have keeps no azimuth and elevation of the epoch
+/// before.
+#[test]
+fn a_missing_satellite_has_no_direction() {
+    let (mut ppp, mut epoch, used, nav) = gps_static();
+    epoch.satellites.retain(|s| s.satellite != used[0]);
+    let out = step(&mut ppp, &epoch, &nav);
+    let status = out.satellites.iter().find(|s| s.satellite == used[0]);
+    let status = status.expect("a status");
+    assert_eq!((status.azimuth, status.elevation), (None, None));
+}
+
+/// With one frequency there is no combination, so only the single point position can be
+/// given.
+#[test]
+fn the_point_position_is_given_only_when_asked() {
+    let mut run = read_ppp_run("str_static");
+    run.options.frequencies = 1;
+    for output_single in [true, false] {
+        run.options.output_single = output_single;
+        let mut ppp = Ppp::new(run.options.clone()).expect("options");
+        let out = step(&mut ppp, &run.rover[0], &run.nav);
+        let status = out.result.ok().map(|solution| solution.status);
+        assert_eq!(status, output_single.then_some(SolutionStatus::Single));
+    }
+}
+
+/// An epoch with a value that is not finite changes no state, also a value that the PPP
+/// rows do not read.
+#[test]
+fn a_value_that_is_not_finite_is_refused() {
+    let (mut ppp, mut epoch, _, nav) = gps_static();
+    epoch.satellites[0].signals[0].doppler = Some(f64::NAN);
+    let before = (ppp.states(), ppp.satellites());
+    assert_eq!(ppp.solve(&epoch, &nav), Err(Error::NotFinite));
+    assert_eq!(ppp.events(), [PppEvent::NotFinite]);
+    assert_eq!((ppp.states(), ppp.satellites()), before);
+}
+
+/// A process noise so large that the variance overflows: the engine keeps the state of
+/// before the call.
+#[test]
+fn a_state_that_is_not_finite_is_not_stored() {
+    let mut run = read_ppp_run("str_static");
+    run.options.position_noise = 1e200;
+    let mut ppp = Ppp::new(run.options.clone()).expect("options");
+    let before = (ppp.states(), ppp.satellites());
+    let result = ppp.solve(&run.rover[0], &run.nav);
+    assert_eq!(result, Err(Error::NotFinite));
+    assert_eq!(ppp.events(), [PppEvent::NotFinite]);
+    assert_eq!((ppp.states(), ppp.satellites()), before);
+}
+
 /// The MOPS model at the places, days, heights and elevations of the stored table.
 #[test]
 fn mops_delay_agrees_with_c() {
