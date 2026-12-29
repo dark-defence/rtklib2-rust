@@ -185,6 +185,29 @@ deltas `ant1-antdele`, `-antdeln`, `-antdelu` and those of `ant2`, and `pos1-pos
 the phase center variation. A relative run applies them; a single point run does not. A
 type with no entry in the file is named on standard error, and the delta alone is used.
 
+## Tides
+
+A relative run can move rover and base by their tides. The positions of the output stay
+those of the marks without tides. A single point run applies no tide.
+
+- `pos1-tidecorr` of an option file is a number, 0 by default: 1 the solid earth tide,
+  2 ocean loading, 4 the pole tide. Add the numbers of the tides that you want: 7 is all.
+- `file-eopfile` names ERP files (version 2) with the pole and UT1-UTC. The name may hold
+  `*` and key words of time, which are those of the start of the run. A file whose last
+  extension has neither `.erp` nor `.ERP` is not read. The files are used in the order of
+  their names; the first one that cannot be read ends the list.
+- `file-blqfile` names one BLQ file with the ocean loading values. The values of a receiver
+  are those of the station that has the name of the marker (`MARKER NAME`) of its
+  observation header. The name counts up to the first blank and 16 characters, without
+  case.
+- The files are read only for a relative run with a tide, and `file-blqfile` only with the
+  number 2 in `pos1-tidecorr`.
+- What the files do not give is named on standard error, after the name of the output, and
+  the run goes on without it: an ERP file that cannot be read; no ERP data at all, then
+  UT1-UTC is 0 and there is no pole tide; a run more than 1 day outside the dates of the ERP data; and
+  for each of rover and base an empty `file-blqfile`, a file that cannot be read or a
+  marker with no values.
+
 ## Output
 
 - With `-o`, the program writes that file. It makes missing folders of the path. It

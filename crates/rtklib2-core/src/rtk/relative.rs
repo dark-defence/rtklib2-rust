@@ -639,15 +639,20 @@ fn relative_position(
         _ => SolutionStatus::Float,
     });
     let mut failure = None;
-    for iteration in 0..options.iterations {
-        let rover_differences = match zero_difference(
+    // every pass of this epoch takes the zero differences of the rover here, so no pass
+    // can differ in its records, options or tides
+    let rover_pass = |states: &States| {
+        zero_difference(
             Receiver::Rover,
             rover_records,
             &rover_states,
-            &EcefPosition::from_raw(position(&xp)),
+            &EcefPosition::from_raw(position(states)),
             options,
             nav,
-        ) {
+        )
+    };
+    for iteration in 0..options.iterations {
+        let rover_differences = match rover_pass(&xp) {
             Ok(differences) => differences,
             Err(error) => {
                 events.push(RtkEvent::RoverPositionError);
@@ -701,17 +706,7 @@ fn relative_position(
         }
     }
     // the zero differences again, with the updated position
-    let post_fit = stat.and_then(|_| {
-        zero_difference(
-            Receiver::Rover,
-            rover_records,
-            &rover_states,
-            &EcefPosition::from_raw(position(&xp)),
-            options,
-            nav,
-        )
-        .ok()
-    });
+    let post_fit = stat.and_then(|_| rover_pass(&xp).ok());
     if let Some(rover_differences) = post_fit {
         let dd = double_differences(
             &DoubleDifferenceInput {
@@ -785,15 +780,7 @@ fn relative_position(
     // the residuals with the fixed values, then the fixed solution
     let fixed_pass = fixed.and_then(|fixed| {
         let float = replace_values(states, &ambiguity_state.fixed, &fixed.biases);
-        let rover_differences = zero_difference(
-            Receiver::Rover,
-            rover_records,
-            &rover_states,
-            &EcefPosition::from_raw(position(states)),
-            options,
-            nav,
-        )
-        .ok();
+        let rover_differences = rover_pass(states).ok();
         let done = rover_differences.map(|rover_differences| {
             let dd = double_differences(
                 &DoubleDifferenceInput {

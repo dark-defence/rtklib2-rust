@@ -43,9 +43,8 @@ fn default_options_change_no_key_of_the_relative_run() {
 
 /// Keys with no field that decide what an engine can do, each with a value that no
 /// engine does.
-const WITHOUT_FIELD: [(&str, &str); 7] = [
+const WITHOUT_FIELD: [(&str, &str); 6] = [
     ("pos1-soltype", "combined"),
-    ("pos1-tidecorr", "1"),
     ("ant1-anttype", "A"),
     ("ant2-anttype", "A"),
     ("misc-rnxopt1", "-X"),
@@ -218,4 +217,29 @@ fn the_antennas_come_back_as_deltas_and_a_switch() {
     set.set_rtk_options(&options);
     assert_eq!(text(&set, "ant1-anttype"), "");
     assert_eq!(set.rtk_options(), (options, Vec::new()));
+}
+
+/// The bits of `pos1-tidecorr` and the flags of the tides, both ways. Other bits do
+/// nothing.
+#[test]
+fn the_bits_of_the_tides_go_both_ways() {
+    for (bits, flags) in [
+        (0, [false, false, false]),
+        (1, [true, false, false]),
+        (2, [false, true, false]),
+        (4, [false, false, true]),
+        (7, [true, true, true]),
+        (8, [false, false, false]),
+        (13, [true, false, true]),
+    ] {
+        let mut set = OptionSet::default();
+        set.set("pos1-tidecorr", &bits.to_string()).unwrap();
+        let (options, _) = set.rtk_options();
+        let tides = &options.tides;
+        assert_eq!([tides.solid, tides.ocean, tides.pole], flags, "{bits}");
+        let mut back = OptionSet::default();
+        back.set_rtk_options(&options);
+        let written = back.get("pos1-tidecorr").map(ToString::to_string);
+        assert_eq!(written, Some((bits & 7).to_string()));
+    }
 }

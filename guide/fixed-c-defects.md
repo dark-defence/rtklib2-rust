@@ -32,7 +32,7 @@ row is complete on its own. Unless a row says so, it makes no claim that the cas
 happens in real data. A row says when a stored run of the tests reaches the case.
 
 Areas of this page, in order: Time and coordinates (1); Earth rotation and ocean loading
-(5); Navigation data (2); Precise orbits and clocks (8);
+(8); Navigation data (2); Precise orbits and clocks (8);
 RTK (24);
 Post-processing (8); Solution and text formats (26); Option files (6); RINEX (12);
 RTCM 3 (17); UBX (11); Converter (5); Streams and stream server (9); NTRIP (5);
@@ -131,6 +131,42 @@ Programs (8).
   is no row.
 - Effect: A damaged record gives no value in place of values of the wrong rows. Seen in
   made-up files only.
+
+### KD-TD1
+
+- Kind: a value computed from the wrong input.
+- Defined in: `rtklib2_core::tides` (file `crates/rtklib2-core/src/tides.rs`).
+- C place: `src/tides.c`: function `tidedisp`, lines 961-1010.
+- C does: With the pole tide on and no ERP record, the pole coordinates are 0, and the
+  pole tide is that of the distance from the secular pole to 0.
+- rtklib2 does: Computes no pole tide without an ERP record.
+- Effect: In 2026 the station of C is moved by up to 14 mm in height (at 45 degrees of
+  latitude) with no record that says where the pole is. Seen in made-up files only.
+
+### KD-TD2
+
+- Kind: undefined result.
+- Defined in: `rtklib2_core::tides` (file `crates/rtklib2-core/src/tides.rs`).
+- C place: `src/tides.c`: functions `step2lon_`, `step2diu_`, `st1idiu_`, `st1isem_` and
+  `st1l1_`, lines 32-290.
+- C does: The sine and cosine of the longitude of a station are its coordinates divided by
+  the cosine of the latitude. Exactly on the axis of the Earth that is 0 by 0, and the
+  solid earth tide is not a number.
+- rtklib2 does: Takes longitude 0 there.
+- Effect: The value is that of a station 1 nm beside the axis. Seen with made-up positions
+  only.
+
+### KD-TD3
+
+- Kind: a value computed from the wrong input.
+- Defined in: `rtklib2_core::tides` (file `crates/rtklib2-core/src/tides.rs`).
+- C place: `src/tides.c`: function `tdfrph`, lines 516-572.
+- C does: The function keeps the arguments of the last time for each thread and takes them
+  again for a time less than 1 ms away. A first call within 1 ms of 1970-01-01 finds the
+  values of 0 that the program starts with.
+- rtklib2 does: Computes the arguments for each call.
+- Effect: At 1970 the ocean loading of C differs by millimetres. Elsewhere the difference
+  is some nanometres. Seen with made-up times only.
 
 ## Navigation data
 

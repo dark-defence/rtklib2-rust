@@ -4,7 +4,7 @@
 
 use super::{
     BASE, BASE_ANTENNA, MASK_KEYS, NAVSYS_BITS, OptionSet, PositionKeys, ROVER, ROVER_ANTENNA,
-    STATES, State,
+    STATES, State, TIDE_OCEAN, TIDE_POLE, TIDE_SOLID,
 };
 use crate::options::table::TABLE;
 use crate::options::{row_of, slot, value};
@@ -135,7 +135,7 @@ impl OptionSet {
     /// written in the mode `fixed` only, as `ant1-postype` `xyz` and three coordinates
     /// (m); with no position the three are 0. A key with no field that
     /// decides what an engine can do gets the value that stands for the engine:
-    /// `pos1-soltype` `forward`, `pos1-tidecorr` 0, and empty
+    /// `pos1-soltype` `forward`, and empty
     /// antenna types, receiver options and code bias file. All other keys
     /// stay: those of the solution file, the positions, those of precise point
     /// positioning.
@@ -148,6 +148,9 @@ impl OptionSet {
     /// - The file holds angles in degrees: an angle can differ in its last bit.
     /// - The phase centers of the antennas have no place in a file, which holds the
     ///   name of an antenna type: the deltas are written, the types stay empty.
+    /// - `pos1-tidecorr` is the sum of the bits of the tides that are on. The Earth
+    ///   orientation records and the ocean loading values have no place in a file, which
+    ///   holds paths: `file-eopfile` and `file-blqfile` stay.
     /// - The order of systems and satellites, and repeated ones, are not kept. A
     ///   satellite in both lists is excluded.
     /// - Values that do the same become one: `slip_threshold_gf` `None` is read as
@@ -204,6 +207,11 @@ impl OptionSet {
         self.switch("pos1-posopt5", options.raim);
         self.put_ephemeris(options.ephemeris);
         self.switch("pos1-posopt2", options.antenna_variation);
+        let tides = &options.tides;
+        let bits = i32::from(tides.solid) * TIDE_SOLID
+            + i32::from(tides.ocean) * TIDE_OCEAN
+            + i32::from(tides.pole) * TIDE_POLE;
+        self.put("pos1-tidecorr", bits);
         for (keys, antenna) in [
             (&ROVER_ANTENNA, &options.antenna_rover),
             (&BASE_ANTENNA, &options.antenna_base),

@@ -62,6 +62,10 @@ crates/rtklib2-core/src/spp/snr.rs	none	new
 crates/rtklib2-core/src/spp/solution.rs	none	new
 crates/rtklib2-core/src/spp/velocity.rs	none	new
 crates/rtklib2-core/src/tides.rs	none	new
+crates/rtklib2-core/src/tides/constituents.rs	none	new
+crates/rtklib2-core/src/tides/ocean.rs	none	new
+crates/rtklib2-core/src/tides/pole.rs	none	new
+crates/rtklib2-core/src/tides/solid.rs	none	new
 crates/rtklib2-core/src/time.rs	99	measured
 crates/rtklib2-formats/src/angle.rs	none	new
 crates/rtklib2-formats/src/antex.rs	none	new
@@ -168,6 +172,7 @@ crates/rtklib2-stream/src/path.rs	93	measured
 crates/rtklib2-stream/src/patterns.rs	none	new
 crates/rtklib2-stream/src/post_files.rs	none	new
 crates/rtklib2-stream/src/post_files/plan.rs	none	new
+crates/rtklib2-stream/src/product_files.rs	none	new
 crates/rtklib2-stream/src/read_result.rs	89	measured
 crates/rtklib2-stream/src/rinex_files.rs	none	new
 crates/rtklib2-stream/src/rover_input.rs	none	new

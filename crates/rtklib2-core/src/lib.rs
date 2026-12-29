@@ -58,8 +58,8 @@
 //! combined, single point always forward. [`atmos`] supplies atmosphere models.
 //! [`geoid`] gives the height of the geoid above the ellipsoid. [`geometry`] gives
 //! range, look angles and DOP. [`earth`] gives the Earth rotation matrix and sun and
-//! moon positions, [`tides`] the ocean loading values of a station. [`lambda`] solves the integer least squares step of
-//! carrier phase ambiguities. [`precise`] holds precise orbits and clocks, [`attitude`]
+//! moon positions, [`tides`] the tide displacement of a station. [`lambda`] solves the
+//! integer least squares step of carrier phase ambiguities. [`precise`] holds precise orbits and clocks, [`attitude`]
 //! the phase wind-up of a satellite. [`consts`] defines physical constants. [`Error`] describes
 //! failed inputs and solves. Values retain their source frame and epoch. Caller must
 //! supply compatible data. [`antenna`] corrects ranges for the antenna of a receiver.

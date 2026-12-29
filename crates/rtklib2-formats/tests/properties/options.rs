@@ -233,6 +233,9 @@ fn rtk_options(draw: &mut Draw) -> RtkOptions {
     options.systems = draw.systems();
     options.elevation_mask = draw.angle();
     options.dynamics = draw.flag();
+    options.tides.solid = draw.flag();
+    options.tides.ocean = draw.flag();
+    options.tides.pole = draw.flag();
     options.ionosphere = draw.pick(&[
         RtkIonosphere::Off,
         RtkIonosphere::IonoFree,

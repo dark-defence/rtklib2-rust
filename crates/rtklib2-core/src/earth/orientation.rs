@@ -28,8 +28,9 @@ pub struct EarthOrientationRecord {
     pub lod: f64,
 }
 
-/// Records of Earth orientation values in the order of their dates.
-#[derive(Clone, Debug, PartialEq)]
+/// Records of Earth orientation values in the order of their dates. The default table has
+/// no record.
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct EarthOrientationTable {
     records: Vec<EarthOrientationRecord>,
 }

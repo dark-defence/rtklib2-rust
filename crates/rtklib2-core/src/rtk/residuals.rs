@@ -10,9 +10,9 @@
 //!
 //! The baseline length constraint is a row and a group of its own after the double
 //! differences: see [`double_differences`]. Each range gets the antenna correction of its
-//! receiver ([`RtkOptions::antenna_rover`], [`RtkOptions::antenna_base`]). Not implemented
-//! here: the earth tide. The satellites excluded by the options are dropped by the caller
-//! before the records come here.
+//! receiver ([`RtkOptions::antenna_rover`], [`RtkOptions::antenna_base`]), and the position
+//! of each receiver is moved by the tides of [`RtkOptions::tides`]. The satellites excluded
+//! by the options are dropped by the caller before the records come here.
 //!
 //! # Look angles
 //!
@@ -44,6 +44,7 @@ use crate::geometry::{azimuth_elevation, geometric_distance};
 use crate::math;
 use crate::sat::{Satellite, System};
 use crate::spp::{error_factor, is_excluded, snr_power_term};
+use crate::tides::{OceanLoading, TideOptions};
 use crate::time::Time;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -136,7 +137,10 @@ pub(super) fn nonzero(value: f64) -> Option<f64> {
 /// slot values.
 ///
 /// `states[i]` is the satellite state of `records[i]` (`None` when the satellite has none);
-/// `position` is the receiver position (ECEF, m); `receiver` names the receiver in the
+/// `position` is the receiver position (ECEF, m) of the mark. With a tide of
+/// [`RtkOptions::tides`] on, everything below takes the position plus the displacement of
+/// [`TideOptions::displacement`] at the time of the first record, with the ocean loading of
+/// `receiver`; the test of the norm takes the position itself. `receiver` names the receiver in the
 /// error. `nav` gives the GLONASS channel for the carrier frequency.
 ///
 /// Gives [`Error::RoverPositionUnknown`] or [`Error::BasePositionUnknown`] when the norm of
@@ -172,6 +176,12 @@ pub(crate) fn zero_difference(
             Receiver::Base => Error::BasePositionUnknown,
         });
     }
+    let position = &moved_by_tides(records, position, &options.tides, {
+        match receiver {
+            Receiver::Rover => options.ocean_loading_rover.as_ref(),
+            Receiver::Base => options.ocean_loading_base.as_ref(),
+        }
+    });
     let geodetic = ecef_to_geodetic(position);
     // The value is the same for each satellite.
     let zhd = saastamoinen_delay(&geodetic, ZENITH_ELEVATION, DRY_HUMIDITY);
@@ -189,6 +199,26 @@ pub(crate) fn zero_difference(
             record_difference(record, state.as_ref(), &site, options, nav)
         })
         .collect())
+}
+
+/// The position of the receiver with the tides of the time of its first record, or the
+/// position of the mark when no tide is on or there is no record.
+fn moved_by_tides(
+    records: &[ObsRecord],
+    position: &EcefPosition,
+    tides: &TideOptions,
+    loading: Option<&OceanLoading>,
+) -> EcefPosition {
+    let on = tides.solid || tides.ocean || tides.pole;
+    let (true, Some(first)) = (on, records.first()) else {
+        return *position;
+    };
+    let mut moved = position.into_array();
+    let displacement = tides.displacement(first.time, *position, loading);
+    for (value, add) in moved.iter_mut().zip(displacement.into_array()) {
+        *value += add;
+    }
+    EcefPosition::from_raw(moved)
 }
 
 /// What the residual computation knows about the receiver.

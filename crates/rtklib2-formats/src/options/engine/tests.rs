@@ -93,7 +93,7 @@ fn values_of_the_engines_are_listed() {
     );
     // The engines take precise products; a run of a whole file does not.
     check_values("pos1-sateph", &["precise"], ["", "", "", "pos1-sateph"]);
-    check_values("pos1-tidecorr", &["1", "4"], relative("pos1-tidecorr"));
+    check_values("pos1-tidecorr", &["1", "4", "7"], ["", "", "", ""]);
     check_values(
         "pos1-ionoopt",
         &["off", "sbas", "dual-freq", "est-stec", "ionex-tec"],

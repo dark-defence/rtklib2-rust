@@ -4,7 +4,7 @@ description = "Time, constants, models and positioning engines of a Rust rewrite
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-license.workspace = true
+# No "license" value: three files are also under a license that has no SPDX name.
 license-file.workspace = true
 readme.workspace = true
 repository.workspace = true

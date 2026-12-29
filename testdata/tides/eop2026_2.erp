@@ -1,0 +1,6 @@
+version 2
+EOP  SOLUTION
+  MJD         X        Y     UT1-UTC    LOD   Xsig   Ysig   UTsig LODsig  Nr Nf Nt     Xrt    Yrt
+               10**-6"        .1us    .1us/d    10**-6"     .1us  .1us/d                10**-6"/d
+61340.50   301000   262000  1494000   8600      4      5       0      8   0  0  0   1100   -900
+61341.50   302200   261000  1485000   8400      4      5       0      8   0  0  0   1200  -1000

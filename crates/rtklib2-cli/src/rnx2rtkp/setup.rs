@@ -3,14 +3,20 @@
 
 //! From an option set to the values that the run over files takes.
 
-use std::io::Write;
+use std::fs::File;
+use std::io::{BufReader, Write};
 use std::path::Path;
 
 use rtklib2_core::post::{PostMethod, PostOptions};
+use rtklib2_core::rtk::RtkOptions;
+use rtklib2_core::tides::OceanLoading;
+use rtklib2_core::time::Time;
 use rtklib2_formats::antex::{AntennaFile, AntennaSetup, read_antenna_file};
+use rtklib2_formats::blq::find_ocean_loading;
 use rtklib2_formats::options::{OptionSet, OptionValue};
 use rtklib2_formats::status::StatusLevel;
 use rtklib2_stream::post_files::{BasePosition, PostData, PostOutput};
+use rtklib2_stream::product_files::{product_paths, read_earth_orientation};
 
 use super::args::Config;
 use crate::version_text;
@@ -186,4 +192,152 @@ pub(super) fn set_antennas(
         );
     }
     Some(setups)
+}
+
+/// Whether a tide of the options is on.
+fn tides_on(rtk: &RtkOptions) -> bool {
+    rtk.tides.solid || rtk.tides.ocean || rtk.tides.pole
+}
+
+/// The ERP files that the runs of a relative call with tides read, for the starts of their
+/// spans. A path with `*` or key words hides them from the check of the outputs, so they
+/// are protected by name. A path that gives no list adds nothing: the run names it.
+pub(super) fn tide_files(
+    set: &OptionSet,
+    options: &PostOptions,
+    starts: impl Iterator<Item = Option<Time>>,
+) -> Vec<String> {
+    let path = word(set, "file-eopfile");
+    match &options.method {
+        PostMethod::Relative(rtk) if tides_on(rtk) && !path.is_empty() => starts
+            .flat_map(|start| product_paths(path, start, &[".erp", ".ERP"]).unwrap_or_default())
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// Puts the Earth orientation records of `file-eopfile` and the ocean loading values of
+/// `file-blqfile` into the options of a relative run with tides; `start` is that of the
+/// span of the run and `output` the start of each line about this output.
+///
+/// The files are read only for a tide that is on. What they do not give is named on
+/// `messages`, and the run goes on without it (KD-RX10).
+pub(super) fn set_tides(
+    set: &OptionSet,
+    start: Option<Time>,
+    data: &PostData,
+    output: &str,
+    options: &mut PostOptions,
+    messages: &mut dyn Write,
+) {
+    let PostMethod::Relative(rtk) = &mut options.method else {
+        return;
+    };
+    if !tides_on(rtk) {
+        return;
+    }
+    set_earth_orientation(
+        word(set, "file-eopfile"),
+        start,
+        data,
+        output,
+        rtk,
+        messages,
+    );
+    if !rtk.tides.ocean {
+        return;
+    }
+    let path = word(set, "file-blqfile");
+    for (receiver, station, loading) in [
+        ("rover", &data.rover_station, &mut rtk.ocean_loading_rover),
+        ("base", &data.base_station, &mut rtk.ocean_loading_base),
+    ] {
+        *loading = ocean_loading(path, &station.marker_name, receiver, output, messages);
+    }
+}
+
+fn set_earth_orientation(
+    path: &str,
+    start: Option<Time>,
+    data: &PostData,
+    output: &str,
+    rtk: &mut RtkOptions,
+    messages: &mut dyn Write,
+) {
+    if !path.is_empty() {
+        match read_earth_orientation(path, start) {
+            Ok(files) => {
+                if let Some((name, reason)) = &files.failed {
+                    let _ = writeln!(messages, "{output}{name}: ERP file not readable: {reason}");
+                }
+                rtk.tides.earth_orientation = files.table;
+            }
+            Err(error) => {
+                let _ = writeln!(messages, "{output}{path}: ERP file not readable: {error}");
+            }
+        }
+    }
+    let records = rtk.tides.earth_orientation.records();
+    let (Some(first), Some(last)) = (records.first(), records.last()) else {
+        let _ = writeln!(
+            messages,
+            "{output}tides: no ERP data: UT1-UTC is 0 and there is no pole tide"
+        );
+        return;
+    };
+    let day = |time: Time| time.gps_to_utc().to_mjd();
+    let early = data
+        .rover
+        .first()
+        .is_some_and(|e| day(e.time) < first.mjd - 1.0);
+    let late = data
+        .rover
+        .last()
+        .is_some_and(|e| day(e.time) > last.mjd + 1.0);
+    if early || late {
+        let _ = writeln!(
+            messages,
+            "{output}tides: the run is more than 1 day outside the dates of the ERP data"
+        );
+    }
+}
+
+/// The ocean loading values of the station of the marker `marker` in the BLQ file.
+fn ocean_loading(
+    path: &str,
+    marker: &str,
+    receiver: &str,
+    output: &str,
+    messages: &mut dyn Write,
+) -> Option<OceanLoading> {
+    if path.is_empty() {
+        let _ = writeln!(
+            messages,
+            "{output}{receiver}: no ocean loading: file-blqfile is empty"
+        );
+        return None;
+    }
+    let found = File::open(path)
+        .map_err(|error| error.to_string())
+        .and_then(|file| {
+            find_ocean_loading(BufReader::new(file), marker).map_err(|error| error.to_string())
+        });
+    match found {
+        Ok(Some(loading)) => Some(loading),
+        Ok(None) => {
+            let _ = writeln!(
+                messages,
+                "{output}{receiver}: no ocean loading of the marker \"{}\" in {path}",
+                marker.escape_debug()
+            );
+            None
+        }
+        Err(reason) => {
+            let _ = writeln!(
+                messages,
+                "{output}{receiver}: {path}: BLQ file not readable: {reason}"
+            );
+            None
+        }
+    }
 }

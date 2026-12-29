@@ -359,6 +359,7 @@ use crate::obs::ObsEpoch;
 use crate::sat::{Satellite, System};
 use crate::signal::Code;
 use crate::spp::{SnrMask, Solution, Spp, SppIonosphere, SppOptions};
+use crate::tides::{OceanLoading, TideOptions};
 use crate::time::Time;
 use alloc::vec::Vec;
 use core::array;
@@ -1167,6 +1168,16 @@ pub struct RtkOptions {
     /// Apply the phase center variation of both antennas. RTKLIB-EX option
     /// `pos1-posopt2`, default off. The offsets and the deltas do not depend on it.
     pub antenna_variation: bool,
+    /// The tides that move rover and base. The residuals of a receiver take its position
+    /// plus the displacement of the time of its observations; the positions of the
+    /// solution and of the base stay those of the mark without tides. Default: none.
+    /// RTKLIB-EX options `pos1-tidecorr` and `file-eopfile`.
+    pub tides: TideOptions,
+    /// Ocean tide loading of the rover, for [`TideOptions::ocean`]. `None`: no ocean part
+    /// for the rover. RTKLIB-EX option `file-blqfile`.
+    pub ocean_loading_rover: Option<OceanLoading>,
+    /// Ocean tide loading of the base, as [`RtkOptions::ocean_loading_rover`].
+    pub ocean_loading_base: Option<OceanLoading>,
     /// Where the satellite positions and clocks of the rover and the base come from,
     /// RTKLIB-EX option `pos1-sateph`. Default: [`EphemerisSource::Broadcast`]. The single
     /// point position of the rover takes it too ([`SppOptions::ephemeris`], which says
@@ -1228,6 +1239,9 @@ impl Default for RtkOptions {
             antenna_rover: ReceiverAntenna::default(),
             antenna_base: ReceiverAntenna::default(),
             antenna_variation: false,
+            tides: TideOptions::default(),
+            ocean_loading_rover: None,
+            ocean_loading_base: None,
             ephemeris: spp.ephemeris,
         }
     }
@@ -1309,7 +1323,9 @@ impl RtkOptions {
                 .rover_position
                 .is_none_or(|p| p.as_array().iter().all(|v| v.is_finite()))
             && antenna_is_valid(&self.antenna_rover)
-            && antenna_is_valid(&self.antenna_base);
+            && antenna_is_valid(&self.antenna_base)
+            && loading_is_valid(self.ocean_loading_rover.as_ref())
+            && loading_is_valid(self.ocean_loading_base.as_ref());
         let non_negative_ok = non_negative.iter().all(|v| v.is_finite() && *v >= 0.0);
         if frequencies_ok && self.iterations > 0 && finite_ok && non_negative_ok {
             Ok(())
@@ -1317,6 +1333,18 @@ impl RtkOptions {
             Err(Error::InvalidOptions)
         }
     }
+}
+
+/// Whether every number of the ocean loading values is finite.
+fn loading_is_valid(loading: Option<&OceanLoading>) -> bool {
+    loading.is_none_or(|loading| {
+        loading
+            .amplitudes_m
+            .iter()
+            .chain(&loading.phases_deg)
+            .flatten()
+            .all(|value| value.is_finite())
+    })
 }
 
 /// Whether every number of an antenna is finite and every slot exists.
