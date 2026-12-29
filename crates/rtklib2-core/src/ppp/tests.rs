@@ -997,3 +997,19 @@ fn a_bias_starts_again_at_the_start_of_a_day() {
         assert_eq!(states.value(key) != moved, again, "{on} {tow}");
     }
 }
+
+/// A wind-up that is not finite is not used: the satellite has no rows, as one without an
+/// attitude.
+#[test]
+fn a_wind_up_that_is_not_finite_gives_no_rows() {
+    let mut o = options();
+    o.phase_windup = true;
+    let (r, state) = seen(System::Gps, 1, 0.0, 45.0);
+    let records = [r];
+    for (velocity, rows) in [([-2000.0, 1000.0, 1100.0], 2), ([f64::NAN; 3], 0)] {
+        let satellites = [Some(SatState { velocity, ..state })];
+        let which = Pass::Predicted(0);
+        let (out, ..) = pass(&records, &satellites, &o, &[], which, &mut [false]);
+        assert_eq!(out.rows.len(), rows, "{velocity:?}");
+    }
+}

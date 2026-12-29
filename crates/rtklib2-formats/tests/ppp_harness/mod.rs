@@ -7,6 +7,7 @@
 use crate::common::{SNR_MASK_KEYS, read_reference_text, snr_mask_row, testdata};
 use rtklib2_core::Error;
 use rtklib2_core::coord::{EcefPosition, EnuVector};
+use rtklib2_core::earth::EarthOrientationTable;
 use rtklib2_core::ephemeris::{EphemerisSource, Navigation};
 use rtklib2_core::obs::ObsEpoch;
 use rtklib2_core::ppp::{
@@ -18,6 +19,8 @@ use rtklib2_core::sat::System;
 use rtklib2_core::spp::{SnrMask, Solution};
 use rtklib2_core::time::Time;
 use rtklib2_formats::antex::{read_antenna_file, set_up_antenna};
+use rtklib2_formats::blq::find_ocean_loading;
+use rtklib2_formats::erp::read_erp;
 use rtklib2_formats::rinex::{read_clock, read_nav_file, read_obs_file};
 use rtklib2_formats::sp3::read_sp3;
 
@@ -35,21 +38,31 @@ pub const PPP_RUNS: [&str; 10] = [
     "made_jump",
 ];
 
-/// The stored runs with precise orbits and clocks whose switches the engine has. The
-/// runs `rapid_*` take the real products of the STR1 day, the others made-up products.
+/// The stored runs with precise orbits and clocks. The runs `rapid_*` take the real
+/// products of the STR1 day, the others made-up products.
 /// The run of Galileo alone (`prec_gal`) is not here: RTKLIB-EX starts its clock at the
 /// clock of GPS, which without GPS is 0 up to rounding, so its result follows the last
 /// digits.
-pub const PRECISE_RUNS: [&str; 9] = [
+pub const PRECISE_RUNS: [&str; 19] = [
     "prec_base",
     "prec_satant",
     "prec_rcvant",
     "prec_windup",
     "prec_ant",
     "prec_kine",
+    "prec_tide1",
+    "prec_tide2",
+    "prec_tide4",
+    "prec_gps",
+    "prec_all",
     "prec_made",
+    "prec_night",
+    "prec_midnight",
     "rapid_static",
+    "rapid_static_tide",
     "rapid_static_nosig",
+    "rapid_static_nosig_tide",
+    "rapid_kine_nosig_tide",
 ];
 
 const STR_ROVER: &str = "rinex/STR100AUS_R_20263000000_01H_30S_MO.rnx";
@@ -65,6 +78,8 @@ fn inputs(run: &str) -> [&'static str; 2] {
         "made_slip" => ["rinex/ppp_made_slip.rnx", STR_NAV],
         "made_jump" => ["rinex/ppp_made_jump.rnx", STR_NAV],
         "prec_made" => ["rinex/ppp_made_station.rnx", STR_NAV],
+        "prec_night" => ["rinex/ppp_made_night.rnx", STR_NAV],
+        "prec_midnight" => ["rinex/ppp_made_midnight.rnx", STR_NAV],
         _ => [STR_ROVER, STR_NAV],
     }
 }
@@ -107,7 +122,7 @@ impl PppRun {
 }
 
 /// The clock file without the standard deviation of each satellite clock, as the runs
-/// `*_nosig` of the C program read it.
+/// `*_nosig*` of the C program read it.
 fn without_deviations(text: &str) -> String {
     text.lines()
         .map(|line| match line.strip_prefix("AS ") {
@@ -120,13 +135,14 @@ fn without_deviations(text: &str) -> String {
 /// The precise orbits and clocks of a run, with the antennas of the satellites of the
 /// file of the option `file-satantfile` at the time of the first epoch.
 fn products(run: &str, files: &Files, first: Time, systems: &[System]) -> PreciseProducts {
-    let name = if run.starts_with("rapid_") {
-        "str1_rapid"
-    } else {
-        "str1_ppp"
+    let name = match run {
+        "prec_night" => "night_ppp",
+        "prec_midnight" => "midnight_ppp",
+        _ if run.starts_with("rapid_") => "str1_rapid",
+        _ => "str1_ppp",
     };
     let mut clock = read_reference_bytes(&format!("precise/{name}.clk"));
-    if run.ends_with("_nosig") {
+    if run.contains("_nosig") {
         clock = without_deviations(&clock);
     }
     let mut products = PreciseProducts::default();
@@ -157,6 +173,8 @@ pub struct Files {
     pub receiver: Option<String>,
     /// The key `ant1-anttype` is `*`: the antenna and the delta of the header.
     pub header_antenna: bool,
+    /// The ocean loading file (key `file-blqfile`), below `testdata/`.
+    pub loading: Option<String>,
 }
 
 /// The options of the option file of a run. A key that is not read here is an error.
@@ -191,6 +209,20 @@ pub fn run_options(run: &str) -> (PppOptions, bool, Files) {
             ("pos1-posopt1", "on") => o.satellite_variation = true,
             ("pos1-posopt2", "on") => o.antenna_variation = true,
             ("pos1-posopt3", "on") => o.phase_windup = true,
+            ("pos1-posopt4", "on") => o.exclude_eclipsed = true,
+            ("pos1-posopt6", "on") => o.day_boundary_reset = true,
+            ("pos1-tidecorr", _) => {
+                let bits: u8 = value.parse().expect(key);
+                o.tides.solid = bits & 1 != 0;
+                o.tides.ocean = bits & 2 != 0;
+                o.tides.pole = bits & 4 != 0;
+            }
+            ("file-eopfile", _) => {
+                let path = relative(value).expect(key);
+                let records = read_erp(read_reference_bytes(&path).as_bytes()).expect(key);
+                o.tides.earth_orientation = EarthOrientationTable::try_new(records).expect(key);
+            }
+            ("file-blqfile", _) => files.loading = relative(value),
             ("file-satantfile", _) => files.satellite = relative(value),
             ("file-rcvantfile", _) => files.receiver = relative(value),
             ("ant1-anttype", "*") => files.header_antenna = true,
@@ -236,6 +268,13 @@ pub fn read_ppp_run(run: &str) -> PppRun {
         let file = read_antenna_file(testdata(path)).expect(path);
         let delta = EnuVector::from_raw([0.0; 3]);
         options.antenna_rover = set_up_antenna("*", delta, &rover.station, &file).antenna;
+    }
+    if let Some(path) = &files.loading {
+        let text = read_reference_bytes(path);
+        let station = &rover.station.marker_name;
+        options.ocean_loading_rover =
+            find_ocean_loading(text.as_bytes(), station).expect("loading file");
+        assert!(options.ocean_loading_rover.is_some(), "{station}");
     }
     PppRun {
         options,

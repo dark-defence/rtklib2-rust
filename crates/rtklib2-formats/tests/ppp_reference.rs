@@ -1,6 +1,7 @@
 //! The PPP engine against stored output of RTKLIB-EX (`testdata/reference/commands.txt`,
 //! section 76): the solution lines and the status file of 10 runs with broadcast orbits,
-//! of 9 runs with precise products and antennas, and the MOPS model.
+//! of 20 runs with precise products, antennas, tides, the eclipse test and the day
+//! boundary reset, and the MOPS model.
 //!
 //! The run with the MOPS model is compared with the output of a C program that computes the
 //! model at each call, as the engine does (known difference KD-PV1), and its positions also
@@ -11,7 +12,7 @@ mod ppp_harness;
 
 use crate::common::{Largest, assert_pos_values, parse_pos_lines, read_reference_text};
 use crate::ppp_harness::{
-    PPP_RUNS, PRECISE_RUNS, Step, read_ppp_run, solve_run, status_epochs, step,
+    PPP_RUNS, PRECISE_RUNS, PppRun, Step, read_ppp_run, solve_run, status_epochs, step,
 };
 use rtklib2_core::Error;
 use rtklib2_core::atmos::mops_delay;
@@ -21,8 +22,10 @@ use rtklib2_core::coord::{Geodetic, ecef_to_enu, ecef_to_geodetic};
 use rtklib2_core::ephemeris::Navigation;
 use rtklib2_core::obs::ObsEpoch;
 use rtklib2_core::ppp::{Ppp, PppEvent};
+use rtklib2_core::precise::PreciseProducts;
 use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::spp::{Solution, SolutionStatus};
+use rtklib2_core::tides::TideOptions;
 use rtklib2_core::time::Time;
 use std::collections::BTreeMap;
 
@@ -553,7 +556,7 @@ fn mops_delay_agrees_with_c() {
 /// The same input gives the same bits, also from a clone taken in the middle of a run.
 #[test]
 fn a_run_repeats_and_a_clone_goes_on_as_the_original() {
-    for name in ["str_grad", "wut_dyn", "made_slip"] {
+    for name in ["str_grad", "wut_dyn", "made_slip", "prec_all"] {
         let run = read_ppp_run(name);
         let epochs = run.epochs();
         let mut ppp = Ppp::new(run.options.clone()).expect("options");
@@ -572,6 +575,72 @@ fn a_run_repeats_and_a_clone_goes_on_as_the_original() {
             let next = format!("{:?}", step(&mut clone, epoch, &run.nav));
             assert!(next == first[index], "{name} epoch {index}: the clone");
         }
+    }
+}
+
+/// Values of antennas and tides that are not finite, or so large that the displacement is
+/// not finite, are not used: no panic, and the run is the one without that part.
+#[test]
+fn a_correction_that_is_not_finite_is_not_used() {
+    let text = |run: &PppRun| -> Vec<String> {
+        let steps = solve_run(run);
+        assert_eq!(steps.iter().filter(|s| s.result.is_ok()).count(), 120);
+        steps.iter().map(|s| format!("{:?}", s.result)).collect()
+    };
+    let changed = |change: &dyn Fn(&mut PreciseProducts)| {
+        let mut run = read_ppp_run("prec_all");
+        let mut products = run.nav.precise().expect("products").clone();
+        change(&mut products);
+        run.nav.set_precise(Some(products));
+        run
+    };
+    // the variation of the satellite antennas
+    let broken = changed(&|products| {
+        for (_, antenna) in &mut products.antennas {
+            antenna.variations = [[f64::NAN; 19]; 4];
+        }
+    });
+    let mut off = read_ppp_run("prec_all");
+    off.options.satellite_variation = false;
+    assert!(text(&broken) == text(&off), "variation");
+    // an ocean loading whose sum overflows
+    let mut huge = read_ppp_run("prec_all");
+    let loading = huge.options.ocean_loading_rover.as_mut().expect("loading");
+    loading.amplitudes_m = [[f64::MAX; 3]; 11];
+    loading.phases_deg = [[0.0; 3]; 11];
+    let mut still = read_ppp_run("prec_all");
+    still.options.tides = TideOptions::default();
+    assert!(text(&huge) == text(&still), "tide");
+}
+
+/// A satellite whose antenna offset in the products is not finite has no state: each epoch
+/// has a solution, and it is that of a run which excludes this satellite and no other.
+#[test]
+fn an_antenna_offset_that_is_not_finite_loses_only_its_satellite() {
+    let mut run = read_ppp_run("prec_all");
+    let plain = solve_run(&run);
+    let used = |step: &Step, satellite| {
+        let mut all = step.satellites.iter();
+        all.any(|s| s.satellite == satellite && s.frequencies[0].valid)
+    };
+    let mut products = run.nav.precise().expect("products").clone();
+    // a satellite that every epoch uses: its loss changes each of them
+    let (satellite, antenna) = products
+        .antennas
+        .iter_mut()
+        .find(|(satellite, _)| plain.iter().all(|step| used(step, *satellite)))
+        .expect("a satellite of all epochs");
+    let satellite = *satellite;
+    antenna.offsets = [[f64::NAN; 3]; 2];
+    run.nav.set_precise(Some(products));
+    let mut without = read_ppp_run("prec_all");
+    without.options.excluded_satellites = vec![satellite];
+    let steps = solve_run(&run).into_iter().zip(solve_run(&without));
+    for (index, ((lost, excluded), plain)) in steps.zip(&plain).enumerate() {
+        assert!(lost.result.is_ok(), "{index}: {:?}", lost.events);
+        assert!(!used(&lost, satellite), "{index}");
+        assert_eq!(lost.result, excluded.result, "{index}");
+        assert_ne!(lost.result, plain.result, "{index}");
     }
 }
 

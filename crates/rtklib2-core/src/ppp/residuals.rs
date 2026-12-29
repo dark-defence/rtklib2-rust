@@ -223,8 +223,9 @@ pub(super) fn residuals(
         if options.phase_windup {
             // without an attitude the satellite has no rows, and is not set out
             let velocity = state.velocity;
-            let cycles = phase_windup(data.time, state.position, velocity, place, track.windup);
-            let Some(cycles) = cycles.filter(|c| c.is_finite()) else {
+            let Some(cycles) =
+                phase_windup(data.time, state.position, velocity, place, track.windup)
+            else {
                 continue;
             };
             track.windup = cycles;
