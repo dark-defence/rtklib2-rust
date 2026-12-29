@@ -65,11 +65,6 @@ impl Tracks {
         })
     }
 
-    /// The track of a satellite, if it has one.
-    pub(super) fn get(&self, satellite: Satellite) -> Option<&Track> {
-        self.tracks.get(&satellite)
-    }
-
     /// The tracks in satellite order.
     pub(super) fn iter(&self) -> impl Iterator<Item = (&Satellite, &Track)> {
         self.tracks.iter()

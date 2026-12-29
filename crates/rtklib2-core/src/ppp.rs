@@ -2,7 +2,7 @@
 
 //! Precise point positioning (PPP) with one receiver: float solutions.
 //!
-//! [`Ppp`] takes the observations of one receiver and navigation data and gives a position
+//! [`Ppp`] takes the observations of one receiver and [`Navigation`] and gives a position
 //! from the pseudoranges and the carrier phases, as the PPP modes of RTKLIB-EX do. The
 //! position can move ([`PppMode::Kinematic`]), stand ([`PppMode::Static`]) or be given
 //! ([`PppMode::Fixed`]). The engine takes the ionosphere-free combination of two frequency
@@ -10,19 +10,98 @@
 //! [`PppTroposphere`]. The phase ambiguities stay float: RTKLIB-EX does not fix them
 //! either. With broadcast orbits and clocks the position is good to about a metre.
 //!
-//! In this version the engine is made and its options are checked; it does not yet solve.
+//! In this version [`Ppp::new`] refuses the estimated and the broadcast ionosphere, the
+//! precise and the corrected orbits, tides and antenna corrections. The default options are
+//! those of RTKLIB-EX, so a caller sets [`PppOptions::ionosphere`] to
+//! [`PppIonosphere::IonoFree`]:
+//!
+//! ```
+//! use rtklib2_core::ephemeris::Navigation;
+//! use rtklib2_core::obs::ObsEpoch;
+//! use rtklib2_core::ppp::{Ppp, PppIonosphere, PppMode, PppOptions};
+//! use rtklib2_core::time::Time;
+//! use rtklib2_core::Error;
+//!
+//! let mut options = PppOptions::default();
+//! options.ionosphere = PppIonosphere::IonoFree;
+//! options.mode = PppMode::Static;
+//! let mut ppp = Ppp::new(options)?;
+//! // an epoch without records: no solution
+//! let time = Time::from_gps_week(2300, 0.0)?;
+//! let epoch = ObsEpoch { time, satellites: Vec::new(), code_selection: None };
+//! let nav = Navigation::new(Vec::new(), None);
+//! assert_eq!(ppp.solve(&epoch, &nav), Err(Error::NoObservations));
+//! # Ok::<(), Error>(())
+//! ```
+//!
+//! # One epoch
+//!
+//! The single point position of the receiver (with the broadcast ionosphere and the
+//! Saastamoinen model), then the time update of the states, the satellite positions, and up
+//! to 8 rounds of: residuals of the predicted states, measurement update, residuals of the
+//! new states. A round ends the epoch when no residual of the new states is above 4 times
+//! its standard deviation; else the satellite with the largest one is left out for the rest
+//! of the epoch. Without a result the states keep the prediction.
+//!
+//! The states are the position (with [`PppOptions::dynamics`] also velocity and
+//! acceleration), one receiver clock for GPS (with QZSS and SBAS), GLONASS, Galileo, BeiDou
+//! and NavIC that starts new in each epoch, the zenith delay of the troposphere with two
+//! gradients when they are estimated, a code delay with 3 or more frequencies and one phase
+//! bias (m) for each satellite. A phase bias starts again after a cycle slip (loss of lock
+//! flag, jump of the geometry-free phase or of the wide-lane combination) or an outage.
+//!
+//! The ionosphere-free combination uses slot 0 and slot 1 with 2 frequencies and for
+//! GLONASS, else slot 2. So with 1 frequency no system has a combination and there is no
+//! solution, as in RTKLIB-EX. The variance of the combination is 9 times that of
+//! one measurement, as in RTKLIB-EX.
+//!
+//! The rules for the input are those of [`crate::rtk`]: an epoch without a record of the
+//! systems changes no state (known difference D15), of two records of one satellite the
+//! first one counts, a value that is not finite is refused and no state that is not finite is
+//! stored (known differences D19, D20 and K11). The measurement update is that of
+//! [`crate::rtk`] (known difference KD-RK18).
+//!
+//! # Known differences from C
+//!
+//! KD-PV1: the MOPS troposphere model ([`PppTroposphere::Mops`] and the start of an
+//! estimated zenith delay) takes the time and the place of each call. RTKLIB-EX keeps the
+//! zenith delay of the last place and computes it again only when the place moves by more
+//! than 1E-7 rad or 1 m; the season is then that of the first call. The difference of the
+//! zenith delay is at most 4E-5 m in one hour and 1E-3 m in one day.
 
 use crate::antenna::ReceiverAntenna;
+use crate::consts::CLIGHT;
 use crate::coord::EcefPosition;
-use crate::ephemeris::EphemerisSource;
+use crate::ephemeris::{EphemerisSource, Navigation};
 use crate::error::Error;
-use crate::rtk::ResidualKind;
-use crate::rtk::RtkOptions;
-use crate::rtk::state::MAX_FREQUENCIES;
+use crate::obs::ObsEpoch;
+use crate::rtk::filter;
+use crate::rtk::relative::{prepare, records, satellite_states};
+use crate::rtk::residuals::nonzero;
+use crate::rtk::state::{MAX_FREQUENCIES, ObsRecord, StateKey, States};
+use crate::rtk::{
+    AmbiguityUse, FrequencyStatus, Receiver, ResidualKind, RtkOptions, SatelliteStatus,
+};
 use crate::sat::{Satellite, System};
-use crate::spp::{SnrMask, SppIonosphere, SppOptions};
+use crate::spp::{
+    SnrMask, Solution, SolutionStatus, Spp, SppIonosphere, SppOptions, TimeOffset, Velocity,
+};
 use crate::tides::{OceanLoading, TideOptions};
+use crate::time::Time;
 use alloc::vec::Vec;
+use core::array;
+use residuals::{EpochData, Pass, residuals};
+use slip::update_biases;
+use track::Tracks;
+use update::{
+    clock_index, position, troposphere_key, update_clocks, update_code_delay, update_position,
+    update_troposphere,
+};
+
+/// Rounds of residuals and measurement update of an epoch. RTKLIB-EX value.
+const ROUNDS: usize = 8;
+/// The least number of satellites with a used phase of a PPP solution. RTKLIB-EX value.
+const MIN_SATELLITES: usize = 4;
 
 /// Position mode (RTKLIB-EX values `ppp-kine`, `ppp-static` and `ppp-fixed` of the option
 /// `pos1-posmode`).
@@ -347,12 +426,99 @@ pub enum PppEvent {
     },
 }
 
+/// A state and its variance.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StateValue {
+    /// The value.
+    pub value: f64,
+    /// Its variance.
+    pub variance: f64,
+}
+
+/// The states of the engine after the last call of [`Ppp::solve`], without the phase biases
+/// (see [`Ppp::satellites`]).
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq)]
+pub struct PppStates {
+    /// The position (ECEF, m); three zeros before the first time update.
+    pub position: [f64; 3],
+    /// The velocity (ECEF, m/s), with [`PppOptions::dynamics`] outside the fixed mode.
+    pub velocity: Option<[f64; 3]>,
+    /// The acceleration (ECEF, m/s^2), as the velocity.
+    pub acceleration: Option<[f64; 3]>,
+    /// The receiver clocks (m) of GPS (with QZSS and SBAS), GLONASS, Galileo, BeiDou and
+    /// NavIC.
+    pub clocks: [Option<StateValue>; 5],
+    /// The estimated zenith delay of the troposphere (m).
+    pub zenith_delay: Option<StateValue>,
+    /// The north and east gradients of the troposphere.
+    pub gradients: Option<[StateValue; 2]>,
+    /// The code delay of the third frequency slot (m).
+    pub code_delay: Option<StateValue>,
+}
+
+/// The fields of the solution that the engine keeps between the epochs, as RTKLIB-EX does:
+/// the single point position writes some, the PPP step the others, and a later epoch reads
+/// what an earlier one left.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Kept {
+    time: Option<Time>,
+    /// Position and velocity (ECEF).
+    rr: [f64; 6],
+    covariance: [[f64; 3]; 3],
+    velocity: Option<Velocity>,
+    clock_bias: f64,
+    time_offsets: Vec<TimeOffset>,
+    satellites: usize,
+    raim_excluded: Option<Satellite>,
+}
+
+impl Kept {
+    fn is_finite(&self) -> bool {
+        let velocity = self.velocity.iter().all(|v| {
+            v.ecef
+                .iter()
+                .chain(v.covariance.iter().flatten())
+                .all(|x| x.is_finite())
+                && v.clock_drift.is_none_or(f64::is_finite)
+        });
+        self.time.is_none_or(|t| t.frac().is_finite())
+            && self
+                .rr
+                .iter()
+                .chain(self.covariance.iter().flatten())
+                .all(|v| v.is_finite())
+            && self.clock_bias.is_finite()
+            && self.time_offsets.iter().all(|t| t.offset.is_finite())
+            && velocity
+    }
+
+    /// The offset of the clock of a system against GPS (s); 0 where there is none.
+    fn offset(&self, system: System) -> f64 {
+        self.time_offsets
+            .iter()
+            .find(|t| t.system == system)
+            .map_or(0.0, |t| t.offset)
+    }
+}
+
 /// The PPP engine of one receiver.
 ///
-/// Make it with [`Ppp::new`].
+/// Make it with [`Ppp::new`] and call [`Ppp::solve`] once for each epoch, in time order or
+/// from the last epoch to the first. A clone goes on as the original.
 #[derive(Clone, Debug)]
 pub struct Ppp {
     options: PppOptions,
+    /// The single point position.
+    spp: Spp,
+    states: States,
+    tracks: Tracks,
+    kept: Kept,
+    /// The time since the last epoch (s).
+    tt: f64,
+    events: Vec<PppEvent>,
+    processed: Option<Time>,
 }
 
 impl Ppp {
@@ -366,13 +532,401 @@ impl Ppp {
     /// loading. Gives [`Error::RoverPositionUnknown`] when the fixed position is three zeros.
     pub fn new(options: PppOptions) -> Result<Ppp, Error> {
         options.validate()?;
-        Ok(Ppp { options })
+        let spp = Spp::new(options.single_point_options());
+        Ok(Ppp {
+            options,
+            spp,
+            states: States::new(),
+            tracks: Tracks::default(),
+            kept: Kept::default(),
+            tt: 0.0,
+            events: Vec::new(),
+            processed: None,
+        })
     }
 
     /// The options of the engine, as given to [`Ppp::new`].
     pub fn options(&self) -> &PppOptions {
         &self.options
     }
+
+    /// The time of the last call that ran the PPP step: that of its solution.
+    pub fn processed_time(&self) -> Option<Time> {
+        self.processed
+    }
+
+    /// What happened in the last call of [`Ppp::solve`].
+    pub fn events(&self) -> &[PppEvent] {
+        &self.events
+    }
+
+    /// Takes one epoch of the receiver and gives its solution.
+    ///
+    /// The status is [`SolutionStatus::Ppp`]; when the PPP step has no result and
+    /// [`PppOptions::output_single`] is set, the single point solution with
+    /// [`SolutionStatus::Single`]. An error means that the epoch has no solution:
+    /// [`Error::NoObservations`] for an epoch without a record of the systems (no state
+    /// changes), [`Error::NotFinite`] for a value that is not finite (no state changes),
+    /// [`Error::TooFewSatellites`] when fewer than 4 satellites are used,
+    /// [`Error::NotConverged`] when each round leaves an outlier, the error of the
+    /// measurement update, or the error of the single point position. After those the
+    /// states keep their time update.
+    pub fn solve(&mut self, rover: &ObsEpoch, nav: &Navigation) -> Result<Solution, Error> {
+        self.events.clear();
+        self.processed = None;
+        let options = &self.options;
+        let rover = prepare(rover, &options.systems, &options.excluded_satellites);
+        if rover.satellites.is_empty() {
+            return Err(Error::NoObservations);
+        }
+        let records = records(&rover, Receiver::Rover);
+        if !records.iter().all(ObsRecord::is_finite) {
+            self.events.push(PppEvent::NotFinite);
+            return Err(Error::NotFinite);
+        }
+        let start = self.clone();
+        let result = self.epoch(&rover, &records, nav);
+        let finite = self.states.is_finite()
+            && self.tracks.is_finite()
+            && self.kept.is_finite()
+            && self.tt.is_finite();
+        if !finite {
+            *self = start;
+            self.events.clear();
+            self.events.push(PppEvent::NotFinite);
+            return Err(Error::NotFinite);
+        }
+        result
+    }
+
+    /// The steps of one epoch.
+    fn epoch(
+        &mut self,
+        rover: &ObsEpoch,
+        records: &[ObsRecord],
+        nav: &Navigation,
+    ) -> Result<Solution, Error> {
+        let previous = self.kept.time;
+        let point = self.single_point(rover, records, nav);
+        if let Err(error) = &point {
+            self.events.push(PppEvent::PointPositionFailed {
+                error: error.clone(),
+            });
+            if !self.options.dynamics {
+                return Err(error.clone());
+            }
+        }
+        self.processed = self.kept.time;
+        if let (Some(previous), Some(time)) = (previous, self.kept.time) {
+            self.tt = time - previous;
+        }
+        let mut status =
+            (point.is_ok() && self.options.output_single).then_some(SolutionStatus::Single);
+        let mut failure = point.err();
+        self.time_update(rover, records, nav);
+        match self.measurement_update(rover, records, nav) {
+            Ok(()) => {
+                let used = self.store_result(records);
+                status = (used >= MIN_SATELLITES).then_some(SolutionStatus::Ppp);
+                if status.is_none() {
+                    failure = Some(Error::TooFewSatellites { used });
+                }
+            }
+            Err(error) => failure = Some(error),
+        }
+        let kept = &self.kept;
+        match (status, kept.time) {
+            (Some(status), Some(time)) => Ok(Solution {
+                time,
+                position: EcefPosition::from_raw([kept.rr[0], kept.rr[1], kept.rr[2]]),
+                covariance: kept.covariance,
+                clock_bias: kept.clock_bias,
+                time_offsets: kept.time_offsets.clone(),
+                status,
+                satellites: kept.satellites,
+                age: None,
+                ratio: None,
+                raim_excluded: kept.raim_excluded,
+                velocity: kept.velocity,
+            }),
+            _ => Err(failure.unwrap_or(Error::NoObservations)),
+        }
+    }
+
+    /// The single point position, and its writes into the kept solution and the tracks.
+    fn single_point(
+        &mut self,
+        rover: &ObsEpoch,
+        records: &[ObsRecord],
+        nav: &Navigation,
+    ) -> Result<(), Error> {
+        let kept = &mut self.kept;
+        let start = [kept.rr[0], kept.rr[1], kept.rr[2]];
+        let result = self.spp.solve_for_rtk(start, rover, nav);
+        kept.time = Some(result.time);
+        kept.raim_excluded = None;
+        if let Some(estimate) = &result.estimate {
+            // the position at convergence, also when the validation rejects it
+            let [x, y, z] = estimate.position.into_array();
+            kept.rr = [x, y, z, 0.0, 0.0, 0.0];
+            kept.covariance = estimate.covariance;
+            kept.clock_bias = estimate.clock_bias;
+            kept.time_offsets = estimate.time_offsets.clone();
+            kept.satellites = estimate.satellites;
+            kept.velocity = None;
+        }
+        self.tracks.start_epoch();
+        for record in records {
+            let track = self.tracks.track_mut(record.satellite);
+            track.snr = record.snr.map(|snr| snr.unwrap_or(0.0));
+        }
+        for record in &result.records {
+            let track = self.tracks.track_mut(record.satellite);
+            track.azel = record.azel.map(|(azimuth, elevation)| [azimuth, elevation]);
+            if record.used {
+                track.spp_valid = true;
+                track.code_residual = nonzero(record.residual);
+            }
+        }
+        let single = result.result?;
+        kept.raim_excluded = single.raim_excluded;
+        if let Some(velocity) = single.velocity {
+            kept.rr[3..].copy_from_slice(&velocity.ecef);
+            kept.velocity = Some(velocity);
+        }
+        Ok(())
+    }
+
+    /// The time update of all states, with the slip tests.
+    fn time_update(&mut self, rover: &ObsEpoch, records: &[ObsRecord], nav: &Navigation) {
+        let Ppp {
+            options,
+            states,
+            tracks,
+            kept,
+            tt,
+            events,
+            ..
+        } = self;
+        update_position(states, options, *tt, &kept.rr, events);
+        let systems = [
+            System::Glonass,
+            System::Galileo,
+            System::BeiDou,
+            System::Navic,
+        ];
+        update_clocks(states, kept.clock_bias, systems.map(|s| kept.offset(s)));
+        if matches!(
+            options.troposphere,
+            PppTroposphere::EstimateZenith | PppTroposphere::EstimateZenithAndGradient
+        ) {
+            let time = kept.time.unwrap_or(rover.time);
+            let place = [kept.rr[0], kept.rr[1], kept.rr[2]];
+            update_troposphere(states, options, *tt, time, place);
+        }
+        update_code_delay(states, options);
+        update_biases(states, tracks, records, options, nav, *tt, events);
+    }
+
+    /// Up to [`ROUNDS`] rounds of residuals, measurement update and outlier test. The new
+    /// states are stored only when a round ends without an outlier.
+    fn measurement_update(
+        &mut self,
+        rover: &ObsEpoch,
+        records: &[ObsRecord],
+        nav: &Navigation,
+    ) -> Result<(), Error> {
+        // the records of the ephemeris are those of the time of the first observation
+        let satellites = satellite_states(rover, rover.time, nav, self.options.ephemeris);
+        let data = EpochData {
+            records,
+            satellites: &satellites,
+            options: &self.options,
+            nav,
+        };
+        let mut excluded = alloc::vec![false; records.len()];
+        for round in 0..ROUNDS {
+            let predicted = residuals(
+                &data,
+                Pass::Predicted(round),
+                &self.states,
+                &mut self.tracks,
+                &mut excluded,
+                &mut self.events,
+            );
+            let m = predicted.rows.len();
+            if m == 0 {
+                self.events.push(PppEvent::NoValidRows { round });
+                return Err(Error::TooFewSatellites { used: 0 });
+            }
+            let mut r = alloc::vec![0.0; m * m];
+            for (i, variance) in predicted.variances.iter().enumerate() {
+                r[i + i * m] = *variance;
+            }
+            let mut trial = self.states.clone();
+            if let Err(error) = filter::update(&mut trial, &predicted.rows, &r) {
+                self.events.push(PppEvent::FilterFailed {
+                    round,
+                    error: error.clone(),
+                });
+                return Err(error);
+            }
+            let updated = residuals(
+                &data,
+                Pass::Updated(round),
+                &trial,
+                &mut self.tracks,
+                &mut excluded,
+                &mut self.events,
+            );
+            if updated.accepted {
+                self.states = trial;
+                return Ok(());
+            }
+        }
+        self.events.push(PppEvent::IterationLimit);
+        Err(Error::NotConverged)
+    }
+
+    /// Writes the states of a round that was accepted into the kept solution and counts the
+    /// satellites whose phase was used.
+    fn store_result(&mut self, records: &[ObsRecord]) -> usize {
+        let Ppp {
+            options,
+            states,
+            tracks,
+            kept,
+            ..
+        } = self;
+        let mut used = 0;
+        for record in records {
+            let track = tracks.track_mut(record.satellite);
+            if track.valid {
+                track.lock = track.lock.wrapping_add(1);
+                track.outage = 0;
+                used += 1;
+            }
+        }
+        kept.satellites = used;
+        kept.rr[..3].copy_from_slice(&position(states));
+        kept.covariance = block(states, 0);
+        if options.dynamics {
+            for (i, value) in kept.rr.iter_mut().enumerate().skip(3) {
+                *value = states.value(StateKey::Position(i));
+            }
+            kept.velocity = states.contains(StateKey::Position(3)).then(|| Velocity {
+                ecef: [kept.rr[3], kept.rr[4], kept.rr[5]],
+                covariance: block(states, 3),
+                clock_drift: None,
+            });
+        }
+        let clock = |i| states.value(StateKey::Clock(i));
+        kept.clock_bias = clock(0) / CLIGHT;
+        let filtered = [System::Glonass, System::Galileo, System::BeiDou];
+        let mut offsets: Vec<TimeOffset> = filtered
+            .into_iter()
+            .filter(|system| options.systems.contains(system))
+            .map(|system| TimeOffset {
+                system,
+                offset: (clock(clock_index(system)) - clock(0)) / CLIGHT,
+            })
+            .collect();
+        // RTKLIB-EX keeps those of NavIC and QZSS of the single point position
+        offsets.extend(
+            kept.time_offsets
+                .iter()
+                .filter(|t| !filtered.contains(&t.system)),
+        );
+        kept.time_offsets = offsets;
+        for (_, track) in tracks.iter_mut() {
+            for (count, slip) in track.slip_count.iter_mut().zip(track.slip) {
+                *count = count.wrapping_add(u32::from(slip));
+            }
+        }
+        used
+    }
+
+    /// The states after the last call of [`Ppp::solve`].
+    pub fn states(&self) -> PppStates {
+        let states = &self.states;
+        let held = |key| {
+            states.contains(key).then(|| StateValue {
+                value: states.value(key),
+                variance: states.variance(key),
+            })
+        };
+        let vector = |first: usize| {
+            states
+                .contains(StateKey::Position(first))
+                .then(|| [0, 1, 2].map(|i| states.value(StateKey::Position(first + i))))
+        };
+        PppStates {
+            position: position(states),
+            velocity: vector(3),
+            acceleration: vector(6),
+            clocks: array::from_fn(|i| held(StateKey::Clock(i))),
+            zenith_delay: held(troposphere_key(0)),
+            gradients: held(troposphere_key(1))
+                .zip(held(troposphere_key(2)))
+                .map(|(north, east)| [north, east]),
+            code_delay: held(StateKey::CodeDelay),
+        }
+    }
+
+    /// The satellites that the engine has seen, in the order of [`Satellite`], with the
+    /// values of the last call of [`Ppp::solve`].
+    ///
+    /// Each has one entry for each frequency of [`PppOptions::frequencies`]. The residuals,
+    /// the use, the lock count, the outage count, the rejected residuals and the phase bias
+    /// (m) are those of the ionosphere-free combination and stand in the first entry, except
+    /// that the rejected residuals are counted as in RTKLIB-EX (see
+    /// [`PppEvent::OutlierRejected`]): a code residual after the update counts in the second
+    /// entry. The azimuth and elevation are those of the single point position.
+    pub fn satellites(&self) -> Vec<SatelliteStatus> {
+        self.tracks
+            .iter()
+            .map(|(&satellite, track)| {
+                let bias = StateKey::Bias(0, satellite);
+                let frequencies = (0..self.options.frequencies)
+                    .map(|f| {
+                        let first = f == 0;
+                        FrequencyStatus {
+                            code_residual: track.code_residual.filter(|_| first),
+                            phase_residual: track.phase_residual.filter(|_| first),
+                            valid: track.valid && first,
+                            snr_rover: nonzero(f64::from(track.snr[f])),
+                            slip: u8::from(track.slip[f]),
+                            lock: if first { track.lock } else { 0 },
+                            channel_bias: None,
+                            ambiguity: AmbiguityUse::NotUsed,
+                            outage: if first { track.outage } else { 0 },
+                            slip_count: track.slip_count[f],
+                            reject_count: track.reject_count[f],
+                            bias: nonzero(self.states.value(bias)).filter(|_| first),
+                            bias_variance: nonzero(self.states.variance(bias)).filter(|_| first),
+                        }
+                    })
+                    .collect();
+                SatelliteStatus {
+                    satellite,
+                    spp_valid: track.spp_valid,
+                    azimuth: track.azel.map(|azel| azel[0]),
+                    elevation: track.azel.map(|azel| azel[1]),
+                    frequencies,
+                    ionosphere: None,
+                    fixed_ionosphere: None,
+                }
+            })
+            .collect()
+    }
+}
+
+/// The covariance of the three position states from `first`: the variances and, on both
+/// sides, the elements (1,0), (2,1) and (2,0) of the block, as RTKLIB-EX gives them.
+fn block(states: &States, first: usize) -> [[f64; 3]; 3] {
+    let p = |a, b| states.covariance(StateKey::Position(first + a), StateKey::Position(first + b));
+    let (xy, yz, zx) = (p(1, 0), p(2, 1), p(2, 0));
+    [[p(0, 0), xy, zx], [xy, p(1, 1), yz], [zx, yz, p(2, 2)]]
 }
 
 mod residuals;
