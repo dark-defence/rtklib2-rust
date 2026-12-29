@@ -787,10 +787,14 @@ fn the_corrections_of_each_slot_come_off_before_the_combination() {
 /// antenna counts only with its option.
 #[test]
 fn the_receiver_and_the_satellite_antenna_correct_the_range() {
-    let mut antenna = SatelliteAntenna::default();
-    antenna.variations = [[0.25; 19]; 4];
-    let mut products = PreciseProducts::default();
-    products.antennas = vec![(gps(1), antenna)];
+    let antenna = SatelliteAntenna {
+        variations: [[0.25; 19]; 4],
+        ..SatelliteAntenna::default()
+    };
+    let products = PreciseProducts {
+        antennas: vec![(gps(1), antenna)],
+        ..PreciseProducts::default()
+    };
     let mut nav = Navigation::new(Vec::new(), None);
     nav.set_precise(Some(products));
     let (r, state) = seen(System::Gps, 1, 0.0, 1.0);

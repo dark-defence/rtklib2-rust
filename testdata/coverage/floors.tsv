@@ -40,6 +40,7 @@ crates/rtklib2-core/src/post/marks.rs	none	new
 crates/rtklib2-core/src/post/one.rs	none	new
 crates/rtklib2-core/src/post/pairs.rs	none	new
 crates/rtklib2-core/src/ppp.rs	none	new
+crates/rtklib2-core/src/ppp/corrections.rs	none	new
 crates/rtklib2-core/src/ppp/residuals.rs	none	new
 crates/rtklib2-core/src/ppp/slip.rs	none	new
 crates/rtklib2-core/src/ppp/track.rs	none	new
