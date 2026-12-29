@@ -7,6 +7,7 @@ Pages: [library](library.md), [convbin](convbin.md), [rnx2rtkp](rnx2rtkp.md),
 [str2str](str2str.md), [GUI](gui.md), [fixed C defects](fixed-c-defects.md).
 
 The rows of this page are listed by area, in this order: Time and coordinates (4);
+Precise point positioning (1);
 Navigation data (18); Positioning (3); RTK (9); Post-processing (7); Solution and text
 formats (10); Option files (2); RINEX (14); RTCM 3 (13); UBX (11); Converter (8);
 Streams and stream server (61); NTRIP (20); Programs (15). The group "Kept as in C"
