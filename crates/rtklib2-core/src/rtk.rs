@@ -375,18 +375,18 @@ pub use ambiguity::{
 
 mod atmosphere;
 
-mod state;
+pub(crate) mod state;
 pub(crate) use state::MAX_FREQUENCIES;
 
-mod filter;
+pub(crate) mod filter;
 
 mod interpolation;
 
-mod relative;
+pub(crate) mod relative;
 
-mod residuals;
+pub(crate) mod residuals;
 
-mod slip;
+pub(crate) mod slip;
 mod update;
 
 // RTKLIB-EX defaults of the options.

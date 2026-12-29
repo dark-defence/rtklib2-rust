@@ -187,7 +187,7 @@ impl SolutionCopy {
 /// records, so it keeps one of two records of a satellite without a fixed rule; the port
 /// keeps the first (known difference K19 of the module documentation of
 /// `rtklib2_formats::rinex::read_obs`).
-fn prepare(epoch: &ObsEpoch, systems: &[System], excluded: &[Satellite]) -> ObsEpoch {
+pub(crate) fn prepare(epoch: &ObsEpoch, systems: &[System], excluded: &[Satellite]) -> ObsEpoch {
     let mut satellites: Vec<SatObs> = epoch
         .satellites
         .iter()
@@ -208,7 +208,7 @@ fn prepare(epoch: &ObsEpoch, systems: &[System], excluded: &[Satellite]) -> ObsE
 /// The records of an epoch in the slot layout of RTKLIB-EX. The decoder code comes from its
 /// source record, independently of pseudorange presence. RINEX/header and explicit best mode
 /// keep code-from-pseudorange semantics.
-fn records(epoch: &ObsEpoch, receiver: Receiver) -> Vec<ObsRecord> {
+pub(crate) fn records(epoch: &ObsEpoch, receiver: Receiver) -> Vec<ObsRecord> {
     let selection = epoch.code_selection.as_ref();
     epoch
         .satellites
@@ -238,7 +238,7 @@ fn records(epoch: &ObsEpoch, receiver: Receiver) -> Vec<ObsRecord> {
 /// The satellite states of the records of an epoch. The record of the ephemeris is chosen
 /// with `selection_time`, the time of the first rover observation, the transmission time
 /// comes from the first pseudorange of the record.
-pub(super) fn satellite_states(
+pub(crate) fn satellite_states(
     epoch: &ObsEpoch,
     selection_time: Time,
     nav: &Navigation,
