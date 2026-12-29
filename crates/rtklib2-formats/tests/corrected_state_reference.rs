@@ -496,3 +496,88 @@ fn other_sources_ignore_the_corrections() {
         assert_eq!(solve_spp(options, nav), without, "{source:?}");
     }
 }
+
+/// The single point run and the static run of STR1 with `change` made to the store after
+/// the messages of each epoch.
+fn solve_with(change: impl Fn(&mut Corrections)) -> [Vec<Solution>; 2] {
+    let mut nav = numbered_nav();
+    let mut stream = Stream::new();
+    let mut spp = Spp::new(spp_options());
+    let (options, base_position) = rtk_setup("rtk_ssr_static.conf");
+    let mut rtk = Rtk::new(options).unwrap();
+    let (rover, base) = static_pair();
+    let both = rover.iter().zip(&base).map(|(rover, base)| {
+        stream.apply_up_to(rover.time, nav.corrections_mut());
+        change(nav.corrections_mut());
+        let single = spp.solve(rover, &nav).unwrap();
+        let relative = rtk.solve(rover, base, &base_position, &nav).unwrap();
+        (single, relative)
+    });
+    let (single, relative) = both.unzip();
+    [single, relative]
+}
+
+/// Known difference D20: a satellite with a correction that is not finite is left out, as
+/// a satellite without corrections, and the other satellites give the solutions.
+#[test]
+fn a_satellite_with_a_correction_that_is_not_finite_is_left_out() {
+    let satellite = Satellite::new(System::Gps, 5).unwrap();
+    let without = solve_with(|store| store.remove(satellite));
+    let clean = solve_with(|_| {});
+    for (clean, without) in clean.iter().zip(&without) {
+        assert!(clean[0].satellites > without[0].satellites);
+    }
+    let not_finite = solve_with(|store| {
+        let entry = store.satellite(satellite).unwrap();
+        let mut clock = entry.clock.clone().unwrap();
+        clock.polynomial[0] = f64::NAN;
+        store.apply(satellite, CorrectionPart::Clock(clock));
+    });
+    assert_eq!(not_finite, without);
+}
+
+/// Both epochs of a relative run select their records at the time of the rover epoch. The
+/// base epoch is 30 s earlier. Of each GPS record with a `toe` after the rover time a copy
+/// with bad health is added that is the nearest record at the base time only.
+#[test]
+fn a_relative_run_selects_the_base_records_at_the_rover_time() {
+    let (rover, base) = static_pair();
+    let (rover, base) = (&rover[2], &base[1]);
+    assert_eq!(rover.time - base.time, 30.0);
+    let (mut options, base_position) = rtk_setup("rtk_ssr_static.conf");
+    options.ephemeris = EphemerisSource::Broadcast;
+    let solve = |nav: &Navigation| {
+        let mut rtk = Rtk::new(options.clone()).unwrap();
+        rtk.solve(rover, base, &base_position, nav).unwrap()
+    };
+    let nav = str1_nav();
+    let mut records = nav.ephemerides().to_vec();
+    let mut copies = 0;
+    for record in &rover.satellites {
+        let satellite = record.satellite;
+        if satellite.system() != System::Gps {
+            continue;
+        }
+        if let Some(eph) = nav.select(satellite, rover.time)
+            && eph.toe - rover.time > 0.0
+        {
+            let mut copy = eph.clone();
+            copy.toe = rover.time + (-30.0 - (eph.toe - rover.time));
+            copy.svh = 1;
+            records.push(copy);
+            copies += 1;
+        }
+    }
+    assert!(copies > 0);
+    let mut with_copies = nav.clone();
+    with_copies.replace_ephemerides(records);
+    let mut nearest_at_base = 0;
+    for record in &rover.satellites {
+        let satellite = record.satellite;
+        let healthy = nav.select(satellite, rover.time);
+        assert_eq!(with_copies.select(satellite, rover.time), healthy);
+        nearest_at_base += usize::from(with_copies.select(satellite, base.time) != healthy);
+    }
+    assert_eq!(nearest_at_base, copies);
+    assert_eq!(solve(&with_copies), solve(&nav));
+}

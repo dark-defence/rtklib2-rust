@@ -551,6 +551,7 @@ Programs (8).
 - C place: `src/pntpos.c`: function `estpos`, line 413; function `resdop`, lines
   565 and 587; function `estvel`, lines 608-630.
 - C place: `src/ephemeris.c`: function `satposs`, lines 797, 804 and 818-822.
+- C place: `src/ephemeris.c`: function `satpos_ssr`, lines 672-677.
 - C does: C tests no value for NaN. A NaN phase gives a NaN bias (`udbias`), the offset
   adds it to every phase bias of the frequency, `filter` stores NaN states, and the
   single point solution of the next epoch starts from that position (`estpos`) and
@@ -560,13 +561,16 @@ Programs (8).
   608-630) does not test the Doppler for NaN: it stores a velocity only when the step
   is below 1E-6, so a NaN Doppler of a satellite that it uses gives no velocity. The
   Doppler slip test (`detslp_dop`, lines 780 and 796) compares with `<` and `>`, so a
-  NaN gives no slip.
+  NaN gives no slip. A correction of orbit or clock that is NaN passes the size limits
+  (`satpos_ssr`, line 672), and the satellite gets a NaN state.
 - rtklib2 does: Non-finite UBX observations become missing. RTK refuses a non-finite
   input or final state and restores the state from before the call. The single point
   solution gives an error for such an epoch (a normal matrix that is not finite gives
   `Error::SingularMatrix`), or with RAIM the solution of a trial without that record,
   and moves its start position only at convergence. An infinite pseudorange deviation is
   the exception: with the receiver error term on, the satellite gets the weight 0.
+  A satellite with a correction of orbit or clock that is not finite has no state; the
+  other satellites stay in use.
 - Effect: A NaN does not spread into the filter state. On data where every value is
   finite this adds no difference. This page does not claim that real data holds a
   non-finite value.

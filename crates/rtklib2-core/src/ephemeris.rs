@@ -1369,6 +1369,10 @@ impl Navigation {
     /// has none. `health` is that of the record. Such a source gives `None` for a
     /// satellite without usable corrections or without the record.
     ///
+    /// Known difference D20 from C: a correction whose offset or clock is not finite is
+    /// not usable. RTKLIB-EX gives a state with NaN values. A decoder gives finite values
+    /// only, so this is a rule for a store that the caller fills.
+    ///
     /// [`RangeAccuracy::variance`]: crate::corrections::RangeAccuracy::variance
     ///
     /// Precise gives `None` without products, without a clock at one of the two times

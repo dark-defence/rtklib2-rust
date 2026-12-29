@@ -53,7 +53,7 @@ fn ages(validity: Validity, time: Time) -> (f64, f64) {
 }
 
 /// The corrections of a satellite at the transmission time `time`; `None` when the orbit
-/// or the clock is missing, too old or too large, or their issues differ.
+/// or the clock is missing, too old, too large or not finite, or their issues differ.
 fn correction_at(entry: &SatelliteCorrections, time: Time) -> Option<Correction> {
     let orbit = entry.orbit.as_ref()?;
     let clock = entry.clock.as_ref()?;
@@ -74,10 +74,9 @@ fn correction_at(entry: &SatelliteCorrections, time: Time) -> Option<Correction>
     {
         range += high.offset;
     }
-    if norm(&offset) > MAX_OFFSET || range.abs() > MAX_CLOCK {
-        return None;
-    }
-    Some(Correction {
+    // Both comparisons are false for NaN, so a value that is not finite is not usable.
+    let usable = norm(&offset) <= MAX_OFFSET && range.abs() <= MAX_CLOCK;
+    usable.then_some(Correction {
         issue: orbit.ephemeris_issue,
         offset,
         clock: range,

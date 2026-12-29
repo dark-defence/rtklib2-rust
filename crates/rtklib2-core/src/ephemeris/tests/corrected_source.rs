@@ -295,3 +295,38 @@ fn a_satellite_without_corrections_has_no_state() {
     let state = state_of(&nav, source, at_toe()).unwrap();
     assert!((state.variance - 0.00275 * 0.00275).abs() < 1e-18);
 }
+
+// Source: known difference D20 in the documentation of `satellite_state_from`: a
+// correction that is not finite gives no state.
+#[test]
+fn a_correction_that_is_not_finite_gives_no_state() {
+    type Values = ([f64; 3], [f64; 3], [f64; 3], f64, f64);
+    let finite: Values = ([0.0; 3], [0.0; 3], [0.0; 3], 0.0, 0.0);
+    let found = |(offset, rate, clock, high, interval): Values| {
+        let mut nav = Navigation::new(vec![on_the_x_axis(7)], None);
+        let validity = Validity::new(at_toe(), interval, 1);
+        let orbit = OrbitCorrection::new(validity, 7, offset, rate);
+        let clock = ClockCorrection::new(validity, clock);
+        let high = HighRateClock::new(Validity::new(at_toe(), 0.0, 1), high);
+        let store = nav.corrections_mut();
+        store.apply(gps(1), CorrectionPart::Orbit(orbit));
+        store.apply(gps(1), CorrectionPart::Clock(clock));
+        store.apply(gps(1), CorrectionPart::HighRateClock(high));
+        state_of(&nav, EphemerisSource::CorrectedAntenna, at_toe()).is_some()
+    };
+    assert!(found(finite));
+    for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        for i in 0..3 {
+            let mut values = [finite; 3];
+            values[0].0[i] = bad;
+            values[1].1[i] = bad;
+            values[2].2[i] = bad;
+            for (part, case) in values.into_iter().enumerate() {
+                assert!(!found(case), "part {part}, value {i}: {bad}");
+            }
+        }
+        assert!(!found((finite.0, finite.1, finite.2, bad, 0.0)), "{bad}");
+    }
+    // Half of an infinite interval is taken off the age: 0 * infinity is NaN.
+    assert!(!found((finite.0, finite.1, finite.2, 0.0, f64::INFINITY)));
+}
