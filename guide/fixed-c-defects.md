@@ -1843,6 +1843,19 @@ Programs (8).
   `str2str` (after the prefix `-EPHALL `, `src/streamsvr.c` line 114), has no defined
   result in C. Every shorter text that is accepted gives the result of C.
 
+### KD-RS1
+
+- Kind: data loss or damage of a file.
+- Defined in: `rtklib2_formats::rtcm3::SsrMessage` (file
+  `crates/rtklib2-formats/src/rtcm3/ssr.rs`).
+- C place: `src/rtcm3.c`: function `decode_ssr7`, line 2031.
+- C does: Before a phase bias of a message with an RTCM number, asks for 49 bits that are
+  left, but a bias has 32. The last bias of the last satellite of a message is lost. The
+  message of the IGS is not affected.
+- rtklib2 does: Asks for 32 bits.
+- Effect: One phase bias more in each such message. No engine uses phase biases, so no
+  position changes. Seen with made-up messages only.
+
 ### KD-RS2
 
 - Kind: data loss or damage of a file.

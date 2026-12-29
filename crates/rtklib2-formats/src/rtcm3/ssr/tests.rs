@@ -157,6 +157,28 @@ fn accuracy_and_high_rate_clock() {
     }
 }
 
+/// The last bias of an RTCM phase bias message is read although the frame ends right
+/// after it (KD-RS1): 1C and 1P of G07.
+#[test]
+fn last_phase_bias_is_read() {
+    let mut fields = vec![
+        (20, 1030),
+        (4, 2),
+        (1, 0),
+        (4, 3),
+        (16, 500),
+        (4, 6),
+        (2, 0),
+    ];
+    fields.extend([(6, 1), (6, 7), (5, 2), (9, 0), (8, 0)]);
+    fields.extend([(5, 0), (7, 0), (20, 100), (5, 1), (7, 0), (20, 200)]);
+    let got = message(decoder().decode_frame(&frame(1265, &fields)));
+    let CorrectionPart::PhaseBiases(biases) = &got.parts[0].1 else {
+        panic!("no phase biases");
+    };
+    assert_eq!(biases.values, [(Code::L1C, 0.01), (Code::L1P, 0.02)]);
+}
+
 /// IGS GPS phase biases (subtype 26): yaw 64 steps of 180/256 degrees, rate -16 steps of
 /// 180/8192 degrees per second, 1C of 5000 steps of 0.1 mm. A converter takes the message
 /// as data also with the sync flag.

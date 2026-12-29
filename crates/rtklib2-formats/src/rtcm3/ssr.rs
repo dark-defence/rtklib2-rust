@@ -75,9 +75,6 @@ const PHASE_BIAS_BITS: usize = 20;
 const PHASE_BIAS_STEP: f64 = 1e-4;
 /// Bits of a phase bias signal.
 const PHASE_SIGNAL_BITS: usize = SIGNAL_BITS + INTEGER_BITS + PHASE_BIAS_BITS;
-/// Bits that must be left for a signal of an RTCM number. RTKLIB-EX value: a signal has
-/// [`PHASE_SIGNAL_BITS`].
-const RTCM_PHASE_NEED: usize = 49;
 
 /// Widths and steps of the radial, along-track and cross-track offsets (m).
 const OFFSET_FIELDS: [(usize, f64); 3] = [(22, 1e-4), (20, 4e-4), (20, 4e-4)];
@@ -198,6 +195,9 @@ struct Layout {
 ///
 /// Known differences from RTKLIB-EX:
 ///
+/// - KD-RS1: all biases of a phase bias message with an RTCM number are read. RTKLIB-EX
+///   asks for 49 bits for a bias of 32 bits, so the last bias of the last satellite is
+///   lost.
 /// - KD-RS2: each layer keeps its coefficients. RTKLIB-EX clears those of all layers for
 ///   each layer, so only the last one stays.
 /// - KD-RS3: a message that is too short for its head or its layers is refused and does
@@ -652,10 +652,6 @@ fn phase_bias_records(
     parts: &mut Vec<(Satellite, CorrectionPart)>,
 ) -> Result<(), Error> {
     let record = layout.satellite_bits() + SIGNAL_COUNT_BITS + YAW_BITS + YAW_RATE_BITS;
-    let need = match layout.igs {
-        Some(_) => PHASE_SIGNAL_BITS,
-        None => RTCM_PHASE_NEED,
-    };
     for _ in 0..head.count {
         if !fields.has(record) {
             break;
@@ -666,7 +662,7 @@ fn phase_bias_records(
         let yaw_rate = f64::from(fields.signed(YAW_RATE_BITS)?) / YAW_RATE_STEPS * HALF_TURN;
         let mut values = BTreeMap::new();
         for _ in 0..count {
-            if !fields.has(need) {
+            if !fields.has(PHASE_SIGNAL_BITS) {
                 break;
             }
             let signal = fields.unsigned(SIGNAL_BITS)? as usize;

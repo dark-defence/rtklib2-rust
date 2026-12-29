@@ -206,30 +206,6 @@ fn comparable(message: &SsrMessage, expected: &Expected<'_>) -> Corrections {
     result
 }
 
-/// Takes the values that the port may lack out of the reference: of a phase bias message
-/// with an RTCM number, one bias of the last satellite.
-fn allow_missing(message: &SsrMessage, got: &Corrections, expected: &mut Expected<'_>) {
-    if message.igs_subtype.is_some() {
-        return;
-    }
-    let Some((satellite, CorrectionPart::PhaseBiases(_))) = message.parts.last() else {
-        return;
-    };
-    let port = got
-        .satellite(*satellite)
-        .and_then(|c| c.phase_biases.clone());
-    let c = expected.corrections.satellite(*satellite);
-    let c = c.and_then(|c| c.phase_biases.clone());
-    if let (Some(port), Some(c)) = (port, c)
-        && port.values.len() + 1 == c.values.len()
-        && port.values.iter().all(|value| c.values.contains(value))
-    {
-        expected
-            .corrections
-            .apply(*satellite, CorrectionPart::PhaseBiases(port));
-    }
-}
-
 fn frames(name: &str) -> Vec<Rtcm3Frame> {
     read_rtcm3_frames(&read_bytes(&format!("rtcm/ssr_{name}.rtcm3")), 64).0
 }
@@ -244,7 +220,7 @@ fn decoder() -> Rtcm3Decoder {
 /// Compares all messages of a file and gives the number of lines of each tag.
 fn check(file: &str, count: usize) -> Vec<(&'static str, usize)> {
     let text = read_reference_text("ssr_messages.txt");
-    let mut messages = expected(&text, file);
+    let messages = expected(&text, file);
     let frames = frames(file);
     assert_eq!((frames.len(), messages.len()), (count, count));
     let mut decoder = decoder();
@@ -253,7 +229,7 @@ fn check(file: &str, count: usize) -> Vec<(&'static str, usize)> {
     ]
     .map(|tag| (tag, 0))
     .into();
-    for (frame, c) in frames.iter().zip(&mut messages) {
+    for (frame, c) in frames.iter().zip(&messages) {
         let line = c.line;
         assert_eq!(frame.number(), c.number, "{line}");
         let before = decoder.time();
@@ -293,7 +269,6 @@ fn check(file: &str, count: usize) -> Vec<(&'static str, usize)> {
             other => panic!("{line}: result {other}"),
         }
         let got = comparable(&message, c);
-        allow_missing(&message, &got, c);
         assert_eq!(got, c.corrections, "{line}");
     }
     tags
