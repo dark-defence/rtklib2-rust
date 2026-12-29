@@ -151,6 +151,15 @@ fn each_target_reaches_its_decoder() {
     }
 }
 
+// Each frame of the file of state space messages is one that the decoder takes: 84
+// messages (`testdata/reference/commands.txt`, section 74).
+#[test]
+fn rtcm3_targets_take_state_space_messages() {
+    let messages = testdata("rtcm/ssr_kinds.rtcm3");
+    assert_eq!(rtcm3_stream(&messages), 84);
+    assert_eq!(rtcm3_messages(&packed_rtcm(&messages)), 84);
+}
+
 // The target `rinex_nav` reads with the SP3 reader and the clock reader too: the two
 // stored files have 8 orbit records and more than 100 clock records.
 #[test]
