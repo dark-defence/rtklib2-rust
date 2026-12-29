@@ -32,8 +32,8 @@ row is complete on its own. Unless a row says so, it makes no claim that the cas
 happens in real data. A row says when a stored run of the tests reaches the case.
 
 Areas of this page, in order: Time and coordinates (1); Earth rotation and ocean loading
-(5); Navigation data (2); Precise orbits and clocks (7);
-RTK (23);
+(5); Navigation data (2); Precise orbits and clocks (8);
+RTK (24);
 Post-processing (8); Solution and text formats (26); Option files (6); RINEX (12);
 RTCM 3 (17); UBX (11); Converter (5); Streams and stream server (9); NTRIP (5);
 Programs (8).
@@ -271,6 +271,23 @@ Programs (8).
 - rtklib2 does: Sorts the records and then fills.
 - Effect: With two made-up files of two days in the wrong order, C gives a standard
   deviation that is not a number. Seen in made-up files only.
+
+### KD-WU1
+
+- Kind: a value computed from the wrong input.
+- Defined in: `rtklib2_core::attitude` (file `crates/rtklib2-core/src/attitude.rs`).
+- C place: `src/ppp.c`: function `sat_yaw`, lines 276-277.
+- C does: Two angles of the satellite attitude are arc cosines of the product of two
+  unit vectors: the orbit angle and the angle of the sun above the orbit plane. Rounding
+  can give a product just above 1 or below -1, the arc cosine is then not a number, and
+  so is the phase wind-up. The stored wind-up of the satellite stays not a number in the
+  epochs after it.
+- rtklib2 does: Holds the two products within -1 and 1 before the arc cosine.
+- Effect: Every other value is the same. Seen with made-up satellite positions only.
+  The orbit angle needs a satellite in the direction of the sun within its orbit plane;
+  a moving satellite is there for less than a millisecond in an orbit. The other angle
+  needs a sun along the normal of the orbit plane; the orbits of navigation satellites
+  do not reach this (their inclination plus 23.4 degrees is below 90).
 
 ## RTK
 
@@ -648,7 +665,8 @@ Programs (8).
   numbers of RTKLIB-EX stays in the list as a receiver antenna with no offset.
 - rtklib2 does: An entry is a satellite antenna only when this field is a system letter
   and two digits, with any number. A receiver with such a serial number (for example
-  `G12`) is left out without a note.
+  `G12`) is not read as a receiver antenna. A satellite above the satellite numbers of
+  this library is left out without a note.
 - Effect: An individual calibration with a numeric serial number keeps its GPS offsets.
   The IGS file `igs14.atx` has 382 receiver antennas, none with a serial number, and 326
   satellite antennas; 8 of these (`E51`, `E52`, `C56` to `C61`) are above the numbers of
@@ -661,12 +679,40 @@ Programs (8).
 - C place: `src/rtkcmn.c`: function `readantex`, lines 2597-2601; function `interpvar`,
   lines 3902-3908.
 - C does: Does not read the zenith grid of an antenna (`ZEN1 / ZEN2 / DZEN`) and takes
-  the variation values as values at 0, 5, ... 90 degrees. With another step they apply
-  at wrong angles.
+  the variation values as values at 0, 5, ... 90 degrees, those of a satellite as values
+  at the nadir angles 0, 1, ... 18 degrees. With another step they apply at wrong angles.
 - rtklib2 does: Leaves out a receiver antenna with a grid that does not start at 0 with a
-  step of 5 degrees, and names its line.
+  step of 5 degrees, and names its line. A satellite antenna with a grid that starts at 0
+  with a step of 1/n degrees (n from 1 to 10) takes the values at the whole degrees. With
+  another grid it keeps its offsets, gets no variations, and is named.
 - Effect: No correction with values at wrong angles. All 382 receiver antennas of the
-  IGS file `igs14.atx` start at 0 with a step of 5 degrees.
+  IGS file `igs14.atx` start at 0 with a step of 5 degrees. Satellite antennas of that
+  file, such as those of `E01` and `J02`, have a step of 0.5 degrees: their offsets are
+  those of C, their nadir variations differ. Measured with the sections of that file at
+  the nadir angles 0 to 14 degrees: the variation of C is up to 0.88, 0.12 and 0.27 mm
+  from that of rtklib2 for `E01` (sections `E01`, `E07` and `E05`) and up to 5.64, 0.91
+  and 0.46 mm for `J02` (`J01`, `J02` and `J05`).
+
+### KD-AN5
+
+- Kind: a field read from or written to the wrong place.
+- Defined in: `rtklib2_formats::antex` (file `crates/rtklib2-formats/src/antex.rs`).
+- C place: `src/rtkcmn.c`: function `readantex`, lines 2579-2586.
+- C does: The frequency sections of a satellite antenna go to its slots by the frequency
+  number 1, 2 or 5 for every system, and number 7 of Galileo to the second slot. For
+  BeiDou the two slots of the ionosphere-free combination hold the values of B1C (`C01`)
+  and B1I (`C02`) in place of B1I and B2I (`C07`). For NavIC the values of L5 (`I05`)
+  stand in the third slot and those of S (`I09`) are not read, so the offset is zero.
+  In the entry of a satellite C takes the sections of any system letter, so a `G02`
+  section of a BeiDou entry counts as number 2.
+- rtklib2 does: Puts each section into the slot of its carrier: BeiDou `C02`, `C07`,
+  `C05`, `C06`; NavIC `I05`, `I09`, `I01`; GLONASS also `R03`; QZSS also `J06`; Galileo
+  also `E06`; SBAS `S01`, `S05`. Takes only the sections of the system of the satellite.
+- Effect: The IGS file `igs14.atx` has sections of these numbers, so real files reach
+  the case. Measured with sections of that file: the antenna offset of C is 0.58 m from
+  that of rtklib2 for BeiDou-3 `C19`, 0.64 m for `C38` and 1.28 m for NavIC `I01`. It
+  is the same for BeiDou-2 `C06`, whose sections `C01`, `C02` and `C07` hold the same
+  offset, and for the GPS, GLONASS, Galileo and QZSS satellites of the comparison.
 
 ## Post-processing
 

@@ -74,10 +74,10 @@ fn a_precise_state_follows_the_documented_steps() {
     // The antenna of the satellite moves the position, the one of another does not.
     let antenna = SatelliteAntenna::new([[0.0, 0.0, 1.0]; 2]);
     let mut with = products.clone();
-    with.antennas = vec![(gps(2), antenna)];
+    with.antennas = vec![(gps(2), antenna.clone())];
     let other = precise(&navigation_with(with.clone()), gps(1), time).unwrap();
     assert_eq!(other.position, want.position);
-    with.antennas.push((gps(1), antenna));
+    with.antennas.push((gps(1), antenna.clone()));
     let moved = precise(&navigation_with(with), gps(1), time).unwrap();
     let phase_center = products.state(gps(1), transmit, Some(&antenna)).unwrap();
     assert_eq!(moved.position, phase_center.position);

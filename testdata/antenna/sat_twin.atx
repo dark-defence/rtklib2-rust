@@ -1,0 +1,324 @@
+     1.4            M                                       ANTEX VERSION / SYST
+A                                                           PCV TYPE / REFANT
+                                                            END OF HEADER
+                                                            START OF ANTENNA
+BLOCK IIA           G01                 X000      1999-000A TYPE / SERIAL NO
+     0.0                                                    DAZI
+     0.0  14.0   1.0                                        ZEN1 / ZEN2 / DZEN
+     2                                                      # OF FREQUENCIES
+  1992    11    22     0     0    0.0000000                 VALID FROM
+  2008    10    16    23    59   59.9999999                 VALID UNTIL
+   G01                                                      START OF FREQUENCY
+    279.00     -0.00   2319.50                              NORTH / EAST / UP
+   NOAZI    0.00    0.26    0.54    0.84    1.16    1.50    1.86    2.24    2.64    3.06    3.50    3.96    4.44    4.94    5.46
+   G01                                                      END OF FREQUENCY
+   G02                                                      START OF FREQUENCY
+    280.00     -1.50   2336.50                              NORTH / EAST / UP
+   NOAZI    1.00    1.26    1.54    1.84    2.16    2.50    2.86    3.24    3.64    4.06    4.50    4.96    5.44    5.94    6.46
+   G02                                                      END OF FREQUENCY
+                                                            END OF ANTENNA
+                                                            START OF ANTENNA
+BLOCK IIR-M         G01                 X000      1999-000A TYPE / SERIAL NO
+     0.0                                                    DAZI
+     0.0  14.0   1.0                                        ZEN1 / ZEN2 / DZEN
+     2                                                      # OF FREQUENCIES
+  2008    10    23     0     0    0.0000000                 VALID FROM
+  2009     1     6    23    59   59.9999999                 VALID UNTIL
+   G01                                                      START OF FREQUENCY
+    289.00     -0.00   2349.50                              NORTH / EAST / UP
+   NOAZI    1.00    1.26    1.54    1.84    2.16    2.50    2.86    3.24    3.64    4.06    4.50    4.96    5.44    5.94    6.46
+   G01                                                      END OF FREQUENCY
+   G02                                                      START OF FREQUENCY
+    290.00     -1.50   2366.50                              NORTH / EAST / UP
+   NOAZI    2.00    2.26    2.54    2.84    3.16    3.50    3.86    4.24    4.64    5.06    5.50    5.96    6.44    6.94    7.46
+   G02                                                      END OF FREQUENCY
+                                                            END OF ANTENNA
+                                                            START OF ANTENNA
+BLOCK IIF           G01                 X000      1999-000A TYPE / SERIAL NO
+     0.0                                                    DAZI
+     0.0  14.0   1.0                                        ZEN1 / ZEN2 / DZEN
+     2                                                      # OF FREQUENCIES
+  2011     7    16     0     0    0.0000000                 VALID FROM
+   G01                                                      START OF FREQUENCY
+    299.00     -0.00   2379.50                              NORTH / EAST / UP
+   NOAZI    2.00    2.26    2.54    2.84    3.16    3.50    3.86    4.24    4.64    5.06    5.50    5.96    6.44    6.94    7.46
+   G01                                                      END OF FREQUENCY
+   G02                                                      START OF FREQUENCY
+    300.00     -1.50   2396.50                              NORTH / EAST / UP
+   NOAZI    3.00    3.26    3.54    3.84    4.16    4.50    4.86    5.24    5.64    6.06    6.50    6.96    7.44    7.94    8.46
+   G02                                                      END OF FREQUENCY
+                                                            END OF ANTENNA
+                                                            START OF ANTENNA
+BLOCK IIF           G01                 X000      1999-000A TYPE / SERIAL NO
+     0.0                                                    DAZI
+     0.0  14.0   1.0                                        ZEN1 / ZEN2 / DZEN
+     2                                                      # OF FREQUENCIES
+  2015     1     1     0     0    0.0000000                 VALID FROM
+   G01                                                      START OF FREQUENCY
+    309.00     -0.00   2409.50                              NORTH / EAST / UP
+   NOAZI    3.00    3.26    3.54    3.84    4.16    4.50    4.86    5.24    5.64    6.06    6.50    6.96    7.44    7.94    8.46
+   G01                                                      END OF FREQUENCY
+   G02                                                      START OF FREQUENCY
+    310.00     -1.50   2426.50                              NORTH / EAST / UP
+   NOAZI    4.00    4.26    4.54    4.84    5.16    5.50    5.86    6.24    6.64    7.06    7.50    7.96    8.44    8.94    9.46
+   G02                                                      END OF FREQUENCY
+                                                            END OF ANTENNA
+                                                            START OF ANTENNA
+BLOCK IIIA          G03                 X000      1999-000A TYPE / SERIAL NO
+     0.0                                                    DAZI
+     0.0  17.0   1.0                                        ZEN1 / ZEN2 / DZEN
+     3                                                      # OF FREQUENCIES
+  2018    12    23     0     0    0.0000000                 VALID FROM
+   G01                                                      START OF FREQUENCY
+    319.00     -0.00   2439.50                              NORTH / EAST / UP
+   NOAZI    4.00    4.26    4.54    4.84    5.16    5.50    5.86    6.24    6.64    7.06    7.50    7.96    8.44    8.94    9.46   10.00   10.56   11.14
+   G01                                                      END OF FREQUENCY
+   G02                                                      START OF FREQUENCY
+    320.00     -1.50   2456.50                              NORTH / EAST / UP
+   NOAZI    5.00    5.26    5.54    5.84    6.16    6.50    6.86    7.24    7.64    8.06    8.50    8.96    9.44    9.94   10.46   11.00   11.56   12.14
+   G02                                                      END OF FREQUENCY
+   G05                                                      START OF FREQUENCY
+    321.00     -3.00   2473.50                              NORTH / EAST / UP
+   NOAZI    6.00    6.26    6.54    6.84    7.16    7.50    7.86    8.24    8.64    9.06    9.50    9.96   10.44   10.94   11.46   12.00   12.56   13.14
+   G05                                                      END OF FREQUENCY
+                                                            END OF ANTENNA
+                                                            START OF ANTENNA
+GLONASS-K1          R01                 X000      1999-000A TYPE / SERIAL NO
+     0.0                                                    DAZI
+     0.0  14.0   1.0                                        ZEN1 / ZEN2 / DZEN
+     3                                                      # OF FREQUENCIES
+  2011     2    26     0     0    0.0000000                 VALID FROM
+   R01                                                      START OF FREQUENCY
+      0.00   -545.00   2450.00                              NORTH / EAST / UP
+   NOAZI    2.00    2.26    2.54    2.84    3.16    3.50    3.86    4.24    4.64    5.06    5.50    5.96    6.44    6.94    7.46
+   R01                                                      END OF FREQUENCY
+   R02                                                      START OF FREQUENCY
+      1.00   -546.00   2480.00                              NORTH / EAST / UP
+   NOAZI    3.00    3.26    3.54    3.84    4.16    4.50    4.86    5.24    5.64    6.06    6.50    6.96    7.44    7.94    8.46
+   R02                                                      END OF FREQUENCY
+   R05                                                      START OF FREQUENCY
+      2.00   -547.00   2400.00                              NORTH / EAST / UP
+   NOAZI    4.00    4.26    4.54    4.84    5.16    5.50    5.86    6.24    6.64    7.06    7.50    7.96    8.44    8.94    9.46
+   R05                                                      END OF FREQUENCY
+                                                            END OF ANTENNA
+                                                            START OF ANTENNA
+QZSS                J01                 X000      1999-000A TYPE / SERIAL NO
+     0.0                                                    DAZI
+     0.0  14.0   1.0                                        ZEN1 / ZEN2 / DZEN
+     3                                                      # OF FREQUENCIES
+  2010     9    11     0     0    0.0000000                 VALID FROM
+   J01                                                      START OF FREQUENCY
+     -1.10      1.60   3199.34                              NORTH / EAST / UP
+   NOAZI    5.00    5.26    5.54    5.84    6.16    6.50    6.86    7.24    7.64    8.06    8.50    8.96    9.44    9.94   10.46
+   J01                                                      END OF FREQUENCY
+   J02                                                      START OF FREQUENCY
+     -1.10      1.60   2994.34                              NORTH / EAST / UP
+   NOAZI    6.00    6.26    6.54    6.84    7.16    7.50    7.86    8.24    8.64    9.06    9.50    9.96   10.44   10.94   11.46
+   J02                                                      END OF FREQUENCY
+   J05                                                      START OF FREQUENCY
+     -1.10      1.60   3079.34                              NORTH / EAST / UP
+   NOAZI    7.00    7.26    7.54    7.84    8.16    8.50    8.86    9.24    9.64   10.06   10.50   10.96   11.44   11.94   12.46
+   J05                                                      END OF FREQUENCY
+                                                            END OF ANTENNA
+                                                            START OF ANTENNA
+GALILEO-1           E01                 X000      1999-000A TYPE / SERIAL NO
+     0.0                                                    DAZI
+     0.0  14.0   1.0                                        ZEN1 / ZEN2 / DZEN
+     5                                                      # OF FREQUENCIES
+  2016    11    17     0     0    0.0000000                 VALID FROM
+   E05                                                      START OF FREQUENCY
+    121.00     -8.00    655.00                              NORTH / EAST / UP
+   NOAZI    3.00    3.26    3.54    3.84    4.16    4.50    4.86    5.24    5.64    6.06    6.50    6.96    7.44    7.94    8.46
+   E05                                                      END OF FREQUENCY
+   E07                                                      START OF FREQUENCY
+    122.00     -9.00    659.00                              NORTH / EAST / UP
+   NOAZI    4.00    4.26    4.54    4.84    5.16    5.50    5.86    6.24    6.64    7.06    7.50    7.96    8.44    8.94    9.46
+   E07                                                      END OF FREQUENCY
+   E06                                                      START OF FREQUENCY
+    123.00    -10.00    670.00                              NORTH / EAST / UP
+   NOAZI    5.00    5.26    5.54    5.84    6.16    6.50    6.86    7.24    7.64    8.06    8.50    8.96    9.44    9.94   10.46
+   E06                                                      END OF FREQUENCY
+   E01                                                      START OF FREQUENCY
+    124.00    -12.00    610.00                              NORTH / EAST / UP
+   NOAZI    2.00    2.26    2.54    2.84    3.16    3.50    3.86    4.24    4.64    5.06    5.50    5.96    6.44    6.94    7.46
+   E01                                                      END OF FREQUENCY
+   E08                                                      START OF FREQUENCY
+    125.00    -11.00    657.00                              NORTH / EAST / UP
+   NOAZI    6.00    6.26    6.54    6.84    7.16    7.50    7.86    8.24    8.64    9.06    9.50    9.96   10.44   10.94   11.46
+   E08                                                      END OF FREQUENCY
+                                                            END OF ANTENNA
+                                                            START OF ANTENNA
+BEIDOU-2G           C06                 X000      1999-000A TYPE / SERIAL NO
+     0.0                                                    DAZI
+     0.0  14.0   1.0                                        ZEN1 / ZEN2 / DZEN
+     2                                                      # OF FREQUENCIES
+  2010     8     1     0     0    0.0000000                 VALID FROM
+   C01                                                      START OF FREQUENCY
+    601.00      1.00   1510.00                              NORTH / EAST / UP
+   NOAZI    8.00    8.26    8.54    8.84    9.16    9.50    9.86   10.24   10.64   11.06   11.50   11.96   12.44   12.94   13.46
+   C01                                                      END OF FREQUENCY
+   C02                                                      START OF FREQUENCY
+    603.00      3.00   1200.00                              NORTH / EAST / UP
+   NOAZI    6.00    6.26    6.54    6.84    7.16    7.50    7.86    8.24    8.64    9.06    9.50    9.96   10.44   10.94   11.46
+   C02                                                      END OF FREQUENCY
+                                                            END OF ANTENNA
+                                                            START OF ANTENNA
+BEIDOU-3M-CAST      C19                 X000      1999-000A TYPE / SERIAL NO
+     0.0                                                    DAZI
+     0.0  14.0   1.0                                        ZEN1 / ZEN2 / DZEN
+     2                                                      # OF FREQUENCIES
+  2017    11     5     0     0    0.0000000                 VALID FROM
+   C01                                                      START OF FREQUENCY
+   -200.00      0.00   1460.00                              NORTH / EAST / UP
+   NOAZI    5.00    5.26    5.54    5.84    6.16    6.50    6.86    7.24    7.64    8.06    8.50    8.96    9.44    9.94   10.46
+   C01                                                      END OF FREQUENCY
+   C02                                                      START OF FREQUENCY
+   -200.00      0.00   1070.00                              NORTH / EAST / UP
+   NOAZI    7.00    7.26    7.54    7.84    8.16    8.50    8.86    9.24    9.64   10.06   10.50   10.96   11.44   11.94   12.46
+   C02                                                      END OF FREQUENCY
+                                                            END OF ANTENNA
+                                                            START OF ANTENNA
+BEIDOU-3M-SECM      C25                 X000      1999-000A TYPE / SERIAL NO
+     0.0                                                    DAZI
+     0.0  14.0   1.0                                        ZEN1 / ZEN2 / DZEN
+     3                                                      # OF FREQUENCIES
+  2018     7    29     0     0    0.0000000                 VALID FROM
+   C01                                                      START OF FREQUENCY
+    -20.00      9.00   1100.00                              NORTH / EAST / UP
+   NOAZI    2.00    2.26    2.54    2.84    3.16    3.50    3.86    4.24    4.64    5.06    5.50    5.96    6.44    6.94    7.46
+   C01                                                      END OF FREQUENCY
+   C02                                                      START OF FREQUENCY
+    -21.00      8.00   1000.00                              NORTH / EAST / UP
+   NOAZI    3.00    3.26    3.54    3.84    4.16    4.50    4.86    5.24    5.64    6.06    6.50    6.96    7.44    7.94    8.46
+   C02                                                      END OF FREQUENCY
+   C05                                                      START OF FREQUENCY
+    -22.00      7.00    900.00                              NORTH / EAST / UP
+   NOAZI    4.00    4.26    4.54    4.84    5.16    5.50    5.86    6.24    6.64    7.06    7.50    7.96    8.44    8.94    9.46
+   C05                                                      END OF FREQUENCY
+                                                            END OF ANTENNA
+                                                            START OF ANTENNA
+IRNSS-1IGSO         I01                 X000      1999-000A TYPE / SERIAL NO
+     0.0                                                    DAZI
+     0.0  14.0   1.0                                        ZEN1 / ZEN2 / DZEN
+     2                                                      # OF FREQUENCIES
+  2013     7     1     0     0    0.0000000                 VALID FROM
+   I01                                                      START OF FREQUENCY
+     11.40      1.10   1280.80                              NORTH / EAST / UP
+   NOAZI    1.00    1.26    1.54    1.84    2.16    2.50    2.86    3.24    3.64    4.06    4.50    4.96    5.44    5.94    6.46
+   I01                                                      END OF FREQUENCY
+   I02                                                      START OF FREQUENCY
+     11.40      1.10   1280.80                              NORTH / EAST / UP
+   NOAZI    2.00    2.26    2.54    2.84    3.16    3.50    3.86    4.24    4.64    5.06    5.50    5.96    6.44    6.94    7.46
+   I02                                                      END OF FREQUENCY
+                                                            END OF ANTENNA
+                                                            START OF ANTENNA
+IRNSS-1GEO          I02                 X000      1999-000A TYPE / SERIAL NO
+     0.0                                                    DAZI
+     0.0  14.0   1.0                                        ZEN1 / ZEN2 / DZEN
+     3                                                      # OF FREQUENCIES
+  2014     4     4     0     0    0.0000000                 VALID FROM
+   I01                                                      START OF FREQUENCY
+     12.00      2.00    900.00                              NORTH / EAST / UP
+   NOAZI    3.00    3.26    3.54    3.84    4.16    4.50    4.86    5.24    5.64    6.06    6.50    6.96    7.44    7.94    8.46
+   I01                                                      END OF FREQUENCY
+   I02                                                      START OF FREQUENCY
+     13.00      3.00    950.00                              NORTH / EAST / UP
+   NOAZI    4.00    4.26    4.54    4.84    5.16    5.50    5.86    6.24    6.64    7.06    7.50    7.96    8.44    8.94    9.46
+   I02                                                      END OF FREQUENCY
+   I05                                                      START OF FREQUENCY
+     14.00      4.00    990.00                              NORTH / EAST / UP
+   NOAZI    5.00    5.26    5.54    5.84    6.16    6.50    6.86    7.24    7.64    8.06    8.50    8.96    9.44    9.94   10.46
+   I05                                                      END OF FREQUENCY
+                                                            END OF ANTENNA
+                                                            START OF ANTENNA
+GEO                 S20                 X000      1999-000A TYPE / SERIAL NO
+     0.0                                                    DAZI
+     0.0  14.0   1.0                                        ZEN1 / ZEN2 / DZEN
+     2                                                      # OF FREQUENCIES
+  2014     1     1     0     0    0.0000000                 VALID FROM
+   S01                                                      START OF FREQUENCY
+     10.00     20.00    300.00                              NORTH / EAST / UP
+   NOAZI    1.00    1.26    1.54    1.84    2.16    2.50    2.86    3.24    3.64    4.06    4.50    4.96    5.44    5.94    6.46
+   S01                                                      END OF FREQUENCY
+   S02                                                      START OF FREQUENCY
+     11.00     21.00    310.00                              NORTH / EAST / UP
+   NOAZI    2.00    2.26    2.54    2.84    3.16    3.50    3.86    4.24    4.64    5.06    5.50    5.96    6.44    6.94    7.46
+   S02                                                      END OF FREQUENCY
+                                                            END OF ANTENNA
+                                                            START OF ANTENNA
+BLOCK IIR-A         G04                 X000      1999-000A TYPE / SERIAL NO
+     0.0                                                    DAZI
+     0.0  14.0   1.0                                        ZEN1 / ZEN2 / DZEN
+     2                                                      # OF FREQUENCIES
+   G01                                                      START OF FREQUENCY
+    329.00     -0.00   2469.50                              NORTH / EAST / UP
+   NOAZI    5.00    5.26    5.54    5.84    6.16    6.50    6.86
+   G01                                                      END OF FREQUENCY
+   G02                                                      START OF FREQUENCY
+    330.00     -1.50   2486.50                              NORTH / EAST / UP
+   NOAZI    6.00    6.26    6.54    6.84    7.16    7.50    7.86
+   G02                                                      END OF FREQUENCY
+                                                            END OF ANTENNA
+                                                            START OF ANTENNA
+BLOCK IIR-B         G06                 X000      1999-000A TYPE / SERIAL NO
+     0.0                                                    DAZI
+     0.0  14.0   1.0                                        ZEN1 / ZEN2 / DZEN
+     2                                                      # OF FREQUENCIES
+  2020     1     1     0     0    0.0000000                 VALID UNTIL
+   G01                                                      START OF FREQUENCY
+    339.00     -0.00   2499.50                              NORTH / EAST / UP
+   NOAZI    6.00    6.26    6.54    6.84    7.16    7.50    7.86    8.24    8.64    9.06    9.50    9.96   10.44   10.94   11.46
+   G01                                                      END OF FREQUENCY
+   G02                                                      START OF FREQUENCY
+    340.00     -1.50   2516.50                              NORTH / EAST / UP
+   NOAZI    7.00    7.26    7.54    7.84    8.16    8.50    8.86    9.24    9.64   10.06   10.50   10.96   11.44   11.94   12.46
+   G02                                                      END OF FREQUENCY
+                                                            END OF ANTENNA
+                                                            START OF ANTENNA
+BLOCK IIF           G07                 X000      1999-000A TYPE / SERIAL NO
+    90.0                                                    DAZI
+     0.0  14.0   1.0                                        ZEN1 / ZEN2 / DZEN
+     2                                                      # OF FREQUENCIES
+   G01                                                      START OF FREQUENCY
+    349.00     -0.00   2529.50                              NORTH / EAST / UP
+   NOAZI    7.00    7.26    7.54    7.84    8.16    8.50    8.86    9.24    9.64   10.06   10.50   10.96   11.44   11.94   12.46
+     0.0   99.00  100.00  101.00  102.00  103.00  104.00  105.00  106.00  107.00  108.00  109.00  110.00  111.00  112.00  113.00
+    90.0   99.00  100.00  101.00  102.00  103.00  104.00  105.00  106.00  107.00  108.00  109.00  110.00  111.00  112.00  113.00
+   180.0   99.00  100.00  101.00  102.00  103.00  104.00  105.00  106.00  107.00  108.00  109.00  110.00  111.00  112.00  113.00
+   270.0   99.00  100.00  101.00  102.00  103.00  104.00  105.00  106.00  107.00  108.00  109.00  110.00  111.00  112.00  113.00
+   360.0   99.00  100.00  101.00  102.00  103.00  104.00  105.00  106.00  107.00  108.00  109.00  110.00  111.00  112.00  113.00
+   G01                                                      END OF FREQUENCY
+   G02                                                      START OF FREQUENCY
+    350.00     -1.50   2546.50                              NORTH / EAST / UP
+   NOAZI    8.00    8.26    8.54    8.84    9.16    9.50    9.86   10.24   10.64   11.06   11.50   11.96   12.44   12.94   13.46
+     0.0   99.00  100.00  101.00  102.00  103.00  104.00  105.00  106.00  107.00  108.00  109.00  110.00  111.00  112.00  113.00
+    90.0   99.00  100.00  101.00  102.00  103.00  104.00  105.00  106.00  107.00  108.00  109.00  110.00  111.00  112.00  113.00
+   180.0   99.00  100.00  101.00  102.00  103.00  104.00  105.00  106.00  107.00  108.00  109.00  110.00  111.00  112.00  113.00
+   270.0   99.00  100.00  101.00  102.00  103.00  104.00  105.00  106.00  107.00  108.00  109.00  110.00  111.00  112.00  113.00
+   360.0   99.00  100.00  101.00  102.00  103.00  104.00  105.00  106.00  107.00  108.00  109.00  110.00  111.00  112.00  113.00
+   G02                                                      END OF FREQUENCY
+                                                            END OF ANTENNA
+                                                            START OF ANTENNA
+BLOCK IIF           G08                 X000      1999-000A TYPE / SERIAL NO
+     0.0                                                    DAZI
+     0.0  14.0   1.0                                        ZEN1 / ZEN2 / DZEN
+     2                                                      # OF FREQUENCIES
+   G01                                                      START OF FREQUENCY
+    359.00     -0.00   2559.50                              NORTH / EAST / UP
+   NOAZI    8.00    8.26    8.54    8.84    9.16    9.50
+   G01                                                      END OF FREQUENCY
+   G02                                                      START OF FREQUENCY
+    360.00     -1.50   2576.50                              NORTH / EAST / UP
+   NOAZI    9.00    9.26    9.54    9.84   10.16   10.50
+   G02                                                      END OF FREQUENCY
+                                                            END OF ANTENNA
+                                                            START OF ANTENNA
+GALILEO-2           E51                 X000      1999-000A TYPE / SERIAL NO
+     0.0                                                    DAZI
+     0.0  14.0   1.0                                        ZEN1 / ZEN2 / DZEN
+     1                                                      # OF FREQUENCIES
+   E01                                                      START OF FREQUENCY
+      1.00      2.00      3.00                              NORTH / EAST / UP
+   NOAZI    1.00    1.26    1.54    1.84    2.16    2.50    2.86    3.24    3.64    4.06    4.50    4.96    5.44    5.94    6.46
+   E01                                                      END OF FREQUENCY
+                                                            END OF ANTENNA

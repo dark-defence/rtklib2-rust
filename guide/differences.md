@@ -35,12 +35,16 @@ changes do not prove that the current version agrees on those targets.
 - With the ionosphere-free combination RTK stays float.
 - No PPP. The library takes precise orbits and clocks in the single point and RTK
   engines; the programs do not. GLONASS needs a broadcast record for its channel.
-- Antenna corrections are applied by the RTK engine only, for receiver antennas. One GPS
-  value of a frequency slot serves all systems, there are no values that depend on the
-  azimuth, a slot without calibration (L5 of most antennas, and the fourth frequency) gets
-  the antenna delta only, dates and serial numbers of an entry are not used (the first
-  entry counts), the header line `ANTENNA: DELTA X/Y/Z` is not read and satellite
-  antennas are not corrected.
+- The RTK engine corrects for receiver antennas. One GPS value of a frequency slot serves
+  all systems, there are no values that depend on the azimuth, a slot without calibration
+  (L5 of most antennas, and the fourth frequency) gets the antenna delta only, dates and
+  serial numbers of an entry are not used (the first entry counts) and the header line
+  `ANTENNA: DELTA X/Y/Z` is not read.
+- Of the satellite antennas the engines apply the offsets only, to precise orbits. The
+  variation with the nadir angle and the phase wind-up are library functions for a method
+  of the caller. A satellite has one yaw attitude, with no rules by type and no limit of
+  the yaw rate, as in RTKLIB-EX. The programs read no satellite antenna file
+  (`file-satantfile`).
 - RTK has no earth tide correction. It learns a channel bias of single GLONASS and SBAS
   satellites only at a hold of fixed integers, with the GLONASS mode `fix-and-hold`. Its
   ionosphere options are off, ionosphere-free combination and estimate only.
@@ -812,9 +816,11 @@ Each row below is complete on its own, with the C place at the reference commit.
   lines 2490-2535; function `readantex`, lines 2556-2564, 2590-2592 and 2597-2601.
 - C does: A value of an antenna file that is no number is 0. An offset row with fewer
   than three numbers is skipped, so the offset is 0. The numbers that a variation row of
-  an NGS file does not have are 0. An entry that has no end is dropped with no word.
+  an NGS file does not have are 0. A validity date of a satellite antenna that cannot be
+  read is taken as no date. An entry that has no end is dropped with no word.
 - rtklib2 does: Leaves out an entry with a value that is not a finite number, with a
-  missing number or with no end, and names its line. An ANTEX variation row that ends
+  missing number, a satellite antenna with such a date, or an entry with no end, and
+  names its line. An ANTEX variation row that ends
   before 90 degrees is kept with its last value up to 90 degrees, as in C.
 - Effect: A damaged antenna file gives no values of zero. No stored file has such an
   entry.

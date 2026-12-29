@@ -119,7 +119,8 @@ pub(super) fn protected(config: &Config, set: &OptionSet) -> Vec<String> {
 
 /// The antennas of `file-rcvantfile` for a run that names an antenna type. `None`:
 /// the run names none, and the file is not read. With no file name the list is
-/// empty. The notes of the reader go to `messages`.
+/// empty. The notes of the reader about receiver antennas go to `messages`: the run
+/// does not use the satellite antennas of this file.
 ///
 /// # Errors
 ///
@@ -140,7 +141,7 @@ pub(super) fn antenna_file(
     }
     let file =
         read_antenna_file(path).map_err(|error| format!("file open error: {path}: {error}"))?;
-    for note in &file.notes {
+    for note in file.notes.iter().filter(|note| !note.satellite) {
         let _ = writeln!(messages, "{path}: {note}");
     }
     Ok(Some(file))

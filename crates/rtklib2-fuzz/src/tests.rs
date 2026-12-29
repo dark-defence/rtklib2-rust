@@ -41,9 +41,9 @@ const COUNT_PER_EPOCH: usize = 3;
 /// `rnx2rtkp` (`testdata/reference/commands.txt`).
 const XYZ_SOLUTIONS: usize = 10;
 
-/// Receiver antennas of `testdata/antenna/igs14_cut.atx`: 7 antenna blocks, one
-/// of them a satellite (`testdata/reference/commands.txt`).
-const ANTEX_RECEIVERS: usize = 6;
+/// Antennas of `testdata/antenna/igs14_cut.atx`: 6 receiver antennas and one
+/// satellite entry (`testdata/reference/commands.txt`).
+const ANTEX_ENTRIES: usize = 7;
 
 /// Antennas of `testdata/antenna/ngs_abs_cut.pcv`: the entries of two antenna
 /// types with four radomes each (`testdata/reference/commands.txt`).
@@ -125,7 +125,7 @@ fn each_target_reaches_its_decoder() {
     let header = timetag::encode_header(&TagHeader::new(String::new(), 0, start));
     for (name, run) in TARGETS {
         let (input, expected) = match name {
-            "antex" => (testdata("antenna/igs14_cut.atx"), Some(ANTEX_RECEIVERS)),
+            "antex" => (testdata("antenna/igs14_cut.atx"), Some(ANTEX_ENTRIES)),
             // Run u1 of commands.txt: C convbin writes RINEX from this log.
             "convbin" => (ubx.clone(), None),
             "ntrip" => (request.clone(), Some(1)),

@@ -630,3 +630,21 @@ fn precise_orbits_and_clocks() {
     let options = rtklib2::spp::SppOptions::default();
     assert_eq!(options.ephemeris, EphemerisSource::Broadcast);
 }
+
+#[test]
+fn satellite_antennas_and_phase_windup() {
+    use rtklib2::antex::{SatelliteAntennaEntry, read_antex};
+    use rtklib2::attitude::phase_windup;
+    use rtklib2::coord::EcefPosition;
+    use rtklib2::precise::SatelliteAntenna;
+    use rtklib2::time::Time;
+
+    let file = read_antex(&b""[..]);
+    let entries: Vec<SatelliteAntennaEntry> = file.map(|f| f.satellites).unwrap_or_default();
+    assert!(entries.is_empty());
+    let antenna = SatelliteAntenna::default();
+    let origin = EcefPosition::try_new(0.0, 0.0, 0.0).expect("a position");
+    assert_eq!(antenna.range_corrections(origin, origin), [0.0; 4]);
+    let time = Time::from_gps_week(2442, 0.0).expect("a time");
+    assert_eq!(phase_windup(time, origin, [0.0; 3], origin, 0.0), None);
+}

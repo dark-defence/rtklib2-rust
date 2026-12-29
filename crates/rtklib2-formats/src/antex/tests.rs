@@ -2,6 +2,7 @@
 //! test `antenna_reference`. Line rules follow the format description ANTEX 1.4.
 
 use super::*;
+use rtklib2_core::time::CalendarFields;
 
 fn labelled(data: &str, label: &str) -> String {
     format!("{data:<60}{label}\n")
@@ -102,6 +103,7 @@ fn another_zenith_grid_leaves_the_entry_out() {
         let want = AntennaNote {
             line: 3,
             kind: AntennaNoteKind::OtherGrid,
+            satellite: false,
         };
         assert_eq!(file.notes, [want], "{numbers}");
     }
@@ -113,8 +115,9 @@ fn another_zenith_grid_leaves_the_entry_out() {
 }
 
 #[test]
-fn a_satellite_antenna_is_skipped_without_a_note() {
-    let grid = labelled("     0.0  13.0   1.0", "ZEN1 / ZEN2 / DZEN");
+fn a_satellite_antenna_is_never_a_receiver_antenna() {
+    // A date that cannot be read makes the entry of a satellite broken.
+    let date = labelled("  2015    13     1     0     0    0.0000000", "VALID FROM");
     let bad = section("G01", "      NORTH     2.00      3.00", &row(1.0));
     let good = section("G01", "      1.00      2.00      3.00", &row(1.0));
     // E51 to C61 are above the satellite numbers of this library; S20 is the letter
@@ -130,7 +133,7 @@ fn a_satellite_antenna_is_skipped_without_a_note() {
         };
         let field = format!("{serial:<20}{numbers}");
         let text = [
-            antenna("BLOCK IIA", &field, &[grid.as_str(), &bad].concat()),
+            antenna("BLOCK IIA", &field, &[date.as_str(), &bad].concat()),
             antenna("A               NONE", "", &good),
             labelled("", "START OF ANTENNA"),
             labelled(&format!("{:<20}{field}", "BLOCK IIA"), "TYPE / SERIAL NO"),
@@ -139,7 +142,12 @@ fn a_satellite_antenna_is_skipped_without_a_note() {
         let file = read(&text);
         let names: Vec<&str> = file.antennas.iter().map(|a| a.name.as_str()).collect();
         assert_eq!(names, ["A               NONE"], "{serial}");
-        assert!(file.notes.is_empty(), "{serial}");
+        assert!(file.satellites.is_empty(), "{serial}");
+        // The broken entry and the one with no end of a satellite that the library has
+        // are named; those above its numbers are left out without a note.
+        let above = serial.starts_with("E5") || serial.starts_with("C5") || serial == "C60";
+        let above = above || serial == "C61";
+        assert_eq!(file.notes.len(), if above { 0 } else { 2 }, "{serial}");
     }
 }
 
@@ -168,6 +176,7 @@ fn a_bad_number_leaves_the_entry_out_and_the_next_one_is_read() {
         let want = AntennaNote {
             line,
             kind: AntennaNoteKind::NotANumber,
+            satellite: false,
         };
         assert_eq!(file.notes, [want], "case {case}");
     }
@@ -261,6 +270,7 @@ fn a_bad_ngs_entry_is_named_and_the_next_one_is_read() {
         let want = AntennaNote {
             line,
             kind: AntennaNoteKind::NotANumber,
+            satellite: false,
         };
         assert_eq!(file.notes, [want]);
     }
@@ -272,6 +282,7 @@ fn a_bad_ngs_entry_is_named_and_the_next_one_is_read() {
         .map(|line| AntennaNote {
             line,
             kind: AntennaNoteKind::Unfinished,
+            satellite: false,
         })
         .to_vec();
     assert_eq!(file.notes, want);
@@ -288,4 +299,244 @@ fn a_name_with_no_rows_gives_no_entry_and_no_note() {
     ]
     .concat();
     assert_eq!(read_ngs_text(&text), AntennaFile::default());
+}
+
+/// A frequency section of a satellite antenna with a variation row of one value.
+fn satellite_section(code: &str, offset: &str) -> String {
+    section(code, offset, &row(1.0))
+}
+
+fn grid(step: &str) -> String {
+    labelled(&format!("     0.0  14.0{step:>6}"), "ZEN1 / ZEN2 / DZEN")
+}
+
+#[test]
+fn satellite_entries_keep_their_values_and_their_dates() {
+    let body = [
+        grid("1.0"),
+        labelled("  2015     1     1     0     0    0.0000000", "VALID FROM"),
+        labelled("  2015    12    31    23    59   59.9999999", "VALID UNTIL"),
+        satellite_section("G01", "      1.00      2.00      3.00"),
+        satellite_section("G02", "      4.00      5.00      6.00"),
+        satellite_section("G05", "      7.00      8.00      9.00"),
+    ]
+    .concat();
+    let file = read(&antenna("BLOCK IIF", "G01", &body));
+    assert!(file.antennas.is_empty() && file.notes.is_empty());
+    let [entry] = &file.satellites[..] else {
+        panic!("one entry: {:?}", file.satellites);
+    };
+    assert_eq!(entry.satellite.to_string(), "G01");
+    assert_eq!(entry.antenna.satellite_type, "BLOCK IIF");
+    // North, east and up of the file are x, y and z.
+    let offsets = entry.antenna.offsets.map(|o| o.map(|m| (m * 1e9).round()));
+    assert_eq!(offsets, [[1e6, 2e6, 3e6], [4e6, 5e6, 6e6]]);
+    for row in &entry.antenna.variations[..3] {
+        assert!(row.iter().all(|&v| (v - 0.001).abs() < 1e-15), "{row:?}");
+    }
+    assert_eq!(entry.antenna.variations[3], [0.0; VARIATION_VALUES]);
+    let from = entry.valid_from.map(Time::secs);
+    let until = entry.valid_until.map(|t| (t.secs(), t.frac() > 0.999));
+    assert_eq!(from, Some(1_420_070_400));
+    assert_eq!(until, Some((1_451_606_399, true)));
+}
+
+#[test]
+fn a_bad_satellite_entry_is_named_in_the_notes() {
+    let offset = satellite_section("G01", "      1.00      2.00      3.00");
+    for (first, kind) in [
+        (
+            labelled("  2015    13     1     0     0    0.0000000", "VALID FROM"),
+            AntennaNoteKind::BadDate,
+        ),
+        (
+            labelled("  2015     1     1", "VALID UNTIL"),
+            AntennaNoteKind::BadDate,
+        ),
+        (
+            satellite_section("G02", "      1.00       nan      3.00"),
+            AntennaNoteKind::NotANumber,
+        ),
+    ] {
+        let body = [first.as_str(), offset.as_str()].concat();
+        let file = read(&antenna("BLOCK IIF", "G01", &body));
+        assert!(file.satellites.is_empty(), "{kind:?}");
+        let kinds: Vec<_> = file.notes.iter().map(|note| note.kind).collect();
+        assert_eq!(kinds, [kind]);
+        // A satellite above the numbers of the library is left out without a note.
+        let file = read(&antenna("GALILEO-2", "E51", &body));
+        assert_eq!(file, AntennaFile::default(), "{kind:?}");
+    }
+    let open = antenna("BLOCK IIF", "G01", &offset).replace("END OF ANTENNA", "COMMENT");
+    let file = read(&open);
+    assert!(file.satellites.is_empty());
+    assert_eq!(file.notes[0].kind, AntennaNoteKind::Unfinished);
+}
+
+// Expected values: the offsets of the made-up entry; its variations belong to angles
+// that the grid does not give (KD-AN3).
+#[test]
+fn a_satellite_entry_with_another_grid_keeps_its_offsets_only() {
+    let offset = satellite_section("G01", "      1.00      2.00      3.00");
+    for first in [
+        grid("5.0"),
+        grid("2.0"),
+        grid("0.3"),
+        grid("0.0"),
+        grid("-0.5"),
+        // 20 steps in a degree.
+        grid("0.05"),
+        labelled("     1.0  14.0   1.0", "ZEN1 / ZEN2 / DZEN"),
+        labelled("     0.5  14.0   0.5", "ZEN1 / ZEN2 / DZEN"),
+    ] {
+        // Also with the grid line behind the values.
+        for body in [format!("{first}{offset}"), format!("{offset}{first}")] {
+            let file = read(&antenna("GALILEO-2", "G01", &body));
+            let [entry] = &file.satellites[..] else {
+                panic!("one entry: {:?}", file.satellites);
+            };
+            let up = (entry.antenna.offsets[0][2] * 1e9).round();
+            assert_eq!(up, 3e6);
+            let variations = entry.antenna.variations;
+            assert_eq!(variations, SatelliteAntenna::default().variations);
+            let [note] = &file.notes[..] else {
+                panic!("one note: {:?}", file.notes);
+            };
+            assert_eq!(note.kind, AntennaNoteKind::OtherSatelliteGrid);
+            assert!(note.to_string().starts_with("antenna variations left out"));
+        }
+    }
+}
+
+/// The numbers of a variation row; the number at the place `i` is `i + 0.5` mm. A short
+/// row is filled with blanks up to the column of a label.
+fn numbered_row(count: u32) -> String {
+    let values: String = (0..count)
+        .map(|i| format!("{:8.2}", f64::from(i) + 0.5))
+        .collect();
+    format!("{values:<52}")
+}
+
+// Expected values: the number that the made-up row holds at the angle of each whole
+// degree, place `degree * n` for a step of 1/n degrees; the last number further on.
+#[test]
+fn a_satellite_grid_of_part_degrees_gives_the_values_at_whole_degrees() {
+    for (step, n, count) in [
+        ("1.0", 1, 15),
+        ("1.0", 1, 25),
+        ("0.5", 2, 1),
+        // Ends at 14 degrees, at 14.5 degrees and at 18 degrees, and goes further.
+        ("0.5", 2, 29),
+        ("0.5", 2, 30),
+        ("0.5", 2, 37),
+        ("0.5", 2, 41),
+        ("0.25", 4, 73),
+        ("0.2", 5, 72),
+        // The longest row that is used, 181 numbers.
+        ("0.1", 10, 181),
+    ] {
+        let offset = "      1.00      2.00      3.00";
+        let body = format!(
+            "{}{}",
+            grid(step),
+            section("G01", offset, &numbered_row(count))
+        );
+        let file = read(&antenna("GALILEO-2", "G01", &body));
+        assert_eq!(file.notes, [], "{step} {count}");
+        let got = file.satellites[0].antenna.variations[0];
+        for (degree, got) in (0_u32..).zip(got) {
+            let place = (degree * n).min(count - 1);
+            let want = (f64::from(place) + 0.5) * 1e-3;
+            assert_eq!(got, want, "{step} {count}: {degree} degrees");
+        }
+    }
+}
+
+// Expected values: a row before the grid line has been read with a step of 1 degree,
+// so only that step holds for it.
+#[test]
+fn a_grid_line_behind_a_row_holds_only_with_a_step_of_one_degree() {
+    for (step, notes) in [("1.0", 0), ("0.5", 1)] {
+        let offset = satellite_section("G01", "      1.00      2.00      3.00");
+        let body = format!("{offset}{}", grid(step));
+        let file = read(&antenna("GALILEO-2", "G01", &body));
+        assert_eq!(file.notes.len(), notes, "{step}");
+        let zero = file.satellites[0].antenna.variations == [[0.0; 19]; 4];
+        assert_eq!(zero, notes == 1, "{step}");
+    }
+}
+
+// Expected value: the kind of the note of a row with a text that is no number.
+#[test]
+fn a_bad_number_between_two_whole_degrees_is_named() {
+    let bad = numbered_row(9).replace("1.50", "1.5x");
+    let body = format!(
+        "{}{}",
+        grid("0.5"),
+        section("G01", "      1.00      2.00      3.00", &bad)
+    );
+    let file = read(&antenna("GALILEO-2", "G01", &body));
+    assert!(file.satellites.is_empty());
+    assert_eq!(file.notes[0].kind, AntennaNoteKind::NotANumber);
+}
+
+// Expected values: the dates of the made-up entries; the rule of the first entry that
+// holds is in the documentation of `satellite_antennas`.
+#[test]
+fn the_first_entry_that_holds_at_the_time_counts() {
+    let entry = |name: &str, dates: &[(&str, &str)]| {
+        let body: String = dates.iter().map(|(d, label)| labelled(d, label)).collect();
+        antenna(name, "G01", &body)
+    };
+    let date = |year: u32| format!("  {year}     1     1     0     0    0.0000000");
+    let (from, until) = ("VALID FROM", "VALID UNTIL");
+    let file = read(
+        &[
+            entry("OLD", &[(&date(2000), from), (&date(2010), until)]),
+            entry("NEW", &[(&date(2012), from)]),
+            entry("LATE", &[(&date(2014), from)]),
+        ]
+        .concat(),
+    );
+    let at = |year: u32, seconds: f64| {
+        let fields = [f64::from(year), 1.0, 1.0, 0.0, 0.0, seconds];
+        let time = Time::from_calendar(CalendarFields::from_raw(fields)).unwrap();
+        let chosen = file.satellite_antennas(time);
+        chosen
+            .into_iter()
+            .map(|(_, a)| a.satellite_type)
+            .collect::<String>()
+    };
+    for (year, seconds, want) in [
+        (1999, 0.0, ""),
+        (2000, 0.0, "OLD"),
+        (2010, 0.0, "OLD"),
+        (2010, 0.5, ""),
+        (2012, 0.0, "NEW"),
+        (2020, 0.0, "NEW"),
+    ] {
+        assert_eq!(at(year, seconds), want, "{year} {seconds}");
+    }
+}
+
+// Expected values: the carrier of each frequency number (ANTEX 1.4) and the slot of
+// that carrier in an observation.
+#[test]
+fn a_frequency_section_of_a_satellite_goes_to_the_slot_of_its_carrier() {
+    let body = [
+        satellite_section("C01", "      1.00      1.00      1.00"),
+        satellite_section("C02", "      2.00      2.00      2.00"),
+        // Another system than the satellite: not the B1I values, although the number
+        // is the same.
+        satellite_section("G02", "      4.00      4.00      4.00"),
+        satellite_section("C07", "      7.00      7.00      7.00"),
+        satellite_section("C08", "      8.00      8.00      8.00"),
+        satellite_section("G01", "      9.00      9.00      9.00"),
+    ]
+    .concat();
+    let file = read(&antenna("BEIDOU-3M", "C19", &body));
+    let antenna = &file.satellites[0].antenna;
+    let offsets = antenna.offsets.map(|o| (o[2] * 1e9).round());
+    assert_eq!(offsets, [2e6, 7e6]);
+    assert_eq!(antenna.variations[2..], [[0.0; VARIATION_VALUES]; 2]);
 }

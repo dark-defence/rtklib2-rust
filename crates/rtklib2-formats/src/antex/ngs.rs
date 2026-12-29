@@ -118,6 +118,7 @@ impl Entry {
             file.notes.push(AntennaNote {
                 line: number,
                 kind: AntennaNoteKind::NotANumber,
+                satellite: false,
             });
             return true;
         }
@@ -138,6 +139,7 @@ impl Entry {
             file.notes.push(AntennaNote {
                 line,
                 kind: AntennaNoteKind::Unfinished,
+                satellite: false,
             });
         }
     }

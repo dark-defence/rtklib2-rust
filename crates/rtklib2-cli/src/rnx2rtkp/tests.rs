@@ -398,3 +398,57 @@ fn a_stop_in_a_later_run_ends_the_call() {
     );
     assert!(!folder.file("gone.pos").exists() && !folder.file("here.pos").exists());
 }
+
+/// The run uses receiver antennas, so it prints the note of a receiver entry and no
+/// note of a satellite entry of the same antenna file. The library keeps them all.
+#[test]
+fn only_the_notes_of_receiver_antennas_are_printed() {
+    let line = |text: &str, label: &str| format!("{text:<60}{label}\n");
+    let entry = |serial: &str, body: &str| {
+        let name = format!("{:<20}{serial}", "ANTENNA");
+        [
+            line("", "START OF ANTENNA"),
+            line(&name, "TYPE / SERIAL NO"),
+            body.to_owned(),
+            line("", "END OF ANTENNA"),
+        ]
+        .concat()
+    };
+    let grid = line("     0.0  14.0   5.0", "ZEN1 / ZEN2 / DZEN");
+    let date = line("  2015    13     1     0     0    0.0000000", "VALID FROM");
+    let number = line("     0.0  14.0     x", "ZEN1 / ZEN2 / DZEN");
+    let text = [
+        entry("G01", &grid),
+        entry("G02", &date),
+        entry("G03", &number),
+        entry("", &number),
+        // An entry with no end.
+        entry("G04", "").replace(&line("", "END OF ANTENNA"), ""),
+    ]
+    .concat();
+    let folder = TempDir::new("antenna-notes");
+    let name = |file: &str| folder.file(file).to_str().unwrap().to_owned();
+    let antennas = name("ant.atx");
+    std::fs::write(&antennas, text).unwrap();
+    let conf = format!("ant1-anttype=NOSUCH\nfile-rcvantfile={antennas}\n");
+    std::fs::write(name("o.conf"), conf).unwrap();
+    let (set, _) = read_options_file(name("o.conf")).unwrap();
+    let mut messages = Vec::new();
+    let file = setup::antenna_file(&set, &mut messages).unwrap().unwrap();
+    assert_eq!(file.notes.len(), 5);
+    let receiver: Vec<usize> = file
+        .notes
+        .iter()
+        .filter(|note| !note.satellite)
+        .map(|note| note.line)
+        .collect();
+    // The grid line of the fourth entry.
+    assert_eq!(receiver, [15]);
+    assert_eq!(
+        String::from_utf8(messages).unwrap(),
+        format!(
+            "{antennas}: antenna entry left out at line 15: \
+             a value is missing or not a number\n"
+        )
+    );
+}

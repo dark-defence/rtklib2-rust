@@ -439,15 +439,56 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 `RtkOptions` has the same field, and `OptionSet` sets it from `pos1-sateph` `precise`. A
 satellite without a precise clock is left out. The health flags of the broadcast ephemeris
 are not looked at, and its group delay is still applied. The receiver channel of a GLONASS
-satellite comes from a broadcast record, so GLONASS needs one. The library reads no
-satellite antenna file: give the antenna offsets in `PreciseProducts::antennas`, or none
-for orbits that are at the antenna. `Navigation::satellite_state_from` gives the state of
-one satellite.
+satellite comes from a broadcast record, so GLONASS needs one. The orbits are those of the
+centres of mass: give the antennas of the satellites in `PreciseProducts::antennas` (next
+section), or none for orbits that are at the antenna.
+`Navigation::satellite_state_from` gives the state of one satellite.
+
+## Satellite antennas and phase wind-up
+
+`rtklib2::antex::read_antex` also reads the satellite antennas of an ANTEX file.
+`satellite_antennas` gives those that hold at one time, as a run of RTKLIB-EX chooses them
+at its first rover epoch. With them in `PreciseProducts::antennas`, the positions of
+precise states are those of the antennas. Two more corrections are yours to add to the
+phases and codes of your own method, such as precise point positioning:
+`range_corrections` of an antenna gives the variation with the nadir angle (m, one value
+for each frequency slot), and `rtklib2::attitude::phase_windup` the turn of the carrier
+phase (cycles).
+
+```rust,no_run
+use rtklib2::antex::read_antenna_file;
+use rtklib2::attitude::phase_windup;
+use rtklib2::coord::EcefPosition;
+use rtklib2::precise::PreciseProducts;
+use rtklib2::sat::{Satellite, System};
+use rtklib2::time::Time;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let time = Time::from_gps_week(2442, 172_800.0)?;
+    let mut products = PreciseProducts::default();
+    products.antennas = read_antenna_file("igs14.atx")?.satellite_antennas(time);
+
+    // The position and the velocity of a satellite, from your state of it.
+    let satellite = Satellite::new(System::Gps, 5)?;
+    let position = EcefPosition::try_new(15_000_000.0, 10_000_000.0, 19_000_000.0)?;
+    let velocity = [-2000.0, 1000.0, 1100.0];
+    let receiver = EcefPosition::try_new(3_000_000.0, 3_000_000.0, 4_500_000.0)?;
+
+    if let Some((_, antenna)) = products.antennas.iter().find(|(s, _)| *s == satellite) {
+        let metres = antenna.range_corrections(position, receiver);
+        println!("{} L1: {:.4} m", antenna.satellite_type, metres[0]);
+    }
+    // Give each call the result of the epoch before, 0 at the start.
+    let cycles = phase_windup(time, position, velocity, receiver, 0.0);
+    println!("{cycles:?}");
+    Ok(())
+}
+```
 
 ## What the libraries read and write
 
-Antenna files: read ANTEX (`.atx`) and NGS files for receiver antennas. Satellite antennas
-and values that depend on the azimuth are not read.
+Antenna files: read ANTEX (`.atx`) and NGS files for receiver antennas, and the satellite
+antennas of an ANTEX file. Values that depend on the azimuth are not read.
 
 RINEX files:
 

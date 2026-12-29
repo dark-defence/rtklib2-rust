@@ -26,7 +26,7 @@
 //! [`PreciseProducts`] holds both stores and gives the values at a time. An orbit is a
 //! polynomial through the 11 epochs around the time, at most 900 s outside the records.
 //! [`SatelliteAntenna`] gives the offset of the antenna of a satellite from its centre of
-//! mass.
+//! mass and the variation of its phase center.
 //!
 //! # Kept as in RTKLIB-EX
 //!
