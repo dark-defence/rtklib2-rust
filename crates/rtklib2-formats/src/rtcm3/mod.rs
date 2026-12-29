@@ -17,7 +17,7 @@
 //!   systems read the header only;
 //! - the ephemeris messages 1019, 1020, 1042, 1044, 1045 and 1046 into a
 //!   [`NavEvent`](crate::navmsg::NavEvent);
-//! - the messages of state space corrections 1057 to 1068, 1240 to 1263 and 4076 into a
+//! - the messages of state space corrections 1057 to 1068, 1240 to 1263, 1265 to 1270 and 4076 into a
 //!   [`SsrMessage`].
 //!
 //! Observation epochs use

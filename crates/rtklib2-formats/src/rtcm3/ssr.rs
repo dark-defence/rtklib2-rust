@@ -1,7 +1,7 @@
 // Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu. BSD 2-Clause license, see LICENSE.
 
-//! The messages of state space corrections (SSR): the RTCM numbers 1057 to 1068 and 1240
-//! to 1263, and the same content in message 4076 of the IGS.
+//! The messages of state space corrections (SSR): the RTCM numbers 1057 to 1068, 1240
+//! to 1263 and 1265 to 1270, and the same content in message 4076 of the IGS.
 //!
 //! A message gives a [`SsrMessage`]. The decoder keeps only its time: the corrections
 //! live in the [`Corrections`] store of the caller. The field widths and scales are
@@ -15,7 +15,7 @@ use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 use rtklib2_core::corrections::{
     ClockCorrection, CodeBiases, CorrectionPart, Corrections, HighRateClock, IonosphereCorrection,
-    OrbitCorrection, RangeAccuracy, Validity,
+    OrbitCorrection, PhaseBiases, RangeAccuracy, Validity,
 };
 use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::signal::Code;
@@ -56,6 +56,26 @@ const CODE_BIAS_STEP: f64 = 0.01;
 const ACCURACY_BITS: usize = 6;
 const HIGH_RATE_BITS: usize = 22;
 const HIGH_RATE_STEP: f64 = 1e-4;
+/// Width of the two consistency indicators of a phase bias head.
+const INDICATOR_BITS: usize = 2;
+/// Widths of the yaw angle and of its rate.
+const YAW_BITS: usize = 9;
+const YAW_RATE_BITS: usize = 8;
+/// Steps of half a turn of the yaw angle and of its rate, and half a turn (degrees).
+const YAW_STEPS: f64 = 256.0;
+const YAW_RATE_STEPS: f64 = 8192.0;
+const HALF_TURN: f64 = 180.0;
+/// Width of the integer indicators and of the discontinuity counter of a signal, which
+/// are not read.
+const INTEGER_BITS: usize = 1 + 2 + 4;
+/// Width of a phase bias and its step (m).
+const PHASE_BIAS_BITS: usize = 20;
+const PHASE_BIAS_STEP: f64 = 1e-4;
+/// Bits of a phase bias signal.
+const PHASE_SIGNAL_BITS: usize = SIGNAL_BITS + INTEGER_BITS + PHASE_BIAS_BITS;
+/// Bits that must be left for a signal of an RTCM number. RTKLIB-EX value: a signal has
+/// [`PHASE_SIGNAL_BITS`].
+const RTCM_PHASE_NEED: usize = 49;
 
 /// Widths and steps of the radial, along-track and cross-track offsets (m).
 const OFFSET_FIELDS: [(usize, f64); 3] = [(22, 1e-4), (20, 4e-4), (20, 4e-4)];
@@ -87,6 +107,17 @@ const RTCM_KINDS: [Kind; 6] = [
     Kind::Combined,
     Kind::Accuracy,
     Kind::HighRate,
+];
+
+/// The RTCM numbers of the phase biases start here, one for each system of the list.
+const PHASE_FIRST: u16 = 1265;
+const PHASE_SYSTEMS: [System; 6] = [
+    System::Gps,
+    System::Glonass,
+    System::Galileo,
+    System::Qzss,
+    System::Sbas,
+    System::BeiDou,
 ];
 
 /// The message of the IGS.
@@ -170,7 +201,11 @@ impl SsrMessage {
     /// Whether RTKLIB-EX returns this message as data. It returns 0 for one with more
     /// to follow, and then a converter does not take the time of the decoder.
     pub(crate) fn is_data(&self) -> bool {
-        !self.more_follows
+        let phase = self
+            .parts
+            .iter()
+            .any(|(_, part)| matches!(part, CorrectionPart::PhaseBiases(_)));
+        phase || !self.more_follows
     }
 }
 
@@ -232,9 +267,13 @@ struct Head {
 impl Layout {
     /// The layout of an RTCM number.
     fn of_number(number: u16) -> Option<Layout> {
-        let (system, kind) = RTCM_BLOCKS.iter().find_map(|&(first, system)| {
+        let block = RTCM_BLOCKS.iter().find_map(|&(first, system)| {
             let kind = RTCM_KINDS.get(usize::from(number.checked_sub(first)?))?;
             Some((system, *kind))
+        });
+        let (system, kind) = block.or_else(|| {
+            let system = PHASE_SYSTEMS.get(usize::from(number.checked_sub(PHASE_FIRST)?))?;
+            Some((*system, Kind::PhaseBias))
         })?;
         Some(Layout {
             number,
@@ -290,6 +329,11 @@ impl Layout {
             + ISSUE_BITS
             + PROVIDER_BITS
             + SOLUTION_BITS
+            + if self.kind == Kind::PhaseBias {
+                INDICATOR_BITS
+            } else {
+                0
+            }
             + self.count_bits()
     }
 
@@ -391,6 +435,9 @@ impl Rtcm3Decoder {
         if datum && layout.igs.is_some() {
             regional_datum = fields.unsigned(1)? == 1;
         }
+        if layout.kind == Kind::PhaseBias {
+            fields.unsigned(INDICATOR_BITS)?;
+        }
         let count = fields.unsigned(layout.count_bits())?;
         Ok(Head {
             validity: Validity::new(time, interval, issue),
@@ -408,13 +455,11 @@ impl Rtcm3Decoder {
         layout: Layout,
         mut fields: Fields<'_>,
     ) -> Result<Rtcm3Output, Error> {
-        if layout.kind == Kind::PhaseBias {
-            return Ok(Rtcm3Output::NoData);
-        }
         let head = self.ssr_head(layout, &mut fields)?;
         let mut parts = Vec::new();
         match layout.kind {
             Kind::CodeBias => code_bias_records(layout, &head, &mut fields, &mut parts)?,
+            Kind::PhaseBias => phase_bias_records(layout, &head, &mut fields, &mut parts)?,
             Kind::Accuracy | Kind::HighRate => {
                 single_value_records(layout, &head, &mut fields, &mut parts)?;
             }
@@ -550,6 +595,50 @@ fn single_value_records(
         };
         if let Some(satellite) = layout.satellite(number) {
             parts.push((satellite, part));
+        }
+    }
+    Ok(())
+}
+
+/// Reads phase bias records, as code bias records. Each record has a yaw angle and its
+/// rate before the signals.
+fn phase_bias_records(
+    layout: Layout,
+    head: &Head,
+    fields: &mut Fields<'_>,
+    parts: &mut Vec<(Satellite, CorrectionPart)>,
+) -> Result<(), Error> {
+    let record = layout.satellite_bits() + SIGNAL_COUNT_BITS + YAW_BITS + YAW_RATE_BITS;
+    let need = match layout.igs {
+        Some(_) => PHASE_SIGNAL_BITS,
+        None => RTCM_PHASE_NEED,
+    };
+    for _ in 0..head.count {
+        if !fields.has(record) {
+            break;
+        }
+        let number = fields.unsigned(layout.satellite_bits())?;
+        let count = fields.unsigned(SIGNAL_COUNT_BITS)?;
+        let yaw = f64::from(fields.unsigned(YAW_BITS)?) / YAW_STEPS * HALF_TURN;
+        let yaw_rate = f64::from(fields.signed(YAW_RATE_BITS)?) / YAW_RATE_STEPS * HALF_TURN;
+        let mut values = BTreeMap::new();
+        for _ in 0..count {
+            if !fields.has(need) {
+                break;
+            }
+            let signal = fields.unsigned(SIGNAL_BITS)? as usize;
+            fields.unsigned(INTEGER_BITS)?;
+            let value = f64::from(fields.signed(PHASE_BIAS_BITS)?) * PHASE_BIAS_STEP;
+            if let Some(&Some(code)) = layout.signals().get(signal) {
+                values.insert(code, value);
+            }
+        }
+        if let Some(satellite) = layout.satellite(number) {
+            let values = values.into_iter().collect();
+            let mut biases = PhaseBiases::new(head.validity, values);
+            biases.yaw_angle = yaw.to_radians();
+            biases.yaw_rate = yaw_rate.to_radians();
+            parts.push((satellite, CorrectionPart::PhaseBiases(biases)));
         }
     }
     Ok(())

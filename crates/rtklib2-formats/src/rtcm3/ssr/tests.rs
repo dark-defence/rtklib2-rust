@@ -156,3 +156,32 @@ fn accuracy_and_high_rate_clock() {
         assert_eq!(got.parts, [(satellite, part)]);
     }
 }
+
+/// IGS GPS phase biases (subtype 26): yaw 64 steps of 180/256 degrees, rate -16 steps of
+/// 180/8192 degrees per second, 1C of 5000 steps of 0.1 mm. A converter takes the message
+/// as data also with the sync flag.
+#[test]
+fn phase_biases_with_yaw_angle() {
+    let mut fields = vec![(3, 1), (8, 26), (20, 1030), (4, 2), (1, 1), (4, 3)];
+    fields.extend([(16, 500), (4, 6), (2, 2), (6, 1)]);
+    fields.extend([
+        (6, 8),
+        (5, 1),
+        (9, 64),
+        (8, -16),
+        (5, 0),
+        (7, 127),
+        (20, 5000),
+    ]);
+    let got = message(decoder().decode_frame(&frame(4076, &fields)));
+    assert!(got.more_follows && got.is_data());
+    let validity = Validity::new(got.time, 5.0, 3);
+    let mut biases = PhaseBiases::new(validity, vec![(Code::L1C, 0.5)]);
+    biases.yaw_angle = 45.0_f64.to_radians();
+    biases.yaw_rate = (-0.3515625_f64).to_radians();
+    let satellite = Satellite::new(System::Gps, 8).unwrap();
+    assert_eq!(
+        got.parts,
+        [(satellite, CorrectionPart::PhaseBiases(biases))]
+    );
+}

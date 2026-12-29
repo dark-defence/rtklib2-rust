@@ -239,7 +239,7 @@ impl Rtcm3Decoder {
             TYPE_1045 => return self.decode_1045(frame),
             TYPE_1046 => return self.decode_1046(frame),
             TYPE_MSM_FIRST..=TYPE_MSM_LAST => return self.decode_msm(frame),
-            1057..=1068 | 1240..=1263 | TYPE_4076 => return self.decode_ssr(frame),
+            1057..=1068 | 1240..=1263 | 1265..=1270 | TYPE_4076 => return self.decode_ssr(frame),
             _ => return Ok(Rtcm3Output::NoData),
         };
         station.map(|()| Rtcm3Output::Station(self.station.clone()))
