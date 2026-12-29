@@ -100,6 +100,10 @@ fn table_row(latitude: f64) -> Row {
 /// assert!(zenith > 2.2 && zenith < 2.6 && variance > 0.0);
 /// # Ok::<(), rtklib2_core::Error>(())
 /// ```
+#[allow(
+    clippy::manual_range_contains,
+    reason = "a height that is NaN is not outside the limits"
+)]
 pub fn mops_delay(time: Time, pos: &Geodetic, elevation: f64) -> Option<(f64, f64)> {
     let [latitude, _, height] = pos.into_array();
     if height < MIN_HEIGHT || MAX_HEIGHT < height || elevation <= 0.0 {
