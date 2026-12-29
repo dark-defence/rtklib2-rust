@@ -9,11 +9,13 @@ mod common;
 mod ppp_harness;
 
 use crate::common::{Largest, assert_pos_values, parse_pos_lines, read_reference_text};
-use crate::ppp_harness::{PPP_RUNS, Step, read_ppp_run, solve_run, status_epochs};
+use crate::ppp_harness::{PPP_RUNS, Step, read_ppp_run, solve_run, status_epochs, step};
 use rtklib2_core::atmos::mops_delay;
 use rtklib2_core::consts::CLIGHT;
 use rtklib2_core::coord::EcefVector;
 use rtklib2_core::coord::{Geodetic, ecef_to_enu, ecef_to_geodetic};
+use rtklib2_core::obs::ObsEpoch;
+use rtklib2_core::ppp::Ppp;
 use rtklib2_core::sat::Satellite;
 use rtklib2_core::spp::{Solution, SolutionStatus};
 use rtklib2_core::time::Time;
@@ -313,4 +315,150 @@ fn mops_delay_agrees_with_c() {
     }
     assert_eq!(rows, 1584);
     println!("MOPS: {rows} rows, largest difference of delay and variance {largest:?}");
+}
+
+/// The same input gives the same bits, also from a clone taken in the middle of a run.
+#[test]
+fn a_run_repeats_and_a_clone_goes_on_as_the_original() {
+    for name in ["str_grad", "wut_dyn", "made_slip"] {
+        let run = read_ppp_run(name);
+        let epochs = run.epochs();
+        let mut ppp = Ppp::new(run.options.clone()).expect("options");
+        let mut half = None;
+        let mut first = Vec::new();
+        for (index, epoch) in epochs.iter().enumerate() {
+            if index == epochs.len() / 2 {
+                half = Some(ppp.clone());
+            }
+            first.push(format!("{:?}", step(&mut ppp, epoch, &run.nav)));
+        }
+        let again: Vec<String> = solve_run(&run).iter().map(|s| format!("{s:?}")).collect();
+        assert!(first == again, "{name}: a second run");
+        let mut clone = half.expect("a clone");
+        for (index, epoch) in epochs.iter().enumerate().skip(epochs.len() / 2) {
+            let next = format!("{:?}", step(&mut clone, epoch, &run.nav));
+            assert!(next == first[index], "{name} epoch {index}: the clone");
+        }
+    }
+}
+
+/// The order of the records of an epoch does not change the result.
+#[test]
+fn the_order_of_the_records_does_not_matter() {
+    for name in ["str_static", "wut_dyn", "made_slip"] {
+        let run = read_ppp_run(name);
+        let plain = solve_run(&run);
+        let mut shuffled = read_ppp_run(name);
+        let mut random = Random(7);
+        for epoch in &mut shuffled.rover {
+            let n = epoch.satellites.len();
+            for i in (1..n).rev() {
+                epoch.satellites.swap(i, random.below(i + 1));
+            }
+        }
+        for (index, (a, b)) in plain.iter().zip(solve_run(&shuffled)).enumerate() {
+            let place = format!("{name} epoch {index}");
+            let (Ok(a), Ok(b)) = (&a.result, &b.result) else {
+                assert_eq!(a.result, b.result, "{place}");
+                continue;
+            };
+            assert_eq!(
+                (a.status, a.satellites),
+                (b.status, b.satellites),
+                "{place}"
+            );
+            for (x, y) in a.position.as_array().iter().zip(b.position.as_array()) {
+                assert!((x - y).abs() < 1e-6, "{place}: {x} {y}");
+            }
+        }
+    }
+}
+
+/// A small generator of repeatable numbers.
+struct Random(u64);
+
+impl Random {
+    fn below(&mut self, n: usize) -> usize {
+        self.0 = self
+            .0
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (self.0 >> 33) as usize % n
+    }
+}
+
+/// An epoch with damaged values: not finite, zero or missing values, repeated and missing
+/// records and a changed time.
+fn damaged(epoch: &ObsEpoch, random: &mut Random) -> ObsEpoch {
+    let mut epoch = epoch.clone();
+    for _ in 0..1 + random.below(4) {
+        let n = epoch.satellites.len();
+        if n == 0 {
+            break;
+        }
+        let at = random.below(n);
+        match random.below(6) {
+            0 => {
+                let record = epoch.satellites[at].clone();
+                epoch.satellites.push(record);
+            }
+            1 => {
+                epoch.satellites.truncate(at);
+            }
+            2 => epoch.time = epoch.time + [-3600.0, -30.0, 0.0, 3600.0][random.below(4)],
+            _ => {
+                let bad = [f64::NAN, f64::INFINITY, 0.0][random.below(3)];
+                let signals = &mut epoch.satellites[at].signals;
+                let count = signals.len().max(1);
+                if let Some(signal) = signals.get_mut(random.below(count)) {
+                    let value = (random.below(5) > 0).then_some(bad);
+                    match random.below(4) {
+                        0 => signal.pseudorange = value,
+                        1 => signal.phase = value,
+                        2 => signal.snr = value,
+                        _ => signal.lli = random.below(4) as u8,
+                    }
+                }
+            }
+        }
+    }
+    epoch
+}
+
+/// 1000 damaged epochs: no panic, the states stay finite, and a good epoch after them gives
+/// a solution.
+#[test]
+fn damaged_epochs_leave_a_usable_engine() {
+    let mut random = Random(1);
+    let mut kinds = [0; 2];
+    for name in ["str_grad", "wut_dyn"] {
+        let run = read_ppp_run(name);
+        let mut ppp = Ppp::new(run.options.clone()).expect("options");
+        for round in 0..100 {
+            let at = round % (run.rover.len() - 7);
+            for offset in 0..5 {
+                let epoch = damaged(&run.rover[at + offset], &mut random);
+                let out = step(&mut ppp, &epoch, &run.nav);
+                kinds[usize::from(out.result.is_ok())] += 1;
+                if let Ok(solution) = &out.result {
+                    let values = solution.position.as_array();
+                    assert!(values.iter().all(|v| v.is_finite()), "{name} {round}");
+                }
+                let states = out.states;
+                assert!(
+                    states.position.iter().all(|v| v.is_finite()),
+                    "{name} {round}"
+                );
+            }
+            // The next good epoch gives a solution; after a gap in time it can take one more:
+            // the variance of the position is tested before the prediction over the gap, as
+            // in RTKLIB-EX.
+            let recovered = (5..7)
+                .map(|offset| step(&mut ppp, &run.rover[at + offset], &run.nav))
+                .any(|out| out.result.is_ok());
+            assert!(recovered, "{name} round {round}: no solution again");
+        }
+    }
+    assert_eq!(kinds[0] + kinds[1], 1000);
+    assert!(kinds[0] > 0 && kinds[1] > 0, "{kinds:?}");
 }
