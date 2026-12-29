@@ -120,3 +120,19 @@ fn message_needs_the_time() {
     );
     assert!(decoder.time().is_none());
 }
+
+/// GPS signal numbers of an RTCM message: 0 is 1C, 1 is 1P, 25 has no code. The signal
+/// given twice keeps the last value; the values are in the order of the codes.
+#[test]
+fn code_biases_keep_the_last_value_of_a_signal() {
+    let mut fields = clock_head(1030, 0, 1);
+    fields.extend([(6, 3), (5, 4)]);
+    fields.extend([(5, 1), (14, 100), (5, 0), (14, 200), (5, 25), (14, 300)]);
+    fields.extend([(5, 1), (14, -400)]);
+    let got = message(decoder().decode_frame(&frame(1059, &fields)));
+    let validity = Validity::new(got.time, 5.0, 3);
+    let values = vec![(Code::L1C, 2.0), (Code::L1P, -4.0)];
+    let part = CorrectionPart::CodeBiases(CodeBiases::new(validity, values));
+    let satellite = Satellite::new(System::Gps, 3).unwrap();
+    assert_eq!(got.parts, [(satellite, part)]);
+}

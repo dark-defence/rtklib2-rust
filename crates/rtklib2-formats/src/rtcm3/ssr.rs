@@ -11,13 +11,17 @@ use super::decoder::{Rtcm3Decoder, Rtcm3Output};
 use super::frame::{BODY_POS, Rtcm3Frame, length_error};
 use crate::Error;
 use crate::navmsg::bits::{get_bits, get_bitu};
+use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 use rtklib2_core::corrections::{
-    ClockCorrection, CorrectionPart, Corrections, IonosphereCorrection, OrbitCorrection, Validity,
+    ClockCorrection, CodeBiases, CorrectionPart, Corrections, IonosphereCorrection,
+    OrbitCorrection, Validity,
 };
 use rtklib2_core::sat::{Satellite, System};
+use rtklib2_core::signal::Code;
 use rtklib2_core::time::Time;
 
+mod signals;
 #[cfg(test)]
 mod tests;
 
@@ -42,6 +46,12 @@ const SOLUTION_BITS: usize = 4;
 const COUNT_BITS: usize = 6;
 /// Width of the satellite count of QZSS in an RTCM message.
 const QZSS_COUNT_BITS: usize = 4;
+/// Widths of the signal count, of a signal number and of a code bias.
+const SIGNAL_COUNT_BITS: usize = 5;
+const SIGNAL_BITS: usize = 5;
+const CODE_BIAS_BITS: usize = 14;
+/// Step of a code bias (m).
+const CODE_BIAS_STEP: f64 = 0.01;
 
 /// Widths and steps of the radial, along-track and cross-track offsets (m).
 const OFFSET_FIELDS: [(usize, f64); 3] = [(22, 1e-4), (20, 4e-4), (20, 4e-4)];
@@ -300,6 +310,26 @@ impl Layout {
         }
     }
 
+    /// The codes of the signal numbers of the bias messages.
+    fn signals(self) -> &'static [Option<Code>] {
+        match (self.igs, self.system) {
+            (None, System::Gps) => signals::RTCM_GPS,
+            (None, System::Glonass) => signals::RTCM_GLONASS,
+            (None, System::Galileo) => signals::RTCM_GALILEO,
+            (None, System::Qzss) => signals::RTCM_QZSS,
+            (None, System::BeiDou) => signals::RTCM_BEIDOU,
+            (None, System::Sbas) => signals::RTCM_SBAS,
+            (Some(_), System::Gps) => signals::IGS_GPS,
+            (Some(_), System::Glonass) => signals::IGS_GLONASS,
+            (Some(_), System::Galileo) => signals::IGS_GALILEO,
+            (Some(_), System::Qzss) => signals::IGS_QZSS,
+            (Some(_), System::BeiDou) => signals::IGS_BEIDOU,
+            (Some(_), System::Sbas) => signals::IGS_SBAS,
+            // No message has NavIC.
+            _ => &[],
+        }
+    }
+
     /// The satellite of a number in a record, `None` when there is no such satellite.
     fn satellite(self, number: u32) -> Option<Satellite> {
         let offset = match self.system {
@@ -376,13 +406,17 @@ impl Rtcm3Decoder {
     ) -> Result<Rtcm3Output, Error> {
         if matches!(
             layout.kind,
-            Kind::CodeBias | Kind::Accuracy | Kind::HighRate | Kind::PhaseBias
+            Kind::Accuracy | Kind::HighRate | Kind::PhaseBias
         ) {
             return Ok(Rtcm3Output::NoData);
         }
         let head = self.ssr_head(layout, &mut fields)?;
         let mut parts = Vec::new();
-        orbit_clock_records(layout, &head, &mut fields, &mut parts)?;
+        if layout.kind == Kind::CodeBias {
+            code_bias_records(layout, &head, &mut fields, &mut parts)?;
+        } else {
+            orbit_clock_records(layout, &head, &mut fields, &mut parts)?;
+        }
         Ok(Rtcm3Output::Corrections(SsrMessage {
             number: layout.number,
             igs_subtype: layout.igs,
@@ -446,6 +480,41 @@ fn orbit_clock_records(
         if let Some(satellite) = layout.satellite(number) {
             parts.extend(orbit_part.map(|part| (satellite, part)));
             parts.extend(clock_part.map(|part| (satellite, part)));
+        }
+    }
+    Ok(())
+}
+
+/// Reads code bias records. A signal that does not fit ends the record of its satellite,
+/// a satellite that does not fit ends the message. An unknown signal or satellite is
+/// left out. Of a signal that is there twice, the last value stays.
+fn code_bias_records(
+    layout: Layout,
+    head: &Head,
+    fields: &mut Fields<'_>,
+    parts: &mut Vec<(Satellite, CorrectionPart)>,
+) -> Result<(), Error> {
+    for _ in 0..head.count {
+        if !fields.has(layout.satellite_bits() + SIGNAL_COUNT_BITS) {
+            break;
+        }
+        let number = fields.unsigned(layout.satellite_bits())?;
+        let count = fields.unsigned(SIGNAL_COUNT_BITS)?;
+        let mut values = BTreeMap::new();
+        for _ in 0..count {
+            if !fields.has(SIGNAL_BITS + CODE_BIAS_BITS) {
+                break;
+            }
+            let signal = fields.unsigned(SIGNAL_BITS)? as usize;
+            let value = f64::from(fields.signed(CODE_BIAS_BITS)?) * CODE_BIAS_STEP;
+            if let Some(&Some(code)) = layout.signals().get(signal) {
+                values.insert(code, value);
+            }
+        }
+        if let Some(satellite) = layout.satellite(number) {
+            let values = values.into_iter().collect();
+            let part = CorrectionPart::CodeBiases(CodeBiases::new(head.validity, values));
+            parts.push((satellite, part));
         }
     }
     Ok(())

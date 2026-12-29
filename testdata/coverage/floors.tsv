@@ -138,6 +138,7 @@ crates/rtklib2-formats/src/rtcm3/obs.rs	98	measured
 crates/rtklib2-formats/src/rtcm3/obs_encode.rs	none	new
 crates/rtklib2-formats/src/rtcm3/options.rs	98	measured
 crates/rtklib2-formats/src/rtcm3/ssr.rs	none	new
+crates/rtklib2-formats/src/rtcm3/ssr/signals.rs	none	new
 crates/rtklib2-formats/src/rtcm3/station.rs	98	measured
 crates/rtklib2-formats/src/rtcm3/station_encode.rs	98	measured
 crates/rtklib2-formats/src/sp3.rs	none	new
