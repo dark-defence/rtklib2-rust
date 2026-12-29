@@ -1340,7 +1340,7 @@ impl RtkOptions {
 }
 
 /// Whether every number of the ocean loading values is finite.
-fn loading_is_valid(loading: Option<&OceanLoading>) -> bool {
+pub(crate) fn loading_is_valid(loading: Option<&OceanLoading>) -> bool {
     loading.is_none_or(|loading| {
         loading
             .amplitudes_m

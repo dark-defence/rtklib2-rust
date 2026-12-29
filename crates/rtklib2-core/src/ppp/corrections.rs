@@ -22,7 +22,8 @@ pub(super) struct Corrections {
 ///
 /// The variation of the satellite antenna takes the antenna that the precise products hold
 /// for the satellite; the offset of that antenna is in the position of the satellite
-/// already. The receiver antenna is that of [`PppOptions::antenna_rover`].
+/// already. The receiver antenna is that of [`PppOptions::antenna_rover`]. A correction
+/// that is not finite counts as 0.
 pub(super) fn corrections(
     record: &ObsRecord,
     state: &SatState,
@@ -42,6 +43,7 @@ pub(super) fn corrections(
         options
             .antenna_rover
             .range_corrections(azel[0], azel[1], options.antenna_variation);
-    let range = core::array::from_fn(|i| satellite[i] + receiver[i]);
+    let finite = |v: f64| if v.is_finite() { v } else { 0.0 };
+    let range = core::array::from_fn(|i| finite(finite(satellite[i]) + finite(receiver[i])));
     Corrections { range, windup: 0.0 }
 }

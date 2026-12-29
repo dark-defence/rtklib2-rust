@@ -61,6 +61,9 @@ pub(super) struct EpochData<'a> {
     pub(super) satellites: &'a [Option<SatState>],
     pub(super) options: &'a PppOptions,
     pub(super) nav: &'a Navigation,
+    /// The displacement of the station by the tides (m, ECEF): added to the position of
+    /// the states.
+    pub(super) tide: [f64; 3],
 }
 
 /// The rows of one pass.
@@ -182,7 +185,11 @@ pub(super) fn residuals(
         ..Residuals::default()
     };
     let mut large: Vec<Large> = Vec::new();
-    let place = EcefPosition::from_raw(position(states));
+    let mut place = position(states);
+    for (value, add) in place.iter_mut().zip(data.tide) {
+        *value += add;
+    }
+    let place = EcefPosition::from_raw(place);
     let geodetic = ecef_to_geodetic(&place);
     let pairs = data
         .records
@@ -216,9 +223,8 @@ pub(super) fn residuals(
         if options.phase_windup {
             // without an attitude the satellite has no rows, and is not set out
             let velocity = state.velocity;
-            let Some(cycles) =
-                phase_windup(data.time, state.position, velocity, place, track.windup)
-            else {
+            let cycles = phase_windup(data.time, state.position, velocity, place, track.windup);
+            let Some(cycles) = cycles.filter(|c| c.is_finite()) else {
                 continue;
             };
             track.windup = cycles;

@@ -42,16 +42,13 @@ fn refused(change: impl Fn(&mut PppOptions)) -> Option<Error> {
 #[test]
 fn options_that_are_not_valid_or_not_there_are_refused() {
     assert_eq!(refused(|_| ()), None);
-    let invalid: [fn(&mut PppOptions); 13] = [
+    let invalid: [fn(&mut PppOptions); 10] = [
         |o| o.ionosphere = PppIonosphere::Broadcast,
         |o| o.ionosphere = PppIonosphere::Estimate,
         |o| o.ephemeris = EphemerisSource::CorrectedAntenna,
-        |o| o.tides.solid = true,
-        |o| o.tides.ocean = true,
-        |o| o.tides.pole = true,
         |o| {
             o.ocean_loading_rover = Some(OceanLoading {
-                amplitudes_m: [[0.0; 3]; CONSTITUENTS],
+                amplitudes_m: [[f64::NAN; 3]; CONSTITUENTS],
                 phases_deg: [[0.0; 3]; CONSTITUENTS],
             });
         },
@@ -67,6 +64,15 @@ fn options_that_are_not_valid_or_not_there_are_refused() {
     }
     let zeros = |o: &mut PppOptions| o.mode = PppMode::Fixed(EcefPosition::from_raw([0.0; 3]));
     assert_eq!(refused(zeros), Some(Error::RoverPositionUnknown));
+    // the tides and a finite ocean loading are there
+    let tides = |o: &mut PppOptions| {
+        (o.tides.solid, o.tides.ocean, o.tides.pole) = (true, true, true);
+        o.ocean_loading_rover = Some(OceanLoading {
+            amplitudes_m: [[0.0; 3]; CONSTITUENTS],
+            phases_deg: [[0.0; 3]; CONSTITUENTS],
+        });
+    };
+    assert_eq!(refused(tides), None);
     // values of an orientation table without a tide are not read
     let table = |o: &mut PppOptions| o.tides.earth_orientation = EarthOrientationTable::default();
     assert_eq!(refused(table), None);
@@ -540,8 +546,7 @@ fn states_at_place(records: &[ObsRecord]) -> States {
     states
 }
 
-/// One pass over made records; all satellites are used by the single point position but
-/// those of `unused`.
+/// [`pass_moved`] without a tide.
 fn pass(
     records: &[ObsRecord],
     satellites: &[Option<SatState>],
@@ -550,6 +555,27 @@ fn pass(
     which: Pass,
     excluded: &mut [bool],
 ) -> (Residuals, Tracks, Vec<PppEvent>) {
+    let at = PassSetup { o, unused, which };
+    pass_moved(records, satellites, at, [0.0; 3], excluded)
+}
+
+/// What a pass runs with.
+struct PassSetup<'a> {
+    o: &'a PppOptions,
+    unused: &'a [u8],
+    which: Pass,
+}
+
+/// One pass over made records with a tide displacement; all satellites are used by the
+/// single point position but those of `unused`.
+fn pass_moved(
+    records: &[ObsRecord],
+    satellites: &[Option<SatState>],
+    at: PassSetup,
+    tide: [f64; 3],
+    excluded: &mut [bool],
+) -> (Residuals, Tracks, Vec<PppEvent>) {
+    let PassSetup { o, unused, which } = at;
     let nav = Navigation::new(Vec::new(), None);
     let mut tracks = Tracks::default();
     for r in records {
@@ -561,6 +587,7 @@ fn pass(
         satellites,
         options: o,
         nav: &nav,
+        tide,
     };
     let mut events = Vec::new();
     let states = states_at_place(records);
@@ -825,4 +852,57 @@ fn the_wind_up_moves_the_phase_and_not_the_code() {
     let expected = 0.25 * CLIGHT * ((1.0 - c2) / F1 + c2 / F2);
     assert!((plain.0 - moved.0 - expected).abs() < 1e-7, "{moved:?}");
     assert_eq!(plain.1, moved.1);
+}
+
+/// The tide moves the receiver toward or away from the satellite: the residual changes by
+/// the displacement along the line of sight, to the first order.
+#[test]
+fn the_tide_moves_the_place_of_the_rows() {
+    let o = options();
+    let (r, state) = seen(System::Gps, 1, 0.0, 90.0);
+    let records = [r];
+    let satellites = [Some(state)];
+    let up = {
+        let geodetic = ecef_to_geodetic(&EcefPosition::from_raw(PLACE));
+        enu_to_ecef(&geodetic, &EnuVector::from_raw([0.0, 0.0, 1.0])).into_array()
+    };
+    let which = Pass::Predicted(0);
+    let residual = |tide: [f64; 3]| {
+        let at = PassSetup {
+            o: &o,
+            unused: &[],
+            which,
+        };
+        let (out, ..) = pass_moved(&records, &satellites, at, tide, &mut [false]);
+        out.rows[1].v
+    };
+    // 0.5 m up is 0.5 m closer to the satellite at the zenith
+    let moved = residual(up.map(|v| 0.5 * v)) - residual([0.0; 3]);
+    assert!((moved - 0.5).abs() < 1e-3, "{moved}");
+}
+
+/// A variation that is not finite, of either antenna, counts as 0.
+#[test]
+fn a_correction_that_is_not_finite_counts_as_zero() {
+    let mut variations = [[0.25; 19]; 4];
+    variations[1] = [f64::NAN; 19];
+    let antenna = SatelliteAntenna {
+        variations,
+        ..SatelliteAntenna::default()
+    };
+    let products = PreciseProducts {
+        antennas: vec![(gps(1), antenna)],
+        ..PreciseProducts::default()
+    };
+    let mut nav = Navigation::new(Vec::new(), None);
+    nav.set_precise(Some(products));
+    let (r, state) = seen(System::Gps, 1, 0.0, 90.0);
+    let mut o = options();
+    o.satellite_variation = true;
+    // a delta so large that the sum of the two parts is not finite
+    o.antenna_rover.delta = EnuVector::from_raw([0.0, 0.0, 2.0]);
+    let place = EcefPosition::from_raw(PLACE);
+    let zenith = [0.0, core::f64::consts::FRAC_PI_2];
+    let out = corrections(&r, &state, place, zenith, &o, &nav);
+    assert_eq!(out.range, [-1.75, -2.0, -1.75, -1.75]);
 }

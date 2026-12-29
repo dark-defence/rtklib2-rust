@@ -102,7 +102,7 @@ use crate::rtk::residuals::nonzero;
 use crate::rtk::state::{MAX_FREQUENCIES, ObsRecord, StateKey, States};
 use crate::rtk::{
     AmbiguityUse, FrequencyStatus, Receiver, ResidualKind, RtkOptions, SatelliteStatus,
-    antenna_is_valid,
+    antenna_is_valid, loading_is_valid,
 };
 use crate::sat::{Satellite, System};
 use crate::spp::{
@@ -245,9 +245,14 @@ pub struct PppOptions {
     pub antenna_rover: ReceiverAntenna,
     /// Apply the phase center variation of the receiver antenna.
     pub antenna_variation: bool,
-    /// Tides. [`Ppp::new`] takes no tide only.
+    /// The tides that move the receiver. The residuals take its position with the
+    /// displacement of the time of the first observation; the position of the solution
+    /// stays that of the mark without tides. Default: none. The Earth orientation values are
+    /// those of [`TideOptions::earth_orientation`]. RTKLIB-EX options `pos1-tidecorr` and
+    /// `file-eopfile`.
     pub tides: TideOptions,
-    /// Ocean loading of the station. [`Ppp::new`] takes `None` only.
+    /// Ocean tide loading of the station, for [`TideOptions::ocean`]. `None`: no ocean
+    /// part.
     pub ocean_loading_rover: Option<OceanLoading>,
     /// Process noise of the position in the static mode (m per square root of s).
     /// Default: 0.
@@ -357,6 +362,7 @@ impl PppOptions {
             .chain(self.slip_threshold_gf)
             .all(|v| v.is_finite() && v >= 0.0)
             && antenna_is_valid(&self.antenna_rover)
+            && loading_is_valid(self.ocean_loading_rover.as_ref())
             && self.elevation_mask.is_finite()
             && self.snr_max.is_finite();
         let position = match self.mode {
@@ -369,9 +375,7 @@ impl PppOptions {
             && matches!(
                 self.ephemeris,
                 EphemerisSource::Broadcast | EphemerisSource::Precise
-            )
-            && !(self.tides.solid || self.tides.ocean || self.tides.pole)
-            && self.ocean_loading_rover.is_none();
+            );
         let frequencies_ok = (1..=MAX_FREQUENCIES).contains(&self.frequencies);
         if !(numbers_ok && position_ok && supported && frequencies_ok) {
             return Err(Error::InvalidOptions);
@@ -563,11 +567,12 @@ impl Ppp {
     ///
     /// Gives [`Error::InvalidOptions`] when the number of frequencies is not 1 to 4, a number
     /// is not finite, a noise, ratio, factor, limit or threshold is below 0, the fixed
-    /// position is not finite, or an option asks for what the engine does not have: an
-    /// ionosphere other than [`PppIonosphere::IonoFree`], orbits with corrections
-    /// ([`EphemerisSource::CorrectedAntenna`], [`EphemerisSource::CorrectedMass`]), a tide or
-    /// ocean loading, or a receiver antenna has a value that is not finite or a slot that
-    /// does not exist. Gives [`Error::RoverPositionUnknown`] when the fixed position is three zeros.
+    /// position is not finite, the ocean loading has a value that is not finite, or a
+    /// receiver antenna has a value that is not finite or a slot that does not exist. It gives
+    /// the same error when an option asks for what the engine does not have: an ionosphere
+    /// other than [`PppIonosphere::IonoFree`], or orbits with corrections
+    /// ([`EphemerisSource::CorrectedAntenna`], [`EphemerisSource::CorrectedMass`]). Gives
+    /// [`Error::RoverPositionUnknown`] when the fixed position is three zeros.
     pub fn new(options: PppOptions) -> Result<Ppp, Error> {
         options.validate()?;
         let spp = Spp::new(options.single_point_options());
@@ -780,7 +785,14 @@ impl Ppp {
     ) -> Result<(), Error> {
         // the records of the ephemeris are those of the time of the first observation
         let satellites = satellite_states(rover, rover.time, nav, self.options.ephemeris);
+        // the tides of the predicted position, the same for all rounds
+        let tide = self.options.tides.displacement(
+            rover.time,
+            EcefPosition::from_raw(position(&self.states)),
+            self.options.ocean_loading_rover.as_ref(),
+        );
         let data = EpochData {
+            tide: tide.into_array(),
             time: self.kept.time.unwrap_or(rover.time),
             records,
             satellites: &satellites,
