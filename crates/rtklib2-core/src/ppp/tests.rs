@@ -42,8 +42,7 @@ fn refused(change: impl Fn(&mut PppOptions)) -> Option<Error> {
 #[test]
 fn options_that_are_not_valid_or_not_there_are_refused() {
     assert_eq!(refused(|_| ()), None);
-    let invalid: [fn(&mut PppOptions); 9] = [
-        |o| o.ionosphere = PppIonosphere::Broadcast,
+    let invalid: [fn(&mut PppOptions); 8] = [
         |o| o.ephemeris = EphemerisSource::CorrectedAntenna,
         |o| {
             o.ocean_loading_rover = Some(OceanLoading {

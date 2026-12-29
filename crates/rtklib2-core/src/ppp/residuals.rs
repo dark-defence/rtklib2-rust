@@ -246,7 +246,8 @@ pub(super) fn residuals(
             track.windup = cycles;
             shift.windup = cycles;
         }
-        let Some(ionosphere) = slant(id, &geodetic, azel, states, options) else {
+        let Some(ionosphere) = slant(id, record.time, data.nav, &geodetic, azel, states, options)
+        else {
             continue;
         };
         let combined = options.ionosphere == PppIonosphere::IonoFree;

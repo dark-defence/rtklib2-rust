@@ -160,7 +160,8 @@ pub enum PppIonosphere {
     /// One vertical delay state (m, at L1) for each satellite, with each frequency slot on
     /// its own (`est-stec`).
     Estimate,
-    /// The broadcast model (`brdc`), the default. [`Ppp::new`] refuses it.
+    /// The broadcast model of GPS (`brdc`), the default: each frequency slot on its own,
+    /// also with 1 frequency.
     Broadcast,
 }
 
@@ -399,11 +400,10 @@ impl PppOptions {
         };
         let position_ok = position.is_none_or(|p| p.iter().all(|v| v.is_finite()));
         // what the engine does not have
-        let supported = self.ionosphere != PppIonosphere::Broadcast
-            && matches!(
-                self.ephemeris,
-                EphemerisSource::Broadcast | EphemerisSource::Precise
-            );
+        let supported = matches!(
+            self.ephemeris,
+            EphemerisSource::Broadcast | EphemerisSource::Precise
+        );
         let frequencies_ok = (1..=MAX_FREQUENCIES).contains(&self.frequencies);
         if !(numbers_ok && position_ok && supported && frequencies_ok) {
             return Err(Error::InvalidOptions);

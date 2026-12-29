@@ -1,11 +1,11 @@
 // Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu. BSD 2-Clause license, see LICENSE.
 
 //! The ionosphere of the PPP engine without the combination: the vertical delay of each
-//! satellite as a state, and the delay of a row.
+//! satellite as a state or the broadcast model, and the delay of a row.
 
 use super::track::Tracks;
 use super::{PppIonosphere, PppOptions};
-use crate::atmos::ionospheric_mapping;
+use crate::atmos::{ionospheric_mapping, klobuchar_delay};
 use crate::consts::FREQL1;
 use crate::coord::{EcefPosition, Geodetic, ecef_to_geodetic};
 use crate::ephemeris::Navigation;
@@ -13,10 +13,13 @@ use crate::math;
 use crate::rtk::slip::{iono_free_slot, slot_frequency};
 use crate::rtk::state::{ObsRecord, StateKey, States};
 use crate::sat::{Satellite, System};
+use crate::time::Time;
 
 /// Initial variance of an ionosphere delay (m^2). This and the other values of this module
 /// are RTKLIB-EX values.
 const VAR_IONOSPHERE: f64 = 60.0 * 60.0;
+/// The standard deviation of the broadcast model is this factor times its delay.
+const BROADCAST_ERROR: f64 = 0.5;
 /// The process noise of a delay is that of an elevation of at least this (rad).
 const NOISE_ELEVATION: f64 = 5.0 * core::f64::consts::PI / 180.0;
 
@@ -121,6 +124,8 @@ pub(super) struct Slant {
 /// satellite, `None` without one.
 pub(super) fn slant(
     satellite: Satellite,
+    time: Time,
+    nav: &Navigation,
     geodetic: &Geodetic,
     azel: [f64; 2],
     states: &States,
@@ -140,6 +145,15 @@ pub(super) fn slant(
                 partial: Some((key, mapping)),
             })
         }
-        PppIonosphere::IonoFree | PppIonosphere::Broadcast => Some(Slant::default()),
+        PppIonosphere::IonoFree => Some(Slant::default()),
+        PppIonosphere::Broadcast => {
+            let delay = klobuchar_delay(time, nav.klobuchar(), geodetic, azel[0], azel[1]);
+            let error = delay * BROADCAST_ERROR;
+            Some(Slant {
+                delay,
+                variance: error * error,
+                partial: None,
+            })
+        }
     }
 }
