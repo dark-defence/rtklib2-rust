@@ -114,6 +114,7 @@ pub mod lambda;
 
 pub mod obs;
 pub mod post;
+pub mod ppp;
 pub mod precise;
 pub mod sat;
 pub mod signal;
