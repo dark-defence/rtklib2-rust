@@ -13624,6 +13624,12 @@ Tests: crates/rtklib2-formats/tests/ppp_reference.rs compares the 19 runs prec_b
 rcvant, windup, ant, kine, tide1, tide2, tide4, gps, all, made, night, midnight,
 rapid_static, rapid_static_tide, rapid_static_nosig, rapid_static_nosig_tide and
 rapid_kine_nosig_tide.
+
+The first 7 epochs of the three runs *_nosig* are ill-conditioned: with a last digit of sin,
+cos, atan2 or pow moved, as between platforms, RTKLIB-EX itself moves there by up to 9E-4 m
+in position and 6E-4 m in code residual, with the same Q and ns. The test has wider bounds
+for these epochs.
+
 prec_gal (Galileo alone) is not compared: with precise products RTKLIB-EX starts the clock
 of every system at that of GPS, which without a GPS satellite is 0 up to rounding, so
 whether the clock is estimated follows the last digits of the run.
