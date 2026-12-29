@@ -1,11 +1,16 @@
 //! Tests of the PPP engine with made-up input. The stored runs of the C program are compared
 //! in `crates/rtklib2-formats/tests/ppp_reference.rs`.
 
+use super::slip::update_biases;
+use super::track::Tracks;
 use super::update::*;
 use super::*;
 use crate::consts::CLIGHT;
 use crate::earth::EarthOrientationTable;
-use crate::rtk::state::{StateKey, States};
+use crate::ephemeris::Navigation;
+use crate::rtk::Receiver;
+use crate::rtk::state::{ObsRecord, StateKey, States};
+use crate::signal::Code;
 use crate::time::Time;
 
 /// Options that [`Ppp::new`] takes.
@@ -196,4 +201,118 @@ fn the_code_delay_is_there_with_three_frequencies() {
     o.frequencies = 3;
     update_code_delay(&mut states, &o);
     assert_eq!(states.variance(StateKey::CodeDelay), 900.0);
+}
+
+const F1: f64 = 1.57542E9;
+const F2: f64 = 1.22760E9;
+
+fn gps(prn: u8) -> Satellite {
+    Satellite::new(System::Gps, prn).unwrap()
+}
+
+/// A record of a satellite at the range `range` (m) with `ambiguity` cycles on the first
+/// frequency, without an ionosphere.
+fn record(prn: u8, range: f64, ambiguity: f64) -> ObsRecord {
+    let mut record = ObsRecord {
+        satellite: gps(prn),
+        receiver: Receiver::Rover,
+        time: Time::from_gps_week(2300, 0.0).unwrap(),
+        code: [None; 4],
+        phase: [None; 4],
+        pseudorange: [None; 4],
+        doppler: [None; 4],
+        snr: [None; 4],
+        pseudorange_std: [0.0; 4],
+        phase_std: [0.0; 4],
+        lli: [0; 4],
+    };
+    record.code[0] = Some(Code::L1C);
+    record.code[1] = Some(Code::L2W);
+    record.phase[0] = Some(range * F1 / CLIGHT + ambiguity);
+    record.phase[1] = Some(range * F2 / CLIGHT);
+    record.pseudorange[0] = Some(range);
+    record.pseudorange[1] = Some(range);
+    record
+}
+
+/// One bias update of `records` with the signal strength mask off.
+fn biases(
+    states: &mut States,
+    tracks: &mut Tracks,
+    records: &[ObsRecord],
+    o: &PppOptions,
+) -> Vec<PppEvent> {
+    let nav = Navigation::new(Vec::new(), None);
+    let mut events = Vec::new();
+    for r in records {
+        tracks.track_mut(r.satellite);
+    }
+    update_biases(states, tracks, records, o, &nav, 1.0, &mut events);
+    events
+}
+
+fn bias(states: &States, prn: u8) -> f64 {
+    states.value(StateKey::Bias(0, gps(prn)))
+}
+
+/// Without a test that fires, a bias stays. A jump of the code of all satellites against
+/// their phase moves every bias: no stored run has it, because a jump of the wide-lane
+/// combination starts the biases again first when both frequencies jump by the same code.
+#[test]
+fn a_code_jump_moves_all_biases() {
+    let mut o = options();
+    o.slip_threshold_gf = None;
+    let mut states = States::new();
+    let mut tracks = Tracks::default();
+    let records = [record(1, 2.0e7, 5.0), record(2, 2.1e7, -3.0)];
+    assert!(biases(&mut states, &mut tracks, &records, &o).is_empty());
+    let before = [bias(&states, 1), bias(&states, 2)];
+    // the pseudoranges grow by 1 ms; the wide-lane test sees it, so the last values are
+    // cleared to keep it quiet
+    let jump = 0.001 * CLIGHT;
+    let mut moved = records.clone();
+    for r in &mut moved {
+        r.pseudorange[0] = r.pseudorange[0].map(|p| p + jump);
+        r.pseudorange[1] = r.pseudorange[1].map(|p| p + jump);
+    }
+    for (_, track) in tracks.iter_mut() {
+        track.wide_lane = Default::default();
+    }
+    let events = biases(&mut states, &mut tracks, &moved, &o);
+    assert!(
+        matches!(events[..], [PppEvent::PhaseCodeJump { satellites: 2, .. }]),
+        "{events:?}"
+    );
+    for (prn, before) in [(1, before[0]), (2, before[1])] {
+        assert!((bias(&states, prn) - (before - jump)).abs() < 1e-3);
+    }
+}
+
+#[test]
+fn slips_start_the_bias_again_and_an_outage_removes_it() {
+    let mut o = options();
+    o.max_outage = 1;
+    let mut states = States::new();
+    let mut tracks = Tracks::default();
+    biases(&mut states, &mut tracks, &[record(1, 2.0e7, 5.0)], &o);
+    let start = bias(&states, 1);
+    // one cycle on the first frequency: the geometry-free test
+    let events = biases(&mut states, &mut tracks, &[record(1, 2.0e7, 6.0)], &o);
+    assert!(
+        matches!(
+            events[..],
+            [PppEvent::SlipGeometryFree { frequency: 1, .. }]
+        ),
+        "{events:?}"
+    );
+    assert!(bias(&states, 1) != start);
+    assert_eq!(states.variance(StateKey::Bias(0, gps(1))), 3600.0);
+    // without records the bias stays for max_outage updates
+    tracks.iter_mut().for_each(|(_, t)| t.outage = 0);
+    biases(&mut states, &mut tracks, &[], &o);
+    assert!(bias(&states, 1) != 0.0);
+    biases(&mut states, &mut tracks, &[], &o);
+    assert_eq!(bias(&states, 1), 0.0);
+    // a satellite that was never seen has the outage count of all updates
+    assert_eq!(tracks.track_mut(gps(9)).outage, 4);
 }

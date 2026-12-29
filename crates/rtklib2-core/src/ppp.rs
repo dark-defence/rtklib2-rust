@@ -339,6 +339,7 @@ impl Ppp {
     }
 }
 
+mod slip;
 mod track;
 mod update;
 

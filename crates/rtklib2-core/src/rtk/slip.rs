@@ -148,7 +148,7 @@ pub(super) fn save_phases(tracks: &mut Tracks, obs: &[ObsRecord], options: &RtkO
 /// The coefficients of the ionosphere-free combination of two slots and the frequencies
 /// that make them.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct IonoFreeCombination {
+pub(crate) struct IonoFreeCombination {
     slot: usize,
     c1: f64,
     c2: f64,
@@ -163,7 +163,7 @@ impl IonoFreeCombination {
     /// Equal frequencies give coefficients that are not finite (a division by 0.0);
     /// the function does not panic. [`Self::for_record`] passes the carrier frequencies of two
     /// different slots, which are finite, above 0.0 and not equal.
-    pub(super) fn new(slot: usize, freq1: f64, freq2: f64) -> Self {
+    pub(crate) fn new(slot: usize, freq1: f64, freq2: f64) -> Self {
         let c1 = freq1 * freq1 / (freq1 * freq1 - freq2 * freq2);
         let c2 = -(freq2 * freq2) / (freq1 * freq1 - freq2 * freq2);
         Self {
@@ -213,7 +213,7 @@ impl IonoFreeCombination {
     }
 
     /// The combination of two values in m: `C1*a+C2*b`.
-    pub(super) fn combine(&self, a: f64, b: f64) -> f64 {
+    pub(crate) fn combine(&self, a: f64, b: f64) -> f64 {
         self.c1 * a + self.c2 * b
     }
 
