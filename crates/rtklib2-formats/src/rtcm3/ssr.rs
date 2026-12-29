@@ -196,7 +196,7 @@ struct Layout {
 /// # Ok::<(), rtklib2_core::Error>(())
 /// ```
 ///
-/// Known differences from RTKLIB-EX, all in the VTEC message:
+/// Known differences from RTKLIB-EX:
 ///
 /// - KD-RS2: each layer keeps its coefficients. RTKLIB-EX clears those of all layers for
 ///   each layer, so only the last one stays.

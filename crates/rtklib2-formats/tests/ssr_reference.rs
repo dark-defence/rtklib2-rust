@@ -22,6 +22,9 @@ use rtklib2_formats::rtcm3::{Rtcm3Decoder, Rtcm3Frame, Rtcm3Output, SsrMessage};
 /// Bound of a yaw angle and of its rate (rad, rad/s).
 const YAW_BOUND: f64 = 1e-15;
 
+/// Subtype of message 4076 that has no decoder here, as in RTKLIB-EX.
+const NOT_READ: Option<u8> = Some(201);
+
 /// One message of the reference.
 struct Expected<'a> {
     line: &'a str,
@@ -226,9 +229,6 @@ fn allow_missing(message: &SsrMessage, got: &Corrections, expected: &mut Expecte
             .apply(*satellite, CorrectionPart::PhaseBiases(port));
     }
 }
-
-/// Subtype of message 4076 that has no decoder here, as in RTKLIB-EX.
-const NOT_READ: Option<u8> = Some(201);
 
 fn frames(name: &str) -> Vec<Rtcm3Frame> {
     read_rtcm3_frames(&read_bytes(&format!("rtcm/ssr_{name}.rtcm3")), 64).0
