@@ -2,7 +2,7 @@
 
 //! Precise point positioning (PPP) with one receiver: float solutions.
 //!
-//! the PPP engine takes the observations of one receiver and navigation data and gives a position
+//! [`Ppp`] takes the observations of one receiver and navigation data and gives a position
 //! from the pseudoranges and the carrier phases, as the PPP modes of RTKLIB-EX do. The
 //! position can move ([`PppMode::Kinematic`]), stand ([`PppMode::Static`]) or be given
 //! ([`PppMode::Fixed`]). The engine takes the ionosphere-free combination of two frequency
@@ -15,7 +15,9 @@
 use crate::antenna::ReceiverAntenna;
 use crate::coord::EcefPosition;
 use crate::ephemeris::EphemerisSource;
+use crate::error::Error;
 use crate::rtk::RtkOptions;
+use crate::rtk::state::MAX_FREQUENCIES;
 use crate::sat::{Satellite, System};
 use crate::spp::{SnrMask, SppIonosphere, SppOptions};
 use crate::tides::{OceanLoading, TideOptions};
@@ -42,9 +44,9 @@ pub enum PppIonosphere {
     /// The ionosphere-free combination of two frequency slots (RTKLIB-EX value
     /// `dual-freq`).
     IonoFree,
-    /// One vertical delay state for each satellite (`est-stec`). The engine refuses it.
+    /// One vertical delay state for each satellite (`est-stec`). [`Ppp::new`] refuses it.
     Estimate,
-    /// The broadcast model (`brdc`), the default. The engine refuses it.
+    /// The broadcast model (`brdc`), the default. [`Ppp::new`] refuses it.
     Broadcast,
 }
 
@@ -63,7 +65,7 @@ pub enum PppTroposphere {
     EstimateZenithAndGradient,
 }
 
-/// The options of the PPP engine. The default values are those of RTKLIB-EX.
+/// The options of [`Ppp`]. The default values are those of RTKLIB-EX.
 ///
 /// A field with the name of a field of [`RtkOptions`] has its meaning.
 #[non_exhaustive]
@@ -131,15 +133,15 @@ pub struct PppOptions {
     /// Limit of the mean position variance (m^2) below which the time update has the
     /// acceleration term.
     pub position_variance_limit: f64,
-    /// Orbits and clocks. The engine takes [`EphemerisSource::Broadcast`] only.
+    /// Orbits and clocks. [`Ppp::new`] takes [`EphemerisSource::Broadcast`] only.
     pub ephemeris: EphemerisSource,
-    /// Antenna of the receiver. The engine takes the default (none) only.
+    /// Antenna of the receiver. [`Ppp::new`] takes the default (none) only.
     pub antenna_rover: ReceiverAntenna,
-    /// Antenna phase center variation. The engine takes `false` only.
+    /// Antenna phase center variation. [`Ppp::new`] takes `false` only.
     pub antenna_variation: bool,
-    /// Tides. The engine takes no tide only.
+    /// Tides. [`Ppp::new`] takes no tide only.
     pub tides: TideOptions,
-    /// Ocean loading of the station. The engine takes `None` only.
+    /// Ocean loading of the station. [`Ppp::new`] takes `None` only.
     pub ocean_loading_rover: Option<OceanLoading>,
     /// Process noise of the position in the static mode (m per square root of s).
     /// Default: 0.
@@ -216,4 +218,82 @@ impl PppOptions {
             ephemeris: self.ephemeris,
         }
     }
+
+    /// Checks the options; see [`Ppp::new`].
+    fn validate(&self) -> Result<(), Error> {
+        let non_negative = [
+            self.max_innovation_phase,
+            self.max_innovation_code,
+            self.phase_error,
+            self.phase_error_elevation,
+            self.snr_error,
+            self.receiver_error,
+            self.bias_noise,
+            self.ionosphere_noise,
+            self.troposphere_noise,
+            self.acceleration_noise_horizontal,
+            self.acceleration_noise_vertical,
+            self.position_variance_limit,
+            self.position_noise,
+        ];
+        let numbers_ok = non_negative
+            .into_iter()
+            .chain(self.error_ratio)
+            .chain(self.slip_threshold_gf)
+            .all(|v| v.is_finite() && v >= 0.0)
+            && self.elevation_mask.is_finite()
+            && self.snr_max.is_finite();
+        let position = match self.mode {
+            PppMode::Fixed(position) => Some(position.into_array()),
+            _ => None,
+        };
+        let position_ok = position.is_none_or(|p| p.iter().all(|v| v.is_finite()));
+        // what the engine does not have
+        let supported = self.ionosphere == PppIonosphere::IonoFree
+            && self.ephemeris == EphemerisSource::Broadcast
+            && self.antenna_rover == ReceiverAntenna::default()
+            && !self.antenna_variation
+            && !(self.tides.solid || self.tides.ocean || self.tides.pole)
+            && self.ocean_loading_rover.is_none();
+        let frequencies_ok = (1..=MAX_FREQUENCIES).contains(&self.frequencies);
+        if !(numbers_ok && position_ok && supported && frequencies_ok) {
+            return Err(Error::InvalidOptions);
+        }
+        // three zeros are a position that is not set
+        if position.is_some_and(|p| p.iter().all(|v| *v == 0.0)) {
+            return Err(Error::RoverPositionUnknown);
+        }
+        Ok(())
+    }
 }
+
+/// The PPP engine of one receiver.
+///
+/// Make it with [`Ppp::new`].
+#[derive(Clone, Debug)]
+pub struct Ppp {
+    options: PppOptions,
+}
+
+impl Ppp {
+    /// Makes an engine.
+    ///
+    /// Gives [`Error::InvalidOptions`] when the number of frequencies is not 1 to 4, a number
+    /// is not finite, a noise, ratio, factor, limit or threshold is below 0, the fixed
+    /// position is not finite, or an option asks for what the engine does not have: an
+    /// ionosphere other than [`PppIonosphere::IonoFree`], orbits other than
+    /// [`EphemerisSource::Broadcast`], a receiver antenna, its variation, a tide or ocean
+    /// loading. Gives [`Error::RoverPositionUnknown`] when the fixed position is three zeros.
+    pub fn new(options: PppOptions) -> Result<Ppp, Error> {
+        options.validate()?;
+        Ok(Ppp { options })
+    }
+
+    /// The options of the engine, as given to [`Ppp::new`].
+    pub fn options(&self) -> &PppOptions {
+        &self.options
+    }
+}
+
+#[cfg(test)]
+mod tests;
