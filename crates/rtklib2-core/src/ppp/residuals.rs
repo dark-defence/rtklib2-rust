@@ -3,7 +3,7 @@
 //! The residuals of the PPP engine: one phase row and one code row of the ionosphere-free
 //! combination for each satellite, their variances and the outlier tests.
 
-use super::corrections::{Corrections, corrections};
+use super::corrections::corrections;
 use super::slip::combination;
 use super::track::Tracks;
 use super::update::{clock_index, position, troposphere_key};

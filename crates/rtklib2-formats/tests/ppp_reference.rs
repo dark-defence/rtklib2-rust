@@ -9,7 +9,9 @@ mod common;
 mod ppp_harness;
 
 use crate::common::{Largest, assert_pos_values, parse_pos_lines, read_reference_text};
-use crate::ppp_harness::{PPP_RUNS, Step, read_ppp_run, solve_run, status_epochs, step};
+use crate::ppp_harness::{
+    PPP_RUNS, PRECISE_RUNS, Step, read_ppp_run, solve_run, status_epochs, step,
+};
 use rtklib2_core::Error;
 use rtklib2_core::atmos::mops_delay;
 use rtklib2_core::consts::CLIGHT;
@@ -280,6 +282,31 @@ fn the_mask_of_each_slot_holds() {
 fn wut_runs_agree_with_c() {
     // wut_back differs from C (KD-PV7); its rule is the last test of this file
     compare("wut_dyn");
+}
+
+#[test]
+fn precise_runs_agree_with_c() {
+    for name in PRECISE_RUNS {
+        compare(name);
+    }
+}
+
+/// The station of `ppp_made_station.rnx` has no noise: the engine finds its place from the
+/// first epoch and within 2 mm at the end.
+#[test]
+fn a_made_up_station_without_noise_is_found() {
+    let steps = solve_run(&read_ppp_run("prec_made"));
+    let truth = Geodetic::try_new((-35.3_f64).to_radians(), 149.0_f64.to_radians(), 600.0)
+        .expect("station");
+    let error = |step: &Step| {
+        let at = step.result.as_ref().expect("solution").position;
+        let [x, y, z] = at.into_array();
+        let [a, b, c] = rtklib2_core::coord::geodetic_to_ecef(&truth).into_array();
+        (x - a).hypot(y - b).hypot(z - c)
+    };
+    let first = error(steps.first().expect("epochs"));
+    let last = error(steps.last().expect("epochs"));
+    assert!(first < 0.15 && last < 2e-3, "{first} {last}");
 }
 
 #[test]

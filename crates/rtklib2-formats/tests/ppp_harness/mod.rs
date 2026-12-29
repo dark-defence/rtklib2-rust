@@ -6,16 +6,20 @@
 
 use crate::common::{SNR_MASK_KEYS, read_reference_text, snr_mask_row, testdata};
 use rtklib2_core::Error;
-use rtklib2_core::coord::EcefPosition;
-use rtklib2_core::ephemeris::Navigation;
+use rtklib2_core::coord::{EcefPosition, EnuVector};
+use rtklib2_core::ephemeris::{EphemerisSource, Navigation};
 use rtklib2_core::obs::ObsEpoch;
 use rtklib2_core::ppp::{
     Ppp, PppEvent, PppIonosphere, PppMode, PppOptions, PppStates, PppTroposphere,
 };
+use rtklib2_core::precise::PreciseProducts;
 use rtklib2_core::rtk::SatelliteStatus;
 use rtklib2_core::sat::System;
 use rtklib2_core::spp::{SnrMask, Solution};
-use rtklib2_formats::rinex::{read_nav_file, read_obs_file};
+use rtklib2_core::time::Time;
+use rtklib2_formats::antex::{read_antenna_file, set_up_antenna};
+use rtklib2_formats::rinex::{read_clock, read_nav_file, read_obs_file};
+use rtklib2_formats::sp3::read_sp3;
 
 /// The stored runs.
 pub const PPP_RUNS: [&str; 10] = [
@@ -31,6 +35,23 @@ pub const PPP_RUNS: [&str; 10] = [
     "made_jump",
 ];
 
+/// The stored runs with precise orbits and clocks whose switches the engine has. The
+/// runs `rapid_*` take the real products of the STR1 day, the others made-up products.
+/// The run of Galileo alone (`prec_gal`) is not here: RTKLIB-EX starts its clock at the
+/// clock of GPS, which without GPS is 0 up to rounding, so its result follows the last
+/// digits.
+pub const PRECISE_RUNS: [&str; 9] = [
+    "prec_base",
+    "prec_satant",
+    "prec_rcvant",
+    "prec_windup",
+    "prec_ant",
+    "prec_kine",
+    "prec_made",
+    "rapid_static",
+    "rapid_static_nosig",
+];
+
 const STR_ROVER: &str = "rinex/STR100AUS_R_20263000000_01H_30S_MO.rnx";
 const STR_NAV: &str = "rinex/STR100AUS_R_20263000000_01D_MN.rnx";
 
@@ -43,6 +64,7 @@ fn inputs(run: &str) -> [&'static str; 2] {
         ],
         "made_slip" => ["rinex/ppp_made_slip.rnx", STR_NAV],
         "made_jump" => ["rinex/ppp_made_jump.rnx", STR_NAV],
+        "prec_made" => ["rinex/ppp_made_station.rnx", STR_NAV],
         _ => [STR_ROVER, STR_NAV],
     }
 }
@@ -84,11 +106,65 @@ impl PppRun {
     }
 }
 
+/// The clock file without the standard deviation of each satellite clock, as the runs
+/// `*_nosig` of the C program read it.
+fn without_deviations(text: &str) -> String {
+    text.lines()
+        .map(|line| match line.strip_prefix("AS ") {
+            Some(_) => format!("{}  1{}\n", &line[..34], &line[37..59]),
+            None => format!("{line}\n"),
+        })
+        .collect()
+}
+
+/// The precise orbits and clocks of a run, with the antennas of the satellites of the
+/// file of the option `file-satantfile` at the time of the first epoch.
+fn products(run: &str, files: &Files, first: Time, systems: &[System]) -> PreciseProducts {
+    let name = if run.starts_with("rapid_") {
+        "str1_rapid"
+    } else {
+        "str1_ppp"
+    };
+    let mut clock = read_reference_bytes(&format!("precise/{name}.clk"));
+    if run.ends_with("_nosig") {
+        clock = without_deviations(&clock);
+    }
+    let mut products = PreciseProducts::default();
+    let orbits = read_reference_bytes(&format!("precise/{name}.sp3"));
+    let orbits = read_sp3(orbits.as_bytes()).expect("orbits");
+    products.orbits.add(orbits).expect("orbits");
+    let clocks = read_clock(clock.as_bytes()).expect("clocks");
+    products.clocks.add(clocks).expect("clocks");
+    if let Some(path) = &files.satellite {
+        let file = read_antenna_file(testdata(path)).expect(path);
+        products.antennas = file.satellite_antennas(first);
+        // RTKLIB-EX takes the antennas of the systems of the run only
+        products
+            .antennas
+            .retain(|(satellite, _)| systems.contains(&satellite.system()));
+    }
+    products
+}
+
+fn read_reference_bytes(relative: &str) -> String {
+    std::fs::read_to_string(testdata(relative)).expect(relative)
+}
+
+/// The antenna files of an option file, below `testdata/`.
+#[derive(Default)]
+pub struct Files {
+    pub satellite: Option<String>,
+    pub receiver: Option<String>,
+    /// The key `ant1-anttype` is `*`: the antenna and the delta of the header.
+    pub header_antenna: bool,
+}
+
 /// The options of the option file of a run. A key that is not read here is an error.
-pub fn run_options(run: &str) -> (PppOptions, bool) {
+pub fn run_options(run: &str) -> (PppOptions, bool, Files) {
     let text = read_reference_text(&format!("ppp_{run}.conf"));
     let mut o = PppOptions::default();
     let mut backward = false;
+    let mut files = Files::default();
     let mut mode = "";
     let mut fixed = [0.0; 3];
     let mut levels = [[0.0; 9]; 4];
@@ -111,6 +187,13 @@ pub fn run_options(run: &str) -> (PppOptions, bool) {
             }
             ("pos1-navsys", _) => o.systems = systems(value.parse().expect(key)),
             ("pos1-dynamics", "on" | "off") => o.dynamics = value == "on",
+            ("pos1-sateph", "precise") => o.ephemeris = EphemerisSource::Precise,
+            ("pos1-posopt1", "on") => o.satellite_variation = true,
+            ("pos1-posopt2", "on") => o.antenna_variation = true,
+            ("pos1-posopt3", "on") => o.phase_windup = true,
+            ("file-satantfile", _) => files.satellite = relative(value),
+            ("file-rcvantfile", _) => files.receiver = relative(value),
+            ("ant1-anttype", "*") => files.header_antenna = true,
             ("pos1-soltype", "backward") => backward = true,
             ("out-outstat", "residual") | ("out-timeform", "tow") => {}
             ("pos1-snrmask_r", "on") => o.snr_mask_rover = true,
@@ -132,17 +215,33 @@ pub fn run_options(run: &str) -> (PppOptions, bool) {
         "ppp-fixed" => PppMode::Fixed(EcefPosition::from_raw(fixed)),
         _ => panic!("no mode in {run}"),
     };
-    (o, backward)
+    (o, backward, files)
+}
+
+fn relative(path: &str) -> Option<String> {
+    Some(path.strip_prefix("testdata/").expect(path).to_string())
 }
 
 pub fn read_ppp_run(run: &str) -> PppRun {
-    let (options, backward) = run_options(run);
+    let (mut options, backward, files) = run_options(run);
     let [rover, nav] = inputs(run);
+    let rover = read_obs_file(testdata(rover)).expect(rover);
+    let mut nav = read_nav_file(testdata(nav)).expect(nav);
+    if options.ephemeris == EphemerisSource::Precise {
+        let first = rover.epochs[0].time;
+        nav.set_precise(Some(products(run, &files, first, &options.systems)));
+    }
+    if files.header_antenna {
+        let path = files.receiver.as_deref().expect("receiver antenna file");
+        let file = read_antenna_file(testdata(path)).expect(path);
+        let delta = EnuVector::from_raw([0.0; 3]);
+        options.antenna_rover = set_up_antenna("*", delta, &rover.station, &file).antenna;
+    }
     PppRun {
         options,
         backward,
-        rover: read_obs_file(testdata(rover)).expect(rover).epochs,
-        nav: read_nav_file(testdata(nav)).expect(nav),
+        rover: rover.epochs,
+        nav,
     }
 }
 

@@ -13614,6 +13614,13 @@ No run has satellite antennas: the repository has no IGS20 antennas of these sat
 With offsets that were estimated from the broadcast and precise orbits (not stored) the
 last error of ppp_rapid_static_nosig_tide was 0.04 m.
 
+Tests: crates/rtklib2-formats/tests/ppp_reference.rs compares the runs without tides,
+eclipse test and day-boundary reset (prec_base, satant, rcvant, windup, ant, kine, made,
+rapid_static, rapid_static_nosig). The others wait for these switches in the engine.
+prec_gal (Galileo alone) is not compared: with precise products RTKLIB-EX starts the clock
+of every system at that of GPS, which without a GPS satellite is 0 up to rounding, so
+whether the clock is estimated follows the last digits of the run.
+
 Size and SHA-256:
 
 252d21d0fc04cbc324fae519d4390f7d36bab87cb74cdb36fe54ced80c14ebaf 2480 testdata/earth/str1_rapid.erp
