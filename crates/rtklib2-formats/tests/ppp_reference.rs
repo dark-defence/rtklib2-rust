@@ -1,5 +1,6 @@
 //! The PPP engine against stored output of RTKLIB-EX (`testdata/reference/commands.txt`,
-//! section 76): the solution lines and the status file of 10 runs, and the MOPS model.
+//! section 76): the solution lines and the status file of 10 runs with broadcast orbits,
+//! of 9 runs with precise products and antennas, and the MOPS model.
 //!
 //! The run with the MOPS model is compared with the output of a C program that computes the
 //! model at each call, as the engine does (known difference KD-PV1), and its positions also
