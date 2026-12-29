@@ -13779,6 +13779,15 @@ they do not prove the models.
 
 Tests: crates/rtklib2-formats/tests/ppp_ionosphere_reference.rs.
 
+RTKLIB-EX takes the code delay of before the measurement update for the residual of a code
+of the third frequency after it (src/ppp.c, line 1072); the engine takes the updated delay
+(known difference KD-PV5). The printed residual of the third frequency of stec3_str,
+brdc3_str and made_delay6 is compared with the update added to it. made_delay30 has no
+solution with RTKLIB-EX; its test is the made-up station: a solution at all 20 epochs, below
+0.2 m from the true place from the sixth epoch on. RTKLIB-EX with that one line changed
+("dcb+=x[ID(opt)];") gave the output of the engine of these four runs within the print
+steps (not stored).
+
 Size and SHA-256:
 
 464bd425ba62b44b00bd4af980abab298078db0c49d7efdd6dd6388395e425f0 167 testdata/reference/ppp_brdc1_str.conf

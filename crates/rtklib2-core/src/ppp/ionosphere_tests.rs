@@ -215,7 +215,6 @@ fn each_slot_has_its_rows() {
             options: &o,
             nav: &nav,
             tide: [0.0; 3],
-            code_delay: 0.0,
         };
         let which = Pass::Predicted(0);
         let mut excluded = [false];

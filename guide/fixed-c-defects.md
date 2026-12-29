@@ -211,6 +211,20 @@ Programs (8).
 - Effect: PPP with a signal strength mask of the rover whose levels differ between the
   frequencies. A stored hour with levels of 40 and 20 dB-Hz reaches it.
 
+### KD-PV5
+
+- Kind: a value computed from the wrong input.
+- Defined in: `rtklib2_core::ppp` (file `crates/rtklib2-core/src/ppp.rs`).
+- C place: `src/ppp.c`: function `ppp_res`, line 1072.
+- C does: The residual of a code of the third frequency after the measurement update takes
+  the code delay of before the update. A receiver delay of many metres then makes every
+  such code an outlier.
+- rtklib2 does: Takes the updated delay.
+- Effect: PPP with 3 or more frequencies and an estimated or the broadcast ionosphere. On
+  made-up data with a receiver delay of 30 m, RTKLIB-EX has no solution at any of 20
+  epochs; rtklib2 has one at each. With small delays the printed code residual of the third
+  frequency differs.
+
 ## Navigation data
 
 ### K2 (ephemeris)

@@ -103,6 +103,10 @@
 //! time tests each phase with the flags of the last record with a phase, which is the next
 //! one in time. RTKLIB-EX tests the flags of the current record in both directions.
 //!
+//! KD-PV5: the residual of a third slot code after the measurement update takes the code
+//! delay after the update. RTKLIB-EX takes that of before it, so a receiver delay of some
+//! metres makes good codes look like outliers.
+//!
 //! KD-PV1: the MOPS troposphere model ([`PppTroposphere::Mops`] and the start of an
 //! estimated zenith delay) takes the time and the place of each call. RTKLIB-EX keeps the
 //! zenith delay of the last place and computes it again only when the place moves by more
@@ -856,7 +860,6 @@ impl Ppp {
         );
         let data = EpochData {
             tide: tide.into_array(),
-            code_delay: self.states.value(StateKey::CodeDelay),
             time: self.kept.time.unwrap_or(rover.time),
             records,
             satellites: &satellites,

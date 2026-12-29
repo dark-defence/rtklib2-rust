@@ -586,7 +586,6 @@ fn pass_moved(
         options: o,
         nav: &nav,
         tide,
-        code_delay: 0.0,
     };
     let mut events = Vec::new();
     let states = states_at_place(records);

@@ -30,19 +30,62 @@ const START_EPOCHS: usize = 7;
 
 /// The largest difference of each status field, in print steps.
 #[derive(Default)]
-struct Fields(BTreeMap<&'static str, f64>);
+struct Fields {
+    largest: BTreeMap<&'static str, f64>,
+    /// The bound of the positions and code residuals of the epoch at hand (m).
+    metre_bound: f64,
+}
 
 impl Fields {
     /// Asserts that `port` is within `bound` of the text of the C program.
     fn check(&mut self, place: &str, field: &'static str, port: f64, c: &str, bound: f64) {
         let c: f64 = c.parse().unwrap_or_else(|_| panic!("{place}: {field} {c}"));
         let difference = (port - c).abs();
-        let largest = self.0.entry(field).or_insert(0.0);
+        let largest = self.largest.entry(field).or_insert(0.0);
         *largest = largest.max(difference);
         assert!(
             difference <= bound + 1e-9,
             "{place}: {field} {port} against {c}"
         );
+    }
+}
+
+/// RTKLIB-EX takes the code delay of before the measurement update for the printed residual
+/// of a code of the third slot, the engine that of after it (KD-PV5). This is what the
+/// update added to the delay in the epoch that gave each residual: added to the residual of
+/// the engine it gives the one of RTKLIB-EX.
+struct ThirdCode {
+    /// The delay after the last epoch; at the start the one that the state starts with.
+    delay: f64,
+    /// The residual of each satellite and what the update added in its epoch.
+    seen: BTreeMap<Satellite, (u64, f64)>,
+}
+
+impl ThirdCode {
+    fn new() -> ThirdCode {
+        ThirdCode {
+            delay: 1e-6,
+            seen: BTreeMap::new(),
+        }
+    }
+
+    /// Takes the residuals of one call.
+    fn take(&mut self, step: &Step) {
+        let after = step.states.code_delay.map_or(self.delay, |d| d.value);
+        for status in &step.satellites {
+            let Some(residual) = status.frequencies.get(2).and_then(|f| f.code_residual) else {
+                continue;
+            };
+            let held = self.seen.entry(status.satellite).or_insert((0, 0.0));
+            if held.0 != residual.to_bits() {
+                *held = (residual.to_bits(), after - self.delay);
+            }
+        }
+        self.delay = after;
+    }
+
+    fn added(&self, satellite: Satellite) -> f64 {
+        self.seen.get(&satellite).map_or(0.0, |held| held.1)
     }
 }
 
@@ -53,8 +96,8 @@ fn compare_status(
     step: &Step,
     solution: &Solution,
     lines: &[Vec<String>],
-    metre_bound: f64,
     slots: usize,
+    third: &ThirdCode,
     f: &mut Fields,
 ) {
     let states = &step.states;
@@ -70,7 +113,7 @@ fn compare_status(
                         "position",
                         states.position[i],
                         &line[4 + i],
-                        metre_bound,
+                        f.metre_bound,
                     );
                     f.check(place, "position std", std, &line[7 + i], 2e-4);
                 }
@@ -167,9 +210,12 @@ fn compare_status(
                     &line[6],
                     0.1,
                 );
-                let code = slot.code_residual.unwrap_or(0.0);
+                let mut code = slot.code_residual.unwrap_or(0.0);
+                if index == 3 {
+                    code += third.added(id);
+                }
                 let phase = slot.phase_residual.unwrap_or(0.0);
-                f.check(&place, "code residual", code, &line[7], metre_bound);
+                f.check(&place, "code residual", code, &line[7], f.metre_bound);
                 f.check(&place, "phase residual", phase, &line[8], METRE_BOUND);
                 f.check(
                     &place,
@@ -259,6 +305,8 @@ pub fn compare(name: &str) {
     assert_eq!(status.len(), lines.len(), "{name}: status epochs");
     let mut largest = Largest::default();
     let mut fields = Fields::default();
+    let mut third = ThirdCode::new();
+    let mut taken = steps.iter();
     for (index, ((step, solution), line)) in solved.into_iter().zip(&lines).enumerate() {
         assert_eq!(solution.status, SolutionStatus::Ppp, "{name} epoch {index}");
         let context = format!("{name} ");
@@ -276,13 +324,21 @@ pub fn compare(name: &str) {
             BOUND,
         );
         let place = format!("{name} epoch {index}");
+        // also the calls without a solution before this one
+        for earlier in taken.by_ref() {
+            third.take(earlier);
+            if std::ptr::eq(earlier, step) {
+                break;
+            }
+        }
+        fields.metre_bound = metre;
         compare_status(
             &place,
             step,
             solution,
             &status[index],
-            metre,
             slots,
+            &third,
             &mut fields,
         );
     }
@@ -294,5 +350,5 @@ pub fn compare(name: &str) {
         largest.position[2],
         largest.deviations.iter().fold(0.0_f64, |a, b| a.max(*b)),
     );
-    println!("{name}: largest status differences {:?}", fields.0);
+    println!("{name}: largest status differences {:?}", fields.largest);
 }
