@@ -7,6 +7,7 @@ use super::track::Tracks;
 use super::{PppEvent, PppOptions};
 use crate::consts::CLIGHT;
 use crate::ephemeris::Navigation;
+use crate::math;
 use crate::rtk::slip::{IonoFreeCombination, LLI_HALFC, LLI_SLIP, iono_free_slot, slot_frequency};
 use crate::rtk::state::{ObsRecord, StateKey, States};
 use alloc::vec::Vec;
@@ -19,6 +20,8 @@ const WIDE_LANE_LIMIT: f64 = 10.0;
 /// A mean offset of the biases above this value (m), 0.5 ms of light, is a jump of the
 /// code against the phase.
 const CODE_JUMP_LIMIT: f64 = 0.0005 * CLIGHT;
+/// Tenths of a second in a day.
+const TENTHS_OF_A_DAY: f64 = 864_000.0;
 
 /// The ionosphere-free phase and code of a record (m), 0.0 where there is none.
 ///
@@ -170,12 +173,20 @@ fn detect_jumps(
     }
 }
 
+/// Whether the time of the first observation, rounded to 0.1 s, is the start of a day.
+fn starts_a_day(records: &[ObsRecord]) -> bool {
+    records.first().is_some_and(|first| {
+        let (_, tow) = first.time.to_gps_week();
+        math::floor(tow * 10.0 + 0.5) % TENTHS_OF_A_DAY == 0.0
+    })
+}
+
 /// The time update of the phase biases over `tt` seconds, with the slip tests. `records`
 /// are the records of the epoch.
 ///
-/// A bias is removed after an outage, moves with the others when the code jumps against
-/// the phase, takes its process noise, and starts again from phase minus code after a slip
-/// or when the satellite has none.
+/// A bias is removed after an outage or at the start of a day, moves with the others when
+/// the code jumps against the phase, takes its process noise, and starts again from phase
+/// minus code after a slip or when the satellite has none.
 pub(super) fn update_biases(
     states: &mut States,
     tracks: &mut Tracks,
@@ -195,9 +206,10 @@ pub(super) fn update_biases(
     detect_jumps(tracks, records, options, nav, true, WIDE_LANE_LIMIT, events);
 
     let key = |satellite| StateKey::Bias(0, satellite);
+    let new_day = options.day_boundary_reset && starts_a_day(records);
     for (satellite, track) in tracks.iter_mut() {
         track.outage = track.outage.wrapping_add(1);
-        if track.outage > options.max_outage || options.instantaneous {
+        if track.outage > options.max_outage || options.instantaneous || new_day {
             states.init(key(*satellite), 0.0, 0.0);
         }
     }

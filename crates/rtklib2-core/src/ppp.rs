@@ -112,6 +112,7 @@ use crate::tides::{OceanLoading, TideOptions};
 use crate::time::Time;
 use alloc::vec::Vec;
 use core::array;
+use corrections::exclude_eclipsed;
 use residuals::{EpochData, Pass, residuals};
 use slip::update_biases;
 use track::Tracks;
@@ -267,6 +268,15 @@ pub struct PppOptions {
     /// Start every phase bias again in each epoch (the value `instantaneous` of the
     /// RTKLIB-EX option `pos2-armode`). Default: off.
     pub instantaneous: bool,
+    /// Do not use a satellite in the shadow of the Earth when its antenna type, in the
+    /// antennas of [`Navigation::precise`], is `BLOCK IIA` or not known: the attitude of
+    /// these satellites is not known there. A satellite without an antenna counts as not
+    /// known. RTKLIB-EX option `pos1-posopt4`. Default: off.
+    pub exclude_eclipsed: bool,
+    /// Start every phase bias again at the first observation of a day (GPS time, to
+    /// 0.1 s), for products whose clocks jump at the day boundary. RTKLIB-EX option
+    /// `pos1-posopt6`. Default: off.
+    pub day_boundary_reset: bool,
 }
 
 impl Default for PppOptions {
@@ -311,6 +321,8 @@ impl Default for PppOptions {
             satellite_variation: false,
             phase_windup: false,
             instantaneous: false,
+            exclude_eclipsed: false,
+            day_boundary_reset: false,
         }
     }
 }
@@ -452,6 +464,12 @@ pub enum PppEvent {
         round: usize,
         /// Why.
         error: Error,
+    },
+    /// A satellite in the shadow of the Earth, left out by
+    /// [`PppOptions::exclude_eclipsed`].
+    Eclipsed {
+        /// The satellite.
+        satellite: Satellite,
     },
     /// Each of the 8 rounds left an outlier: the epoch has no result.
     IterationLimit,
@@ -784,7 +802,10 @@ impl Ppp {
         nav: &Navigation,
     ) -> Result<(), Error> {
         // the records of the ephemeris are those of the time of the first observation
-        let satellites = satellite_states(rover, rover.time, nav, self.options.ephemeris);
+        let mut satellites = satellite_states(rover, rover.time, nav, self.options.ephemeris);
+        if self.options.exclude_eclipsed {
+            exclude_eclipsed(rover.time, records, &mut satellites, nav, &mut self.events);
+        }
         // the tides of the predicted position, the same for all rounds
         let tide = self.options.tides.displacement(
             rover.time,

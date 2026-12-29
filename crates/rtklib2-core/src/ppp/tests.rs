@@ -1,7 +1,7 @@
 //! Tests of the PPP engine with made-up input. The stored runs of the C program are compared
 //! in `crates/rtklib2-formats/tests/ppp_reference.rs`.
 
-use super::corrections::{Corrections, corrections};
+use super::corrections::{Corrections, corrections, exclude_eclipsed};
 use super::residuals::{EpochData, Pass, Residuals, measurement_variance, residuals};
 use super::slip::update_biases;
 use super::track::Tracks;
@@ -905,4 +905,95 @@ fn a_correction_that_is_not_finite_counts_as_zero() {
     let zenith = [0.0, core::f64::consts::FRAC_PI_2];
     let out = corrections(&r, &state, place, zenith, &o, &nav);
     assert_eq!(out.range, [-1.75, -2.0, -1.75, -1.75]);
+}
+
+/// Which satellites the shadow takes: behind the Earth within its radius, of the antenna
+/// type Block IIA or of no known type (RTKLIB-EX rule, read in the source).
+#[test]
+fn a_satellite_of_unknown_attitude_is_out_in_the_shadow() {
+    let time = Time::from_gps_week(2442, 0.0).unwrap();
+    let sun = crate::earth::sun_moon_positions(
+        time.gps_to_utc(),
+        &crate::earth::EarthOrientation::default(),
+    )
+    .sun
+    .into_array();
+    let length = sun.iter().map(|v| v * v).sum::<f64>().sqrt();
+    let sun = sun.map(|v| v / length);
+    // a unit vector at a right angle to the sun
+    let side = crate::precise::unit(crate::precise::cross(sun, [0.0, 0.0, 1.0])).unwrap();
+    let at = |along: f64, across: f64| {
+        let position = core::array::from_fn(|i| along * sun[i] + across * side[i]);
+        let (_, state) = seen(System::Gps, 1, 0.0, 90.0);
+        Some(SatState {
+            position: EcefPosition::from_raw(position),
+            ..state
+        })
+    };
+    let nav_of = |kind: &str| {
+        let antenna = SatelliteAntenna {
+            satellite_type: kind.into(),
+            ..SatelliteAntenna::default()
+        };
+        let mut nav = Navigation::new(Vec::new(), None);
+        nav.set_precise(Some(PreciseProducts {
+            antennas: vec![(gps(1), antenna)],
+            ..PreciseProducts::default()
+        }));
+        nav
+    };
+    let none = Navigation::new(Vec::new(), None);
+    let radius = crate::consts::RE_WGS84;
+    let cases = [
+        // (position, navigation data, out)
+        (at(-2.6e7, 0.0), &none, true),
+        (at(-2.6e7, radius - 1e3), &none, true),
+        (at(-2.6e7, radius + 1e3), &none, false),
+        // in front of the Earth
+        (at(2.6e7, 0.0), &none, false),
+        (at(-2.6e7, 0.0), &nav_of(""), true),
+        (at(-2.6e7, 0.0), &nav_of("BLOCK IIA"), true),
+        (at(-2.6e7, 0.0), &nav_of("BLOCK IIF"), false),
+    ];
+    for (index, (state, nav, out)) in cases.into_iter().enumerate() {
+        let records = [record(1, 2.0e7, 0.0)];
+        let records = records.map(|r| ObsRecord { time, ..r });
+        let mut satellites = [state];
+        let mut events = Vec::new();
+        exclude_eclipsed(time, &records, &mut satellites, nav, &mut events);
+        assert_eq!(satellites[0].is_none(), out, "case {index}");
+        let event = PppEvent::Eclipsed { satellite: gps(1) };
+        assert_eq!(events == [event], out, "case {index}: {events:?}");
+    }
+}
+
+/// The bias of a satellite starts again at the first observation of a day, to 0.1 s, and
+/// only with the option.
+#[test]
+fn a_bias_starts_again_at_the_start_of_a_day() {
+    for (on, tow, again) in [
+        (true, 86_400.0, true),
+        (true, 0.04, true),
+        (true, 86_399.96, true),
+        (true, 0.06, false),
+        (true, 43_200.0, false),
+        (false, 86_400.0, false),
+    ] {
+        let mut o = options();
+        o.day_boundary_reset = on;
+        let time = Time::from_gps_week(2442, tow).unwrap();
+        let first = ObsRecord {
+            time,
+            ..record(1, 2.0e7, 5.0)
+        };
+        let mut states = States::new();
+        let mut tracks = Tracks::default();
+        let records = core::slice::from_ref(&first);
+        biases(&mut states, &mut tracks, records, &o);
+        let key = StateKey::Bias(0, first.satellite);
+        states.set_value(key, states.value(key) + 7.0);
+        let moved = states.value(key);
+        biases(&mut states, &mut tracks, records, &o);
+        assert_eq!(states.value(key) != moved, again, "{on} {tow}");
+    }
 }
