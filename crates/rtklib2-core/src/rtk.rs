@@ -1181,7 +1181,8 @@ pub struct RtkOptions {
     /// Where the satellite positions and clocks of the rover and the base come from,
     /// RTKLIB-EX option `pos1-sateph`. Default: [`EphemerisSource::Broadcast`]. The single
     /// point position of the rover takes it too ([`SppOptions::ephemeris`], which says
-    /// what [`EphemerisSource::Precise`] needs).
+    /// what [`EphemerisSource::Precise`] and the sources with corrections need). Rover and
+    /// base take the same store of corrections.
     pub ephemeris: EphemerisSource,
 }
 

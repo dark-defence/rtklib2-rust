@@ -112,7 +112,9 @@
 //! - Read and write RTCM 3 frames and messages
 //!   ([`rtcm3::Rtcm3Decoder`], [`rtcm3::Rtcm3Encoder`]).
 //! - Read state space corrections of RTCM 3 ([`rtcm3::SsrMessage`]) and keep them in a
-//!   store ([`corrections::Corrections`]); no engine uses them.
+//!   store ([`corrections::Corrections`]). The engines take the corrections of orbit and
+//!   clock of a store in the navigation data
+//!   ([`ephemeris::EphemerisSource::CorrectedAntenna`]).
 //! - Write NMEA sentences RMC, GGA, GST, GSA and GSV ([`nmea`]), replace path keywords
 //!   ([`keywords::replace_keywords`]) and read or write time-tag bytes ([`timetag`]).
 //! - Build and parse NTRIP 1.0 protocol messages without I/O ([`ntrip`]). Use
