@@ -144,7 +144,12 @@ pub(super) fn interpolate_base(
     if ttb.abs() > input.options.max_age * BASE_AGE_FACTOR || ttb == tt {
         return tt;
     }
-    let states = super::relative::satellite_states(&previous.epoch, input.rover_time, input.nav);
+    let states = super::relative::satellite_states(
+        &previous.epoch,
+        input.rover_time,
+        input.nav,
+        input.options.ephemeris,
+    );
     let Ok(saved_differences) = zero_difference(
         Receiver::Base,
         &previous.records,

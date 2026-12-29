@@ -1,7 +1,8 @@
 use super::super::table::TABLE;
 use super::*;
 use crate::pos::{PosAngleForm, PosForm, PosHeight, PosOptions, PosTimeForm, PosTimeSystem};
-use rtklib2_core::post::Direction;
+use rtklib2_core::ephemeris::EphemerisSource;
+use rtklib2_core::post::{Direction, PostMethod};
 use rtklib2_core::spp::SppIonosphere;
 
 /// A set with these values over the defaults.
@@ -87,9 +88,11 @@ fn values_of_the_engines_are_listed() {
     );
     check_values(
         "pos1-sateph",
-        &["precise", "brdc+sbas", "brdc+ssrapc", "brdc+ssrcom"],
+        &["brdc+sbas", "brdc+ssrapc", "brdc+ssrcom"],
         both("pos1-sateph"),
     );
+    // The engines take precise products; a run of a whole file does not.
+    check_values("pos1-sateph", &["precise"], ["", "", "", "pos1-sateph"]);
     check_values("pos1-tidecorr", &["1", "4"], relative("pos1-tidecorr"));
     check_values(
         "pos1-ionoopt",
@@ -786,5 +789,36 @@ fn the_solution_of_a_static_run_gives_its_option() {
         let (options, unsupported) = set.post_options();
         assert_eq!(options.one_solution, one, "{word}");
         assert_eq!(unsupported, [], "{word}");
+    }
+}
+
+// Source: the option `pos1-sateph` of RTKLIB-EX and the two variants of the field.
+#[test]
+fn precise_ephemerides_have_a_field_and_a_way_back() {
+    for (word, source) in [
+        ("brdc", EphemerisSource::Broadcast),
+        ("precise", EphemerisSource::Precise),
+        ("brdc+sbas", EphemerisSource::Broadcast),
+    ] {
+        let set = set_of(&[("pos1-sateph", word)]);
+        assert_eq!(set.spp_options().0.ephemeris, source, "{word}");
+        assert_eq!(set.rtk_options().0.ephemeris, source, "{word}");
+        let run = set.post_options().0.method;
+        let PostMethod::Relative(rtk) = run else {
+            panic!("{word}: a relative run");
+        };
+        assert_eq!(rtk.ephemeris, source, "{word}");
+    }
+    for source in [EphemerisSource::Precise, EphemerisSource::Broadcast] {
+        let mut set = set_of(&[("pos1-sateph", "brdc+ssrcom")]);
+        let mut options = RtkOptions::default();
+        options.ephemeris = source;
+        set.set_rtk_options(&options);
+        assert_eq!(set.rtk_options().0.ephemeris, source);
+        let mut set = set_of(&[("pos1-sateph", "brdc+ssrcom")]);
+        let mut options = SppOptions::default();
+        options.ephemeris = source;
+        set.set_spp_options(&options);
+        assert_eq!(set.spp_options().0.ephemeris, source);
     }
 }

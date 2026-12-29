@@ -38,7 +38,7 @@ effort.
 
 - **Checked against C.** Tests compare results epoch by epoch with stored output of
   RTKLIB-EX. In release builds on macOS ARM64, every solution line of all stored RTK
-  float runs but two, and of seventeen stored runs with integer ambiguity search, must equal
+  float runs with broadcast ephemeris but two, and of seventeen stored runs with integer ambiguity search, must equal
   the stored text. Where fix KD-RK18 changes a run, that text comes from RTKLIB-EX with
   one function changed, for auto calibration also with one line changed. See [the
   checks](#checks-against-the-c-program).
@@ -292,7 +292,7 @@ Table counts public C API of RTKLIB-EX v2.5.1 (commit 62d4677): 295 of 334 funct
 `src/rtklib.h`. Left out 39: Rust or its standard library replaces them, or they are
 dead code or stubs in C. All 1729 C functions: `testdata/port-map/port-map.tsv`.
 
-🟩🟩🟩🟩🟨🟨⬜⬜⬜⬜ 115 ported, 58 partly, 122 not yet.
+🟩🟩🟩🟩🟨🟨⬜⬜⬜⬜ 120 ported, 60 partly, 115 not yet.
 
 <details>
 <summary>Table by area</summary>
@@ -301,16 +301,16 @@ dead code or stubs in C. All 1729 C functions: `testdata/port-map/port-map.tsv`.
 
 | Area | Status | ported | partly | not yet | total |
 |:---|:---|---:|---:|---:|---:|
-| **All** | 🟩🟩🟩🟩🟨🟨⬜⬜⬜⬜ | 115 | 58 | 122 | 295 |
+| **All** | 🟩🟩🟩🟩🟨🟨⬜⬜⬜⬜ | 120 | 60 | 115 | 295 |
 | Atmosphere models | 🟩🟩🟩🟩🟩🟩🟩🟩⬜⬜ | 4 | 0 | 1 | 5 |
 | Broadcast orbits, almanac, TLE | 🟩🟩🟩🟩🟨🟨🟨⬜⬜⬜ | 4 | 4 | 4 | 12 |
-| Common utilities | 🟩🟩🟩🟨🟨⬜⬜⬜⬜⬜ | 13 | 8 | 22 | 43 |
+| Common utilities | 🟩🟩🟩🟨🟨⬜⬜⬜⬜⬜ | 15 | 8 | 20 | 43 |
 | Earth models, geoid, datums | 🟩🟩🟩🟩🟨🟨⬜⬜⬜⬜ | 5 | 2 | 5 | 12 |
 | Navigation message frames | 🟨🟨🟨🟨🟨🟨⬜⬜⬜⬜ | 0 | 7 | 4 | 11 |
 | Option files | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 | 9 | 0 | 0 | 9 |
 | PPP | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 3 | 3 |
 | Post-processing (rnx2rtkp) | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 | 4 | 0 | 0 | 4 |
-| Precise products and antennas | 🟩🟨⬜⬜⬜⬜⬜⬜⬜⬜ | 1 | 2 | 12 | 15 |
+| Precise products and antennas | 🟩🟩🟩🟨🟨🟨⬜⬜⬜⬜ | 4 | 4 | 7 | 15 |
 | RINEX reading | 🟨🟨🟨🟨⬜⬜⬜⬜⬜⬜ | 0 | 2 | 3 | 5 |
 | RINEX writing, convbin | 🟩🟩🟩🟩🟨🟨🟨🟨🟨🟨 | 5 | 7 | 0 | 12 |
 | RTCM 2 | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | 0 | 0 | 3 | 3 |
@@ -343,18 +343,18 @@ them, all but the left-out ones (last item below), and shows the 29 of 30 areas 
 have a counted function. Squares split by largest remainder; status above 0 gets one
 square at least. A test makes table and this text from the data file.
 
-Whole data file: 1729 C function definitions in 69 files, 30 areas: `Done` 409, `Partly`
-221, `Planned` 90, `New` 755, `Out` 254.
+Whole data file: 1729 C function definitions in 69 files, 30 areas: `Done` 428, `Partly`
+221, `Planned` 71, `New` 755, `Out` 254.
 
-- Ported (115, `Done` in data file): Rust code in a library crate does the work of the C
+- Ported (120, `Done` in data file): Rust code in a library crate does the work of the C
   function. Named test (column `check`) checks result against output of C program built
   from reference commit, C unit test (`test/utest`), or cited standard. Some tests need
   receiver logs not in repo; their names start with `local_`. Port differs from C on
   purpose in a case its checks do not have, or inside stated tolerance of a check;
   rustdoc in the file of the Rust item (column `rust`) names the known difference.
-- Partly ported (58, `Partly`): Rust code does part of the work, or all of it without
+- Partly ported (60, `Partly`): Rust code does part of the work, or all of it without
   named check. Column `note`: what is missing.
-- Not ported yet (122, `Planned`, `New` or `Out`): data file does not count the work as
+- Not ported yet (115, `Planned`, `New` or `Out`): data file does not count the work as
   ported. Rust code for a part can exist without check; column `note` says so where
   known. Its `Out` rows (16) wait for a decision whether the port needs them.
 - Left out (39, `Out`): port needs no Rust function of its own. Column `note` starts
@@ -416,9 +416,11 @@ x86-64, this reading has no check from a run of C.
 NavIC follows the C rules, but no stored data set checks it. Last bits can differ
 between targets and, on macOS and iOS, between debug and release. With default `std`
 math on macOS ARM64, release tests require every solution line of all stored RTK float
-runs but two to equal the whole stored C `.pos` text. This covers 2672 lines of 23 runs
+runs with broadcast ephemeris but two to equal the whole stored C `.pos` text. This covers 2672 lines of 23 runs
 and excludes the headers: 955 lines of 8 runs equal the text of the unchanged program,
-and 1717 lines of 15 runs the text of the changed one. Two runs have separate checks.
+and 1717 lines of 15 runs the text of the changed one. The stored run with precise
+products is compared within bounds only, because its C output comes from a Linux build.
+Two runs have separate checks.
 
 - In `multi_dop`, the changed choice of reference satellite can alter deviation digits.
 - In `gps_iflc`, the changed ionosphere-free variance and bias units move positions

@@ -8,6 +8,7 @@ use super::{OptionSet, OptionValue};
 use crate::antex::{AntennaFile, AntennaSetup, set_up_antenna};
 use crate::rinex::ObsStation;
 use rtklib2_core::coord::{EcefPosition, EnuVector, Geodetic, geodetic_to_ecef};
+use rtklib2_core::ephemeris::EphemerisSource;
 use rtklib2_core::post::{Direction, PostOptions};
 use rtklib2_core::rtk::{
     AmbiguityMode, BaselineConstraint, GlonassAmbiguity, RtkIonosphere, RtkMode, RtkOptions,
@@ -129,6 +130,10 @@ enum State {
     /// As `Judged`, for a key with no field: the way back from engine options gives it
     /// its default, which is what an engine does.
     NoField(fn(&OptionSet, Run) -> bool),
+    /// The value goes into a field of the options, but a program that runs a whole file
+    /// cannot do each value of the field: the first rule is for the options of an
+    /// engine, the second for the list of a whole file.
+    EngineField(fn(&OptionSet) -> bool, fn(&OptionSet) -> bool),
     /// A key of the solution file: the rule says whether the position writer cannot do
     /// the value. Listed by `pos_options` and by the list of a whole file.
     Output(fn(&OptionSet) -> bool),
@@ -209,7 +214,7 @@ fn rover_position_type(set: &OptionSet, run: Run) -> bool {
         }
 }
 
-use State::{Field, Judged, NoEffect, NoField, Output};
+use State::{EngineField, Field, Judged, NoEffect, NoField, Output};
 
 /// Every key of an option file with its state, in the order of the file.
 #[rustfmt::skip]
@@ -228,7 +233,9 @@ const STATES: [(&str, State); 128] = [
     ("pos1-tidecorr", NoField(|s, r| r != Run::Single && s.whole("pos1-tidecorr") != 0)),
     ("pos1-ionoopt", Judged(|s, r| r == Run::Single && !["brdc", "qzs-brdc"].contains(&s.word("pos1-ionoopt")))),
     ("pos1-tropopt", Judged(|s, r| r == Run::Single && ["off", "sbas"].contains(&s.word("pos1-tropopt")))),
-    ("pos1-sateph", NoField(|s, _| s.word("pos1-sateph") != "brdc")),
+    // The engines take precise products; the programs open none, so a run of a whole
+    // file would have no solution.
+    ("pos1-sateph", EngineField(|s| !["brdc", "precise"].contains(&s.word("pos1-sateph")), |s| s.word("pos1-sateph") != "brdc")),
     ("pos1-posopt1", NoEffect(PPP)),
     ("pos1-posopt2", Field),
     ("pos1-posopt3", NoEffect(PPP)),
@@ -346,11 +353,18 @@ const STATES: [(&str, State); 128] = [
 
 impl OptionSet {
     /// The values that a run cannot do, in the order of the file; with `output` also
-    /// those of the solution file.
+    /// those of the solution file, and those that only a run of a whole file cannot do.
     fn listed(&self, run: Run, output: bool) -> Vec<UnsupportedOption> {
         self.values_where(|state| match state {
             Judged(rule) | NoField(rule) => rule(self, run),
             Output(rule) => output && rule(self),
+            EngineField(engine, file) => {
+                if output {
+                    file(self)
+                } else {
+                    engine(self)
+                }
+            }
             Field | NoEffect(_) => false,
         })
     }
@@ -407,6 +421,11 @@ impl OptionSet {
     /// at. An angle of the file is in degrees, the options hold radians. A key in the
     /// list leaves its field, if it has one, at the default of the engine. `pos1-navsys`
     /// 0 gives an empty list of systems, and a run then has no solution.
+    ///
+    /// `pos1-sateph` `precise` gives [`EphemerisSource::Precise`]: the caller then puts
+    /// the products into the navigation data ([`Navigation::set_precise`]).
+    ///
+    /// [`Navigation::set_precise`]: rtklib2_core::ephemeris::Navigation::set_precise
     pub fn spp_options(&self) -> (SppOptions, Vec<UnsupportedOption>) {
         let mut options = SppOptions::default();
         options.elevation_mask = self.real("pos1-elmask").to_radians();
@@ -416,6 +435,7 @@ impl OptionSet {
             _ => SppIonosphere::Broadcast,
         };
         options.raim = self.on("pos1-posopt5");
+        options.ephemeris = self.ephemeris();
         options.phase_error = self.real("stats-errphase");
         options.phase_error_elevation = self.real("stats-errphaseel");
         options.error_ratio = self.real("stats-eratio1");
@@ -426,6 +446,16 @@ impl OptionSet {
         options.snr_mask = self.on("pos1-snrmask_r").then(|| self.snr_mask());
         (options.excluded_satellites, options.included_satellites) = self.satellite_lists();
         (options, self.listed(Run::Single, false))
+    }
+}
+
+impl OptionSet {
+    /// The field of `pos1-sateph`; a word with no variant gives the default.
+    fn ephemeris(&self) -> EphemerisSource {
+        match self.word("pos1-sateph") {
+            "precise" => EphemerisSource::Precise,
+            _ => EphemerisSource::Broadcast,
+        }
     }
 }
 
@@ -445,6 +475,7 @@ impl OptionSet {
     /// [`OptionSet::post_options`] for a run over whole files. A value that the engine
     /// refuses, as `pos2-niter` 0, is passed on: [`Rtk::new`] gives the error.
     /// `pos1-navsys` 0 gives an empty list of systems, and a run then has no solution.
+    /// `pos1-sateph` `precise` is taken as by [`OptionSet::spp_options`].
     ///
     /// [`Rtk::new`]: rtklib2_core::rtk::Rtk::new
     pub fn rtk_options(&self) -> (RtkOptions, Vec<UnsupportedOption>) {
@@ -511,6 +542,7 @@ impl OptionSet {
             _ => RtkTroposphere::Model,
         };
         options.raim = self.on("pos1-posopt5");
+        options.ephemeris = self.ephemeris();
         options.antenna_variation = self.on("pos1-posopt2");
         options.antenna_rover.delta = self.antenna_delta(&ROVER_ANTENNA);
         options.antenna_base.delta = self.antenna_delta(&BASE_ANTENNA);
@@ -698,7 +730,9 @@ impl OptionSet {
 
     /// All values that a run in the mode of the set cannot do: the lists of
     /// [`OptionSet::post_options`] and [`OptionSet::pos_options`], in the order of an
-    /// option file.
+    /// option file. `pos1-sateph` `precise` is in this list and not in the one of
+    /// [`OptionSet::post_options`]: the engine takes precise products from the caller,
+    /// but no option of a file names them.
     ///
     /// The list does not name `out-outstat`: no method takes it into options. A program
     /// that wants a status file reads the key with [`OptionSet::get`] and writes the

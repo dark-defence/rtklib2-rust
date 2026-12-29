@@ -32,7 +32,8 @@ row is complete on its own. Unless a row says so, it makes no claim that the cas
 happens in real data. A row says when a stored run of the tests reaches the case.
 
 Areas of this page, in order: Time and coordinates (1); Earth rotation and ocean loading
-(5); Navigation data (2); RTK (23);
+(5); Navigation data (2); Precise orbits and clocks (7);
+RTK (23);
 Post-processing (8); Solution and text formats (26); Option files (6); RINEX (12);
 RTCM 3 (17); UBX (11); Converter (5); Streams and stream server (9); NTRIP (5);
 Programs (8).
@@ -147,7 +148,13 @@ Programs (8).
   needs a clock bias of exactly 0.0, for example an SBAS record with `af0` and `af1`
   both 0. A Kepler record with `a <= 0` also reaches the branch: C `eph2pos` writes a
   zero position and a zero clock for it (`src/ephemeris.c`, lines 232-235). rtklib2
-  gives no position for that record.
+  gives no position for that record. With precise products
+  (`EphemerisSource::Precise`) C takes the broadcast clock, without the relativity
+  term, when the products give no clock at the transmission time (the same lines);
+  rtklib2 gives no state for that satellite. The case needs a clock before the time
+  moves by that clock and none after it: at a limit of the clock records, or for a
+  satellite that the clock files lack on one of their epochs or outside them while the
+  orbit file has its clock.
 
 ### K13
 
@@ -162,6 +169,108 @@ Programs (8).
 - rtklib2 does: The second record gives `None`, `false` and 0.0.
 - Effect: No read of memory that was never set. It needs two records of one satellite in
   an epoch.
+
+## Precise orbits and clocks
+
+### KD-SP1
+
+- Kind: a field read from or written to the wrong place.
+- Defined in: `rtklib2_formats::sp3` (file `crates/rtklib2-formats/src/sp3.rs`).
+- C place: `src/preceph.c`: function `readsp3h`, lines 127 and 149-150; function `readsp3b`,
+  lines 181 and 212.
+- C does: The records of an epoch are read by their count: one line for each satellite of
+  the header for the versions c and d, two lines for every other version. A file of
+  version a with positions only, `EP` lines, a comment inside an epoch and a wrong count
+  of the header make the reader take lines of the next epoch.
+- rtklib2 does: Reads the records up to the next epoch line.
+- Effect: Measured with a real product written as version a: C reads 48 of 96 epochs, and
+  1488 of 1536 positions are those of the next epoch, up to 2,959 km off, with status 1.
+  With `EP` lines half of the satellites are lost. A file that C reads right gives the
+  same values.
+
+### KD-SP2
+
+- Kind: a value computed from the wrong input.
+- Defined in: `rtklib2_formats::sp3` (file `crates/rtklib2-formats/src/sp3.rs`).
+- C place: `src/preceph.c`: function `readsp3b`, line 196.
+- C does: Only the times of a file in `UTC` are moved to GPS time. Times in `TAI` and in
+  BeiDou time (`BDT`) count as GPS time.
+- rtklib2 does: Moves `TAI` (19 s), `BDT` (14 s) and `UTC`. `GLO` counts as GPS time, as
+  in C.
+- Effect: Measured with made-up time system words on a real product: C is 59.1 km off for
+  G05 with TAI and 43.6 km with BDT.
+
+### KD-PC1
+
+- Kind: a value computed from the wrong input.
+- Defined in: `rtklib2_formats::rinex::read_clock` (file
+  `crates/rtklib2-formats/src/rinex/clock.rs`).
+- C place: `src/rinex.c`: function `readrnxh`, lines 657-733; function `readrnxclk`,
+  lines 1575-1606.
+- C does: The header line `TIME SYSTEM ID` of a clock file is not read, so the times of
+  every file count as GPS time.
+- rtklib2 does: Moves the times of `TAI` (19 s), `BDT` (14 s) and `UTC` to GPS time.
+  `GLO` and the other words count as GPS time.
+- Effect: A file in GPS time gives the same values. Seen in made-up files only.
+
+### KD-PE1
+
+- Kind: a value computed from the wrong input.
+- Defined in: `rtklib2_core::precise` (file `crates/rtklib2-core/src/precise.rs`).
+- C place: `src/preceph.c`: function `pephpos`, lines 567-649.
+- C does: The orbit at a time is a polynomial through the 11 epochs around it, with no
+  test of the steps between them. The 11 epochs can span a hole of hours in one file, or
+  a missing day between two files.
+- rtklib2 does: A step above 3600 s ends a run of epochs. The orbit, its variance and its
+  clock come from one run alone: the one that holds the time or ends within 900 s of it.
+  A run of fewer than 11 epochs gives no orbit.
+- Effect: Measured on real 15 minute products with epochs taken out: a step of 7200 s
+  gives errors up to 2.4 m and one of 17 hours thousands of kilometres, with a variance
+  of metres, in C. Up to 3600 s the error over the step stays below 2 cm. Data with no
+  step above 3600 s gives the same values.
+
+### KD-PE2
+
+- Kind: a value computed from the wrong input.
+- Defined in: `rtklib2_core::precise` (file `crates/rtklib2-core/src/precise.rs`).
+- C place: `src/preceph.c`: function `peph2pos`, lines 829-850.
+- C does: The clock drift is the clock 1 ms later minus the clock now, divided by 1 ms.
+  When the later clock is missing, it counts as 0; when it comes from the other kind of
+  file (clock file or orbit file), the two clocks are of different products.
+- rtklib2 does: Takes the change per second of the two records around the time, from the
+  files of the first clock; 0 when one of the two has no clock.
+- Effect: With real 15 minute products C gives drifts up to -7.7e7 m/s in 15 of 6144
+  states at the epochs of one set of files. Needed is a time less than 1 ms before the
+  last clock of a satellite, or before a change of the source.
+
+### KD-PE3
+
+- Kind: a value computed from the wrong input.
+- Defined in: `rtklib2_core::precise` (file `crates/rtklib2-core/src/precise.rs`).
+- C place: `src/preceph.c`: function `satantoff`, lines 738-796; function `peph2pos`,
+  lines 836-838.
+- C does: The factors of the GLONASS antenna offset come from the frequencies of the
+  channel of the satellite. With no broadcast record and no channel of a header both
+  frequencies are 0, the factors are 0 divided by 0, and the position and the clock are
+  not a number with status 1, also when the offsets are zero.
+- rtklib2 does: Uses the factors 81/32 and -49/32, which are equal for all channels.
+- Effect: Measured with a real GLONASS file and no channel: C gives a single point
+  position in 0 of 120 epochs, with the channels in all 120. With a channel the offset is
+  the same up to rounding.
+
+### KD-PE4
+
+- Kind: a value computed from the wrong input.
+- Defined in: `rtklib2_core::precise` (file `crates/rtklib2-core/src/precise.rs`).
+- C place: `src/rinex.c`: function `readrnxclk`, lines 1611-1642; function `readrnxc`,
+  lines 1889-1905.
+- C does: The missing clock standard deviations are filled after each file, over the
+  records in the order in which they were read; the records are sorted by time only
+  after all files. With a file of a later day before one of an earlier day, the
+  interpolation runs backwards and can take the root of a negative variance.
+- rtklib2 does: Sorts the records and then fills.
+- Effect: With two made-up files of two days in the wrong order, C gives a standard
+  deviation that is not a number. Seen in made-up files only.
 
 ## RTK
 

@@ -35,6 +35,10 @@ crates/rtklib2-core/src/post/combine.rs	none	new
 crates/rtklib2-core/src/post/marks.rs	none	new
 crates/rtklib2-core/src/post/one.rs	none	new
 crates/rtklib2-core/src/post/pairs.rs	none	new
+crates/rtklib2-core/src/precise.rs	none	new
+crates/rtklib2-core/src/precise/antenna.rs	none	new
+crates/rtklib2-core/src/precise/state.rs	none	new
+crates/rtklib2-core/src/precise/store.rs	none	new
 crates/rtklib2-core/src/rtk.rs	99	measured
 crates/rtklib2-core/src/rtk/ambiguity.rs	none	new
 crates/rtklib2-core/src/rtk/atmosphere.rs	98	measured
@@ -103,6 +107,7 @@ crates/rtklib2-formats/src/pos/columns.rs	none	new
 crates/rtklib2-formats/src/pos/options.rs	none	new
 crates/rtklib2-formats/src/pos/read.rs	none	new
 crates/rtklib2-formats/src/raw.rs	99	measured
+crates/rtklib2-formats/src/rinex/clock.rs	none	new
 crates/rtklib2-formats/src/rinex/header_text.rs	97	measured
 crates/rtklib2-formats/src/rinex/mod.rs	99	measured
 crates/rtklib2-formats/src/rinex/nav.rs	95	measured
@@ -127,8 +132,10 @@ crates/rtklib2-formats/src/rtcm3/obs_encode.rs	none	new
 crates/rtklib2-formats/src/rtcm3/options.rs	98	measured
 crates/rtklib2-formats/src/rtcm3/station.rs	98	measured
 crates/rtklib2-formats/src/rtcm3/station_encode.rs	98	measured
+crates/rtklib2-formats/src/sp3.rs	none	new
 crates/rtklib2-formats/src/station.rs	none	new
 crates/rtklib2-formats/src/status.rs	none	new
+crates/rtklib2-formats/src/time_system.rs	none	new
 crates/rtklib2-formats/src/timetag.rs	99	measured
 crates/rtklib2-formats/src/ubx/ack.rs	99	measured
 crates/rtklib2-formats/src/ubx/cfg.rs	98	measured

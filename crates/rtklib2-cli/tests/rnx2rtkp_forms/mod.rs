@@ -268,7 +268,7 @@ fn a_value_of_each_entry_of_the_guide_list_is_refused() {
             "kinematic",
             "pos1-sateph=precise",
             "pos1-sateph=precise",
-            &["pos1-sateph"],
+            &["pos1-sateph", "precise"],
         ),
         (
             "kinematic",

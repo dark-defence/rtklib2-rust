@@ -43,9 +43,8 @@ fn default_options_change_no_key_of_the_relative_run() {
 
 /// Keys with no field that decide what an engine can do, each with a value that no
 /// engine does.
-const WITHOUT_FIELD: [(&str, &str); 8] = [
+const WITHOUT_FIELD: [(&str, &str); 7] = [
     ("pos1-soltype", "combined"),
-    ("pos1-sateph", "precise"),
     ("pos1-tidecorr", "1"),
     ("ant1-anttype", "A"),
     ("ant2-anttype", "A"),

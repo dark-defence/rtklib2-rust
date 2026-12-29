@@ -42,6 +42,9 @@ mod pos;
 #[path = "properties/position.rs"]
 mod position;
 
+#[path = "properties/precise_files.rs"]
+mod precise_files;
+
 #[path = "properties/options.rs"]
 mod options;
 

@@ -12675,3 +12675,154 @@ f3464446a8da7b832457e9911a8dd2d440b57b0f051938479624e0b39cb37464 4783 testdata/e
 5f89331b2250f20db934b306d0f836845becf2b2aefc758ba9dccbe274f47ae2 206 testdata/earth/leap_one_after.erp
 
 Tests: crates/rtklib2-formats/tests/earth_reference.rs.
+
+## 71. Precise orbit and clock files (2026-12-28)
+
+Linux x86-64, gcc 13.3.0 (Ubuntu 13.3.0-6ubuntu2~24.04.2). Output of RTKLIB-EX 2.5.1
+(commit 62d4677) with unchanged sources, in testdata/reference/precise_products.txt. A
+small driver, not stored, calls the functions of the library; no program prints these
+values. C = the source folder of the reference commit. Run in the root folder of the
+repository:
+
+  gcc -O2 -ffp-contract=off -w -std=c99 -I$C/src -DTRACE -DENAGLO -DENAQZS -DENAGAL -DENACMP -DENAIRN -DNFREQ=4 -DNEXOBS=3 -o precise_driver precise_driver.c $C/src/preceph.c $C/src/ephemeris.c $C/src/rinex.c $C/src/rtkcmn.c $C/src/trace.c $C/src/sbas.c -lm
+  ./precise_driver > testdata/reference/precise_products.txt
+  ./precise_driver sp3 > testdata/precise/str1_made_up.sp3
+
+What the driver does, one line for each case, numbers as %.17g (sigmas as %.9g), a time
+as whole seconds since 1970-01-01 and the fraction. A set is one file name, or several
+joined by commas; the driver reads the files of a set with one call each, in that order.
+
+  sp3 <file> <time> -                                  an epoch of readsp3 of one file
+  sp3 <file> <time> <sat> <pos 3> <clk> <std 4>        a satellite of that epoch
+  clk <file> <time> -                                  an epoch of readrnxc of one file
+  clk <file> <time> <sat> <bias> <std>
+  orbit <set> ..., clock <set> ...                     the same for a set of several files
+  state <set> <sat> <time> <opt> <status> <pos 3> <vel 3> <clk> <drift> <var>    peph2pos
+  pclk <set> <sat> <time> <status> <bias> <var>                                  pephclk
+  offset <sat> <time> <pos 3> <offsets of 2 frequencies 6> <result 3>            satantoff
+
+A satellite line of an epoch is written when a value or a sigma of it is not 0. opt 1 of
+peph2pos adds the antenna offset. The values of a state line with status 0 are 0. eci2ecef
+stores its last matrix and gives it again for a time less than 10 ms away, so the driver
+calls it for a time years away before each call that needs the sun position. The driver
+sets made-up antenna offsets for every satellite and a frequency channel for every GLONASS
+slot. The last two offset lines put the satellite on the line from the centre of the Earth
+to the sun, where the y axis is the direction of rounding noise: the test does not compare
+their values, only that the result is finite and of a possible size.
+
+The state and pclk times are counted from the first or the last orbit epoch of the set:
+times in the middle and on an epoch, the first and the last hour, 899, 900 and 901 s
+outside the file, times around a clock that ends inside a file, and times around the
+boundary of two files of neighbour days.
+
+Input files in testdata/precise/:
+
+- Cut from the files of test/data/sp3 of the reference tree: whole lines only, values
+  unchanged. igs15904_start.sp3 (epochs 1 to 11 of igs15904.sp3), igs15904_end.sp3
+  (epochs 79 to 96 of the same file) and igs15905_start.sp3 (epochs 1 to 18 of
+  igs15905.sp3), each with G01 G05 G12 G25 G30 G31; igl15253.sp3 (epochs 1 to 20, R02 R13
+  R23); esa15253.sp3 (epochs 1 to 20, G12 G30 R13). In these files the epoch count of
+  line 1 and the satellite lines that start with + are written new. igs15904.clk (G02 G05
+  G12 G31, all epochs) and esa15253.clk (G12 G30 R13, 00:00 to 04:55): the header, two AR
+  lines and the AS lines of those satellites.
+- The igs and igl files are final products of the International GNSS Service (IGS); the
+  esa files are products of the analysis centre ESA/ESOC. SHA-256 of the full files:
+  igs15904.sp3 e071b4f7bbdb6c583f645fcfc781afbc6ee8cd0c5295e1a582d2484485a46d59,
+  igs15905.sp3 d4cd9481eee07426d7d03ce52dca0378e85cbcf7e2427e146e0a18cab67475ea,
+  igl15253.sp3 7217b8820cda934638fd75e8c6863ce2301a864cc7c61529af1d54a3ac26c5ed,
+  esa15253.sp3 3c8064facbb8621f6169cd1bfad054ab7fdf460d51e7fa74ffeddf0740262d1c,
+  igs15904.clk 0681516091a69a2062e09f4d2e15833a731496749a1865e9896f2dde623f962a,
+  esa15253.clk a717471fa30f3c1f1d1b80000aca78e149058dc462ee0ec98cd2c7e1511dc14d.
+  Cite the IGS for the IGS files.
+- str1_made_up.sp3 is made up: positions and clocks of the broadcast records of
+  testdata/rinex/STR100AUS_R_20263000000_01D_MN.rnx by satpos with one selection time,
+  13 epochs from 2026-10-26 23:00, with sigmas that the driver gives.
+- All other files are made up. Some have a twin that the reference reads in the wanted
+  way: gps.sp3 is the twin of tai.sp3 and bdt.sp3 (epoch lines in another time scale) and
+  of events.sp3, comment.sp3 and count.sp3 (event lines, a comment inside an epoch, a
+  wrong satellite count of the header); old_a_c.sp3 and old_b_c.sp3 are old_a.sp3 and
+  old_b.sp3 with the version letter c; axis_zero.sp3 is axis.sp3 with no position in the
+  records that miss one axis; gps.clk is the twin of tai.clk, bdt.clk and utc.clk.
+
+Exit code 0. The run was made twice with equal bytes; a build with the address and
+undefined behaviour checks of the compiler gave no report and the same bytes.
+
+Size and SHA-256:
+
+3edb8168e224ad3fb2f9a3f5b9501f2bca7a5a95b60636e3a09ba8d604f1ab6c 4176 testdata/precise/axis.sp3
+61fc0032667648469803215efada7279de156ebff39bd604763cd814233b2a11 4176 testdata/precise/axis_zero.sp3
+47321e077d56a721f207f66245d270b4f383ffb9393867e5137923189633d0c1 1490 testdata/precise/bdt.clk
+3277a75c341b224f0988d02cc58c486087d8234de6dd275530d144b77a164454 4176 testdata/precise/bdt.sp3
+19d914a74e2ee4e254dd34f8963ffe9f92fe8e6cf15bcf7b1da2d5ec363f86d6 4176 testdata/precise/clock_gap.sp3
+0eefd9d7b5da55ef1bd50276bb9b98d57e4b273116e2552953ad276d65046294 4500 testdata/precise/comment.sp3
+fd345a359d56ee57213406cb9aced345acd5c1b51e072700367c7be458ef51ae 4176 testdata/precise/count.sp3
+e11af0d949542af1dc79dd6199f771edbf4b8ba2783249e37ebf5e3573b7fec7 435 testdata/precise/day1.clk
+d19efbe6a173d7159f210c8169670b21b66090849d5c4e75840ee27a4623c1f0 435 testdata/precise/day2.clk
+348ec8594f392895f5f0e4c6fd2b5fa6018fa4fdaa3a2787eda67468d45db37d 24786 testdata/precise/esa15253.clk
+5feb7ed0b28ad05b769e345f58acea7c69c123d2b7b6ca7e4f451619069a477b 8243 testdata/precise/esa15253.sp3
+b2e598a6ff7df284a5d03ae5a185710911e1c9f2eee85ec22b30e4f13340a01f 5940 testdata/precise/events.sp3
+52cd969338048c74358803b70c90a208717e4a3246f7d828749b1d5ee9336228 1490 testdata/precise/glo.clk
+8d237b9b6451f036d1cdfaa92ace9c0c9d91c4d94a4029a1f1cd226d5196e048 4176 testdata/precise/glo.sp3
+ed3a60a67991dae4643fc6c41003caee66111ffd2a0322f194d1dda5b689b265 1490 testdata/precise/gps.clk
+1f379b2c701c65c58110899a010a49fbd21cce3d643350ac1a832003b3d94159 4176 testdata/precise/gps.sp3
+29fafddc8424e075ad9feb1125f697041d45006d332c821919939612dd51d23a 6846 testdata/precise/igl15253.sp3
+52550cd4c2ee487ad946f3c4f56d2f7cb1cbdc75d499d745c6056de52a5f434c 5620 testdata/precise/igs15904.clk
+0d798ed2e14e628dad791cce7cccea38a26c4cccd7a04ee50d23ece17f8a5624 10290 testdata/precise/igs15904_end.sp3
+c493300d56c352e74314c993746109f29ae2bf7415a189d2b2eb836a42665dad 6604 testdata/precise/igs15904_start.sp3
+e9d00f004f1854d4a5ab4720519060de4533f5e622071d2b76ec79ac88924e2a 9950 testdata/precise/igs15905_start.sp3
+8ac675ff34371634e032b2d7ca03f79a9dfc7c34c9ba82d9d3204239e86d0837 4176 testdata/precise/later.sp3
+9c5c4c665a201edfd71ec10fcc8eaf595d5dc63f0b3530b38ceb8da977ccbadf 5673 testdata/precise/letters.sp3
+1f98c944a8a8e371507bde4a17b7010cadc0408abfa91ee32ada184e2b00d838 4176 testdata/precise/old_a.sp3
+0985da7e6ad4693131427de65ec1d5641dbabc3afce52887ad03a57a33c26c4a 4176 testdata/precise/old_a_c.sp3
+2863a47f5ff28db69e51326b5f18888e27054af694bd6b34a609a3cdbda5d6dc 4176 testdata/precise/old_b.sp3
+57aade5981b7b9a6a2e0eefef54c1eaaf4b83163e07c573dc40de47c22afa9aa 4176 testdata/precise/old_b_c.sp3
+d8c4993a3aaa4ce286c20850c222638731d3dffa23b40075bec554cf8c0f7fc0 1115 testdata/precise/over1.clk
+f610e7649f482876e86f4c358e55edbb1b5f57cde3fdbc12bd035ec4dc8b3bea 1115 testdata/precise/over2.clk
+9f6821566c9d450a5e009b031faadb0228d36949b83890e3aeb74d66dc882cef 3655 testdata/precise/sparse.clk
+65334c1ceb07b7700132bd4215e56f23d012c7500c2b7ab1b330fc13578ae720 67977 testdata/precise/str1_made_up.sp3
+d848717e89f1819b20c71cab7e4eaaab10262e33cf27ddc54e56820050736234 1490 testdata/precise/tai.clk
+91701fa7d7f8044038d94d70b8f39b8fc8fe70f63d3c9e9eba0884a01b2d8abb 4176 testdata/precise/tai.sp3
+0f637090776805e5eaf9e37a1b9fde2b53f83f6a0cf56adc48f4c85170d9ea7f 1490 testdata/precise/utc.clk
+007faa6205b0c70799de76ef2dd9f1f25c22a8c010a005f9182f489aa0a8c1e6 4176 testdata/precise/utc.sp3
+48451fbe87fb7afe8fee9647face3b1b31e37da039ca52630934e90d980e2383 1515 testdata/precise/v304.clk
+a472adf1ce0a27e6df3761041b1d1622889de4a2daaad9230072e728eac015c6 1505 testdata/precise/v304_old_header.clk
+66c842da37386dddfe89cf25bfd9a1fc3bc51a2df18bc3cae6a2e326d51d8ac9 6840 testdata/precise/velocity.sp3
+a0ac19ca2b76fb5d86bc1079672611e26371363e228535faac14326f82769161 615120 testdata/reference/precise_products.txt
+
+Runs of rnx2rtkp with precise products. The program is built on this platform with the
+command of section 2 and gcc 13.3.0 in place of cc. Its sources are those of the
+reference commit. <obs>, <base> and <nav> are
+testdata/rinex/STR100AUS_R_20263000000_01H_30S_MO.rnx,
+testdata/rinex/STR200AUS_R_20263000000_01H_30S_MO.rnx and
+testdata/rinex/STR100AUS_R_20263000000_01D_MN.rnx.
+
+spp_precise.conf holds two lines:
+
+  printf 'out-timeform       =tow\npos1-sateph        =precise\n' > testdata/reference/spp_precise.conf
+
+rtk_precise_static.conf is rtk_multi_static.conf with the one line pos1-sateph set to
+precise.
+
+  <bin>/rnx2rtkp -k testdata/reference/spp_precise.conf -p 0 -sys G,R,E,J,C -o <out>/spp_precise_str1.pos <obs> <nav> testdata/precise/str1_made_up.sp3
+  <bin>/rnx2rtkp -k testdata/reference/rtk_precise_static.conf -o <out>/rtk_precise_static.pos <obs> <base> <nav> testdata/precise/str1_made_up.sp3
+
+Each file has one solution line for each of the 120 epochs: Q 5 with 34 to 37
+satellites, and Q 2. A second run gave equal bytes. The *_events.pos files are not
+stored.
+
+The files hold on another math library within the bounds of the tests. Measured with the
+same program and every call of sin, cos, atan, asin, acos, atan2, exp, log, log10 and pow
+taken from the Rust crate libm: no line of the RTK run changed, and one line of the single
+point run changed, its height by one step of the last printed digit. The clock of a state
+has the relativity term of a velocity that is a difference over 1 ms, so it carries the
+rounding of the orbit interpolation. With the results of half of all calls of cos moved by
+one unit in the last place, the height of the RTK run moved by up to 0.0002 m.
+
+Size and SHA-256:
+
+1af86490a99c51c136facf7bb6402c554e6227a2415689909cddf62a45439897 52 testdata/reference/spp_precise.conf
+61fd1f6d78bc34dcdd6f63c4dbbf5694a8d1b763676574aa0486f8bcb5ac5722 16656 testdata/reference/spp_precise_str1.pos
+13b25e2428268d2b779756e24bc6be37d5d09f750fe8c773966add46cfca8193 1986 testdata/reference/rtk_precise_static.conf
+d17a7feebf98ad3933445fa6150c395a0590b78b1c28dff05772caa696f44ac5 16778 testdata/reference/rtk_precise_static.pos
+
+Tests: crates/rtklib2-formats/tests/precise_reference.rs.

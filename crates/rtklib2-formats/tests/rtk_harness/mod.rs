@@ -1795,6 +1795,26 @@ pub fn check_post_lines(
     solutions: &[Solution],
     fixed_deviation_bound: f64,
 ) {
+    check_post_values(name, text, solutions, fixed_deviation_bound);
+    if WHOLE_C_TEXT_RULE {
+        let references: Vec<&Solution> = solutions.iter().collect();
+        let written = pos_solution_lines(&references);
+        let stored = pos_solution_text_lines(text);
+        for (index, (port, c)) in written.iter().zip(&stored).enumerate() {
+            assert_eq!(port, c, "{name}: line {index}");
+        }
+    }
+}
+
+/// The checks of [`check_post_lines`] without rule RT, for a stored file of a C program on
+/// another platform than rule RT names. The number of lines with the whole C text is only
+/// printed.
+pub fn check_post_values(
+    name: &str,
+    text: &str,
+    solutions: &[Solution],
+    fixed_deviation_bound: f64,
+) {
     let lines: Vec<PosLine> = parse_pos_lines(text);
     assert_eq!(solutions.len(), lines.len(), "{name}: solutions");
     let stored = pos_solution_text_lines(text);
@@ -1809,11 +1829,6 @@ pub fn check_post_lines(
         "{name}: lines with the whole C text: {equal} of {}",
         lines.len()
     );
-    if WHOLE_C_TEXT_RULE {
-        for (index, (port, c)) in written.iter().zip(&stored).enumerate() {
-            assert_eq!(port, c, "{name}: line {index}");
-        }
-    }
     let mut largest = Largest::default();
     for (index, (solution, line)) in solutions.iter().zip(&lines).enumerate() {
         let deviation = if line.q == 1 {

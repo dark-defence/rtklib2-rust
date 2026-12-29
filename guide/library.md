@@ -393,6 +393,57 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
+## Precise orbits and clocks
+
+Single point positioning and RTK can take the satellite states from precise products
+instead of the broadcast ephemeris. `rtklib2::sp3::read_sp3` reads an orbit file (SP3) and
+`rtklib2::rinex::read_clock` a RINEX clock file. Add the epochs of each file to
+`rtklib2::precise::PreciseProducts`, one call for each file in the order of the files, give
+the products to the navigation data and set the option `ephemeris`:
+
+```rust,no_run
+use std::fs::File;
+use std::io::BufReader;
+
+use rtklib2::ephemeris::EphemerisSource;
+use rtklib2::precise::PreciseProducts;
+use rtklib2::rinex::{read_clock, read_nav_file, read_obs_file};
+use rtklib2::sp3::read_sp3;
+use rtklib2::spp::{Spp, SppOptions};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut products = PreciseProducts::default();
+    products
+        .orbits
+        .add(read_sp3(BufReader::new(File::open("orbit.sp3")?))?)?;
+    products
+        .clocks
+        .add(read_clock(BufReader::new(File::open("clock.clk")?))?)?;
+
+    // The broadcast records stay in use: for the group delay and the GLONASS channels.
+    let mut nav = read_nav_file("base.nav")?;
+    nav.set_precise(Some(products));
+
+    let mut options = SppOptions::default();
+    options.ephemeris = EphemerisSource::Precise;
+    let mut spp = Spp::new(options);
+    for epoch in &read_obs_file("rover.obs")?.epochs {
+        if let Ok(solution) = spp.solve(epoch, &nav) {
+            println!("{:?}", solution.position);
+        }
+    }
+    Ok(())
+}
+```
+
+`RtkOptions` has the same field, and `OptionSet` sets it from `pos1-sateph` `precise`. A
+satellite without a precise clock is left out. The health flags of the broadcast ephemeris
+are not looked at, and its group delay is still applied. The receiver channel of a GLONASS
+satellite comes from a broadcast record, so GLONASS needs one. The library reads no
+satellite antenna file: give the antenna offsets in `PreciseProducts::antennas`, or none
+for orbits that are at the antenna. `Navigation::satellite_state_from` gives the state of
+one satellite.
+
 ## What the libraries read and write
 
 Antenna files: read ANTEX (`.atx`) and NGS files for receiver antennas. Satellite antennas
@@ -739,9 +790,10 @@ below; the methods that give options list them.
 - A base position from RTCM (`ant2-postype` `rtcm`), and in the mode `fixed` a rover
   position from it (`ant1-postype`). For the engine alone (`rtk_options`), each of these
   keys but `llh` and `xyz`: it takes no position from data.
-- Precise ephemerides and SBAS or SSR corrections (`pos1-sateph`), tide corrections
-  (`pos1-tidecorr`), receiver options (`misc-rnxopt1`, `misc-rnxopt2`) and code bias
-  files (`file-dcbfile`).
+- SBAS and SSR corrections (`pos1-sateph`), tide corrections (`pos1-tidecorr`), receiver
+  options (`misc-rnxopt1`, `misc-rnxopt2`) and code bias files (`file-dcbfile`). The
+  engine options take `pos1-sateph` `precise`; the list of `unsupported` names it too,
+  because the programs read no precise products.
 - For the single point solution: an ionosphere other than `brdc` and `qzs-brdc`, and
   the troposphere `off` and `sbas`.
 - A latitude or longitude out of range in a position, and a negative count.

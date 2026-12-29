@@ -310,7 +310,8 @@ fn rtk_options_and_base_of_each_stored_rtk_run_are_those_of_the_harness() {
         .iter()
         .filter(|name| name.starts_with("reference/rtk_"))
         .count();
-    assert_eq!(stored, runs.len(), "stored rtk_*.conf");
+    // One more: `rtk_precise_static.conf`, which `precise_reference.rs` runs.
+    assert_eq!(stored, runs.len() + 1, "stored rtk_*.conf");
 }
 
 /// The way back: the options of each stored RTK run that the library can do, set in

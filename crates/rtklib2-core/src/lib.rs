@@ -15,8 +15,8 @@
 //!   release build can give results that differ in the last bits. The C program
 //!   RTKLIB-EX, built with `-O2` on macOS ARM64, makes the same call. With default `std`
 //!   math on macOS ARM64, release tests require every solution line of all stored RTK
-//!   float runs but two to equal the whole stored C `.pos` text. This check excludes the
-//!   headers. Two runs use separate checks. In `multi_dop`, the changed choice of
+//!   float runs with broadcast ephemeris but two to equal the whole stored C `.pos` text.
+//!   This check excludes the headers. Two runs use separate checks. In `multi_dop`, the changed choice of
 //!   reference satellite can alter deviation digits. In `gps_iflc`, the changed
 //!   ionosphere-free variance and bias units move positions and deviations. The position
 //!   check for this run allows 0.15 m per axis from C. Its deviations are only printed
@@ -59,7 +59,7 @@
 //! [`geoid`] gives the height of the geoid above the ellipsoid. [`geometry`] gives
 //! range, look angles and DOP. [`earth`] gives the Earth rotation matrix and sun and
 //! moon positions, [`tides`] the ocean loading values of a station. [`lambda`] solves the integer least squares step of
-//! carrier phase ambiguities. [`consts`] defines physical constants. [`Error`] describes
+//! carrier phase ambiguities. [`precise`] holds precise orbits and clocks. [`consts`] defines physical constants. [`Error`] describes
 //! failed inputs and solves. Values retain their source frame and epoch. Caller must
 //! supply compatible data. [`antenna`] corrects ranges for the antenna of a receiver.
 //!
@@ -109,6 +109,7 @@ pub mod lambda;
 
 pub mod obs;
 pub mod post;
+pub mod precise;
 pub mod sat;
 pub mod signal;
 pub mod spp;

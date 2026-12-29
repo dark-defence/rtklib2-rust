@@ -38,7 +38,7 @@ use super::{
     RtkEvent, RtkMode, RtkOptions,
 };
 use crate::coord::EcefPosition;
-use crate::ephemeris::{Navigation, SatState};
+use crate::ephemeris::{EphemerisSource, Navigation, SatState};
 use crate::error::Error;
 use crate::geometry::sqrt_or_zero;
 use crate::obs::{CodeSelection, ObsEpoch, SatObs};
@@ -242,6 +242,7 @@ pub(super) fn satellite_states(
     epoch: &ObsEpoch,
     selection_time: Time,
     nav: &Navigation,
+    source: EphemerisSource,
 ) -> Vec<Option<SatState>> {
     let selection = epoch.code_selection.as_ref();
     epoch
@@ -250,7 +251,9 @@ pub(super) fn satellite_states(
         .map(|sat| {
             sat.transmission_pseudorange(selection)
                 .and_then(|pseudorange| {
-                    nav.satellite_state_at(sat.satellite, selection_time, epoch.time, pseudorange)
+                    let satellite = sat.satellite;
+                    let time = epoch.time;
+                    nav.satellite_state_from(source, satellite, selection_time, time, pseudorange)
                 })
         })
         .collect()
@@ -534,8 +537,8 @@ fn relative_position(
         track.snr_base = [0.0; MAX_FREQUENCIES];
     }
     // both epochs select the ephemeris with the time of the first rover observation
-    let rover_states = satellite_states(rover, rover.time, nav);
-    let base_states = satellite_states(base, rover.time, nav);
+    let rover_states = satellite_states(rover, rover.time, nav, options.ephemeris);
+    let base_states = satellite_states(base, rover.time, nav, options.ephemeris);
     let mut base_differences = match zero_difference(
         Receiver::Base,
         base_records,

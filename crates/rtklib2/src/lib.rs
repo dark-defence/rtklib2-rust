@@ -150,8 +150,8 @@
 //! runs has the satellite pairs, integers and verdict of the C trace. Results can
 //! differ in the last bits between targets and, on macOS and iOS, between a debug
 //! and a release build. With default `std` math on macOS ARM64, release tests
-//! require every solution line of all stored RTK float runs but two to equal the
-//! whole stored C `.pos` text. This check excludes the headers. Two runs use
+//! require every solution line of all stored RTK float runs with broadcast ephemeris
+//! but two to equal the whole stored C `.pos` text. This check excludes the headers. Two runs use
 //! separate checks. In `multi_dop`, the changed choice of reference satellite can
 //! alter deviation digits. In `gps_iflc`, the changed ionosphere-free variance and
 //! bias units move positions and deviations. The position check for this run allows
@@ -276,12 +276,12 @@
 
 pub use rtklib2_core::Error as CoreError;
 pub use rtklib2_core::{
-    antenna, atmos, consts, coord, earth, ephemeris, geoid, geometry, lambda, obs, post, rtk, sat,
-    signal, spp, tides, time,
+    antenna, atmos, consts, coord, earth, ephemeris, geoid, geometry, lambda, obs, post, precise,
+    rtk, sat, signal, spp, tides, time,
 };
 pub use rtklib2_formats::Error as FormatsError;
 pub use rtklib2_formats::{
-    antex, blq, convert, erp, keywords, navmsg, nmea, ntrip, options, pos, raw, rinex, rtcm3,
+    antex, blq, convert, erp, keywords, navmsg, nmea, ntrip, options, pos, raw, rinex, rtcm3, sp3,
     station, status, timetag, ubx,
 };
 #[doc(inline)]

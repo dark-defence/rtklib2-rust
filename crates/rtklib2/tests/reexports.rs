@@ -613,3 +613,20 @@ fn earth_rotation_and_tide_values() {
     assert_eq!(rtklib2::consts::AU, 149_597_870_691.0);
     assert_eq!(rtklib2::consts::AS2R, std::f64::consts::PI / 648_000.0);
 }
+
+#[test]
+fn precise_orbits_and_clocks() {
+    use rtklib2::ephemeris::{EphemerisSource, Navigation};
+    use rtklib2::precise::{ClockEpoch, OrbitEpoch, PreciseProducts};
+
+    let orbits: Result<Vec<OrbitEpoch>, rtklib2::FormatsError> = rtklib2::sp3::read_sp3(&b""[..]);
+    assert!(orbits.is_ok_and(|epochs| epochs.is_empty()));
+    let clocks: Result<Vec<ClockEpoch>, rtklib2::FormatsError> =
+        rtklib2::rinex::read_clock(&b""[..]);
+    assert!(clocks.is_err()); // a file without a header
+    let mut nav = Navigation::new(Vec::new(), None);
+    nav.set_precise(Some(PreciseProducts::default()));
+    assert!(nav.precise().is_some());
+    let options = rtklib2::spp::SppOptions::default();
+    assert_eq!(options.ephemeris, EphemerisSource::Broadcast);
+}
