@@ -3066,7 +3066,11 @@ These behaviors of the C code are kept on purpose.
   `crates/rtklib2-core/src/ephemeris/corrected.rs`).
 - C place: `src/ephemeris.c`: function `satpos_ssr`, lines 623-718; function `seleph`,
   lines 432-471; function `var_urassr`, lines 132-138.
-- C does: A correction is used up to 90 s after its epoch, whatever its update interval;
+- C does: For a negative issue number of the ephemeris, C takes the nearest record
+  (`seleph`, line 453; `selgeph`, line 483); a decoded message holds no such number. The
+  post processing of C takes the stored phase biases of the corrections off the carrier
+  phase, unless the option `-ENA_FCB` is set (`src/postpos.c`, lines 463-466).
+  A correction is used up to 90 s after its epoch, whatever its update interval;
   a high-rate clock for less than 10 s, also after a new clock message. With an update
   interval of 1 s or more the rates count from the middle of the interval, also for the
   shortest interval of 1 s. The velocity and the clock drift have no correction rates.
@@ -3076,6 +3080,7 @@ These behaviors of the C code are kept on purpose.
   number of the decoded messages, so its correction finds no record.
 - rtklib2 does: Does the same. The antenna offsets of the centre of mass form are used
   when the caller gives antennas; RTKLIB-EX reads no antenna file for a single point run.
+  Two things differ: a negative issue number finds no record, and no phase bias is applied.
 - Effect: Old corrections stay in use for 90 s. With a RINEX navigation file no BeiDou
   satellite has a corrected state: give BeiDou records from the receiver or from RTCM 3.
   The values were compared with RTKLIB-EX for made-up corrections only.

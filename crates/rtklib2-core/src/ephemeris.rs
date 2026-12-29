@@ -1360,7 +1360,7 @@ impl Navigation {
     /// [`ephemeris_issue`](crate::corrections::OrbitCorrection::ephemeris_issue) within
     /// the time limit of [`Navigation::select`] ([`Navigation::select_glonass`]) from
     /// `selection_time`; a Galileo record also has its `toe` before that time. A negative
-    /// number finds no record. SBAS takes the record of [`Navigation::select_sbas`],
+    /// number finds no record, SBAS apart. SBAS takes the record of [`Navigation::select_sbas`],
     /// whatever the number. The offset is taken off the position of the record along the
     /// radial, along-track and cross-track axes of its Earth-fixed velocity; the velocity
     /// is that of the record. The clock of GPS, Galileo, QZSS and BeiDou is that of the
