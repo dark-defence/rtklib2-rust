@@ -13718,3 +13718,99 @@ ec29df55aecf56b51cc1bcdd785cd204bcabaa020c2587af41aec992f80467c2 126858 testdata
 c2016e498f8739733d38a05bbfae11f7e6339f45b2c1f6adf5e927c9d2c1244d 80618 testdata/rinex/ppp_made_night.rnx
 5e2946cdeaed82299dc8851ca14cac1908854828320236cf32d5200123d8a696 196718 testdata/rinex/ppp_made_station.rnx
 69ee711aca1dcbf119cea9af49d0c233d2a76fd97fd2e9589e4ff4a81937d8a1 711 testdata/tides/str1_made_up.blq
+
+## 77. PPP runs with the ionosphere estimated or from the broadcast model (2026-12-29)
+
+Platform and program: as section 76. The working folder is the repository root. Each run has
+the option file testdata/reference/ppp_<name>.conf, est-ztd, broadcast ephemeris and
+out-outstat=residual; ppp_<name>.pos and ppp_<name>.pos.stat are the output. The events
+files are not stored. Exit code 0. Two runs of each gave the same bytes, but for the header
+lines with a path.
+
+  name          mode, ionosphere, frequencies, systems, mask      input, span
+  stec_str      static, est-stec, l1+l2, G R E, 10                STR1 hour, first 30 min
+  stec3_str     static, est-stec, l1+l2+l5, G R E J C, 10         STR1 hour, first 20 min
+  brdc1_str     static, brdc, l1, G R E, 10                       STR1 hour, first 30 min
+  brdc3_str     static, brdc, l1+l2+l5, G E, 10                   STR1 hour, first 30 min
+  stec_wut      kinematic with dynamics, est-stec, l1+l2, G E,    WUT0, first 120 epochs
+                10, arthres1 1000
+  stec_wut5     the same, G, 5, GAP_RESION 5                      WUT0, first 40 epochs
+  stec_joz      static, est-stec, l1+l2, G E C, 10                JOZE, first 60 epochs
+  made_gap      static, est-stec, l1+l2, G, 10, GAP_RESION 20     ppp_made_gap.rnx
+  made_delay6   static, est-stec, l1+l2+l5, G E, 10               ppp_made_delay6.rnx
+  made_delay30  as made_delay6                                    ppp_made_delay30.rnx
+
+STR1, WUT0 and their navigation files are those of section 76. JOZE is
+testdata/rinex/JOZE00XXX_R_20253310857_05M_01S_MO.rnx with JOZE3310_cut.25P. The made-up
+runs have the STR1 navigation file. made_delay30 has no solution line with the C program.
+
+Script (runs.sh <bin>/rnx2rtkp <out>):
+
+  B=$1; O=$2; mkdir -p $O; R=testdata/rinex; C=testdata/reference
+  S="$R/STR100AUS_R_20263000000_01H_30S_MO.rnx $R/STR100AUS_R_20263000000_01D_MN.rnx"
+  N=$R/STR100AUS_R_20263000000_01D_MN.rnx
+  W="$R/WUT000XXX_R_20253310857_05M_01S_MO.rnx $R/JOZE3310_cut.25P"
+  J="$R/JOZE00XXX_R_20253310857_05M_01S_MO.rnx $R/JOZE3310_cut.25P"
+  run(){ n=$1; shift; $B -k $C/ppp_$n.conf "$@" -o $O/ppp_$n.pos >/dev/null 2>&1 || echo FAIL $n; }
+  r(){ n=$1; shift; $B -k $C/ppp_$n.conf -o $O/ppp_$n.pos "$@" >/dev/null 2>&1 || echo FAIL $n; }
+  HALF="-te 2026/10/27 00:29:30"
+  r stec_str $HALF $S
+  r stec3_str -te 2026/10/27 00:19:30 $S
+  r brdc1_str $HALF $S
+  r brdc3_str $HALF $S
+  r stec_wut -te 2025/11/27 08:58:59 $W
+  r stec_wut5 -te 2025/11/27 08:57:39 $W
+  r stec_joz -te 2025/11/27 08:57:59 $J
+  r made_gap $R/ppp_made_gap.rnx $N
+  r made_delay6 $R/ppp_made_delay6.rnx $N
+  r made_delay30 $R/ppp_made_delay30.rnx $N
+
+The three made-up files are of sim.c of section 76 with the start second of the variable
+SEC, for the station and the made-up products of section 76:
+
+  NOISE=0.3 SYS=1 GAP="G18 20 45" sim <nav> str1.sp3 str1.clk testdata/rinex/ppp_made_gap.rnx -35.3 149.0 600 60 30 2
+  NOISE=0.3 SYS=9 DCB=6 sim <nav> str1.sp3 str1.clk testdata/rinex/ppp_made_delay6.rnx -35.3 149.0 600 40 30 3
+  NOISE=0.3 SYS=9 DCB=30 sim <nav> str1.sp3 str1.clk testdata/rinex/ppp_made_delay30.rnx -35.3 149.0 600 20 30 3
+
+ppp_made_gap.rnx has no data of G18 in the epochs 20 to 44. The codes of the third
+frequency of ppp_made_delay6.rnx and ppp_made_delay30.rnx are 6 m and 30 m longer than
+those of the other two: a delay of the receiver. Such data prove that two programs agree;
+they do not prove the models.
+
+Tests: crates/rtklib2-formats/tests/ppp_ionosphere_reference.rs.
+
+Size and SHA-256:
+
+464bd425ba62b44b00bd4af980abab298078db0c49d7efdd6dd6388395e425f0 167 testdata/reference/ppp_brdc1_str.conf
+d745345db0e08c9cfa391afa53028be094d0a1469eb810b3d1653e34168433f0 8568 testdata/reference/ppp_brdc1_str.pos
+8ee3080da6e06446c5ada9917418606deb219b038f7b5ea6f6bf6b84d75d7f8b 133277 testdata/reference/ppp_brdc1_str.pos.stat
+f7f0005195a03adc26aeb1a399df2143aebde32866b5611112a9ec156e3aad22 172 testdata/reference/ppp_brdc3_str.conf
+ba3aee45b51acab815138a6f2e2d2e3449e6198ed758e89b4cc7967c6c1526e3 8568 testdata/reference/ppp_brdc3_str.pos
+27e36de7293bb0e109e1e1647f1da4ece64a26da44df7444920fe4229e25fc73 249540 testdata/reference/ppp_brdc3_str.pos.stat
+2bf13a3654fddc23e516481d72be985fd3d62939b4f330df9895e4e5bd1c5c83 176 testdata/reference/ppp_made_delay30.conf
+ade4feb962495211c45ae183fbe65ea044df3146bc978545cceafc341305f65a 510 testdata/reference/ppp_made_delay30.pos
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 0 testdata/reference/ppp_made_delay30.pos.stat
+2bf13a3654fddc23e516481d72be985fd3d62939b4f330df9895e4e5bd1c5c83 176 testdata/reference/ppp_made_delay6.conf
+1d0d6ffeded58b2e21235088b9ff2d0be5457f22f8c2d1d9b4ac9d8cb20f140d 5869 testdata/reference/ppp_made_delay6.pos
+5833fedcb17c74b1a6b1bd85986e856dd1237b0e9a88d04044bae0a8f86d7a18 198630 testdata/reference/ppp_made_delay6.pos.stat
+0e04a8f0878a119a884a9b46862b06c042aa454b0f5b9e535e7debbde7f8e464 200 testdata/reference/ppp_made_gap.conf
+13b3ad736fef24158f767197aad61d91b78c9ac713c5f8549c92676ed1386779 8546 testdata/reference/ppp_made_gap.pos
+fc64820da2af88ae381ff6dfef3677019abc37eeca5aa1dd908d75d02df68aaf 138168 testdata/reference/ppp_made_gap.pos.stat
+557ca3b4a1faa1361f1a6e4e3de270285ac388961814a0d4df8b9d759e1088dd 177 testdata/reference/ppp_stec3_str.conf
+8a36db9efbf7d6c6598112e1d6c6de3eb19ea25732a7ed10dba6934a4d8fc4da 5888 testdata/reference/ppp_stec3_str.pos
+1632f451f3e95ff4186c37bc5232276f97336b20184932e3998112f47ed39505 494296 testdata/reference/ppp_stec3_str.pos.stat
+4fd3707167bf53337630ec6bf503e2f3dcc546d314029a341bdb92d43db89d6f 174 testdata/reference/ppp_stec_joz.conf
+233baafef8a4cce63218b7f5adaefaa5ff83fca6d30549ecfc096ae86db8523e 8550 testdata/reference/ppp_stec_joz.pos
+d24a48bcab8cd68161b0f7bfeb622b923c0680124bf4c70df24ae4cbd19ee2bf 364351 testdata/reference/ppp_stec_joz.pos.stat
+6ede446589e06a3cc057b770e686808e7ea2e916449660f3834d3da70dd4bc9e 174 testdata/reference/ppp_stec_str.conf
+96168f2a4ea17c4fe251e5935167c34d201f921ff956b4bba2797193f4b61743 8568 testdata/reference/ppp_stec_str.pos
+6f46ddd662aaf81ae6d2394968a696ef15b6fbc01a3877f0806c517f097f1c34 318399 testdata/reference/ppp_stec_str.pos.stat
+50c5ff97643834cfbea72491ff8b9ee2939797c7c80e23944b8ce6297ecdbdaf 189 testdata/reference/ppp_stec_wut.conf
+63f5c79448a88e45ad548ed77d2201d74ff10e7f0769772c3da9fc41747dee94 15652 testdata/reference/ppp_stec_wut.pos
+eddb985696e7d39b05a18c4141d6d8df1c3c0a6f6859a1eb92e6628bc17e1f01 499366 testdata/reference/ppp_stec_wut.pos.stat
+9b10656cca8cd93027e0fde0523dd8cce09a8a235f8f0be00ce5678a19f4ba29 214 testdata/reference/ppp_stec_wut5.conf
+2a449831bf56256434c369028fb05b20c3dfafe328d3f93a44e1893b3d1ff60a 5870 testdata/reference/ppp_stec_wut5.pos
+49f615af382d4f7d6345e9631aad43e99333e5474bf3394f4d9d807843146cd8 110671 testdata/reference/ppp_stec_wut5.pos.stat
+f7b51a93b912c4afc96ab0cb882e4aab1e4e678e0b0c0c48d135f7c9b090a6d2 31746 testdata/rinex/ppp_made_delay30.rnx
+bb65a68fed34aab9e48d890c44f63888f52f08d7545b08418903892075e87232 64466 testdata/rinex/ppp_made_delay6.rnx
+b660eae1d4c328d85de6c298b6c4b5c5ead359bc9b1e3cbe8d7dd720392f88a6 37726 testdata/rinex/ppp_made_gap.rnx
