@@ -1,0 +1,82 @@
+//! Test frames are made by a bit writer of the tests. Expected values are written by hand
+//! from the field scales of the module; the field order follows the RTKLIB-EX source
+//! (read). The values that RTKLIB-EX gives for stored messages are in
+//! `tests/ssr_reference.rs`.
+
+use super::*;
+use crate::navmsg::bits::{set_bits, set_bitu};
+
+/// A frame from fields `(width, value)` after the message number.
+pub(super) fn frame(number: u32, fields: &[(usize, i64)]) -> Rtcm3Frame {
+    let mut payload = vec![0_u8; 1023];
+    set_bitu(&mut payload, 0, 12, number).unwrap();
+    let mut pos = 12;
+    for &(len, value) in fields {
+        if value < 0 {
+            set_bits(&mut payload, pos, len, value as i32).unwrap();
+        } else {
+            set_bitu(&mut payload, pos, len, value as u32).unwrap();
+        }
+        pos += len;
+    }
+    Rtcm3Frame::from_payload(&payload[..pos.div_ceil(8)]).unwrap()
+}
+
+/// A decoder at week 2442, time of week 1000 s.
+pub(super) fn decoder() -> Rtcm3Decoder {
+    let mut decoder = Rtcm3Decoder::new();
+    decoder.set_time(Time::from_gps_week(2442, 1000.0).unwrap());
+    decoder
+}
+
+pub(super) fn message(output: Result<Rtcm3Output, Error>) -> SsrMessage {
+    match output {
+        Ok(Rtcm3Output::Corrections(message)) => message,
+        other => panic!("no corrections: {other:?}"),
+    }
+}
+
+/// The head of a GPS clock message: epoch, interval 2 (5 s), sync, issue 3, provider 500,
+/// solution 6, count.
+fn clock_head(tow: i64, sync: i64, count: i64) -> Vec<(usize, i64)> {
+    vec![
+        (20, tow),
+        (4, 2),
+        (1, sync),
+        (4, 3),
+        (16, 500),
+        (4, 6),
+        (6, count),
+    ]
+}
+
+/// A head that does not fit is refused and moves no time; the head alone is taken.
+#[test]
+fn short_head_leaves_the_time() {
+    let mut decoder = decoder();
+    let before = decoder.time();
+    let whole = frame(1058, &clock_head(1030, 0, 1));
+    let short = &whole.payload()[..whole.payload().len() - 1];
+    let short = Rtcm3Frame::from_payload(short).unwrap();
+    assert!(matches!(
+        decoder.decode_frame(&short),
+        Err(Error::Rtcm3 { number: 1058, .. })
+    ));
+    assert_eq!(decoder.time(), before);
+    let got = message(decoder.decode_frame(&whole));
+    assert!(got.parts.is_empty() && !got.more_follows);
+    assert_eq!(decoder.time(), Some(got.time));
+    assert_ne!(decoder.time(), before);
+}
+
+/// Without a time the message is refused: known difference KD-RC5 of `Rtcm3Decoder`.
+#[test]
+fn message_needs_the_time() {
+    let mut decoder = Rtcm3Decoder::new();
+    assert!(
+        decoder
+            .decode_frame(&frame(1058, &clock_head(1030, 0, 0)))
+            .is_err()
+    );
+    assert!(decoder.time().is_none());
+}

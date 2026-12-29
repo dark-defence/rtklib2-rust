@@ -16,7 +16,7 @@ use rtklib2_core::sat::Satellite;
 use rtklib2_core::time::Time;
 
 use crate::navmsg::NavEvent;
-use crate::rtcm3::StationInfo;
+use crate::rtcm3::{SsrMessage, StationInfo};
 
 /// One result of a raw decoder, in the order of the input.
 ///
@@ -38,6 +38,8 @@ pub enum RawEvent {
     Station(StationInfo),
     /// One time mark message (UBX-TIM-TM2); it does not move the time of the decoder.
     TimeMark(TimeMark),
+    /// A message of state space corrections.
+    Corrections(SsrMessage),
 }
 
 /// A time mark of the receiver: one UBX-TIM-TM2 message. RTKLIB-EX keeps it in the

@@ -398,6 +398,11 @@ impl<'a> InputStream<'a> {
                             .ok_or_else(coordinate_error)?;
                         let mut events = Vec::new();
                         let failed = decoder.push_frame(&frame, &mut events).is_err();
+                        // C returns 0 for corrections with more to follow: no event, no
+                        // time, and the call goes on.
+                        events.retain(|event| {
+                            !matches!(event, RawEvent::Corrections(message) if !message.is_data())
+                        });
                         if !events.is_empty() {
                             self.time = decoder.time();
                             self.station_id = Some(decoder.station_id());

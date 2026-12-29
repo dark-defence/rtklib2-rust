@@ -422,7 +422,7 @@ impl Rtcm3Converter {
                             Ok(Rtcm3Output::Station(station)) => {
                                 events.push(RawEvent::Station(station))
                             }
-                            Ok(Rtcm3Output::NoData) => {}
+                            Ok(Rtcm3Output::NoData | Rtcm3Output::Corrections(_)) => {}
                             Err(_) => self.stats.bad_messages += 1,
                         }
                     }

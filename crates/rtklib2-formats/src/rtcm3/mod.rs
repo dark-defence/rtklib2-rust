@@ -16,7 +16,9 @@
 //!   [`ObsEpoch`](rtklib2_core::obs::ObsEpoch); 1071 to 1073 and the same in the other
 //!   systems read the header only;
 //! - the ephemeris messages 1019, 1020, 1042, 1044, 1045 and 1046 into a
-//!   [`NavEvent`](crate::navmsg::NavEvent).
+//!   [`NavEvent`](crate::navmsg::NavEvent);
+//! - the messages of state space corrections 1057 to 1068, 1240 to 1263 and 4076 into a
+//!   [`SsrMessage`].
 //!
 //! Observation epochs use
 //! [`CodeSelection::decoder_slots`](rtklib2_core::obs::CodeSelection::decoder_slots).
@@ -97,10 +99,12 @@ mod obs_encode;
 mod msm;
 mod msm_encode;
 mod options;
+mod ssr;
 
 pub use convert::{ConverterStats, Rtcm3ConvertConfig, Rtcm3Converter};
 pub use decoder::{Rtcm3Decoder, Rtcm3Output, Rtcm3Stats};
 pub use encoder::Rtcm3Encoder;
 pub use frame::{ReaderStats, Rtcm3Frame, Rtcm3Reader};
 pub use options::Rtcm3Options;
+pub use ssr::SsrMessage;
 pub use station::{DeltaType, StationInfo};
