@@ -86,13 +86,13 @@ fn values_of_the_engines_are_listed() {
         &["combined", "combined-nophasereset"],
         ["pos1-soltype", "", "", ""],
     );
+    check_values("pos1-sateph", &["brdc+sbas"], both("pos1-sateph"));
+    // The engines take precise products and corrections; a run of a whole file does not.
     check_values(
         "pos1-sateph",
-        &["brdc+sbas", "brdc+ssrapc", "brdc+ssrcom"],
-        both("pos1-sateph"),
+        &["precise", "brdc+ssrapc", "brdc+ssrcom"],
+        ["", "", "", "pos1-sateph"],
     );
-    // The engines take precise products; a run of a whole file does not.
-    check_values("pos1-sateph", &["precise"], ["", "", "", "pos1-sateph"]);
     check_values("pos1-tidecorr", &["1", "4", "7"], ["", "", "", ""]);
     check_values(
         "pos1-ionoopt",
@@ -792,12 +792,14 @@ fn the_solution_of_a_static_run_gives_its_option() {
     }
 }
 
-// Source: the option `pos1-sateph` of RTKLIB-EX and the two variants of the field.
+// Source: the option `pos1-sateph` of RTKLIB-EX and the variants of the field.
 #[test]
-fn precise_ephemerides_have_a_field_and_a_way_back() {
+fn ephemeris_sources_have_a_field_and_a_way_back() {
     for (word, source) in [
         ("brdc", EphemerisSource::Broadcast),
         ("precise", EphemerisSource::Precise),
+        ("brdc+ssrapc", EphemerisSource::CorrectedAntenna),
+        ("brdc+ssrcom", EphemerisSource::CorrectedMass),
         ("brdc+sbas", EphemerisSource::Broadcast),
     ] {
         let set = set_of(&[("pos1-sateph", word)]);
@@ -809,8 +811,13 @@ fn precise_ephemerides_have_a_field_and_a_way_back() {
         };
         assert_eq!(rtk.ephemeris, source, "{word}");
     }
-    for source in [EphemerisSource::Precise, EphemerisSource::Broadcast] {
-        let mut set = set_of(&[("pos1-sateph", "brdc+ssrcom")]);
+    for source in [
+        EphemerisSource::Precise,
+        EphemerisSource::CorrectedAntenna,
+        EphemerisSource::CorrectedMass,
+        EphemerisSource::Broadcast,
+    ] {
+        let mut set = set_of(&[("pos1-sateph", "brdc+sbas")]);
         let mut options = RtkOptions::default();
         options.ephemeris = source;
         set.set_rtk_options(&options);
