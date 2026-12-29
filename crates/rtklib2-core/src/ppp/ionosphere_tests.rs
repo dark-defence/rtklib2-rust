@@ -153,6 +153,28 @@ fn an_outage_above_the_gap_removes_the_delay() {
     }
 }
 
+/// A satellite gets its delay whenever it has none: after 200 updates a new one, whose
+/// count of updates without a phase is that of all updates, and one that was out longer
+/// than the gap, also when other satellites are not seen.
+#[test]
+fn a_delay_starts_at_any_time() {
+    let mut states = States::new();
+    let mut tracks = Tracks::default();
+    for _ in 0..200 {
+        tracks.add_update(1);
+    }
+    // never seen before
+    let new = [delayed(9, 6.0, [0.0; 2])];
+    update(&mut states, &mut tracks, &new, &estimate(), 1.0, 30.0);
+    assert!(delay(&states, 9) > 0.0);
+    // out for longer than the gap: removed and started again from the codes
+    states.init(StateKey::Ionosphere(gps(9)), 99.0, 1.0);
+    tracks.track_mut(gps(9)).outage[0] = 121;
+    update(&mut states, &mut tracks, &new, &estimate(), 1.0, 30.0);
+    assert!((delay(&states, 9) - 6.0 / layer(1.0)).abs() < 1e-8);
+    assert_eq!(states.variance(StateKey::Ionosphere(gps(9))), 3600.0);
+}
+
 #[test]
 fn the_broadcast_delay_has_half_of_it_as_deviation() {
     let o = PppOptions {

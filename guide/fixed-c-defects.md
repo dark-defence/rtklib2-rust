@@ -170,6 +170,21 @@ Programs (8).
 
 ## Precise point positioning
 
+### KD-PV2
+
+- Kind: an index of the wrong satellite.
+- Defined in: `rtklib2_core::ppp` (file `crates/rtklib2-core/src/ppp.rs`).
+- C place: `src/ppp.c`: function `udiono_ppp`, line 695.
+- C does: A satellite without an ionosphere state gets one only when an outage count is at
+  most the gap (120 epochs), and reads the count of the satellite whose number is the place
+  of the satellite in the list of the epoch. When that other satellite is not tracked, a
+  satellite that rises after 120 epochs is not used.
+- rtklib2 does: Gives a state to every satellite that has none; it does not test an outage
+  there.
+- Effect: PPP with the estimated ionosphere after the first 120 epochs. On 40 epochs of a
+  stored station with a gap of 5 epochs, one satellite is used at 18 epochs in place of
+  none.
+
 ### KD-PV4
 
 - Kind: a value computed from the wrong input.

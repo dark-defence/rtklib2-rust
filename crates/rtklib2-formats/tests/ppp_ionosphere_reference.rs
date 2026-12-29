@@ -20,9 +20,36 @@ fn estimated_delays_agree_with_c() {
             continue;
         }
         if name.starts_with("stec") || name.starts_with("made") {
-            compare(name);
+            // a satellite that rises after the gap has its own rule: the next test
+            if name != "stec_wut5" {
+                compare(name);
+            }
         }
     }
+}
+
+/// A run of GPS with a gap of 5 epochs, in which G08 rises later. RTKLIB-EX reads the outage
+/// count of another satellite and never uses it (KD-PV2); the engine does at 18 of its 31
+/// epochs.
+#[test]
+fn a_satellite_that_rises_after_the_gap_is_used() {
+    let g08: rtklib2_core::sat::Satellite = "G08".parse().expect("satellite");
+    let used_by_c = crate::ppp_harness::status_epochs("stec_wut5")
+        .iter()
+        .flatten()
+        .filter(|line| line[0] == "$SAT" && line[3] == "G08" && line[9] == "1")
+        .count();
+    assert_eq!(used_by_c, 0);
+    let steps = solve_run(&read_ppp_run("stec_wut5"));
+    assert_eq!(steps.iter().filter(|s| s.result.is_ok()).count(), 40);
+    let slots: Vec<bool> = steps
+        .iter()
+        .filter_map(|step| step.satellites.iter().find(|s| s.satellite == g08))
+        .filter(|status| status.spp_valid)
+        .map(|status| status.frequencies[0].valid)
+        .collect();
+    assert_eq!(slots.len(), 31);
+    assert_eq!(slots.iter().filter(|valid| **valid).count(), 18);
 }
 
 #[test]

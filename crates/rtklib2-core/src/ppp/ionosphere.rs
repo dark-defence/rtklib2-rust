@@ -12,7 +12,7 @@ use crate::ephemeris::Navigation;
 use crate::math;
 use crate::rtk::slip::{iono_free_slot, slot_frequency};
 use crate::rtk::state::{ObsRecord, StateKey, States};
-use crate::sat::{Satellite, System};
+use crate::sat::Satellite;
 use crate::time::Time;
 
 /// Initial variance of an ionosphere delay (m^2). This and the other values of this module
@@ -22,28 +22,6 @@ const VAR_IONOSPHERE: f64 = 60.0 * 60.0;
 const BROADCAST_ERROR: f64 = 0.5;
 /// The process noise of a delay is that of an elevation of at least this (rad).
 const NOISE_ELEVATION: f64 = 5.0 * core::f64::consts::PI / 180.0;
-
-/// The satellite that RTKLIB-EX numbers `number` (from 1): GPS, GLONASS, Galileo, QZSS,
-/// BeiDou, NavIC and SBAS follow each other.
-fn satellite_of_number(number: usize) -> Option<Satellite> {
-    let blocks = [
-        (System::Gps, 32, 1),
-        (System::Glonass, 27, 1),
-        (System::Galileo, 36, 1),
-        (System::Qzss, 10, 193),
-        (System::BeiDou, 50, 1),
-        (System::Navic, 14, 1),
-        (System::Sbas, 39, 120),
-    ];
-    let mut index = number.checked_sub(1)?;
-    for (system, count, first) in blocks {
-        if index < count {
-            return Satellite::new(system, u8::try_from(first + index).ok()?).ok();
-        }
-        index -= count;
-    }
-    None
-}
 
 /// The time update of the delays over `tt` seconds; `rover` is the position of the single
 /// point solution.
@@ -68,13 +46,10 @@ pub(super) fn update_ionosphere(
         }
     }
     let geodetic = ecef_to_geodetic(&EcefPosition::from_raw(rover));
-    for (index, record) in records.iter().enumerate() {
+    for record in records {
         let satellite = record.satellite;
         let azel = tracks.track_mut(satellite).azel.unwrap_or([0.0; 2]);
-        // RTKLIB-EX tests the outage of the satellite number `index + 1`, not of the
-        // satellite of the record
-        let outage = satellite_of_number(index + 1).map_or(0, |s| tracks.outage(s));
-        if states.value(key(satellite)) == 0.0 && outage <= options.ionosphere_gap {
+        if states.value(key(satellite)) == 0.0 {
             if let Some(delay) = start(record, options, &geodetic, azel, nav) {
                 states.init(key(satellite), delay, VAR_IONOSPHERE);
             }

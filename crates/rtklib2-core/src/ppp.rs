@@ -113,6 +113,10 @@
 //! than 1E-7 rad or 1 m; the season is then that of the first call. The difference of the
 //! zenith delay is at most 4E-5 m in one hour and 1E-3 m in one day.
 //!
+//! KD-PV2: a satellite without an ionosphere delay gets one at any time. RTKLIB-EX tests
+//! there the outage count of another satellite, the one whose number is the place of the
+//! satellite in the epoch, so after 120 epochs many new satellites are not used.
+//!
 //! KD-PV4: each receiver clock starts with the offset of its system from the single point
 //! position, with precise products as with broadcast ones. RTKLIB-EX starts every clock at
 //! that of GPS with precise products; without a GPS satellite that is 0.

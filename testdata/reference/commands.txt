@@ -13823,3 +13823,11 @@ eddb985696e7d39b05a18c4141d6d8df1c3c0a6f6859a1eb92e6628bc17e1f01 499366 testdata
 f7b51a93b912c4afc96ab0cb882e4aab1e4e678e0b0c0c48d135f7c9b090a6d2 31746 testdata/rinex/ppp_made_delay30.rnx
 bb65a68fed34aab9e48d890c44f63888f52f08d7545b08418903892075e87232 64466 testdata/rinex/ppp_made_delay6.rnx
 b660eae1d4c328d85de6c298b6c4b5c5ead359bc9b1e3cbe8d7dd720392f88a6 37726 testdata/rinex/ppp_made_gap.rnx
+
+RTKLIB-EX starts an ionosphere delay only when the outage count of the satellite number
+"place in the list of the epoch" is at most the gap (src/ppp.c, line 695); the engine
+starts it without that test (known difference KD-PV2). The output of stec_wut5 is no longer
+compared with the engine; its test is that G08, which RTKLIB-EX never uses, is used at 18 of
+its 31 epochs. The other 9 runs do not change. RTKLIB-EX with that one line changed
+("if (rtk->x[j]==0.0) {") gave the output of the engine of stec_wut5 within the print steps
+(not stored).
