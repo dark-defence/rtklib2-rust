@@ -13189,3 +13189,645 @@ c990ebb76ce145fc736990c66f948dffc0845928a8aa1b7b4a7c3b14f995c46c 2038 testdata/r
 923fda9b15b874c20a3b2c7d9395e20246a9c2cc8ff7f423f61db2f27bbd86b9 3319 testdata/reference/rtk_ssr_long_apc.pos
 c51a9ce61aaf13a099c85aa8a7ed35698b10b2d409cd44ad73116ddc15283e23 2038 testdata/reference/rtk_ssr_long_com.conf
 35c924b2b554a288b7937a9e05d275fafe96e55c0c5a3b0a4ea845f071712b2d 3319 testdata/reference/rtk_ssr_long_com.pos
+
+## 76. PPP runs of rnx2rtkp and the MOPS troposphere (2026-12-29)
+
+Linux x86-64, gcc 13.3.0 (Ubuntu 13.3.0-6ubuntu2~24.04.2). RTKLIB-EX 2.5.1 (commit
+62d4677) with unchanged sources, the program <bin>/rnx2rtkp of the build command of
+section 2 with gcc.
+
+All runs have broadcast ephemeris, the ionosphere-free combination of two frequencies
+and the elevation mask 10 degrees. The option file of each run is
+testdata/reference/<name>.conf; <name>.pos and <name>.pos.stat are the output of
+
+  <bin>/rnx2rtkp -k testdata/reference/<name>.conf -o <out>/<name>.pos <obs> <nav>
+
+The events files hold only header lines (507 to 528 bytes) and are not stored. Exit code 0.
+Each run was made twice; only the header line with the output path differs.
+
+The output of ppp_str_snr is no longer compared with the engine. RTKLIB-EX tests both
+signals with the levels of the first frequency; the engine uses the levels of each. The
+test is now a rule of the signal strengths of the used satellites. RTKLIB-EX with that one
+change gave the output of the engine within the print steps (not stored).
+
+  name           mode, troposphere, systems, other options      input files
+  ppp_str_static static, est-ztd, G R E                         STR1 hour, STR1 navigation
+  ppp_str_grad   kinematic, est-ztdgrad, G R E J C              the same
+  ppp_str_fixed  fixed, est-ztd, G R E, a position in the file  the same
+  ppp_str_saas   static, saas, G R E                            the same
+  ppp_str_mops   static, sbas, G R E                            the same
+  ppp_str_snr    static, est-ztd, G R E, SNR mask 40 (L1),      the same
+                 20 (L2) dB-Hz
+  ppp_wut_dyn    kinematic with dynamics, est-ztd, G R E C,     WUT0 5 min, JOZE3310_cut.25P
+                 arthres1 1000 (the acceleration term runs)
+  ppp_wut_back   as ppp_wut_dyn, backward                       the same
+  ppp_made_slip  static, est-ztd, G R E                         ppp_made_slip.rnx, STR1 navigation
+  ppp_made_jump  static, est-ztd, G R E                         ppp_made_jump.rnx, STR1 navigation
+
+STR1 hour is testdata/rinex/STR100AUS_R_20263000000_01H_30S_MO.rnx, STR1 navigation is
+testdata/rinex/STR100AUS_R_20263000000_01D_MN.rnx, WUT0 5 min is
+testdata/rinex/WUT000XXX_R_20253310857_05M_01S_MO.rnx.
+
+The two files testdata/rinex/ppp_made_*.rnx are made up: one static station, observations
+made with the models of the C library and Gaussian code noise of 0.3 m (phase 3 mm), from
+orbits and clocks that are made up from the STR1 navigation file. ppp_made_slip.rnx has
+cycle slips on G05 (1 cycle of L1 from epoch 30), G12 (77 cycles of L1 and 60 of L2 from
+epoch 45, which leaves the geometry-free phase as it was), E21 (the loss of lock flag alone
+at epoch 55), G21 (2 cycles of L2 from epoch 70, with the flag), R15 (the half-cycle flag
+at epoch 80) and no data of G25 in the epochs 40 to 69. ppp_made_jump.rnx has a jump of
+all codes by 1 ms from epoch 60. Such data prove that two programs agree; they do not prove
+the models.
+
+They were made by the two programs below (not stored), linked with rtkcmn.c, trace.c,
+rinex.c, preceph.c, ephemeris.c and sbas.c (and tides.c for sim) of the reference commit,
+with the flags of section 2, -std=gnu99 and a file stub.c that defines showmsg, settspan
+and settime as functions that do nothing:
+
+  ./mkprod testdata/rinex/STR100AUS_R_20263000000_01D_MN.rnx str1.sp3 str1.clk 2026 10 26 23 37 300 30 360
+  NOISE=0.3 SYS=13 SLIP="G05 30 0 1 0;G12 45 0 77 0;G12 45 1 60 0;E21 55 0 0 1;G21 70 1 2 0;R15 80 0 0 2" GAP="G25 40 70" ./sim <nav> str1.sp3 str1.clk testdata/rinex/ppp_made_slip.rnx -35.3 149.0 600 120 30 2
+  NOISE=0.3 SYS=13 JUMP="60 299792.458" ./sim <nav> str1.sp3 str1.clk testdata/rinex/ppp_made_jump.rnx -35.3 149.0 600 120 30 2
+
+mkprod.c:
+
+  #include "rtklib.h"
+  /* mkprod nav out.sp3 out.clk y m d h n step clkstep nclk : consistent products from one broadcast file.
+     Position of satpos (phase centre), clock of satpos WITHOUT the periodic relativity term. */
+  int main(int c,char**v){
+    nav_t nav={0};obs_t o={0};sta_t s={0};readrnx(v[1],1,"",&o,&nav,&s);uniqnav(&nav);
+    double ep[6]={atof(v[4]),atof(v[5]),atof(v[6]),atof(v[7]),0,0};gtime_t t0=epoch2time(ep);
+    int n=atoi(v[8]);double st=atof(v[9]),cst=atof(v[10]);int nc=atoi(v[11]);
+    gtime_t sel=timeadd(t0,(n-1)*st/2);
+    static int use[MAXSAT];int ns=0;double rs[6],dts[2],var;int svh;
+    for(int i=1;i<=MAXSAT;i++){int p,sys=satsys(i,&p);if(sys==SYS_SBS)continue;int ok=1;
+      for(int k=0;k<n&&ok;k++)ok=satpos(timeadd(t0,k*st),sel,i,EPHOPT_BRDC,&nav,rs,dts,&var,&svh)&&!svh&&var<100;
+      if(ok){use[i-1]=1;ns++;}}
+    FILE*f=fopen(v[2],"w");double e[6];time2epoch(t0,e);int w;double tow=time2gpst(t0,&w);
+    fprintf(f,"#cP%4.0f %2.0f %2.0f %2.0f %2.0f %11.8f %7d ORBIT IGS20 BRD  made\n",e[0],e[1],e[2],e[3],e[4],e[5],n);
+    fprintf(f,"## %4d %15.8f %14.8f %5d %15.13f\n",w,tow,st,0,0.0);
+    int L[MAXSAT],m=0;for(int i=1;i<=MAXSAT;i++)if(use[i-1])L[m++]=i;
+    int rows=(ns+16)/17;if(rows<5)rows=5;
+    for(int r=0;r<rows;r++){if(!r)fprintf(f,"+  %3d   ",ns);else fprintf(f,"+        ");
+      for(int k=0;k<17;k++){int q=r*17+k;char id[8];if(q<m){satno2id(L[q],id);fprintf(f,"%s",id);}else fprintf(f,"  0");}fprintf(f,"\n");}
+    for(int r=0;r<rows;r++){fprintf(f,"++       ");for(int k=0;k<17;k++)fprintf(f,"  0");fprintf(f,"\n");}
+    fprintf(f,"%%c M  cc GPS ccc cccc cccc cccc cccc ccccc ccccc ccccc ccccc\n%%c cc cc ccc ccc cccc cccc cccc cccc ccccc ccccc ccccc ccccc\n");
+    fprintf(f,"%%f  1.2500000  1.025000000  0.00000000000  0.000000000000000\n%%f  0.0000000  0.000000000  0.00000000000  0.000000000000000\n");
+    fprintf(f,"%%i    0    0    0    0      0      0      0      0         0\n%%i    0    0    0    0      0      0      0      0         0\n");
+    fprintf(f,"/* made up from broadcast records                           \n/*\n/*\n/*\n");
+    for(int k=0;k<n;k++){gtime_t t=timeadd(t0,k*st);time2epoch(t,e);fprintf(f,"*  %4.0f %2.0f %2.0f %2.0f %2.0f %11.8f\n",e[0],e[1],e[2],e[3],e[4],e[5]);
+      for(int q=0;q<m;q++){satpos(t,sel,L[q],EPHOPT_BRDC,&nav,rs,dts,&var,&svh);char id[8];satno2id(L[q],id);
+        double rel=2.0*(rs[0]*rs[3]+rs[1]*rs[4]+rs[2]*rs[5])/CLIGHT/CLIGHT;
+        fprintf(f,"P%s%14.6f%14.6f%14.6f%14.6f  6  6  6 100\n",id,rs[0]/1e3,rs[1]/1e3,rs[2]/1e3,(dts[0]+rel)*1e6);}}
+    fprintf(f,"EOF\n");fclose(f);
+    f=fopen(v[3],"w");
+    fprintf(f,"     3.00           C                   M                   RINEX VERSION / TYPE\n%-60sEND OF HEADER\n"," ");
+    for(int k=0;k<nc;k++){gtime_t t=timeadd(t0,k*cst);time2epoch(t,e);
+      for(int q=0;q<m;q++){satpos(t,sel,L[q],EPHOPT_BRDC,&nav,rs,dts,&var,&svh);char id[8];satno2id(L[q],id);
+        double rel=2.0*(rs[0]*rs[3]+rs[1]*rs[4]+rs[2]*rs[5])/CLIGHT/CLIGHT;
+        fprintf(f,"AS %s  %4.0f %02.0f %02.0f %02.0f %02.0f%10.6f  2   %19.12E %19.12E\n",id,e[0],e[1],e[2],e[3],e[4],e[5],dts[0]+rel,3e-11);}}
+    fclose(f);printf("%d satellites\n",ns);return 0;}
+
+sim.c:
+
+  #include "rtklib.h"
+  #define SQR(x) ((x)*(x))
+  /* sim nav sp3 clk out lat lon h n dt nfr noiseflag : one made-up static station with the C models themselves.
+     env: ZWD (m wet zenith extra), GN GE gradients, TIDE erp blq?, WUP=1 wind-up, TEC (TECU vertical), ISB..., JUMP="epoch m", GAP="sat from to", SLIP (below), NOISE sigma code m, KIN amplitude */
+  static double ev(const char*n,double d){char*p=getenv(n);return p?atof(p):d;}
+  static unsigned rs_=1;static double un(){rs_=rs_*1103515245u+12345u;return ((rs_>>8)&0xFFFF)/65536.0;}
+  static double gauss(){double s=0;for(int i=0;i<12;i++)s+=un();return s-6;}
+  int main(int c,char**v){
+    nav_t nav={0};obs_t o={0};sta_t s={0};readrnx(v[1],1,"",&o,&nav,&s);uniqnav(&nav);
+    readsp3(v[2],&nav,0);readrnxc(v[3],&nav);
+    double pos[3]={atof(v[5])*D2R,atof(v[6])*D2R,atof(v[7])},mark[3],rr[3];pos2ecef(pos,mark);
+    int n=atoi(v[8]);double dt=atof(v[9]);int nfr=atoi(v[10]);
+    double zwd=ev("ZWD",0.12),gn=ev("GN",0),ge=ev("GE",0),tec=ev("TEC",20),noise=ev("NOISE",0),kin=ev("KIN",0),dcb=ev("DCB",0),clk0=ev("CLK",3000),isb=ev("ISB",0);
+    int tide=(int)ev("TIDE",0);int jk=1<<30;double jm=0;if(getenv("JUMP"))sscanf(getenv("JUMP"),"%d %lf",&jk,&jm);
+    int useg=(int)ev("SYS",5+0);/* mask: 1 G 4 R 8 E 32 C */
+    /* SLIP="sat epoch freq cycles lli;..." : the phase jumps by the cycles from that epoch on */
+    struct{int sat,k,f,lli;double c;}sl[8];int nsl=0;
+    if(getenv("SLIP")){char b_[256],*q;strcpy(b_,getenv("SLIP"));for(q=strtok(b_,";");q&&nsl<8;q=strtok(NULL,";")){char id[8];
+      if(sscanf(q,"%s %d %d %lf %d",id,&sl[nsl].k,&sl[nsl].f,&sl[nsl].c,&sl[nsl].lli)==5){sl[nsl].sat=satid2no(id);nsl++;}}}
+    int gapk0=-1,gapk1=-1,gsat=0;if(getenv("GAP")){char id[8];sscanf(getenv("GAP"),"%s %d %d",id,&gapk0,&gapk1);gsat=satid2no(id);}
+    FILE*f=fopen(v[4],"w");double ep[6]={2026,10,27,ev("HOUR",0),0,0};gtime_t t0=epoch2time(ep);
+    #define H(...) {char b[256];sprintf(b,__VA_ARGS__);fprintf(f,"%-60.60s",b);}
+    H("     3.04           OBSERVATION DATA    M: MIXED");fprintf(f,"RINEX VERSION / TYPE\n");
+    H("MADE");fprintf(f,"MARKER NAME\n");
+    H("%14.4f%14.4f%14.4f",mark[0],mark[1],mark[2]);fprintf(f,"APPROX POSITION XYZ\n");
+    H("%14.4f%14.4f%14.4f",0.,0.,0.);fprintf(f,"ANTENNA: DELTA H/E/N\n");
+    struct{int sys;const char*cd[3];double fr[3];}T[4]={
+     {SYS_GPS,{"1C","2W","5Q"},{FREQL1,FREQL2,FREQL5}},{SYS_GLO,{"1C","2C","3Q"},{0,0,FREQ3_GLO}},
+     {SYS_GAL,{"1C","7Q","5Q"},{FREQL1,FREQE5b,FREQL5}},{SYS_CMP,{"2I","7I","5P"},{FREQ1_CMP,FREQ2_CMP,FREQL5}}};
+    char L4[4]={'G','R','E','C'};
+    for(int g=0;g<4;g++)if(useg&T[g].sys){char bb[80]="";for(int k=0;k<nfr;k++){char q[20];sprintf(q," C%s L%s",T[g].cd[k],T[g].cd[k]);strcat(bb,q);}H("%c  %3d%s",L4[g],2*nfr,bb);fprintf(f,"SYS / # / OBS TYPES\n");}
+    H("  2026    10    27  %4d     0    0.0000000     GPS",(int)ev("HOUR",0));fprintf(f,"TIME OF FIRST OBS\n");
+    H(" ");fprintf(f,"END OF HEADER\n");
+    static double phw[MAXSAT];
+    for(int k=0;k<n;k++){gtime_t t=timeadd(t0,dt*k);static char L[96][200];int m=0;
+      double cb=clk0+0.37*k; double tr[3]={0};
+      for(int i=0;i<3;i++)rr[i]=mark[i];
+      if(kin>0){double e_[3]={kin*sin(k*dt/200.0),kin*(1-cos(k*dt/200.0)),0},dx[3];enu2ecef(pos,e_,dx);for(int i=0;i<3;i++)rr[i]+=dx[i];}
+      if(tide){double od[2][11][3]={{{0}}};tidedisp(gpst2utc(t),rr,tide,&nav.erp,od,tr);for(int i=0;i<3;i++)rr[i]+=tr[i];}
+      double pr[3];ecef2pos(rr,pr);
+      for(int sat=1;sat<=MAXSAT;sat++){int prn,sys=satsys(sat,&prn),g=-1;for(int q=0;q<4;q++)if(T[q].sys==sys&&(useg&sys))g=q;if(g<0)continue;
+        if(sat==gsat&&k>=gapk0&&k<gapk1)continue;
+        double rs[6],dts[2],var,e[3],az[2],r=0,tau=0.075;int svh,ok=1;gtime_t trx=timeadd(t,-cb/CLIGHT);
+        for(int i=0;i<6;i++){if(!satpos(timeadd(trx,-tau),trx,sat,EPHOPT_PREC,&nav,rs,dts,&var,&svh)){ok=0;break;}
+          r=geodist(rs,rr,e);if(r<=0){ok=0;break;}tau=r/CLIGHT;/* geodist has sagnac */}
+        if(!ok)continue;satazel(pr,e,az);if(az[1]<ev("EL",7)*D2R)continue;
+        double fr[3]={T[g].fr[0],T[g].fr[1],T[g].fr[2]};if(sys==SYS_GLO){fr[0]=sat2freq(sat,CODE_L1C,&nav);fr[1]=sat2freq(sat,CODE_L2C,&nav);if(fr[0]==0)continue;}
+        double z[2]={0,PI/2},mw,mh=tropmapf(t,pr,az,&mw),cot=1/tan(az[1]);
+        double trp=mh*tropmodel(t,pr,z,0.0)+mw*(1+cot*(gn*cos(az[0])+ge*sin(az[0])))*zwd;
+        double ion=40.3e16*tec/FREQL1/FREQL1*ionmapf(pr,az);
+        double base=r+cb-CLIGHT*dts[0]+trp+(sys==SYS_GAL?isb:sys==SYS_GLO?2*isb:sys==SYS_CMP?-isb:0);
+        char id[8];satno2id(sat,id);char*p=L[m++];p+=sprintf(p,"%s",id);
+        for(int q=0;q<nfr;q++){double I=ion*SQR(FREQL1/fr[q]);double P=base+I+noise*gauss()+(q==2?dcb:0)+(k>=jk?jm:0);
+          double cyc=(base-I)*fr[q]/CLIGHT-1000.0*prn-37*q+noise/100*gauss()*fr[q]/CLIGHT;int lli=0;
+          for(int m_=0;m_<nsl;m_++)if(sat==sl[m_].sat&&q==sl[m_].f){if(k>=sl[m_].k)cyc+=sl[m_].c;if(k==sl[m_].k)lli=sl[m_].lli;}
+          p+=sprintf(p,"%14.3f  %14.3f%c ",P,cyc,lli?'0'+lli:' ');}
+      }
+      double q[6];time2epoch(t,q);fprintf(f,"> %4.0f %02.0f %02.0f %02.0f %02.0f%11.7f  0%3d\n",q[0],q[1],q[2],q[3],q[4],q[5],m);
+      for(int i=0;i<m;i++)fprintf(f,"%s\n",L[i]);}
+    fclose(f);printf("%.4f,%.4f,%.4f\n",mark[0],mark[1],mark[2]);return 0;}
+
+testdata/reference/ppp_mops.txt: the MOPS model (sbstropcorr) for latitudes at and between
+the steps of its table, both hemispheres, six days of 2026, heights at and beyond its limits
+and elevations from below the horizon to the zenith. mops_driver.c, linked with rtkcmn.c,
+trace.c and sbas.c with the flags of section 2, wrote it:
+
+  ./mops_driver > testdata/reference/ppp_mops.txt
+
+A build with the address and undefined behaviour checks of the compiler wrote the same
+bytes.
+
+mops_driver.c:
+
+  #include "rtklib.h"
+  /* One line per case: time (s since 1970), latitude, longitude (rad), height (m),
+     elevation (rad), delay (m), variance (m^2). The library keeps the zenith values of the
+     last position, so a call at another position goes before each case. */
+  int main(void){
+    static const double lat[]={-90,-80,-75,-74.9,-60,-45,-37.5,-30,-15.1,-15,-10,0,10,15,15.1,22.5,30,45,60,74.9,75,90};
+    static const double hgt[]={-100.5,-100,0,635,10000,10000.5};
+    static const double el[]={-0.1,0,0.01,0.2,1.0,PI/2};
+    static const double day[]={0,27.5,118,210.25,300,364.9};
+    gtime_t t0={1767225600,0}; /* 2026-01-01 */
+    double away[3]={0.5,0.5,1234.0},up[2]={0,PI/2},var;
+    for(int a=0;a<22;a++)for(int b=0;b<6;b++){
+      for(int k=0;k<6;k++){
+        /* every height at elevation k, and every elevation at one height */
+        double pos[3]={lat[a]*D2R,(a-11)*0.25,hgt[k]},azel[2]={1,el[(a+b)%6]};
+        for(int m=0;m<2;m++){
+          if(m){pos[2]=635;azel[1]=el[k];}
+          gtime_t t=timeadd(t0,day[b]*86400.0+a*600);
+          sbstropcorr(t,away,up,&var);
+          double d=sbstropcorr(t,pos,azel,&var);
+          printf("%.17g %.17g %.17g %.17g %.17g %.17g %.17g\n",(double)t.time+t.sec,pos[0],pos[1],pos[2],azel[1],d,var);
+        }
+      }
+    }
+    return 0;
+  }
+
+Size and SHA-256:
+
+3bb1928feb13af02d9e7f892be546a64f4a0964ddc74da97676e5ab564c969a5 175 testdata/reference/ppp_made_jump.conf
+7b6558af0c4557843bb48a9ded3346e4b284d3a910446ab539248d27d81869bb 16587 testdata/reference/ppp_made_jump.pos
+6a90c1bcc76f8f9f47ce8e5130d97f5ff3f8d52701512a34c12b5bb450c8db93 279246 testdata/reference/ppp_made_jump.pos.stat
+3bb1928feb13af02d9e7f892be546a64f4a0964ddc74da97676e5ab564c969a5 175 testdata/reference/ppp_made_slip.conf
+924e03c95233031ab344c51d893c1134d1b9e8d2e31a80bc1e3cfaa672e4d270 16587 testdata/reference/ppp_made_slip.pos
+ac8ebae68c3ad8f3e200c44f87d71c34629634f4ab50db077e05e0cb11d40422 273002 testdata/reference/ppp_made_slip.pos.stat
+ff182b178b34f2c5c67aeb18eb7b265e1379dcaf0679905007f3e00ae8f5df1f 114546 testdata/reference/ppp_mops.txt
+cf3ccea3728b4b3efaf6c182d8598e9c8f12dc8b1aeefcb50c1d55337015b6c4 253 testdata/reference/ppp_str_fixed.conf
+ad65f7bb2f8405f4a538c9478d4c1a9455b2a368b5781d75814ea43a57bc4bc3 16608 testdata/reference/ppp_str_fixed.pos
+b739d0179baa7caf45b02ddb01aee7dbde7c9077af0e07512fd0c197f7c07d20 267346 testdata/reference/ppp_str_fixed.pos.stat
+6886748e7bd16700685fe42511d98101267979f5f83b6bf75b704c3300160af5 177 testdata/reference/ppp_str_grad.conf
+3bd26f00b0193670e39d7f078e8ceb7d3598f0315a701c54653ecaace085fa70 16608 testdata/reference/ppp_str_grad.pos
+cc09653344a4ed243d1ca6037dc1392c5f30d075ec2c71ce7e70180d911c3731 464157 testdata/reference/ppp_str_grad.pos.stat
+7c2da8e7b6548fc412e11149e0987732b1f6df7af671d56a050e9df9c35b512f 172 testdata/reference/ppp_str_mops.conf
+f2776435529a13321850f43ad8eee0385edc4df3ababc618f7df9a6dfe70f6f4 16608 testdata/reference/ppp_str_mops.pos
+630f98d71dbd6ecb05d6c347e728602460f048ca3b63271f792756099f9178b9 262738 testdata/reference/ppp_str_mops.pos.stat
+6d7eb2cffbd8433f364ef9dae3a90950a9c0641ae15b040d4e58545b9e60fdd3 172 testdata/reference/ppp_str_saas.conf
+1248c1aabbacd68a2cc018e479f1f263626359679cd18593af205f182b9e37ce 16608 testdata/reference/ppp_str_saas.pos
+965ff43b80c1804d4665d8ced12bde100e169a3ea5957e1a83197b59620af4b3 262727 testdata/reference/ppp_str_saas.pos.stat
+5dfa25099f26c49e5279c7adb08dc2d76e975e4a0fcf2c0c119692cc33c7e3ba 279 testdata/reference/ppp_str_snr.conf
+ebf130a4f0d7529e1c3a9215ade689dfeb88bd351453a37547f95a30e1fca077 16608 testdata/reference/ppp_str_snr.pos
+3627827cd72f8e66cd33e408fe57a1f01765a06c414f192ef3cc1336844ce42d 205393 testdata/reference/ppp_str_snr.pos.stat
+3bb1928feb13af02d9e7f892be546a64f4a0964ddc74da97676e5ab564c969a5 175 testdata/reference/ppp_str_static.conf
+fb2a47c95967c3e0544cbb1df4b40dfff47b5ba959f62ab9b033f0c0030e6c10 16608 testdata/reference/ppp_str_static.pos
+10000f702f8fc142ef7d5c10be1532c950370d687d634ff4a8c176cdad58722a 267563 testdata/reference/ppp_str_static.pos.stat
+e9a8ef8c5600a028e79b801ed88834211dc686ed1fa846583b4199aaad6acc49 213 testdata/reference/ppp_wut_back.conf
+ca99336db2608d7e70681b5f7ff95b6ea2e714a8891de320fbbd47f476716148 40710 testdata/reference/ppp_wut_back.pos
+c77fc77d885adb6bac64d91af2dd8aab4db12b871e61b9df9fbc48dcb4d76f2f 843020 testdata/reference/ppp_wut_back.pos.stat
+b83c6862c6f38fd54e4aa728bd2caad46644eba43a646038a8746866415d63ef 191 testdata/reference/ppp_wut_dyn.conf
+aa35a048b0c57b29154335116ccb5340c3351385e5b0fb866db08fcab2cd7935 40710 testdata/reference/ppp_wut_dyn.pos
+242170ca6a338641ea0f218612014388d61097c2a3f1aac5fa179f76728875d4 843184 testdata/reference/ppp_wut_dyn.pos.stat
+67201143e7410f75ff6156feaa8acc4cc015e42b940ea74272c0fd36de689256 196718 testdata/rinex/ppp_made_jump.rnx
+203f91050ebc2c38d292525f90da6ed5b36eb06f716d6201d793d722ea36ab2b 194678 testdata/rinex/ppp_made_slip.rnx
+
+ppp_str_mops_each_call.pos and .pos.stat are the run ppp_str_mops of a C program with one
+changed line in sbas.c (function sbstropcorr): the line "if (zh == 0.0 || ..." reads
+"if (1 ||", so that the zenith delays are computed at each call and not kept while the
+place moves less than 1E-7 rad or 1 m. The other files of section 2 and the other 9 runs
+give the same bytes with this program. The difference of the two programs on ppp_str_mops
+is at most: position 3E-4 m, receiver clock 0.002 ns, pseudorange residual 6E-4 m, phase
+residual 4E-4 m, phase bias 0.01 m.
+
+Size and SHA-256 of the two files:
+
+5f1dbfd66804019153e0993ea6e88e739d6fc02bc6a981aa10c5eba3f9339706 16608 testdata/reference/ppp_str_mops_each_call.pos
+d92db766b0598cd53a530fbba591e9bc7ae0832e2801fda55643f13fc7355639 262741 testdata/reference/ppp_str_mops_each_call.pos.stat
+
+Tests: crates/rtklib2-formats/tests/ppp_reference.rs.
+
+The output of ppp_wut_back is no longer compared with the engine. RTKLIB-EX tests the loss
+of lock flags of the current epoch also in a backward run; the engine takes those of the
+epoch that it processed before. The test is now a rule of the flags in the input file.
+RTKLIB-EX with that one change gave the output of the engine within the print steps (not
+stored).
+
+Precise products and antennas in PPP (2026-12-29)
+
+Same platform, program and command form as above. Exit code 0. The events files are not
+stored. Two runs of each gave the same bytes, but for the header lines with a path.
+
+(a) Real products of the STR1 day
+
+testdata/precise/str1_rapid.sp3, testdata/precise/str1_rapid.clk and
+testdata/earth/str1_rapid.erp are cuts of the orbit, clock and Earth rotation files of the
+experimental rapid product of Geoscience Australia for day 300 of 2026 (27 October), GPS
+only, 5 minute orbits and clocks, frame igs20, public bucket ga-gnss-products-v1 on Amazon
+S3. The files say "FILE NOT FOR OPERATIONAL USE - EXPERIMENTAL". Their terms are those of
+CC BY 4.0; they are marked experimental and are not for operational use. Source:
+
+  https://ga-gnss-products-v1.s3.amazonaws.com/public/2442/GAG0EXPRAP_20263000000_01D_05M_ORB.SP3.gz
+  https://ga-gnss-products-v1.s3.amazonaws.com/public/2442/GAG0EXPRAP_20263000000_01D_05M_CLK.CLK.gz
+  https://ga-gnss-products-v1.s3.amazonaws.com/public/2442/GAG0EXPRAP_20263000000_01D_05M_ERP.ERP.gz
+
+Attribution and license: © Commonwealth of Australia (Geoscience Australia) 2026, Creative
+Commons Attribution 4.0 International, https://creativecommons.org/licenses/by/4.0/, as in
+section 8 (the copyright page of Geoscience Australia). Changes: unpacked (gzip) and cut to
+the epochs that the hour needs; the lines that stay are not changed (the SP3 file ends with
+a new line EOF, and its header still counts 288 epochs).
+
+Downloaded files (bytes, SHA-256):
+  GAG0EXPRAP_20263000000_01D_05M_CLK.CLK.gz 681459
+      7320089359af46aba5c6fffd7bd9ec84f9f3f7ad5cc38ded8b94dde4f5f4fa68
+  GAG0EXPRAP_20263000000_01D_05M_ERP.ERP.gz 11473
+      04d11ce178f6191230d5a6830e6ae2e6d3f8f5cb8f4bdf85abdde787332e30f5
+  GAG0EXPRAP_20263000000_01D_05M_ORB.SP3.gz 252567
+      ec06141857785aa24013228a2f13f31efbe0ca2de70572af0b5a0a37c6510305
+Unpacked:
+  GAG0EXPRAP_20263000000_01D_05M_ORB.SP3 688918
+      bd6a4b90e14629cd74a11fd2a0a4b2ce5af3393eaa5095d28c63fb09a6a1e7fa
+  GAG0EXPRAP_20263000000_01D_05M_CLK.CLK 2819375
+      14ff289b721467a59cb090b2bdc674599ccd83bf6422788dd3ec0696419816a5
+  GAG0EXPRAP_20263000000_01D_05M_ERP.ERP 65534
+      5ea620969f1fa0172a9bf4d4d1952ddceb02faa6217432fbefdec0a70f4fdb4f
+
+Cut command (cut.sh <folder of the unpacked files> <out>; the three outputs go to the
+folders above):
+
+  I=$1; O=$2; N=GAG0EXPRAP_20263000000_01D_05M
+  awk '/^\*/{n++} n<=25 && !/^EOF/{print} END{print "EOF"}' $I/${N}_ORB.SP3 > $O/str1_rapid.sp3
+  awk '/END OF HEADER/{h=1;print;next} !h{print;next} $6<1 || ($6==1 && $7<=5)' $I/${N}_CLK.CLK > $O/str1_rapid.clk
+  awk '!($1+0>61340.06)' $I/${N}_ERP.ERP > $O/str1_rapid.erp
+
+The C program gives the same .pos solution lines and .pos.stat bytes with the whole files
+and with the cuts (the five runs below).
+
+(b) Made-up products and stations
+
+All made up; they show that two programs agree, they do not prove the models.
+testdata/precise/str1_ppp.sp3 and .clk (G, R, E, 23:37 of day 299 to 02:37, 5 minutes),
+night_ppp (GPS, from 13:37 of day 300) and midnight_ppp (GPS, from 23:25 of day 300) are
+made from the STR1 navigation file: broadcast positions, clocks without the relativity
+term. The program is mkprod.c above with one change, a choice of the systems by the
+environment variable SYSM (default G, R and E):
+
+  in main, first:     int ev=getenv("SYSM")?atoi(getenv("SYSM")):SYS_GPS|SYS_GLO|SYS_GAL;
+  in the satellite loop, in place of "if(sys==SYS_SBS)continue;":  if(!(sys&ev))continue;
+
+testdata/rinex/ppp_made_station.rnx (no noise), ppp_made_night.rnx and
+ppp_made_midnight.rnx (noise 0.3 m) come from sim.c above with one change, the start
+second by the environment variable SEC:
+"double ep[6]={2026,10,27,ev("HOUR",0),0,ev("SEC",0)};". The header of
+ppp_made_midnight.rnx names 23:00 as the first epoch; the first epoch is at 23:30. The
+station is at latitude -35.3, longitude 149.0, height 600 m. N is the STR1 navigation file:
+
+  mkprod $N str1_ppp.sp3 str1_ppp.clk 2026 10 26 23 37 300 300 37
+  SYSM=1 mkprod $N night_ppp.sp3 night_ppp.clk 2026 10 27 13 37 300 300 37
+  SYSM=1 mkprod $N midnight_ppp.sp3 midnight_ppp.clk 2026 10 27 23 25 300 300 25
+  NOISE=0 SYS=13 sim $N str1_ppp.sp3 str1_ppp.clk ppp_made_station.rnx -35.3 149.0 600 120 30 2
+  NOISE=0.3 SYS=1 HOUR=14 sim $N night_ppp.sp3 night_ppp.clk ppp_made_night.rnx -35.3 149.0 600 120 30 2
+  NOISE=0.3 SYS=1 HOUR=23 SEC=1800 sim $N midnight_ppp.sp3 midnight_ppp.clk ppp_made_midnight.rnx -35.3 149.0 600 120 30 2
+
+testdata/tides/str1_made_up.blq is made-up ocean loading for the name of the station.
+The satellite antennas of testdata/antenna/sat_run.atx are made up too (section 72).
+
+(c) Runs
+
+The runs of one switch (prec_base, satant, rcvant, windup, ant, kine, tide1, tide2 and
+tide4) take GPS only (pos1-navsys 1), as prec_gps with all switches does. The eclipse test
+has no run on the STR1 hour, where no satellite is eclipsed: its run is prec_night.
+
+The script below makes the option files testdata/reference/ppp_prec_*.conf and
+ppp_rapid_*.conf and their outputs. All are ionosphere-free, est-ztd, elevation mask 10
+degrees, no dynamics. It runs in the repository root: runs.sh <bin>/rnx2rtkp <out>.
+
+  B=$1; O=$2; C=testdata/reference; R=testdata/rinex; P=testdata/precise
+  S="$R/STR100AUS_R_20263000000_01H_30S_MO.rnx"; N="$R/STR100AUS_R_20263000000_01D_MN.rnx"
+  SAT="pos1-posopt1=on
+  file-satantfile=testdata/antenna/sat_run.atx"
+  RCV="pos1-posopt2=on
+  file-rcvantfile=testdata/antenna/igs14_cut.atx
+  ant1-anttype=*"
+  WUP="pos1-posopt3=on"
+  ECL="pos1-posopt4=on"
+  ERP="file-eopfile=testdata/tides/eop2026_1.erp"
+  BLQ="file-blqfile=testdata/tides/str1_made_up.blq"
+  ALL="$SAT
+  $RCV
+  $WUP
+  $ECL
+  pos1-tidecorr=7
+  $ERP
+  $BLQ"
+  conf(){ # name mode navsys extra...
+    { echo "pos1-posmode=$2"; echo "pos1-frequency=l1+l2"; echo "pos1-elmask=10"; echo "pos1-ionoopt=dual-freq"
+      echo "pos1-tropopt=est-ztd"; echo "pos1-navsys=$3"; echo "pos1-sateph=precise"; echo "out-outstat=residual"
+      echo "pos1-dynamics=off"; echo "out-timeform=tow"; shift 3; for x in "$@"; do [ -n "$x" ] && echo "$x"; done; } > $C/ppp_$n.conf
+  }
+  run(){ # name obs sp3 clk
+    $B -k $C/ppp_$1.conf -o $O/ppp_$1.pos $2 $N $3 $4 >/dev/null 2>&1 || echo FAIL $1; }
+  made(){ # name mode navsys extra...  on the STR1 hour with made-up products
+    n=$1; shift; conf $n "$@"; run $n $S $P/str1_ppp.sp3 $P/str1_ppp.clk; }
+  made prec_base ppp-static 1
+  made prec_satant ppp-static 1 "$SAT"
+  made prec_rcvant ppp-static 1 "$RCV"
+  made prec_windup ppp-static 1 "$WUP"
+  made prec_ant ppp-static 1 "$SAT" "$RCV" "$WUP"
+  made prec_kine ppp-kine 1 "$SAT" "$RCV" "$WUP"
+  made prec_tide1 ppp-static 1 "pos1-tidecorr=1"
+  made prec_tide2 ppp-static 1 "pos1-tidecorr=2" "$BLQ"
+  made prec_tide4 ppp-static 1 "pos1-tidecorr=4" "$ERP"
+  made prec_gps ppp-static 1 "$ALL"
+  made prec_all ppp-static 13 "$ALL"
+  made prec_gal ppp-static 8
+  n=prec_made; conf $n ppp-static 13; run $n $R/ppp_made_station.rnx $P/str1_ppp.sp3 $P/str1_ppp.clk
+  n=prec_night; conf $n ppp-static 1 "$ECL"; run $n $R/ppp_made_night.rnx $P/night_ppp.sp3 $P/night_ppp.clk
+  n=prec_midnight; conf $n ppp-static 1 "pos1-posopt6=on"; run $n $R/ppp_made_midnight.rnx $P/midnight_ppp.sp3 $P/midnight_ppp.clk
+  # real products of the STR1 day
+  CLK=$P/str1_rapid.clk
+  NS=$O/str1_rapid_nosig.clk
+  sed -E '/^AS /{s/^(.{34})  2/\1  1/;s/^(.{59}).*$/\1/}' $CLK > $NS
+  REAL="$RCV
+  $WUP"
+  T="pos1-tidecorr=1
+  file-eopfile=testdata/earth/str1_rapid.erp"
+  for n in rapid_static rapid_static_tide rapid_static_nosig rapid_static_nosig_tide rapid_kine_nosig_tide; do
+    case $n in
+      rapid_static) conf $n ppp-static 1 "$REAL"; k=$CLK;;
+      rapid_static_tide) conf $n ppp-static 1 "$REAL" "$T"; k=$CLK;;
+      rapid_static_nosig) conf $n ppp-static 1 "$REAL"; k=$NS;;
+      rapid_static_nosig_tide) conf $n ppp-static 1 "$REAL" "$T"; k=$NS;;
+      rapid_kine_nosig_tide) conf $n ppp-kine 1 "$REAL" "$T"; k=$NS;;
+    esac
+    run $n $S $P/str1_rapid.sp3 $k
+  done
+
+(d) What the real products show
+
+Truth used for this note: the IGS20 position of STR1 in testdata/station/
+igs20P2131_cut.snx, moved by the plate motion from its epoch (2020.86) to 2026.82. The
+motion (east 0.0185, north 0.0547 m/year) is taken from station TID1: the position of the
+header of its RINEX file of the same hour (bucket ga-gnss-data-rinex-v1, read and not
+stored) against its IGS20 position in the header of the clock file. Good to a few
+centimetres.
+
+The clock file gives every satellite clock a standard deviation of 4.24E-9 s (1.27 m), the
+same for all satellites.
+The runs *_nosig* read a changed copy of the clock file, without that value. RTKLIB-EX adds it to the variance of every code and phase row, so
+the float solution hardly converges. The runs *_nosig use the clock file without that
+value (the sed line of the script). Error of the last epoch, 3D, in metres:
+
+  ppp_rapid_static               1.16
+  ppp_rapid_static_tide          1.31
+  ppp_rapid_static_nosig         0.36
+  ppp_rapid_static_nosig_tide    0.09   (east 0.02, north 0.01, up 0.09)
+  ppp_rapid_kine_nosig_tide      0.13
+
+No run has satellite antennas: the repository has no IGS20 antennas of these satellites.
+With offsets that were estimated from the broadcast and precise orbits (not stored) the
+last error of ppp_rapid_static_nosig_tide was 0.04 m.
+
+Tests: crates/rtklib2-formats/tests/ppp_reference.rs compares the 17 runs prec_base, satant,
+rcvant, windup, ant, kine, tide1, tide2, tide4, gps, night, midnight, rapid_static,
+rapid_static_tide, rapid_static_nosig, rapid_static_nosig_tide and rapid_kine_nosig_tide.
+
+The first 7 epochs of the three runs *_nosig* are ill-conditioned: with a last digit of sin,
+cos, atan2 or pow moved, as between platforms, RTKLIB-EX itself moves there by up to 9E-4 m
+in position and 6E-4 m in code residual, with the same Q and ns. The test has wider bounds
+for these epochs.
+
+The outputs of prec_all and prec_made are no longer compared with the engine. With precise
+products RTKLIB-EX starts the clock of every system at that of GPS; the engine takes the
+offset of the system from the single point position. A run of GPS alone is the same both
+ways. The test of these two runs is now a count of the epochs with a solution and a
+distance to the stored positions below 0.05 m, beside runs of one system on the made-up
+station, whose true place is known. RTKLIB-EX with that one change in udclk_ppp gave the
+positions of the engine within the print steps in both runs and in prec_gal, and the status
+values of the two runs (not stored).
+
+prec_gal (Galileo alone) is not compared: with precise products the clock of an unchanged
+RTKLIB-EX starts at that of GPS, which without a GPS satellite is 0 up to rounding, so
+whether the clock is estimated follows the last digits of the run. The test is the count of
+its epochs.
+
+Size and SHA-256:
+
+252d21d0fc04cbc324fae519d4390f7d36bab87cb74cdb36fe54ced80c14ebaf 2480 testdata/earth/str1_rapid.erp
+b4d6042aa8d8f2a2a2f0047b0f44e748198fe1f04509914200063fa27cf6e30b 34155 testdata/precise/midnight_ppp.clk
+caf0c70efb70ea7efb8c6e3967e22103a876739cc4e080063cd5cf2f06fac9af 33423 testdata/precise/midnight_ppp.sp3
+67c4cf830cbad3c9796381069565f653c0c66ac9a9bae8c4edc26ea684d60799 56395 testdata/precise/night_ppp.clk
+9830c24611469fa6979d5e46d9d3f2b82b01a76f3fa1b1b5411b0cd5b53f43c1 54379 testdata/precise/night_ppp.sp3
+e60a7b8727b59e89d27e5e86251c29d113fb7f191a4ccd185dcf49b5b8613b94 97835 testdata/precise/str1_ppp.clk
+25cbd13f5568f9433e53e9df0380317d5c43904161b2666a00890a29a9e62ca4 92711 testdata/precise/str1_ppp.sp3
+ada20278850e5ed59d7ac926dadea339e0c66b50ed13f9db321ead67622e1e04 145135 testdata/precise/str1_rapid.clk
+a0b9f8c2939cfdc25538d3ffc5ebbe6097e2c1c93c11e2ab4dd606c595f076d7 60875 testdata/precise/str1_rapid.sp3
+97e539d3685cfa6788430958563b48e5ad2f0280235070d1929ea479859eb1bb 469 testdata/reference/ppp_prec_all.conf
+5f0d98445d363abe64afa02da653df274f1a81e0f3f448646d8fc7e12f64591c 16696 testdata/reference/ppp_prec_all.pos
+9d75dc4c24068249b9f914602ae4aafabc90f3e953fe53f1dcf3c621ce0acd5e 273480 testdata/reference/ppp_prec_all.pos.stat
+d027e4c9997869f4ed9ab9192279b7575bee709d7d75ed5aa4096311c4e85cf8 349 testdata/reference/ppp_prec_ant.conf
+2149731af5e24d240f82ec1635c0ea54cdc5a8d6ca9d898950f52df8c0ac88b7 16696 testdata/reference/ppp_prec_ant.pos
+e329922306a882da8c358d65d543fc7a708fc294f2068544d33e5b13bae1336e 125457 testdata/reference/ppp_prec_ant.pos.stat
+4694e6916f526bf4e49fd5d32e4228d6757ec5f6e3466233b22e14bdda08b605 194 testdata/reference/ppp_prec_base.conf
+4729369f3b7bfe6192cf9429750142310aefcb14f85c1c3503014c3f179f15b7 16696 testdata/reference/ppp_prec_base.pos
+916738a40286bdd1434efeb984bee56594a17dd7e5134b70b64e66dcc8b8dcfe 125553 testdata/reference/ppp_prec_base.pos.stat
+0ea86c324f171c252eeb2e7c3f279d4f6e59da61bb886556013cbb5647a05a21 194 testdata/reference/ppp_prec_gal.conf
+e5242c2a1900d035c8b1a2097ae49eabf74af316a11228bd4bb41eb6796e10ad 16294 testdata/reference/ppp_prec_gal.pos
+fd9b31f08e642b32c6e4d0b0626347da4858369f48ef0f8bd5784a2d4cd00b4e 88043 testdata/reference/ppp_prec_gal.pos.stat
+aaabec450bb575778fefbbe89bee818774803ea2b4fed50e3f60dbd9cf8c3f1d 468 testdata/reference/ppp_prec_gps.conf
+e99ee518bb9b19e9db9244a3da684b0fde15525d899a97219dbb3793a71115aa 16696 testdata/reference/ppp_prec_gps.pos
+52e90e2fe6a69818138ca76810417adccbdaf4ddeac74e444208589d92c4959f 125454 testdata/reference/ppp_prec_gps.pos.stat
+b4a254ce0b5eb82b15d947bd5bb97a638ccb2dbea760ebfdd90a3b6fdc6aa6ec 347 testdata/reference/ppp_prec_kine.conf
+2a8eebaf02064fff4c26b70acf784ecbd66518c8484beb6b3e91ca43da5dc144 16696 testdata/reference/ppp_prec_kine.pos
+daed90489e0c801316e2c7e151a842ea76cd562d07fff6178448855468872dee 125483 testdata/reference/ppp_prec_kine.pos.stat
+b41c7d5c099241f0a21e2726847f5208f4eb6675bcd1141dd11becbfe9eb73a2 195 testdata/reference/ppp_prec_made.conf
+bc2b9a6ef467c21b3a38157bc21fdcea015fa8142f9c48241d2e982b3651dedb 16678 testdata/reference/ppp_prec_made.pos
+20ca40dc0684c13481b4fb1ae6387aa5667f0575eb4129db84caa3e869675a48 280999 testdata/reference/ppp_prec_made.pos.stat
+c94470a1839c892d6ad344476109a6258d18967a0aee3aca194f56541661ca20 210 testdata/reference/ppp_prec_midnight.conf
+7cce197a349f08098192ca64f1ae1c347064783c4edc4d9b83602e5df5b47342 16687 testdata/reference/ppp_prec_midnight.pos
+560c6b754be9fb75f91230c98ec77905ef88518a50dbead7fb11c8d7f58c0462 134085 testdata/reference/ppp_prec_midnight.pos.stat
+acc565d8071d9359a97e9a095f3697c9c7a65ee0fefd291d82093e98910715ee 210 testdata/reference/ppp_prec_night.conf
+2bcd8591ffa62608baaa9d8f199b10ee52cefcccdcba4458f9c521d6d30d2a15 16678 testdata/reference/ppp_prec_night.pos
+b383f9d4edc7d30374b2248056c8d27fb45073aaf88e996ad6a3af05438257dc 129606 testdata/reference/ppp_prec_night.pos.stat
+be89fd25c2cf882d9c20babe3f4d7b98799e17235ca3c0bda55318a1defa7e15 272 testdata/reference/ppp_prec_rcvant.conf
+0f8d3d048340913ef5f57d9ec2770abaa92a3dddc47395becd8b7696d15d1218 16696 testdata/reference/ppp_prec_rcvant.pos
+2195b071b6ee80a4c0db1299eedbc451c4e9db3cf261b0f76eefc5611f19168d 125549 testdata/reference/ppp_prec_rcvant.pos.stat
+0681d544ff23554d9f0aafd2343490811083cd6953990fdf92b6caa0638b0d5d 255 testdata/reference/ppp_prec_satant.conf
+f94e93fe47ac552462602e10b31ebc80153d37cbf690516f5c9f77ce35838a97 16696 testdata/reference/ppp_prec_satant.pos
+0329d31f280cbf4d4fd8f52719aa1b0d7a19e7b9196ec04322a0464f91672b24 125481 testdata/reference/ppp_prec_satant.pos.stat
+d4b53dc211156876d4b9d454429c0adbf3b18b3bc0797786997e58c32bfd8307 210 testdata/reference/ppp_prec_tide1.conf
+6ca9d3b15fd81f01d1123bdc376db2cce1c242ecd988708d8073e7d58b676489 16696 testdata/reference/ppp_prec_tide1.pos
+1175fd28f9a3860a912ad164d55c1742f309bf28c429883accf0e7a5e36bfb75 125556 testdata/reference/ppp_prec_tide1.pos.stat
+02f78228acf413f514286ee184bcb45ec388655b6787cde0e278ac0cc253b85a 255 testdata/reference/ppp_prec_tide2.conf
+4bcfc3552fd0652e92f924da6e9649f8a5d568abed67cb6747987eb0986901cb 16696 testdata/reference/ppp_prec_tide2.pos
+93c20020f7a1af9e53d02ec75f900bdbea7765a6065483390b40b88bfbc11b42 125554 testdata/reference/ppp_prec_tide2.pos.stat
+23e2f13a9dd6046e8577bd78b9a95171f3860dbe7e2fe7fb34ce483a97eb5247 252 testdata/reference/ppp_prec_tide4.conf
+19477ac8aa738f5475041f4346f83d48125a69c117d41ea926a2aecb951a1800 16696 testdata/reference/ppp_prec_tide4.pos
+22d70db297e0593508619a877381ab136b57db0fa70f5760447879a3ecf6b321 125553 testdata/reference/ppp_prec_tide4.pos.stat
+1a75675ff8c2dd47ec6878103686d793fa32024a0ffebbc2b92cb7ee968c1b82 210 testdata/reference/ppp_prec_windup.conf
+eb6ef6e1d283ce7078c6d7c11394273a4977da16e8545f63b428de3e41d9b952 16696 testdata/reference/ppp_prec_windup.pos
+69e484113962c052e725688d7d35988ebd63b409922970c65f6a10985a17026d 125555 testdata/reference/ppp_prec_windup.pos.stat
+b090e89ef556c7c93f2b081cc2229ba8d12ad7713ac5e612a842d002ea0a89a0 345 testdata/reference/ppp_rapid_kine_nosig_tide.conf
+857fcb7b10a3579ad056e1b82fa186a04f468412a06d92926778b50f000dfadb 16696 testdata/reference/ppp_rapid_kine_nosig_tide.pos
+4a89f84c4527128b17d6f6eba1630aae6322f970686e2b0037950845b2e81573 126822 testdata/reference/ppp_rapid_kine_nosig_tide.pos.stat
+15a6319a1d3007b33b208c3ff82fc24f464492eef91073ed8dd975bf29d64b43 288 testdata/reference/ppp_rapid_static.conf
+fabe61dda8b6508de05e550f55c93213541101d3f42f196d4695ba02c9de9119 16700 testdata/reference/ppp_rapid_static.pos
+236f29f650fe81676d43dfab3d7e67fa05b755f618c1ed671ca08dbc6cf20f93 126863 testdata/reference/ppp_rapid_static.pos.stat
+15a6319a1d3007b33b208c3ff82fc24f464492eef91073ed8dd975bf29d64b43 288 testdata/reference/ppp_rapid_static_nosig.conf
+709baf6bad4b0498945809badb1cbf7e5d2956b5224bcce5c7ffec0cab7ae9ab 16696 testdata/reference/ppp_rapid_static_nosig.pos
+879a808e04e20edbb07ef9ac19396d8866ed8e507ab52feb490b9ef249e29c3c 126817 testdata/reference/ppp_rapid_static_nosig.pos.stat
+9b635524b9fdf09d1ed9b6f2a6dce71eb8453984993ce4ae1204c2e1735c8c32 347 testdata/reference/ppp_rapid_static_nosig_tide.conf
+1b229a76f4571aa7dbc813ff5fbddeae75e1141b18d93a429db66a4f320d5f26 16696 testdata/reference/ppp_rapid_static_nosig_tide.pos
+1ae863818f1fab36b4fd20ed3b416269fc5572116639f0d3e19080b500e10e30 126818 testdata/reference/ppp_rapid_static_nosig_tide.pos.stat
+9b635524b9fdf09d1ed9b6f2a6dce71eb8453984993ce4ae1204c2e1735c8c32 347 testdata/reference/ppp_rapid_static_tide.conf
+7629210aa2fed8dc7652089cb0046eb4a6503bfcac44098af70705c5f462bec3 16700 testdata/reference/ppp_rapid_static_tide.pos
+ec29df55aecf56b51cc1bcdd785cd204bcabaa020c2587af41aec992f80467c2 126858 testdata/reference/ppp_rapid_static_tide.pos.stat
+0012b55c68af9587d40b542a19cf06e608a3df3c6c6cf3beb5c7ebbe7ecace09 85038 testdata/rinex/ppp_made_midnight.rnx
+c2016e498f8739733d38a05bbfae11f7e6339f45b2c1f6adf5e927c9d2c1244d 80618 testdata/rinex/ppp_made_night.rnx
+5e2946cdeaed82299dc8851ca14cac1908854828320236cf32d5200123d8a696 196718 testdata/rinex/ppp_made_station.rnx
+69ee711aca1dcbf119cea9af49d0c233d2a76fd97fd2e9589e4ff4a81937d8a1 711 testdata/tides/str1_made_up.blq
+
+## 77. PPP runs with the ionosphere estimated or from the broadcast model (2026-12-29)
+
+Platform and program: as section 76. The working folder is the repository root. Each run has
+the option file testdata/reference/ppp_<name>.conf, est-ztd, broadcast ephemeris and
+out-outstat=residual; ppp_<name>.pos and ppp_<name>.pos.stat are the output. The events
+files are not stored. Exit code 0. Two runs of each gave the same bytes, but for the header
+lines with a path.
+
+  name          mode, ionosphere, frequencies, systems, mask      input, span
+  stec_str      static, est-stec, l1+l2, G R E, 10                STR1 hour, first 30 min
+  stec3_str     static, est-stec, l1+l2+l5, G R E J C, 10         STR1 hour, first 20 min
+  brdc1_str     static, brdc, l1, G R E, 10                       STR1 hour, first 30 min
+  brdc3_str     static, brdc, l1+l2+l5, G E, 10                   STR1 hour, first 30 min
+  stec_wut      kinematic with dynamics, est-stec, l1+l2, G E,    WUT0, first 120 epochs
+                10, arthres1 1000
+  stec_wut5     the same, G, 5, GAP_RESION 5                      WUT0, first 40 epochs
+  stec_joz      static, est-stec, l1+l2, G E C, 10                JOZE, first 60 epochs
+  made_gap      static, est-stec, l1+l2, G, 10, GAP_RESION 20     ppp_made_gap.rnx
+  made_delay6   static, est-stec, l1+l2+l5, G E, 10               ppp_made_delay6.rnx
+  made_delay30  as made_delay6                                    ppp_made_delay30.rnx
+
+STR1, WUT0 and their navigation files are those of section 76. JOZE is
+testdata/rinex/JOZE00XXX_R_20253310857_05M_01S_MO.rnx with JOZE3310_cut.25P. The made-up
+runs have the STR1 navigation file. made_delay30 has no solution line with the C program.
+
+Script (runs.sh <bin>/rnx2rtkp <out>):
+
+  B=$1; O=$2; mkdir -p $O; R=testdata/rinex; C=testdata/reference
+  S="$R/STR100AUS_R_20263000000_01H_30S_MO.rnx $R/STR100AUS_R_20263000000_01D_MN.rnx"
+  N=$R/STR100AUS_R_20263000000_01D_MN.rnx
+  W="$R/WUT000XXX_R_20253310857_05M_01S_MO.rnx $R/JOZE3310_cut.25P"
+  J="$R/JOZE00XXX_R_20253310857_05M_01S_MO.rnx $R/JOZE3310_cut.25P"
+  run(){ n=$1; shift; $B -k $C/ppp_$n.conf "$@" -o $O/ppp_$n.pos >/dev/null 2>&1 || echo FAIL $n; }
+  r(){ n=$1; shift; $B -k $C/ppp_$n.conf -o $O/ppp_$n.pos "$@" >/dev/null 2>&1 || echo FAIL $n; }
+  HALF="-te 2026/10/27 00:29:30"
+  r stec_str $HALF $S
+  r stec3_str -te 2026/10/27 00:19:30 $S
+  r brdc1_str $HALF $S
+  r brdc3_str $HALF $S
+  r stec_wut -te 2025/11/27 08:58:59 $W
+  r stec_wut5 -te 2025/11/27 08:57:39 $W
+  r stec_joz -te 2025/11/27 08:57:59 $J
+  r made_gap $R/ppp_made_gap.rnx $N
+  r made_delay6 $R/ppp_made_delay6.rnx $N
+  r made_delay30 $R/ppp_made_delay30.rnx $N
+
+The three made-up files are of sim.c of section 76 with the start second of the variable
+SEC, for the station and the made-up products of section 76:
+
+  NOISE=0.3 SYS=1 GAP="G18 20 45" sim <nav> str1.sp3 str1.clk testdata/rinex/ppp_made_gap.rnx -35.3 149.0 600 60 30 2
+  NOISE=0.3 SYS=9 DCB=6 sim <nav> str1.sp3 str1.clk testdata/rinex/ppp_made_delay6.rnx -35.3 149.0 600 40 30 3
+  NOISE=0.3 SYS=9 DCB=30 sim <nav> str1.sp3 str1.clk testdata/rinex/ppp_made_delay30.rnx -35.3 149.0 600 20 30 3
+
+ppp_made_gap.rnx has no data of G18 in the epochs 20 to 44. The codes of the third
+frequency of ppp_made_delay6.rnx and ppp_made_delay30.rnx are 6 m and 30 m longer than
+those of the other two: a delay of the receiver. Such data prove that two programs agree;
+they do not prove the models.
+
+Tests: crates/rtklib2-formats/tests/ppp_ionosphere_reference.rs.
+
+RTKLIB-EX takes the code delay of before the measurement update for the residual of a code
+of the third frequency after it (src/ppp.c, line 1072); the engine takes the updated delay
+(known difference KD-PV5). The printed residual of the third frequency of stec3_str,
+brdc3_str and made_delay6 is compared with the update added to it. made_delay30 has no
+solution with RTKLIB-EX; its test is the made-up station: a solution at all 20 epochs, below
+0.2 m from the true place from the sixth epoch on. RTKLIB-EX with that one line changed
+("dcb+=x[ID(opt)];") gave the output of the engine of these four runs within the print
+steps (not stored).
+
+Size and SHA-256:
+
+464bd425ba62b44b00bd4af980abab298078db0c49d7efdd6dd6388395e425f0 167 testdata/reference/ppp_brdc1_str.conf
+d745345db0e08c9cfa391afa53028be094d0a1469eb810b3d1653e34168433f0 8568 testdata/reference/ppp_brdc1_str.pos
+8ee3080da6e06446c5ada9917418606deb219b038f7b5ea6f6bf6b84d75d7f8b 133277 testdata/reference/ppp_brdc1_str.pos.stat
+f7f0005195a03adc26aeb1a399df2143aebde32866b5611112a9ec156e3aad22 172 testdata/reference/ppp_brdc3_str.conf
+ba3aee45b51acab815138a6f2e2d2e3449e6198ed758e89b4cc7967c6c1526e3 8568 testdata/reference/ppp_brdc3_str.pos
+27e36de7293bb0e109e1e1647f1da4ece64a26da44df7444920fe4229e25fc73 249540 testdata/reference/ppp_brdc3_str.pos.stat
+2bf13a3654fddc23e516481d72be985fd3d62939b4f330df9895e4e5bd1c5c83 176 testdata/reference/ppp_made_delay30.conf
+ade4feb962495211c45ae183fbe65ea044df3146bc978545cceafc341305f65a 510 testdata/reference/ppp_made_delay30.pos
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 0 testdata/reference/ppp_made_delay30.pos.stat
+2bf13a3654fddc23e516481d72be985fd3d62939b4f330df9895e4e5bd1c5c83 176 testdata/reference/ppp_made_delay6.conf
+1d0d6ffeded58b2e21235088b9ff2d0be5457f22f8c2d1d9b4ac9d8cb20f140d 5869 testdata/reference/ppp_made_delay6.pos
+5833fedcb17c74b1a6b1bd85986e856dd1237b0e9a88d04044bae0a8f86d7a18 198630 testdata/reference/ppp_made_delay6.pos.stat
+0e04a8f0878a119a884a9b46862b06c042aa454b0f5b9e535e7debbde7f8e464 200 testdata/reference/ppp_made_gap.conf
+13b3ad736fef24158f767197aad61d91b78c9ac713c5f8549c92676ed1386779 8546 testdata/reference/ppp_made_gap.pos
+fc64820da2af88ae381ff6dfef3677019abc37eeca5aa1dd908d75d02df68aaf 138168 testdata/reference/ppp_made_gap.pos.stat
+557ca3b4a1faa1361f1a6e4e3de270285ac388961814a0d4df8b9d759e1088dd 177 testdata/reference/ppp_stec3_str.conf
+8a36db9efbf7d6c6598112e1d6c6de3eb19ea25732a7ed10dba6934a4d8fc4da 5888 testdata/reference/ppp_stec3_str.pos
+1632f451f3e95ff4186c37bc5232276f97336b20184932e3998112f47ed39505 494296 testdata/reference/ppp_stec3_str.pos.stat
+4fd3707167bf53337630ec6bf503e2f3dcc546d314029a341bdb92d43db89d6f 174 testdata/reference/ppp_stec_joz.conf
+233baafef8a4cce63218b7f5adaefaa5ff83fca6d30549ecfc096ae86db8523e 8550 testdata/reference/ppp_stec_joz.pos
+d24a48bcab8cd68161b0f7bfeb622b923c0680124bf4c70df24ae4cbd19ee2bf 364351 testdata/reference/ppp_stec_joz.pos.stat
+6ede446589e06a3cc057b770e686808e7ea2e916449660f3834d3da70dd4bc9e 174 testdata/reference/ppp_stec_str.conf
+96168f2a4ea17c4fe251e5935167c34d201f921ff956b4bba2797193f4b61743 8568 testdata/reference/ppp_stec_str.pos
+6f46ddd662aaf81ae6d2394968a696ef15b6fbc01a3877f0806c517f097f1c34 318399 testdata/reference/ppp_stec_str.pos.stat
+50c5ff97643834cfbea72491ff8b9ee2939797c7c80e23944b8ce6297ecdbdaf 189 testdata/reference/ppp_stec_wut.conf
+63f5c79448a88e45ad548ed77d2201d74ff10e7f0769772c3da9fc41747dee94 15652 testdata/reference/ppp_stec_wut.pos
+eddb985696e7d39b05a18c4141d6d8df1c3c0a6f6859a1eb92e6628bc17e1f01 499366 testdata/reference/ppp_stec_wut.pos.stat
+9b10656cca8cd93027e0fde0523dd8cce09a8a235f8f0be00ce5678a19f4ba29 214 testdata/reference/ppp_stec_wut5.conf
+2a449831bf56256434c369028fb05b20c3dfafe328d3f93a44e1893b3d1ff60a 5870 testdata/reference/ppp_stec_wut5.pos
+49f615af382d4f7d6345e9631aad43e99333e5474bf3394f4d9d807843146cd8 110671 testdata/reference/ppp_stec_wut5.pos.stat
+f7b51a93b912c4afc96ab0cb882e4aab1e4e678e0b0c0c48d135f7c9b090a6d2 31746 testdata/rinex/ppp_made_delay30.rnx
+bb65a68fed34aab9e48d890c44f63888f52f08d7545b08418903892075e87232 64466 testdata/rinex/ppp_made_delay6.rnx
+b660eae1d4c328d85de6c298b6c4b5c5ead359bc9b1e3cbe8d7dd720392f88a6 37726 testdata/rinex/ppp_made_gap.rnx
+
+RTKLIB-EX starts an ionosphere delay only when the outage count of the satellite number
+"place in the list of the epoch" is at most the gap (src/ppp.c, line 695); the engine
+starts it without that test (known difference KD-PV2). The output of stec_wut5 is no longer
+compared with the engine; its test is that G08, which RTKLIB-EX never uses, is used at 18 of
+its 31 epochs. The other 9 runs do not change. RTKLIB-EX with that one line changed
+("if (rtk->x[j]==0.0) {") gave the output of the engine of stec_wut5 within the print steps
+(not stored).

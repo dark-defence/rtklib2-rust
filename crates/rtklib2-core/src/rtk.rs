@@ -172,6 +172,9 @@
 //!
 //! # Known differences from C
 //!
+//! D15, D19, D20 and KD-RK18 below also hold for [`Ppp`](crate::ppp::Ppp), which has no
+//! base station and no double differences.
+//!
 //! K11: a matrix inverse with a value that is not finite (least squares of the single point
 //! position, integer search) is refused, and so is a gain of the measurement update with
 //! such a value; RTKLIB-EX goes on with such values.
@@ -375,18 +378,18 @@ pub use ambiguity::{
 
 mod atmosphere;
 
-mod state;
+pub(crate) mod state;
 pub(crate) use state::MAX_FREQUENCIES;
 
-mod filter;
+pub(crate) mod filter;
 
 mod interpolation;
 
-mod relative;
+pub(crate) mod relative;
 
-mod residuals;
+pub(crate) mod residuals;
 
-mod slip;
+pub(crate) mod slip;
 mod update;
 
 // RTKLIB-EX defaults of the options.
@@ -1337,7 +1340,7 @@ impl RtkOptions {
 }
 
 /// Whether every number of the ocean loading values is finite.
-fn loading_is_valid(loading: Option<&OceanLoading>) -> bool {
+pub(crate) fn loading_is_valid(loading: Option<&OceanLoading>) -> bool {
     loading.is_none_or(|loading| {
         loading
             .amplitudes_m
@@ -1349,7 +1352,7 @@ fn loading_is_valid(loading: Option<&OceanLoading>) -> bool {
 }
 
 /// Whether every number of an antenna is finite and every slot exists.
-fn antenna_is_valid(antenna: &ReceiverAntenna) -> bool {
+pub(crate) fn antenna_is_valid(antenna: &ReceiverAntenna) -> bool {
     let finite = |values: &[f64]| values.iter().all(|value| value.is_finite());
     finite(antenna.delta.as_array())
         && antenna.phase_centers.iter().all(|center| {

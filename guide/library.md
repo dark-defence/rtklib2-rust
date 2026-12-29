@@ -17,7 +17,7 @@ The release has five packages: four library packages and the program package
 `rtklib2-cli`. They are listed in dependency order.
 
 1. `rtklib2-core`: time, coordinates, measurements, broadcast satellite states, single
-   point positioning (SPP) and RTK.
+   point positioning (SPP), RTK and PPP.
 2. `rtklib2-formats`: RINEX, UBX, RTCM 3, conversion and protocol text.
 3. `rtklib2-stream`: serial, files, standard I/O, TCP, UDP, NTRIP, the stream server and
    the live sessions for single point and RTK.
@@ -251,6 +251,138 @@ fixed solution (Q=1) can differ from it by a very small amount. Over files,
 `rtklib2_stream::post_files::rover_position` finds the position in the same sources as the
 base position.
 
+## Precise point positioning
+
+`rtklib2_core::ppp::Ppp` computes a position from the carrier phases and the pseudoranges
+of one receiver, without a base. It takes the ionosphere-free combination of two
+frequencies, or each of 1 to 4 frequencies with an estimated or the broadcast ionosphere,
+with broadcast or precise orbits and clocks. With broadcast ones the position of a stored
+hour of one station is about 1 m from the one in the file header. The commands and the
+option files do not have it. The default ionosphere option is the one of RTKLIB-EX,
+`PppIonosphere::Broadcast`; this example takes the combination.
+
+```rust,no_run
+use rtklib2::ppp::{Ppp, PppIonosphere, PppMode, PppOptions, PppTroposphere};
+use rtklib2::rinex::{read_nav_file, read_obs_file};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let rover = read_obs_file("rover.obs")?;
+    let nav = read_nav_file("nav.rnx")?;
+    let mut options = PppOptions::default();
+    options.ionosphere = PppIonosphere::IonoFree;
+    options.troposphere = PppTroposphere::EstimateZenith;
+    options.mode = PppMode::Static;
+    let mut ppp = Ppp::new(options)?;
+    for epoch in &rover.epochs {
+        match ppp.solve(epoch, &nav) {
+            Ok(solution) => println!("{:?}", solution.position),
+            Err(error) => println!("no solution: {error}"),
+        }
+    }
+    Ok(())
+}
+```
+
+`PppMode::Fixed` takes the position as known and estimates the other states.
+With `PppIonosphere::Estimate` the engine has one vertical ionosphere delay for each
+satellite; with `PppIonosphere::Broadcast` it takes the model of the navigation file, which
+also works with 1 frequency. The start of a delay of `Estimate` needs the codes of slot 0
+and of the second slot of the combination (slot index 2 with 1 or with 3 and more
+frequencies, slot 1 for GLONASS and with 2 frequencies), so L1/L2 data needs `frequencies`
+2, as in RTKLIB-EX.
+`Ppp::states` gives the clocks, the ionosphere delays, the zenith delay and the gradients of the troposphere,
+`Ppp::satellites` the residuals and the phase biases, and `Ppp::events` the cycle slips and
+the rejected satellites of the last epoch. To process backward, give the epochs from the
+last to the first.
+
+### Precise orbits and clocks
+
+Set `ephemeris` to `EphemerisSource::Precise` and give the orbits and clocks to the
+navigation data ([precise orbits and clocks](#precise-orbits-and-clocks)). The broadcast
+navigation file is still needed: for the single point position of each epoch and for the
+GLONASS channels. These switches are off by default; each name in brackets is the option of
+RTKLIB-EX:
+
+- `satellite_variation` (`pos1-posopt1`): the variation of the satellite antennas of
+  `PreciseProducts::antennas`. Their offsets apply to precise orbits without it.
+- `antenna_variation` (`pos1-posopt2`): the variation of `antenna_rover`.
+- `phase_windup` (`pos1-posopt3`): the turn of the carrier phase.
+- `exclude_eclipsed` (`pos1-posopt4`): leave out a satellite in the shadow of the Earth
+  whose antenna type is `BLOCK IIA` or not known. Without satellite antennas every type is
+  not known.
+- `day_boundary_reset` (`pos1-posopt6`): start the phase biases again at the first
+  observation of a day.
+- `tides` and `ocean_loading_rover` (`pos1-tidecorr`): the tides, as [below](#tides). The
+  Earth orientation values are those of `TideOptions::earth_orientation`.
+
+```rust,no_run
+use std::fs::File;
+use std::io::BufReader;
+
+use rtklib2::antex::{read_antenna_file, set_up_antenna};
+use rtklib2::blq::find_ocean_loading;
+use rtklib2::coord::EnuVector;
+use rtklib2::earth::EarthOrientationTable;
+use rtklib2::ephemeris::EphemerisSource;
+use rtklib2::erp::read_erp;
+use rtklib2::ppp::{Ppp, PppIonosphere, PppMode, PppOptions, PppTroposphere};
+use rtklib2::precise::PreciseProducts;
+use rtklib2::rinex::{read_clock, read_nav_file, read_obs_file};
+use rtklib2::sp3::read_sp3;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let rover = read_obs_file("rover.obs")?;
+    let first = rover.epochs.first().ok_or("no observations")?.time;
+    let antennas = read_antenna_file("igs20.atx")?;
+
+    let mut products = PreciseProducts::default();
+    products
+        .orbits
+        .add(read_sp3(BufReader::new(File::open("orbit.sp3")?))?)?;
+    products
+        .clocks
+        .add(read_clock(BufReader::new(File::open("clock.clk")?))?)?;
+    products.antennas = antennas.satellite_antennas(first);
+    let mut nav = read_nav_file("nav.rnx")?;
+    nav.set_precise(Some(products));
+
+    let mut options = PppOptions::default();
+    options.ionosphere = PppIonosphere::IonoFree;
+    options.troposphere = PppTroposphere::EstimateZenith;
+    options.mode = PppMode::Static;
+    options.ephemeris = EphemerisSource::Precise;
+    // the antenna and the delta of the observation file header
+    let delta = EnuVector::from_raw([0.0; 3]);
+    options.antenna_rover = set_up_antenna("*", delta, &rover.station, &antennas).antenna;
+    options.antenna_variation = true;
+    options.satellite_variation = true;
+    options.phase_windup = true;
+    options.exclude_eclipsed = true;
+    let records = read_erp(BufReader::new(File::open("earth.erp")?))?;
+    options.tides.earth_orientation = EarthOrientationTable::try_new(records)?;
+    options.tides.solid = true;
+    options.tides.pole = true;
+    let loading = BufReader::new(File::open("loading.blq")?);
+    options.ocean_loading_rover = find_ocean_loading(loading, &rover.station.marker_name)?;
+    options.tides.ocean = true;
+
+    let mut ppp = Ppp::new(options)?;
+    for epoch in &rover.epochs {
+        if let Ok(solution) = ppp.solve(epoch, &nav) {
+            println!("{:?}", solution.position);
+        }
+    }
+    Ok(())
+}
+```
+
+The standard deviations of the clocks in the products enter the variance of every phase and
+code, as in RTKLIB-EX. Products whose values are large make the solution converge slowly.
+The experimental rapid product of Geoscience Australia that the tests take gives 1.27 m for
+every satellite clock: after one hour of one station the position is then 1.3 m from the
+reference. The same files without that value give 0.09 m; such a clock file is a changed
+copy, made to show the effect. The engine keeps the rule of RTKLIB-EX.
+
 ## Fixed ambiguities
 
 The integer ambiguity search of RTK is on by default, as in RTKLIB-EX: the options of
@@ -399,6 +531,9 @@ The ground under a mark moves with the sun and the moon (solid earth tide), with
 weight of the ocean tides (ocean loading) and with the motion of the pole (pole tide).
 `rtklib2::tides::TideOptions` says which of these three to compute.
 
+- The PPP engine takes them from `PppOptions::tides` and
+  `PppOptions::ocean_loading_rover` and moves the receiver by them in its residuals. The
+  position of the solution stays that of the mark without tides. They are off by default.
 - The RTK engine takes them from `RtkOptions::tides`, with the ocean loading values in
   `RtkOptions::ocean_loading_rover` and `ocean_loading_base`. It moves rover and base by
   their tides in its residuals. The positions of the solutions stay those of the marks

@@ -32,9 +32,9 @@ row is complete on its own. Unless a row says so, it makes no claim that the cas
 happens in real data. A row says when a stored run of the tests reaches the case.
 
 Areas of this page, in order: Time and coordinates (1); Earth rotation and ocean loading
-(8); Navigation data (3); Precise orbits and clocks (8);
+(8); Precise point positioning (2); Navigation data (3); Precise orbits and clocks (8);
 RTK (24);
-Post-processing (8); Solution and text formats (26); Option files (6); RINEX (12);
+Post-processing (9); Solution and text formats (26); Option files (6); RINEX (12);
 RTCM 3 (17); UBX (11); Converter (5); Streams and stream server (9); NTRIP (5);
 Programs (8).
 
@@ -167,6 +167,78 @@ Programs (8).
 - rtklib2 does: Computes the arguments for each call.
 - Effect: At 1970 the ocean loading of C differs by millimetres. Elsewhere the difference
   is some nanometres. Seen with made-up times only.
+
+## Precise point positioning
+
+### KD-PV2
+
+- Kind: an index of the wrong satellite.
+- Defined in: `rtklib2_core::ppp` (file `crates/rtklib2-core/src/ppp.rs`).
+- C place: `src/ppp.c`: function `udiono_ppp`, line 695.
+- C does: A satellite without an ionosphere state gets one only when an outage count is at
+  most the gap (120 epochs), and reads the count of the satellite whose number is the place
+  of the satellite in the list of the epoch. When that other satellite is not tracked, a
+  satellite that rises after 120 epochs is not used.
+- rtklib2 does: Gives a state to every satellite that has none; it does not test an outage
+  there.
+- Effect: PPP with the estimated ionosphere after the first 120 epochs. On 40 epochs of a
+  stored station with a gap of 5 epochs, one satellite is used at 18 epochs in place of
+  none.
+
+### KD-PV4
+
+- Kind: a value computed from the wrong input.
+- Defined in: `rtklib2_core::ppp` (file `crates/rtklib2-core/src/ppp.rs`).
+- C place: `src/ppp.c`: function `udclk_ppp`, lines 628-631.
+- C does: With precise products every receiver clock starts at the clock of GPS. Without a
+  GPS satellite that is 0, so the clock of the other systems starts wrong by the whole
+  receiver clock.
+- rtklib2 does: Starts each clock with the offset of its system from the single point
+  position, as with broadcast ephemeris.
+- Effect: PPP with precise products. On a stored hour of one station, Galileo alone has a
+  solution at 120 of 120 epochs; with the clock of GPS it has 76. A made-up station with a
+  receiver clock of 3000 m has no solution at all with Galileo or GLONASS alone that way,
+  and ends within 2 mm with the offset. Stored runs of GPS with other systems differ
+  from those of RTKLIB-EX by up to 0.05 m. A run of GPS alone does not change.
+
+### KD-PV6
+
+- Kind: a value computed from the wrong input.
+- Defined in: `rtklib2_core::ppp` (file `crates/rtklib2-core/src/ppp.rs`).
+- C place: `src/ppp.c`: function `udbias_ppp`, line 796.
+- C does: With the ionosphere-free combination and 3 or more frequencies it looks for a
+  cycle slip on the third frequency of every satellite, because it asks for the system of
+  the satellite from a field that PPP never sets. The combination of GLONASS takes the
+  second frequency.
+- rtklib2 does: Looks at the frequency that the combination takes.
+- Effect: PPP with 3 or more frequencies and GLONASS. A slip on G2 that only the loss of
+  lock flag shows starts the phase bias again in the same epoch. No stored run has such a
+  slip.
+
+### KD-PV8
+
+- Kind: a value computed from the wrong input.
+- Defined in: `rtklib2_core::ppp` (file `crates/rtklib2-core/src/ppp.rs`).
+- C place: `src/ppp.c`: function `corr_meas`, line 427.
+- C does: Tests the signal strength of every frequency of the ionosphere-free combination
+  with the mask levels of the first frequency.
+- rtklib2 does: Tests each frequency slot with the levels of that slot.
+- Effect: PPP with a signal strength mask of the rover whose levels differ between the
+  frequencies. A stored hour with levels of 40 and 20 dB-Hz reaches it.
+
+### KD-PV5
+
+- Kind: a value computed from the wrong input.
+- Defined in: `rtklib2_core::ppp` (file `crates/rtklib2-core/src/ppp.rs`).
+- C place: `src/ppp.c`: function `ppp_res`, line 1072.
+- C does: The residual of a code of the third frequency after the measurement update takes
+  the code delay of before the update. A receiver delay of many metres then makes every
+  such code an outlier.
+- rtklib2 does: Takes the updated delay.
+- Effect: PPP with 3 or more frequencies and an estimated or the broadcast ionosphere. On
+  made-up data with a receiver delay of 30 m, RTKLIB-EX has no solution at any of 20
+  epochs; rtklib2 has one at each. With small delays the printed code residual of the third
+  frequency differs.
 
 ## Navigation data
 
@@ -910,6 +982,19 @@ Programs (8).
 - Effect: A file has one line for an epoch. In a test with two borders the line left out of a
   backward run was a float solution, 0.47 m and 0.27 m from the median of the fixed lines;
   the one that stays is fixed, within 2 mm of it.
+
+### KD-PV7
+
+- Kind: a value computed from the wrong input.
+- Defined in: `rtklib2_core::ppp` (file `crates/rtklib2-core/src/ppp.rs`).
+- C place: `src/ppp.c`: function `detslp_ll`, lines 454-468.
+- C does: A backward PPP run tests the loss of lock flag of the current record. The flag
+  marks a slip since the epoch before in time, which the run has not reached yet.
+- rtklib2 does: In a backward run, tests the flags of the last record with a phase that the
+  run has processed.
+- Effect: Backward PPP runs on data with loss of lock flags. A stored run of
+  five minutes reaches it: the positions differ by up to 0.46 m in 3D (0.45 m horizontal,
+  0.18 m vertical), by 0.03 m in the median.
 
 ## Solution and text formats
 

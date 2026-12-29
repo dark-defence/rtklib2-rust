@@ -21,13 +21,16 @@ use alloc::vec::Vec;
 /// Number of frequency slots of the RTKLIB-EX reference build (commands.txt section 2).
 pub(crate) const MAX_FREQUENCIES: usize = 4;
 
-/// The key of a state. The derived order is the index order of RTKLIB-EX:
+/// The key of a state. The derived order is the index order of RTKLIB-EX for the states of
+/// the RTK engine (the two keys of the PPP engine are not used there):
 /// position block, ionosphere by satellite, troposphere of the rover then the
 /// base, receiver bias of GLONASS by frequency, phase bias by frequency then satellite.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum StateKey {
     /// Position 0 to 2, velocity 3 to 5, acceleration 6 to 8 (ECEF).
     Position(usize),
+    /// Receiver clock of a system of `rtklib2_core::ppp` (m), by index.
+    Clock(usize),
     /// Ionosphere delay of a satellite.
     Ionosphere(Satellite),
     /// Troposphere of a receiver: zenith wet delay (0) and the two gradients (1, 2).
@@ -35,6 +38,9 @@ pub(crate) enum StateKey {
     /// Receiver bias between the GLONASS channels of a frequency (index 0 or 1), in m for
     /// each step of the channel number.
     GlonassBias(usize),
+    /// Code delay of the third frequency slot against the combination of the first two
+    /// (m), in `rtklib2_core::ppp`.
+    CodeDelay,
     /// Phase bias of a frequency (index from 0) and a satellite.
     Bias(usize, Satellite),
 }

@@ -41,9 +41,9 @@ use alloc::vec::Vec;
 /// Tolerance of a time difference (s). RTKLIB-EX value.
 pub(super) const DTTOL: f64 = 0.025;
 /// LLI bit: cycle slip.
-pub(super) const LLI_SLIP: u8 = 0x01;
+pub(crate) const LLI_SLIP: u8 = 0x01;
 /// LLI bit: half cycle not resolved.
-pub(super) const LLI_HALFC: u8 = 0x02;
+pub(crate) const LLI_HALFC: u8 = 0x02;
 /// The bits of the LLI that the port reads (known difference D14).
 const LLI_READ_MASK: u8 = LLI_SLIP | LLI_HALFC;
 /// Shift of the saved LLI of the rover in `slip`: the bits 7-6.
@@ -83,7 +83,7 @@ pub(super) fn state_frequencies(options: &RtkOptions) -> usize {
 /// The second slot of the ionosphere-free combination (`frequencies` is the number of used
 /// frequencies): slot 1 with 2 frequencies and for GLONASS, else slot 2, also with 1
 /// frequency.
-pub(super) fn iono_free_slot(frequencies: usize, system: System) -> usize {
+pub(crate) fn iono_free_slot(frequencies: usize, system: System) -> usize {
     if frequencies == DUAL_FREQUENCIES || system == System::Glonass {
         SECOND_SLOT
     } else {
@@ -148,7 +148,7 @@ pub(super) fn save_phases(tracks: &mut Tracks, obs: &[ObsRecord], options: &RtkO
 /// The coefficients of the ionosphere-free combination of two slots and the frequencies
 /// that make them.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct IonoFreeCombination {
+pub(crate) struct IonoFreeCombination {
     slot: usize,
     c1: f64,
     c2: f64,
@@ -163,7 +163,7 @@ impl IonoFreeCombination {
     /// Equal frequencies give coefficients that are not finite (a division by 0.0);
     /// the function does not panic. [`Self::for_record`] passes the carrier frequencies of two
     /// different slots, which are finite, above 0.0 and not equal.
-    pub(super) fn new(slot: usize, freq1: f64, freq2: f64) -> Self {
+    pub(crate) fn new(slot: usize, freq1: f64, freq2: f64) -> Self {
         let c1 = freq1 * freq1 / (freq1 * freq1 - freq2 * freq2);
         let c2 = -(freq2 * freq2) / (freq1 * freq1 - freq2 * freq2);
         Self {
@@ -213,7 +213,7 @@ impl IonoFreeCombination {
     }
 
     /// The combination of two values in m: `C1*a+C2*b`.
-    pub(super) fn combine(&self, a: f64, b: f64) -> f64 {
+    pub(crate) fn combine(&self, a: f64, b: f64) -> f64 {
         self.c1 * a + self.c2 * b
     }
 
@@ -340,7 +340,7 @@ pub(super) fn single_difference(rover: Option<f64>, base: Option<f64>) -> f64 {
 }
 
 /// The carrier frequency (Hz) of the code of a slot of a record; `None` when there is none.
-pub(super) fn slot_frequency(record: &ObsRecord, slot: usize, nav: &Navigation) -> Option<f64> {
+pub(crate) fn slot_frequency(record: &ObsRecord, slot: usize, nav: &Navigation) -> Option<f64> {
     record.code[slot]?.carrier_frequency(
         record.satellite.system(),
         nav.glonass_channel(record.satellite),

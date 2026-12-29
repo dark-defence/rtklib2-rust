@@ -7,6 +7,7 @@ Pages: [library](library.md), [convbin](convbin.md), [rnx2rtkp](rnx2rtkp.md),
 [str2str](str2str.md), [GUI](gui.md), [fixed C defects](fixed-c-defects.md).
 
 The rows of this page are listed by area, in this order: Time and coordinates (4);
+Precise point positioning (1);
 Navigation data (18); Positioning (3); RTK (9); Post-processing (7); Solution and text
 formats (10); Option files (2); RINEX (14); RTCM 3 (13); UBX (11); Converter (8);
 Streams and stream server (61); NTRIP (20); Programs (15). The group "Kept as in C"
@@ -33,19 +34,25 @@ changes do not prove that the current version agrees on those targets.
 
 - No moving base.
 - With the ionosphere-free combination RTK stays float.
-- No PPP. The library takes precise orbits and clocks in the single point and RTK
-  engines; the programs do not. GLONASS needs a broadcast record for its channel.
+- PPP is in the library (`rtklib2_core::ppp`), not in the commands. It takes the
+  ionosphere-free combination, an estimated or the broadcast ionosphere, and broadcast or
+  precise orbits and clocks: no corrected orbits, no SBAS or IONEX ionosphere and no status
+  file. With broadcast orbits the position of a stored hour of one station is about 1 m
+  from the header one.
+- The library takes precise orbits and clocks in the single point and RTK engines; the
+  programs do not. GLONASS needs a broadcast record for its channel.
 - The RTK engine corrects for receiver antennas. One GPS value of a frequency slot serves
   all systems, there are no values that depend on the azimuth, a slot without calibration
   (L5 of most antennas, and the fourth frequency) gets the antenna delta only, dates and
   serial numbers of an entry are not used (the first entry counts) and the header line
   `ANTENNA: DELTA X/Y/Z` is not read.
-- Of the satellite antennas the engines apply the offsets only, to precise orbits. The
-  variation with the nadir angle and the phase wind-up are library functions for a method
-  of the caller. A satellite has one yaw attitude, with no rules by type and no limit of
+- Of the satellite antennas the single point and RTK engines apply the offsets only, to
+  precise orbits. The PPP engine also applies the variation with the nadir angle and the
+  phase wind-up when its options ask for them. A satellite has one yaw attitude, with no rules by type and no limit of
   the yaw rate, as in RTKLIB-EX. The programs read no satellite antenna file
   (`file-satantfile`).
-- RTK applies the tides of `pos1-tidecorr`, in relative positioning only. RTK learns a
+- RTK applies the tides of `pos1-tidecorr`, in relative positioning only; PPP applies them
+  too. RTK learns a
   channel bias of single GLONASS and SBAS satellites only at a hold of fixed integers,
   with the GLONASS mode `fix-and-hold`. Its ionosphere options are off, ionosphere-free
   combination and estimate only.
@@ -258,6 +265,21 @@ Each row below is complete on its own, with the C place at the reference commit.
 - rtklib2 does: Reads a line of up to 1,024 bytes and leaves out a longer one. A number with
   two points, or one that is too large for a finite value, ends the numbers of its line.
 - Effect: Only damaged lines differ. Seen in made-up files only.
+
+## Precise point positioning
+
+### KD-PV1
+
+- Kind: the value follows each call.
+- Defined in: `rtklib2_core::ppp` (file `crates/rtklib2-core/src/ppp.rs`); the function is
+  `rtklib2_core::atmos::mops_delay`.
+- C place: `src/sbas.c`: function `sbstropcorr`, lines 756-800.
+- C does: Keeps the zenith delays of the last place and computes them again only when the
+  place moves by more than 1E-7 rad or 1 m. The season and the height are then those of an
+  earlier call.
+- rtklib2 does: Computes them at each call.
+- Effect: PPP with the MOPS troposphere model and the start of an estimated zenith delay.
+  On a stored hour of data the positions differ by up to 0.4 mm.
 
 ## Navigation data
 
@@ -2924,6 +2946,25 @@ Each row below is complete on its own, with the C place at the reference commit.
 ## Kept as in C
 
 These behaviors of the C code are kept on purpose.
+
+### Precise point positioning rules
+
+- Kind: kept as in C.
+- Defined in: `rtklib2_core::ppp` (file `crates/rtklib2-core/src/ppp.rs`).
+- C place: `src/ppp.c`: functions `corr_meas`, `detslp_gf`, `udbias_ppp`, `udtrop_ppp` and
+  `ppp_res`.
+- C does: With 2 or more frequency slots a jump of all codes by whole milliseconds starts
+  all phase biases again, because the wide-lane test sees it first. A loss of lock flag of
+  one slot starts the bias at once, and the geometry-free test does so again at the next
+  epoch after a real slip. When the code row of a satellite is above its limit before the
+  update, its phase row stays in that round. The variance of the ionosphere-free
+  combination is 9 times that of one measurement (RTK of rtklib2 takes the exact factor).
+  The estimated zenith delay starts at 0 above 10 km or below -100 m. The noise of a phase
+  bias is in m. With precise products the standard deviation of each satellite clock
+  enters every phase and code row. With the option that leaves out eclipsed satellites a
+  satellite without a known antenna type counts as Block IIA (`src/ppp.c`, lines 207-240).
+- rtklib2 does: The same, so that results can be compared with those of RTKLIB-EX.
+- Effect: As above.
 
 ### Sun and moon position
 

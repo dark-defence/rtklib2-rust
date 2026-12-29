@@ -1,10 +1,13 @@
 // Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu. BSD 2-Clause license, see LICENSE.
 
-//! Broadcast atmosphere models: the Klobuchar ionosphere model and the Saastamoinen
-//! troposphere model with a standard atmosphere.
+//! Atmosphere models: the Klobuchar ionosphere model, the Saastamoinen troposphere model
+//! with a standard atmosphere and the MOPS troposphere model ([`mops_delay`]).
 //!
 //! No function panics on input that is not finite (NaN or infinity); the rustdoc of
 //! each function says what such input gives.
+
+mod mops;
+pub use mops::mops_delay;
 
 use crate::consts::{CLIGHT, HION, RE_WGS84};
 use crate::coord::{Geodetic, norm};
