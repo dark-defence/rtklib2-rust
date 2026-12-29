@@ -16,6 +16,9 @@ use rtklib2_core::corrections::{
 use rtklib2_core::sat::Satellite;
 use rtklib2_core::signal::Code;
 use rtklib2_core::time::{CalendarFields, Time};
+use rtklib2_formats::convert::options::{ConvertInput, ConvertOptions, InputFormat};
+use rtklib2_formats::convert::scan::scan;
+use rtklib2_formats::convert::write::{RinexOutputs, write_rinex};
 use rtklib2_formats::raw::RawDecoder;
 use rtklib2_formats::rtcm3::{Rtcm3Decoder, Rtcm3Frame, Rtcm3Output, SsrMessage};
 
@@ -333,4 +336,32 @@ fn stream_gives_one_event_for_each_message() {
     let mut events = Vec::new();
     decoder().push_bytes(&read_bytes("rtcm/ssr_kinds.rtcm3"), &mut events);
     assert_eq!(events.len(), 84);
+}
+
+/// One input of a conversion.
+struct Bytes(Vec<u8>);
+
+impl ConvertInput for Bytes {
+    fn name(&self) -> &str {
+        "made-up"
+    }
+
+    fn open(&self) -> std::io::Result<Box<dyn std::io::Read + '_>> {
+        Ok(Box::new(self.0.as_slice()))
+    }
+}
+
+/// A conversion of state space messages alone writes no record and reports no error.
+#[test]
+fn conversion_of_corrections_alone_writes_no_record() {
+    let input = Bytes(read_bytes("rtcm/ssr_kinds.rtcm3"));
+    let inputs: [&dyn ConvertInput; 1] = [&input];
+    let mut options = ConvertOptions::default();
+    options.rtcm_time = Some(gps_time("2442", "0"));
+    let result = scan(&inputs, InputFormat::Rtcm3, &options).expect("scan");
+    let mut observation = Vec::new();
+    let mut outputs = RinexOutputs::new();
+    outputs.observation = Some(&mut observation);
+    let counts = write_rinex(&inputs, &result, &mut outputs).expect("write");
+    assert_eq!((counts.observation, counts.sbas_log), (0, 0));
 }

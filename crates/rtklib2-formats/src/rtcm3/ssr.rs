@@ -228,6 +228,9 @@ pub struct SsrMessage {
     pub parts: Vec<(Satellite, CorrectionPart)>,
     /// The ionosphere correction of the message.
     pub ionosphere: Option<IonosphereCorrection>,
+    /// RTKLIB-EX returns this message as data: not one with more to follow, unless it is
+    /// a phase bias or a VTEC message.
+    data: bool,
 }
 
 impl SsrMessage {
@@ -241,14 +244,10 @@ impl SsrMessage {
         }
     }
 
-    /// Whether RTKLIB-EX returns this message as data. It returns 0 for one with more
+    /// Whether RTKLIB-EX returns this message as data. It returns 0 for some with more
     /// to follow, and then a converter does not take the time of the decoder.
     pub(crate) fn is_data(&self) -> bool {
-        let phase = self
-            .parts
-            .iter()
-            .any(|(_, part)| matches!(part, CorrectionPart::PhaseBiases(_)));
-        phase || self.ionosphere.is_some() || !self.more_follows
+        self.data
     }
 }
 
@@ -524,6 +523,7 @@ impl Rtcm3Decoder {
             solution: head.solution,
             parts,
             ionosphere: None,
+            data: layout.kind == Kind::PhaseBias || !head.more_follows,
         }))
     }
 }

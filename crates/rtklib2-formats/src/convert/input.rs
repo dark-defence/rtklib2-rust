@@ -509,6 +509,52 @@ pub(crate) mod tests {
         Rtcm3Frame::from_payload(&payload).unwrap().to_bytes()
     }
 
+    /// A state space message of GPS with no record at time of week `tow`: the clock
+    /// message 1058, or the phase bias message 1265 with its 2 indicator bits.
+    fn corrections_frame(number: u32, tow: u32, more_follows: u32) -> Vec<u8> {
+        let mut payload = vec![0; 10];
+        let mut pos = 0;
+        let indicators = if number == 1265 { 2 } else { 0 };
+        for (len, value) in [(12, number), (20, tow), (4, 0), (1, more_follows)] {
+            crate::navmsg::bits::set_bitu(&mut payload, pos, len, value).unwrap();
+            pos += len;
+        }
+        // issue, provider, solution, indicators and the count of 0 satellites
+        payload.truncate((pos + 4 + 16 + 4 + indicators + 6_usize).div_ceil(8));
+        Rtcm3Frame::from_payload(&payload).unwrap().to_bytes()
+    }
+
+    /// RTKLIB-EX returns 0 for a clock message with more to follow: no event and no time,
+    /// and the call reads on. A phase bias message and the last message give both.
+    #[test]
+    fn corrections_with_more_to_follow_end_no_call() {
+        let start = Time::from_gps_week(2442, 1000.0).unwrap();
+        let tow = |time: Option<Time>| time.map(|time| time.to_gps_week().1);
+        // The events and time of each call, and the time at the end of the input.
+        let read = |input: Vec<u8>| {
+            let input = Bytes(input);
+            let options = ConvertOptions::default();
+            let mut stream = InputStream::new(InputFormat::Rtcm3, &options).unwrap();
+            stream.set_time(Some(start));
+            stream.open(&input, 0, 0).unwrap();
+            let mut calls = Vec::new();
+            while let Some(events) = stream.next().unwrap() {
+                calls.push((events.len(), tow(stream.time())));
+            }
+            (calls, tow(stream.time()))
+        };
+        let input = [
+            corrections_frame(1058, 1030, 1),
+            corrections_frame(1265, 1060, 1),
+            corrections_frame(1058, 1090, 1),
+            corrections_frame(1058, 1120, 0),
+        ];
+        let calls = vec![(1, Some(1060.0)), (1, Some(1120.0))];
+        assert_eq!(read(input.concat()), (calls, Some(1120.0)));
+        let waiting = read(corrections_frame(1058, 1030, 1));
+        assert_eq!(waiting, (Vec::new(), Some(1000.0)));
+    }
+
     #[test]
     fn rtcm_budget_distinguishes_eof_and_nonzero_at_exact_boundary() {
         let options = ConvertOptions::default();

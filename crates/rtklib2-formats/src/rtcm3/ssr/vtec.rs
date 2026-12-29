@@ -116,6 +116,7 @@ impl Rtcm3Decoder {
             solution,
             parts: Vec::new(),
             ionosphere: Some(IonosphereCorrection::new(validity, quality, layers)),
+            data: true,
         }))
     }
 }
