@@ -1843,6 +1843,70 @@ Programs (8).
   `str2str` (after the prefix `-EPHALL `, `src/streamsvr.c` line 114), has no defined
   result in C. Every shorter text that is accepted gives the result of C.
 
+### KD-RS1
+
+- Kind: data loss or damage of a file.
+- Defined in: `rtklib2_formats::rtcm3::SsrMessage` (file
+  `crates/rtklib2-formats/src/rtcm3/ssr.rs`).
+- C place: `src/rtcm3.c`: function `decode_ssr7`, line 2031.
+- C does: Before a phase bias of a message with an RTCM number, asks for 49 bits that are
+  left, but a bias has 32. The last bias of the last satellite of a message is lost. The
+  message of the IGS is not affected.
+- rtklib2 does: Asks for 32 bits.
+- Effect: One phase bias more in each such message. No engine uses phase biases, so no
+  position changes. Seen with made-up messages only.
+
+### KD-RS2
+
+- Kind: data loss or damage of a file.
+- Defined in: `rtklib2_formats::rtcm3::SsrMessage` (file
+  `crates/rtklib2-formats/src/rtcm3/ssr.rs`).
+- C place: `src/rtcm3.c`: function `decode_ssr8`, lines 2100-2101.
+- C does: In the loop over the layers of message 1264, clears the coefficients of all
+  layers for each layer.
+- rtklib2 does: Keeps the coefficients of each layer.
+- Effect: A message of one layer gives the same values. Of 2 to 4 layers C keeps the last
+  one and has 0 for the others. Seen with made-up messages only.
+
+### KD-RS3
+
+- Kind: undefined behaviour, crash or hang.
+- Defined in: `rtklib2_formats::rtcm3::SsrMessage` (file
+  `crates/rtklib2-formats/src/rtcm3/ssr.rs`).
+- C place: `src/rtcm3.c`: function `decode_ssr8`, lines 2069-2108.
+- C does: Tests no length of the head of message 1264 and of its coefficients, and reads
+  bytes of the buffer that are of an earlier message.
+- rtklib2 does: Refuses a message that is too short for its head or its layers. The time
+  of the decoder stays.
+- Effect: A whole message gives the same values. A short one gives an error where C gives
+  numbers. Seen with made-up messages only.
+
+### KD-RS4
+
+- Kind: undefined behaviour, crash or hang.
+- Defined in: `rtklib2_formats::rtcm3::SsrMessage` (file
+  `crates/rtklib2-formats/src/rtcm3/ssr.rs`).
+- C place: `src/rtklib.h`: type `vtec_t`, lines 770-771.
+- C place: `src/rtcm3.c`: function `decode_ssr8`, lines 2106 and 2113.
+- C does: A layer of degree or order 16, which the message can hold, is written past
+  arrays of 16 values.
+- rtklib2 does: Keeps 17 values, degree and order 0 to 16.
+- Effect: Up to degree and order 15 the values are the same. Seen with made-up messages
+  only.
+
+### KD-RS5
+
+- Kind: data loss or damage of a file.
+- Defined in: `rtklib2_formats::rtcm3::SsrMessage` (file
+  `crates/rtklib2-formats/src/rtcm3/ssr.rs`).
+- C place: `src/rtcm3.c`: function `decode_type4076`, lines 2663-2724.
+- C does: Passes no subtype 201 of message 4076, the VTEC message of the IGS, to the VTEC
+  decoder, which has its form.
+- rtklib2 does: Reads it as message 1264.
+- Effect: An ionosphere correction where C has none. No engine uses it, so no position
+  changes. A conversion takes the message as data: it ends a call and moves the time of
+  the stream. Seen with made-up messages only.
+
 ## UBX
 
 ### KB1

@@ -14,6 +14,7 @@ crates/rtklib2-core/src/atmos.rs	99	measured
 crates/rtklib2-core/src/attitude.rs	none	new
 crates/rtklib2-core/src/consts.rs	none	no lines
 crates/rtklib2-core/src/coord.rs	97	measured
+crates/rtklib2-core/src/corrections.rs	none	new
 crates/rtklib2-core/src/earth.rs	none	new
 crates/rtklib2-core/src/earth/nutation.rs	none	new
 crates/rtklib2-core/src/earth/orientation.rs	none	new
@@ -136,6 +137,9 @@ crates/rtklib2-formats/src/rtcm3/msm_encode.rs	none	new
 crates/rtklib2-formats/src/rtcm3/obs.rs	98	measured
 crates/rtklib2-formats/src/rtcm3/obs_encode.rs	none	new
 crates/rtklib2-formats/src/rtcm3/options.rs	98	measured
+crates/rtklib2-formats/src/rtcm3/ssr.rs	none	new
+crates/rtklib2-formats/src/rtcm3/ssr/signals.rs	none	new
+crates/rtklib2-formats/src/rtcm3/ssr/vtec.rs	none	new
 crates/rtklib2-formats/src/rtcm3/station.rs	98	measured
 crates/rtklib2-formats/src/rtcm3/station_encode.rs	98	measured
 crates/rtklib2-formats/src/sp3.rs	none	new

@@ -54,7 +54,8 @@
 //! Use [`time`] and [`coord`] for time scales and coordinate values, [`sat`], [`signal`]
 //! and [`obs`] for measurements, then [`ephemeris::Navigation`] for broadcast records.
 //! [`spp::Spp::solve`] computes Single. [`rtk`] has a runnable Single and Float example.
-//! [`post::process`] runs one of these engines over all epochs: RTK forward, backward or
+//! [`corrections`] holds the corrections of satellite orbits, clocks and biases from a
+//! stream; no engine uses them. [`post::process`] runs one of these engines over all epochs: RTK forward, backward or
 //! combined, single point always forward. [`atmos`] supplies atmosphere models.
 //! [`geoid`] gives the height of the geoid above the ellipsoid. [`geometry`] gives
 //! range, look angles and DOP. [`earth`] gives the Earth rotation matrix and sun and
@@ -103,6 +104,7 @@ pub mod atmos;
 pub mod attitude;
 pub mod consts;
 pub mod coord;
+pub mod corrections;
 pub mod earth;
 pub mod ephemeris;
 pub mod geoid;

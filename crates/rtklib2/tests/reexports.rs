@@ -663,3 +663,22 @@ fn satellite_antennas_and_phase_windup() {
     let time = Time::from_gps_week(2442, 0.0).expect("a time");
     assert_eq!(phase_windup(time, origin, [0.0; 3], origin, 0.0), None);
 }
+
+#[test]
+fn state_space_corrections() {
+    use rtklib2::corrections::{CorrectionPart, Corrections, RangeAccuracy, Validity};
+    use rtklib2::raw::RawEvent;
+    use rtklib2::rtcm3::{Rtcm3Output, SsrMessage};
+    use rtklib2::sat::{Satellite, System};
+    use rtklib2::time::Time;
+
+    let time = Time::from_gps_week(2442, 0.0).expect("a time");
+    let satellite = Satellite::new(System::Gps, 1).expect("a satellite");
+    let accuracy = RangeAccuracy::new(Validity::new(time, 5.0, 0), 0);
+    let mut store = Corrections::default();
+    store.apply(satellite, CorrectionPart::Accuracy(accuracy));
+    assert_eq!(store.satellites().len(), 1);
+    let event: fn(SsrMessage) -> RawEvent = RawEvent::Corrections;
+    let output: fn(SsrMessage) -> Rtcm3Output = Rtcm3Output::Corrections;
+    let _ = (event, output);
+}

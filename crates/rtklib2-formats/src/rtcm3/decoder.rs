@@ -14,6 +14,7 @@ use super::legacy::{TYPE_1001, TYPE_1004, TYPE_1009, TYPE_1012};
 use super::msm::{TYPE_MSM_FIRST, TYPE_MSM_LAST};
 use super::obs::ObsState;
 use super::options::Rtcm3Options;
+use super::ssr::{SsrMessage, TYPE_4076};
 use super::station::{
     StationInfo, TYPE_1005, TYPE_1006, TYPE_1007, TYPE_1008, TYPE_1033, TYPE_1230,
 };
@@ -61,7 +62,8 @@ pub(super) fn time_error(number: u16) -> Error {
 )]
 #[non_exhaustive]
 pub enum Rtcm3Output {
-    /// The frame gave no data: the message has no decoder in this version, an epoch of
+    /// The frame gave no data: the message has no decoder in this version (also a
+    /// message 4076 of a subtype that has none), an epoch of
     /// observation messages goes on, an ephemeris equals the stored record of its satellite
     /// (not with the option `all_ephemerides`), or the option `galileo_inav_only` or
     /// `galileo_fnav_only` drops a 1045 or 1046 message. RTKLIB-EX also gives no data for a
@@ -82,6 +84,10 @@ pub enum Rtcm3Output {
     /// the time of the decoder at the frame ([`Rtcm3Decoder::time`]); an ephemeris message
     /// does not change that time.
     Navigation(NavEvent),
+    /// A message of state space corrections.
+    /// [`SsrMessage::apply`](super::SsrMessage::apply) puts them into a store of the
+    /// caller.
+    Corrections(SsrMessage),
 }
 
 /// Decodes RTCM 3 frames. It has one state for all message families, so a message that
@@ -89,10 +95,11 @@ pub enum Rtcm3Output {
 ///
 /// Known differences from RTKLIB-EX:
 ///
-/// - KD-RC5: a message that needs the time (observation, ephemeris) gives [`Error::Rtcm3`]
+/// - KD-RC5: a message that needs the time (observation, ephemeris, corrections) gives [`Error::Rtcm3`]
 ///   when [`time`](Rtcm3Decoder::time) is `None`. RTKLIB-EX takes the clock of the
 ///   computer. The observation messages 1001 to 1004 and 1009 to 1012, the MSM messages and
-///   the ephemeris messages 1019, 1020, 1042, 1044, 1045 and 1046 need it. Not 1045 with
+///   the ephemeris messages 1019, 1020, 1042, 1044, 1045 and 1046 need it, and the
+///   messages of state space corrections. Not 1045 with
 ///   the option `galileo_inav_only` and not 1046 with `galileo_fnav_only`: they give no
 ///   data before any use of the time. [`super::Rtcm3Converter`] supplies GPST lazily at
 ///   first actual time use instead.
@@ -203,6 +210,7 @@ impl Rtcm3Decoder {
             Ok(Rtcm3Output::Epoch(epoch)) => RawEvent::Epoch(epoch),
             Ok(Rtcm3Output::Navigation(event)) => RawEvent::Navigation(event),
             Ok(Rtcm3Output::Station(station)) => RawEvent::Station(station),
+            Ok(Rtcm3Output::Corrections(message)) => RawEvent::Corrections(message),
             Err(error) => {
                 self.bad_messages += 1;
                 return Err(error);
@@ -213,9 +221,9 @@ impl Rtcm3Decoder {
     }
 
     /// Decodes one frame. A bad message gives `Err`; the other results are
-    /// [`Rtcm3Output::NoData`], [`Rtcm3Output::Epoch`], [`Rtcm3Output::Navigation`] and
-    /// [`Rtcm3Output::Station`]. A number that has no decoder in this version gives
-    /// `NoData`.
+    /// [`Rtcm3Output::NoData`], [`Rtcm3Output::Epoch`], [`Rtcm3Output::Navigation`],
+    /// [`Rtcm3Output::Station`] and [`Rtcm3Output::Corrections`]. A number that has no
+    /// decoder in this version gives `NoData`.
     pub fn decode_frame(&mut self, frame: &Rtcm3Frame) -> Result<Rtcm3Output, Error> {
         let station = match frame.number() {
             TYPE_1005 => self.decode_1005(frame),
@@ -232,6 +240,7 @@ impl Rtcm3Decoder {
             TYPE_1045 => return self.decode_1045(frame),
             TYPE_1046 => return self.decode_1046(frame),
             TYPE_MSM_FIRST..=TYPE_MSM_LAST => return self.decode_msm(frame),
+            1057..=1068 | 1240..=1270 | TYPE_4076 => return self.decode_ssr(frame),
             _ => return Ok(Rtcm3Output::NoData),
         };
         station.map(|()| Rtcm3Output::Station(self.station.clone()))

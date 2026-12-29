@@ -386,7 +386,7 @@ pub fn write_rinex(
                     RawEvent::Navigation(event) => {
                         convert_navigation(options, &mut targets, current, &event)?;
                     }
-                    RawEvent::Station(_) => {}
+                    RawEvent::Station(_) | RawEvent::Corrections(_) => {}
                     RawEvent::TimeMark(mark) => {
                         // Also with no observation output: C keeps the mark, because its
                         // epoch step returns at once when no observation output is open.

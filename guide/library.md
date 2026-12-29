@@ -531,6 +531,50 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
+## Corrections from a stream
+
+A real-time service can send corrections of the satellite orbits and clocks, of code and
+phase biases and of the ionosphere (state space representation, SSR). The RTCM 3 decoder
+reads the messages 1057 to 1068, 1240 to 1270 and 4076 of the IGS. Each gives one
+`rtklib2::rtcm3::SsrMessage`, and `rtklib2::corrections::Corrections` keeps the last
+correction of each kind for each satellite. Set the time of the decoder first: a message
+holds only the time of week or of day. No engine of this version uses the corrections.
+
+```rust
+use rtklib2::corrections::Corrections;
+use rtklib2::raw::{RawDecoder, RawEvent};
+use rtklib2::rtcm3::Rtcm3Decoder;
+use rtklib2::sat::{Satellite, System};
+use rtklib2::time::Time;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // One frame of message 1058: the clock correction of G05.
+    let bytes = [
+        0xD3, 0x00, 0x12, 0x42, 0x22, 0xAA, 0x08, 0x20, 0x80, 0x00, 0x00, 0x22, 0x80, 0x27,
+        0x10, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x4B, 0x3C, 0xDE,
+    ];
+    let mut decoder = Rtcm3Decoder::new();
+    decoder.set_time(Time::from_gps_week(2442, 174_600.0)?);
+    let mut events = Vec::new();
+    decoder.push_bytes(&bytes, &mut events);
+    let mut store = Corrections::default();
+    for event in &events {
+        if let RawEvent::Corrections(message) = event {
+            message.apply(&mut store);
+        }
+    }
+    let satellite = Satellite::new(System::Gps, 5)?;
+    let clock = store.satellite(satellite).and_then(|entry| entry.clock.as_ref());
+    assert_eq!(clock.map(|clock| clock.polynomial), Some([0.5, 0.0, 0.0]));
+    Ok(())
+}
+```
+
+The offset of an orbit correction is subtracted from the broadcast position, in the radial,
+along-track and cross-track axes. A clock correction is a range that is added to the
+broadcast clock. Another source of corrections can fill the same store with
+`Corrections::apply`.
+
 ## What the libraries read and write
 
 Antenna files: read ANTEX (`.atx`) and NGS files for receiver antennas, and the satellite
@@ -574,6 +618,7 @@ Receiver data:
 | Ephemeris | 1019, 1020, 1042, 1044, 1045, 1046 | Same six messages |
 | Legacy observations | Measurements from 1002, 1004, 1010, 1012 | 1001 to 1004 for GPS and SBAS, 1009 to 1012 for GLONASS |
 | MSM observations | MSM4 to MSM7 for GPS, GLONASS, Galileo, SBAS, QZSS, BeiDou, NavIC | MSM1 to MSM7 for GPS, GLONASS, Galileo, QZSS, BeiDou |
+| State space corrections | 1057 to 1068, 1240 to 1270, 4076 | None |
 
 Messages 1001, 1003, 1009, 1011 and MSM1 to MSM3 are read for their headers only. Such a
 message can finish an epoch without adding measurements. The encoder has 55 message

@@ -71,3 +71,6 @@ fn transmitted(frame: Rtcm3Frame) -> Rtcm3Frame {
     assert_eq!(frames[0].to_bytes().len(), bytes.len());
     frames.remove(0)
 }
+
+#[path = "properties/ssr.rs"]
+mod ssr;
