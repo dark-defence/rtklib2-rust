@@ -221,6 +221,26 @@ fn what_the_files_do_not_give_is_named() {
     assert_eq!(lines, missing.0);
 }
 
+/// A BLQ file with the rover only: the base gets no ocean loading, not that of the rover.
+/// The run equals the C run with such a file.
+#[test]
+fn a_base_without_a_record_gets_no_ocean_loading() {
+    let folder = TempDir::new("tides-rover-only");
+    let all = text(&workspace().join("testdata/tides/loading.blq"));
+    let at = all.find("  LONGB").expect("the base of the file");
+    std::fs::write(folder.file("rover.blq"), &all[..at]).unwrap();
+    let blq = utf8(&folder.file("rover.blq"));
+    let conf = with_files("static2", "testdata/tides/eop2026_*.erp", &blq);
+    let (_, messages) = run_conf(&folder, &conf, &[]);
+    assert_eq!(
+        messages,
+        format!("base: no ocean loading of the marker \"LONGB\" in {blq}")
+    );
+    let c = read_reference_text("rtk_tides_rover_only2.pos");
+    let port = as_c_program(&text(&folder.file("out.pos")), &c);
+    assert_lines("rover only", &port, &c, false);
+}
+
 /// A name that the path matches and that is not UTF-8 is named, and the run goes on.
 #[cfg(target_os = "linux")]
 #[test]
@@ -271,21 +291,24 @@ fn no_file_is_read_without_a_tide() {
     assert_ne!(single("0").0, without);
 }
 
-/// An output must not be an ERP file that the path names.
+/// An output must not be an ERP file that the path names, with the extension in either
+/// case.
 #[test]
 fn an_output_that_is_an_erp_file_of_the_path_is_refused() {
     let folder = TempDir::new("tides-output");
     let records = text(&workspace().join("testdata/tides/eop2026_1.erp"));
-    std::fs::write(folder.file("eop.erp"), &records).unwrap();
-    let pattern = utf8(&folder.file("e*.erp"));
-    let conf = with_files("static1", &pattern, "");
-    std::fs::write(folder.file("run.conf"), conf).unwrap();
-    let conf = utf8(&folder.file("run.conf"));
-    let output = utf8(&folder.file("eop.erp"));
-    let mut all = vec!["-k", conf.as_str(), "-o", output.as_str()];
-    all.extend_from_slice(&INPUTS);
-    let (code, _, stderr) = run_in(&workspace(), &all);
-    assert_eq!(code, Some(1), "{stderr}");
-    assert!(stderr.contains("output names an input file"), "{stderr}");
-    assert_eq!(text(&folder.file("eop.erp")), records);
+    for (name, pattern) in [("eop.erp", "e*.erp"), ("UPPER.ERP", "U*.ERP")] {
+        std::fs::write(folder.file(name), &records).unwrap();
+        let pattern = utf8(&folder.file(pattern));
+        let conf = with_files("static1", &pattern, "");
+        std::fs::write(folder.file("run.conf"), conf).unwrap();
+        let conf = utf8(&folder.file("run.conf"));
+        let output = utf8(&folder.file(name));
+        let mut all = vec!["-k", conf.as_str(), "-o", output.as_str()];
+        all.extend_from_slice(&INPUTS);
+        let (code, _, stderr) = run_in(&workspace(), &all);
+        assert_eq!(code, Some(1), "{name}: {stderr}");
+        assert!(stderr.contains("output names an input file"), "{stderr}");
+        assert_eq!(text(&folder.file(name)), records, "{name}");
+    }
 }
