@@ -13001,6 +13001,30 @@ height, and no other value changed.
 Exit code 0. Each run was made twice with equal bytes; a build of the driver with the
 address and undefined behaviour checks of the compiler gave no report and the same bytes.
 
+A run ar7 gives a fixed solution with all three tides. Its option file is
+rtk_tides_static7.conf with pos2-armode=continuous and pos2-arthres=1. -y 2 writes the
+status file beside the output (section 14):
+
+  <bin>/rnx2rtkp -k testdata/reference/rtk_tides_ar7.conf -y 2 -o <out>/rtk_tides_ar7.pos testdata/tides/longa.obs testdata/tides/longb.obs testdata/rinex/STR100AUS_R_20263000000_01D_MN.rnx
+
+20 solution lines, 17 of them Q 1. In an epoch with Q 1 the values resp and resc of $SAT
+are those of the pass with the fixed integers; without the tides in that pass they differ
+by up to 0.18 m.
+
+A run rover_only2 has ocean loading values of the rover only. Its BLQ file,
+<out>/rover.blq, is not stored, and the test makes it. Its option file, <out>/rover2.conf,
+is rtk_tides_static2.conf with file-blqfile=<out>/rover.blq:
+
+  sed '/^  LONGB/,$d' testdata/tides/loading.blq > <out>/rover.blq
+  sed 's#^file-blqfile .*#file-blqfile       =<out>/rover.blq#' testdata/reference/rtk_tides_static2.conf > <out>/rover2.conf
+  <bin>/rnx2rtkp -k <out>/rover2.conf -o <out>/rtk_tides_rover_only2.pos testdata/tides/longa.obs testdata/tides/longb.obs testdata/rinex/STR100AUS_R_20263000000_01D_MN.rnx
+
+The base gets no ocean loading: all 20 solution lines differ from those of static2.
+
+The second build above (with exp and log) changed no byte of the two .pos files of the runs
+ar7 and rover_only2. In the status file of ar7 it changed the last digit of some phase bias
+variances of $SAT and no resp or resc.
+
 Size and SHA-256:
 
 63aeb7f20966431ec0995902845d29255ef708cd8edbccd0f9200c67f67c919f 52196 testdata/reference/tides.txt
@@ -13021,3 +13045,7 @@ bcfdcc49cd5465d89af2c9a0c24d4db62bed286b68d336960fecd992a418b028 3142 testdata/r
 ad7029d39557e5f80dfc903cb1d23e3fa483db951b951d1e71560036ccab681a 412 testdata/tides/eop2026_1.erp
 e5d32278670533f098930a91e8901599c0a234d9a3251992aa9c36b980f16298 412 testdata/tides/eop2026_2.erp
 c82a09751d38cde0eaabb97736c879018663f006595080289aeae43f3df63b97 1195 testdata/tides/loading.blq
+a594b7ff4e0896f6c1d4f01d72d2250a27c39b47c16f90a78419729b997a15eb 2085 testdata/reference/rtk_tides_ar7.conf
+bc41507ff681f2ac72b8754c24601e1d2e7709a4302337e6a45ac30e07d91c33 3272 testdata/reference/rtk_tides_ar7.pos
+7333a72ca96c691d44666f8da432d1ec0034c1da30458ed4997c56c7b9c79286 51136 testdata/reference/rtk_tides_ar7.pos.stat
+b79a922a8950c8eb33a10c0a38399f14a01fb93cd7240812fb5445ac22ac098b 3272 testdata/reference/rtk_tides_rover_only2.pos
