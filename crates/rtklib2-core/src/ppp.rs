@@ -1048,4 +1048,6 @@ mod track;
 mod update;
 
 #[cfg(test)]
+mod ionosphere_tests;
+#[cfg(test)]
 mod tests;

@@ -395,7 +395,15 @@ fn mops_delay_agrees_with_c() {
 /// The same input gives the same bits, also from a clone taken in the middle of a run.
 #[test]
 fn a_run_repeats_and_a_clone_goes_on_as_the_original() {
-    for name in ["str_grad", "wut_dyn", "made_slip", "prec_all"] {
+    for name in [
+        "str_grad",
+        "wut_dyn",
+        "made_slip",
+        "prec_all",
+        "stec3_str",
+        "stec_wut",
+        "brdc3_str",
+    ] {
         let run = read_ppp_run(name);
         let epochs = run.epochs();
         let mut ppp = Ppp::new(run.options.clone()).expect("options");
@@ -566,17 +574,20 @@ fn damaged(epoch: &ObsEpoch, random: &mut Random) -> ObsEpoch {
     epoch
 }
 
-/// 1000 damaged epochs: no panic, the states stay finite, and a good epoch after them gives
+/// 1500 damaged epochs: no panic, the states stay finite, and a good epoch after them gives
 /// a solution.
 #[test]
 fn damaged_epochs_leave_a_usable_engine() {
     let mut random = Random(1);
     let mut kinds = [0; 2];
-    for name in ["str_grad", "wut_dyn"] {
+    for name in ["str_grad", "wut_dyn", "stec_wut"] {
         let run = read_ppp_run(name);
         let mut ppp = Ppp::new(run.options.clone()).expect("options");
+        // without the combination a wrong delay or bias stays until the outage limit of
+        // the biases (20 epochs) removes it
+        let window = if name.starts_with("stec") { 30 } else { 7 };
         for round in 0..100 {
-            let at = round % (run.rover.len() - 7);
+            let at = round % (run.rover.len() - window);
             for offset in 0..5 {
                 let epoch = damaged(&run.rover[at + offset], &mut random);
                 let out = step(&mut ppp, &epoch, &run.nav);
@@ -594,13 +605,13 @@ fn damaged_epochs_leave_a_usable_engine() {
             // The next good epoch gives a solution; after a gap in time it can take one more:
             // the variance of the position is tested before the prediction over the gap, as
             // in RTKLIB-EX.
-            let recovered = (5..7)
+            let recovered = (5..window)
                 .map(|offset| step(&mut ppp, &run.rover[at + offset], &run.nav))
                 .any(|out| out.result.is_ok());
             assert!(recovered, "{name} round {round}: no solution again");
         }
     }
-    assert_eq!(kinds[0] + kinds[1], 1000);
+    assert_eq!(kinds[0] + kinds[1], 1500);
     assert!(kinds[0] > 0 && kinds[1] > 0, "{kinds:?}");
 }
 

@@ -23,7 +23,7 @@ use crate::tides::{CONSTITUENTS, OceanLoading};
 use crate::time::Time;
 
 /// Options that [`Ppp::new`] takes.
-fn options() -> PppOptions {
+pub(super) fn options() -> PppOptions {
     PppOptions {
         ionosphere: PppIonosphere::IonoFree,
         ..PppOptions::default()
@@ -170,7 +170,7 @@ fn the_variance_of_a_measurement_has_each_of_its_terms() {
 }
 
 /// A position near the surface of the earth (m).
-const PLACE: [f64; 3] = [-4467103.0, 2683039.0, -3666949.0];
+pub(super) const PLACE: [f64; 3] = [-4467103.0, 2683039.0, -3666949.0];
 
 /// The variance of a state of the position block.
 fn variance(states: &States, i: usize) -> f64 {
@@ -284,13 +284,13 @@ fn the_code_delay_is_there_with_three_frequencies() {
 const F1: f64 = 1.57542E9;
 const F2: f64 = 1.22760E9;
 
-fn gps(prn: u8) -> Satellite {
+pub(super) fn gps(prn: u8) -> Satellite {
     Satellite::new(System::Gps, prn).unwrap()
 }
 
 /// A record of a satellite at the range `range` (m) with `ambiguity` cycles on the first
 /// frequency, without an ionosphere.
-fn record(prn: u8, range: f64, ambiguity: f64) -> ObsRecord {
+pub(super) fn record(prn: u8, range: f64, ambiguity: f64) -> ObsRecord {
     let mut record = ObsRecord {
         satellite: gps(prn),
         receiver: Receiver::Rover,
@@ -505,7 +505,7 @@ fn slips_start_the_bias_again_and_an_outage_removes_it() {
 
 /// A satellite of `system` at the azimuth and elevation (deg) from `PLACE`, without clock
 /// error, and a record at its range.
-fn seen(system: System, prn: u8, azimuth: f64, elevation: f64) -> (ObsRecord, SatState) {
+pub(super) fn seen(system: System, prn: u8, azimuth: f64, elevation: f64) -> (ObsRecord, SatState) {
     let geodetic = ecef_to_geodetic(&EcefPosition::from_raw(PLACE));
     let (a, e) = (azimuth.to_radians(), elevation.to_radians());
     let enu = EnuVector::from_raw([e.cos() * a.sin(), e.cos() * a.cos(), e.sin()]);
@@ -530,7 +530,7 @@ fn seen(system: System, prn: u8, azimuth: f64, elevation: f64) -> (ObsRecord, Sa
 
 /// The states at `PLACE` with zero clocks (no value is 0 exactly) and a bias for each
 /// record.
-fn states_at_place(records: &[ObsRecord]) -> States {
+pub(super) fn states_at_place(records: &[ObsRecord]) -> States {
     let mut states = States::new();
     for (i, value) in PLACE.iter().enumerate() {
         states.init(StateKey::Position(i), *value, 1.0);
