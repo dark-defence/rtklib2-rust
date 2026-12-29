@@ -103,6 +103,7 @@ pub mod atmos;
 pub mod attitude;
 pub mod consts;
 pub mod coord;
+pub mod corrections;
 pub mod earth;
 pub mod ephemeris;
 pub mod geoid;
