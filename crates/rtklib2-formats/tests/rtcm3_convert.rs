@@ -1479,3 +1479,15 @@ fn conversion_current_header_time_keeps_record_history() {
     assert!(legacy_fields(&empty_raw[0]).records.is_empty());
     assert!(empty_raw[2..].iter().all(|f| fields(f).cells.is_empty()));
 }
+
+/// State space messages give no output frame and do not count as bad messages.
+#[test]
+fn corrections_are_no_bad_messages() {
+    let input = common::read_bytes("rtcm/ssr_kinds.rtcm3");
+    let settings = config(InputFormat::Rtcm3, "1019", None);
+    let now = Time::from_gps_week(2442, 174_600.0).unwrap();
+    let (output, stats) = run(settings, &input, now, BLOCK);
+    assert!(output.is_empty());
+    assert_eq!(stats.input_bytes, input.len() as u64);
+    assert_eq!((stats.bad_frames, stats.bad_messages), (0, 0));
+}

@@ -228,6 +228,10 @@ fn vtec_fields() -> Vec<(usize, i64)> {
 fn vtec_keeps_all_layers() {
     let got = message(decoder().decode_frame(&frame(1264, &vtec_fields())));
     assert!(got.is_data() && got.parts.is_empty());
+    assert_eq!(
+        (got.more_follows, got.provider, got.solution),
+        (true, 500, 6)
+    );
     let ionosphere = got.ionosphere.clone().unwrap();
     assert_eq!(ionosphere.validity, Validity::new(got.time, 5.0, 3));
     assert_eq!(ionosphere.quality, 2.0);
@@ -245,6 +249,21 @@ fn vtec_keeps_all_layers() {
     let mut store = Corrections::default();
     got.apply(&mut store);
     assert_eq!(store.ionosphere, Some(ionosphere));
+}
+
+/// A second VTEC message takes the place of the first one in the store: the quality value
+/// (field 9 of the message) is 40 steps of 0.05 TECU, then 60.
+#[test]
+fn a_new_vtec_replaces_the_old_one() {
+    let mut fields = vtec_fields();
+    let first = message(decoder().decode_frame(&frame(1264, &fields)));
+    fields[6] = (9, 60);
+    let second = message(decoder().decode_frame(&frame(1264, &fields)));
+    assert_ne!(first.ionosphere, second.ionosphere);
+    let mut store = Corrections::default();
+    first.apply(&mut store);
+    second.apply(&mut store);
+    assert_eq!(store.ionosphere, second.ionosphere);
 }
 
 /// Each shorter frame is refused and leaves the time (KD-RS3); the whole one is taken.

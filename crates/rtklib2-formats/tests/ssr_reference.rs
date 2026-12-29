@@ -167,8 +167,11 @@ fn expected<'a>(text: &'a str, file: &str) -> Vec<Expected<'a>> {
 }
 
 /// Makes the values of the port comparable with those of RTKLIB-EX: a code bias has 32
-/// bits there, and a bias of 0 is the same as no bias. The yaw values are compared with
-/// their bound and then replaced.
+/// bits there. The yaw values are compared with their bound and then replaced.
+///
+/// RTKLIB-EX cannot tell a bias of 0 from no bias, and the reference holds no line for
+/// it. No stored message sends a bias of 0, so each bias of the port must be in the
+/// reference: a bias of 0 more in the port fails the comparison.
 fn comparable(message: &SsrMessage, expected: &Expected<'_>) -> Corrections {
     let mut store = Corrections::default();
     message.apply(&mut store);
@@ -176,7 +179,6 @@ fn comparable(message: &SsrMessage, expected: &Expected<'_>) -> Corrections {
     for (satellite, entry) in store.satellites() {
         let c = expected.corrections.satellite(*satellite);
         if let Some(mut code) = entry.code_biases.clone() {
-            code.values.retain(|(_, value)| *value != 0.0);
             let c_values = c.and_then(|c| c.code_biases.as_ref());
             for (code, value) in &mut code.values {
                 let c_value = c_values.and_then(|c| c.values.iter().find(|(c, _)| c == code));
@@ -189,7 +191,6 @@ fn comparable(message: &SsrMessage, expected: &Expected<'_>) -> Corrections {
             result.apply(*satellite, CorrectionPart::CodeBiases(code));
         }
         if let Some(mut phase) = entry.phase_biases.clone() {
-            phase.values.retain(|(_, value)| *value != 0.0);
             if let Some(c_phase) = c.and_then(|c| c.phase_biases.as_ref()) {
                 assert!(
                     (phase.yaw_angle - c_phase.yaw_angle).abs() <= YAW_BOUND
