@@ -254,12 +254,12 @@ base position.
 ## Precise point positioning
 
 `rtklib2_core::ppp::Ppp` computes a position from the carrier phases and the pseudoranges
-of one receiver, without a base. This version takes the ionosphere-free combination of two
-frequencies, with broadcast or precise orbits and clocks. With broadcast ones the position
-of a stored hour of one station is about 1 m from the one in the file header. The
-commands and the option files do not have it. The default ionosphere option is the one of
-RTKLIB-EX, which the engine does not have yet: set `ionosphere` to
-`PppIonosphere::IonoFree`.
+of one receiver, without a base. It takes the ionosphere-free combination of two
+frequencies, or each of 1 to 4 frequencies with an estimated or the broadcast ionosphere,
+with broadcast or precise orbits and clocks. With broadcast ones the position of a stored
+hour of one station is about 1 m from the one in the file header. The commands and the
+option files do not have it. The default ionosphere option is the one of RTKLIB-EX,
+`PppIonosphere::Broadcast`; this example takes the combination.
 
 ```rust,no_run
 use rtklib2::ppp::{Ppp, PppIonosphere, PppMode, PppOptions, PppTroposphere};
@@ -284,7 +284,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 ```
 
 `PppMode::Fixed` takes the position as known and estimates the other states.
-`Ppp::states` gives the clocks, the zenith delay and the gradients of the troposphere,
+With `PppIonosphere::Estimate` the engine has one vertical ionosphere delay for each
+satellite; with `PppIonosphere::Broadcast` it takes the model of the navigation file, which
+also works with 1 frequency.
+`Ppp::states` gives the clocks, the ionosphere delays, the zenith delay and the gradients of the troposphere,
 `Ppp::satellites` the residuals and the phase biases, and `Ppp::events` the cycle slips and
 the rejected satellites of the last epoch. To process backward, give the epochs from the
 last to the first.

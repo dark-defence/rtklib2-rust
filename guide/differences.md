@@ -35,9 +35,10 @@ changes do not prove that the current version agrees on those targets.
 - No moving base.
 - With the ionosphere-free combination RTK stays float.
 - PPP is in the library (`rtklib2_core::ppp`), not in the commands. It takes the
-  ionosphere-free combination and broadcast or precise orbits and clocks: no corrected
-  orbits, no ionosphere estimate or model and no status file. With broadcast orbits the
-  position of a stored hour of one station is about 1 m from the header one.
+  ionosphere-free combination, an estimated or the broadcast ionosphere, and broadcast or
+  precise orbits and clocks: no corrected orbits, no SBAS or IONEX ionosphere and no status
+  file. With broadcast orbits the position of a stored hour of one station is about 1 m
+  from the header one.
 - The library takes precise orbits and clocks in the single point and RTK engines; the
   programs do not. GLONASS needs a broadcast record for its channel.
 - The RTK engine corrects for receiver antennas. One GPS value of a frequency slot serves

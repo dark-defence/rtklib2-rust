@@ -6,24 +6,23 @@
 //! from the pseudoranges and the carrier phases, as the PPP modes of RTKLIB-EX do. The
 //! position can move ([`PppMode::Kinematic`]), stand ([`PppMode::Static`]) or be given
 //! ([`PppMode::Fixed`]). The engine takes the ionosphere-free combination of two frequency
-//! slots, broadcast or precise orbits and clocks, and the troposphere models and estimates of
-//! [`PppTroposphere`]. The phase ambiguities stay float: RTKLIB-EX does not fix them
-//! either. With broadcast orbits and clocks the position is about 1 m from the header position
-//! on a stored hour of one station.
+//! slots, or each slot on its own with an estimated or the broadcast ionosphere
+//! ([`PppIonosphere`]), broadcast or precise orbits and clocks, and the troposphere models
+//! and estimates of [`PppTroposphere`]. The phase ambiguities stay float: RTKLIB-EX does not
+//! fix them either. With broadcast orbits and clocks the position is about 1 m from the header
+//! position on a stored hour of one station.
 //!
-//! In this version [`Ppp::new`] refuses the estimated and the broadcast ionosphere and the
-//! corrected orbits. The default options are those of RTKLIB-EX, so a caller sets
-//! [`PppOptions::ionosphere`] to [`PppIonosphere::IonoFree`]:
+//! In this version [`Ppp::new`] refuses the corrected orbits. The default options are those
+//! of RTKLIB-EX, with the broadcast ionosphere:
 //!
 //! ```
 //! use rtklib2_core::ephemeris::Navigation;
 //! use rtklib2_core::obs::ObsEpoch;
-//! use rtklib2_core::ppp::{Ppp, PppIonosphere, PppMode, PppOptions};
+//! use rtklib2_core::ppp::{Ppp, PppMode, PppOptions};
 //! use rtklib2_core::time::Time;
 //! use rtklib2_core::Error;
 //!
 //! let mut options = PppOptions::default();
-//! options.ionosphere = PppIonosphere::IonoFree;
 //! options.mode = PppMode::Static;
 //! let mut ppp = Ppp::new(options)?;
 //! // an epoch without records: no solution
@@ -65,12 +64,27 @@
 //! acceleration), one receiver clock for GPS (with QZSS and SBAS), GLONASS, Galileo, BeiDou
 //! and NavIC that starts new in each epoch, the zenith delay of the troposphere with two
 //! gradients when they are estimated, a code delay with 3 or more frequencies and one phase
-//! bias (m) for each satellite. A phase bias starts again after a cycle slip (loss of lock
-//! flag, jump of the geometry-free phase or of the wide-lane combination) or an outage.
+//! bias (m) for each satellite, without the combination one for each frequency slot. A phase
+//! bias starts again after a cycle slip (loss of lock flag, jump of the geometry-free phase
+//! or of the wide-lane combination) or an outage.
+//!
+//! # Ionosphere
+//!
+//! With [`PppIonosphere::Estimate`] and [`PppIonosphere::Broadcast`] each frequency slot
+//! has its own phase row and code row, also with 1 frequency. The delay of a row is the
+//! L1 delay times the square of the ratio of the L1 wavelength to that of the slot,
+//! negative for a phase. The third slot of GPS and QZSS has 10 times the error.
+//!
+//! `Estimate` has a state for the vertical L1 delay of each satellite, mapped to the slant
+//! with the single layer at 350 km. It starts from the difference of the pseudoranges of
+//! the two slots of the combination (so it needs both, also with 1 frequency), takes the
+//! process noise [`PppOptions::ionosphere_noise`], larger at low elevation, and is removed
+//! after [`PppOptions::ionosphere_gap`] updates without a used phase. `Broadcast` takes the
+//! Klobuchar values of GPS, with a standard deviation of half the delay.
 //!
 //! The ionosphere-free combination uses slot 0 and slot 1 with 2 frequencies and for
 //! GLONASS, else slot 2. So with 1 frequency no system has a combination and there is no
-//! solution, as in RTKLIB-EX. The variance of the combination is 9 times that of
+//! solution with it, as in RTKLIB-EX. The variance of the combination is 9 times that of
 //! one measurement, as in RTKLIB-EX.
 //!
 //! The rules for the input are those of [`crate::rtk`]: an epoch without a record of the
@@ -610,10 +624,10 @@ impl Ppp {
     /// is not finite, a noise, ratio, factor, limit or threshold is below 0, the fixed
     /// position is not finite, the ocean loading has a value that is not finite, or a
     /// receiver antenna has a value that is not finite or a slot that does not exist. It gives
-    /// the same error when an option asks for what the engine does not have: an ionosphere
-    /// other than [`PppIonosphere::IonoFree`], or orbits with corrections
-    /// ([`EphemerisSource::CorrectedAntenna`], [`EphemerisSource::CorrectedMass`]). Gives
-    /// [`Error::RoverPositionUnknown`] when the fixed position is three zeros.
+    /// the same error when an option asks for what the engine does not have: orbits with
+    /// corrections ([`EphemerisSource::CorrectedAntenna`],
+    /// [`EphemerisSource::CorrectedMass`]). Gives [`Error::RoverPositionUnknown`] when the
+    /// fixed position is three zeros.
     pub fn new(options: PppOptions) -> Result<Ppp, Error> {
         options.validate()?;
         let spp = Spp::new(options.single_point_options());
