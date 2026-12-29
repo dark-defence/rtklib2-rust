@@ -69,6 +69,8 @@ pub(super) struct EpochData<'a> {
     /// The displacement of the station by the tides (m, ECEF): added to the position of
     /// the states.
     pub(super) tide: [f64; 3],
+    /// The code delay (m) of the states before the first measurement update of the epoch.
+    pub(super) code_delay: f64,
 }
 
 /// The rows of one pass.
@@ -285,6 +287,13 @@ pub(super) fn residuals(
             h.push((clock, 1.0));
             h.extend(troposphere.partials.iter().flatten());
             h.extend(ionosphere.partial.map(|(key, m)| (key, scale * m)));
+            // the third slot has its own code delay
+            let mut delay = 0.0;
+            if !combined && f == 2 && kind == 1 {
+                // RTKLIB-EX takes the delay of before the update, also after it
+                delay = data.code_delay;
+                h.push((StateKey::CodeDelay, 1.0));
+            }
             let mut bias = 0.0;
             if kind == 0 {
                 let key = StateKey::Bias(f, id);
@@ -297,6 +306,7 @@ pub(super) fn residuals(
             let model = range + states.value(clock) - CLIGHT * state.clock_bias
                 + troposphere.delay
                 + scale * ionosphere.delay
+                + delay
                 + bias;
             let residual = measured - model;
             let stored = if kind == 0 {

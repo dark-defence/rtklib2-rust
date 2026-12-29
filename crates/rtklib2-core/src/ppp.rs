@@ -838,6 +838,7 @@ impl Ppp {
         );
         let data = EpochData {
             tide: tide.into_array(),
+            code_delay: self.states.value(StateKey::CodeDelay),
             time: self.kept.time.unwrap_or(rover.time),
             records,
             satellites: &satellites,
