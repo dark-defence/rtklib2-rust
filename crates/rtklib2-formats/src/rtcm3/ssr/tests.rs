@@ -136,3 +136,23 @@ fn code_biases_keep_the_last_value_of_a_signal() {
     let satellite = Satellite::new(System::Gps, 3).unwrap();
     assert_eq!(got.parts, [(satellite, part)]);
 }
+
+/// Accuracy index 37 and a high-rate clock of -2500 steps of 0.1 mm, for QZSS with its
+/// 4-bit count and satellite number.
+#[test]
+fn accuracy_and_high_rate_clock() {
+    let satellite = Satellite::new(System::Qzss, 194).unwrap();
+    for (number, len, value) in [(1250, 6, 37), (1251, 22, -2500)] {
+        let head = [(20, 1030), (4, 0), (1, 0), (4, 1), (16, 0), (4, 0), (4, 1)];
+        let mut fields = head.to_vec();
+        fields.extend([(4, 2), (len, value)]);
+        let got = message(decoder().decode_frame(&frame(number, &fields)));
+        let validity = Validity::new(got.time, 1.0, 1);
+        let part = if number == 1250 {
+            CorrectionPart::Accuracy(RangeAccuracy::new(validity, 37))
+        } else {
+            CorrectionPart::HighRateClock(HighRateClock::new(validity, -0.25))
+        };
+        assert_eq!(got.parts, [(satellite, part)]);
+    }
+}

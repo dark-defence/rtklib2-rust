@@ -14,8 +14,8 @@ use crate::navmsg::bits::{get_bits, get_bitu};
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 use rtklib2_core::corrections::{
-    ClockCorrection, CodeBiases, CorrectionPart, Corrections, IonosphereCorrection,
-    OrbitCorrection, Validity,
+    ClockCorrection, CodeBiases, CorrectionPart, Corrections, HighRateClock, IonosphereCorrection,
+    OrbitCorrection, RangeAccuracy, Validity,
 };
 use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::signal::Code;
@@ -52,6 +52,10 @@ const SIGNAL_BITS: usize = 5;
 const CODE_BIAS_BITS: usize = 14;
 /// Step of a code bias (m).
 const CODE_BIAS_STEP: f64 = 0.01;
+/// Widths of the accuracy index and of the high-rate clock, and the step of the latter (m).
+const ACCURACY_BITS: usize = 6;
+const HIGH_RATE_BITS: usize = 22;
+const HIGH_RATE_STEP: f64 = 1e-4;
 
 /// Widths and steps of the radial, along-track and cross-track offsets (m).
 const OFFSET_FIELDS: [(usize, f64); 3] = [(22, 1e-4), (20, 4e-4), (20, 4e-4)];
@@ -404,18 +408,17 @@ impl Rtcm3Decoder {
         layout: Layout,
         mut fields: Fields<'_>,
     ) -> Result<Rtcm3Output, Error> {
-        if matches!(
-            layout.kind,
-            Kind::Accuracy | Kind::HighRate | Kind::PhaseBias
-        ) {
+        if layout.kind == Kind::PhaseBias {
             return Ok(Rtcm3Output::NoData);
         }
         let head = self.ssr_head(layout, &mut fields)?;
         let mut parts = Vec::new();
-        if layout.kind == Kind::CodeBias {
-            code_bias_records(layout, &head, &mut fields, &mut parts)?;
-        } else {
-            orbit_clock_records(layout, &head, &mut fields, &mut parts)?;
+        match layout.kind {
+            Kind::CodeBias => code_bias_records(layout, &head, &mut fields, &mut parts)?,
+            Kind::Accuracy | Kind::HighRate => {
+                single_value_records(layout, &head, &mut fields, &mut parts)?;
+            }
+            _ => orbit_clock_records(layout, &head, &mut fields, &mut parts)?,
         }
         Ok(Rtcm3Output::Corrections(SsrMessage {
             number: layout.number,
@@ -514,6 +517,38 @@ fn code_bias_records(
         if let Some(satellite) = layout.satellite(number) {
             let values = values.into_iter().collect();
             let part = CorrectionPart::CodeBiases(CodeBiases::new(head.validity, values));
+            parts.push((satellite, part));
+        }
+    }
+    Ok(())
+}
+
+/// Reads accuracy or high-rate clock records: one value for each satellite.
+fn single_value_records(
+    layout: Layout,
+    head: &Head,
+    fields: &mut Fields<'_>,
+    parts: &mut Vec<(Satellite, CorrectionPart)>,
+) -> Result<(), Error> {
+    let accuracy = layout.kind == Kind::Accuracy;
+    let width = if accuracy {
+        ACCURACY_BITS
+    } else {
+        HIGH_RATE_BITS
+    };
+    for _ in 0..head.count {
+        if !fields.has(layout.satellite_bits() + width) {
+            break;
+        }
+        let number = fields.unsigned(layout.satellite_bits())?;
+        let part = if accuracy {
+            let index = fields.unsigned(width)? as u8;
+            CorrectionPart::Accuracy(RangeAccuracy::new(head.validity, index))
+        } else {
+            let offset = f64::from(fields.signed(width)?) * HIGH_RATE_STEP;
+            CorrectionPart::HighRateClock(HighRateClock::new(head.validity, offset))
+        };
+        if let Some(satellite) = layout.satellite(number) {
             parts.push((satellite, part));
         }
     }
