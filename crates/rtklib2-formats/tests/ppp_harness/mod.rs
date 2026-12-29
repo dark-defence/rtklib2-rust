@@ -64,16 +64,47 @@ pub const PRECISE_RUNS: [&str; 19] = [
     "rapid_kine_nosig_tide",
 ];
 
+/// The stored runs with the ionosphere estimated or from the broadcast model (section 77).
+pub const IONOSPHERE_RUNS: [&str; 10] = [
+    "stec_str",
+    "stec3_str",
+    "brdc1_str",
+    "brdc3_str",
+    "stec_wut",
+    "stec_wut5",
+    "stec_joz",
+    "made_gap",
+    "made_delay6",
+    "made_delay30",
+];
+
+/// The number of epochs from the start that a run has, where it has not all of its file.
+fn span(run: &str) -> Option<usize> {
+    match run {
+        "stec_str" | "brdc1_str" | "brdc3_str" | "stec_joz" => Some(60),
+        "stec3_str" | "stec_wut5" => Some(40),
+        "stec_wut" => Some(120),
+        _ => None,
+    }
+}
+
 const STR_ROVER: &str = "rinex/STR100AUS_R_20263000000_01H_30S_MO.rnx";
 const STR_NAV: &str = "rinex/STR100AUS_R_20263000000_01D_MN.rnx";
 
 /// The rover file and the navigation file of a run, below `testdata/`.
 fn inputs(run: &str) -> [&'static str; 2] {
     match run {
-        "wut_dyn" | "wut_back" => [
+        "wut_dyn" | "wut_back" | "stec_wut" | "stec_wut5" => [
             "rinex/WUT000XXX_R_20253310857_05M_01S_MO.rnx",
             "rinex/JOZE3310_cut.25P",
         ],
+        "stec_joz" => [
+            "rinex/JOZE00XXX_R_20253310857_05M_01S_MO.rnx",
+            "rinex/JOZE3310_cut.25P",
+        ],
+        "made_gap" => ["rinex/ppp_made_gap.rnx", STR_NAV],
+        "made_delay6" => ["rinex/ppp_made_delay6.rnx", STR_NAV],
+        "made_delay30" => ["rinex/ppp_made_delay30.rnx", STR_NAV],
         "made_slip" => ["rinex/ppp_made_slip.rnx", STR_NAV],
         "made_jump" => ["rinex/ppp_made_jump.rnx", STR_NAV],
         "prec_made" => ["rinex/ppp_made_station.rnx", STR_NAV],
@@ -190,7 +221,15 @@ pub fn run_options(run: &str) -> (PppOptions, bool, Files) {
         let number = || value.parse::<f64>().expect(key);
         match (key, value) {
             ("pos1-posmode", "ppp-kine" | "ppp-static" | "ppp-fixed") => mode = value,
+            ("pos1-frequency", "l1") => o.frequencies = 1,
             ("pos1-frequency", "l1+l2") => o.frequencies = 2,
+            ("pos1-frequency", "l1+l2+l5") => o.frequencies = 3,
+            ("pos1-ionoopt", "brdc") => o.ionosphere = PppIonosphere::Broadcast,
+            ("pos1-ionoopt", "est-stec") => o.ionosphere = PppIonosphere::Estimate,
+            ("misc-pppopt", _) => {
+                let gap = value.strip_prefix("-GAP_RESION=").expect(key);
+                o.ionosphere_gap = gap.parse().expect(key);
+            }
             ("pos1-elmask", _) => o.elevation_mask = number().to_radians(),
             ("pos1-ionoopt", "dual-freq") => o.ionosphere = PppIonosphere::IonoFree,
             ("pos1-tropopt", _) => {
@@ -275,10 +314,14 @@ pub fn read_ppp_run(run: &str) -> PppRun {
             find_ocean_loading(text.as_bytes(), station).expect("loading file");
         assert!(options.ocean_loading_rover.is_some(), "{station}");
     }
+    let mut epochs = rover.epochs;
+    if let Some(count) = span(run) {
+        epochs.truncate(count);
+    }
     PppRun {
         options,
         backward,
-        rover: rover.epochs,
+        rover: epochs,
         nav,
     }
 }
