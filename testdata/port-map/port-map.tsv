@@ -294,7 +294,7 @@ src/postpos.c	1280	execses_b	Post-processing (rnx2rtkp)	Done	crates/rtklib2-stre
 src/postpos.c	1381	postpos	Post-processing (rnx2rtkp)	Done	crates/rtklib2-stream/src/post_files/plan.rs::plan crates/rtklib2-stream/src/post_files/plan.rs::run_all	crates/rtklib2-stream/tests/post_files/plan.rs::a_pattern_gives_the_file_of_c_and_its_name_in_the_header crates/rtklib2-stream/tests/post_files/plan.rs::sessions_of_one_file_have_the_lines_of_the_two_c_runs	SSR and precise files are those of other rows; no C check for: sessions in one file, a first session with no data; difference KD-PP13 (rustdoc of post_files.rs)	yes
 src/ppp.c	121	STD	PPP	Planned				
 src/ppp.c	127	pppoutstat	PPP	Planned				yes
-src/ppp.c	207	testeclipse	PPP	Planned				
+src/ppp.c	207	testeclipse	PPP	Done	crates/rtklib2-core/src/ppp/corrections.rs::exclude_eclipsed	crates/rtklib2-formats/tests/ppp_reference.rs::precise_runs_agree_with_c crates/rtklib2-core/src/ppp/tests.rs::a_satellite_of_unknown_attitude_is_out_in_the_shadow		
 src/ppp.c	243	yaw_nominal	PPP	Done	crates/rtklib2-core/src/attitude.rs::nominal_yaw	crates/rtklib2-formats/tests/satellite_antenna_reference.rs::phase_windup_equals_c		
 src/ppp.c	249	yaw_angle	PPP	Done	crates/rtklib2-core/src/attitude.rs::nominal_yaw	crates/rtklib2-formats/tests/satellite_antenna_reference.rs::phase_windup_equals_c		
 src/ppp.c	259	sat_yaw	PPP	Done	crates/rtklib2-core/src/attitude.rs::satellite_axes	crates/rtklib2-formats/tests/satellite_antenna_reference.rs::phase_windup_equals_c		
@@ -303,7 +303,7 @@ src/ppp.c	336	varerr	PPP	Done	crates/rtklib2-core/src/ppp/residuals.rs::measurem
 src/ppp.c	382	initx	PPP	Done	crates/rtklib2-core/src/rtk/state.rs::init	crates/rtklib2-formats/tests/ppp_reference.rs::str_runs_agree_with_c crates/rtklib2-formats/tests/ppp_reference.rs::wut_runs_agree_with_c		
 src/ppp.c	391	gfmeas	PPP	Done	crates/rtklib2-core/src/ppp/slip.rs::measure	crates/rtklib2-formats/tests/ppp_reference.rs::made_runs_agree_with_c		
 src/ppp.c	401	mwmeas	PPP	Done	crates/rtklib2-core/src/ppp/slip.rs::measure	crates/rtklib2-formats/tests/ppp_reference.rs::made_runs_agree_with_c		
-src/ppp.c	414	corr_meas	PPP	Planned				
+src/ppp.c	414	corr_meas	PPP	Partly	crates/rtklib2-core/src/ppp/slip.rs::combination	crates/rtklib2-formats/tests/ppp_reference.rs::precise_runs_agree_with_c	ionosphere-free combination only; missing: code biases	
 src/ppp.c	454	detslp_ll	PPP	Done	crates/rtklib2-core/src/ppp/slip.rs::detect_loss_of_lock	crates/rtklib2-formats/tests/ppp_reference.rs::made_runs_agree_with_c		
 src/ppp.c	470	detslp_gf	PPP	Done	crates/rtklib2-core/src/ppp/slip.rs::detect_jumps	crates/rtklib2-formats/tests/ppp_reference.rs::made_runs_agree_with_c crates/rtklib2-core/src/ppp/tests.rs::slips_start_the_bias_again_and_an_outage_removes_it		
 src/ppp.c	499	detslp_mw	PPP	Done	crates/rtklib2-core/src/ppp/slip.rs::detect_jumps	crates/rtklib2-formats/tests/ppp_reference.rs::made_runs_agree_with_c		
@@ -312,17 +312,17 @@ src/ppp.c	619	udclk_ppp	PPP	Done	crates/rtklib2-core/src/ppp/update.rs::update_c
 src/ppp.c	640	udtrop_ppp	PPP	Done	crates/rtklib2-core/src/ppp/update.rs::update_troposphere	crates/rtklib2-formats/tests/ppp_reference.rs::str_runs_agree_with_c crates/rtklib2-formats/tests/ppp_reference.rs::wut_runs_agree_with_c		
 src/ppp.c	667	udiono_ppp	PPP	Planned				
 src/ppp.c	742	uddcb_ppp	PPP	Planned				
-src/ppp.c	753	udbias_ppp	PPP	Partly	crates/rtklib2-core/src/ppp/slip.rs::update_biases	crates/rtklib2-formats/tests/ppp_reference.rs::made_runs_agree_with_c	ionosphere-free combination only; missing: other ionosphere options, day boundary reset	
+src/ppp.c	753	udbias_ppp	PPP	Partly	crates/rtklib2-core/src/ppp/slip.rs::update_biases	crates/rtklib2-formats/tests/ppp_reference.rs::made_runs_agree_with_c	ionosphere-free combination only; missing: other ionosphere options	
 src/ppp.c	844	udstate_ppp	PPP	Partly	crates/rtklib2-core/src/ppp.rs::time_update	crates/rtklib2-formats/tests/ppp_reference.rs::str_runs_agree_with_c	missing: ionosphere states	
 src/ppp.c	870	satantpcv	PPP	Done	crates/rtklib2-core/src/precise/antenna.rs::range_corrections	crates/rtklib2-formats/tests/satellite_antenna_reference.rs::nadir_variation		
 src/ppp.c	889	trop_model_prec	PPP	Done	crates/rtklib2-core/src/ppp/residuals.rs::troposphere	crates/rtklib2-formats/tests/ppp_reference.rs::str_runs_agree_with_c crates/rtklib2-formats/tests/ppp_reference.rs::wut_runs_agree_with_c		
 src/ppp.c	917	model_trop	PPP	Done	crates/rtklib2-core/src/ppp/residuals.rs::troposphere	crates/rtklib2-formats/tests/ppp_reference.rs::str_runs_agree_with_c		
 src/ppp.c	941	model_iono	PPP	Planned				
-src/ppp.c	969	ppp_res	PPP	Partly	crates/rtklib2-core/src/ppp/residuals.rs::residuals	crates/rtklib2-formats/tests/ppp_reference.rs::str_runs_agree_with_c crates/rtklib2-formats/tests/ppp_reference.rs::wut_runs_agree_with_c	ionosphere-free combination only; missing: antennas, phase wind-up, ionosphere states, code delay rows	
+src/ppp.c	969	ppp_res	PPP	Partly	crates/rtklib2-core/src/ppp/residuals.rs::residuals	crates/rtklib2-formats/tests/ppp_reference.rs::str_runs_agree_with_c crates/rtklib2-formats/tests/ppp_reference.rs::wut_runs_agree_with_c crates/rtklib2-formats/tests/ppp_reference.rs::precise_runs_agree_with_c	ionosphere-free combination only; missing: ionosphere states, code delay rows	
 src/ppp.c	1132	pppnx	PPP	Out			replaced by Rust means: the store holds only the states in use	yes
 src/ppp.c	1137	update_stat	PPP	Done	crates/rtklib2-core/src/ppp.rs::store_result	crates/rtklib2-formats/tests/ppp_reference.rs::str_runs_agree_with_c crates/rtklib2-formats/tests/ppp_reference.rs::wut_runs_agree_with_c		
 src/ppp.c	1197	test_hold_amb	PPP	Out			dead code in C: the ambiguity step is a stub	
-src/ppp.c	1221	pppos	PPP	Partly	crates/rtklib2-core/src/ppp.rs::solve	crates/rtklib2-formats/tests/ppp_reference.rs::str_runs_agree_with_c crates/rtklib2-formats/tests/ppp_reference.rs::wut_runs_agree_with_c crates/rtklib2-formats/tests/ppp_reference.rs::made_runs_agree_with_c	broadcast orbits only; missing: tides, eclipse rule, precise and corrected orbits	yes
+src/ppp.c	1221	pppos	PPP	Partly	crates/rtklib2-core/src/ppp.rs::solve	crates/rtklib2-formats/tests/ppp_reference.rs::str_runs_agree_with_c crates/rtklib2-formats/tests/ppp_reference.rs::wut_runs_agree_with_c crates/rtklib2-formats/tests/ppp_reference.rs::made_runs_agree_with_c crates/rtklib2-formats/tests/ppp_reference.rs::precise_runs_agree_with_c	missing: corrected orbits	yes
 src/ppp_ar.c	17	ppp_ar	PPP	Out			stub in C: returns 0 (src/ppp_ar.c)	yes
 src/preceph.c	69	init_bias_ix	Precise products and antennas	New				
 src/preceph.c	104	code2sys	Precise products and antennas	Done	crates/rtklib2-formats/src/sp3.rs::satellite	crates/rtklib2-formats/tests/precise_reference.rs::sp3_records		

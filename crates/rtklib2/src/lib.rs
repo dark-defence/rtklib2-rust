@@ -85,7 +85,8 @@
 //!   time interpolation of the base.
 //! - Compute a precise point position (PPP) with one receiver from the carrier phases
 //!   and the pseudoranges ([`ppp::Ppp`]): kinematic, static or a given position, with
-//!   the ionosphere-free combination and broadcast orbits. The programs do not have it.
+//!   the ionosphere-free combination and broadcast or precise orbits and clocks, antenna
+//!   and wind-up corrections and tides. The programs do not have it.
 //! - Run the single point or the relative engine over all epochs of a rover and a base
 //!   that are in memory ([`post::process`]): a relative run forward, backward or
 //!   combined, a single point run always forward.

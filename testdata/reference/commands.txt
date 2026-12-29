@@ -13456,7 +13456,12 @@ testdata/precise/str1_rapid.sp3, testdata/precise/str1_rapid.clk and
 testdata/earth/str1_rapid.erp are cuts of the orbit, clock and Earth rotation files of the
 experimental rapid product of Geoscience Australia for day 300 of 2026 (27 October), GPS
 only, 5 minute orbits and clocks, frame igs20, public bucket ga-gnss-products-v1 on Amazon
-S3. The files say "FILE NOT FOR OPERATIONAL USE - EXPERIMENTAL".
+S3. The files say "FILE NOT FOR OPERATIONAL USE - EXPERIMENTAL". Their terms are those of
+CC BY 4.0; they are marked experimental and are not for operational use. Source:
+
+  https://ga-gnss-products-v1.s3.amazonaws.com/public/2442/GAG0EXPRAP_20263000000_01D_05M_ORB.SP3.gz
+  https://ga-gnss-products-v1.s3.amazonaws.com/public/2442/GAG0EXPRAP_20263000000_01D_05M_CLK.CLK.gz
+  https://ga-gnss-products-v1.s3.amazonaws.com/public/2442/GAG0EXPRAP_20263000000_01D_05M_ERP.ERP.gz
 
 Attribution and license: © Commonwealth of Australia (Geoscience Australia) 2026, Creative
 Commons Attribution 4.0 International, https://creativecommons.org/licenses/by/4.0/, as in
@@ -13600,7 +13605,8 @@ stored) against its IGS20 position in the header of the clock file. Good to a fe
 centimetres.
 
 The clock file gives every satellite clock a standard deviation of 4.24E-9 s (1.27 m), the
-same for all satellites. RTKLIB-EX adds it to the variance of every code and phase row, so
+same for all satellites.
+The runs *_nosig* read a changed copy of the clock file, without that value. RTKLIB-EX adds it to the variance of every code and phase row, so
 the float solution hardly converges. The runs *_nosig use the clock file without that
 value (the sed line of the script). Error of the last epoch, 3D, in metres:
 
@@ -13614,9 +13620,10 @@ No run has satellite antennas: the repository has no IGS20 antennas of these sat
 With offsets that were estimated from the broadcast and precise orbits (not stored) the
 last error of ppp_rapid_static_nosig_tide was 0.04 m.
 
-Tests: crates/rtklib2-formats/tests/ppp_reference.rs compares the runs without tides,
-eclipse test and day-boundary reset (prec_base, satant, rcvant, windup, ant, kine, made,
-rapid_static, rapid_static_nosig). The others wait for these switches in the engine.
+Tests: crates/rtklib2-formats/tests/ppp_reference.rs compares the 19 runs prec_base, satant,
+rcvant, windup, ant, kine, tide1, tide2, tide4, gps, all, made, night, midnight,
+rapid_static, rapid_static_tide, rapid_static_nosig, rapid_static_nosig_tide and
+rapid_kine_nosig_tide.
 prec_gal (Galileo alone) is not compared: with precise products RTKLIB-EX starts the clock
 of every system at that of GPS, which without a GPS satellite is 0 up to rounding, so
 whether the clock is estimated follows the last digits of the run.

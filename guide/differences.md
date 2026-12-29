@@ -35,9 +35,9 @@ changes do not prove that the current version agrees on those targets.
 - No moving base.
 - With the ionosphere-free combination RTK stays float.
 - PPP is in the library (`rtklib2_core::ppp`), not in the commands. It takes the
-  ionosphere-free combination and broadcast orbits only: no precise or corrected orbits, no
-  ionosphere estimate or model, no tides, no antenna corrections, no phase wind-up and no
-  status file. On a stored hour of one station the position is about 1 m from the header one.
+  ionosphere-free combination and broadcast or precise orbits and clocks: no corrected
+  orbits, no ionosphere estimate or model and no status file. With broadcast orbits the
+  position of a stored hour of one station is about 1 m from the header one.
 - The library takes precise orbits and clocks in the single point and RTK engines; the
   programs do not. GLONASS needs a broadcast record for its channel.
 - The RTK engine corrects for receiver antennas. One GPS value of a frequency slot serves
@@ -45,12 +45,13 @@ changes do not prove that the current version agrees on those targets.
   (L5 of most antennas, and the fourth frequency) gets the antenna delta only, dates and
   serial numbers of an entry are not used (the first entry counts) and the header line
   `ANTENNA: DELTA X/Y/Z` is not read.
-- Of the satellite antennas the engines apply the offsets only, to precise orbits. The
-  variation with the nadir angle and the phase wind-up are library functions for a method
-  of the caller. A satellite has one yaw attitude, with no rules by type and no limit of
+- Of the satellite antennas the single point and RTK engines apply the offsets only, to
+  precise orbits. The PPP engine also applies the variation with the nadir angle and the
+  phase wind-up when its options ask for them. A satellite has one yaw attitude, with no rules by type and no limit of
   the yaw rate, as in RTKLIB-EX. The programs read no satellite antenna file
   (`file-satantfile`).
-- RTK applies the tides of `pos1-tidecorr`, in relative positioning only. RTK learns a
+- RTK applies the tides of `pos1-tidecorr`, in relative positioning only; PPP applies them
+  too. RTK learns a
   channel bias of single GLONASS and SBAS satellites only at a hold of fixed integers,
   with the GLONASS mode `fix-and-hold`. Its ionosphere options are off, ionosphere-free
   combination and estimate only.
@@ -2958,7 +2959,9 @@ These behaviors of the C code are kept on purpose.
   update, its phase row stays in that round. The variance of the ionosphere-free
   combination is 9 times that of one measurement (RTK of rtklib2 takes the exact factor).
   The estimated zenith delay starts at 0 above 10 km or below -100 m. The noise of a phase
-  bias is in m.
+  bias is in m. With precise products the standard deviation of each satellite clock
+  enters every phase and code row. With the option that leaves out eclipsed satellites a
+  satellite without a known antenna type counts as Block IIA (`src/ppp.c`, lines 207-240).
 - rtklib2 does: The same, so that results can be compared with those of RTKLIB-EX.
 - Effect: As above.
 

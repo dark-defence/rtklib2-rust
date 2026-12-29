@@ -11,9 +11,9 @@
 //! either. With broadcast orbits and clocks the position is about 1 m from the header position
 //! on a stored hour of one station.
 //!
-//! In this version [`Ppp::new`] refuses the estimated and the broadcast ionosphere, the
-//! corrected orbits and tides. The default options are those of RTKLIB-EX, so a caller sets [`PppOptions::ionosphere`] to
-//! [`PppIonosphere::IonoFree`]:
+//! In this version [`Ppp::new`] refuses the estimated and the broadcast ionosphere and the
+//! corrected orbits. The default options are those of RTKLIB-EX, so a caller sets
+//! [`PppOptions::ionosphere`] to [`PppIonosphere::IonoFree`]:
 //!
 //! ```
 //! use rtklib2_core::ephemeris::Navigation;
@@ -47,14 +47,19 @@
 //! ([`PppOptions::satellite_variation`]) and the phase wind-up
 //! ([`PppOptions::phase_windup`]).
 //!
+//! The tides ([`PppOptions::tides`]) move the receiver.
+//! [`PppOptions::exclude_eclipsed`] leaves out satellites in the shadow of the Earth, and
+//! [`PppOptions::day_boundary_reset`] starts the phase biases again at the start of a day.
+//!
 //! # One epoch
 //!
 //! The single point position of the receiver (with the broadcast ionosphere and the
-//! Saastamoinen model), then the time update of the states, the satellite positions, and up
-//! to 8 rounds of: residuals of the predicted states, measurement update, residuals of the
-//! new states. A round ends the epoch when no residual of the new states is above 4 times
-//! its standard deviation; else the satellite with the largest one is left out for the rest
-//! of the epoch. Without a result the states keep the prediction.
+//! Saastamoinen model), then the time update of the states, the satellite positions, the
+//! eclipse test, the tides of the predicted position, and up to 8 rounds of: residuals of
+//! the predicted states, measurement update, residuals of the new states. A round ends the
+//! epoch when no residual of the new states is above 4 times its standard deviation; else
+//! the satellite with the largest one is left out for the rest of the epoch. Without a
+//! result the states keep the prediction.
 //!
 //! The states are the position (with [`PppOptions::dynamics`] also velocity and
 //! acceleration), one receiver clock for GPS (with QZSS and SBAS), GLONASS, Galileo, BeiDou
