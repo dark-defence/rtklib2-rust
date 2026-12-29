@@ -13419,4 +13419,17 @@ aa35a048b0c57b29154335116ccb5340c3351385e5b0fb866db08fcab2cd7935 40710 testdata/
 67201143e7410f75ff6156feaa8acc4cc015e42b940ea74272c0fd36de689256 196718 testdata/rinex/ppp_made_jump.rnx
 203f91050ebc2c38d292525f90da6ed5b36eb06f716d6201d793d722ea36ab2b 194678 testdata/rinex/ppp_made_slip.rnx
 
+ppp_str_mops_each_call.pos and .pos.stat are the run ppp_str_mops of a C program with one
+changed line in sbas.c (function sbstropcorr): the line "if (zh == 0.0 || ..." reads
+"if (1 ||", so that the zenith delays are computed at each call and not kept while the
+place moves less than 1E-7 rad or 1 m. The other files of section 2 and the other 9 runs
+give the same bytes with this program. The difference of the two programs on ppp_str_mops
+is at most: position 3E-4 m, receiver clock 0.002 ns, pseudorange residual 6E-4 m, phase
+residual 4E-4 m, phase bias 0.01 m.
+
+Size and SHA-256 of the two files:
+
+5f1dbfd66804019153e0993ea6e88e739d6fc02bc6a981aa10c5eba3f9339706 16608 testdata/reference/ppp_str_mops_each_call.pos
+d92db766b0598cd53a530fbba591e9bc7ae0832e2801fda55643f13fc7355639 262741 testdata/reference/ppp_str_mops_each_call.pos.stat
+
 Tests: crates/rtklib2-formats/tests/ppp_reference.rs.
