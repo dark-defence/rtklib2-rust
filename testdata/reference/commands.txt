@@ -13049,3 +13049,53 @@ a594b7ff4e0896f6c1d4f01d72d2250a27c39b47c16f90a78419729b997a15eb 2085 testdata/r
 bc41507ff681f2ac72b8754c24601e1d2e7709a4302337e6a45ac30e07d91c33 3272 testdata/reference/rtk_tides_ar7.pos
 7333a72ca96c691d44666f8da432d1ec0034c1da30458ed4997c56c7b9c79286 51136 testdata/reference/rtk_tides_ar7.pos.stat
 b79a922a8950c8eb33a10c0a38399f14a01fb93cd7240812fb5445ac22ac098b 3272 testdata/reference/rtk_tides_rover_only2.pos
+
+## 74. State space corrections of RTCM 3 (2026-12-29)
+
+Linux x86-64, gcc 13.3.0 (Ubuntu 13.3.0-6ubuntu2~24.04.2). Messages 1057 to 1068, 1240 to
+1270 and 4076, and their values as RTKLIB-EX 2.5.1 (commit 62d4677) with unchanged sources
+decodes them, in testdata/reference/ssr_messages.txt. All values are made up; no message
+comes from a provider. A driver, not stored, writes the three files. C = the source folder
+of the reference commit. It is linked with the library sources of $C/src, built with
+
+  F="-O2 -ffp-contract=off -w -std=c99 -I$C/src -DTRACE -DENAGLO -DENAQZS -DENAGAL -DENACMP -DENAIRN -DNFREQ=4 -DNEXOBS=3"
+
+and run as ssr_driver <root of the repository>. The decoder starts at 2026-10-27 00:30:00
+GPS time for each file and takes each message with decode_rtcm3; its corrections are
+cleared before each message, so each line is of that message.
+
+testdata/rtcm/ssr_kinds.rtcm3: 84 messages, 7 kinds (orbit, clock, code bias, combined,
+accuracy, high-rate clock, phase bias) of 6 systems, in the RTCM numbers and in message
+4076, 6 satellites each. gen_rtcm3 of the library wrote them, but 1258, 1261, 1269 and
+1270 are written bit by bit with the field widths of the decoder: the encoder of the
+library has other widths for the first two and swaps the systems of the last two.
+
+testdata/rtcm/ssr_edges.rtcm3, written bit by bit: the sync flag; heads one byte short and
+heads alone; 4076 subtypes with no data; the last record or the last bias cut off by one
+byte; unknown satellites and signals and one signal twice; the largest and smallest field
+values; all 32 signal numbers of each system in both forms; the 16 interval numbers; a day
+and a week change both ways; VTEC of 1, 2 and 4 layers; VTEC that is too short.
+
+Where RTKLIB-EX loses values or reads outside its data, the lines of the file are not its
+result for the stored message:
+
+- A phase bias message with an RTCM number: the last bias of the last satellite is lost.
+  The values are of the same message with 3 zero bytes more. For the message with the last
+  bias cut by one byte, the values are of the whole message.
+- VTEC of 2 or 4 layers: only the last layer keeps its coefficients. Each layer is read
+  from a message with that layer alone.
+- VTEC of degree and order 16: the arrays end before the values. They are written as the
+  integers of the message divided by 200.
+- VTEC that is too short is not given to the decoder: the line has the return value -1.
+- 4076 subtype 201 is not passed on: the values are of the same content as message 1264.
+
+A second build of the driver with the address and undefined behaviour checks of the
+compiler wrote the same bytes. Its one report is in the encoder of the library (a shift of
+a field of 0 bits, rtkcmn.c, called by encode_ssr1). Each run was made twice with equal
+bytes.
+
+Size and SHA-256:
+
+15e8be4a435ecc02c847b5bba2eae34416b071813c4d7f1271f14d9afaabc338 7996 testdata/rtcm/ssr_kinds.rtcm3
+874f63567291189b3c7e0fb9ee1716656b8c52dd71f409f3b25393368dfbecb1 13245 testdata/rtcm/ssr_edges.rtcm3
+896db532e5396d58a3c38cf002c3b068258250685ed09fd1d0aa3153c5f0d24a 126350 ssr_messages.txt
