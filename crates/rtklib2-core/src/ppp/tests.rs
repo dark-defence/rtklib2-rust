@@ -40,10 +40,9 @@ fn refused(change: impl Fn(&mut PppOptions)) -> Option<Error> {
 #[test]
 fn options_that_are_not_valid_or_not_there_are_refused() {
     assert_eq!(refused(|_| ()), None);
-    let invalid: [fn(&mut PppOptions); 15] = [
+    let invalid: [fn(&mut PppOptions); 14] = [
         |o| o.ionosphere = PppIonosphere::Broadcast,
         |o| o.ionosphere = PppIonosphere::Estimate,
-        |o| o.ephemeris = EphemerisSource::Precise,
         |o| o.ephemeris = EphemerisSource::CorrectedAntenna,
         |o| o.antenna_variation = true,
         |o| o.tides.solid = true,
@@ -729,4 +728,37 @@ fn each_slot_has_its_own_mask() {
     assert!(used(45.0, 30.0));
     assert!(!used(45.0, 10.0));
     assert!(!used(35.0, 30.0));
+}
+
+/// RTKLIB-EX starts the clock of every system at that of GPS with precise orbits and
+/// clocks, and with the offset of the system with broadcast ones.
+#[test]
+fn clocks_start_without_system_offsets_with_precise_products() {
+    for (ephemeris, offset) in [
+        (EphemerisSource::Broadcast, 1e-6),
+        (EphemerisSource::Precise, 0.0),
+    ] {
+        let mut o = options();
+        o.ephemeris = ephemeris;
+        let mut ppp = Ppp::new(o).unwrap();
+        ppp.kept.clock_bias = 1e-3;
+        ppp.kept.time_offsets = vec![TimeOffset {
+            system: System::Glonass,
+            offset: 1e-6,
+        }];
+        let time = Time::from_gps_week(2442, 0.0).unwrap();
+        let satellites = Vec::new();
+        let epoch = ObsEpoch {
+            time,
+            satellites,
+            code_selection: None,
+        };
+        ppp.time_update(&epoch, &[], &Navigation::new(Vec::new(), None));
+        let clocks = ppp.states().clocks;
+        let glonass = clocks[1].unwrap().value;
+        assert!(
+            (glonass - CLIGHT * (1e-3 + offset)).abs() < 1e-6,
+            "{glonass}"
+        );
+    }
 }

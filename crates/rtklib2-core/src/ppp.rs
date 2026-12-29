@@ -6,13 +6,13 @@
 //! from the pseudoranges and the carrier phases, as the PPP modes of RTKLIB-EX do. The
 //! position can move ([`PppMode::Kinematic`]), stand ([`PppMode::Static`]) or be given
 //! ([`PppMode::Fixed`]). The engine takes the ionosphere-free combination of two frequency
-//! slots, broadcast orbits and clocks, and the troposphere models and estimates of
+//! slots, broadcast or precise orbits and clocks, and the troposphere models and estimates of
 //! [`PppTroposphere`]. The phase ambiguities stay float: RTKLIB-EX does not fix them
 //! either. With broadcast orbits and clocks the position is about 1 m from the header position
 //! on a stored hour of one station.
 //!
 //! In this version [`Ppp::new`] refuses the estimated and the broadcast ionosphere, the
-//! precise and the corrected orbits, tides and antenna corrections. The default options are
+//! corrected orbits, tides and antenna corrections. The default options are
 //! those of RTKLIB-EX, so a caller sets [`PppOptions::ionosphere`] to
 //! [`PppIonosphere::IonoFree`]:
 //!
@@ -222,7 +222,10 @@ pub struct PppOptions {
     /// Limit of the mean position variance (m^2) below which the time update has the
     /// acceleration term.
     pub position_variance_limit: f64,
-    /// Orbits and clocks. [`Ppp::new`] takes [`EphemerisSource::Broadcast`] only.
+    /// Orbits and clocks. [`Ppp::new`] takes [`EphemerisSource::Broadcast`] and
+    /// [`EphemerisSource::Precise`]. Precise orbits and clocks come from
+    /// [`Navigation::precise`]; with the antennas of the satellites there, the positions are
+    /// those of the antenna phase centers.
     pub ephemeris: EphemerisSource,
     /// Antenna of the receiver. [`Ppp::new`] takes the default (none) only.
     pub antenna_rover: ReceiverAntenna,
@@ -339,7 +342,10 @@ impl PppOptions {
         let position_ok = position.is_none_or(|p| p.iter().all(|v| v.is_finite()));
         // what the engine does not have
         let supported = self.ionosphere == PppIonosphere::IonoFree
-            && self.ephemeris == EphemerisSource::Broadcast
+            && matches!(
+                self.ephemeris,
+                EphemerisSource::Broadcast | EphemerisSource::Precise
+            )
             && self.antenna_rover == ReceiverAntenna::default()
             && !self.antenna_variation
             && !(self.tides.solid || self.tides.ocean || self.tides.pole)
@@ -536,8 +542,8 @@ impl Ppp {
     /// Gives [`Error::InvalidOptions`] when the number of frequencies is not 1 to 4, a number
     /// is not finite, a noise, ratio, factor, limit or threshold is below 0, the fixed
     /// position is not finite, or an option asks for what the engine does not have: an
-    /// ionosphere other than [`PppIonosphere::IonoFree`], orbits other than
-    /// [`EphemerisSource::Broadcast`], a receiver antenna, its variation, a tide or ocean
+    /// ionosphere other than [`PppIonosphere::IonoFree`], orbits with corrections
+    /// ([`EphemerisSource::CorrectedAntenna`], [`EphemerisSource::CorrectedMass`]), a receiver antenna, its variation, a tide or ocean
     /// loading. Gives [`Error::RoverPositionUnknown`] when the fixed position is three zeros.
     pub fn new(options: PppOptions) -> Result<Ppp, Error> {
         options.validate()?;
@@ -724,7 +730,11 @@ impl Ppp {
             System::BeiDou,
             System::Navic,
         ];
-        update_clocks(states, kept.clock_bias, systems.map(|s| kept.offset(s)));
+        // RTKLIB-EX starts every clock at that of GPS with precise orbits and clocks: they
+        // have one time scale
+        let precise = options.ephemeris == EphemerisSource::Precise;
+        let offsets = systems.map(|s| if precise { 0.0 } else { kept.offset(s) });
+        update_clocks(states, kept.clock_bias, offsets);
         if matches!(
             options.troposphere,
             PppTroposphere::EstimateZenith | PppTroposphere::EstimateZenithAndGradient
