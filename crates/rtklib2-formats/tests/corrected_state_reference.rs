@@ -1,0 +1,307 @@
+//! Satellite states and engine runs with state space corrections against RTKLIB-EX.
+//!
+//! `testdata/reference/ssr_states.txt` and `ssr_states_aode.txt` hold the states that
+//! RTKLIB-EX (commit 62d4677) gave with the made-up corrections of
+//! `testdata/rtcm/str1_ssr_60s.rtcm3`, and the `.pos` files `spp_ssr_*` and `rtk_ssr_*`
+//! the solutions of its program `rnx2rtkp` (`testdata/reference/commands.txt`, section
+//! 75). RTKLIB-EX looks for the record of a BeiDou correction by the field AODE of a
+//! RINEX file, so it has two sets of values: for the stored navigation file, and for a
+//! file in which that field holds the number of the decoded records, `(toc / 720) mod
+//! 240`.
+
+mod common;
+
+use std::collections::BTreeMap;
+use std::rc::Rc;
+
+use common::{read_bytes, read_reference_text, read_rtcm3_frames, str1_nav, testdata};
+use rtklib2_core::corrections::{
+    ClockCorrection, CorrectionPart, Corrections, HighRateClock, OrbitCorrection, RangeAccuracy,
+    Validity,
+};
+use rtklib2_core::ephemeris::{EphemerisSource, Navigation, SatState};
+use rtklib2_core::precise::PreciseProducts;
+use rtklib2_core::sat::{Satellite, System};
+use rtklib2_core::time::{CalendarFields, Time};
+use rtklib2_formats::antex::read_antenna_file;
+use rtklib2_formats::rtcm3::{Rtcm3Decoder, Rtcm3Output};
+
+/// The pseudorange of each observation of the reference (m).
+const RANGE: f64 = 2.2e7;
+
+/// Bound of a position (m): this value, plus [`AXIS_BOUND_M_PER_S`] times the length of
+/// the orbit offset over the speed of the satellite. The second term is for the along
+/// axis of a satellite that stands nearly still in the Earth-fixed frame. The bounds of a
+/// state come from the states of RTKLIB-EX with each sine, cosine and arc tangent moved by
+/// up to a unit in the last place: positions moved by 2.4e-8 m (1.6e-5 m for BeiDou GEO
+/// and QZSS), velocities by 7.6e-5 m/s and clocks by 1.5e-14 s.
+const POSITION_BOUND_M: f64 = 2e-7;
+const AXIS_BOUND_M_PER_S: f64 = 2e-4;
+const VELOCITY_BOUND_M_PER_S: f64 = 2e-4;
+const CLOCK_BOUND_S: f64 = 1e-13;
+
+/// Relative bound of a clock drift and of a variance.
+const RELATIVE_BOUND: f64 = 1e-15;
+
+/// The lines of the reference: the states and the lines without a state of the systems but
+/// BeiDou, and all BeiDou lines and those without a state.
+const OTHER_STATES: usize = 425;
+const OTHER_NONE: usize = 36;
+const BEIDOU_LINES: usize = 290;
+const BEIDOU_NONE: usize = 22;
+
+fn start() -> Time {
+    let fields = CalendarFields::from_raw([2026.0, 10.0, 27.0, 0.0, 0.0, 0.0]);
+    Time::from_calendar(fields).unwrap()
+}
+
+/// The corrections of the stream up to the epoch `seconds` after the start.
+fn stream_corrections(seconds: f64) -> Corrections {
+    let bytes = read_bytes("rtcm/str1_ssr_60s.rtcm3");
+    let mut decoder = Rtcm3Decoder::new();
+    decoder.set_time(start());
+    let mut store = Corrections::default();
+    for frame in &read_rtcm3_frames(&bytes, 4096).0 {
+        let output = decoder.decode_frame(frame).unwrap();
+        let Rtcm3Output::Corrections(message) = output else {
+            panic!("{output:?}");
+        };
+        if message.time - start() > seconds + 0.5 {
+            break;
+        }
+        message.apply(&mut store);
+    }
+    store
+}
+
+/// The made-up antennas of the reference.
+fn antennas() -> PreciseProducts {
+    let file = read_antenna_file(testdata("antenna/sat_run.atx")).unwrap();
+    let mut products = PreciseProducts::default();
+    products.antennas = file.satellite_antennas(start());
+    products
+}
+
+/// The stored navigation data of the station STR1, with the antennas.
+fn stored_nav() -> Navigation {
+    let mut nav = str1_nav();
+    nav.set_precise(Some(antennas()));
+    nav
+}
+
+/// [`stored_nav`] with the BeiDou records numbered as the decoded ones.
+fn numbered_nav() -> Navigation {
+    let mut nav = stored_nav();
+    let mut records = nav.ephemerides().to_vec();
+    let mut changed = 0;
+    for eph in &mut records {
+        if eph.satellite.system() == System::BeiDou {
+            let (_, seconds) = eph.toc.gps_to_bdt().to_bdt_week();
+            let number = (seconds / 720.0) as i32 % 240;
+            changed += usize::from(eph.iode != number);
+            eph.iode = number;
+        }
+    }
+    assert!(changed > 400, "{changed}");
+    nav.replace_ephemerides(records);
+    nav
+}
+
+/// One state of the reference.
+struct Line {
+    /// `epoch <seconds> <source> <satellite>` or `case <name> <source> <satellite>`.
+    name: String,
+    kind: String,
+    label: String,
+    source: EphemerisSource,
+    satellite: Satellite,
+    /// Health and the nine values; `None` when RTKLIB-EX gives no state.
+    values: Option<(u32, [f64; 9])>,
+}
+
+fn number<T: std::str::FromStr>(word: &str) -> T {
+    word.parse().unwrap_or_else(|_| panic!("number {word}"))
+}
+
+fn state_line(line: &str) -> Line {
+    let words: Vec<&str> = line.split(' ').collect();
+    let source = match words[2] {
+        "apc" => EphemerisSource::CorrectedAntenna,
+        "com" => EphemerisSource::CorrectedMass,
+        other => panic!("source {other}"),
+    };
+    let values = (words[4] == "1").then(|| {
+        let values: Vec<f64> = words[6..].iter().map(|w| number(w)).collect();
+        (number(words[5]), values.try_into().unwrap())
+    });
+    Line {
+        name: words[..4].join(" "),
+        kind: words[0].to_owned(),
+        label: words[1].to_owned(),
+        source,
+        satellite: number(words[3]),
+        values,
+    }
+}
+
+/// The time of two words, whole seconds and fraction; `None` for `0 0`.
+fn time_of(words: &[&str]) -> Option<Time> {
+    let secs: i64 = number(words[0]);
+    (secs != 0).then(|| Time::from_parts(secs, number(words[1])).unwrap())
+}
+
+/// The corrections of an `input` line after the satellite and the time.
+fn input_corrections(satellite: Satellite, words: &[&str]) -> Corrections {
+    let value = |i: usize| number::<f64>(words[i]);
+    let mut store = Corrections::default();
+    if let Some(time) = time_of(&words[0..]) {
+        let validity = Validity::new(time, value(2), number(words[3]));
+        let offset = [value(5), value(6), value(7)];
+        let rate = [value(8), value(9), value(10)];
+        let orbit = OrbitCorrection::new(validity, number(words[4]), offset, rate);
+        store.apply(satellite, CorrectionPart::Orbit(orbit));
+    }
+    if let Some(time) = time_of(&words[11..]) {
+        let validity = Validity::new(time, value(13), number(words[14]));
+        let clock = ClockCorrection::new(validity, [value(15), value(16), value(17)]);
+        store.apply(satellite, CorrectionPart::Clock(clock));
+    }
+    if let Some(time) = time_of(&words[18..]) {
+        let validity = Validity::new(time, 0.0, number(words[20]));
+        let high = HighRateClock::new(validity, value(21));
+        store.apply(satellite, CorrectionPart::HighRateClock(high));
+    }
+    let validity = Validity::new(start(), 0.0, 0);
+    let accuracy = RangeAccuracy::new(validity, number(words[22]));
+    store.apply(satellite, CorrectionPart::Accuracy(accuracy));
+    store
+}
+
+/// The navigation data and the time of the observation of the states of one label.
+type Given = (Rc<Navigation>, Time);
+
+/// The data of each `input` line, by its name and satellite.
+fn inputs(nav: &Navigation) -> BTreeMap<String, Given> {
+    let text = read_reference_text("ssr_states.txt");
+    text.lines()
+        .filter_map(|line| line.strip_prefix("input "))
+        .map(|rest| {
+            let words: Vec<&str> = rest.split(' ').collect();
+            let mut own = nav.clone();
+            own.set_corrections(Some(input_corrections(number(words[1]), &words[4..])));
+            let given = (Rc::new(own), time_of(&words[2..]).unwrap());
+            (words[..2].join(" "), given)
+        })
+        .collect()
+}
+
+/// The states of a file of the reference, each with the navigation data and the time of
+/// its observation. The inputs of both files are those of `ssr_states.txt`.
+fn states(file: &str, nav: &Navigation) -> Vec<(Line, Given)> {
+    let inputs = inputs(nav);
+    let mut epochs: BTreeMap<String, Given> = BTreeMap::new();
+    read_reference_text(file)
+        .lines()
+        .map(|line| line.strip_prefix("aode ").unwrap_or(line))
+        .filter(|line| !line.starts_with("input "))
+        .map(|line| {
+            let line = state_line(line);
+            let given = if line.kind == "epoch" {
+                let given = epochs.entry(line.label.clone()).or_insert_with(|| {
+                    let seconds: f64 = number(&line.label);
+                    let mut own = nav.clone();
+                    own.set_corrections(Some(stream_corrections(seconds)));
+                    (Rc::new(own), start() + (seconds + 7.3))
+                });
+                given.clone()
+            } else {
+                inputs[&format!("{} {}", line.label, line.satellite)].clone()
+            };
+            (line, given)
+        })
+        .collect()
+}
+
+fn distance(a: &[f64], b: &[f64]) -> f64 {
+    a.iter()
+        .zip(b)
+        .map(|(a, b)| (a - b) * (a - b))
+        .sum::<f64>()
+        .sqrt()
+}
+
+fn state_of(line: &Line, nav: &Navigation, time: Time) -> Option<SatState> {
+    nav.satellite_state_from(line.source, line.satellite, time, time, RANGE)
+}
+
+/// Compares the states and gives the number of compared states and of lines with no
+/// state.
+fn compare(states: &[(Line, Given)]) -> (usize, usize) {
+    let (mut compared, mut none) = (0, 0);
+    let mut largest = [0.0f64; 4];
+    for (line, (nav, time)) in states {
+        let name = &line.name;
+        let got = state_of(line, nav, *time);
+        let Some((health, want)) = line.values else {
+            assert_eq!(got, None, "{name}");
+            none += 1;
+            continue;
+        };
+        let got = got.unwrap_or_else(|| panic!("no state: {name}"));
+        assert_eq!(got.health, health, "{name}");
+        let offset = nav
+            .corrections()
+            .and_then(|store| store.satellite(line.satellite))
+            .and_then(|entry| entry.orbit.as_ref())
+            .map_or(0.0, |orbit| distance(&orbit.offset, &[0.0; 3]));
+        let speed = distance(&want[3..6], &[0.0; 3]);
+        let position_bound = POSITION_BOUND_M + AXIS_BOUND_M_PER_S * offset / speed;
+        let position = distance(got.position.as_array(), &want[..3]);
+        let velocity = distance(&got.velocity, &want[3..6]);
+        let clock = (got.clock_bias - want[6]).abs();
+        assert!(position <= position_bound, "{name}: {position} m");
+        assert!(velocity <= VELOCITY_BOUND_M_PER_S, "{name}: {velocity} m/s");
+        assert!(clock <= CLOCK_BOUND_S, "{name}: {clock} s");
+        let drift = (got.clock_drift - want[7]).abs();
+        assert!(drift <= RELATIVE_BOUND * want[7].abs(), "{name}: {drift}");
+        let variance = (got.variance - want[8]).abs();
+        assert!(variance <= RELATIVE_BOUND * want[8], "{name}: {variance}");
+        for (largest, value) in largest.iter_mut().zip([position, velocity, clock, drift]) {
+            *largest = largest.max(value);
+        }
+        compared += 1;
+    }
+    println!(
+        "compared {compared}, no state {none}; largest position {:e} m, velocity {:e} m/s, \
+         clock {:e} s, drift {:e}",
+        largest[0], largest[1], largest[2], largest[3]
+    );
+    (compared, none)
+}
+
+fn is_beidou(line: &Line) -> bool {
+    line.satellite.system() == System::BeiDou
+}
+
+/// The stored file numbers its BeiDou records by AODE: a correction, which names a record
+/// by the number of the decoded records, finds none.
+#[test]
+fn states_of_the_stored_navigation_file() {
+    let nav = stored_nav();
+    let mut other = states("ssr_states.txt", &nav);
+    other.retain(|(line, ..)| !is_beidou(line));
+    assert_eq!(compare(&other), (OTHER_STATES, OTHER_NONE));
+    let beidou = states("ssr_states_aode.txt", &nav);
+    assert!(beidou.iter().all(|(line, ..)| is_beidou(line)));
+    assert_eq!(compare(&beidou), (0, BEIDOU_LINES));
+}
+
+/// With the BeiDou records numbered as the decoded ones, every system has states.
+#[test]
+fn states_of_records_with_the_numbers_of_the_messages() {
+    let all = states("ssr_states.txt", &numbered_nav());
+    let (beidou, other): (Vec<_>, Vec<_>) = all.into_iter().partition(|(line, ..)| is_beidou(line));
+    assert_eq!(compare(&other), (OTHER_STATES, OTHER_NONE));
+    let (compared, none) = compare(&beidou);
+    assert_eq!((compared + none, none), (BEIDOU_LINES, BEIDOU_NONE));
+}
