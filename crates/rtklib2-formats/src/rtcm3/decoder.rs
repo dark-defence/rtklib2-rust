@@ -62,7 +62,8 @@ pub(super) fn time_error(number: u16) -> Error {
 )]
 #[non_exhaustive]
 pub enum Rtcm3Output {
-    /// The frame gave no data: the message has no decoder in this version, an epoch of
+    /// The frame gave no data: the message has no decoder in this version (also a
+    /// message 4076 of a subtype that has none), an epoch of
     /// observation messages goes on, an ephemeris equals the stored record of its satellite
     /// (not with the option `all_ephemerides`), or the option `galileo_inav_only` or
     /// `galileo_fnav_only` drops a 1045 or 1046 message. RTKLIB-EX also gives no data for a

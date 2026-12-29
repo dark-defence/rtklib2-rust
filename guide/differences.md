@@ -8,7 +8,7 @@ Pages: [library](library.md), [convbin](convbin.md), [rnx2rtkp](rnx2rtkp.md),
 
 The rows of this page are listed by area, in this order: Time and coordinates (4);
 Navigation data (18); Positioning (3); RTK (9); Post-processing (7); Solution and text
-formats (10); Option files (2); RINEX (14); RTCM 3 (12); UBX (11); Converter (8);
+formats (10); Option files (2); RINEX (14); RTCM 3 (13); UBX (11); Converter (8);
 Streams and stream server (61); NTRIP (20); Programs (15). The group "Kept as in C"
 follows them.
 
@@ -66,11 +66,11 @@ changes do not prove that the current version agrees on those targets.
   SBAS satellite positions only.
 - No RINEX 4, no RTCM 2 conversion, no general receiver format support, and no decoding
   of UBX TRK-MEAS, TRK-D5 and TRK-SFRBX.
-- The RTCM 3 decoder reads no fields of the messages 1013, 1029 and 1041, of the
-  correction messages 1057 to 1068 and 1240 to 1270, and of message 4076. RTKLIB-EX
+- The RTCM 3 decoder reads no fields of the messages 1013, 1029 and 1041. RTKLIB-EX
   decodes them into its state; message 1041 is the NavIC ephemeris, which RTKLIB-EX
   decodes into an ephemeris of a NavIC satellite. Message 4073 is read by neither:
   RTKLIB-EX reads only its subtype and reports it as unsupported.
+- State space corrections are read and stored; no engine uses them.
 - The decoder of GPS and QZSS navigation messages reads no UTC parameters of the
   ionosphere page.
 - NavIC has no stored positioning comparison.
@@ -1350,6 +1350,20 @@ Each row below is complete on its own, with the C place at the reference commit.
   was generated and scalar counters. A bad received frame is counted and decoding goes
   on. An unavailable navigation record gives no frame.
 - Effect: A failure is seen by the caller.
+
+### KD-RS7
+
+- Kind: design choice.
+- Defined in: `rtklib2_core::corrections` (file
+  `crates/rtklib2-core/src/corrections.rs`).
+- C place: `src/rtklib.h`: type `ssr_t`, lines 844-860.
+- C does: The decoder writes the corrections into a table of its own, one row for each
+  satellite, and marks the changed rows. The provider and the solution number are dropped.
+  A code bias has 32 bits, and the ionosphere correction keeps no time.
+- rtklib2 does: Gives each message as a value and leaves the store to the caller. It keeps
+  provider and solution number in the message, a code bias in 64 bits and the time of the
+  ionosphere correction.
+- Effect: The values are those of C. A caller applies each message to its store.
 
 ## UBX
 
@@ -3041,3 +3055,17 @@ These behaviors of the C code are kept on purpose.
 - rtklib2 does: Does the same.
 - Effect: The status file has the values that C writes. A reader must not take them all
   as values of the epoch.
+
+### Messages of state space corrections
+
+- Kind: kept as in C.
+- Defined in: `rtklib2_formats::rtcm3::SsrMessage` (file
+  `crates/rtklib2-formats/src/rtcm3/ssr.rs`).
+- C place: `src/rtcm3.c`: functions `decode_ssr1` to `decode_ssr7`, lines 1637-2056.
+- C does: Of a cut message the records that fit are taken, and an unknown satellite or
+  signal is left out. The epoch of a BeiDou message counts as GPS time. A BeiDou orbit
+  record of an RTCM number has two issue fields of 10 and 8 bits, and the second one is
+  the issue of the ephemeris.
+- rtklib2 does: Does the same.
+- Effect: A provider that counts the BeiDou epoch in BeiDou time, or that puts the issue
+  elsewhere, is read wrong by both. No recording of these messages was compared.

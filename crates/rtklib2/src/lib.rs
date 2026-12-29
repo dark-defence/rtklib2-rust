@@ -111,6 +111,8 @@
 //!   messages with [`navmsg`].
 //! - Read and write RTCM 3 frames and messages
 //!   ([`rtcm3::Rtcm3Decoder`], [`rtcm3::Rtcm3Encoder`]).
+//! - Read state space corrections of RTCM 3 ([`rtcm3::SsrMessage`]) and keep them in a
+//!   store ([`corrections::Corrections`]); no engine uses them.
 //! - Write NMEA sentences RMC, GGA, GST, GSA and GSV ([`nmea`]), replace path keywords
 //!   ([`keywords::replace_keywords`]) and read or write time-tag bytes ([`timetag`]).
 //! - Build and parse NTRIP 1.0 protocol messages without I/O ([`ntrip`]). Use
@@ -278,8 +280,8 @@
 
 pub use rtklib2_core::Error as CoreError;
 pub use rtklib2_core::{
-    antenna, atmos, attitude, consts, coord, earth, ephemeris, geoid, geometry, lambda, obs, post,
-    precise, rtk, sat, signal, spp, tides, time,
+    antenna, atmos, attitude, consts, coord, corrections, earth, ephemeris, geoid, geometry,
+    lambda, obs, post, precise, rtk, sat, signal, spp, tides, time,
 };
 pub use rtklib2_formats::Error as FormatsError;
 pub use rtklib2_formats::{

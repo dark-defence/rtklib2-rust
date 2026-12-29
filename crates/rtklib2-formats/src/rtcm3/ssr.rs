@@ -168,6 +168,34 @@ struct Layout {
 
 /// One message of state space corrections.
 ///
+/// ```
+/// use rtklib2_core::corrections::Corrections;
+/// use rtklib2_core::sat::{Satellite, System};
+/// use rtklib2_core::time::Time;
+/// use rtklib2_formats::raw::{RawDecoder, RawEvent};
+/// use rtklib2_formats::rtcm3::Rtcm3Decoder;
+///
+/// // One frame of message 1058: the clock correction of G05.
+/// let bytes = [
+///     0xD3, 0x00, 0x12, 0x42, 0x22, 0xAA, 0x08, 0x20, 0x80, 0x00, 0x00, 0x22, 0x80, 0x27,
+///     0x10, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x4B, 0x3C, 0xDE,
+/// ];
+/// let mut decoder = Rtcm3Decoder::new();
+/// decoder.set_time(Time::from_gps_week(2442, 174_600.0)?);
+/// let mut events = Vec::new();
+/// decoder.push_bytes(&bytes, &mut events);
+/// let mut store = Corrections::default();
+/// for event in &events {
+///     if let RawEvent::Corrections(message) = event {
+///         message.apply(&mut store);
+///     }
+/// }
+/// let satellite = Satellite::new(System::Gps, 5)?;
+/// let clock = store.satellite(satellite).and_then(|entry| entry.clock.as_ref());
+/// assert_eq!(clock.map(|clock| clock.polynomial), Some([0.5, 0.0, 0.0]));
+/// # Ok::<(), rtklib2_core::Error>(())
+/// ```
+///
 /// Known differences from RTKLIB-EX, all in the VTEC message:
 ///
 /// - KD-RS2: each layer keeps its coefficients. RTKLIB-EX clears those of all layers for

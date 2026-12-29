@@ -56,6 +56,7 @@
 //! - KD-RC3, KD-RC4: [`StationInfo`].
 //! - KD-RC5, KD-RC6: [`Rtcm3Decoder`].
 //! - KD-RC7: [`Rtcm3Options::from_options`].
+//! - The labels `KD-RS` of the state space corrections: [`SsrMessage`].
 //! - KD-RM1: the MSM messages, in the module doc of the source file `rtcm3/msm.rs`.
 //! - KD-RE1 to KD-RE3, KD-RE5, KD-RE6: the ephemeris messages, in the module doc of
 //!   `rtcm3/eph.rs`; the week rule of KD-RE1 to KD-RE3 also in [`Rtcm3Decoder::set_time`].
