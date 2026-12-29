@@ -10,10 +10,12 @@ mod ppp_harness;
 
 use crate::common::{Largest, assert_pos_values, parse_pos_lines, read_reference_text};
 use crate::ppp_harness::{PPP_RUNS, Step, read_ppp_run, solve_run, status_epochs, step};
+use rtklib2_core::Error;
 use rtklib2_core::atmos::mops_delay;
 use rtklib2_core::consts::CLIGHT;
 use rtklib2_core::coord::EcefVector;
 use rtklib2_core::coord::{Geodetic, ecef_to_enu, ecef_to_geodetic};
+use rtklib2_core::ephemeris::Navigation;
 use rtklib2_core::obs::ObsEpoch;
 use rtklib2_core::ppp::{Ppp, PppEvent};
 use rtklib2_core::sat::{Satellite, System};
@@ -309,21 +311,7 @@ fn an_outlier_stays_out_of_its_epoch() {
         .expect("a used satellite")
         .satellite;
     let mut epoch = run.rover[40].clone();
-    for record in epoch.satellites.iter_mut() {
-        if record.satellite == satellite {
-            // the range 20 m longer in code and phase: no slip test sees it
-            for signal in record.signals.iter_mut() {
-                let frequency = match format!("{:?}", signal.code).chars().nth(1) {
-                    Some('1') => 1575.42e6,
-                    Some('2') => 1227.60e6,
-                    _ => 1176.45e6,
-                };
-                let cycles: f64 = 20.0 * frequency / CLIGHT;
-                signal.phase = signal.phase.map(|l| l + cycles);
-                signal.pseudorange = signal.pseudorange.map(|p| p + 20.0);
-            }
-        }
-    }
+    lengthen(&mut epoch, satellite, 20.0);
     let second = step(&mut ppp, &epoch, &run.nav);
     assert!(second.result.is_ok(), "{:?}", second.events);
     // one rejection, after the update: no later round tests the satellite again
@@ -343,6 +331,97 @@ fn an_outlier_stays_out_of_its_epoch() {
     assert_eq!(rejected, [(0, true)], "{:?}", second.events);
     let status = second.satellites.iter().find(|s| s.satellite == satellite);
     assert!(!status.expect("a status").frequencies[0].valid);
+}
+
+/// Makes the range of `satellite` longer by `metres` in code and phase: no slip test sees
+/// it.
+fn lengthen(epoch: &mut ObsEpoch, satellite: Satellite, metres: f64) {
+    let records = epoch.satellites.iter_mut();
+    for record in records.filter(|r| r.satellite == satellite) {
+        for signal in record.signals.iter_mut() {
+            let frequency = match format!("{:?}", signal.code).chars().nth(1) {
+                Some('1') => 1575.42e6,
+                Some('2') => 1227.60e6,
+                _ => 1176.45e6,
+            };
+            let cycles: f64 = metres * frequency / CLIGHT;
+            signal.phase = signal.phase.map(|l| l + cycles);
+            signal.pseudorange = signal.pseudorange.map(|p| p + metres);
+        }
+    }
+}
+
+/// An engine of the static run with GPS only after 40 epochs, the next epoch, the
+/// satellites whose phases that epoch uses, and the navigation data.
+fn gps_static() -> (Ppp, ObsEpoch, Vec<Satellite>, Navigation) {
+    let mut run = read_ppp_run("str_static");
+    run.options.systems = vec![System::Gps];
+    // without the test before the update, an outlier is found after it
+    (
+        run.options.max_innovation_phase,
+        run.options.max_innovation_code,
+    ) = (0.0, 0.0);
+    let mut ppp = Ppp::new(run.options.clone()).expect("options");
+    for epoch in &run.rover[..40] {
+        step(&mut ppp, epoch, &run.nav);
+    }
+    let epoch = run.rover[40].clone();
+    let next = step(&mut ppp.clone(), &epoch, &run.nav);
+    let used = next
+        .satellites
+        .iter()
+        .filter(|s| s.frequencies[0].valid)
+        .map(|s| s.satellite)
+        .collect();
+    (ppp, epoch, used, run.nav)
+}
+
+/// A solution needs 4 satellites with a used phase.
+#[test]
+fn four_satellites_give_a_solution() {
+    let (ppp, epoch, used, nav) = gps_static();
+    // satellites that are far apart enough for a single point position
+    let chosen = [used[1], used[2], used[4], used[5]];
+    for count in [4, 3] {
+        let mut few = epoch.clone();
+        few.satellites
+            .retain(|s| chosen[..count].contains(&s.satellite));
+        let out = step(&mut ppp.clone(), &few, &nav);
+        match out.result {
+            Ok(solution) => {
+                assert_eq!(count, 4);
+                assert_eq!(solution.status, SolutionStatus::Ppp);
+                assert_eq!(solution.satellites, 4);
+            }
+            Err(error) => assert_eq!((count, error), (3, Error::TooFewSatellites { used: 3 })),
+        }
+    }
+}
+
+/// Three outliers of one epoch are left out one after the other, and the fourth round
+/// gives the solution.
+#[test]
+fn three_outliers_leave_in_three_rounds() {
+    let (mut ppp, mut epoch, used, nav) = gps_static();
+    assert!(used.len() >= 7, "{used:?}");
+    for &satellite in &used[..3] {
+        lengthen(&mut epoch, satellite, 20.0);
+    }
+    let out = step(&mut ppp, &epoch, &nav);
+    let rounds: Vec<(usize, bool)> = out
+        .events
+        .iter()
+        .filter_map(|event| match *event {
+            PppEvent::OutlierRejected {
+                round,
+                after_update,
+                ..
+            } => Some((round, after_update)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(rounds, [(0, true), (1, true), (2, true)]);
+    assert!(out.result.is_ok(), "{:?}", out.events);
 }
 
 /// The MOPS model at the places, days, heights and elevations of the stored table.
