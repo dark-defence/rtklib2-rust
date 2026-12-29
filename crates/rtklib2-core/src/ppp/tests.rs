@@ -422,6 +422,36 @@ fn a_satellite_is_used_only_above_the_mask_and_after_the_point_position() {
     assert_eq!(out.rows.len(), 6);
 }
 
+/// After the update the limit of a residual is 4 standard deviations.
+#[test]
+fn a_residual_above_four_standard_deviations_is_an_outlier() {
+    let mut o = options();
+    o.troposphere = PppTroposphere::Saastamoinen;
+    let made: Vec<(ObsRecord, SatState)> = (1..=2)
+        .map(|prn| seen(System::Gps, prn, f64::from(prn) * 100.0, 45.0))
+        .collect();
+    let mut records: Vec<ObsRecord> = made.iter().map(|m| m.0.clone()).collect();
+    let satellites: Vec<Option<SatState>> = made.iter().map(|m| Some(m.1)).collect();
+    let which = Pass::Updated(0);
+    let (start, ..) = pass(&records, &satellites, &o, &[], which, &mut [false; 2]);
+    // the made values are moved onto the model, then one code is off
+    for (record, rows) in records.iter_mut().zip(start.rows.chunks(2)) {
+        for (i, frequency) in [F1, F2].into_iter().enumerate() {
+            record.phase[i] = record.phase[i].map(|l| l - rows[0].v * frequency / CLIGHT);
+            record.pseudorange[i] = record.pseudorange[i].map(|p| p - rows[1].v);
+        }
+    }
+    let sigma = start.variances[3].sqrt();
+    for (factor, accepted) in [(3.9, true), (4.1, false)] {
+        let mut moved = records.clone();
+        for p in moved[1].pseudorange.iter_mut().flatten() {
+            *p += factor * sigma;
+        }
+        let (out, ..) = pass(&moved, &satellites, &o, &[], which, &mut [false; 2]);
+        assert_eq!(out.accepted, accepted, "{factor}");
+    }
+}
+
 /// The variance of a combination is 9 times that of a measurement, a GLONASS code has
 /// 0.6^2 more, and the limit before the update is 1000 times larger in the first round.
 #[test]

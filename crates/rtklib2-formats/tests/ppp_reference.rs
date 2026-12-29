@@ -15,8 +15,8 @@ use rtklib2_core::consts::CLIGHT;
 use rtklib2_core::coord::EcefVector;
 use rtklib2_core::coord::{Geodetic, ecef_to_enu, ecef_to_geodetic};
 use rtklib2_core::obs::ObsEpoch;
-use rtklib2_core::ppp::Ppp;
-use rtklib2_core::sat::Satellite;
+use rtklib2_core::ppp::{Ppp, PppEvent};
+use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::spp::{Solution, SolutionStatus};
 use rtklib2_core::time::Time;
 use std::collections::BTreeMap;
@@ -291,6 +291,58 @@ fn mops_run_is_near_the_unchanged_c_program() {
         );
     }
     println!("str_mops against unchanged C: {:?} m", largest.position);
+}
+
+/// A satellite that is left out after the update stays out in the next rounds of the epoch.
+#[test]
+fn an_outlier_stays_out_of_its_epoch() {
+    let run = read_ppp_run("str_static");
+    let mut ppp = Ppp::new(run.options.clone()).expect("options");
+    for epoch in &run.rover[..39] {
+        step(&mut ppp, epoch, &run.nav);
+    }
+    let first = step(&mut ppp, &run.rover[39], &run.nav);
+    let satellite = first
+        .satellites
+        .iter()
+        .find(|s| s.frequencies[0].valid && s.satellite.system() == System::Gps)
+        .expect("a used satellite")
+        .satellite;
+    let mut epoch = run.rover[40].clone();
+    for record in epoch.satellites.iter_mut() {
+        if record.satellite == satellite {
+            // the range 20 m longer in code and phase: no slip test sees it
+            for signal in record.signals.iter_mut() {
+                let frequency = match format!("{:?}", signal.code).chars().nth(1) {
+                    Some('1') => 1575.42e6,
+                    Some('2') => 1227.60e6,
+                    _ => 1176.45e6,
+                };
+                let cycles: f64 = 20.0 * frequency / CLIGHT;
+                signal.phase = signal.phase.map(|l| l + cycles);
+                signal.pseudorange = signal.pseudorange.map(|p| p + 20.0);
+            }
+        }
+    }
+    let second = step(&mut ppp, &epoch, &run.nav);
+    assert!(second.result.is_ok(), "{:?}", second.events);
+    // one rejection, after the update: no later round tests the satellite again
+    let rejected: Vec<(usize, bool)> = second
+        .events
+        .iter()
+        .filter_map(|event| match *event {
+            PppEvent::OutlierRejected {
+                round,
+                after_update,
+                satellite: s,
+                ..
+            } if s == satellite => Some((round, after_update)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(rejected, [(0, true)], "{:?}", second.events);
+    let status = second.satellites.iter().find(|s| s.satellite == satellite);
+    assert!(!status.expect("a status").frequencies[0].valid);
 }
 
 /// The MOPS model at the places, days, heights and elevations of the stored table.
