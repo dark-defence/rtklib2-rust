@@ -7,7 +7,8 @@
 //! 75). RTKLIB-EX looks for the record of a BeiDou correction by the field AODE of a
 //! RINEX file, so it has two sets of values: for the stored navigation file, and for a
 //! file in which that field holds the number of the decoded records, `(toc / 720) mod
-//! 240`.
+//! 240`. The port finds the record by that number in both files (KD-RS6): its results
+//! are those of the second file.
 
 mod common;
 
@@ -307,27 +308,33 @@ fn is_beidou(line: &Line) -> bool {
     line.satellite.system() == System::BeiDou
 }
 
-/// The stored file numbers its BeiDou records by AODE: a correction, which names a record
-/// by the number of the decoded records, finds none.
-#[test]
-fn states_of_the_stored_navigation_file() {
-    let nav = stored_nav();
-    let mut other = states("ssr_states.txt", &nav);
-    other.retain(|(line, ..)| !is_beidou(line));
-    assert_eq!(compare(&other), (OTHER_STATES, OTHER_NONE));
-    let beidou = states("ssr_states_aode.txt", &nav);
-    assert!(beidou.iter().all(|(line, ..)| is_beidou(line)));
-    assert_eq!(compare(&beidou), (0, BEIDOU_LINES));
-}
-
-/// With the BeiDou records numbered as the decoded ones, every system has states.
-#[test]
-fn states_of_records_with_the_numbers_of_the_messages() {
-    let all = states("ssr_states.txt", &numbered_nav());
+/// Compares all states of the reference with those of `nav`.
+fn check_all_states(nav: &Navigation) {
+    let all = states("ssr_states.txt", nav);
     let (beidou, other): (Vec<_>, Vec<_>) = all.into_iter().partition(|(line, ..)| is_beidou(line));
     assert_eq!(compare(&other), (OTHER_STATES, OTHER_NONE));
     let (compared, none) = compare(&beidou);
     assert_eq!((compared + none, none), (BEIDOU_LINES, BEIDOU_NONE));
+}
+
+/// KD-RS6: the stored file numbers its BeiDou records by AODE. RTKLIB-EX then has no
+/// BeiDou state; the port has those of the number of the time of clock.
+#[test]
+fn states_of_the_stored_navigation_file() {
+    let nav = stored_nav();
+    check_all_states(&nav);
+    let c = states("ssr_states_aode.txt", &nav);
+    assert_eq!(c.len(), BEIDOU_LINES);
+    assert!(
+        c.iter()
+            .all(|(line, _)| is_beidou(line) && line.values.is_none())
+    );
+}
+
+/// With the BeiDou records numbered as the decoded ones, the states are the same.
+#[test]
+fn states_of_records_with_the_numbers_of_the_messages() {
+    check_all_states(&numbered_nav());
 }
 
 fn option_set(name: &str) -> OptionSet {
@@ -396,9 +403,18 @@ fn spp_runs_equal_c() {
     let numbered = solve_spp(spp_options(), numbered_nav());
     check_spp("spp_ssr_apc.pos", &numbered);
     let stored = solve_spp(spp_options(), stored_nav());
-    check_spp("spp_ssr_apc_aode.pos", &stored);
-    // BeiDou makes the difference.
-    assert!(apart(&numbered, &stored) > 0.1);
+    assert_eq!(stored, numbered);
+    check_more_satellites("spp_ssr_apc_aode.pos", &stored);
+}
+
+/// KD-RS6: each solution has more satellites than that of RTKLIB-EX with the stored file,
+/// which uses no BeiDou satellite.
+fn check_more_satellites(name: &str, solutions: &[Solution]) {
+    let lines = parse_pos_lines(&read_reference_text(name));
+    assert_eq!(lines.len(), solutions.len(), "{name}");
+    for (index, (solution, line)) in solutions.iter().zip(&lines).enumerate() {
+        assert!(solution.satellites > line.ns, "{name}: line {index}");
+    }
 }
 
 /// The rover and base epochs of a relative run.
@@ -455,9 +471,9 @@ fn static_rtk_runs_equal_c() {
     let numbered = solve_rtk(name, &pair, numbered_nav());
     check_rtk("rtk_ssr_static.pos", &numbered);
     let stored = solve_rtk(name, &pair, stored_nav());
-    check_rtk("rtk_ssr_static_aode.pos", &stored);
-    assert_eq!((numbered.len(), stored.len()), (120, 120));
-    assert!(numbered[119].satellites > stored[119].satellites);
+    assert_eq!(numbered.len(), 120);
+    assert_eq!(stored, numbered);
+    check_more_satellites("rtk_ssr_static_aode.pos", &stored);
 }
 
 /// On a baseline of 3,500 km the corrections of the satellites move the position by

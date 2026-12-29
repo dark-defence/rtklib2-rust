@@ -32,7 +32,7 @@ row is complete on its own. Unless a row says so, it makes no claim that the cas
 happens in real data. A row says when a stored run of the tests reaches the case.
 
 Areas of this page, in order: Time and coordinates (1); Earth rotation and ocean loading
-(8); Navigation data (2); Precise orbits and clocks (8);
+(8); Navigation data (3); Precise orbits and clocks (8);
 RTK (24);
 Post-processing (8); Solution and text formats (26); Option files (6); RINEX (12);
 RTCM 3 (17); UBX (11); Converter (5); Streams and stream server (9); NTRIP (5);
@@ -205,6 +205,25 @@ Programs (8).
 - rtklib2 does: The second record gives `None`, `false` and 0.0.
 - Effect: No read of memory that was never set. It needs two records of one satellite in
   an epoch.
+
+### KD-RS6
+
+- Kind: a value computed from the wrong input.
+- Defined in: `rtklib2_core::ephemeris::Navigation::satellite_state_from` (file
+  `crates/rtklib2-core/src/ephemeris/corrected.rs`).
+- C place: `src/ephemeris.c`: function `seleph`, line 453; `src/rinex.c`: function
+  `decode_eph`, line 1273; `src/rtcm3.c`: function `decode_type1042`, line 1515.
+- C does: A correction of a BeiDou satellite names its broadcast record by a number, and
+  C looks for it in the issue field of the records. A record decoded from RTCM 3 or from
+  the D1 or D2 message holds `(toc / 720) mod 240` there, with `toc` in BeiDou time. A
+  record of a RINEX navigation file holds AODE.
+- rtklib2 does: Finds a BeiDou record by `(toc / 720) mod 240`, whatever its source.
+- Effect: With a RINEX navigation file C uses no BeiDou satellite with corrections: in a
+  stored run with made-up corrections 21.8 satellites on average against 35.3, and the
+  height of the single point positions differs by up to 1.5 m (1.8 m in 3D) from that with
+  the number. Records from a receiver or from RTCM 3 and other systems keep their results.
+  A service with another rule for the number finds no record, as in C; no recording of a
+  service was compared.
 
 ## Precise orbits and clocks
 

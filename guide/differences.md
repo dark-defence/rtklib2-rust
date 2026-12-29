@@ -3075,16 +3075,15 @@ These behaviors of the C code are kept on purpose.
   interval of 1 s or more the rates count from the middle of the interval, also for the
   shortest interval of 1 s. The velocity and the clock drift have no correction rates.
   The age of the accuracy value, the datum flag and the check value of SBAS are not looked
-  at. The health of the broadcast record counts. The record of a correction is found by its
-  issue number; a BeiDou record of a RINEX file holds the number AODE there, not the
-  number of the decoded messages, so its correction finds no record.
+  at. The health of the broadcast record counts. The record of a correction is the first
+  one with its issue number, not the nearest one (for BeiDou see
+  [KD-RS6](fixed-c-defects.md#kd-rs6)).
 - rtklib2 does: Does the same. The antenna offsets of the centre of mass form are used
   when the caller gives antennas; RTKLIB-EX reads no antenna file for a single point run.
   Two things differ: a negative issue number finds no record, SBAS apart (SBAS takes the
   nearest record, whatever the number), and no phase bias is applied.
-- Effect: Old corrections stay in use for 90 s. With a RINEX navigation file no BeiDou
-  satellite has a corrected state: give BeiDou records from the receiver or from RTCM 3.
-  The values were compared with RTKLIB-EX for made-up corrections only.
+- Effect: Old corrections stay in use for 90 s. The values were compared with RTKLIB-EX
+  for made-up corrections only.
 
 ### Messages of state space corrections
 

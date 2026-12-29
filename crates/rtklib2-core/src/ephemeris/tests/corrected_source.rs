@@ -468,3 +468,25 @@ fn a_glonass_record_with_a_large_clock_bias_gives_no_corrected_state() {
         assert_eq!(state.is_some(), found, "{taun}");
     }
 }
+
+// KD-RS6: a BeiDou record of a RINEX file holds AODE in `iode`; a correction names it by
+// `(toc / 720) mod 240` with `toc` in BeiDou time. Week 1356 starts at 2006-01-01: a
+// `toc` of 7214 s GPS time is 7200 s BeiDou time, number 10; 7213 s is number 9. The
+// `toe` of the record, 1440 s later, gives another number.
+#[test]
+fn a_beidou_record_is_found_by_the_number_of_its_time_of_clock() {
+    let satellite = Satellite::new(System::BeiDou, 20).unwrap();
+    let at = |seconds: f64| Time::from_gps_week(1356, seconds).unwrap();
+    for (toc, number) in [(7214.0, 10), (7213.0, 9)] {
+        let mut eph = on_the_x_axis(1);
+        eph.satellite = satellite;
+        (eph.toe, eph.toc, eph.ttr) = (at(toc + 1440.0), at(toc), at(toc));
+        for (issue, found) in [(number, true), (1, false), (19 - number, false)] {
+            let mut nav = Navigation::new(vec![eph.clone()], None);
+            corrected(&mut nav, satellite, issue, at(toc), [0.0; 3], 0.0);
+            let source = EphemerisSource::CorrectedAntenna;
+            let state = nav.satellite_state_from(source, satellite, at(toc), at(toc), RANGE);
+            assert_eq!(state.is_some(), found, "{toc} {issue}");
+        }
+    }
+}

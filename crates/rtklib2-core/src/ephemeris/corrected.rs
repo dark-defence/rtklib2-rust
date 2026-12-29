@@ -83,9 +83,14 @@ fn correction_at(entry: &SatelliteCorrections, time: Time) -> Option<Correction>
     })
 }
 
-/// The number of a broadcast record that a correction names.
+/// The number of a broadcast record that a correction names: the issue of the record,
+/// for BeiDou `(toc / 720) mod 240` with `toc` in seconds of the BeiDou week (KD-RS6).
 fn issue_of(eph: &Ephemeris) -> i32 {
-    eph.iode
+    if eph.satellite.system() != System::BeiDou {
+        return eph.iode;
+    }
+    let (_, seconds) = eph.toc.gps_to_bdt().to_bdt_week();
+    (seconds / 720.0) as i32 % 240
 }
 
 impl Navigation {

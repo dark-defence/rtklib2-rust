@@ -1360,7 +1360,9 @@ impl Navigation {
     /// [`ephemeris_issue`](crate::corrections::OrbitCorrection::ephemeris_issue) within
     /// the time limit of [`Navigation::select`] ([`Navigation::select_glonass`]) from
     /// `selection_time`; a Galileo record also has its `toe` before that time. A negative
-    /// number finds no record, SBAS apart. SBAS takes the record of [`Navigation::select_sbas`],
+    /// number finds no record, SBAS apart. The number of a BeiDou record is
+    /// `(toc / 720) mod 240` with `toc` in seconds of the BeiDou week, not its
+    /// [`Ephemeris::iode`]. SBAS takes the record of [`Navigation::select_sbas`],
     /// whatever the number. The offset is taken off the position of the record along the
     /// radial, along-track and cross-track axes of its Earth-fixed velocity; the velocity
     /// is that of the record. The clock of GPS, Galileo, QZSS and BeiDou is that of the
@@ -1376,6 +1378,10 @@ impl Navigation {
     /// RTKLIB-EX adds it to the position.
     ///
     /// [`RangeAccuracy::variance`]: crate::corrections::RangeAccuracy::variance
+    ///
+    /// Known difference KD-RS6 from C: RTKLIB-EX looks for that number in `iode` also for
+    /// BeiDou. The records that it decodes hold the number there; a record of a RINEX file
+    /// holds AODE, so RTKLIB-EX finds no record and leaves BeiDou out.
     ///
     /// Precise gives `None` without products, without a clock at one of the two times
     /// and without an orbit at the transmission time. A pseudorange that is NaN or
