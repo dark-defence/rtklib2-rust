@@ -62,19 +62,29 @@ pub(super) fn combination(
 }
 
 /// Loss of lock or half cycle flag of a phase.
+///
+/// A flag marks a slip between its epoch and the epoch before it in time. With `tt` below 0
+/// the run goes back in time, so the slip between the last epoch and this one is in the flag
+/// of the last record with a phase, which the track holds.
 fn detect_loss_of_lock(
     tracks: &mut Tracks,
     records: &[ObsRecord],
     options: &PppOptions,
+    tt: f64,
     events: &mut Vec<PppEvent>,
 ) {
     for record in records {
         for f in 0..options.frequencies {
-            let flagged = record.lli[f] & (LLI_SLIP | LLI_HALFC) != 0;
-            if record.phase[f].unwrap_or(0.0) == 0.0 || !flagged {
+            if record.phase[f].unwrap_or(0.0) == 0.0 {
                 continue;
             }
-            tracks.track_mut(record.satellite).slip[f] = true;
+            let track = tracks.track_mut(record.satellite);
+            let held = core::mem::replace(&mut track.lli[f], record.lli[f]);
+            let flags = if tt < 0.0 { held } else { record.lli[f] };
+            if flags & (LLI_SLIP | LLI_HALFC) == 0 {
+                continue;
+            }
+            track.slip[f] = true;
             events.push(PppEvent::SlipLossOfLock {
                 satellite: record.satellite,
                 frequency: f,
@@ -173,7 +183,7 @@ pub(super) fn update_biases(
     for (_, track) in tracks.iter_mut() {
         track.slip = Default::default();
     }
-    detect_loss_of_lock(tracks, records, options, events);
+    detect_loss_of_lock(tracks, records, options, tt, events);
     if let Some(limit) = options.slip_threshold_gf.filter(|v| *v != 0.0) {
         detect_jumps(tracks, records, options, nav, false, limit, events);
     }

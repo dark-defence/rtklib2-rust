@@ -13438,3 +13438,9 @@ Size and SHA-256 of the two files:
 d92db766b0598cd53a530fbba591e9bc7ae0832e2801fda55643f13fc7355639 262741 testdata/reference/ppp_str_mops_each_call.pos.stat
 
 Tests: crates/rtklib2-formats/tests/ppp_reference.rs.
+
+The output of ppp_wut_back is no longer compared with the engine. RTKLIB-EX tests the loss
+of lock flags of the current epoch also in a backward run; the engine takes those of the
+epoch that it processed before. The test is now a rule of the flags in the input file.
+RTKLIB-EX with that one change gave the output of the engine within the print steps (not
+stored).

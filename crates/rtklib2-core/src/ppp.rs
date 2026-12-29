@@ -64,6 +64,10 @@
 //!
 //! # Known differences from C
 //!
+//! KD-PV7: a loss of lock flag marks a slip since the epoch before it in time. A run back in
+//! time tests each phase with the flags of the last record with a phase, which is the next
+//! one in time. RTKLIB-EX tests the flags of the current record in both directions.
+//!
 //! KD-PV1: the MOPS troposphere model ([`PppTroposphere::Mops`] and the start of an
 //! estimated zenith delay) takes the time and the place of each call. RTKLIB-EX keeps the
 //! zenith delay of the last place and computes it again only when the place moves by more

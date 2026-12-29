@@ -278,9 +278,8 @@ fn the_mask_of_each_slot_holds() {
 
 #[test]
 fn wut_runs_agree_with_c() {
-    for name in ["wut_dyn", "wut_back"] {
-        compare(name);
-    }
+    // wut_back differs from C (KD-PV7); its rule is the last test of this file
+    compare("wut_dyn");
 }
 
 #[test]
@@ -667,4 +666,46 @@ fn damaged_epochs_leave_a_usable_engine() {
     }
     assert_eq!(kinds[0] + kinds[1], 1000);
     assert!(kinds[0] > 0 && kinds[1] > 0, "{kinds:?}");
+}
+
+/// A run back in time reports a loss of lock after the flag: for a band of the epoch, the
+/// last record with a phase of that band that the run has seen has the flag.
+#[test]
+fn a_flag_of_a_backward_run_is_of_a_record_before() {
+    let run = read_ppp_run("wut_back");
+    let steps = solve_run(&run);
+    assert_eq!(steps.iter().filter(|s| s.result.is_ok()).count(), 300);
+    let epochs = run.epochs();
+    // the phases of a satellite in an epoch: band (the digit of the code) and flags
+    let phases = |index: usize, satellite: Satellite| -> Vec<(char, u8)> {
+        let satellites = epochs[index].satellites.iter();
+        satellites
+            .filter(|s| s.satellite == satellite)
+            .flat_map(|s| &s.signals)
+            .filter(|s| s.phase.is_some())
+            .map(|s| {
+                let code = format!("{:?}", s.code);
+                (code.chars().nth(1).expect("band"), s.lli & 3)
+            })
+            .collect()
+    };
+    let mut events = 0;
+    for (index, step) in steps.iter().enumerate() {
+        for event in &step.events {
+            let PppEvent::SlipLossOfLock { satellite, .. } = *event else {
+                continue;
+            };
+            let flagged = phases(index, satellite).iter().any(|&(band, _)| {
+                let last = (0..index)
+                    .rev()
+                    .map(|i| phases(i, satellite))
+                    .find(|p| p.iter().any(|v| v.0 == band));
+                last.is_some_and(|p| p.iter().any(|v| v.0 == band && v.1 != 0))
+            });
+            assert!(flagged, "epoch {index} {satellite:?}");
+            events += 1;
+        }
+    }
+    println!("wut_back: {events} slips by a flag");
+    assert!(events > 0);
 }

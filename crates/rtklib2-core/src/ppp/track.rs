@@ -20,6 +20,7 @@ pub(super) struct Track {
     pub(super) snr: [f32; MAX_FREQUENCIES], // (dB-Hz)
 
     pub(super) slip: [bool; MAX_FREQUENCIES], // of the last bias update
+    pub(super) lli: [u8; MAX_FREQUENCIES],    // flags of the last record with a phase
     pub(super) lock: i32,                     // epochs with a used phase (wraps)
     pub(super) outage: u32,                   // bias updates without a used phase (wraps)
     pub(super) slip_count: [u32; MAX_FREQUENCIES], // (wraps)

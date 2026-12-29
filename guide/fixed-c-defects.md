@@ -34,7 +34,7 @@ happens in real data. A row says when a stored run of the tests reaches the case
 Areas of this page, in order: Time and coordinates (1); Earth rotation and ocean loading
 (8); Precise point positioning (1); Navigation data (3); Precise orbits and clocks (8);
 RTK (24);
-Post-processing (8); Solution and text formats (26); Option files (6); RINEX (12);
+Post-processing (9); Solution and text formats (26); Option files (6); RINEX (12);
 RTCM 3 (17); UBX (11); Converter (5); Streams and stream server (9); NTRIP (5);
 Programs (8).
 
@@ -923,6 +923,19 @@ Programs (8).
 - Effect: A file has one line for an epoch. In a test with two borders the line left out of a
   backward run was a float solution, 0.47 m and 0.27 m from the median of the fixed lines;
   the one that stays is fixed, within 2 mm of it.
+
+### KD-PV7
+
+- Kind: a value computed from the wrong input.
+- Defined in: `rtklib2_core::ppp` (file `crates/rtklib2-core/src/ppp.rs`).
+- C place: `src/ppp.c`: function `detslp_ll`, lines 454-468.
+- C does: A backward PPP run tests the loss of lock flag of the current record. The flag
+  marks a slip since the epoch before in time, which the run has not reached yet.
+- rtklib2 does: In a backward run, tests the flags of the last record with a phase that the
+  run has processed.
+- Effect: Backward PPP runs on data with loss of lock flags. A stored run of
+  five minutes reaches it: the positions differ by up to 0.46 m in 3D (0.45 m horizontal,
+  0.18 m vertical), by 0.03 m in the median.
 
 ## Solution and text formats
 

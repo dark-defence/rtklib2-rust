@@ -457,6 +457,20 @@ fn a_slip_of_the_second_slot_of_the_combination_starts_the_bias() {
 }
 
 #[test]
+fn a_run_back_in_time_takes_the_flags_of_the_epoch_before() {
+    let nav = Navigation::new(Vec::new(), None);
+    let (mut states, mut tracks, o) = (States::new(), Tracks::default(), options());
+    let mut slips = |lli: u8| {
+        let mut r = record(1, 2.0e7, 0.0);
+        r.lli[1] = lli;
+        let mut events = Vec::new();
+        update_biases(&mut states, &mut tracks, &[r], &o, &nav, -30.0, &mut events);
+        events.len()
+    };
+    assert_eq!([slips(0), slips(1), slips(0), slips(0)], [0, 0, 1, 0]);
+}
+
+#[test]
 fn slips_start_the_bias_again_and_an_outage_removes_it() {
     let mut o = options();
     o.max_outage = 1;
