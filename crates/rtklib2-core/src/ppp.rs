@@ -16,6 +16,7 @@ use crate::antenna::ReceiverAntenna;
 use crate::coord::EcefPosition;
 use crate::ephemeris::EphemerisSource;
 use crate::error::Error;
+use crate::rtk::ResidualKind;
 use crate::rtk::RtkOptions;
 use crate::rtk::state::MAX_FREQUENCIES;
 use crate::sat::{Satellite, System};
@@ -302,6 +303,41 @@ pub enum PppEvent {
         /// The change since the last value (m).
         jump: f64,
     },
+    /// The single point position of the epoch failed.
+    PointPositionFailed {
+        /// Why.
+        error: Error,
+    },
+    /// A residual above its limit. The satellite stays out for the rest of the epoch.
+    OutlierRejected {
+        /// The round of the measurement update, from 0.
+        round: usize,
+        /// The residual is of the states after the measurement update of the round.
+        after_update: bool,
+        /// The satellite.
+        satellite: Satellite,
+        /// Phase or code.
+        kind: ResidualKind,
+        /// The residual (m).
+        residual: f64,
+    },
+    /// A round had no residual: no satellite can be used.
+    NoValidRows {
+        /// The round, from 0.
+        round: usize,
+    },
+    /// The measurement update failed.
+    FilterFailed {
+        /// The round, from 0.
+        round: usize,
+        /// Why.
+        error: Error,
+    },
+    /// Each of the 8 rounds left an outlier: the epoch has no result.
+    IterationLimit,
+    /// The epoch gave a value that is not finite: the engine keeps the state of before the
+    /// call.
+    NotFinite,
     /// The code of the receiver jumped against its phase; all phase biases moved with it.
     PhaseCodeJump {
         /// The number of satellites that the mean is from.
@@ -339,6 +375,7 @@ impl Ppp {
     }
 }
 
+mod residuals;
 mod slip;
 mod track;
 mod update;
