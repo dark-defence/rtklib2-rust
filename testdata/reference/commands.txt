@@ -13205,6 +13205,11 @@ testdata/reference/<name>.conf; <name>.pos and <name>.pos.stat are the output of
 The events files hold only header lines (507 to 528 bytes) and are not stored. Exit code 0.
 Each run was made twice; only the header line with the output path differs.
 
+The output of ppp_str_snr is no longer compared with the engine. RTKLIB-EX tests both
+signals with the levels of the first frequency; the engine uses the levels of each. The
+test is now a rule of the signal strengths of the used satellites. RTKLIB-EX with that one
+change gave the output of the engine within the print steps (not stored).
+
   name           mode, troposphere, systems, other options      input files
   ppp_str_static static, est-ztd, G R E                         STR1 hour, STR1 navigation
   ppp_str_grad   kinematic, est-ztdgrad, G R E J C              the same

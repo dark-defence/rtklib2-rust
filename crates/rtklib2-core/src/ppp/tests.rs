@@ -698,3 +698,21 @@ fn the_largest_residual_after_the_update_is_left_out() {
         "{events:?}"
     );
 }
+
+#[test]
+fn each_slot_has_its_own_mask() {
+    let mut o = options();
+    o.snr_mask_rover = true;
+    let mut levels = [[0.0; 9]; 4];
+    (levels[0], levels[1]) = ([40.0; 9], [20.0; 9]);
+    o.snr_mask = crate::spp::SnrMask::try_new(levels).unwrap();
+    let nav = Navigation::new(Vec::new(), None);
+    let used = |first: f32, second: f32| {
+        let mut r = record(1, 2.0e7, 0.0);
+        (r.snr[0], r.snr[1]) = (Some(first), Some(second));
+        super::slip::combination(&r, &o, &nav, 0.8) != (0.0, 0.0)
+    };
+    assert!(used(45.0, 30.0));
+    assert!(!used(45.0, 10.0));
+    assert!(!used(35.0, 30.0));
+}

@@ -69,6 +69,10 @@
 //! zenith delay of the last place and computes it again only when the place moves by more
 //! than 1E-7 rad or 1 m; the season is then that of the first call. The difference of the
 //! zenith delay is at most 4E-5 m in one hour and 1E-3 m in one day.
+//!
+//! KD-PV8: the signal strength mask of the rover tests each frequency slot of the
+//! ionosphere-free combination with the levels of that slot. RTKLIB-EX tests every slot
+//! with the levels of the first frequency.
 
 use crate::antenna::ReceiverAntenna;
 use crate::consts::CLIGHT;

@@ -250,8 +250,30 @@ fn compare(name: &str) {
 #[test]
 fn str_runs_agree_with_c() {
     for name in PPP_RUNS.iter().filter(|name| name.starts_with("str_")) {
-        compare(name);
+        // the next test has the rule of this run, which differs from C (KD-PV8)
+        if *name != "str_snr" {
+            compare(name);
+        }
     }
+}
+
+/// The run with levels of 40 dB-Hz for the first frequency and 20 dB-Hz for the second:
+/// a satellite is used when each of its signals is above its own level.
+#[test]
+fn the_mask_of_each_slot_holds() {
+    let steps = solve_run(&read_ppp_run("str_snr"));
+    assert_eq!(steps.iter().filter(|s| s.result.is_ok()).count(), 120);
+    let mut between = 0;
+    for status in steps.iter().flat_map(|step| &step.satellites) {
+        if status.frequencies[0].valid {
+            let first = status.frequencies[0].snr_rover.expect("signal strength");
+            let second = status.frequencies[1].snr_rover.expect("signal strength");
+            assert!(first >= 40.0 && second >= 20.0, "{status:?}");
+            between += usize::from(second < 40.0);
+        }
+    }
+    println!("str_snr: {between} uses with a second signal of 20 to 40 dB-Hz");
+    assert!(between > 0);
 }
 
 #[test]

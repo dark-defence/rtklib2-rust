@@ -22,8 +22,7 @@ const CODE_JUMP_LIMIT: f64 = 0.0005 * CLIGHT;
 /// The ionosphere-free phase and code of a record (m), 0.0 where there is none.
 ///
 /// A slot below the number of frequencies counts when it has a code, a phase and a
-/// pseudorange and the signal strength mask does not reject it at `elevation`. The mask of
-/// the first slot is used for every slot, as in RTKLIB-EX.
+/// pseudorange and the signal strength mask of the slot does not reject it at `elevation`.
 pub(super) fn combination(
     record: &ObsRecord,
     options: &PppOptions,
@@ -40,7 +39,7 @@ pub(super) fn combination(
         let l = record.phase[i].unwrap_or(0.0);
         let p = record.pseudorange[i].unwrap_or(0.0);
         let snr = f64::from(record.snr[i].unwrap_or(0.0));
-        let masked = options.snr_mask_rover && options.snr_mask.rejects(0, elevation, snr);
+        let masked = options.snr_mask_rover && options.snr_mask.rejects(i, elevation, snr);
         if frequency[i] == 0.0 || l == 0.0 || p == 0.0 || masked {
             continue;
         }

@@ -32,7 +32,7 @@ row is complete on its own. Unless a row says so, it makes no claim that the cas
 happens in real data. A row says when a stored run of the tests reaches the case.
 
 Areas of this page, in order: Time and coordinates (1); Earth rotation and ocean loading
-(8); Navigation data (3); Precise orbits and clocks (8);
+(8); Precise point positioning (1); Navigation data (3); Precise orbits and clocks (8);
 RTK (24);
 Post-processing (8); Solution and text formats (26); Option files (6); RINEX (12);
 RTCM 3 (17); UBX (11); Converter (5); Streams and stream server (9); NTRIP (5);
@@ -167,6 +167,19 @@ Programs (8).
 - rtklib2 does: Computes the arguments for each call.
 - Effect: At 1970 the ocean loading of C differs by millimetres. Elsewhere the difference
   is some nanometres. Seen with made-up times only.
+
+## Precise point positioning
+
+### KD-PV8
+
+- Kind: a value computed from the wrong input.
+- Defined in: `rtklib2_core::ppp` (file `crates/rtklib2-core/src/ppp.rs`).
+- C place: `src/ppp.c`: function `corr_meas`, line 427.
+- C does: Tests the signal strength of every frequency of the ionosphere-free combination
+  with the mask levels of the first frequency.
+- rtklib2 does: Tests each frequency slot with the levels of that slot.
+- Effect: PPP with a signal strength mask of the rover whose levels differ between the
+  frequencies. A stored hour with levels of 40 and 20 dB-Hz reaches it.
 
 ## Navigation data
 
