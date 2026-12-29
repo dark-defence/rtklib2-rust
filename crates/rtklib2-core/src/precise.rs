@@ -93,6 +93,7 @@ use alloc::vec::Vec;
 use store::Store;
 
 pub use antenna::SatelliteAntenna;
+pub(crate) use antenna::{cross, unit};
 pub use state::PreciseState;
 
 /// Values of one satellite at one time of an orbit file.

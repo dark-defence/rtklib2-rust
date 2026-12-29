@@ -20,6 +20,7 @@ crates/rtklib2-core/src/earth/nutation.rs	none	new
 crates/rtklib2-core/src/earth/orientation.rs	none	new
 crates/rtklib2-core/src/earth/sun_moon.rs	none	new
 crates/rtklib2-core/src/ephemeris.rs	98	measured
+crates/rtklib2-core/src/ephemeris/corrected.rs	none	new
 crates/rtklib2-core/src/ephemeris/glonass.rs	99	measured
 crates/rtklib2-core/src/ephemeris/live.rs	none	new
 crates/rtklib2-core/src/ephemeris/sbas.rs	99	measured

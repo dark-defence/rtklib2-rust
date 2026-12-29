@@ -12,6 +12,7 @@
 //! difference D11, see [`Navigation::new`], [`Navigation::insert_glonass`] and
 //! [`Navigation::insert_sbas`]).
 
+mod corrected;
 mod glonass;
 mod live;
 mod sbas;
@@ -610,6 +611,14 @@ pub enum EphemerisSource {
     /// The precise orbits and clocks of [`Navigation::precise`] (see
     /// [`crate::precise`]). RTKLIB-EX value `precise`.
     Precise,
+    /// The broadcast records with the corrections of orbit and clock of
+    /// [`Navigation::corrections`], for orbit corrections that refer to the antenna phase
+    /// center of the satellite. RTKLIB-EX value `brdc+ssrapc`.
+    CorrectedAntenna,
+    /// As [`EphemerisSource::CorrectedAntenna`], for orbit corrections that refer to the
+    /// centre of mass: the antenna offsets of [`PreciseProducts::antennas`] are added. A
+    /// satellite with no antenna there gets no offset. RTKLIB-EX value `brdc+ssrcom`.
+    CorrectedMass,
 }
 
 /// Navigation data: the broadcast ephemeris records and the ionosphere parameters,
@@ -1341,6 +1350,27 @@ impl Navigation {
     /// satellite (see [`SatState::group_delay`]), `Tgd(0.0)` when the store has none, so
     /// a GLONASS satellite needs no broadcast record.
     ///
+    /// The two sources with corrections take [`Navigation::corrections`]. The
+    /// transmission time is the one of the broadcast source. The satellite needs an orbit
+    /// and a clock correction of the same issue number, each at most 90 s from the
+    /// transmission time; the orbit offset at most 10 m long and the clock correction at
+    /// most 1 us. A high-rate clock of the issue of the orbit is added below an age of
+    /// 10 s. With an update interval of 1 s or more the rates count from the middle of
+    /// the interval. The record is the first of the store with the number
+    /// [`ephemeris_issue`](crate::corrections::OrbitCorrection::ephemeris_issue) within
+    /// the time limit of [`Navigation::select`] ([`Navigation::select_glonass`]) from
+    /// `selection_time`; a Galileo record also has its `toe` before that time. A negative
+    /// number finds no record. SBAS takes the record of [`Navigation::select_sbas`],
+    /// whatever the number. The offset is taken off the position of the record along the
+    /// radial, along-track and cross-track axes of its Earth-fixed velocity; the velocity
+    /// is that of the record. The clock of GPS, Galileo, QZSS and BeiDou is that of the
+    /// parameters of the record with the relativity term of its position and velocity.
+    /// `variance` is that of [`RangeAccuracy::variance`], of the index 0 when the store
+    /// has none. `health` is that of the record. Such a source gives `None` for a
+    /// satellite without usable corrections or without the record.
+    ///
+    /// [`RangeAccuracy::variance`]: crate::corrections::RangeAccuracy::variance
+    ///
     /// Precise gives `None` without products, without a clock at one of the two times
     /// and without an orbit at the transmission time. A pseudorange that is NaN or
     /// infinite gives `None` too.
@@ -1364,6 +1394,12 @@ impl Navigation {
                 self.satellite_state_at(satellite, selection_time, time, pseudorange)
             }
             EphemerisSource::Precise => self.precise_state(satellite, time, pseudorange),
+            EphemerisSource::CorrectedAntenna => {
+                self.corrected_state(satellite, selection_time, time, pseudorange, false)
+            }
+            EphemerisSource::CorrectedMass => {
+                self.corrected_state(satellite, selection_time, time, pseudorange, true)
+            }
         }
     }
 
