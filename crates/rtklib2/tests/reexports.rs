@@ -680,5 +680,19 @@ fn state_space_corrections() {
     assert_eq!(store.satellites().len(), 1);
     let event: fn(SsrMessage) -> RawEvent = RawEvent::Corrections;
     let output: fn(SsrMessage) -> Rtcm3Output = Rtcm3Output::Corrections;
+
+    let mut nav = rtklib2::ephemeris::Navigation::new(Vec::new(), None);
+    nav.set_corrections(Some(store.clone()));
+    assert_eq!(nav.corrections(), Some(&store));
+    assert_eq!(nav.corrections_mut(), &store);
+    for source in [
+        rtklib2::ephemeris::EphemerisSource::CorrectedAntenna,
+        rtklib2::ephemeris::EphemerisSource::CorrectedMass,
+    ] {
+        assert!(
+            nav.satellite_state_from(source, satellite, time, time, 2.2e7)
+                .is_none()
+        );
+    }
     let _ = (event, output);
 }

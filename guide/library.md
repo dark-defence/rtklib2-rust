@@ -538,7 +538,7 @@ phase biases and of the ionosphere (state space representation, SSR). The RTCM 3
 reads the messages 1057 to 1068, 1240 to 1270 and 4076 of the IGS. Each gives one
 `rtklib2::rtcm3::SsrMessage`, and `rtklib2::corrections::Corrections` keeps the last
 correction of each kind for each satellite. Set the time of the decoder first: a message
-holds only the time of week or of day. No engine of this version uses the corrections.
+holds only the time of week or of day.
 
 ```rust
 use rtklib2::corrections::Corrections;
@@ -574,6 +574,74 @@ The offset of an orbit correction is subtracted from the broadcast position, in 
 along-track and cross-track axes. A clock correction is a range that is added to the
 broadcast clock. Another source of corrections can fill the same store with
 `Corrections::apply`.
+
+### Use the corrections in a solution
+
+Single point positioning and RTK can take the broadcast records with the corrections of
+orbit and clock. Put the messages into the store of the navigation data and set the option
+`ephemeris`. `CorrectedAntenna` is for orbit corrections that refer to the antenna of the
+satellite, `CorrectedMass` for those that refer to its centre of mass; the second one adds
+the antennas of `PreciseProducts::antennas`. Which of the two is right is a fact of the
+service.
+
+```rust,no_run
+use rtklib2::ephemeris::{EphemerisSource, Navigation};
+use rtklib2::obs::ObsEpoch;
+use rtklib2::raw::{RawDecoder, RawEvent};
+use rtklib2::rinex::{read_nav_file, read_obs_file};
+use rtklib2::rtcm3::Rtcm3Decoder;
+use rtklib2::spp::{Spp, SppOptions};
+
+/// One epoch of observations, with the bytes of the correction stream up to it.
+fn solve(
+    spp: &mut Spp,
+    decoder: &mut Rtcm3Decoder,
+    nav: &mut Navigation,
+    bytes: &[u8],
+    epoch: &ObsEpoch,
+) {
+    let mut events = Vec::new();
+    decoder.push_bytes(bytes, &mut events);
+    for event in &events {
+        if let RawEvent::Corrections(message) = event {
+            message.apply(nav.corrections_mut());
+        }
+    }
+    if let Ok(solution) = spp.solve(epoch, nav) {
+        println!("{:?}", solution.position);
+    }
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut options = SppOptions::default();
+    options.ephemeris = EphemerisSource::CorrectedAntenna;
+    let mut spp = Spp::new(options);
+    let mut nav = read_nav_file("base.nav")?;
+    let epochs = read_obs_file("rover.obs")?.epochs;
+    let mut decoder = Rtcm3Decoder::new();
+    if let Some(first) = epochs.first() {
+        decoder.set_time(first.time);
+    }
+    for epoch in &epochs {
+        // Put the bytes of your stream up to this epoch here.
+        let bytes: &[u8] = &[];
+        solve(&mut spp, &mut decoder, &mut nav, bytes, epoch);
+    }
+    Ok(())
+}
+```
+
+- `RtkOptions` has the same field, and `OptionSet` sets it from `pos1-sateph`
+  `brdc+ssrapc` and `brdc+ssrcom`. Rover and base use the same store.
+- The navigation data holds the broadcast records as before. A correction names one of
+  them by its issue number.
+- A satellite without a usable orbit and clock correction, or without that record, is left
+  out. See [corrections of orbit and clock](differences.md#corrections-of-orbit-and-clock)
+  for the limits.
+- The store holds one state. For a run over a file, put in the messages of each epoch
+  before you solve it. `rtklib2::post::process` takes one state for the whole run, and the
+  command `rnx2rtkp`, the sessions of live positioning and `LiveNavigation` take no
+  corrections.
 
 ## What the libraries read and write
 
@@ -923,10 +991,11 @@ below; the methods that give options list them.
 - A base position from RTCM (`ant2-postype` `rtcm`), and in the mode `fixed` a rover
   position from it (`ant1-postype`). For the engine alone (`rtk_options`), each of these
   keys but `llh` and `xyz`: it takes no position from data.
-- SBAS and SSR corrections (`pos1-sateph`), receiver
+- SBAS corrections (`pos1-sateph`), receiver
   options (`misc-rnxopt1`, `misc-rnxopt2`) and code bias files (`file-dcbfile`). The
-  engine options take `pos1-sateph` `precise`; the list of `unsupported` names it too,
-  because the programs read no precise products.
+  engine options take `pos1-sateph` `precise` and the two values for SSR corrections; the
+  list of `unsupported` names them too, because the programs read no precise products and
+  no corrections.
 - For the single point solution: an ionosphere other than `brdc` and `qzs-brdc`, and
   the troposphere `off` and `sbas`.
 - A latitude or longitude out of range in a position, and a negative count.

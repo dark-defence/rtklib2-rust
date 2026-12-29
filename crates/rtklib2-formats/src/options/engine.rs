@@ -234,9 +234,9 @@ const STATES: [(&str, State); 128] = [
     ("pos1-tidecorr", Field),
     ("pos1-ionoopt", Judged(|s, r| r == Run::Single && !["brdc", "qzs-brdc"].contains(&s.word("pos1-ionoopt")))),
     ("pos1-tropopt", Judged(|s, r| r == Run::Single && ["off", "sbas"].contains(&s.word("pos1-tropopt")))),
-    // The engines take precise products; the programs open none, so a run of a whole
-    // file would have no solution.
-    ("pos1-sateph", EngineField(|s| !["brdc", "precise"].contains(&s.word("pos1-sateph")), |s| s.word("pos1-sateph") != "brdc")),
+    // The engines take precise products and corrections; the programs open neither, so a
+    // run of a whole file would have no solution.
+    ("pos1-sateph", EngineField(|s| !["brdc", "precise", "brdc+ssrapc", "brdc+ssrcom"].contains(&s.word("pos1-sateph")), |s| s.word("pos1-sateph") != "brdc")),
     ("pos1-posopt1", NoEffect(PPP)),
     ("pos1-posopt2", Field),
     ("pos1-posopt3", NoEffect(PPP)),
@@ -424,9 +424,13 @@ impl OptionSet {
     /// 0 gives an empty list of systems, and a run then has no solution.
     ///
     /// `pos1-sateph` `precise` gives [`EphemerisSource::Precise`]: the caller then puts
-    /// the products into the navigation data ([`Navigation::set_precise`]).
+    /// the products into the navigation data ([`Navigation::set_precise`]). `brdc+ssrapc`
+    /// gives [`EphemerisSource::CorrectedAntenna`] and `brdc+ssrcom`
+    /// [`EphemerisSource::CorrectedMass`]: the caller then puts the corrections there
+    /// ([`Navigation::corrections_mut`]).
     ///
     /// [`Navigation::set_precise`]: rtklib2_core::ephemeris::Navigation::set_precise
+    /// [`Navigation::corrections_mut`]: rtklib2_core::ephemeris::Navigation::corrections_mut
     pub fn spp_options(&self) -> (SppOptions, Vec<UnsupportedOption>) {
         let mut options = SppOptions::default();
         options.elevation_mask = self.real("pos1-elmask").to_radians();
@@ -455,6 +459,8 @@ impl OptionSet {
     fn ephemeris(&self) -> EphemerisSource {
         match self.word("pos1-sateph") {
             "precise" => EphemerisSource::Precise,
+            "brdc+ssrapc" => EphemerisSource::CorrectedAntenna,
+            "brdc+ssrcom" => EphemerisSource::CorrectedMass,
             _ => EphemerisSource::Broadcast,
         }
     }
@@ -481,7 +487,7 @@ impl OptionSet {
     /// [`OptionSet::post_options`] for a run over whole files. A value that the engine
     /// refuses, as `pos2-niter` 0, is passed on: [`Rtk::new`] gives the error.
     /// `pos1-navsys` 0 gives an empty list of systems, and a run then has no solution.
-    /// `pos1-sateph` `precise` is taken as by [`OptionSet::spp_options`].
+    /// `pos1-sateph` is taken as by [`OptionSet::spp_options`].
     ///
     /// `pos1-tidecorr` sets the flags of [`RtkOptions::tides`]. No file is read here: the
     /// caller adds the Earth orientation records (`file-eopfile`) and the ocean loading
@@ -746,9 +752,9 @@ impl OptionSet {
 
     /// All values that a run in the mode of the set cannot do: the lists of
     /// [`OptionSet::post_options`] and [`OptionSet::pos_options`], in the order of an
-    /// option file. `pos1-sateph` `precise` is in this list and not in the one of
-    /// [`OptionSet::post_options`]: the engine takes precise products from the caller,
-    /// but no option of a file names them.
+    /// option file. `pos1-sateph` `precise`, `brdc+ssrapc` and `brdc+ssrcom` are in this
+    /// list and not in the lists of the engines: an engine takes precise products and
+    /// corrections from the caller, but no option of a file names them.
     ///
     /// The list does not name `out-outstat`: no method takes it into options. A program
     /// that wants a status file reads the key with [`OptionSet::get`] and writes the

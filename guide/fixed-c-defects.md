@@ -32,7 +32,7 @@ row is complete on its own. Unless a row says so, it makes no claim that the cas
 happens in real data. A row says when a stored run of the tests reaches the case.
 
 Areas of this page, in order: Time and coordinates (1); Earth rotation and ocean loading
-(8); Navigation data (2); Precise orbits and clocks (8);
+(8); Navigation data (3); Precise orbits and clocks (8);
 RTK (24);
 Post-processing (8); Solution and text formats (26); Option files (6); RINEX (12);
 RTCM 3 (17); UBX (11); Converter (5); Streams and stream server (9); NTRIP (5);
@@ -205,6 +205,25 @@ Programs (8).
 - rtklib2 does: The second record gives `None`, `false` and 0.0.
 - Effect: No read of memory that was never set. It needs two records of one satellite in
   an epoch.
+
+### KD-RS6
+
+- Kind: a value computed from the wrong input.
+- Defined in: `rtklib2_core::ephemeris::Navigation::satellite_state_from` (file
+  `crates/rtklib2-core/src/ephemeris/corrected.rs`).
+- C place: `src/ephemeris.c`: function `seleph`, line 453; `src/rinex.c`: function
+  `decode_eph`, line 1273; `src/rtcm3.c`: function `decode_type1042`, line 1515.
+- C does: A correction of a BeiDou satellite names its broadcast record by a number, and
+  C looks for it in the issue field of the records. A record decoded from RTCM 3 or from
+  the D1 or D2 message holds `(toc / 720) mod 240` there, with `toc` in BeiDou time. A
+  record of a RINEX navigation file holds AODE.
+- rtklib2 does: Finds a BeiDou record by `(toc / 720) mod 240`, whatever its source.
+- Effect: With a RINEX navigation file C uses no BeiDou satellite with corrections: in a
+  stored run with made-up corrections 21.8 satellites on average against 35.3, and the
+  height of the single point positions differs by up to 1.5 m (1.8 m in 3D) from that with
+  the number. Records from a receiver or from RTCM 3 and other systems keep their results.
+  A service with another rule for the number finds no record, as in C; no recording of a
+  service was compared.
 
 ## Precise orbits and clocks
 
@@ -551,6 +570,9 @@ Programs (8).
 - C place: `src/pntpos.c`: function `estpos`, line 413; function `resdop`, lines
   565 and 587; function `estvel`, lines 608-630.
 - C place: `src/ephemeris.c`: function `satposs`, lines 797, 804 and 818-822.
+- C place: `src/ephemeris.c`: function `satpos_ssr`, lines 672-677.
+- C place: `src/ephemeris.c`: function `satpos_ssr`, lines 704-708; `src/preceph.c`:
+  function `satantoff`, lines 790-795; function `peph2pos`, lines 836-840.
 - C does: C tests no value for NaN. A NaN phase gives a NaN bias (`udbias`), the offset
   adds it to every phase bias of the frequency, `filter` stores NaN states, and the
   single point solution of the next epoch starts from that position (`estpos`) and
@@ -560,13 +582,19 @@ Programs (8).
   608-630) does not test the Doppler for NaN: it stores a velocity only when the step
   is below 1E-6, so a NaN Doppler of a satellite that it uses gives no velocity. The
   Doppler slip test (`detslp_dop`, lines 780 and 796) compares with `<` and `>`, so a
-  NaN gives no slip.
+  NaN gives no slip. A correction of orbit or clock that is NaN passes the size limits
+  (`satpos_ssr`, line 672), and the satellite gets a NaN state. An offset of a satellite
+  antenna that is not finite is added to the satellite position (`satpos_ssr`,
+  `peph2pos`).
 - rtklib2 does: Non-finite UBX observations become missing. RTK refuses a non-finite
   input or final state and restores the state from before the call. The single point
   solution gives an error for such an epoch (a normal matrix that is not finite gives
   `Error::SingularMatrix`), or with RAIM the solution of a trial without that record,
   and moves its start position only at convergence. An infinite pseudorange deviation is
   the exception: with the receiver error term on, the satellite gets the weight 0.
+  A satellite with a correction of orbit or clock that is not finite has no state, and so
+  has a satellite whose antenna offset is not finite (precise orbits, and corrections of
+  the centre of mass form); the other satellites stay in use.
 - Effect: A NaN does not spread into the filter state. On data where every value is
   finite this adds no difference. This page does not claim that real data holds a
   non-finite value.

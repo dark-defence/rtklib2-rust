@@ -57,12 +57,12 @@ fn factors(system: System) -> Option<(f64, f64)> {
 }
 
 /// The unit vector of `a`; `None` for a vector of length 0.
-fn unit(a: [f64; 3]) -> Option<[f64; 3]> {
+pub(crate) fn unit(a: [f64; 3]) -> Option<[f64; 3]> {
     let length = norm(&a);
     (length > 0.0).then(|| a.map(|v| v / length))
 }
 
-fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+pub(crate) fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
     [
         a[1] * b[2] - a[2] * b[1],
         a[2] * b[0] - a[0] * b[2],

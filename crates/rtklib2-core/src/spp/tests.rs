@@ -9,11 +9,14 @@ use crate::atmos::{Klobuchar, klobuchar_delay, saastamoinen_delay};
 use crate::consts::{CLIGHT, FREQ1_GLO, FREQL1, OMGE};
 use crate::coord::{EcefPosition, Geodetic, geodetic_to_ecef};
 use crate::coord::{ecef_to_geodetic, norm};
+use crate::corrections::{ClockCorrection, CorrectionPart, OrbitCorrection, Validity};
 use crate::ephemeris::Ephemeris;
+use crate::ephemeris::EphemerisSource;
 use crate::ephemeris::GroupDelay;
 use crate::geometry::{azimuth_elevation, geometric_distance};
 use crate::math;
 use crate::obs::{SatObs, SignalObs};
+use crate::precise::{OrbitEpoch, OrbitRecord, PreciseProducts, SatelliteAntenna};
 use crate::rtk::{Rtk, RtkOptions};
 use alloc::vec;
 use core::f64::consts::PI;
@@ -3020,4 +3023,77 @@ fn the_default_choice_ignores_the_values_of_qzss() {
         rtk.solve(&epoch, &base, &base_position, &nav).unwrap()
     };
     assert_eq!(rtk_position(values), rtk_position(None));
+}
+
+// ---- satellite antennas ----
+
+/// Precise orbits that follow the records of `nav`, 12 epochs of 900 s around the epoch of
+/// the tests, each with a clock of 1 ns.
+fn precise_orbits_of(nav: &Navigation) -> PreciseProducts {
+    let epochs = (-6..6)
+        .map(|k| {
+            let time = epoch_time() + 900.0 * f64::from(k);
+            let records = (1..=24u8)
+                .map(|prn| OrbitRecord {
+                    satellite: gps(prn),
+                    position: Some(nav.satellite_state(gps(prn), time, 0.0).unwrap().position),
+                    position_std: [0.01; 3],
+                    clock: Some(1e-9),
+                    clock_std: 0.0,
+                })
+                .collect();
+            OrbitEpoch { time, records }
+        })
+        .collect();
+    let mut products = PreciseProducts::default();
+    products.orbits.add(epochs).unwrap();
+    products
+}
+
+/// Source: known difference D20 in the documentation of `satellite_state_from`: only the
+/// satellite whose antenna offset is not finite is left out. The expected solution is the
+/// one of the epoch without that satellite.
+#[test]
+fn an_antenna_that_is_not_finite_leaves_out_its_satellite_only() {
+    let (mut nav, epoch, rr) = orbit_scene();
+    let mut products = precise_orbits_of(&nav);
+    for prn in 1..=24u8 {
+        let validity = Validity::new(epoch_time(), 0.0, 1);
+        let orbit = OrbitCorrection::new(validity, 1, [0.0; 3], [0.0; 3]);
+        let clock = ClockCorrection::new(validity, [0.0; 3]);
+        let store = nav.corrections_mut();
+        store.apply(gps(prn), CorrectionPart::Orbit(orbit));
+        store.apply(gps(prn), CorrectionPart::Clock(clock));
+    }
+    let antenna = |z: f64| SatelliteAntenna::new([[0.0, 0.0, z]; 2]);
+    products.antennas = (1..=24u8).map(|prn| (gps(prn), antenna(1.0))).collect();
+
+    for source in [EphemerisSource::Precise, EphemerisSource::CorrectedMass] {
+        let options = SppOptions {
+            ephemeris: source,
+            ..SppOptions::default()
+        };
+        nav.set_precise(Some(products.clone()));
+        let solved = Spp::new(options.clone()).solve_with_satellites(&epoch, &nav);
+        let (all, records) = solved.unwrap();
+        let bad = records.iter().find(|record| record.used).unwrap().satellite;
+        let mut without = epoch.clone();
+        without.satellites.retain(|record| record.satellite != bad);
+        let want = Spp::new(options.clone()).solve(&without, &nav).unwrap();
+        assert_eq!(want.satellites, all.satellites - 1);
+        assert!(all.satellites > 5);
+        let at = want.position.into_array();
+        assert!(norm(&[at[0] - rr[0], at[1] - rr[1], at[2] - rr[2]]) < 1000.0);
+        for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let mut damaged = products.clone();
+            for (satellite, held) in &mut damaged.antennas {
+                if *satellite == bad {
+                    *held = antenna(value);
+                }
+            }
+            nav.set_precise(Some(damaged));
+            let got = Spp::new(options.clone()).solve(&epoch, &nav);
+            assert_eq!(got, Ok(want.clone()), "{source:?} {value}");
+        }
+    }
 }

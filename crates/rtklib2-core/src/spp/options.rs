@@ -195,8 +195,11 @@ pub struct SppOptions {
     /// `pos1-sateph`. Default: [`EphemerisSource::Broadcast`]. With
     /// [`EphemerisSource::Precise`] the store needs the products of
     /// [`Navigation::set_precise`]; a satellite with no precise state is not used (see
-    /// [`Navigation::satellite_state_from`]).
+    /// [`Navigation::satellite_state_from`]). The two sources with corrections take the
+    /// store of [`Navigation::corrections`]; a satellite with no usable correction is not
+    /// used.
     ///
+    /// [`Navigation::corrections`]: crate::ephemeris::Navigation::corrections
     /// [`Navigation::set_precise`]: crate::ephemeris::Navigation::set_precise
     /// [`Navigation::satellite_state_from`]: crate::ephemeris::Navigation::satellite_state_from
     pub ephemeris: EphemerisSource,

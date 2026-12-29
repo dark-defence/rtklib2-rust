@@ -50,8 +50,8 @@ changes do not prove that the current version agrees on those targets.
   with the GLONASS mode `fix-and-hold`. Its ionosphere options are off, ionosphere-free
   combination and estimate only.
 - The single point solution uses the broadcast ionosphere model with the values of GPS
-  or QZSS and the Saastamoinen troposphere, with no other choice. It takes broadcast or
-  precise satellite states. It has no code bias files.
+  or QZSS and the Saastamoinen troposphere, with no other choice. It takes broadcast,
+  corrected broadcast or precise satellite states. It has no code bias files.
 - An NMEA solution file has RMC, GGA and GST, as in RTKLIB-EX. GSA and GSV come from the
   library only.
 - The solution status file is written for RTK and single point runs: it has no lines of
@@ -70,7 +70,10 @@ changes do not prove that the current version agrees on those targets.
   decodes them into its state; message 1041 is the NavIC ephemeris, which RTKLIB-EX
   decodes into an ephemeris of a NavIC satellite. Message 4073 is read by neither:
   RTKLIB-EX reads only its subtype and reports it as unsupported.
-- State space corrections are read and stored; no engine uses them.
+- State space corrections of orbit and clock work in the single point and RTK engines,
+  from a store that the caller fills. Code and phase biases and the ionosphere correction
+  are stored only. The programs and the live sessions take no corrections, and no
+  correction message is written.
 - The decoder of GPS and QZSS navigation messages reads no UTC parameters of the
   ionosphere page.
 - NavIC has no stored positioning comparison.
@@ -3055,6 +3058,32 @@ These behaviors of the C code are kept on purpose.
 - rtklib2 does: Does the same.
 - Effect: The status file has the values that C writes. A reader must not take them all
   as values of the epoch.
+
+### Corrections of orbit and clock
+
+- Kind: kept as in C.
+- Defined in: `rtklib2_core::ephemeris::Navigation::satellite_state_from` (file
+  `crates/rtklib2-core/src/ephemeris/corrected.rs`).
+- C place: `src/ephemeris.c`: function `satpos_ssr`, lines 623-718; function `seleph`,
+  lines 432-471; function `var_urassr`, lines 132-138.
+- C does: For a negative issue number of the ephemeris, C takes the nearest record
+  (`seleph`, line 453; `selgeph`, line 483); a decoded message holds no such number. The
+  post processing of C takes the stored phase biases of the corrections off the carrier
+  phase, unless the option `-ENA_FCB` is set (`src/postpos.c`, lines 463-466).
+  A correction is used up to 90 s after its epoch, whatever its update interval;
+  a high-rate clock for less than 10 s, also after a new clock message. With an update
+  interval of 1 s or more the rates count from the middle of the interval, also for the
+  shortest interval of 1 s. The velocity and the clock drift have no correction rates.
+  The age of the accuracy value, the datum flag and the check value of SBAS are not looked
+  at. The health of the broadcast record counts. The record of a correction is the first
+  one with its issue number, not the nearest one (for BeiDou see
+  [KD-RS6](fixed-c-defects.md#kd-rs6)).
+- rtklib2 does: Does the same. The antenna offsets of the centre of mass form are used
+  when the caller gives antennas; RTKLIB-EX reads no antenna file for a single point run.
+  Two things differ: a negative issue number finds no record, SBAS apart (SBAS takes the
+  nearest record, whatever the number), and no phase bias is applied.
+- Effect: Old corrections stay in use for 90 s. The values were compared with RTKLIB-EX
+  for made-up corrections only.
 
 ### Messages of state space corrections
 

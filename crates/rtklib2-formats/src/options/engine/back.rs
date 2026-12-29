@@ -89,6 +89,8 @@ impl OptionSet {
         match source {
             EphemerisSource::Broadcast => self.put("pos1-sateph", "brdc"),
             EphemerisSource::Precise => self.put("pos1-sateph", "precise"),
+            EphemerisSource::CorrectedAntenna => self.put("pos1-sateph", "brdc+ssrapc"),
+            EphemerisSource::CorrectedMass => self.put("pos1-sateph", "brdc+ssrcom"),
             _ => {}
         }
     }

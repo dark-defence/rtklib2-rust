@@ -6,6 +6,7 @@ use super::str1_data::{
 };
 use super::*;
 
+mod corrected_source;
 mod live;
 mod precise_source;
 

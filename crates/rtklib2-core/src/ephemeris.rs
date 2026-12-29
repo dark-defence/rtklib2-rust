@@ -12,6 +12,7 @@
 //! difference D11, see [`Navigation::new`], [`Navigation::insert_glonass`] and
 //! [`Navigation::insert_sbas`]).
 
+mod corrected;
 mod glonass;
 mod live;
 mod sbas;
@@ -23,6 +24,7 @@ pub use sbas::SbasEphemeris;
 use crate::atmos::Klobuchar;
 use crate::consts::{CLIGHT, OMGE};
 use crate::coord::EcefPosition;
+use crate::corrections::Corrections;
 use crate::math;
 use crate::precise::PreciseProducts;
 use crate::sat::{Satellite, System};
@@ -609,10 +611,20 @@ pub enum EphemerisSource {
     /// The precise orbits and clocks of [`Navigation::precise`] (see
     /// [`crate::precise`]). RTKLIB-EX value `precise`.
     Precise,
+    /// The broadcast records with the corrections of orbit and clock of
+    /// [`Navigation::corrections`], for orbit corrections that refer to the antenna phase
+    /// center of the satellite. RTKLIB-EX value `brdc+ssrapc`.
+    CorrectedAntenna,
+    /// As [`EphemerisSource::CorrectedAntenna`], for orbit corrections that refer to the
+    /// centre of mass: the antenna offsets of [`PreciseProducts::antennas`] are added. A
+    /// satellite with no antenna there gets no offset. RTKLIB-EX value `brdc+ssrcom`.
+    CorrectedMass,
 }
 
-/// Navigation data: the broadcast ephemeris records and the ionosphere parameters, and
-/// precise orbits and clocks when [`Navigation::set_precise`] gave some.
+/// Navigation data: the broadcast ephemeris records and the ionosphere parameters,
+/// precise orbits and clocks when [`Navigation::set_precise`] gave some, and a store of
+/// corrections of the broadcast data when the caller filled one
+/// ([`Navigation::corrections_mut`]).
 ///
 /// [`Navigation::new`] sorts the records and removes duplicates (see there for the known
 /// difference D11 from C); [`Navigation::insert`] and [`Navigation::merge`] add records
@@ -702,6 +714,7 @@ pub struct Navigation {
     klobuchar: Option<Klobuchar>,
     qzss_klobuchar: Option<Klobuchar>,
     precise: Option<PreciseProducts>,
+    corrections: Option<Corrections>,
     index: Option<NavigationIndex>,
 }
 
@@ -758,6 +771,7 @@ impl PartialEq for Navigation {
             && self.klobuchar == other.klobuchar
             && self.qzss_klobuchar == other.qzss_klobuchar
             && self.precise == other.precise
+            && self.corrections == other.corrections
     }
 }
 
@@ -1000,6 +1014,7 @@ impl Navigation {
             klobuchar,
             qzss_klobuchar: None,
             precise: None,
+            corrections: None,
             index: None,
         }
     }
@@ -1095,7 +1110,8 @@ impl Navigation {
     /// [`Navigation::replace_sbas`] gave. The Klobuchar parameters of `other` replace those of
     /// `self` when `other` has some; otherwise `self` keeps its own. The same holds for the
     /// parameters of QZSS ([`Navigation::qzss_klobuchar`]), each set on its own, and for
-    /// the precise products ([`Navigation::precise`]).
+    /// the precise products ([`Navigation::precise`]) and the corrections
+    /// ([`Navigation::corrections`]).
     ///
     /// RTKLIB-EX reads the navigation files one after the other and each header with
     /// ionosphere parameters overwrites the earlier ones, so the last file that has them
@@ -1106,6 +1122,9 @@ impl Navigation {
         self.index = None;
         if other.precise.is_some() {
             self.precise = other.precise;
+        }
+        if other.corrections.is_some() {
+            self.corrections = other.corrections;
         }
         let mut all = core::mem::take(&mut self.ephemerides);
         all.extend(other.ephemerides);
@@ -1297,6 +1316,24 @@ impl Navigation {
         self.precise = products;
     }
 
+    /// The corrections of the broadcast data, when [`Navigation::corrections_mut`],
+    /// [`Navigation::set_corrections`] or [`Navigation::merge`] gave a store.
+    pub fn corrections(&self) -> Option<&Corrections> {
+        self.corrections.as_ref()
+    }
+
+    /// The store of corrections, to fill it; an empty one is made when there is none.
+    /// A caller with a stream of messages applies each message here before the epoch that
+    /// it is for.
+    pub fn corrections_mut(&mut self) -> &mut Corrections {
+        self.corrections.get_or_insert_with(Corrections::default)
+    }
+
+    /// Replaces the store of corrections; `None` removes it.
+    pub fn set_corrections(&mut self, corrections: Option<Corrections>) {
+        self.corrections = corrections;
+    }
+
     /// Satellite state at the signal transmission time from the source `source`.
     ///
     /// [`EphemerisSource::Broadcast`] is [`Navigation::satellite_state_at`].
@@ -1312,6 +1349,39 @@ impl Navigation {
     /// is not looked at. The group delay is the one of the first broadcast record of the
     /// satellite (see [`SatState::group_delay`]), `Tgd(0.0)` when the store has none, so
     /// a GLONASS satellite needs no broadcast record.
+    ///
+    /// The two sources with corrections take [`Navigation::corrections`]. The
+    /// transmission time is the one of the broadcast source. The satellite needs an orbit
+    /// and a clock correction of the same issue number, each at most 90 s from the
+    /// transmission time; the orbit offset at most 10 m long and the clock correction at
+    /// most 1 us. A high-rate clock of the issue of the orbit is added below an age of
+    /// 10 s. With an update interval of 1 s or more the rates count from the middle of
+    /// the interval. The record is the first of the store with the number
+    /// [`ephemeris_issue`](crate::corrections::OrbitCorrection::ephemeris_issue) within
+    /// the time limit of [`Navigation::select`] ([`Navigation::select_glonass`]) from
+    /// `selection_time`; a Galileo record also has its `toe` before that time. A negative
+    /// number finds no record, SBAS apart. The number of a BeiDou record is
+    /// `(toc / 720) mod 240` with `toc` in seconds of the BeiDou week, not its
+    /// [`Ephemeris::iode`]. SBAS takes the record of [`Navigation::select_sbas`],
+    /// whatever the number. The offset is taken off the position of the record along the
+    /// radial, along-track and cross-track axes of its Earth-fixed velocity; the velocity
+    /// is that of the record. The clock of GPS, Galileo, QZSS and BeiDou is that of the
+    /// parameters of the record with the relativity term of its position and velocity.
+    /// `variance` is that of [`RangeAccuracy::variance`], of the index 0 when the store
+    /// has none. `health` is that of the record. Such a source gives `None` for a
+    /// satellite without usable corrections or without the record.
+    ///
+    /// Known difference D20 from C: a correction whose offset or clock is not finite is
+    /// not usable. RTKLIB-EX gives a state with NaN values. A decoder gives finite values
+    /// only, so this is a rule for a store that the caller fills. In the same way Precise
+    /// and `CorrectedMass` give `None` for a satellite whose antenna offset is not finite;
+    /// RTKLIB-EX adds it to the position.
+    ///
+    /// [`RangeAccuracy::variance`]: crate::corrections::RangeAccuracy::variance
+    ///
+    /// Known difference KD-RS6 from C: RTKLIB-EX looks for that number in `iode` also for
+    /// BeiDou. The records that it decodes hold the number there; a record of a RINEX file
+    /// holds AODE, so RTKLIB-EX finds no record and leaves BeiDou out.
     ///
     /// Precise gives `None` without products, without a clock at one of the two times
     /// and without an orbit at the transmission time. A pseudorange that is NaN or
@@ -1336,6 +1406,12 @@ impl Navigation {
                 self.satellite_state_at(satellite, selection_time, time, pseudorange)
             }
             EphemerisSource::Precise => self.precise_state(satellite, time, pseudorange),
+            EphemerisSource::CorrectedAntenna => {
+                self.corrected_state(satellite, selection_time, time, pseudorange, false)
+            }
+            EphemerisSource::CorrectedMass => {
+                self.corrected_state(satellite, selection_time, time, pseudorange, true)
+            }
         }
     }
 

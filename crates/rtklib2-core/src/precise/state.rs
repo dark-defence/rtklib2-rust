@@ -323,7 +323,8 @@ impl PreciseProducts {
     ///
     /// Gives `None` when the orbit of the satellite is not known at the time or 1 ms
     /// later: the time is more than 900 s outside the records, the run of epochs is
-    /// shorter than 11, or one of the 11 epochs has no position.
+    /// shorter than 11, or one of the 11 epochs has no position. Gives `None` also when
+    /// the offset of `antenna` is not finite (known difference D20).
     pub fn state(
         &self,
         satellite: Satellite,
@@ -337,6 +338,9 @@ impl PreciseProducts {
             let center = EcefPosition::from_raw(center);
             antenna.offset(satellite, time, center).into_array()
         });
+        if !offset.iter().all(|v| v.is_finite()) {
+            return None;
+        }
         let position = [0, 1, 2].map(|i| center[i] + offset[i]);
         let velocity = [0, 1, 2].map(|i| (later.orbit.position[i] - center[i]) / RATE_STEP_S);
         let clock = (now.clock != 0.0).then(|| {
