@@ -50,6 +50,46 @@ fn clock_head(tow: i64, sync: i64, count: i64) -> Vec<(usize, i64)> {
     ]
 }
 
+/// A combined message of GPS: the fields of one record as steps of the scales.
+#[test]
+fn combined_message_gives_orbit_and_clock() {
+    let mut fields = vec![(20, 1030), (4, 3), (1, 1), (1, 1), (4, 2), (16, 7), (4, 1)];
+    fields.extend([(6, 1), (6, 5), (8, 99)]);
+    fields.extend([
+        (22, 10_000),
+        (20, -2500),
+        (20, 1),
+        (21, -5),
+        (19, 2),
+        (19, 0),
+    ]);
+    fields.extend([(22, -20_000), (21, 3), (27, -1)]);
+    let got = message(decoder().decode_frame(&frame(1060, &fields)));
+    assert_eq!((got.number, got.igs_subtype), (1060, None));
+    assert_eq!((got.more_follows, got.provider, got.solution), (true, 7, 1));
+    let time = Time::from_gps_week(2442, 1030.0).unwrap();
+    assert_eq!(got.time, time);
+    let satellite = Satellite::new(System::Gps, 5).unwrap();
+    let validity = Validity::new(time, 10.0, 2);
+    let mut orbit = OrbitCorrection::new(
+        validity,
+        99,
+        [1.0, -1.0, 4e-4],
+        [-5.0 * 1e-6, 2.0 * 4e-6, 0.0],
+    );
+    orbit.regional_datum = true;
+    let clock = ClockCorrection::new(validity, [-2.0, 3.0 * 1e-6, -2e-8]);
+    let expected = [
+        (satellite, CorrectionPart::Orbit(orbit)),
+        (satellite, CorrectionPart::Clock(clock)),
+    ];
+    assert_eq!(got.parts, expected);
+    let mut store = Corrections::default();
+    got.apply(&mut store);
+    assert!(store.satellite(satellite).unwrap().clock.is_some());
+    assert!(store.satellite(satellite).unwrap().orbit.is_some());
+}
+
 /// A head that does not fit is refused and moves no time; the head alone is taken.
 #[test]
 fn short_head_leaves_the_time() {

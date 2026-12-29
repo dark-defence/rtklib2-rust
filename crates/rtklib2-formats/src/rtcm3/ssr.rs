@@ -10,9 +10,11 @@
 use super::decoder::{Rtcm3Decoder, Rtcm3Output};
 use super::frame::{BODY_POS, Rtcm3Frame, length_error};
 use crate::Error;
-use crate::navmsg::bits::get_bitu;
+use crate::navmsg::bits::{get_bits, get_bitu};
 use alloc::vec::Vec;
-use rtklib2_core::corrections::{CorrectionPart, Corrections, IonosphereCorrection, Validity};
+use rtklib2_core::corrections::{
+    ClockCorrection, CorrectionPart, Corrections, IonosphereCorrection, OrbitCorrection, Validity,
+};
 use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::time::Time;
 
@@ -40,6 +42,19 @@ const SOLUTION_BITS: usize = 4;
 const COUNT_BITS: usize = 6;
 /// Width of the satellite count of QZSS in an RTCM message.
 const QZSS_COUNT_BITS: usize = 4;
+
+/// Widths and steps of the radial, along-track and cross-track offsets (m).
+const OFFSET_FIELDS: [(usize, f64); 3] = [(22, 1e-4), (20, 4e-4), (20, 4e-4)];
+/// Widths and steps of the rates of the offsets (m/s).
+const RATE_FIELDS: [(usize, f64); 3] = [(21, 1e-6), (19, 4e-6), (19, 4e-6)];
+/// Widths and steps of the clock polynomial (m, m/s, m/s^2).
+const CLOCK_FIELDS: [(usize, f64); 3] = [(22, 1e-4), (21, 1e-6), (27, 2e-8)];
+
+/// Number added to the satellite number of a message: QZSS, SBAS in an RTCM message and
+/// SBAS in message 4076.
+const QZSS_OFFSET: u32 = 192;
+const SBAS_OFFSET: u32 = 120;
+const IGS_SBAS_OFFSET: u32 = 119;
 
 /// The RTCM numbers of the kinds orbit to high-rate clock start here for each system.
 const RTCM_BLOCKS: [(u16, System); 6] = [
@@ -173,14 +188,31 @@ impl Fields<'_> {
         self.pos += len;
         Ok(value)
     }
+
+    fn signed(&mut self, len: usize) -> Result<i32, Error> {
+        let value = get_bits(self.buff, self.pos, len).ok_or_else(|| length_error(self.number))?;
+        self.pos += len;
+        Ok(value)
+    }
+
+    /// Signed fields, each as its count of steps.
+    fn scaled(&mut self, fields: [(usize, f64); 3]) -> Result<[f64; 3], Error> {
+        let mut values = [0.0; 3];
+        for (value, (len, step)) in values.iter_mut().zip(fields) {
+            *value = f64::from(self.signed(len)?) * step;
+        }
+        Ok(values)
+    }
 }
 
 /// The head of a message with records.
 struct Head {
     validity: Validity,
     more_follows: bool,
+    regional_datum: bool,
     provider: u16,
     solution: u8,
+    count: u32,
 }
 
 impl Layout {
@@ -246,6 +278,39 @@ impl Layout {
             + SOLUTION_BITS
             + self.count_bits()
     }
+
+    /// Bits of the satellite number of a record.
+    fn satellite_bits(self) -> usize {
+        match self.system {
+            _ if self.igs.is_some() => 6,
+            System::Glonass => 5,
+            System::Qzss => 4,
+            _ => 6,
+        }
+    }
+
+    /// Bits of the issue of the ephemeris and of its check value.
+    fn issue_bits(self) -> (usize, usize) {
+        match self.system {
+            _ if self.igs.is_some() => (8, 0),
+            System::Galileo => (10, 0),
+            System::BeiDou => (10, 8),
+            System::Sbas => (9, 24),
+            _ => (8, 0),
+        }
+    }
+
+    /// The satellite of a number in a record, `None` when there is no such satellite.
+    fn satellite(self, number: u32) -> Option<Satellite> {
+        let offset = match self.system {
+            System::Qzss => QZSS_OFFSET,
+            System::Sbas if self.igs.is_some() => IGS_SBAS_OFFSET,
+            System::Sbas => SBAS_OFFSET,
+            _ => 0,
+        };
+        let prn = u8::try_from(number + offset).ok()?;
+        Satellite::new(self.system, prn).ok()
+    }
 }
 
 impl Rtcm3Decoder {
@@ -285,20 +350,21 @@ impl Rtcm3Decoder {
         // The datum flag is before the issue in an RTCM message and after the solution
         // number in message 4076.
         let datum = layout.has_datum();
-        if datum && layout.igs.is_none() {
-            fields.unsigned(1)?;
-        }
+        let mut regional_datum = datum && layout.igs.is_none() && fields.unsigned(1)? == 1;
         let issue = fields.unsigned(ISSUE_BITS)? as u8;
         let provider = fields.unsigned(PROVIDER_BITS)? as u16;
         let solution = fields.unsigned(SOLUTION_BITS)? as u8;
         if datum && layout.igs.is_some() {
-            fields.unsigned(1)?;
+            regional_datum = fields.unsigned(1)? == 1;
         }
+        let count = fields.unsigned(layout.count_bits())?;
         Ok(Head {
             validity: Validity::new(time, interval, issue),
             more_follows,
+            regional_datum,
             provider,
             solution,
+            count,
         })
     }
 
@@ -315,6 +381,8 @@ impl Rtcm3Decoder {
             return Ok(Rtcm3Output::NoData);
         }
         let head = self.ssr_head(layout, &mut fields)?;
+        let mut parts = Vec::new();
+        orbit_clock_records(layout, &head, &mut fields, &mut parts)?;
         Ok(Rtcm3Output::Corrections(SsrMessage {
             number: layout.number,
             igs_subtype: layout.igs,
@@ -322,8 +390,63 @@ impl Rtcm3Decoder {
             more_follows: head.more_follows,
             provider: head.provider,
             solution: head.solution,
-            parts: Vec::new(),
+            parts,
             ionosphere: None,
         }))
     }
+}
+
+/// Reads orbit, clock or combined records. A record that does not fit ends the message; a
+/// record of an unknown satellite is left out.
+fn orbit_clock_records(
+    layout: Layout,
+    head: &Head,
+    fields: &mut Fields<'_>,
+    parts: &mut Vec<(Satellite, CorrectionPart)>,
+) -> Result<(), Error> {
+    let orbit = matches!(layout.kind, Kind::Orbit | Kind::Combined);
+    let clock = matches!(layout.kind, Kind::Clock | Kind::Combined);
+    let (issue_bits, check_bits) = layout.issue_bits();
+    let mut len = layout.satellite_bits();
+    if orbit {
+        let widths = OFFSET_FIELDS.iter().chain(&RATE_FIELDS);
+        len += issue_bits + check_bits + widths.map(|(len, _)| len).sum::<usize>();
+    }
+    if clock {
+        len += CLOCK_FIELDS.iter().map(|(len, _)| len).sum::<usize>();
+    }
+    for _ in 0..head.count {
+        if !fields.has(len) {
+            break;
+        }
+        let number = fields.unsigned(layout.satellite_bits())?;
+        let orbit_part = if orbit {
+            let mut issue = fields.unsigned(issue_bits)?;
+            let check = fields.unsigned(check_bits)?;
+            // BeiDou in an RTCM message: the issue is the second field.
+            if layout.system == System::BeiDou && layout.igs.is_none() {
+                issue = check;
+            }
+            let offset = fields.scaled(OFFSET_FIELDS)?;
+            let rate = fields.scaled(RATE_FIELDS)?;
+            let mut value = OrbitCorrection::new(head.validity, issue as i32, offset, rate);
+            value.ephemeris_crc = check;
+            value.regional_datum = head.regional_datum;
+            Some(CorrectionPart::Orbit(value))
+        } else {
+            None
+        };
+        let clock_part = if clock {
+            let polynomial = fields.scaled(CLOCK_FIELDS)?;
+            let value = ClockCorrection::new(head.validity, polynomial);
+            Some(CorrectionPart::Clock(value))
+        } else {
+            None
+        };
+        if let Some(satellite) = layout.satellite(number) {
+            parts.extend(orbit_part.map(|part| (satellite, part)));
+            parts.extend(clock_part.map(|part| (satellite, part)));
+        }
+    }
+    Ok(())
 }
