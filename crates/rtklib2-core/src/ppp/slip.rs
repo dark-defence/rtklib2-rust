@@ -2,6 +2,7 @@
 
 //! The cycle slip tests and the time update of the phase biases of the PPP engine.
 
+use super::corrections::Corrections;
 use super::track::Tracks;
 use super::{PppEvent, PppOptions};
 use crate::consts::CLIGHT;
@@ -23,11 +24,14 @@ const CODE_JUMP_LIMIT: f64 = 0.0005 * CLIGHT;
 ///
 /// A slot below the number of frequencies counts when it has a code, a phase and a
 /// pseudorange and the signal strength mask of the slot does not reject it at `elevation`.
+/// The corrections of `shift` come off the phase and the code of each slot before they are
+/// combined.
 pub(super) fn combination(
     record: &ObsRecord,
     options: &PppOptions,
     nav: &Navigation,
     elevation: f64,
+    shift: &Corrections,
 ) -> (f64, f64) {
     let count = options.frequencies.min(record.code.len());
     let second = iono_free_slot(options.frequencies, record.satellite.system());
@@ -43,8 +47,8 @@ pub(super) fn combination(
         if frequency[i] == 0.0 || l == 0.0 || p == 0.0 || masked {
             continue;
         }
-        phase[i] = l * CLIGHT / frequency[i];
-        code[i] = p;
+        phase[i] = l * CLIGHT / frequency[i] - shift.range[i];
+        code[i] = p - shift.range[i];
     }
     let (f1, f2) = (frequency[0], frequency[second]);
     if f1 == 0.0 || f2 == 0.0 {
@@ -204,7 +208,9 @@ pub(super) fn update_biases(
         .map(|record| {
             let track = tracks.track_mut(record.satellite);
             let elevation = track.azel.map_or(0.0, |azel| azel[1]);
-            let (phase, code) = combination(record, options, nav, elevation);
+            // RTKLIB-EX starts a bias from the values without the corrections
+            let raw = Corrections::default();
+            let (phase, code) = combination(record, options, nav, elevation, &raw);
             // RTKLIB-EX takes this slot without the system of the satellite
             let second = if options.frequencies == 2 { 1 } else { 2 };
             (phase - code, track.slip[0] || track.slip[second])

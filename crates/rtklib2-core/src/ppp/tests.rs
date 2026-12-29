@@ -1,6 +1,7 @@
 //! Tests of the PPP engine with made-up input. The stored runs of the C program are compared
 //! in `crates/rtklib2-formats/tests/ppp_reference.rs`.
 
+use super::corrections::{Corrections, corrections};
 use super::residuals::{EpochData, Pass, Residuals, measurement_variance, residuals};
 use super::slip::update_biases;
 use super::track::Tracks;
@@ -12,6 +13,7 @@ use crate::earth::EarthOrientationTable;
 use crate::ephemeris::Navigation;
 use crate::ephemeris::{GroupDelay, SatState};
 use crate::geometry::geometric_distance;
+use crate::precise::{PreciseProducts, SatelliteAntenna};
 use crate::rtk::Receiver;
 use crate::rtk::ResidualKind;
 use crate::rtk::state::{ObsRecord, StateKey, States};
@@ -40,11 +42,10 @@ fn refused(change: impl Fn(&mut PppOptions)) -> Option<Error> {
 #[test]
 fn options_that_are_not_valid_or_not_there_are_refused() {
     assert_eq!(refused(|_| ()), None);
-    let invalid: [fn(&mut PppOptions); 14] = [
+    let invalid: [fn(&mut PppOptions); 13] = [
         |o| o.ionosphere = PppIonosphere::Broadcast,
         |o| o.ionosphere = PppIonosphere::Estimate,
         |o| o.ephemeris = EphemerisSource::CorrectedAntenna,
-        |o| o.antenna_variation = true,
         |o| o.tides.solid = true,
         |o| o.tides.ocean = true,
         |o| o.tides.pole = true,
@@ -723,7 +724,7 @@ fn each_slot_has_its_own_mask() {
     let used = |first: f32, second: f32| {
         let mut r = record(1, 2.0e7, 0.0);
         (r.snr[0], r.snr[1]) = (Some(first), Some(second));
-        super::slip::combination(&r, &o, &nav, 0.8) != (0.0, 0.0)
+        super::slip::combination(&r, &o, &nav, 0.8, &Default::default()) != (0.0, 0.0)
     };
     assert!(used(45.0, 30.0));
     assert!(!used(45.0, 10.0));
@@ -761,4 +762,43 @@ fn clocks_start_without_system_offsets_with_precise_products() {
             "{glonass}"
         );
     }
+}
+
+/// Each slot takes its own correction off the phase and the code before the combination.
+#[test]
+fn the_corrections_of_each_slot_come_off_before_the_combination() {
+    let nav = Navigation::new(Vec::new(), None);
+    let r = record(1, 2.0e7, 0.0);
+    let plain = super::slip::combination(&r, &options(), &nav, 0.8, &Corrections::default());
+    let shift = Corrections {
+        range: [1.0, 3.0, 0.0, 0.0],
+    };
+    let moved = super::slip::combination(&r, &options(), &nav, 0.8, &shift);
+    // the ionosphere-free factors of L1 and L2
+    let c2 = -F2 * F2 / (F1 * F1 - F2 * F2);
+    let expected = (1.0 - c2) * 1.0 + c2 * 3.0;
+    assert!((plain.0 - moved.0 - expected).abs() < 1e-7, "{moved:?}");
+    assert!((plain.1 - moved.1 - expected).abs() < 1e-7, "{moved:?}");
+}
+
+/// The delta of the receiver antenna moves the range; the variation of the satellite
+/// antenna counts only with its option.
+#[test]
+fn the_receiver_and_the_satellite_antenna_correct_the_range() {
+    let mut antenna = SatelliteAntenna::default();
+    antenna.variations = [[0.25; 19]; 4];
+    let mut products = PreciseProducts::default();
+    products.antennas = vec![(gps(1), antenna)];
+    let mut nav = Navigation::new(Vec::new(), None);
+    nav.set_precise(Some(products));
+    let (r, state) = seen(System::Gps, 1, 0.0, 1.0);
+    let mut o = options();
+    o.antenna_rover.delta = EnuVector::from_raw([0.0, 0.0, 2.0]);
+    let place = EcefPosition::from_raw(PLACE);
+    let zenith = [0.0, core::f64::consts::FRAC_PI_2];
+    let off = corrections(&r, &state, place, zenith, &o, &nav);
+    assert_eq!(off.range, [-2.0; 4]);
+    o.satellite_variation = true;
+    let on = corrections(&r, &state, place, zenith, &o, &nav);
+    assert_eq!(on.range, [-1.75; 4]);
 }

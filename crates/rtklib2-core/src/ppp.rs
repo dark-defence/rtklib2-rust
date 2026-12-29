@@ -12,7 +12,7 @@
 //! on a stored hour of one station.
 //!
 //! In this version [`Ppp::new`] refuses the estimated and the broadcast ionosphere, the
-//! corrected orbits, tides and antenna corrections. The default options are
+//! corrected orbits and tides. The default options are
 //! those of RTKLIB-EX, so a caller sets [`PppOptions::ionosphere`] to
 //! [`PppIonosphere::IonoFree`]:
 //!
@@ -90,6 +90,7 @@ use crate::rtk::residuals::nonzero;
 use crate::rtk::state::{MAX_FREQUENCIES, ObsRecord, StateKey, States};
 use crate::rtk::{
     AmbiguityUse, FrequencyStatus, Receiver, ResidualKind, RtkOptions, SatelliteStatus,
+    antenna_is_valid,
 };
 use crate::sat::{Satellite, System};
 use crate::spp::{
@@ -227,9 +228,10 @@ pub struct PppOptions {
     /// [`Navigation::precise`]; with the antennas of the satellites there, the positions are
     /// those of the antenna phase centers.
     pub ephemeris: EphemerisSource,
-    /// Antenna of the receiver. [`Ppp::new`] takes the default (none) only.
+    /// Antenna of the receiver: its delta and the offsets of its phase centers. Default:
+    /// none.
     pub antenna_rover: ReceiverAntenna,
-    /// Antenna phase center variation. [`Ppp::new`] takes `false` only.
+    /// Apply the phase center variation of the receiver antenna.
     pub antenna_variation: bool,
     /// Tides. [`Ppp::new`] takes no tide only.
     pub tides: TideOptions,
@@ -238,6 +240,10 @@ pub struct PppOptions {
     /// Process noise of the position in the static mode (m per square root of s).
     /// Default: 0.
     pub position_noise: f64,
+    /// Apply the phase center variation of the satellite antennas of
+    /// [`Navigation::precise`]. Their offsets apply to precise orbits also without it.
+    /// Default: off.
+    pub satellite_variation: bool,
     /// Start every phase bias again in each epoch (the value `instantaneous` of the
     /// RTKLIB-EX option `pos2-armode`). Default: off.
     pub instantaneous: bool,
@@ -282,6 +288,7 @@ impl Default for PppOptions {
             tides: rtk.tides,
             ocean_loading_rover: rtk.ocean_loading_rover,
             position_noise: 0.0,
+            satellite_variation: false,
             instantaneous: false,
         }
     }
@@ -333,6 +340,7 @@ impl PppOptions {
             .chain(self.error_ratio)
             .chain(self.slip_threshold_gf)
             .all(|v| v.is_finite() && v >= 0.0)
+            && antenna_is_valid(&self.antenna_rover)
             && self.elevation_mask.is_finite()
             && self.snr_max.is_finite();
         let position = match self.mode {
@@ -346,8 +354,6 @@ impl PppOptions {
                 self.ephemeris,
                 EphemerisSource::Broadcast | EphemerisSource::Precise
             )
-            && self.antenna_rover == ReceiverAntenna::default()
-            && !self.antenna_variation
             && !(self.tides.solid || self.tides.ocean || self.tides.pole)
             && self.ocean_loading_rover.is_none();
         let frequencies_ok = (1..=MAX_FREQUENCIES).contains(&self.frequencies);
@@ -543,8 +549,9 @@ impl Ppp {
     /// is not finite, a noise, ratio, factor, limit or threshold is below 0, the fixed
     /// position is not finite, or an option asks for what the engine does not have: an
     /// ionosphere other than [`PppIonosphere::IonoFree`], orbits with corrections
-    /// ([`EphemerisSource::CorrectedAntenna`], [`EphemerisSource::CorrectedMass`]), a receiver antenna, its variation, a tide or ocean
-    /// loading. Gives [`Error::RoverPositionUnknown`] when the fixed position is three zeros.
+    /// ([`EphemerisSource::CorrectedAntenna`], [`EphemerisSource::CorrectedMass`]), a tide or
+    /// ocean loading, or a receiver antenna has a value that is not finite or a slot that
+    /// does not exist. Gives [`Error::RoverPositionUnknown`] when the fixed position is three zeros.
     pub fn new(options: PppOptions) -> Result<Ppp, Error> {
         options.validate()?;
         let spp = Spp::new(options.single_point_options());
@@ -948,6 +955,7 @@ fn block(states: &States, first: usize) -> [[f64; 3]; 3] {
     [[p(0, 0), xy, zx], [xy, p(1, 1), yz], [zx, yz, p(2, 2)]]
 }
 
+mod corrections;
 mod residuals;
 mod slip;
 mod track;

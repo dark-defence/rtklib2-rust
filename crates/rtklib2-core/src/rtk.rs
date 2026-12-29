@@ -1352,7 +1352,7 @@ fn loading_is_valid(loading: Option<&OceanLoading>) -> bool {
 }
 
 /// Whether every number of an antenna is finite and every slot exists.
-fn antenna_is_valid(antenna: &ReceiverAntenna) -> bool {
+pub(crate) fn antenna_is_valid(antenna: &ReceiverAntenna) -> bool {
     let finite = |values: &[f64]| values.iter().all(|value| value.is_finite());
     finite(antenna.delta.as_array())
         && antenna.phase_centers.iter().all(|center| {

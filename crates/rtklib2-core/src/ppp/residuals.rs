@@ -3,6 +3,7 @@
 //! The residuals of the PPP engine: one phase row and one code row of the ionosphere-free
 //! combination for each satellite, their variances and the outlier tests.
 
+use super::corrections::{Corrections, corrections};
 use super::slip::combination;
 use super::track::Tracks;
 use super::update::{clock_index, position, troposphere_key};
@@ -208,7 +209,8 @@ pub(super) fn residuals(
             continue;
         };
         let troposphere = troposphere(record.time, &geodetic, azel, states, options);
-        let (phase, code) = combination(record, options, data.nav, azel[1]);
+        let shift = corrections(record, state, place, azel, options, data.nav);
+        let (phase, code) = combination(record, options, data.nav, azel[1], &shift);
         let clock = StateKey::Clock(clock_index(id.system()));
         for (kind, measured) in [phase, code].into_iter().enumerate() {
             if measured == 0.0 {
