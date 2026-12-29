@@ -1,7 +1,7 @@
 // Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu. BSD 2-Clause license, see LICENSE.
 
 //! The messages of state space corrections (SSR): the RTCM numbers 1057 to 1068, 1240
-//! to 1263 and 1265 to 1270, and the same content in message 4076 of the IGS.
+//! to 1270, and the same content in message 4076 of the IGS.
 //!
 //! A message gives a [`SsrMessage`]. The decoder keeps only its time: the corrections
 //! live in the [`Corrections`] store of the caller. The field widths and scales are
@@ -20,10 +20,12 @@ use rtklib2_core::corrections::{
 use rtklib2_core::sat::{Satellite, System};
 use rtklib2_core::signal::Code;
 use rtklib2_core::time::Time;
+use vtec::TYPE_1264;
 
 mod signals;
 #[cfg(test)]
 mod tests;
+mod vtec;
 
 /// The update intervals (s) of the 16 values of the interval field.
 const UPDATE_INTERVALS: [f64; 16] = [
@@ -165,6 +167,15 @@ struct Layout {
 }
 
 /// One message of state space corrections.
+///
+/// Known differences from RTKLIB-EX, all in the VTEC message:
+///
+/// - KD-RS2: each layer keeps its coefficients. RTKLIB-EX clears those of all layers for
+///   each layer, so only the last one stays.
+/// - KD-RS3: a message that is too short for its head or its layers is refused and does
+///   not move the time. RTKLIB-EX reads bytes of an earlier message.
+/// - KD-RS4: a layer of degree or order 16 keeps its values. RTKLIB-EX writes past its
+///   arrays of 16.
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq)]
 pub struct SsrMessage {
@@ -205,11 +216,12 @@ impl SsrMessage {
             .parts
             .iter()
             .any(|(_, part)| matches!(part, CorrectionPart::PhaseBiases(_)));
-        phase || !self.more_follows
+        phase || self.ionosphere.is_some() || !self.more_follows
     }
 }
 
 /// The bits of a frame, read in order.
+#[derive(Clone, Copy)]
 struct Fields<'a> {
     buff: &'a [u8],
     pos: usize,
@@ -405,6 +417,9 @@ impl Rtcm3Decoder {
         } else {
             Layout::of_number(frame.number())
         };
+        if frame.number() == TYPE_1264 {
+            return self.decode_vtec(fields, None);
+        }
         match layout {
             Some(layout) => self.decode_records(layout, fields),
             None => Ok(Rtcm3Output::NoData),

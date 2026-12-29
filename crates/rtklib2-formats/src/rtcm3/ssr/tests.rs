@@ -185,3 +185,73 @@ fn phase_biases_with_yaw_angle() {
         [(satellite, CorrectionPart::PhaseBiases(biases))]
     );
 }
+
+/// A VTEC message of 2 layers of degree and order 1: cosine (0,0), (1,0), (1,1), then
+/// sine (1,1), in steps of 1/200 TECU.
+fn vtec_fields() -> Vec<(usize, i64)> {
+    let mut fields = vec![(20, 1030), (4, 2), (1, 1), (4, 3), (16, 500), (4, 6)];
+    fields.extend([(9, 40), (2, 1)]);
+    for layer in [1, 2] {
+        fields.extend([(8, 35 * layer), (4, 0), (4, 0)]);
+        for value in [200, 400, 600, -800] {
+            fields.push((16, value * layer));
+        }
+    }
+    fields
+}
+
+/// Both layers keep their values (KD-RS2). The expected values are the fields times
+/// their steps.
+#[test]
+fn vtec_keeps_all_layers() {
+    let got = message(decoder().decode_frame(&frame(1264, &vtec_fields())));
+    assert!(got.is_data() && got.parts.is_empty());
+    let ionosphere = got.ionosphere.clone().unwrap();
+    assert_eq!(ionosphere.validity, Validity::new(got.time, 5.0, 3));
+    assert_eq!(ionosphere.quality, 2.0);
+    for (layer, factor) in ionosphere.layers.iter().zip([1.0, 2.0]) {
+        assert_eq!(
+            (layer.height, layer.degree, layer.order),
+            (350_000.0 * factor, 1, 1)
+        );
+        assert_eq!(layer.cosine[0][0], factor);
+        assert_eq!(layer.cosine[1][0], 2.0 * factor);
+        assert_eq!(layer.cosine[1][1], 3.0 * factor);
+        assert_eq!(layer.sine[1][1], -4.0 * factor);
+    }
+    assert_eq!(ionosphere.layers.len(), 2);
+    let mut store = Corrections::default();
+    got.apply(&mut store);
+    assert_eq!(store.ionosphere, Some(ionosphere));
+}
+
+/// Each shorter frame is refused and leaves the time (KD-RS3); the whole one is taken.
+#[test]
+fn short_vtec_is_refused() {
+    let whole = frame(1264, &vtec_fields());
+    let mut decoder = decoder();
+    let before = decoder.time();
+    for len in 2..whole.payload().len() {
+        let short = Rtcm3Frame::from_payload(&whole.payload()[..len]).unwrap();
+        assert!(decoder.decode_frame(&short).is_err(), "{len}");
+        assert_eq!(decoder.time(), before, "{len}");
+    }
+    assert!(decoder.decode_frame(&whole).is_ok());
+    assert_ne!(decoder.time(), before);
+}
+
+/// A layer of degree and order 16 (KD-RS4): 153 cosine and 136 sine values, the last of
+/// each at degree 16 and order 16.
+#[test]
+fn vtec_of_degree_16() {
+    let mut fields = vec![(20, 1030), (4, 2), (1, 0), (4, 3), (16, 500), (4, 6)];
+    fields.extend([(9, 40), (2, 0), (8, 45), (4, 15), (4, 15)]);
+    fields.extend((1..=153 + 136).map(|value| (16, value)));
+    let got = message(decoder().decode_frame(&frame(1264, &fields)));
+    let layer = got.ionosphere.unwrap().layers.remove(0);
+    assert_eq!((layer.degree, layer.order), (16, 16));
+    assert_eq!(layer.cosine[16][0], 17.0 / 200.0);
+    assert_eq!(layer.cosine[16][16], 153.0 / 200.0);
+    assert_eq!(layer.sine[1][1], 154.0 / 200.0);
+    assert_eq!(layer.sine[16][16], 289.0 / 200.0);
+}
