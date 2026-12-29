@@ -190,6 +190,13 @@ fn a_galileo_record_of_a_correction_is_from_before_the_time() {
         let state = nav.satellite_state_from(source, satellite, time, time, RANGE);
         assert_eq!(state.is_some(), found, "{toe}");
     }
+    // The selection time decides, not the time of transmission, 200 s before it.
+    let observed = week_time(7000.0);
+    let mut nav = Navigation::new(vec![record(7, 7100.0)], None);
+    corrected(&mut nav, satellite, 7, observed, [0.0; 3], 0.0);
+    let source = EphemerisSource::CorrectedAntenna;
+    let state = nav.satellite_state_from(source, satellite, time, observed, RANGE);
+    assert!(state.is_some());
 }
 
 // Source: the documentation of `satellite_state_from`: GLONASS takes the record with the
@@ -329,4 +336,105 @@ fn a_correction_that_is_not_finite_gives_no_state() {
     }
     // Half of an infinite interval is taken off the age: 0 * infinity is NaN.
     assert!(!found((finite.0, finite.1, finite.2, 0.0, f64::INFINITY)));
+}
+
+// Source: the documentation of `satellite_state_from`: the orbit and the clock are each at
+// most 90 s from the transmission time, also when their time is after it. The record below
+// has no clock error, so the transmission time is its `toe`.
+#[test]
+fn a_correction_from_more_than_90_s_after_the_time_is_not_used() {
+    for (orbit_age, clock_age, found) in [
+        (-90.001, 5.0, false),
+        (5.0, -90.001, false),
+        (-89.999, 5.0, true),
+    ] {
+        let mut nav = Navigation::new(vec![on_the_x_axis(7)], None);
+        let validity = |age: f64| Validity::new(week_time(-age), 0.0, 1);
+        let orbit = OrbitCorrection::new(validity(orbit_age), 7, [0.0; 3], [0.0; 3]);
+        let clock = ClockCorrection::new(validity(clock_age), [0.0; 3]);
+        nav.corrections_mut()
+            .apply(gps(1), CorrectionPart::Orbit(orbit));
+        nav.corrections_mut()
+            .apply(gps(1), CorrectionPart::Clock(clock));
+        let state = state_of(&nav, EphemerisSource::CorrectedAntenna, at_toe());
+        assert_eq!(state.is_some(), found, "{orbit_age} {clock_age}");
+    }
+}
+
+// Source: the documentation of `satellite_state_from`: the orbit offset is at most 10 m
+// long and the clock correction at most 1 us. A value on the limit is used.
+#[test]
+fn a_correction_on_a_size_limit_is_used() {
+    let limit = 1E-6 * CLIGHT;
+    for (offset, clock, found) in [
+        ([6.0, 8.0, 0.0], 0.0, true),
+        ([6.0, 8.000001, 0.0], 0.0, false),
+        ([0.0; 3], limit, true),
+        ([0.0; 3], -limit, true),
+        ([0.0; 3], limit + 1e-6, false),
+        ([0.0; 3], -limit - 1e-6, false),
+    ] {
+        let mut nav = Navigation::new(vec![on_the_x_axis(7)], None);
+        corrected(&mut nav, gps(1), 7, at_toe(), offset, clock);
+        let state = state_of(&nav, EphemerisSource::CorrectedAntenna, at_toe());
+        assert_eq!(state.is_some(), found, "{offset:?} {clock}");
+    }
+}
+
+// Source: the documentation of `satellite_state_from`: the clock is that of the parameters
+// of the record, which count from its `toc`. With `toc` 1000 s before `toe` and a rate of
+// 1 ns/s it is 1 us at `toe`; the relativity term of the circle is below 1e-12 s.
+#[test]
+fn the_clock_of_a_corrected_state_counts_from_the_time_of_clock() {
+    let mut eph = on_the_x_axis(7);
+    (eph.toc, eph.f1) = (week_time(-1000.0), 1e-9);
+    let mut nav = Navigation::new(vec![eph], None);
+    corrected(&mut nav, gps(1), 7, at_toe(), [0.0; 3], 0.0);
+    let state = state_of(&nav, EphemerisSource::CorrectedAntenna, at_toe()).unwrap();
+    assert!(
+        (state.clock_bias - 1e-6).abs() < 1e-12,
+        "{}",
+        state.clock_bias
+    );
+}
+
+// Source: the documentation of `satellite_state_from`: only GPS, Galileo, QZSS and BeiDou
+// take the clock of the parameters; NavIC keeps the broadcast clock and drift.
+#[test]
+fn navic_keeps_the_broadcast_clock() {
+    let satellite = Satellite::new(System::Navic, 2).unwrap();
+    let mut eph = plain(1, 7, week_time(0.0), week_time(0.0));
+    eph.satellite = satellite;
+    (eph.toc, eph.f1, eph.f2) = (week_time(-1000.0), 1e-9, 1e-12);
+    let mut nav = Navigation::new(vec![eph], None);
+    corrected(&mut nav, satellite, 7, at_toe(), [0.0; 3], 0.0);
+    let broadcast = nav.satellite_state(satellite, at_toe(), RANGE).unwrap();
+    let source = EphemerisSource::CorrectedAntenna;
+    let state = nav
+        .satellite_state_from(source, satellite, at_toe(), at_toe(), RANGE)
+        .unwrap();
+    assert_eq!(state.clock_bias, broadcast.clock_bias);
+    assert_eq!(state.clock_drift, broadcast.clock_drift);
+}
+
+// Source: the documentation of `satellite_state_from`: the transmission time is that of
+// the broadcast source, which has no GLONASS state for a `taun` above 1 s in size.
+#[test]
+fn a_glonass_record_with_a_large_clock_bias_gives_no_corrected_state() {
+    for (taun, found) in [
+        (1.0, true),
+        (-1.0, true),
+        (1.000001, false),
+        (-1.000001, false),
+    ] {
+        let time = week_time(7200.0);
+        let mut eph = glonass_plain(1, 7, time, time);
+        eph.taun = taun;
+        let mut nav = Navigation::new(Vec::new(), None);
+        nav.insert_glonass(eph);
+        corrected(&mut nav, glo(1), 7, time, [0.0; 3], 0.0);
+        let source = EphemerisSource::CorrectedAntenna;
+        let state = nav.satellite_state_from(source, glo(1), time, time, RANGE);
+        assert_eq!(state.is_some(), found, "{taun}");
+    }
 }
