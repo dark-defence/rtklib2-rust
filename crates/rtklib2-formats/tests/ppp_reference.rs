@@ -18,7 +18,7 @@ use rtklib2_core::Error;
 use rtklib2_core::atmos::mops_delay;
 use rtklib2_core::consts::CLIGHT;
 use rtklib2_core::coord::EcefVector;
-use rtklib2_core::coord::{Geodetic, ecef_to_enu, ecef_to_geodetic};
+use rtklib2_core::coord::{Geodetic, ecef_to_enu, ecef_to_geodetic, geodetic_to_ecef};
 use rtklib2_core::ephemeris::Navigation;
 use rtklib2_core::obs::ObsEpoch;
 use rtklib2_core::ppp::{Ppp, PppEvent};
@@ -314,9 +314,70 @@ fn wut_runs_agree_with_c() {
 
 #[test]
 fn precise_runs_agree_with_c() {
+    // the next test has the rule of the other runs, which differ from C (KD-PV4)
     for name in PRECISE_RUNS {
-        compare(name);
+        if !CLOCK_START_RUNS.contains(&name) {
+            compare(name);
+        }
     }
+}
+
+/// The runs with precise products of more than GPS. RTKLIB-EX starts the clocks of the
+/// other systems at that of GPS, the engine at their offsets (KD-PV4).
+const CLOCK_START_RUNS: [&str; 2] = ["prec_all", "prec_made"];
+
+/// Each epoch of these runs has a solution, and its position is that of RTKLIB-EX within
+/// 0.05 m (the largest difference of the clock start in these runs is 0.046 m).
+#[test]
+fn the_clock_start_moves_the_position_by_centimetres() {
+    for name in CLOCK_START_RUNS {
+        let steps = solve_run(&read_ppp_run(name));
+        let lines = parse_pos_lines(&read_reference_text(&format!("ppp_{name}.pos")));
+        assert_eq!(lines.len(), 120, "{name}");
+        assert_eq!(ppp_epochs(&steps), 120, "{name}");
+        let mut largest = 0.0_f64;
+        for (step, line) in steps.iter().zip(&lines) {
+            let at = step.result.as_ref().expect("solution").position;
+            let place = Geodetic::try_new(
+                line.latitude.to_radians(),
+                line.longitude.to_radians(),
+                line.height,
+            );
+            let c = geodetic_to_ecef(&place.expect("position")).into_array();
+            let d = at.into_array();
+            largest = largest.max((d[0] - c[0]).hypot(d[1] - c[1]).hypot(d[2] - c[2]));
+        }
+        println!("{name}: largest distance to RTKLIB-EX {largest:.3} m");
+        assert!(largest < 0.05, "{name}: {largest}");
+    }
+}
+
+/// The number of epochs with a PPP solution.
+fn ppp_epochs(steps: &[Step]) -> usize {
+    let solved = steps.iter().filter_map(|s| s.result.as_ref().ok());
+    solved.filter(|s| s.status == SolutionStatus::Ppp).count()
+}
+
+/// Galileo, GLONASS or GPS alone on the made-up station, whose receiver clock is 3000 m:
+/// each epoch is solved and the last one is within 2 mm. With the clock at 0 no epoch of
+/// Galileo or GLONASS has a solution. On the stored hour Galileo alone has all 120 epochs.
+#[test]
+fn a_system_without_gps_is_solved_with_precise_products() {
+    let truth = Geodetic::try_new((-35.3_f64).to_radians(), 149.0_f64.to_radians(), 600.0);
+    let truth = geodetic_to_ecef(&truth.expect("station")).into_array();
+    for system in [System::Galileo, System::Glonass, System::Gps] {
+        let mut run = read_ppp_run("prec_made");
+        run.options.systems = vec![system];
+        let steps = solve_run(&run);
+        assert_eq!(ppp_epochs(&steps), 120, "{system:?}");
+        let last = steps.last().and_then(|s| s.result.as_ref().ok());
+        let at = last.expect("solution").position.into_array();
+        let [x, y, z] = [0, 1, 2].map(|i| at[i] - truth[i]);
+        assert!(x.hypot(y).hypot(z) < 2e-3, "{system:?}");
+    }
+    let mut run = read_ppp_run("prec_base");
+    run.options.systems = vec![System::Galileo];
+    assert_eq!(ppp_epochs(&solve_run(&run)), 120);
 }
 
 /// The station of `ppp_made_station.rnx` has no noise: the engine finds its place from the

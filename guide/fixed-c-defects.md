@@ -32,7 +32,7 @@ row is complete on its own. Unless a row says so, it makes no claim that the cas
 happens in real data. A row says when a stored run of the tests reaches the case.
 
 Areas of this page, in order: Time and coordinates (1); Earth rotation and ocean loading
-(8); Precise point positioning (1); Navigation data (3); Precise orbits and clocks (8);
+(8); Precise point positioning (2); Navigation data (3); Precise orbits and clocks (8);
 RTK (24);
 Post-processing (9); Solution and text formats (26); Option files (6); RINEX (12);
 RTCM 3 (17); UBX (11); Converter (5); Streams and stream server (9); NTRIP (5);
@@ -169,6 +169,22 @@ Programs (8).
   is some nanometres. Seen with made-up times only.
 
 ## Precise point positioning
+
+### KD-PV4
+
+- Kind: a value computed from the wrong input.
+- Defined in: `rtklib2_core::ppp` (file `crates/rtklib2-core/src/ppp.rs`).
+- C place: `src/ppp.c`: function `udclk_ppp`, lines 628-631.
+- C does: With precise products every receiver clock starts at the clock of GPS. Without a
+  GPS satellite that is 0, so the clock of the other systems starts wrong by the whole
+  receiver clock.
+- rtklib2 does: Starts each clock with the offset of its system from the single point
+  position, as with broadcast ephemeris.
+- Effect: PPP with precise products. On a stored hour of one station, Galileo alone has a
+  solution at 120 of 120 epochs; with the clock of GPS it has 76. A made-up station with a
+  receiver clock of 3000 m has no solution at all with Galileo or GLONASS alone that way,
+  and ends within 2 mm with the offset. Stored runs of GPS with other systems differ
+  from those of RTKLIB-EX by up to 0.05 m. A run of GPS alone does not change.
 
 ### KD-PV8
 

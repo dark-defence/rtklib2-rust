@@ -91,6 +91,10 @@
 //! than 1E-7 rad or 1 m; the season is then that of the first call. The difference of the
 //! zenith delay is at most 4E-5 m in one hour and 1E-3 m in one day.
 //!
+//! KD-PV4: each receiver clock starts with the offset of its system from the single point
+//! position, with precise products as with broadcast ones. RTKLIB-EX starts every clock at
+//! that of GPS with precise products; without a GPS satellite that is 0.
+//!
 //! KD-PV8: the signal strength mask of the rover tests each frequency slot of the
 //! ionosphere-free combination with the levels of that slot. RTKLIB-EX tests every slot
 //! with the levels of the first frequency.
@@ -781,10 +785,7 @@ impl Ppp {
             System::BeiDou,
             System::Navic,
         ];
-        // RTKLIB-EX starts every clock at that of GPS with precise orbits and clocks: they
-        // have one time scale
-        let precise = options.ephemeris == EphemerisSource::Precise;
-        let offsets = systems.map(|s| if precise { 0.0 } else { kept.offset(s) });
+        let offsets = systems.map(|s| kept.offset(s));
         update_clocks(states, kept.clock_bias, offsets);
         if matches!(
             options.troposphere,

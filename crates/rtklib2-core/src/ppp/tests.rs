@@ -759,14 +759,11 @@ fn each_slot_has_its_own_mask() {
     assert!(!used(35.0, 30.0));
 }
 
-/// RTKLIB-EX starts the clock of every system at that of GPS with precise orbits and
-/// clocks, and with the offset of the system with broadcast ones.
+/// The clock of a system starts with its offset from the single point position, with
+/// precise products as with broadcast ones (KD-PV4).
 #[test]
-fn clocks_start_without_system_offsets_with_precise_products() {
-    for (ephemeris, offset) in [
-        (EphemerisSource::Broadcast, 1e-6),
-        (EphemerisSource::Precise, 0.0),
-    ] {
+fn a_clock_starts_with_the_offset_of_its_system() {
+    for ephemeris in [EphemerisSource::Broadcast, EphemerisSource::Precise] {
         let mut o = options();
         o.ephemeris = ephemeris;
         let mut ppp = Ppp::new(o).unwrap();
@@ -785,10 +782,7 @@ fn clocks_start_without_system_offsets_with_precise_products() {
         ppp.time_update(&epoch, &[], &Navigation::new(Vec::new(), None));
         let clocks = ppp.states().clocks;
         let glonass = clocks[1].unwrap().value;
-        assert!(
-            (glonass - CLIGHT * (1e-3 + offset)).abs() < 1e-6,
-            "{glonass}"
-        );
+        assert!((glonass - CLIGHT * (1e-3 + 1e-6)).abs() < 1e-6, "{glonass}");
     }
 }
 

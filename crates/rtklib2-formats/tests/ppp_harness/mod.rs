@@ -39,10 +39,9 @@ pub const PPP_RUNS: [&str; 10] = [
 ];
 
 /// The stored runs with precise orbits and clocks. The runs `rapid_*` take the real
-/// products of the STR1 day, the others made-up products.
-/// The run of Galileo alone (`prec_gal`) is not here: RTKLIB-EX starts its clock at the
-/// clock of GPS, which without GPS is 0 up to rounding, so its result follows the last
-/// digits.
+/// products of the STR1 day, the others made-up products. The run of Galileo alone
+/// (`prec_gal`) is not here: RTKLIB-EX starts its clock at the clock of GPS, which without
+/// GPS is 0 up to rounding, so its result follows the last digits.
 pub const PRECISE_RUNS: [&str; 19] = [
     "prec_base",
     "prec_satant",
