@@ -21,7 +21,7 @@ use common::{
     DEVIATION_BOUND, Largest, POSITION_BOUND, assert_pos_values, parse_pos_lines, print_largest,
     read_bytes, read_reference_text, read_rtcm3_frames, str1_epochs, str1_nav, testdata,
 };
-use rtk_harness::{check_post_values, read_obs_step};
+use rtk_harness::{check_post_values, check_post_values_within, read_obs_step};
 use rtklib2_core::coord::EcefPosition;
 use rtklib2_core::corrections::{
     ClockCorrection, CorrectionPart, Corrections, HighRateClock, OrbitCorrection, RangeAccuracy,
@@ -56,6 +56,12 @@ const CLOCK_BOUND_S: f64 = 1e-13;
 
 /// Relative bound of a clock drift and of a variance.
 const RELATIVE_BOUND: f64 = 1e-15;
+
+/// Bound of a position of the long runs (m). The float solution of the 3,500 km baseline
+/// (deviations 0.7 to 2.7 m) grows the last digit of the platform math: RTKLIB-EX itself,
+/// with those functions moved by one unit in the last place, moves these positions by up
+/// to 1e-3 m (`commands.txt`, section 75).
+const LONG_POSITION_BOUND: f64 = 1e-3;
 
 /// The lines of the reference: the states and the lines without a state of the systems but
 /// BeiDou, and all BeiDou lines and those without a state.
@@ -476,15 +482,20 @@ fn static_rtk_runs_equal_c() {
     check_more_satellites("rtk_ssr_static_aode.pos", &stored);
 }
 
+fn check_long_rtk(file: &str, solutions: &[Solution]) {
+    let text = read_reference_text(file);
+    check_post_values_within(file, &text, solutions, DEVIATION_BOUND, LONG_POSITION_BOUND);
+}
+
 /// On a baseline of 3,500 km the corrections of the satellites move the position by
 /// metres, and the antenna offsets of the centre of mass by centimetres.
 #[test]
 fn long_rtk_runs_equal_c() {
     let pair = long_pair();
     let apc = solve_rtk("rtk_ssr_long_apc.conf", &pair, stored_nav());
-    check_rtk("rtk_ssr_long_apc.pos", &apc);
+    check_long_rtk("rtk_ssr_long_apc.pos", &apc);
     let com = solve_rtk("rtk_ssr_long_com.conf", &pair, stored_nav());
-    check_rtk("rtk_ssr_long_com.pos", &com);
+    check_long_rtk("rtk_ssr_long_com.pos", &com);
     assert_eq!((apc.len(), com.len()), (20, 20));
     let moved = apart(&apc, &com);
     assert!(moved > 0.01 && moved < 0.1, "{moved}");

@@ -13169,6 +13169,11 @@ with another value of pos1-sateph. Exit code 0. Each run of the drivers and of t
 was made twice with equal bytes; a build of the second driver with the address and
 undefined behaviour checks of the compiler gave no report and the same bytes.
 
+The two long runs were made again with a preload library, not stored, that moves sin, cos,
+tan, exp, log, asin, acos, atan, pow and atan2 by one unit in the last place or not at all,
+in 12 patterns. The float solution (deviations 0.7 to 2.7 m) grows these steps: in each
+pattern a position moved by 2e-4 to 1e-3 m; Q, ns and deviations stayed equal.
+
 Size and SHA-256:
 
 f32702d0d9c768e3b51db923e1fc1a35779ba2fd5452d50cd19817fda34f0211 129655 testdata/rtcm/str1_ssr_60s.rtcm3

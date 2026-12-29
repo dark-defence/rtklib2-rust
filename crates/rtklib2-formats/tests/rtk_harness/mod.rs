@@ -1815,6 +1815,17 @@ pub fn check_post_values(
     solutions: &[Solution],
     fixed_deviation_bound: f64,
 ) {
+    check_post_values_within(name, text, solutions, fixed_deviation_bound, POSITION_BOUND);
+}
+
+/// [`check_post_values`] with another bound of a position (m).
+pub fn check_post_values_within(
+    name: &str,
+    text: &str,
+    solutions: &[Solution],
+    fixed_deviation_bound: f64,
+    position_bound: f64,
+) {
     let lines: Vec<PosLine> = parse_pos_lines(text);
     assert_eq!(solutions.len(), lines.len(), "{name}: solutions");
     let stored = pos_solution_text_lines(text);
@@ -1842,7 +1853,7 @@ pub fn check_post_values(
             solution,
             line,
             &mut largest,
-            POSITION_BOUND,
+            position_bound,
             deviation,
         );
         let age = solution.age.expect("an age");
