@@ -53,6 +53,16 @@ fn no_part_and_no_position_give_zero() {
     };
     let at_centre = tides.displacement(time, centre, Some(&loading));
     assert_eq!(at_centre.into_array(), [0.0; 3]);
+    // Ocean loading alone: it has no value that is not finite at the centre, so only the
+    // test of the position gives zero.
+    let ocean = TideOptions {
+        ocean: true,
+        ..TideOptions::default()
+    };
+    let at_centre = ocean.displacement(time, centre, Some(&loading));
+    assert_eq!(at_centre.into_array(), [0.0; 3]);
+    let at_station = ocean.displacement(time, here, Some(&loading));
+    assert_ne!(at_station.into_array(), [0.0; 3]);
 }
 
 #[test]
