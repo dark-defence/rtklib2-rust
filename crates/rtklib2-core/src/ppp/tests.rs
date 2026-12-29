@@ -1,14 +1,19 @@
 //! Tests of the PPP engine with made-up input. The stored runs of the C program are compared
 //! in `crates/rtklib2-formats/tests/ppp_reference.rs`.
 
+use super::residuals::{EpochData, Pass, Residuals, residuals};
 use super::slip::update_biases;
 use super::track::Tracks;
 use super::update::*;
 use super::*;
 use crate::consts::CLIGHT;
+use crate::coord::{EnuVector, ecef_to_geodetic, enu_to_ecef};
 use crate::earth::EarthOrientationTable;
 use crate::ephemeris::Navigation;
+use crate::ephemeris::{GroupDelay, SatState};
+use crate::geometry::geometric_distance;
 use crate::rtk::Receiver;
+use crate::rtk::ResidualKind;
 use crate::rtk::state::{ObsRecord, StateKey, States};
 use crate::signal::Code;
 use crate::time::Time;
@@ -315,4 +320,181 @@ fn slips_start_the_bias_again_and_an_outage_removes_it() {
     assert_eq!(bias(&states, 1), 0.0);
     // a satellite that was never seen has the outage count of all updates
     assert_eq!(tracks.track_mut(gps(9)).outage, 4);
+}
+
+/// A satellite of `system` at the azimuth and elevation (deg) from `PLACE`, without clock
+/// error, and a record at its range.
+fn seen(system: System, prn: u8, azimuth: f64, elevation: f64) -> (ObsRecord, SatState) {
+    let geodetic = ecef_to_geodetic(&EcefPosition::from_raw(PLACE));
+    let (a, e) = (azimuth.to_radians(), elevation.to_radians());
+    let enu = EnuVector::from_raw([e.cos() * a.sin(), e.cos() * a.cos(), e.sin()]);
+    let unit = enu_to_ecef(&geodetic, &enu).into_array();
+    let position: [f64; 3] = core::array::from_fn(|i| PLACE[i] + 2.0e7 * unit[i]);
+    let position = EcefPosition::from_raw(position);
+    let (range, _) = geometric_distance(&position, &EcefPosition::from_raw(PLACE)).unwrap();
+    let mut record = record(prn, range, 0.0);
+    record.satellite = Satellite::new(system, prn).unwrap();
+    let state = SatState {
+        transmit_time: record.time,
+        position,
+        velocity: [0.0; 3],
+        clock_bias: 0.0,
+        clock_drift: 0.0,
+        variance: 1.0,
+        health: 0,
+        group_delay: GroupDelay::Tgd(0.0),
+    };
+    (record, state)
+}
+
+/// The states at `PLACE` with zero clocks (no value is 0 exactly) and a bias for each
+/// record.
+fn states_at_place(records: &[ObsRecord]) -> States {
+    let mut states = States::new();
+    for (i, value) in PLACE.iter().enumerate() {
+        states.init(StateKey::Position(i), *value, 1.0);
+    }
+    for i in 0..CLOCKS {
+        states.init(StateKey::Clock(i), 1e-9, 1.0);
+    }
+    for r in records {
+        states.init(StateKey::Bias(0, r.satellite), 1e-9, 1.0);
+    }
+    states
+}
+
+/// One pass over made records; all satellites are used by the single point position but
+/// those of `unused`.
+fn pass(
+    records: &[ObsRecord],
+    satellites: &[Option<SatState>],
+    o: &PppOptions,
+    unused: &[u8],
+    which: Pass,
+    excluded: &mut [bool],
+) -> (Residuals, Tracks, Vec<PppEvent>) {
+    let nav = Navigation::new(Vec::new(), None);
+    let mut tracks = Tracks::default();
+    for r in records {
+        tracks.track_mut(r.satellite).spp_valid = !unused.contains(&r.satellite.prn());
+    }
+    let data = EpochData {
+        records,
+        satellites,
+        options: o,
+        nav: &nav,
+    };
+    let mut events = Vec::new();
+    let states = states_at_place(records);
+    let out = residuals(&data, which, &states, &mut tracks, excluded, &mut events);
+    (out, tracks, events)
+}
+
+/// The satellites of a row set: those below the mask, not used by the single point
+/// position, unhealthy, without an orbit or already out give no row and stay out.
+#[test]
+fn a_satellite_is_used_only_above_the_mask_and_after_the_point_position() {
+    let mut o = options();
+    o.elevation_mask = 10.0_f64.to_radians();
+    let made: Vec<(ObsRecord, SatState)> = (1..=6)
+        .map(|prn| {
+            let elevation = if prn == 2 { 9.0 } else { 45.0 };
+            seen(System::Gps, prn, f64::from(prn) * 50.0, elevation)
+        })
+        .collect();
+    let records: Vec<ObsRecord> = made.iter().map(|m| m.0.clone()).collect();
+    let mut satellites: Vec<Option<SatState>> = made.iter().map(|m| Some(m.1)).collect();
+    satellites[3].as_mut().unwrap().health = 1;
+    satellites[4] = None;
+    let mut excluded = [false; 6];
+    excluded[5] = true;
+    let which = Pass::Predicted(1);
+    let (out, tracks, _) = pass(&records, &satellites, &o, &[3], which, &mut excluded);
+    // a phase row and a code row of satellite 1 only
+    assert_eq!(out.rows.len(), 2);
+    assert_eq!(excluded, [false, true, true, true, true, true]);
+    assert!(tracks.get(gps(1)).valid);
+    assert!(!tracks.get(gps(2)).valid);
+    // an unhealthy satellite that is included is used
+    o.included_satellites = alloc::vec![gps(4)];
+    let mut excluded = [false; 6];
+    let (out, ..) = pass(&records, &satellites, &o, &[3], which, &mut excluded);
+    assert_eq!(out.rows.len(), 6);
+}
+
+/// The variance of a combination is 9 times that of a measurement, a GLONASS code has
+/// 0.6^2 more, and the limit before the update is 1000 times larger in the first round.
+#[test]
+fn rows_have_their_variance_and_limits() {
+    let mut o = options();
+    o.troposphere = PppTroposphere::Saastamoinen;
+    let (gps_record, gps_state) = seen(System::Gps, 1, 0.0, 90.0);
+    let (mut glonass_record, glonass_state) = seen(System::Glonass, 1, 0.0, 90.0);
+    // signals whose frequency does not need the channel number
+    glonass_record.code[0] = Some(Code::L4A);
+    glonass_record.code[1] = Some(Code::L6A);
+    let range = glonass_record.pseudorange[0].unwrap();
+    for (i, code) in [Code::L4A, Code::L6A].into_iter().enumerate() {
+        let frequency = code.carrier_frequency(System::Glonass, None).unwrap();
+        glonass_record.phase[i] = Some(range * frequency / CLIGHT);
+    }
+    let records = [gps_record, glonass_record];
+    let satellites = [Some(gps_state), Some(glonass_state)];
+    let mut excluded = [false; 2];
+    let which = Pass::Predicted(0);
+    let (out, ..) = pass(&records, &satellites, &o, &[], which, &mut excluded);
+    // phase: (0.003^2 + 0.003^2) * 9; the troposphere 0.3^2 and the orbit 1
+    let phase = |factor: f64| 9.0 * 2.0 * (factor * 0.003) * (factor * 0.003) + 0.09 + 1.0;
+    let expected = [phase(1.0), phase(300.0), phase(1.5), phase(450.0) + 0.36];
+    assert_eq!(out.variances.len(), 4);
+    for (variance, expected) in out.variances.iter().zip(expected) {
+        assert!((variance - expected).abs() < 1e-9, "{variance} {expected}");
+    }
+    // the phase residuals are the troposphere and the start of the combination
+    let large = out.rows[0].v.abs();
+    assert!(large > 1.0);
+    o.max_innovation_phase = large / 500.0;
+    o.max_innovation_code = large / 500.0;
+    let mut excluded = [false; 2];
+    let (first, ..) = pass(&records, &satellites, &o, &[], which, &mut excluded);
+    assert_eq!((first.rows.len(), excluded), (4, [false; 2]));
+    let which = Pass::Predicted(1);
+    let (later, _, events) = pass(&records, &satellites, &o, &[], which, &mut excluded);
+    assert_eq!((later.rows.len(), excluded), (0, [true; 2]));
+    assert_eq!(events.len(), 4);
+}
+
+/// After the update the largest residual above 4 standard deviations is left out, and it
+/// counts under the row kind.
+#[test]
+fn the_largest_residual_after_the_update_is_left_out() {
+    let o = options();
+    let made: Vec<(ObsRecord, SatState)> = (1..=3)
+        .map(|prn| seen(System::Gps, prn, f64::from(prn) * 100.0, 45.0))
+        .collect();
+    let mut records: Vec<ObsRecord> = made.iter().map(|m| m.0.clone()).collect();
+    let satellites: Vec<Option<SatState>> = made.iter().map(|m| Some(m.1)).collect();
+    // the code of satellite 2 is 1 km long, that of satellite 3 half as much
+    for (index, error) in [(1, 1000.0), (2, 500.0)] {
+        for p in records[index].pseudorange.iter_mut().flatten() {
+            *p += error;
+        }
+    }
+    let mut excluded = [false; 3];
+    let which = Pass::Updated(0);
+    let (out, tracks, events) = pass(&records, &satellites, &o, &[], which, &mut excluded);
+    assert!(!out.accepted);
+    assert_eq!(excluded, [false, true, false]);
+    assert_eq!(tracks.get(gps(2)).reject_count, [0, 1, 0, 0]);
+    assert!(
+        matches!(
+            events[..],
+            [PppEvent::OutlierRejected {
+                after_update: true,
+                kind: ResidualKind::Code,
+                ..
+            }]
+        ),
+        "{events:?}"
+    );
 }
