@@ -277,6 +277,38 @@ pub enum PppEvent {
         /// The mean variance (m^2).
         variance: f64,
     },
+    /// The loss of lock or half cycle flag of a phase.
+    SlipLossOfLock {
+        /// The satellite.
+        satellite: Satellite,
+        /// The frequency slot.
+        frequency: usize,
+    },
+    /// A jump of the geometry-free phase of slot 0 and `frequency`.
+    SlipGeometryFree {
+        /// The satellite.
+        satellite: Satellite,
+        /// The second frequency slot.
+        frequency: usize,
+        /// The change since the last value (m).
+        jump: f64,
+    },
+    /// A jump of the Melbourne-Wubbena combination of slot 0 and `frequency`.
+    SlipWideLane {
+        /// The satellite.
+        satellite: Satellite,
+        /// The second frequency slot.
+        frequency: usize,
+        /// The change since the last value (m).
+        jump: f64,
+    },
+    /// The code of the receiver jumped against its phase; all phase biases moved with it.
+    PhaseCodeJump {
+        /// The number of satellites that the mean is from.
+        satellites: usize,
+        /// The jump (m).
+        jump: f64,
+    },
 }
 
 /// The PPP engine of one receiver.
@@ -307,6 +339,7 @@ impl Ppp {
     }
 }
 
+mod track;
 mod update;
 
 #[cfg(test)]

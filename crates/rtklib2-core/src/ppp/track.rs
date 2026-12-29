@@ -1,0 +1,104 @@
+// Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu. BSD 2-Clause license, see LICENSE.
+
+//! What the PPP engine keeps for each satellite.
+
+use crate::rtk::state::MAX_FREQUENCIES;
+use crate::sat::Satellite;
+use alloc::collections::BTreeMap;
+
+/// The values of one satellite. The first group is of the current epoch only and starts
+/// again in each epoch; the second one stays.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct Track {
+    pub(super) spp_valid: bool, // used by the single point position
+    /// Azimuth and elevation (rad) of the single point position; `None` where it did not
+    /// compute them (RTKLIB-EX holds 0, 0).
+    pub(super) azel: Option<[f64; 2]>,
+    pub(super) code_residual: Option<f64>, // (m), of the combination
+    pub(super) phase_residual: Option<f64>, // (m), of the combination
+    pub(super) valid: bool,                // the phase was used in the last round
+    pub(super) snr: [f32; MAX_FREQUENCIES], // (dB-Hz)
+
+    pub(super) slip: [bool; MAX_FREQUENCIES], // of the last bias update
+    pub(super) lock: i32,                     // epochs with a used phase (wraps)
+    pub(super) outage: u32,                   // bias updates without a used phase (wraps)
+    pub(super) slip_count: [u32; MAX_FREQUENCIES], // (wraps)
+    /// Rejected residuals by frequency slot (wraps). RTKLIB-EX counts a row of the
+    /// ionosphere-free combination under the frequency index of the residual test before
+    /// the update and under the row kind (0 phase, 1 code) after it.
+    pub(super) reject_count: [u32; MAX_FREQUENCIES],
+    pub(super) geometry_free: [f64; MAX_FREQUENCIES - 1], // (m); 0 is none
+    pub(super) wide_lane: [f64; MAX_FREQUENCIES - 1],     // (m); 0 is none
+}
+
+impl Track {
+    /// Whether every float of the track is finite.
+    fn is_finite(&self) -> bool {
+        self.azel
+            .iter()
+            .flatten()
+            .chain(&self.code_residual)
+            .chain(&self.phase_residual)
+            .chain(&self.geometry_free)
+            .chain(&self.wide_lane)
+            .all(|v| v.is_finite())
+            && self.snr.iter().all(|v| v.is_finite())
+    }
+}
+
+/// The tracks of the satellites, made on first use. RTKLIB-EX adds 1 to the outage counter
+/// of every satellite in each bias update, so the counter of a satellite that had no track
+/// is the number of bias updates so far.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct Tracks {
+    tracks: BTreeMap<Satellite, Track>,
+    updates: u32,
+}
+
+impl Tracks {
+    /// The track of a satellite, made when it is not there.
+    pub(super) fn track_mut(&mut self, satellite: Satellite) -> &mut Track {
+        let outage = self.updates;
+        self.tracks.entry(satellite).or_insert_with(|| Track {
+            outage,
+            ..Track::default()
+        })
+    }
+
+    /// The track of a satellite, if it has one.
+    pub(super) fn get(&self, satellite: Satellite) -> Option<&Track> {
+        self.tracks.get(&satellite)
+    }
+
+    /// The tracks in satellite order.
+    pub(super) fn iter(&self) -> impl Iterator<Item = (&Satellite, &Track)> {
+        self.tracks.iter()
+    }
+
+    /// The tracks in satellite order, for change.
+    pub(super) fn iter_mut(&mut self) -> impl Iterator<Item = (&Satellite, &mut Track)> {
+        self.tracks.iter_mut()
+    }
+
+    /// Clears the values of the last epoch.
+    pub(super) fn start_epoch(&mut self) {
+        for track in self.tracks.values_mut() {
+            track.spp_valid = false;
+            track.azel = None;
+            track.code_residual = None;
+            track.phase_residual = None;
+            track.valid = false;
+            track.snr = [0.0; MAX_FREQUENCIES];
+        }
+    }
+
+    /// Counts one bias update.
+    pub(super) fn add_update(&mut self) {
+        self.updates = self.updates.wrapping_add(1);
+    }
+
+    /// Whether every float of every track is finite.
+    pub(super) fn is_finite(&self) -> bool {
+        self.tracks.values().all(Track::is_finite)
+    }
+}
