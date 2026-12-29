@@ -4,12 +4,12 @@
 
 use super::corrections::Corrections;
 use super::track::Tracks;
-use super::{PppEvent, PppOptions};
+use super::{PppEvent, PppIonosphere, PppOptions};
 use crate::consts::CLIGHT;
 use crate::ephemeris::Navigation;
 use crate::math;
 use crate::rtk::slip::{IonoFreeCombination, LLI_HALFC, LLI_SLIP, iono_free_slot, slot_frequency};
-use crate::rtk::state::{ObsRecord, StateKey, States};
+use crate::rtk::state::{MAX_FREQUENCIES, ObsRecord, StateKey, States};
 use alloc::vec::Vec;
 
 /// Initial variance of a phase bias (m^2). This and the other values of this module are
@@ -23,24 +23,34 @@ const CODE_JUMP_LIMIT: f64 = 0.0005 * CLIGHT;
 /// Tenths of a second in a day.
 const TENTHS_OF_A_DAY: f64 = 864_000.0;
 
-/// The ionosphere-free phase and code of a record (m), 0.0 where there is none.
+/// The values of each slot of a record: the frequency (Hz), and the phase and the code
+/// (m) without the corrections; 0.0 where there is none.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Slots {
+    pub(super) frequency: [f64; MAX_FREQUENCIES],
+    pub(super) phase: [f64; MAX_FREQUENCIES],
+    pub(super) code: [f64; MAX_FREQUENCIES],
+}
+
+/// The values of the slots of a record.
 ///
 /// A slot below the number of frequencies counts when it has a code, a phase and a
 /// pseudorange and the signal strength mask of the slot does not reject it at `elevation`.
-/// The corrections of `shift` come off the phase and the code of each slot before they are
-/// combined.
-pub(super) fn combination(
+/// The corrections of `shift` come off the phase and the code of each slot.
+pub(super) fn slot_values(
     record: &ObsRecord,
     options: &PppOptions,
     nav: &Navigation,
     elevation: f64,
     shift: &Corrections,
-) -> (f64, f64) {
+) -> Slots {
     let count = options.frequencies.min(record.code.len());
-    let second = iono_free_slot(options.frequencies, record.satellite.system());
-    let mut frequency = [0.0; 4];
-    let mut phase = [0.0; 4];
-    let mut code = [0.0; 4];
+    let mut slots = Slots::default();
+    let Slots {
+        frequency,
+        phase,
+        code,
+    } = &mut slots;
     for i in 0..count {
         frequency[i] = slot_frequency(record, i, nav).unwrap_or(0.0);
         let l = record.phase[i].unwrap_or(0.0);
@@ -54,6 +64,25 @@ pub(super) fn combination(
         phase[i] = l * CLIGHT / frequency[i] - shift.range[i] - turns;
         code[i] = p - shift.range[i];
     }
+    slots
+}
+
+/// The ionosphere-free phase and code of a record (m), 0.0 where there is none: those of
+/// its [`slot_values`] of slot 0 and of the second slot of the combination.
+pub(super) fn combination(
+    record: &ObsRecord,
+    options: &PppOptions,
+    nav: &Navigation,
+    elevation: f64,
+    shift: &Corrections,
+) -> (f64, f64) {
+    let slots = slot_values(record, options, nav, elevation, shift);
+    let second = iono_free_slot(options.frequencies, record.satellite.system());
+    let Slots {
+        frequency,
+        phase,
+        code,
+    } = slots;
     let (f1, f2) = (frequency[0], frequency[second]);
     if f1 == 0.0 || f2 == 0.0 {
         return (0.0, 0.0);
@@ -181,6 +210,56 @@ fn starts_a_day(records: &[ObsRecord]) -> bool {
     })
 }
 
+/// The number of slots with a phase bias: the combination has one.
+pub(super) fn bias_slots(options: &PppOptions) -> usize {
+    match options.ionosphere {
+        PppIonosphere::IonoFree => 1,
+        PppIonosphere::Estimate | PppIonosphere::Broadcast => options.frequencies,
+    }
+}
+
+/// The start value of the bias of slot `f` of a record (m), 0.0 where there is none, and
+/// whether that bias has a slip.
+///
+/// The combination takes phase minus code of the combination. A slot on its own takes phase
+/// minus code plus two times its ionosphere delay, which the pseudoranges of slot 0 and the
+/// slot give.
+fn start(
+    record: &ObsRecord,
+    tracks: &mut Tracks,
+    options: &PppOptions,
+    nav: &Navigation,
+    f: usize,
+) -> (f64, bool) {
+    let track = tracks.track_mut(record.satellite);
+    let elevation = track.azel.map_or(0.0, |azel| azel[1]);
+    // RTKLIB-EX starts a bias from the values without the corrections
+    let raw = Corrections::default();
+    if options.ionosphere == PppIonosphere::IonoFree {
+        let (phase, code) = combination(record, options, nav, elevation, &raw);
+        // RTKLIB-EX takes this slot without the system of the satellite
+        let second = if options.frequencies == 2 { 1 } else { 2 };
+        return (phase - code, track.slip[0] || track.slip[second]);
+    }
+    let slots = slot_values(record, options, nav, elevation, &raw);
+    let (phase, code) = (slots.phase[f], slots.code[f]);
+    if phase == 0.0 || code == 0.0 {
+        return (0.0, false);
+    }
+    let p1 = record.pseudorange[0].unwrap_or(0.0);
+    let p2 = record.pseudorange[f].unwrap_or(0.0);
+    let f1 = slot_frequency(record, 0, nav).unwrap_or(0.0);
+    let f2 = slot_frequency(record, f, nav).unwrap_or(0.0);
+    let ratio = (f1 / f2) * (f1 / f2);
+    let ionosphere = if f == 0 || p1 == 0.0 || p2 == 0.0 || f1 == 0.0 || f2 == 0.0 {
+        0.0
+    } else {
+        (p1 - p2) / (1.0 - ratio)
+    };
+    let squared = if f2 == 0.0 { 0.0 } else { ratio };
+    (phase - code + 2.0 * ionosphere * squared, track.slip[f])
+}
+
 /// The time update of the phase biases over `tt` seconds, with the slip tests. `records`
 /// are the records of the epoch.
 ///
@@ -205,65 +284,72 @@ pub(super) fn update_biases(
     }
     detect_jumps(tracks, records, options, nav, true, WIDE_LANE_LIMIT, events);
 
-    let key = |satellite| StateKey::Bias(0, satellite);
     let new_day = options.day_boundary_reset && starts_a_day(records);
-    for (satellite, track) in tracks.iter_mut() {
-        track.outage[0] = track.outage[0].wrapping_add(1);
-        if track.outage[0] > options.max_outage || options.instantaneous || new_day {
-            states.init(key(*satellite), 0.0, 0.0);
+    let slots = bias_slots(options);
+    for f in 0..slots {
+        let key = |satellite| StateKey::Bias(f, satellite);
+        for (satellite, track) in tracks.iter_mut() {
+            track.outage[f] = track.outage[f].wrapping_add(1);
+            if track.outage[f] > options.max_outage || options.instantaneous || new_day {
+                states.init(key(*satellite), 0.0, 0.0);
+            }
+        }
+
+        // the start value of each bias and whether the satellite has a slip
+        let starts: Vec<(f64, bool)> = records
+            .iter()
+            .map(|record| start(record, tracks, options, nav, f))
+            .collect();
+        move_biases(states, records, &starts, f, events);
+
+        let noise = (options.bias_noise * options.bias_noise) * tt.abs();
+        for (record, &(start, slip)) in records.iter().zip(&starts) {
+            let key = key(record.satellite);
+            states.add_variance(key, noise);
+            if start == 0.0 || (states.value(key) != 0.0 && !slip) {
+                continue;
+            }
+            states.init(key, start, VAR_BIAS);
         }
     }
-    tracks.add_update(1);
+    tracks.add_update(slots);
+}
 
-    // the start value of each bias and whether the satellite has a slip
-    let starts: Vec<(f64, bool)> = records
-        .iter()
-        .map(|record| {
-            let track = tracks.track_mut(record.satellite);
-            let elevation = track.azel.map_or(0.0, |azel| azel[1]);
-            // RTKLIB-EX starts a bias from the values without the corrections
-            let raw = Corrections::default();
-            let (phase, code) = combination(record, options, nav, elevation, &raw);
-            // RTKLIB-EX takes this slot without the system of the satellite
-            let second = if options.frequencies == 2 { 1 } else { 2 };
-            (phase - code, track.slip[0] || track.slip[second])
-        })
-        .collect();
-
+/// Moves all biases of slot `f` by the mean jump of the code against the phase, when 2 or
+/// more satellites show one above [`CODE_JUMP_LIMIT`].
+fn move_biases(
+    states: &mut States,
+    records: &[ObsRecord],
+    starts: &[(f64, bool)],
+    f: usize,
+    events: &mut Vec<PppEvent>,
+) {
     let mut offset = 0.0;
     let mut count = 0_u32;
-    for (record, &(start, slip)) in records.iter().zip(&starts) {
-        let bias = states.value(key(record.satellite));
+    for (record, &(start, slip)) in records.iter().zip(starts) {
+        let bias = states.value(StateKey::Bias(f, record.satellite));
         if bias == 0.0 || slip || start == 0.0 {
             continue;
         }
         offset += start - bias;
         count += 1;
     }
-    if count >= 2 && (offset / f64::from(count)).abs() > CODE_JUMP_LIMIT {
-        let jump = offset / f64::from(count);
-        let held: Vec<StateKey> = states
-            .keys()
-            .iter()
-            .copied()
-            .filter(|k| matches!(k, StateKey::Bias(..)) && states.value(*k) != 0.0)
-            .collect();
-        for k in held {
-            states.add_value(k, jump);
-        }
-        events.push(PppEvent::PhaseCodeJump {
-            satellites: count as usize,
-            jump,
-        });
+    if count < 2 || (offset / f64::from(count)).abs() <= CODE_JUMP_LIMIT {
+        return;
     }
-
-    let noise = (options.bias_noise * options.bias_noise) * tt.abs();
-    for (record, &(start, slip)) in records.iter().zip(&starts) {
-        let key = key(record.satellite);
-        states.add_variance(key, noise);
-        if start == 0.0 || (states.value(key) != 0.0 && !slip) {
-            continue;
-        }
-        states.init(key, start, VAR_BIAS);
+    let jump = offset / f64::from(count);
+    let held: Vec<StateKey> = states
+        .keys()
+        .iter()
+        .copied()
+        .filter(|k| matches!(k, StateKey::Bias(slot, _) if *slot == f) && states.value(*k) != 0.0)
+        .collect();
+    for k in held {
+        states.add_value(k, jump);
     }
+    events.push(PppEvent::PhaseCodeJump {
+        frequency: f,
+        satellites: count as usize,
+        jump,
+    });
 }

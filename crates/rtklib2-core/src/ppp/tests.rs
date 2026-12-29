@@ -42,9 +42,8 @@ fn refused(change: impl Fn(&mut PppOptions)) -> Option<Error> {
 #[test]
 fn options_that_are_not_valid_or_not_there_are_refused() {
     assert_eq!(refused(|_| ()), None);
-    let invalid: [fn(&mut PppOptions); 10] = [
+    let invalid: [fn(&mut PppOptions); 9] = [
         |o| o.ionosphere = PppIonosphere::Broadcast,
-        |o| o.ionosphere = PppIonosphere::Estimate,
         |o| o.ephemeris = EphemerisSource::CorrectedAntenna,
         |o| {
             o.ocean_loading_rover = Some(OceanLoading {
@@ -166,7 +165,7 @@ fn the_variance_of_a_measurement_has_each_of_its_terms() {
     // receiver (0.5 * 4 * 0.2)^2 = 0.16; the combination takes 9 times the sum
     // code: 200^2 * 5.2e-5 = 2.08; (200 * 0.002)^2 * 10 = 1.6; (0.5 * 2)^2 = 1
     for (code, expected) in [(false, 9.0 * 0.160092), (true, 9.0 * 4.68)] {
-        let variance = measurement_variance(&o, &r, elevation, code);
+        let variance = measurement_variance(&o, &r, elevation, 0, code);
         assert!((variance - expected).abs() < 1e-9, "{variance} {expected}");
     }
 }

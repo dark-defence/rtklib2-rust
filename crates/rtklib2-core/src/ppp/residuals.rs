@@ -1,22 +1,25 @@
 // Derived from RTKLIB-EX (commit 62d4677), Copyright (c) 2007-2020, T. Takasu. BSD 2-Clause license, see LICENSE.
 
-//! The residuals of the PPP engine: one phase row and one code row of the ionosphere-free
-//! combination for each satellite, their variances and the outlier tests.
+//! The residuals of the PPP engine: a phase row and a code row for each satellite, of the
+//! ionosphere-free combination or of each frequency slot, their variances and the outlier
+//! tests.
 
 use super::corrections::corrections;
-use super::slip::combination;
+use super::ionosphere::slant;
+use super::slip::{bias_slots, combination, slot_values};
 use super::track::Tracks;
 use super::update::{clock_index, position, troposphere_key};
-use super::{PppEvent, PppOptions, PppTroposphere};
+use super::{PppEvent, PppIonosphere, PppOptions, PppTroposphere};
 use crate::atmos::{mops_delay, niell_mapping, saastamoinen_delay};
 use crate::attitude::phase_windup;
-use crate::consts::CLIGHT;
+use crate::consts::{CLIGHT, FREQL1};
 use crate::coord::{EcefPosition, Geodetic, ecef_to_geodetic};
 use crate::ephemeris::{Navigation, SatState};
 use crate::geometry::{azimuth_elevation, geometric_distance};
 use crate::math;
 use crate::rtk::ResidualKind;
 use crate::rtk::filter::Measurement;
+use crate::rtk::slip::slot_frequency;
 use crate::rtk::state::{ObsRecord, StateKey, States};
 use crate::sat::System;
 use crate::spp::{error_factor, is_excluded, snr_power_term};
@@ -35,6 +38,8 @@ const ESTIMATE_ERROR: f64 = 0.01;
 const PHASE_DEVIATION_FACTOR: f64 = 0.2;
 /// The variance of the combination is this factor times the one of one measurement.
 const COMBINATION_FACTOR: f64 = 3.0 * 3.0;
+/// The error factor of the third frequency slot of GPS and QZSS.
+const THIRD_SLOT_FACTOR: f64 = 10.0;
 /// Added to the variance of a GLONASS code (m^2): the bias between the channels.
 const GLONASS_CODE_VARIANCE: f64 = 0.6 * 0.6;
 /// In the first round of an epoch the limit of a residual before the update is this much
@@ -79,6 +84,7 @@ pub(super) struct Residuals {
 /// A large residual after the update.
 struct Large {
     record: usize,
+    slot: usize,
     kind: usize, // 0 phase, 1 code
     residual: f64,
 }
@@ -132,36 +138,45 @@ fn troposphere(
     }
 }
 
-/// The variance of a phase (`code` false) or code measurement (m^2).
+/// The variance of a phase (`code` false) or code measurement of slot `f` (m^2).
 pub(super) fn measurement_variance(
     options: &PppOptions,
     record: &ObsRecord,
     elevation: f64,
+    f: usize,
     code: bool,
 ) -> f64 {
     let sine = math::sin(elevation);
-    let mut factor = if code { options.error_ratio[0] } else { 1.0 };
+    let mut factor = if code { options.error_ratio[f] } else { 1.0 };
     if factor <= 0.0 {
         factor = options.error_ratio[0];
     }
-    factor *= error_factor(record.satellite.system());
+    let system = record.satellite.system();
+    factor *= error_factor(system);
+    if f == 2 && matches!(system, System::Gps | System::Qzss) {
+        factor *= THIRD_SLOT_FACTOR;
+    }
     let a = factor * options.phase_error;
     let b = factor * options.phase_error_elevation;
     let mut variance = a * a + b * b / sine / sine;
     if options.snr_error > 0.0 {
         let e = factor * options.snr_error;
-        let snr = record.snr[0].unwrap_or(0.0);
+        let snr = record.snr[f].unwrap_or(0.0);
         variance += e * e * snr_power_term(options.snr_max, snr);
     }
     if options.receiver_error > 0.0 {
         let deviation = if code {
-            options.receiver_error * f64::from(record.pseudorange_std[0])
+            options.receiver_error * f64::from(record.pseudorange_std[f])
         } else {
-            options.receiver_error * f64::from(record.phase_std[0]) * PHASE_DEVIATION_FACTOR
+            options.receiver_error * f64::from(record.phase_std[f]) * PHASE_DEVIATION_FACTOR
         };
         variance += deviation * deviation;
     }
-    variance * COMBINATION_FACTOR
+    if options.ionosphere == PppIonosphere::IonoFree {
+        variance * COMBINATION_FACTOR
+    } else {
+        variance
+    }
 }
 
 /// The residuals of `states` for `pass`. A record that is out, or whose residual before the
@@ -231,12 +246,35 @@ pub(super) fn residuals(
             track.windup = cycles;
             shift.windup = cycles;
         }
-        let (phase, code) = combination(record, options, data.nav, azel[1], &shift);
+        let Some(ionosphere) = slant(id, &geodetic, azel, states, options) else {
+            continue;
+        };
+        let combined = options.ionosphere == PppIonosphere::IonoFree;
+        let values = if combined {
+            let (phase, code) = combination(record, options, data.nav, azel[1], &shift);
+            let mut values = [[0.0; 2]; 4];
+            values[0] = [phase, code];
+            values
+        } else {
+            let slots = slot_values(record, options, data.nav, azel[1], &shift);
+            core::array::from_fn(|f| [slots.phase[f], slots.code[f]])
+        };
         let clock = StateKey::Clock(clock_index(id.system()));
-        for (kind, measured) in [phase, code].into_iter().enumerate() {
+        let rows = (0..bias_slots(options)).flat_map(|f| [(f, 0), (f, 1)]);
+        for (f, kind) in rows {
+            let measured = values[f][kind];
             if measured == 0.0 {
                 continue;
             }
+            // the factor of the slant L1 delay in this row
+            let scale = match slot_frequency(record, f, data.nav) {
+                _ if combined => 0.0,
+                Some(frequency) if frequency != 0.0 => {
+                    let ratio = FREQL1 / frequency;
+                    ratio * ratio * [-1.0, 1.0][kind]
+                }
+                _ => continue,
+            };
             let mut h: Vec<(StateKey, f64)> = unit
                 .as_array()
                 .iter()
@@ -245,27 +283,30 @@ pub(super) fn residuals(
                 .collect();
             h.push((clock, 1.0));
             h.extend(troposphere.partials.iter().flatten());
+            h.extend(ionosphere.partial.map(|(key, m)| (key, scale * m)));
             let mut bias = 0.0;
             if kind == 0 {
-                let key = StateKey::Bias(0, id);
+                let key = StateKey::Bias(f, id);
                 bias = states.value(key);
                 if bias == 0.0 {
                     continue;
                 }
                 h.push((key, 1.0));
             }
-            let model =
-                range + states.value(clock) - CLIGHT * state.clock_bias + troposphere.delay + bias;
+            let model = range + states.value(clock) - CLIGHT * state.clock_bias
+                + troposphere.delay
+                + scale * ionosphere.delay
+                + bias;
             let residual = measured - model;
             let stored = if kind == 0 {
-                &mut track.phase_residual[0]
+                &mut track.phase_residual[f]
             } else {
-                &mut track.code_residual[0]
+                &mut track.code_residual[f]
             };
             *stored = Some(residual);
             let elevation = azel[1];
-            let mut variance = measurement_variance(options, record, elevation, kind == 1);
-            variance += troposphere.variance + state.variance;
+            let mut variance = measurement_variance(options, record, elevation, f, kind == 1);
+            variance += troposphere.variance + scale * scale * ionosphere.variance + state.variance;
             if id.system() == System::Glonass && kind == 1 {
                 variance += GLONASS_CODE_VARIANCE;
             }
@@ -275,11 +316,12 @@ pub(super) fn residuals(
                 let factor = if round == 0 { FIRST_ROUND_FACTOR } else { 1.0 };
                 if limit > 0.0 && residual.abs() > factor * limit {
                     *excluded = true;
-                    track.reject_count[0] = track.reject_count[0].wrapping_add(1);
+                    track.reject_count[f] = track.reject_count[f].wrapping_add(1);
                     events.push(PppEvent::OutlierRejected {
                         round,
                         after_update: false,
                         satellite: id,
+                        frequency: f,
                         kind: kind_of_row,
                         residual,
                     });
@@ -288,12 +330,13 @@ pub(super) fn residuals(
             } else if residual.abs() > math::sqrt(variance) * POST_FIT_THRESHOLD {
                 large.push(Large {
                     record: index,
+                    slot: f,
                     kind,
                     residual,
                 });
             }
             if kind == 0 {
-                track.valid[0] = true;
+                track.valid[f] = true;
             }
             out.rows.push(Measurement { v: residual, h });
             out.variances.push(variance);
@@ -314,6 +357,7 @@ pub(super) fn residuals(
                 round,
                 after_update: true,
                 satellite: data.records[worst.record].satellite,
+                frequency: worst.slot,
                 kind: [ResidualKind::Phase, ResidualKind::Code][worst.kind],
                 residual: worst.residual,
             });

@@ -103,6 +103,13 @@ impl Tracks {
         }
     }
 
+    /// The outage counter of slot 0 of a satellite, also without a track.
+    pub(super) fn outage(&self, satellite: Satellite) -> u32 {
+        self.tracks
+            .get(&satellite)
+            .map_or(self.updates, |track| track.outage[0])
+    }
+
     /// Counts one bias update of `slots` slots.
     pub(super) fn add_update(&mut self, slots: usize) {
         self.slots = slots;

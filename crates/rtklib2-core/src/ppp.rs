@@ -122,6 +122,7 @@ use crate::time::Time;
 use alloc::vec::Vec;
 use core::array;
 use corrections::exclude_eclipsed;
+use ionosphere::update_ionosphere;
 use residuals::{EpochData, Pass, residuals};
 use slip::update_biases;
 use track::Tracks;
@@ -156,7 +157,8 @@ pub enum PppIonosphere {
     /// The ionosphere-free combination of two frequency slots (RTKLIB-EX value
     /// `dual-freq`).
     IonoFree,
-    /// One vertical delay state for each satellite (`est-stec`). [`Ppp::new`] refuses it.
+    /// One vertical delay state (m, at L1) for each satellite, with each frequency slot on
+    /// its own (`est-stec`).
     Estimate,
     /// The broadcast model (`brdc`), the default. [`Ppp::new`] refuses it.
     Broadcast,
@@ -286,6 +288,10 @@ pub struct PppOptions {
     /// 0.1 s), for products whose clocks jump at the day boundary. RTKLIB-EX option
     /// `pos1-posopt6`. Default: off.
     pub day_boundary_reset: bool,
+    /// With [`PppIonosphere::Estimate`]: bias updates without a used phase of slot 0 after
+    /// which the delay of a satellite is removed. Default: 120. RTKLIB-EX option
+    /// `misc-pppopt`, value `-GAP_RESION`.
+    pub ionosphere_gap: u32,
 }
 
 impl Default for PppOptions {
@@ -332,6 +338,7 @@ impl Default for PppOptions {
             instantaneous: false,
             exclude_eclipsed: false,
             day_boundary_reset: false,
+            ionosphere_gap: 120,
         }
     }
 }
@@ -392,7 +399,7 @@ impl PppOptions {
         };
         let position_ok = position.is_none_or(|p| p.iter().all(|v| v.is_finite()));
         // what the engine does not have
-        let supported = self.ionosphere == PppIonosphere::IonoFree
+        let supported = self.ionosphere != PppIonosphere::Broadcast
             && matches!(
                 self.ephemeris,
                 EphemerisSource::Broadcast | EphemerisSource::Precise
@@ -457,6 +464,8 @@ pub enum PppEvent {
         after_update: bool,
         /// The satellite.
         satellite: Satellite,
+        /// The frequency slot of the row; 0 with [`PppIonosphere::IonoFree`].
+        frequency: usize,
         /// Phase or code.
         kind: ResidualKind,
         /// The residual (m).
@@ -487,6 +496,8 @@ pub enum PppEvent {
     NotFinite,
     /// The code of the receiver jumped against its phase; all phase biases moved with it.
     PhaseCodeJump {
+        /// The frequency slot of the biases.
+        frequency: usize,
         /// The number of satellites that the mean is from.
         satellites: usize,
         /// The jump (m).
@@ -524,6 +535,9 @@ pub struct PppStates {
     pub gradients: Option<[StateValue; 2]>,
     /// The code delay of the third frequency slot (m).
     pub code_delay: Option<StateValue>,
+    /// The vertical ionosphere delays (m, at L1) with [`PppIonosphere::Estimate`], in the
+    /// order of [`Satellite`].
+    pub ionosphere_delays: Vec<(Satellite, StateValue)>,
 }
 
 /// The fields of the solution that the engine keeps between the epochs, as RTKLIB-EX does:
@@ -795,6 +809,10 @@ impl Ppp {
             let place = [kept.rr[0], kept.rr[1], kept.rr[2]];
             update_troposphere(states, options, *tt, time, place);
         }
+        if options.ionosphere == PppIonosphere::Estimate {
+            let place = [kept.rr[0], kept.rr[1], kept.rr[2]];
+            update_ionosphere(states, tracks, records, options, place, nav, *tt);
+        }
         update_code_delay(states, options);
         update_biases(states, tracks, records, options, nav, *tt, events);
     }
@@ -954,6 +972,14 @@ impl Ppp {
                 .zip(held(troposphere_key(2)))
                 .map(|(north, east)| [north, east]),
             code_delay: held(StateKey::CodeDelay),
+            ionosphere_delays: self
+                .tracks
+                .iter()
+                .filter_map(|(&satellite, _)| {
+                    let delay = held(StateKey::Ionosphere(satellite))?;
+                    Some((satellite, delay))
+                })
+                .collect(),
         }
     }
 
@@ -997,7 +1023,7 @@ impl Ppp {
                     azimuth: track.azel.map(|azel| azel[0]),
                     elevation: track.azel.map(|azel| azel[1]),
                     frequencies,
-                    ionosphere: None,
+                    ionosphere: nonzero(self.states.value(StateKey::Ionosphere(satellite))),
                     fixed_ionosphere: None,
                 }
             })
@@ -1014,6 +1040,7 @@ fn block(states: &States, first: usize) -> [[f64; 3]; 3] {
 }
 
 mod corrections;
+mod ionosphere;
 mod residuals;
 mod slip;
 mod track;
